@@ -343,12 +343,21 @@ class OperationPlan(StrictModel):
     confirmations: tuple[ConfirmationRequirement, ...] = ()
     warnings: tuple[str, ...] = ()
     impacts: dict[str, Any] = Field(default_factory=dict)
-    additional_downloads: list[dict[str, Any]] = Field(default_factory=list)
     estimated_download_bytes: int = Field(default=0, ge=0)
     estimated_disk_bytes: int = Field(default=0, ge=0)
     created_at: datetime = Field(default_factory=utc_now)
     expires_at: datetime
     digest: str
+
+    @property
+    def additional_downloads(self) -> list[dict[str, Any]]:
+        """What is downloaded besides the components.
+
+        It travels in ``impacts``: clients up to 0.9.41 refuse a plan that has
+        a field of its own for it.
+        """
+
+        return list(self.impacts.get("downloads") or [])
 
     @model_validator(mode="after")
     def validate_task_graph(self) -> "OperationPlan":

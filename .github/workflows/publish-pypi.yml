@@ -51,6 +51,9 @@ jobs:
       - name: Install packaging tools
         run: python -m pip install --disable-pip-version-check "build>=1.6,<2" "twine==7.0.0"
 
+      - name: Make the links of the package descriptions work on PyPI
+        run: python scripts/pypi_readme_links.py "$GITHUB_SHA"
+
       - name: Build Pandrator
         run: python -m build --sdist --wheel --outdir package-dist/pandrator .
 

@@ -516,6 +516,8 @@ test('collections support rename and bulk add and remove without deleting voices
       data: { name, profile }
     })
   ).json();
+  // The page may have read its list before the voice was there.
+  await page.reload();
   await page.getByLabel('Search voices').fill(name);
   await expect(page.getByRole('button', { name, exact: true })).toBeVisible();
   await page

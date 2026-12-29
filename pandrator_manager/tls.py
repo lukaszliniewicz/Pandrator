@@ -172,21 +172,23 @@ def refresh_ca_bundle(
     if _configured_ca_keys(values):
         _MERGED_CA_BUNDLE = None
         return None
-    target = state.expanduser().resolve(strict=False) / MANAGER_CA_FILENAME
+    target = state.expanduser() / MANAGER_CA_FILENAME
     moment = time.time() if now is None else now
-    if (
-        not force
-        and target.is_file()
-        and moment - target.stat().st_mtime < STORE_RENEWAL_SECONDS
-    ):
+    if not force:
         try:
-            path = _validated_ca_bundle(target)
+            resolved = target.resolve(strict=False)
+            fresh = (
+                resolved.is_file()
+                and moment - resolved.stat().st_mtime < STORE_RENEWAL_SECONDS
+            )
+            cached = _validated_ca_bundle(resolved) if fresh else None
         except (OSError, ssl.SSLError):
-            pass
-        else:
-            _MERGED_CA_BUNDLE = path
-            return CABundleSelection(path=path, source="windows-store")
+            cached = None
+        if cached is not None:
+            _MERGED_CA_BUNDLE = cached
+            return CABundleSelection(path=cached, source="windows-store")
     try:
+        target = target.resolve(strict=False)
         store_pem = _windows_store_pem(enum_certificates)
         if not store_pem:
             raise ValueError("no trusted server certificates")
@@ -196,15 +198,18 @@ def refresh_ca_bundle(
         path = _validated_ca_bundle(target)
     except Exception as error:
         logger.warning(
-            "Windows certificate store unavailable; using certifi only (%s).",
+            "Windows certificate store unavailable; keeping the previous "
+            "bundle or using certifi (%s).",
             type(error).__name__,
         )
-        _MERGED_CA_BUNDLE = None
         try:
-            target.unlink(missing_ok=True)
-        except OSError:
-            pass
-        return None
+            # Running programs still hold the exported path, whatever its age.
+            path = _validated_ca_bundle(target)
+        except (OSError, ssl.SSLError):
+            _MERGED_CA_BUNDLE = None
+            return None
+        _MERGED_CA_BUNDLE = path
+        return CABundleSelection(path=path, source="windows-store")
     _MERGED_CA_BUNDLE = path
     return CABundleSelection(path=path, source="windows-store")
 

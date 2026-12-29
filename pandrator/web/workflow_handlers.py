@@ -1745,7 +1745,13 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
         generation_run_id: str | None = None,
         agent_run_id: str | None = None,
         request_key: str | None = None,
+        running_total: bool = False,
     ) -> None:
+        """Enter what a stage has used.
+
+        What an agent run enters again under the same ``request_key`` is another
+        paid attempt and adds up, unless it is the ``running_total`` so far.
+        """
         sources = tuple(getattr(result, "cost_sources", ()) or ())
         single_source = str(getattr(result, "cost_source", "") or "")
         if single_source and single_source not in sources:
@@ -1809,6 +1815,11 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
             if event is None:
                 event = candidate
                 session.add(event)
+                event.raw_usage_json = {
+                    "response_count": 0,
+                    "commercial": commercial,
+                    "estimated": False,
+                }
             else:
                 if bind_usage_ownership(session, event) != owner:
                     raise ValueError("The usage replay belongs to another owner.")
@@ -1816,22 +1827,46 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
                     previous, submitted = getattr(event, field), getattr(candidate, field)
                     if previous is not None and submitted is not None and previous != submitted:
                         raise ValueError("The usage replay references another execution root.")
+                if running_total:
+                    event.input_tokens = event.cached_input_tokens = event.output_tokens = 0
+                    event.cost_usd = event.cost_source = None
+                    event.raw_usage_json = {}
+                else:
+                    event.raw_usage_json = dict(event.raw_usage_json or {})
             event.job_id = job_id or event.job_id
             event.artifact_id = artifact_id or event.artifact_id
             bind_usage_ownership(session, event)
             event.provider_key = provider
             event.model_id = model
-            event.input_tokens = int(usage.get("prompt_tokens") or 0)
-            event.cached_input_tokens = int(usage.get("cached_prompt_tokens") or 0)
-            event.output_tokens = int(usage.get("completion_tokens") or 0)
-            event.cost_usd = cost
-            event.cost_source = ",".join(sources) or None
-            event.raw_usage_json = {
-                "response_count": response_count,
-                "commercial": commercial,
-                "estimated": False,
-                **usage,
-            }
+            event.input_tokens = int(event.input_tokens or 0) + int(
+                usage.get("prompt_tokens") or 0
+            )
+            event.cached_input_tokens = int(event.cached_input_tokens or 0) + int(
+                usage.get("cached_prompt_tokens") or 0
+            )
+            event.output_tokens = int(event.output_tokens or 0) + int(
+                usage.get("completion_tokens") or 0
+            )
+            if cost is not None:
+                event.cost_usd = float(event.cost_usd or 0.0) + cost
+            cost_sources = [item for item in str(event.cost_source or "").split(",") if item]
+            event.cost_source = ",".join(dict.fromkeys([*cost_sources, *sources])) or None
+            raw_usage = event.raw_usage_json
+            raw_usage["response_count"] = (
+                int(raw_usage.get("response_count") or 0) + response_count
+            )
+            raw_usage["commercial"] = commercial
+            raw_usage["estimated"] = False
+            for key, value in usage.items():
+                if isinstance(value, (int, float)) and not isinstance(value, bool):
+                    previous = raw_usage.get(key)
+                    if isinstance(value, float) or isinstance(previous, float):
+                        raw_usage[key] = float(previous or 0.0) + float(value)
+                    else:
+                        raw_usage[key] = int(previous or 0) + int(value)
+                else:
+                    raw_usage[key] = value
+            event.raw_usage_json = raw_usage
 
     @staticmethod
     def _tts_usage_event(
@@ -2164,6 +2199,7 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
             phase: str = "transform",
             usage_stage: str = kind,
             usage_settings: dict[str, Any] = usage_settings,
+            running_total: bool = False,
         ) -> None:
             with checkpoint_lock:
                 is_new = unit_key not in known_keys
@@ -2207,6 +2243,7 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
                 job_id=str(payload.get("_job_id") or "") or None,
                 agent_run_id=started.id,
                 request_key=unit_key,
+                running_total=running_total,
             )
 
         return store, started, persist_checkpoint

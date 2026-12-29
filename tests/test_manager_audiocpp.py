@@ -8,6 +8,7 @@ import threading
 import time
 import unittest
 import zipfile
+from contextlib import closing
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -49,8 +50,8 @@ from pandrator_manager.models import (
 )
 from pandrator_manager.operations.contracts import OperationTaskContext
 from pandrator_manager.operations.handlers import FilesystemTaskHandler
-from pandrator_manager.planning import _approximate_size
 from pandrator_manager.preflight import long_for_windows
+from pandrator_manager.sizes import _approximate_size, _arrived_size
 from pandrator_manager.supervisor import ProcessSupervisor
 from pandrator_manager.tls import select_ca_bundle
 
@@ -1721,6 +1722,7 @@ class FirstSentenceTests(unittest.TestCase):
             self.assertEqual(200, response.status_code)
             self.assertEqual("audio/wav", response.mimetype)
             self.assertTrue(response.data.startswith(b"RIFF"))
+            response.close()
 
     def test_a_server_that_refuses_to_speak_keeps_the_installation(self):
         model_id = "qwen3_tts_1_7b_customvoice_q8_0"
@@ -1761,7 +1763,7 @@ class FirstSentenceTests(unittest.TestCase):
             active = _prepare_speech_slot(application, model_id)
             database = application.context.layout.data / "pandrator.sqlite3"
             database.parent.mkdir(parents=True, exist_ok=True)
-            with sqlite3.connect(database) as connection:
+            with closing(sqlite3.connect(database)) as connection, connection:
                 connection.execute(
                     "CREATE TABLE jobs(id TEXT, kind TEXT, status TEXT, created_at REAL)"
                 )
@@ -1981,6 +1983,8 @@ class FirstSentenceTests(unittest.TestCase):
 class ManagerPlanSizeFormattingTests(unittest.TestCase):
     def test_approximate_size_matches_the_manager_page_format(self):
         self.assertEqual("an unknown amount", _approximate_size(0))
+        self.assertEqual("0 B of 539 MB", _arrived_size(0, 565_385_439))
+        self.assertEqual("6.0 MB", _arrived_size(6 * 1024 * 1024, None))
         self.assertEqual("512 B", _approximate_size(512))
         self.assertEqual("1.5 KB", _approximate_size(1536))
         self.assertEqual("28 GB", _approximate_size(30_448_413_556))

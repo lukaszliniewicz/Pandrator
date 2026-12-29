@@ -1071,11 +1071,6 @@ class ManagerReleasePlanRequest(StrictModel):
     start_after_activation: bool = True
 
 
-class ManagerLegacyImportRequest(StrictModel):
-    source_digest: str = Field(pattern=r"^[0-9a-f]{64}$")
-    confirmed: bool = True
-
-
 class ManagerOperationRequest(StrictModel):
     plan_id: str = Field(min_length=1, max_length=160)
     plan_digest: str = Field(min_length=32, max_length=256)
@@ -2101,7 +2096,6 @@ SCHEMA_MODELS = {
         ManagerDesiredComponentState,
         ManagerPlanRequest,
         ManagerReleasePlanRequest,
-        ManagerLegacyImportRequest,
         ManagerOperationRequest,
         ManagerRuntimeRequest,
         RvcModelUploadRequest,

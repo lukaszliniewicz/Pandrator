@@ -1043,6 +1043,70 @@ class ApiContractTests(unittest.TestCase):
         self.assertEqual([201, 201], sorted(code for code, _ in answers))
         self.assertEqual(answers[0][1]["id"], answers[1][1]["id"])
 
+    def test_one_key_is_not_run_in_two_lock_groups_at_once(self):
+        body = {
+            "kind": "install",
+            "desired": {"silero": DesiredComponentState().model_dump(mode="json")},
+        }
+        entered = threading.Event()
+        release = threading.Event()
+        start_calls: list[str] = []
+        from pandrator_manager.application_runtime import ApplicationRuntime
+
+        original_plan = self.application.plan
+        original_start = ApplicationRuntime.start
+
+        def slow_plan(**kwargs):
+            entered.set()
+            self.assertTrue(release.wait(5))
+            return original_plan(**kwargs)
+
+        def counted_start(runtime):
+            start_calls.append("called")
+            return original_start(runtime)
+
+        answers: list[tuple[str, int, dict]] = []
+        with (
+            mock.patch.object(self.application, "plan", side_effect=slow_plan),
+            mock.patch.object(ApplicationRuntime, "start", counted_start),
+        ):
+            def post(path, payload):
+                response = self.api.test_client().post(
+                    path,
+                    headers={**self.auth, "Idempotency-Key": "one-key"},
+                    json=payload,
+                )
+                answers.append((path, response.status_code, response.get_json()))
+
+            self.addCleanup(release.set)
+            first = threading.Thread(
+                target=post, args=("/v1/plans", body), daemon=True
+            )
+            first.start()
+            self.addCleanup(first.join, 10)
+            self.assertTrue(entered.wait(5))
+            post("/v1/application/start", {})
+            second = threading.Thread(
+                target=post, args=("/v1/plans", body), daemon=True
+            )
+            second.start()
+            self.addCleanup(second.join, 10)
+            time.sleep(0.2)
+            release.set()
+            first.join(10)
+            second.join(10)
+
+        self.assertEqual(start_calls, [])
+        refused = next(item for item in answers if item[0] == "/v1/application/start")
+        self.assertEqual(refused[1], 409)
+        self.assertEqual(
+            refused[2]["error"]["message"],
+            "Idempotency key was already used for a different request.",
+        )
+        plans = [item for item in answers if item[0] == "/v1/plans"]
+        self.assertEqual([item[1] for item in plans], [201, 201])
+        self.assertEqual(plans[0][2]["id"], plans[1][2]["id"])
+
     def test_plans_and_operations_are_exact_and_idempotent(self):
         body = {
             "kind": "install",

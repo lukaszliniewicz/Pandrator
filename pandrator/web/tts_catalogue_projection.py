@@ -9,7 +9,7 @@ from urllib.parse import urlparse
 from pandrator.logic.audio_cpp_catalogue import package_metadata
 from pandrator.logic.tts_language_support import tts_language_support
 from pandrator.logic.tts_model_lifecycle import model_lifecycle, request_address
-from pandrator.logic.tts_provider_profiles import AUDIO_CPP_MODEL_CATALOG
+from pandrator.logic.tts_provider_profiles import AUDIO_CPP_MODEL_CATALOG, AUDIO_CPP_MODEL_PRESETS
 from pandrator.logic.tts_service_identity import normalize_service_id as normalize_service_id
 
 
@@ -705,6 +705,12 @@ def _use_installed_audio_cpp_models(
     }
     service["models"] = models
     service["model_catalog"] = [rows.get(model_id, {"id": model_id}) for model_id in models]
+    # A model omitted by live discovery still owns its built-in preset voices.
+    voice_catalogues = service.get("voice_catalogues")
+    if isinstance(voice_catalogues, dict):
+        for model_id in models:
+            if model_id not in voice_catalogues and model_id in AUDIO_CPP_MODEL_PRESETS:
+                voice_catalogues[model_id] = list(AUDIO_CPP_MODEL_PRESETS[model_id])
     if not compact:
         service["model_catalog"] = _audio_cpp_static_model_catalog(service)
     if default_model and default_model in models:

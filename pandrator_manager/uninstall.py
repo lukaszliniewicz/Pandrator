@@ -69,6 +69,7 @@ from .models import (
     StrictModel,
     TaskState,
 )
+from .processes.assistants import stop_assistant_connections
 from .processes.identity import (
     IdentityInspectionFailed,
     IdentityMismatch,
@@ -1170,6 +1171,7 @@ def _run_uninstall_handoff(
         _tray_stopped, tray_error = stop_tray_background(layout)
         if tray_error:
             raise RuntimeError(tray_error)
+        stop_assistant_connections(layout.root)
         _move_to_quarantine(layout, payload, moved)
         secret = _read_secret(layout, operation_id)
         _write_authenticated(

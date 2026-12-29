@@ -159,13 +159,21 @@
     await load();
   }
 
-  async function test(serviceId: string) {
+  // Saving a service starts its test anew: an answer to an earlier one is about
+  // settings it no longer has.
+  const tests = new Map<string, symbol>();
+
+  async function test(serviceId: string, saved = false) {
     const service = recordById(payload.services, serviceId);
-    if (!service || testing.has(service.id)) return;
+    if (!service || (testing.has(service.id) && !saved)) return;
+    const mine = Symbol(service.id);
+    tests.set(service.id, mine);
+    const current = () => alive && tests.get(service.id) === mine;
+    testing.delete(service.id);
     if (!payload.can_refresh || needsKey(service)) return;
     testing.add(service.id);
     const shows = (answer: TtsService) => {
-      if (alive)
+      if (current())
         payload.services = payload.services.map((item) =>
           item.id === service.id ? answer : item
         );
@@ -177,20 +185,22 @@
       });
       shows(answer.service);
     } catch (caught) {
+      const reason = errorMessage(caught);
       shows({
         ...service,
         online: false,
-        availability_reason: errorMessage(caught)
+        availability_reason: reason,
+        catalogue: service.catalogue && { ...service.catalogue, error: reason }
       });
     } finally {
-      testing.delete(service.id);
+      if (current()) testing.delete(service.id);
     }
   }
 
   async function add(record: TtsService) {
     await persist(saveRecord(records, record));
     adding = false;
-    void test(record.id);
+    void test(record.id, true);
   }
 
   async function saveSettings(
@@ -199,7 +209,7 @@
   ) {
     await persist(saveRecord(records, editedRecord(records, service, changes)));
     editing = null;
-    void test(service.id);
+    void test(service.id, true);
   }
 
   const setUp = (profile: TtsService) =>
@@ -208,7 +218,7 @@
       resetting = null;
       const service = recordById(payload.services, profile.id);
       if (service && needsKey(service)) editing = service;
-      else void test(profile.id);
+      else void test(profile.id, true);
     });
 
   const remove = (service: TtsService) =>

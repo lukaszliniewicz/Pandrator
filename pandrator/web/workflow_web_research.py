@@ -384,6 +384,7 @@ def run_stage_web_research(
                     **settings,
                     "web_research_model": model_name,
                 },
+                running_total=True,
             )
 
         batch_start = 0.02 + (0.16 * batch_index / total_batches)

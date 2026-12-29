@@ -12,7 +12,7 @@ from threading import Event, Lock
 from typing import Any
 
 from pandrator.logic.dubbing.text_units import clean_text
-from pandrator.logic.llm_handler import ChatCompletionResult
+from pandrator.logic.llm_handler import ChatCompletionResult, merge_failed_worker_usage
 
 UnitCompletedCallback = Callable[[str, dict[str, Any]], None]
 
@@ -101,43 +101,41 @@ def _run_batch_pool(
             submit_next()
         while pending:
             done, _ = wait(tuple(pending), return_when=FIRST_COMPLETED)
-            first_error: BaseException | None = None
+            # Several can fail at once, and each may have been paid for.
+            errors: list[BaseException] = []
             for future in done:
                 pending.pop(future, None)
                 try:
-                    result = future.result()
+                    on_result(future.result())
                 except BaseException as error:
-                    if first_error is None:
-                        first_error = error
-                    continue
-                try:
-                    on_result(result)
-                except BaseException as error:
-                    if first_error is None:
-                        first_error = error
-            if first_error is not None:
+                    errors.append(error)
+            if errors:
+                first_error, *failed_workers = errors
                 for future in [item for item in pending if item.done()]:
                     pending.pop(future, None)
                     if future.cancelled():
                         continue
                     try:
                         on_result(future.result())
-                    except BaseException:
-                        pass
+                    except BaseException as worker_error:
+                        failed_workers.append(worker_error)
+                merge_failed_worker_usage(first_error, failed_workers)
                 raise first_error
             while len(pending) < max(1, workers):
                 if not submit_next():
                     break
-    except BaseException:
+    except BaseException as error:
         for future in pending:
             future.cancel()
         executor.shutdown(wait=True, cancel_futures=True)
+        failed_workers = []
         for future in list(pending):
             if future.done() and not future.cancelled():
                 try:
                     on_result(future.result())
-                except BaseException:
-                    pass
+                except BaseException as worker_error:
+                    failed_workers.append(worker_error)
+        merge_failed_worker_usage(error, failed_workers)
         raise
     else:
         executor.shutdown(wait=True)

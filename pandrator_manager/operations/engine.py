@@ -434,7 +434,6 @@ class OperationEngine:
         operation.updated_at = self._now()
         self.store.update_operation(operation)
         self._event(operation, "operation.running", {})
-        absorbed_cancellation = False
         try:
             if plan_touches_audio_cpp(plan):
                 # This check is deliberately inside the existing rollback
@@ -477,10 +476,6 @@ class OperationEngine:
                 )
                 results[task_record.task.id] = completed_record.result
                 execution.prior_results = results
-                if completed_record.task.kind == "speech_check" and completed_record.result.get(
-                    "keep_installation"
-                ):
-                    absorbed_cancellation = True
                 self._update_progress(operation, task_records)
                 if (
                     completed_record.result.get("manager_handoff_pending")
@@ -511,7 +506,7 @@ class OperationEngine:
                         completed_record.result,
                     )
                     return
-            if not absorbed_cancellation and not self._library_upgraded(execution):
+            if not self._library_upgraded(execution):
                 cancellation.raise_if_requested()
             operation.state = OperationState.SUCCEEDED
             operation.progress = 1.0
@@ -785,6 +780,9 @@ class OperationEngine:
         progress.close()
         operation.detail = None
         finished = self._now()
+        keep_installation = bool(
+            isinstance(result, dict) and result.get("keep_installation")
+        )
         self.store.update_operation_task(
             operation.id,
             record.task.id,
@@ -793,6 +791,7 @@ class OperationEngine:
             result=result,
             started_at=now,
             finished_at=finished,
+            consume_cancellation=keep_installation,
         )
         self._event(
             operation,

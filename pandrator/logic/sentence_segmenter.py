@@ -12,6 +12,12 @@ from . import text_pipeline_cache
 from .model_acquisition import ModelAcquisitionDenied
 from .preparation_control import PreparationStopped, raise_if_stopped
 from .sentence_segmenter_assets import (
+    SENTENCE_SEGMENTER_DOWNLOAD_BYTES as SENTENCE_SEGMENTER_DOWNLOAD_BYTES,
+)
+from .sentence_segmenter_assets import (
+    SENTENCE_SEGMENTER_FILE_SIZES as SENTENCE_SEGMENTER_FILE_SIZES,
+)
+from .sentence_segmenter_assets import (
     WTPSPLIT_MODEL as WTPSPLIT_MODEL,
 )
 from .sentence_segmenter_assets import (
@@ -100,11 +106,6 @@ def _get_segmenter():
 
         _SEGMENTER_FAILED_AT = None
         return _SEGMENTER
-
-
-def is_available() -> bool:
-    """Return whether the shared wtpsplit-lite model can be loaded."""
-    return _get_segmenter() is not None
 
 
 class _SegmenterUnavailable(RuntimeError):

@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import os
 import re
+import socket
 import tempfile
 import threading
 import time
@@ -128,6 +129,20 @@ class ArtifactDownloadResult:
 
     path: Path
     cache_reused: bool
+
+
+def _wake_reader(response) -> None:
+    """End a read of ``response`` that waits in another thread."""
+
+    if os.name == "nt":
+        # Windows wakes a waiting read only when the connection is closed.
+        # Taking it out of its owner keeps that one from closing it again.
+        shutdown = getattr(response.raw, "_sock_shutdown", None)
+        connection = getattr(shutdown, "__self__", None)
+        if isinstance(connection, socket.socket):
+            socket.close(connection.detach())
+            return
+    response.raw.shutdown()
 
 
 class ArtifactDownloader:
@@ -634,7 +649,7 @@ class ArtifactDownloader:
                 if response.raw.closed:
                     return
             try:
-                response.raw.shutdown()
+                _wake_reader(response)
             except (OSError, ValueError, RuntimeError):
                 pass
 

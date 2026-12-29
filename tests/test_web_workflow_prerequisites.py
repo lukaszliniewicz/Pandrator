@@ -41,6 +41,7 @@ from pandrator.web.models import (
 from pandrator.web.projects.artifact_identity import resolve_artifact_ownership
 from pandrator.web.projects.identity import create_session_project
 from pandrator.web.settings_policy import BUILTIN_DEFAULTS, adapt_runtime_settings
+from pandrator.web.workflow_fingerprints import _stage_settings_fingerprint
 from pandrator.web.workflow_handlers import WorkflowHandlers
 from pandrator.web.workflow_prerequisites import WorkflowPrerequisiteService
 from pandrator.web.workspace_settings import WorkspaceSettingsService
@@ -906,3 +907,17 @@ def test_a_cleaned_text_ignores_settings_of_later_steps(owner: Any, graph: Graph
 
     save_again(graph, "text", {"remove_footnotes": False})
     assert freshness_entry(owner, "clean_source")["changed_fields"] == ["remove_footnotes"]
+
+
+def test_a_text_cleaned_in_one_phase_is_not_taken_for_all_of_them() -> None:
+    def fingerprint(**settings: Any) -> dict[str, Any]:
+        return _stage_settings_fingerprint("clean_source", {"agentic": True, "model_name": "m", **settings})
+
+    every_phase = fingerprint()
+    assert fingerprint(phase_names=[]) == every_phase
+    assert fingerprint(phase_names=["metadata"]) == fingerprint(phase_names=["metadata"])
+    assert fingerprint(phase_names=["metadata"]) != every_phase
+    # Without a model there are no phases.
+    assert _stage_settings_fingerprint(
+        "clean_source", {"phase_names": ["metadata"]}
+    ) == _stage_settings_fingerprint("clean_source", {})

@@ -1,3 +1,4 @@
+import importlib
 import os
 import shutil
 import subprocess
@@ -62,6 +63,19 @@ def _ffmpeg_supports_subtitles_filter(ffmpeg_executable: str) -> bool:
     return supported
 
 
+def _packaged_ffmpeg() -> str | None:
+    """The FFmpeg of the ``imageio-ffmpeg`` package, installed on Windows only.
+
+    conda-forge builds FFmpeg for Windows without libass, so the one everything
+    else runs with cannot draw subtitles into a picture there.
+    """
+
+    try:
+        return str(importlib.import_module("imageio_ffmpeg").get_ffmpeg_exe())
+    except (ImportError, RuntimeError):
+        return None
+
+
 def _discover_ffmpeg_candidates() -> list[str]:
     candidates: list[str] = []
 
@@ -80,6 +94,10 @@ def _discover_ffmpeg_candidates() -> list[str]:
     candidates.append("ffmpeg")
 
     if os.name == "nt":
+        packaged_ffmpeg = _packaged_ffmpeg()
+        if packaged_ffmpeg:
+            candidates.append(packaged_ffmpeg)
+
         try:
             where_result = subprocess.run(
                 ["where.exe", "ffmpeg"],

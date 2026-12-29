@@ -847,6 +847,101 @@ def test_failed_audio_model_request_keeps_its_spent_usage(case, monkeypatch):
     assert failed["cost"]["amount"] == 0.07
 
 
+def test_cancelled_audio_model_request_keeps_its_spent_usage(case, monkeypatch):
+    from pandrator.logic.llm_handler import ChatCompletionResult
+    from tests.test_project_copy_jobs import _token
+
+    case.source_workspace = case.workspace_id
+    case.destination = case.workspace_id
+    with case.database.immediate_session() as session:
+        destination = m.Workspace(id=new_id(), kind="team", name="Other namespace")
+        session.add(destination)
+        session.flush()
+        case.destination = destination.id
+        provider = m.Provider(
+            workspace_id=case.workspace_id,
+            kind="llm",
+            provider_key="openai",
+            label="Synthetic audio",
+            enabled=True,
+        )
+        session.add(provider)
+        session.flush()
+        model = m.ProviderModel(
+            provider_id=provider.id,
+            model_id="synthetic-audio",
+            is_active=True,
+            input_modalities_json=["audio"],
+            revision=1,
+        )
+        session.add(model)
+        session.flush()
+        model_id = model.id
+    case.target = case.services.identity.snapshot(
+        observed_origin="http://localhost"
+    ).model_dump(mode="json")
+    case.actor = actor_from_principal(_token(case, client=True))
+    evidence_id, job_id = admit(case, routes=["audio_llm"], audio_model_ids=[model_id])
+    runtime = {
+        "record_id": model_id,
+        "model_id": "synthetic-audio",
+        "provider_id": provider.id,
+        "provider_key": "openai",
+        "provider_label": "Synthetic audio",
+        "canonical_model": "openai/synthetic-audio",
+        "resolved_model": "openai/synthetic-audio",
+        "llm_settings": {"temperature": 0.0},
+        "openai_compatible_custom": False,
+    }
+    monkeypatch.setattr(
+        case.services.subtitle_evidence,
+        "_audio_model_runtime",
+        lambda model_record_id, *, session_id: runtime,
+        raising=False,
+    )
+    def make_clip(_source, directory, basename, *_args, **_kwargs):
+        path = Path(directory) / f"{basename}.wav"
+        path.write_bytes(b"RIFF synthetic clip")
+        return str(path)
+
+    monkeypatch.setattr(
+        "pandrator.web.subtitle_evidence.extract_audio_excerpt", make_clip
+    )
+    partial = ChatCompletionResult(
+        model="openai/synthetic-audio",
+        usage={
+            "prompt_tokens": 6,
+            "completion_tokens": 2,
+            "provider_response_count": 1,
+        },
+        cost=0.07,
+        cost_source="response_usage",
+    )
+
+    calls = []
+
+    def cancelled_with_usage(*_args, **kwargs):
+        calls.append(1)
+        cancel_event = kwargs.get("cancel_event")
+        case.services.jobs.request_cancel(job_id)
+        assert cancel_event is not None and cancel_event.wait(5)
+        error = InterruptedError("The language model request was cancelled.")
+        error.result = partial
+        raise error
+
+    monkeypatch.setattr(
+        "pandrator.web.subtitle_evidence.transcribe_audio_evidence",
+        cancelled_with_usage,
+    )
+    work(case)
+    assert len(calls) == 1
+    assert case.services.jobs.get(job_id).status == "canceled"
+    failed = record(case, evidence_id).candidates_json[0]
+    assert failed["status"] == "failed"
+    assert failed["usage"]["provider_response_count"] == 1
+    assert failed["cost"]["amount"] == 0.07
+
+
 def test_local_evidence_route_claims_the_accelerator_and_a_cloud_route_does_not(case):
     _cloud_evidence, cloud_id = admit(case, routes=["azure_mai_transcribe_2"])
     _local_evidence, local_id = admit(case, routes=["whisper"])

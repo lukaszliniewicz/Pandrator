@@ -450,7 +450,7 @@ def clean_source(
                 _record_spent_cleaning_usage(
                     context,
                     session_id=session_id,
-                    job_id=job_id,
+                    job_id=str(payload.get("_job_id") or "") or None,
                     model_name=model_name,
                     result=getattr(error, "result", None),
                 )

@@ -276,6 +276,13 @@ export async function installManagerFixture(page: Page) {
       await fulfillJson(route, { items: [] });
     } else if (path === '/v1/activity') {
       await fulfillJson(route, { items: [] });
+    } else if (path === '/v1/doctor/library') {
+      await fulfillJson(route, {
+        running: false,
+        finished_at: null,
+        estimated_percent: null,
+        result: null
+      });
     } else if (path === '/v1/releases') {
       await fulfillJson(route, { items: [], current: {} });
     } else if (path.startsWith('/v1/runtime/')) {

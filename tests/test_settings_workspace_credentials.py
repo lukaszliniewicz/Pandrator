@@ -263,8 +263,8 @@ def test_saving_a_built_in_speech_service_stores_only_person_fields(
         "own_price": True,
     }
     audio_read = read["audio_cpp"]
-    assert all(model in audio_read["models"] for model in fresh["audio_cpp"]["models"])
-    assert "hand_typed_model" in audio_read["models"]
+    # What audio.cpp offers depends on what is installed beside it.
+    assert audio_read["models"] == ["hand_typed_model"]
     assert audio_read["default_model"] == "hand_typed_model"
     assert audio_read["model_catalog"] == fresh["audio_cpp"]["model_catalog"]
     custom_rows = read["my-custom-tts"]["model_catalog"]

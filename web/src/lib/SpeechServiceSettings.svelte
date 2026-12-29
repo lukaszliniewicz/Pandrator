@@ -11,6 +11,7 @@
   import { modalDialog } from './modal-dialog';
   import ParameterLabel from './ParameterLabel.svelte';
   import SettingField from './SettingField.svelte';
+  import { changedFields } from './service-changes';
   import { numberPresentation, settingLabel } from './settings-fields';
   import { sharedKeyNote } from './shared-keys';
 
@@ -144,12 +145,12 @@
   let vertexProject = $state(String(opened.vertex_project ?? ''));
   let vertexLocation = $state(String(opened.vertex_location ?? ''));
   let backend = $state<CredentialBackend>(existingBackend);
-  let reference = $state(
+  const referenceBefore =
     opened.credential_reference ??
-      (existingBackend === 'environment'
-        ? String(before?.secret_ref ?? '').slice('env:'.length)
-        : '')
-  );
+    (existingBackend === 'environment'
+      ? String(before?.secret_ref ?? '').slice('env:'.length)
+      : '');
+  let reference = $state(referenceBefore);
   let secret = $state('');
   let deletePrevious = $state(false);
   let removeKey = $state(false);
@@ -180,6 +181,8 @@
   // Only what was changed: the rest keeps coming from this version's catalogue.
   function changes(): Partial<TtsService> {
     const own = lines(ownText);
+    const gone = ownBefore.filter((item) => !own.includes(item));
+    const added = own.filter((item) => !ownBefore.includes(item));
     const changed: Partial<TtsService> = {};
     if (mode !== (opened.connection_mode ?? 'external'))
       changed.connection_mode = mode;
@@ -188,18 +191,41 @@
     if (mode === 'managed_local')
       changed.managed_service_id = opened.managed_service_id;
     if (model !== modelBefore) changed.default_model = model;
-    if (JSON.stringify(settings) !== JSON.stringify(opened.settings ?? {}))
-      changed.settings = $state.snapshot(settings);
-    if (own.join('\n') !== ownBefore.join('\n'))
+    Object.assign(
+      changed,
+      changedFields(
+        { settings: opened.settings ?? {} },
+        { settings: $state.snapshot(settings) }
+      )
+    );
+    if (gone.length || added.length)
       changed.models = [
-        ...(before?.models ?? []).filter((item) => listed.includes(item)),
-        ...own
+        ...(saved?.models ?? ownBefore).filter(
+          (item) => !gone.includes(item) && !added.includes(item)
+        ),
+        ...added
       ];
-    if (kind === 'vertex_ai') {
-      changed.vertex_project = vertexProject.trim();
-      changed.vertex_location = vertexLocation.trim();
-    }
+    if (kind === 'vertex_ai')
+      Object.assign(
+        changed,
+        changedFields(
+          {
+            vertex_project: String(opened.vertex_project ?? ''),
+            vertex_location: String(opened.vertex_location ?? '')
+          },
+          {
+            vertex_project: vertexProject.trim(),
+            vertex_location: vertexLocation.trim()
+          }
+        )
+      );
     if (removeKey) return { ...changed, clear_api_key: true };
+    const keyChanged =
+      backend !== existingBackend ||
+      reference.trim() !== referenceBefore.trim() ||
+      deletePrevious ||
+      Boolean(secret.trim());
+    if (!keyChanged) return changed;
     return {
       ...changed,
       credential_backend: backend,

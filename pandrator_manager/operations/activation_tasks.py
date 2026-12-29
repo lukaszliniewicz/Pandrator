@@ -190,7 +190,10 @@ class ComponentActivationTasks(ComponentSourceTasks):
             if staged.exists():
                 # The program is the same; what starts it can be newer.
                 for relative in generated_runtime_files(definition.id):
-                    os.replace(staged / relative, destination / relative)
+                    source, target = staged / relative, destination / relative
+                    # An attempt that was cut off may have moved it already.
+                    if source.exists() or not target.exists():
+                        os.replace(source, target)
                 shutil.rmtree(staged)
         else:
             os.replace(staged, destination)

@@ -67,11 +67,14 @@ from .processes.identity import (
 )
 from .releases.handoff import (
     ManagerHandoffCoordinator,
+    _handoff_helper_alive,
     _mark_handoff_failed,
     cleanup_manager_helpers,
     handoff_descriptor_path,
+    manager_handoff_is_waiting,
     pending_handoffs,
     read_handoff,
+    restore_manager_pointer,
     run_handoff,
     set_aside_handoff_descriptor,
     set_aside_handoff_directory,
@@ -521,22 +524,6 @@ def create_manager_server(api: Any, exposure: EndpointExposure) -> _ApiServer:
     )
 
 
-def _handoff_helper_alive(layout: WorkspaceLayout, operation_id: str) -> bool:
-    lock_path = handoff_descriptor_path(layout, operation_id).with_suffix(".lock")
-    try:
-        owner = json.loads(lock_path.read_text(encoding="ascii").strip())
-        pid = int(owner["pid"])
-        created = float(owner["create_time"])
-        process = psutil.Process(pid)
-        return abs(process.create_time() - created) <= 0.01
-    except psutil.NoSuchProcess:
-        return False
-    except psutil.AccessDenied:
-        return True
-    except (OSError, KeyError, TypeError, ValueError, json.JSONDecodeError):
-        return False
-
-
 def _recorded_manager_alive(layout: WorkspaceLayout) -> bool:
     try:
         descriptor = ConnectionDescriptor.model_validate_json(
@@ -684,21 +671,10 @@ def _pending_manager_handoffs_oldest_first(layout: WorkspaceLayout) -> list[str]
     return [operation_id for _created, operation_id in ordered]
 
 
-def _manager_handoff_is_waiting(layout: WorkspaceLayout, operation_id: str) -> bool:
-    if _handoff_helper_alive(layout, operation_id):
-        return True
-    try:
-        read_handoff(layout, operation_id)
-        store = ManagerStore(layout.database)
-        operation = store.get_operation(operation_id)
-    except Exception:
-        return False
-    return operation.state == OperationState.HANDOFF_PENDING
-
-
 def _restore_migrated_manager_database(
     layout: WorkspaceLayout,
     operation_id: str,
+    payload: Any,
 ) -> tuple[ManagerStore | None, Any, str]:
     """Put back the snapshot of a Manager database migrated by a newer one."""
     backup = layout.require_within(
@@ -709,6 +685,7 @@ def _restore_migrated_manager_database(
         return None, None, ""
     try:
         _restore_sqlite(backup, layout.database)
+        restore_manager_pointer(layout, payload)
         store = ManagerStore(layout.database)
         _mark_handoff_failed(
             store,
@@ -774,6 +751,7 @@ def _resolve_manager_handoff(
         store, operation, restore_error = _restore_migrated_manager_database(
             layout,
             operation_id,
+            payload,
         )
         if store is not None:
             store_error = ""
@@ -816,7 +794,7 @@ def run_daemon(
         manager_pending = _pending_manager_handoffs_oldest_first(layout)
         uninstall_pending = pending_uninstalls(layout)
         if uninstall_pending and any(
-            _manager_handoff_is_waiting(layout, operation_id)
+            manager_handoff_is_waiting(layout, operation_id)
             for operation_id in manager_pending
         ):
             raise RuntimeError(
@@ -840,7 +818,7 @@ def run_daemon(
         handled: int | None = None
         waiting: list[str] = []
         for operation_id in manager_pending:
-            if _manager_handoff_is_waiting(layout, operation_id):
+            if manager_handoff_is_waiting(layout, operation_id):
                 waiting.append(operation_id)
                 continue
             resolved = _resolve_manager_handoff(layout, operation_id)

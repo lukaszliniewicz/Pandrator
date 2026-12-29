@@ -1204,7 +1204,9 @@ def _merge_service_config(
 
     models = _parse_model_list(raw_record.get("models", []), provider_key)
     if models:
-        if first_class and not custom_adapter_override:
+        # What audio.cpp offers depends on what is installed beside it, so its
+        # saved list stands; the others also get the models of this version.
+        if first_class and service_id != "audio_cpp" and not custom_adapter_override:
             current_models = record.get("models")
             if isinstance(current_models, list):
                 models = _dedupe_ordered([*current_models, *models])

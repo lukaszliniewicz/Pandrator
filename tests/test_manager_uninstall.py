@@ -1,6 +1,8 @@
 import hashlib
 import json
 import os
+import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -8,10 +10,12 @@ import time
 import unittest
 import zipfile
 from collections.abc import Callable
+from contextlib import closing
 from pathlib import Path
 from unittest import mock
 
 import pandrator_manager.control_files as control_files_module
+import pandrator_manager.legacy_data as legacy_data_module
 import pandrator_manager.lifecycle as lifecycle_module
 import pandrator_manager.operations.uninstall_tasks as uninstall_tasks_module
 import pandrator_manager.uninstall as uninstall_module
@@ -648,7 +652,7 @@ class ManagerUninstallTests(unittest.TestCase):
 
     @unittest.skipIf(os.name == "nt", "requires portable symlink creation")
     def test_a_linked_inventory_item_stays_in_place_and_is_listed(self):
-        elsewhere = self.layout.root / "legacy-drive"
+        elsewhere = Path(self.temporary.name) / "legacy-drive"
         elsewhere.mkdir()
         (elsewhere / "model.bin").write_bytes(b"models")
         link = self.layout.root / "models"
@@ -662,6 +666,269 @@ class ManagerUninstallTests(unittest.TestCase):
         self.assertTrue(link.is_symlink())
         self.assertFalse((self.layout.data / "models" / "model.bin").exists())
         self.assertEqual((elsewhere / "model.bin").read_bytes(), b"models")
+
+    @unittest.skipIf(os.name == "nt", "requires portable symlink creation")
+    def test_data_under_a_folder_that_leads_out_stays_there_and_is_listed(self):
+        elsewhere = Path(self.temporary.name) / "other-installation"
+        (elsewhere / "models").mkdir(parents=True)
+        (elsewhere / "models" / "model.bin").write_bytes(b"models")
+        link = self.layout.root / "Pandrator"
+        link.symlink_to(elsewhere, target_is_directory=True)
+
+        inventory = legacy_data_inventory(self.layout)
+        self.assertEqual(inventory.as_dict()["links"], [str(link)])
+        result = reconcile_legacy_data(self.layout, inventory=inventory)
+        self.assertEqual(result["created"], [])
+        self.assertFalse((self.layout.data / "models" / "model.bin").exists())
+
+    @unittest.skipIf(os.name == "nt", "requires portable symlink creation")
+    def test_the_stock_model_is_left_out_behind_a_link_too(self):
+        stock = "tts_models--multilingual--multi-dataset--xtts_v2"
+        cache = self.layout.root / "cache-of-models" / "stock"
+        cache.mkdir(parents=True)
+        (cache / "model.pth").write_bytes(b"the downloaded model")
+        models = self.layout.root / "xtts2_api" / "xtts_models"
+        (models / "MyVoice").mkdir(parents=True)
+        (models / "MyVoice" / "model.pth").write_bytes(b"trained")
+        (models / stock).symlink_to(cache, target_is_directory=True)
+
+        reconcile_legacy_data(
+            self.layout, inventory=legacy_data_inventory(self.layout)
+        )
+        copied = self.layout.data / "models" / "xtts"
+        self.assertTrue((copied / "MyVoice" / "model.pth").is_file())
+        self.assertFalse((copied / stock).exists())
+
+    def test_a_library_left_in_the_middle_of_a_change_is_copied_without_it(self):
+        folder = Path(self.temporary.name) / "interrupted"
+        folder.mkdir()
+        library = folder / "pandrator.sqlite3"
+        with closing(sqlite3.connect(library)) as database:
+            database.execute("PRAGMA journal_mode=DELETE")
+            database.execute("CREATE TABLE kept (value TEXT)")
+            database.executemany(
+                "INSERT INTO kept VALUES (?)", [("before",)] * 2_000
+            )
+            database.commit()
+            # A small cache makes SQLite write the change before its commit.
+            database.execute("PRAGMA cache_size=1")
+            database.execute("UPDATE kept SET value = 'half done'")
+            left = Path(self.temporary.name) / "left"
+            left.mkdir()
+            for path in (library, Path(f"{library}-journal")):
+                shutil.copyfile(path, left / path.name)
+            database.rollback()
+        source = left / library.name
+        before = source.read_bytes()
+
+        destination = Path(self.temporary.name) / "copy" / library.name
+        legacy_data_module._copy_file(source, destination)
+
+        with closing(sqlite3.connect(destination)) as database:
+            values = database.execute("SELECT DISTINCT value FROM kept").fetchall()
+        self.assertEqual(values, [("before",)])
+        self.assertEqual(source.read_bytes(), before)
+        self.assertEqual(
+            [path.name for path in destination.parent.iterdir()], [library.name]
+        )
+
+    @unittest.skipIf(os.name == "nt", "requires portable symlink creation")
+    def test_a_link_inside_the_workspace_is_followed(self):
+        training = self.layout.root / "Pandrator" / "trained"
+        training.mkdir(parents=True)
+        (training / "voice.pth").write_bytes(b"trained model")
+        link = self.layout.root / "models"
+        link.symlink_to(training, target_is_directory=True)
+
+        inventory = legacy_data_inventory(self.layout)
+        self.assertIn(str(link), inventory.as_dict()["links"])
+        result = reconcile_legacy_data(self.layout, inventory=inventory)
+        self.assertEqual(
+            (self.layout.data / "models" / "voice.pth").read_bytes(),
+            b"trained model",
+        )
+        self.assertIn(str(link), result["links"])
+
+    @unittest.skipIf(os.name == "nt", "requires portable symlink creation")
+    def test_a_link_to_another_inventory_item_does_not_hide_it(self):
+        repository = self.layout.root / "Pandrator"
+        models = repository / "models"
+        models.mkdir(parents=True)
+        (models / "voice.pth").write_bytes(b"trained model")
+        link = self.layout.root / "models"
+        link.symlink_to(models, target_is_directory=True)
+
+        inventory = legacy_data_inventory(self.layout)
+        self.assertIn(str(link), inventory.as_dict()["links"])
+        self.assertEqual({item.source for item in inventory.items}, {link, models})
+        result = reconcile_legacy_data(self.layout, inventory=inventory)
+        self.assertEqual(
+            (self.layout.data / "models" / "voice.pth").read_bytes(),
+            b"trained model",
+        )
+        self.assertEqual(result["conflicts"], [])
+
+    @unittest.skipIf(os.name == "nt", "Windows has no links that lead to themselves")
+    def test_a_link_that_leads_to_itself_does_not_stop_the_inventory(self) -> None:
+        models = self.layout.root / "Pandrator" / "models"
+        models.mkdir(parents=True)
+        (models / "voice.bin").write_bytes(b"voice")
+        (models / "broken").symlink_to("broken")
+        outputs = self.layout.root / "Pandrator" / "Outputs"
+        outputs.symlink_to("Outputs")
+
+        inventory = legacy_data_inventory(self.layout)
+
+        self.assertIn(str(models / "broken"), inventory.links)
+        self.assertIn(str(outputs), inventory.links)
+        reconcile_legacy_data(self.layout, inventory=inventory)
+        self.assertEqual(
+            (self.layout.data / "models" / "voice.bin").read_bytes(), b"voice"
+        )
+
+    @unittest.skipIf(os.name == "nt", "requires portable symlink creation")
+    def test_links_inside_an_item_do_not_loop_and_file_links_are_copied(self):
+        models = self.layout.root / "models"
+        trained = models / "trained"
+        trained.mkdir(parents=True)
+        (trained / "voice.pth").write_bytes(b"trained model")
+        (models / "back").symlink_to(models, target_is_directory=True)
+        (models / "alias.pth").symlink_to(trained / "voice.pth")
+
+        inventory = legacy_data_inventory(self.layout)
+        reconcile_legacy_data(self.layout, inventory=inventory)
+        self.assertEqual(
+            (self.layout.data / "models" / "trained" / "voice.pth").read_bytes(),
+            b"trained model",
+        )
+        self.assertEqual(
+            (self.layout.data / "models" / "alias.pth").read_bytes(),
+            b"trained model",
+        )
+        self.assertFalse((self.layout.data / "models" / "back").exists())
+
+    @unittest.skipIf(os.name == "nt", "requires portable symlink creation")
+    def test_preserve_data_uninstall_saves_a_model_reached_through_a_link(self):
+        legacy = self.layout.root / "Pandrator"
+        trained = legacy / "trained"
+        trained.mkdir(parents=True)
+        (trained / "voice.pth").write_bytes(b"trained model")
+        (legacy / "models").symlink_to(trained, target_is_directory=True)
+        self.application.store.record_owned_path(
+            legacy,
+            owner_kind="legacy_component",
+            owner_id="pandrator",
+            evidence={"markers": ["Pandrator/pyproject.toml"]},
+        )
+
+        plan = self._plan()
+        operation = self._pending_operation(plan)
+        with mock.patch.object(
+            uninstall_module,
+            "_wait_for_old_manager",
+        ):
+            result = uninstall_module.run_uninstall_handoff(
+                self.layout.workspace,
+                operation.id,
+            )
+        self.assertEqual(result, 0)
+        self.assertFalse(legacy.exists())
+        self.assertEqual(
+            (self.layout.data / "models" / "voice.pth").read_bytes(),
+            b"trained model",
+        )
+        clear_uninstall_status(self.layout, operation.id)
+
+    @unittest.skipIf(os.name == "nt", "requires portable symlink creation")
+    def test_an_item_link_to_a_file_inside_the_workspace_is_copied(self):
+        (self.layout.root / "Pandrator").mkdir(parents=True)
+        target = self.layout.root / "Pandrator" / "other.json"
+        target.write_bytes(b'{"old": true}')
+        link = self.layout.root / "config.json"
+        link.symlink_to(target)
+
+        inventory = legacy_data_inventory(self.layout)
+        self.assertIn(str(link), inventory.as_dict()["links"])
+        reconcile_legacy_data(self.layout, inventory=inventory)
+        self.assertEqual(
+            (self.layout.data / "config.json").read_bytes(),
+            b'{"old": true}',
+        )
+        self.assertGreaterEqual(inventory.size_bytes, len(b'{"old": true}'))
+        first_digest = inventory.revision_digest
+        target.write_bytes(b'{"updated": true}')
+        second = legacy_data_inventory(self.layout)
+        self.assertGreaterEqual(second.size_bytes, len(b'{"updated": true}'))
+        self.assertNotEqual(first_digest, second.revision_digest)
+
+    @unittest.skipIf(os.name == "nt", "requires portable symlink creation")
+    def test_a_file_link_inside_an_item_uses_the_target_fingerprint(self):
+        models = self.layout.root / "models"
+        models.mkdir()
+        target = self.layout.root / "Pandrator" / "trained" / "voice.pth"
+        target.parent.mkdir(parents=True)
+        target.write_bytes(b"trained model")
+        (models / "alias.pth").symlink_to(target)
+
+        first = legacy_data_inventory(self.layout)
+        self.assertEqual(first.size_bytes, len(b"trained model"))
+        target.write_bytes(b"trained model with more bytes")
+        second = legacy_data_inventory(self.layout)
+        self.assertEqual(second.size_bytes, len(b"trained model with more bytes"))
+        self.assertNotEqual(first.revision_digest, second.revision_digest)
+
+    @unittest.skipIf(os.name == "nt", "requires portable symlink creation")
+    def test_broken_links_inside_the_workspace_are_listed_and_left(self):
+        link = self.layout.root / "models"
+        link.symlink_to(self.layout.root / "missing")
+        outputs = self.layout.root / "Pandrator" / "Outputs"
+        outputs.mkdir(parents=True)
+        dangling = outputs / "dangling"
+        dangling.symlink_to(self.layout.root / "also-missing")
+
+        inventory = legacy_data_inventory(self.layout)
+        self.assertIn(str(link), inventory.as_dict()["links"])
+        self.assertIn(str(dangling), inventory.as_dict()["links"])
+        result = reconcile_legacy_data(self.layout, inventory=inventory)
+        self.assertEqual(result["created"], [])
+        self.assertIn(str(link), result["links"])
+        self.assertIn(str(dangling), result["links"])
+
+    @unittest.skipIf(os.name == "nt", "requires portable symlink creation")
+    def test_links_to_ancestors_or_the_data_folder_are_not_followed(self):
+        models = self.layout.root / "Pandrator" / "models"
+        models.mkdir(parents=True)
+        (models / "up").symlink_to(self.layout.root)
+        (models / "to-data").symlink_to(self.layout.data)
+        external = self.layout.root / "Pandrator" / "external"
+        external.mkdir()
+        (external / "into-data").symlink_to(self.layout.data)
+        (self.layout.data / "keep.txt").write_text("data", encoding="utf-8")
+        link = self.layout.root / "models"
+        link.symlink_to(external)
+
+        inventory = legacy_data_inventory(self.layout)
+        result = reconcile_legacy_data(self.layout, inventory=inventory)
+        self.assertEqual(result["created"], [])
+        self.assertIn(str(link), result["links"])
+        self.assertIn(str(external / "into-data"), result["links"])
+        self.assertEqual(
+            (self.layout.data / "keep.txt").read_text(encoding="utf-8"),
+            "data",
+        )
+        self.assertFalse((self.layout.data / "Pandrator").exists())
+        self.assertFalse((self.layout.data / "models" / "up").exists())
+        self.assertFalse((self.layout.data / "models" / "to-data").exists())
+
+        inventory = legacy_data_inventory(self.layout)
+        (models / "up").unlink()
+        (models / "to-data").unlink()
+        link.unlink()
+        link.symlink_to(models, target_is_directory=True)
+        result = reconcile_legacy_data(self.layout)
+        self.assertEqual(result["created"], [])
+        self.assertIn(str(link), result["links"])
+        self.assertFalse((self.layout.data / "Pandrator").exists())
 
     def test_default_plan_preserves_data_and_purge_needs_second_confirmation(self):
         preserved = self._plan()

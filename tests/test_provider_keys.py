@@ -469,6 +469,22 @@ def test_an_own_server_keeps_its_own_key_when_its_address_changes(
     assert _key_sent_to(web, other_endpoint, own["id"]) == ["sk-own-server-key"]
 
 
+def test_an_own_server_keeps_the_variable_that_was_named_for_it(
+    web, endpoint, other_endpoint, monkeypatch
+):
+    monkeypatch.setenv("OWN_SERVER_KEY", "sk-from-the-environment")
+    own = web.provider(
+        label="Own",
+        base_url=endpoint.url,
+        options={"is_custom": True},
+        credential_backend="environment",
+        credential_reference="OWN_SERVER_KEY",
+    )
+    moved = web.patch(f"/providers/{own['id']}", own["revision"], base_url=other_endpoint.url)
+    assert moved["credential_configured"]
+    assert _key_sent_to(web, other_endpoint, own["id"]) == ["sk-from-the-environment"]
+
+
 def test_a_service_keeps_its_key_when_its_address_changes(web, endpoint, other_endpoint):
     service = web.provider(
         label="Service",
@@ -570,6 +586,32 @@ def _use_the_key_of_the_service(web, provider):
     """What 0.21.0 stored for a connection that was not marked as custom."""
     with web.database.session() as session:
         session.get(Provider, provider["id"]).secret_ref = "db:shared:openai"
+
+
+def test_a_shared_service_key_does_not_follow_a_connection_to_another_server(
+    web, endpoint
+):
+    openai = web.provider(
+        label="OpenAI", base_url="https://api.openai.com/v1", api_key="sk-saved-for-openai"
+    )
+    marked = web.patch(
+        f"/providers/{openai['id']}", openai["revision"], options={"is_custom": True}
+    )
+    with web.database.session() as session:
+        assert session.get(Provider, openai["id"]).secret_ref == "db:shared:openai"
+
+    moved = web.patch(
+        f"/providers/{openai['id']}", marked["revision"], base_url=endpoint.url
+    )
+    assert not moved["credential_configured"]
+    assert moved["previous_credential_retained"]
+    assert moved["credential_message"] == (
+        "The saved key belongs to https://api.openai.com:443. "
+        f"Enter the key for {_origin(endpoint.url)}."
+    )
+    assert _key_sent_to(web, endpoint, openai["id"]) == [llm_handler.PLACEHOLDER_API_KEY]
+    service = web.provider(label="OpenAI again")
+    assert service["credential_configured"]
 
 
 def test_a_key_entered_for_a_server_before_0_21_1_stays_with_it(web, endpoint):

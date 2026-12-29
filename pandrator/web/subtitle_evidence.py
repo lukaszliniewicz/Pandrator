@@ -1626,10 +1626,11 @@ class SubtitleEvidenceService:
         clip_artifact_id: str | None,
         *,
         _execution: EvidenceExecution | None = None,
+        allow_cancelled: bool = False,
     ) -> None:
         with self.database.immediate_session() as session:
             if _execution is not None:
-                _execution.check_in_session(session)
+                _execution.check_in_session(session, allow_cancelled=allow_cancelled)
             evidence = session.get(SubtitleEvidence, evidence_id)
             if evidence is None:
                 raise KeyError(evidence_id)
@@ -2268,7 +2269,7 @@ class SubtitleEvidenceService:
                     if _execution is not None:
                         if isinstance(error, (AccessDenied, ActorAuthorizationDenied)):
                             raise
-                        _execution.check()
+                        _execution.check_receipt()
                     failed_candidate: dict[str, Any] = {
                         "id": self._candidate_id("audio_llm"),
                         "route": "audio_llm",
@@ -2294,7 +2295,11 @@ class SubtitleEvidenceService:
                         )
                     candidates.append(failed_candidate)
                     self._persist_candidates(
-                        evidence_id, candidates, clip_artifact.id, _execution=_execution
+                        evidence_id,
+                        candidates,
+                        clip_artifact.id,
+                        _execution=_execution,
+                        allow_cancelled=True,
                     )
                     if isinstance(error, InterruptedError):
                         raise

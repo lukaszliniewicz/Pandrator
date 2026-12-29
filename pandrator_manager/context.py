@@ -251,8 +251,12 @@ class WorkspaceLayout:
 
     @staticmethod
     def contains(root: Path, candidate: Path) -> bool:
-        root = _resolved(root)
-        candidate = _resolved(candidate)
+        try:
+            root = _resolved(root)
+            candidate = _resolved(candidate)
+        except (OSError, RuntimeError):
+            # A link that only leads back to itself leads nowhere.
+            return False
         try:
             return os.path.commonpath((str(root), str(candidate))) == str(root)
         except ValueError:

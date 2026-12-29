@@ -72,6 +72,14 @@ def _block_end_keys(plan: Any) -> dict[str, Any]:
     }
 
 
+def _spans_signature(spans: Any) -> list[tuple[str, int]]:
+    """Which reviewed pronunciations, in which revision, a wording was made with."""
+    return sorted(
+        (str(span.get("entry_id") or ""), int(span.get("entry_revision") or 0))
+        for span in spans or []
+    )
+
+
 def _plan_with_current_block_end(plan: Any, current: Any) -> dict[str, Any]:
     """``plan`` with the block's end keys taken from ``current``, the plan the block holds now.
 
@@ -979,7 +987,9 @@ def optimize_generation_texts(
     stored_mode = str(resolved.get("speech_optimization_mode") or "").strip().lower()
     legacy_rewrites = stored_mode in {"", "legacy"}
     speech_mode = speech_optimization_mode(resolved)
-    from .speech_planning import SPEECH_PROMPT_REVISION
+    from pandrator.logic.dubbing.text_units import clean_text
+
+    from .speech_planning import SPEECH_PROMPT_REVISION, reviewed_spans
 
     default_language = str(
         resolved.get("language")
@@ -1037,15 +1047,10 @@ def optimize_generation_texts(
         )
         known_by_position[position] = known
         source_hash = context._optimization_text_hash(text)
-        plan_source_hash = context._optimization_text_hash(" ".join(text.split()))
+        plan_source_hash = context._optimization_text_hash(clean_text(text))
         plan = dict(state.get("speech_plan") or {})
-        current_known_signature = sorted(
-            (str(item.get("id") or ""), int(item.get("revision") or 0)) for item in known
-        )
-        planned_known_signature = sorted(
-            (str(item.get("entry_id") or ""), int(item.get("entry_revision") or 0))
-            for item in list(plan.get("known_pronunciations") or [])
-        )
+        current_known_signature = _spans_signature(reviewed_spans(text, known))
+        planned_known_signature = _spans_signature(plan.get("known_pronunciations"))
         persisted_language = str(plan.get("language") or "").strip()
         persisted_voice_language = str(plan.get("voice_language") or "").strip()
         plan_context_matches = True
@@ -1065,6 +1070,7 @@ def optimize_generation_texts(
                 and persisted_language.casefold() == language.casefold()
                 and persisted_voice_language.casefold() == voice_language.casefold()
             )
+        compiled_with_pronunciations = False
         reusable = bool(
             state
             and state.get("optimized_text")
@@ -1077,6 +1083,7 @@ def optimize_generation_texts(
                 and not _plan_with_current_block_end(plan, {})
                 and state.get("optimization_model") == model_name
             )
+            compiled_with_pronunciations = not legacy_rewritten
             reusable = legacy_rewritten or bool(
                 plan
                 and plan.get("status") != "safe_fallback"
@@ -1089,7 +1096,7 @@ def optimize_generation_texts(
             )
         if reusable:
             revised = str(state["optimized_text"])
-            if apply_reviewed and legacy_rewrites:
+            if apply_reviewed and legacy_rewrites and not compiled_with_pronunciations:
                 revised = apply_reviewed_pronunciations(
                     revised,
                     known_by_position.get(position, []),

@@ -242,6 +242,11 @@ test('nothing is uploaded before the check has answered, or because it failed', 
   // The start itself is checked too, so a check that failed holds nothing up.
   answer();
   await expect(start).toBeEnabled();
+  await expect(
+    page.getByText(
+      'could not find out whether everything for the transcription'
+    )
+  ).toBeVisible();
 });
 
 test('a new project and its overview offer an engine that is ready', async ({

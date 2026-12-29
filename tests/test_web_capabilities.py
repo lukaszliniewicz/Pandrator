@@ -1,6 +1,9 @@
 import tempfile
 import threading
+import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 from pathlib import Path
 from typing import ClassVar
 from unittest import mock
@@ -130,6 +133,8 @@ GPU1:
         with mock.patch.object(graphics_card.os, "name", "nt"), mock.patch.object(
             graphics_card, "_probe_windows_display_devices", return_value=[]
         ), mock.patch.object(
+            graphics_card, "_probe_windows_registry_display_devices", return_value=[]
+        ), mock.patch.object(
             graphics_card.shutil, "which", return_value="powershell"
         ), mock.patch.object(graphics_card.subprocess, "run") as run:
             devices = graphics_card._probe_windows_video_controllers()
@@ -160,6 +165,64 @@ class CapabilityCacheTests(unittest.TestCase):
             "transcribe_voice": False,
         },
     }
+
+    def test_probe_and_store_returns_its_own_generation_timestamp(self):
+        with tempfile.TemporaryDirectory() as directory:
+            paths = prepare_web_test_data_root(Path(directory) / "data")
+            service = capabilities.CapabilityService(paths, ttl_seconds=60)
+            probe_count = [0]
+
+            def probe(_paths):
+                probe_count[0] += 1
+                return {**self.STABLE_CAPABILITIES, "probe": probe_count[0]}
+
+            class Clock:
+                second = 0
+
+                def now(self, tz):
+                    self.second += 1
+                    return datetime(2026, 1, 1, 0, 0, self.second, tzinfo=tz)
+
+            with (
+                mock.patch.object(
+                    capabilities, "probe_stable_capabilities", side_effect=probe
+                ),
+                mock.patch.object(capabilities, "datetime", Clock()),
+            ):
+                snapshot, generated_at = service._probe_and_store()
+                # Another forced probe finishes before the first read uses its timestamp.
+                later = service.get(local_mode=True, force=True)
+
+            self.assertEqual(1, snapshot["probe"])
+            self.assertEqual("2026-01-01T00:00:01+00:00", generated_at)
+            self.assertEqual(2, later["probe"])
+            self.assertEqual("2026-01-01T00:00:02+00:00", later["_meta"]["generated_at"])
+
+    def test_concurrent_cold_reads_reuse_the_first_probe(self):
+        with tempfile.TemporaryDirectory() as directory:
+            paths = prepare_web_test_data_root(Path(directory) / "data")
+            service = capabilities.CapabilityService(paths, ttl_seconds=60)
+            calls = [0]
+            barrier = threading.Barrier(4)
+
+            def probe(_paths):
+                calls[0] += 1
+                time.sleep(0.05)
+                return dict(self.STABLE_CAPABILITIES)
+
+            def read(_index):
+                barrier.wait(timeout=5)
+                return service.get(local_mode=True)
+
+            with mock.patch.object(
+                capabilities, "probe_stable_capabilities", side_effect=probe
+            ):
+                with ThreadPoolExecutor(max_workers=4) as pool:
+                    results = list(pool.map(read, range(4)))
+
+        self.assertEqual(1, calls[0])
+        self.assertEqual(4, len(results))
+        self.assertTrue(all(result["_meta"] for result in results))
 
     def test_an_engine_the_manager_installed_counts_as_installed(self):
         with tempfile.TemporaryDirectory() as directory:

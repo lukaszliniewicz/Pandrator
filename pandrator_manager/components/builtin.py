@@ -74,23 +74,34 @@ SENTENCE_MODEL_TASK_LABEL = "Download the model that finds sentences"
 
 
 def sentence_model_cached(context: ManagerContext) -> bool:
-    """Whether the installation's cache holds the sentence model files."""
+    """Whether the installation's cache holds the sentence model files.
+
+    All files of one repository must come from one snapshot folder, each not
+    empty. Pandrator goes on using a revision that is already in its cache, so
+    that folder may be the pinned revision or any older snapshot.
+    """
 
     cache = context.environment.get("HF_HUB_CACHE")
     cache_root = Path(cache) if cache else (
         context.layout.cache / "huggingface" / "hub"
     )
-    required = (
-        ("models--segment-any-text--sat-12l-sm", "model_optimized.onnx"),
-        ("models--segment-any-text--sat-12l-sm", "config.json"),
-        ("models--facebookAI--xlm-roberta-base", "tokenizer.json"),
-    )
-    for repository, filename in required:
-        snapshots = cache_root / repository / "snapshots"
+    repositories: dict[str, list[str]] = {}
+    for repository, filename, _revision, _size in SENTENCE_MODEL_FILES:
+        repositories.setdefault(repository, []).append(filename)
+    for repository, filenames in repositories.items():
+        snapshots = (
+            cache_root / ("models--" + repository.replace("/", "--")) / "snapshots"
+        )
         try:
             found = any(
-                path.is_file() and path.stat().st_size > 0
-                for path in snapshots.glob(f"*/{filename}")
+                all(
+                    (folder / filename).is_file()
+                    and (folder / filename).stat().st_size > 0
+                    for filename in filenames
+                )
+                for folder in sorted(
+                    path for path in snapshots.iterdir() if path.is_dir()
+                )
             )
         except OSError:
             found = False

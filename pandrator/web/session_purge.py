@@ -866,13 +866,6 @@ class SessionPurgeService:
                 record.updated_at = utcnow()
         return self._finish_locked(session_id)
 
-    def _finish(self, session_id: str) -> dict[str, Any]:
-        try:
-            with upload_activity(self.paths, session_id=session_id):
-                return self._finish_locked(session_id)
-        except UploadBusy as error:
-            raise PurgeBlocked(["upload_writer_active"]) from error
-
     def _finish_locked(self, session_id: str) -> dict[str, Any]:
         try:
             # Hold the writer reservation through reference checks and unlink;

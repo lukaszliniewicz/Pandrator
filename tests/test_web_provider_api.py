@@ -660,7 +660,7 @@ class ProviderApiTests(unittest.TestCase):
         self.assertEqual(f"custom:{good['id']}/good-model", selected)
         configs = {item["id"]: item for item in settings.provider_configs}
         self.assertEqual(str(configs[good["id"]]["api_key"]), "sk-good-secret-key-123456")
-        self.assertEqual(configs[broken["id"]]["api_key"], "")
+        self.assertNotIn(broken["id"], configs)
         with self.assertRaisesRegex(ValueError, "Broken"):
             build_llm_settings(
                 extension["database"],

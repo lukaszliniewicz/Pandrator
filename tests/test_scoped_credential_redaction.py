@@ -168,9 +168,10 @@ def test_short_secret_values_are_hidden_as_whole_words_only():
     )
     assert (
         redact_secret_text(
-            "shunter2 hunter2s my_hunter2 hunter2_x prefix-hunter2-suffix", ["hunter2"]
+            "shunter2 hunter2s hunter22 prefix_hunter2_suffix prefix-hunter2-suffix",
+            ["hunter2"],
         )
-        == "shunter2 hunter2s my_hunter2 hunter2_x prefix-[REDACTED]-suffix"
+        == "shunter2 hunter2s hunter22 prefix_[REDACTED]_suffix prefix-[REDACTED]-suffix"
     )
 
 

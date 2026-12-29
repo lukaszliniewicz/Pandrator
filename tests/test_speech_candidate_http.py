@@ -291,6 +291,8 @@ def test_saved_local_service_key_is_sent_when_configured(
 def test_silero_sends_a_saved_key_and_no_header_without_one(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.delenv("SILERO_API_KEY", raising=False)
+
     def run(settings: dict[str, object]) -> dict[str, object]:
         captured: list[dict[str, object]] = []
         response_mock = requests.Response()

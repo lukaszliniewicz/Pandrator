@@ -45,6 +45,8 @@ def _prove_active_job_actor(
     lease: object,
     actor: ExecutionActor | None,
     now: datetime,
+    *,
+    allow_cancel_requested: bool = False,
 ) -> ExecutionActor:
     if (
         type(lease) is not dict
@@ -70,7 +72,9 @@ def _prove_active_job_actor(
         ).one_or_none()
         if (
             job is None
-            or job.status != "running"
+            or job.status not in (
+                {"running", "cancel_requested"} if allow_cancel_requested else {"running"}
+            )
             or job.lease_owner != owner_id
             or type(job.lease_generation) is not int
             or job.lease_generation != generation
@@ -120,6 +124,7 @@ def require_execution_actor_in_session(
     required_scopes: object = (),
     require_admin: bool = False,
     allow_host: bool = False,
+    allow_cancel_requested: bool = False,
 ) -> AccountState | None:
     """Use captured authority only when the current worker lease proves it."""
     lease = current_job_lease.get()
@@ -135,7 +140,9 @@ def require_execution_actor_in_session(
     if type(require_admin) is not bool or type(allow_host) is not bool:
         raise _deny()
     now = _aware(utcnow())
-    _prove_active_job_actor(session, lease, actor, now)
+    _prove_active_job_actor(
+        session, lease, actor, now, allow_cancel_requested=allow_cancel_requested
+    )
 
     if actor is None:
         raise _deny()

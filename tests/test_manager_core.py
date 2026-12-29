@@ -31,6 +31,7 @@ from pandrator_manager.components.builtin import (
     BUILTIN_COMPONENTS,
     AudioCppComponentDriver,
     MarkerComponentDriver,
+    sentence_model_cached,
 )
 from pandrator_manager.components.host import resolve_auto_compute
 from pandrator_manager.context import CancellationToken, ManagerContext, WorkspaceLayout
@@ -1921,6 +1922,55 @@ class LegacyImporterTests(unittest.TestCase):
             self.assertEqual(revision, 1)
             self.assertTrue((layout.state / "legacy").is_dir())
             self.assertTrue(fish.is_dir())
+
+    def test_sentence_model_files_must_come_from_one_snapshot(self):
+        from pandrator_manager.components.builtin import SENTENCE_MODEL_FILES
+
+        with tempfile.TemporaryDirectory() as directory:
+            layout = WorkspaceLayout.from_value(directory)
+            context = ManagerContext(layout=layout, environment={})
+            hub = layout.cache / "huggingface" / "hub"
+            pinned = {
+                (repository, filename): revision
+                for repository, filename, revision, _size in SENTENCE_MODEL_FILES
+            }
+            folders = {}
+            for (repository, filename), revision in pinned.items():
+                folder = (
+                    hub
+                    / ("models--" + repository.replace("/", "--"))
+                    / "snapshots"
+                    / revision
+                )
+                folder.mkdir(parents=True, exist_ok=True)
+                (folder / filename).write_bytes(b"model")
+                folders[(repository, filename)] = folder
+
+            self.assertTrue(sentence_model_cached(context))
+
+            config_folder = folders[(
+                "segment-any-text/sat-12l-sm",
+                "config.json",
+            )]
+            (config_folder / "config.json").unlink()
+            unrelated = config_folder.parent / "other-revision"
+            unrelated.mkdir()
+            (unrelated / "config.json").write_bytes(b"model")
+            self.assertFalse(sentence_model_cached(context))
+
+            (config_folder / "config.json").write_bytes(b"model")
+            self.assertTrue(sentence_model_cached(context))
+
+            older = config_folder.parent / ("b" * 40)
+            older.mkdir()
+            for filename in ("model_optimized.onnx", "config.json"):
+                (older / filename).write_bytes(b"old model")
+            pinned_model = folders[(
+                "segment-any-text/sat-12l-sm",
+                "model_optimized.onnx",
+            )]
+            (pinned_model / "model_optimized.onnx").unlink()
+            self.assertTrue(sentence_model_cached(context))
 
     def test_known_legacy_data_directories_are_not_reported_as_unknown(self):
         with tempfile.TemporaryDirectory() as directory:

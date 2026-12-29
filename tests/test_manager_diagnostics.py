@@ -393,11 +393,11 @@ class ManagerDiagnosticBundleTests(unittest.TestCase):
         services.mkdir(parents=True, exist_ok=True)
         for name in ("manager.log", "manager.log.1", "manager.log.2", "manager.log.3"):
             (logs / name).write_bytes(b"m" * (4 * 1024 * 1024))
-        (services / "pandrator.api.log").write_text("engine latest\n", encoding="utf-8")
+        (services / "pandrator.api.log").write_text("engine latest\n", encoding="utf-8", newline="\n")
         (services / "pandrator.api.log.1").write_text(
-            "engine before restart\n", encoding="utf-8"
+            "engine before restart\n", encoding="utf-8", newline="\n"
         )
-        (logs / "manager-launch.log.1").write_text("launcher older\n", encoding="utf-8")
+        (logs / "manager-launch.log.1").write_text("launcher older\n", encoding="utf-8", newline="\n")
         now = time.time()
         os.utime(services / "pandrator.api.log", (now, now))
         os.utime(services / "pandrator.api.log.1", (now - 10, now - 10))
@@ -572,7 +572,6 @@ class ManagerDiagnosticBundleTests(unittest.TestCase):
 
     def test_ffmpeg_uses_pandrators_environment_before_the_path(self):
         from pandrator_manager import diagnostics as diagnostics_module
-        from pandrator_manager.runtime_specs import runtime_python
 
         layout = self.application.context.layout
         python = layout.cache / "env" / "bin" / "python"
@@ -581,14 +580,50 @@ class ManagerDiagnosticBundleTests(unittest.TestCase):
         ffmpeg = python.parent / ("ffmpeg.exe" if os.name == "nt" else "ffmpeg")
         ffmpeg.write_text("#!/bin/sh\necho 'ffmpeg version pandrator-env'\n", encoding="utf-8")
         ffmpeg.chmod(0o755)
-        with mock.patch(
-            "pandrator_manager.runtime_specs.runtime_python",
-            return_value=python,
+        with (
+            mock.patch(
+                "pandrator_manager.runtime_specs.runtime_python",
+                return_value=python,
+            ),
+            mock.patch.object(
+                diagnostics_module.subprocess,
+                "run",
+                return_value=mock.Mock(
+                    stdout="ffmpeg version pandrator-env\n", stderr=""
+                ),
+            ) as run,
         ):
             reported = diagnostics_module._ffmpeg_version(layout)
+            from pandrator_manager import runtime_specs
+
+            self.assertEqual(run.call_args.args[0][0], str(ffmpeg))
+            self.assertEqual(runtime_specs.runtime_python(layout), python)
         self.assertEqual(reported["source"], "pandrator")
         self.assertIn("pandrator-env", reported["version"])
-        self.assertEqual(runtime_python(layout).name, "python")
+
+    def test_ffmpeg_honors_the_configured_executable(self):
+        from pandrator_manager import diagnostics as diagnostics_module
+
+        custom = Path(self.application.context.layout.cache / "custom-ffmpeg")
+        custom.write_text("custom", encoding="utf-8")
+        with (
+            mock.patch.dict(os.environ, {"PANDRATOR_FFMPEG_EXE": str(custom)}),
+            mock.patch.object(
+                diagnostics_module.subprocess,
+                "run",
+                return_value=mock.Mock(
+                    stdout="ffmpeg version custom-build\n", stderr=""
+                ),
+            ) as run,
+        ):
+            reported = diagnostics_module._ffmpeg_version(
+                self.application.context.layout
+            )
+        run.assert_called_once()
+        self.assertEqual(run.call_args.args[0][0], str(custom))
+        self.assertEqual(reported["source"], "environment")
+        self.assertEqual(reported["path"], str(custom))
+        self.assertEqual(reported["version"], "ffmpeg version custom-build")
 
     def test_bundle_requires_authentication(self):
         response = self.client.get("/v1/diagnostics/bundle")

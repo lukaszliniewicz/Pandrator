@@ -7,6 +7,7 @@ import hashlib
 import ipaddress
 import json
 import os
+import re
 import ssl
 import sys
 import threading
@@ -751,6 +752,7 @@ def test_a_weak_etag_is_not_sent_as_if_range(https, tmp_path):
     server, environment = https
     server.support_range = True
     server.etag = "W/weak"
+    server.stall_bytes = 8_000
     answers = iter(["stall", "serve"])
     server.behave = lambda _path: next(answers)
     spec = ArtifactSpec(
@@ -765,6 +767,8 @@ def test_a_weak_etag_is_not_sent_as_if_range(https, tmp_path):
             retry_delays=(0, 0),
         ).download(spec, tmp_path / "program")
     assert path.read_bytes() == server.payload
+    assert len(server.request_headers) == 2
+    assert server.request_headers[1].get("Range") == "bytes=8000-"
     assert all(
         "If-Range" not in headers for headers in server.request_headers
     )
@@ -773,7 +777,6 @@ def test_a_weak_etag_is_not_sent_as_if_range(https, tmp_path):
 def test_cancel_ends_a_silent_line_within_a_second(https, tmp_path):
     server, environment = https
     server.support_range = True
-    server.behave = lambda _path: "silent"
     spec = ArtifactSpec(
         url=f"{server.url}/program",
         sha256=hashlib.sha256(server.payload).hexdigest(),
@@ -781,9 +784,20 @@ def test_cancel_ends_a_silent_line_within_a_second(https, tmp_path):
         filename="program",
     )
     token = CancellationToken()
-    timer = threading.Timer(0.3, token.request)
-    started = time.monotonic()
-    timer.start()
+    cancelled: list[float] = []
+
+    def cancel() -> None:
+        cancelled.append(time.monotonic())
+        token.request()
+
+    timer = threading.Timer(0.5, cancel)
+
+    def fall_silent(_path: str) -> str:
+        # Reaching the server can take a while on a busy computer.
+        timer.start()
+        return "silent"
+
+    server.behave = fall_silent
     try:
         with mock.patch(
             "pandrator_manager.artifacts.download.READ_TIMEOUT_SECONDS", 30
@@ -795,7 +809,7 @@ def test_cancel_ends_a_silent_line_within_a_second(https, tmp_path):
             ).download(spec, tmp_path / "program")
     finally:
         timer.cancel()
-    assert time.monotonic() - started < 1.0
+    assert time.monotonic() - cancelled[0] < 1.0
     assert _part_for(tmp_path / "program", spec).stat().st_size == 100
 
 
@@ -831,8 +845,10 @@ def test_resume_counts_what_was_already_there_and_says_so_once(https, tmp_path):
     from pandrator_manager.operations.staging_tasks import _going_on_progress
 
     _going_on_progress(capture, 340 * 1_000_000, 525 * 1_000_000)
+    _going_on_progress(capture, 950, 1000, before=0, total=11000)
     assert capture.messages == [
-        (340 / 525, "Going on at 324 MB of 501 MB")
+        (340 / 525, "Going on at 324 MB of 501 MB"),
+        (950 / 11000, "Going on at 950 B of 1000 B"),
     ]
 
 
@@ -1215,6 +1231,8 @@ def test_python_package_progress_counts_written_bytes_without_walking(tmp_path):
         mock.patch.object(
             psutil.Process, "io_counters", lambda _process: counters, create=True
         ),
+        # On Windows Python can be a process that starts another one.
+        mock.patch.object(psutil.Process, "children", lambda _process, **_k: []),
         mock.patch.object(os, "scandir", side_effect=walked),
         mock.patch.object(os, "walk", side_effect=walked),
     ):
@@ -1222,7 +1240,10 @@ def test_python_package_progress_counts_written_bytes_without_walking(tmp_path):
 
     details = [detail for _fraction, detail in said]
     assert "Downloading Pandrator's Python packages, which happens once" in details
-    assert (
-        "Downloading Pandrator's Python packages, which happens once "
-        "(345 MB written so far)"
-    ) in details
+    written = re.fullmatch(
+        r"Downloading Pandrator's Python packages, which happens once "
+        r"\(([\d,]+) MB written so far\)",
+        details[-1],
+    )
+    # Looked at several times, counted once.
+    assert written and written[1] == "345"

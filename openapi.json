@@ -6102,26 +6102,6 @@
         "title": "ManagerDesiredComponentState",
         "type": "object"
       },
-      "ManagerLegacyImportRequest": {
-        "additionalProperties": false,
-        "properties": {
-          "confirmed": {
-            "default": true,
-            "title": "Confirmed",
-            "type": "boolean"
-          },
-          "source_digest": {
-            "pattern": "^[0-9a-f]{64}$",
-            "title": "Source Digest",
-            "type": "string"
-          }
-        },
-        "required": [
-          "source_digest"
-        ],
-        "title": "ManagerLegacyImportRequest",
-        "type": "object"
-      },
       "ManagerOperationRequest": {
         "additionalProperties": false,
         "properties": {
@@ -23101,58 +23081,6 @@
               "manager.read"
             ]
           }
-        ]
-      }
-    },
-    "/api/v1/manager/legacy": {
-      "get": {
-        "operationId": "getManagerLegacyImportReport",
-        "responses": {
-          "200": {
-            "description": "Read-only legacy workspace inspection"
-          }
-        }
-      }
-    },
-    "/api/v1/manager/legacy/import": {
-      "post": {
-        "operationId": "importManagerLegacyWorkspace",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ManagerLegacyImportRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "Import the exact reviewed legacy workspace"
-          },
-          "403": {
-            "description": "Current Administrator and both delegated scopes required"
-          }
-        },
-        "security": [
-          {
-            "cookieAuth": []
-          },
-          {
-            "bearerToken": []
-          },
-          {
-            "nativeOAuth": [
-              "app.admin",
-              "manager.mutate"
-            ]
-          }
-        ],
-        "x-required-role": "administrator",
-        "x-required-scopes": [
-          "app.admin",
-          "manager.mutate"
         ]
       }
     },

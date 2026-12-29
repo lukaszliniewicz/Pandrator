@@ -140,7 +140,7 @@ class ServiceRecoveryTests(unittest.TestCase):
             component_id=component_id,
             label="Fixture service",
             executable=sys.executable,
-            arguments=("-c", "import time; time.sleep(60)"),
+            arguments=("-c", "import time; time.sleep(600)"),
             cwd=str(active),
             startup_timeout_seconds=3,
             shutdown_timeout_seconds=1,
@@ -304,7 +304,7 @@ class ServiceRecoveryTests(unittest.TestCase):
                 component_id="fixture",
                 label="Fixture service",
                 executable=sys.executable,
-                arguments=("-c", "import time; time.sleep(60)"),
+                arguments=("-c", "import time; time.sleep(600)"),
                 cwd=str(self.base),
                 ports=(port,),
                 startup_timeout_seconds=3,
@@ -325,7 +325,7 @@ class ServiceRecoveryTests(unittest.TestCase):
             component_id="fixture",
             label="Slow engine",
             executable=sys.executable,
-            arguments=("-c", "import time; time.sleep(60)"),
+            arguments=("-c", "import time; time.sleep(600)"),
             cwd=str(self.base),
             readiness=HealthProbeSpec(
                 kind="tcp", host="127.0.0.1", port=9, timeout_seconds=0.2
@@ -389,7 +389,7 @@ class ServiceRecoveryTests(unittest.TestCase):
             component_id="fixture",
             label=service_id,
             executable=sys.executable,
-            arguments=("-c", "import time; time.sleep(60)"),
+            arguments=("-c", "import time; time.sleep(600)"),
             cwd=str(self.base),
             readiness=readiness or HealthProbeSpec(kind="none"),
             startup_timeout_seconds=30,
@@ -680,13 +680,212 @@ class ServiceRecoveryTests(unittest.TestCase):
         self.assertEqual(1, len(answers))
         self.assertEqual(200, answers[0][1], answers[0][2])
 
+    def test_stop_during_a_dependency_start_reaches_the_requested_service(self) -> None:
+        api_spec = ManagedProcessSpec(
+            service_id="pandrator.api",
+            component_id="pandrator",
+            label="API",
+            executable=sys.executable,
+            arguments=("-c", "pass"),
+            cwd=str(self.base),
+            readiness=HealthProbeSpec(
+                kind="tcp", host="127.0.0.1", port=9, timeout_seconds=0.1
+            ),
+        )
+        worker_spec = ManagedProcessSpec(
+            service_id="pandrator.worker",
+            component_id="pandrator",
+            label="Worker",
+            executable=sys.executable,
+            arguments=("-c", "pass"),
+            cwd=str(self.base),
+            dependencies=("pandrator.api",),
+            readiness=HealthProbeSpec(
+                kind="tcp", host="127.0.0.1", port=9, timeout_seconds=0.1
+            ),
+        )
+        self.supervisor.register(api_spec)
+        self.supervisor.register(worker_spec)
+        entered = threading.Event()
+        release = threading.Event()
+        calls: list[str] = []
+        outcomes: list[str] = []
+
+        def tracked(spec, *, cancellation=None, **kwargs):
+            del kwargs
+            calls.append(spec.service_id)
+            if spec.service_id == "pandrator.api":
+                entered.set()
+                self.assertTrue(release.wait(5))
+            cancellation.raise_if_requested()
+            outcomes.append(spec.service_id)
+            return None
+
+        with mock.patch.object(
+            self.supervisor, "_start_one_tracked", side_effect=tracked
+        ):
+            def start_worker():
+                from pandrator_manager.errors import CancellationRequested
+
+                try:
+                    self.supervisor.start("pandrator.worker")
+                except CancellationRequested:
+                    pass
+
+            starter = threading.Thread(target=start_worker, daemon=True)
+            starter.start()
+            self.addCleanup(release.set)
+            self.addCleanup(starter.join, 10)
+            self.assertTrue(entered.wait(5))
+            self.assertIn("pandrator.worker", self.supervisor.starting_names())
+            began = time.monotonic()
+            self.supervisor.request_stop(("pandrator.worker",))
+            self.assertLess(time.monotonic() - began, 2.0)
+            release.set()
+            starter.join(10)
+
+        self.assertEqual(calls, ["pandrator.api"])
+        self.assertEqual(outcomes, [])
+        self.assertEqual(self.supervisor.starting_names(), set())
+
+    def test_stop_reaches_a_start_waiting_for_the_start_lock(self) -> None:
+        api_spec = ManagedProcessSpec(
+            service_id="pandrator.api",
+            component_id="pandrator",
+            label="API",
+            executable=sys.executable,
+            arguments=("-c", "pass"),
+            cwd=str(self.base),
+            readiness=HealthProbeSpec(
+                kind="tcp", host="127.0.0.1", port=9, timeout_seconds=0.1
+            ),
+        )
+        worker_spec = ManagedProcessSpec(
+            service_id="pandrator.worker",
+            component_id="pandrator",
+            label="Worker",
+            executable=sys.executable,
+            arguments=("-c", "pass"),
+            cwd=str(self.base),
+            dependencies=("pandrator.api",),
+            readiness=HealthProbeSpec(
+                kind="tcp", host="127.0.0.1", port=9, timeout_seconds=0.1
+            ),
+        )
+        self.supervisor.register(api_spec)
+        self.supervisor.register(worker_spec)
+        entered = threading.Event()
+        release = threading.Event()
+        calls: list[str] = []
+
+        def tracked(spec, *, cancellation=None, **kwargs):
+            del kwargs
+            if spec.service_id == "pandrator.api":
+                entered.set()
+                self.assertTrue(release.wait(5))
+            cancellation.raise_if_requested()
+            calls.append(spec.service_id)
+            return None
+
+        def start_worker():
+            from pandrator_manager.errors import CancellationRequested
+
+            try:
+                self.supervisor.start("pandrator.worker")
+            except CancellationRequested:
+                pass
+
+        def start_api():
+            from pandrator_manager.errors import CancellationRequested
+
+            try:
+                self.supervisor.start("pandrator.api")
+            except CancellationRequested:
+                pass
+
+        with mock.patch.object(
+            self.supervisor, "_start_one_tracked", side_effect=tracked
+        ):
+            api_thread = threading.Thread(target=start_api, daemon=True)
+            api_thread.start()
+            self.addCleanup(release.set)
+            self.addCleanup(api_thread.join, 10)
+            self.assertTrue(entered.wait(5))
+            worker_thread = threading.Thread(target=start_worker, daemon=True)
+            worker_thread.start()
+            self.addCleanup(worker_thread.join, 10)
+            deadline = time.monotonic() + 5
+            while "pandrator.worker" not in self.supervisor.starting_names():
+                self.assertLess(time.monotonic(), deadline)
+                time.sleep(0.02)
+            self.supervisor.request_stop(("pandrator.worker",))
+            release.set()
+            api_thread.join(10)
+            worker_thread.join(10)
+
+        self.assertNotIn("pandrator.worker", calls)
+
+    def test_stop_reaches_every_start_that_waits_for_one_service(self) -> None:
+        from pandrator_manager.errors import CancellationRequested
+
+        self.supervisor.register(
+            ManagedProcessSpec(
+                service_id="slow.service",
+                component_id="slow",
+                label="Slow",
+                executable=sys.executable,
+                arguments=("-c", "pass"),
+                cwd=str(self.base),
+                readiness=HealthProbeSpec(
+                    kind="tcp", host="127.0.0.1", port=9, timeout_seconds=0.1
+                ),
+            )
+        )
+        entered = threading.Event()
+        release = threading.Event()
+        outcomes: list[str] = []
+
+        def tracked(spec, *, cancellation=None, **kwargs):
+            del spec, kwargs
+            entered.set()
+            self.assertTrue(release.wait(5))
+            cancellation.raise_if_requested()
+            outcomes.append("started")
+
+        def start() -> None:
+            try:
+                self.supervisor.start("slow.service")
+            except CancellationRequested:
+                outcomes.append("stopped")
+
+        with mock.patch.object(
+            self.supervisor, "_start_one_tracked", side_effect=tracked
+        ):
+            threads = [threading.Thread(target=start, daemon=True) for _ in range(2)]
+            self.addCleanup(release.set)
+            for thread in threads:
+                thread.start()
+                self.addCleanup(thread.join, 10)
+                self.assertTrue(entered.wait(5))
+            deadline = time.monotonic() + 5
+            while len(self.supervisor._starting) < 3:  # one at work, one waiting
+                self.assertLess(time.monotonic(), deadline)
+                time.sleep(0.02)
+            self.supervisor.request_stop(("slow.service",))
+            release.set()
+            for thread in threads:
+                thread.join(10)
+
+        self.assertEqual(outcomes, ["stopped", "stopped"])
+        self.assertEqual(self.supervisor.starting_names(), set())
+
     def test_stop_on_an_automatic_restart_ends_it(self) -> None:
         spec = ManagedProcessSpec(
             service_id="slow.restart",
             component_id="fixture",
             label="Slow restart",
             executable=sys.executable,
-            arguments=("-c", "import time; time.sleep(60)"),
+            arguments=("-c", "import time; time.sleep(600)"),
             cwd=str(self.base),
             readiness=HealthProbeSpec(
                 kind="tcp", host="127.0.0.1", port=9, timeout_seconds=0.2
@@ -725,7 +924,7 @@ class ServiceRecoveryTests(unittest.TestCase):
             component_id="fixture",
             label="Slow restart",
             executable=sys.executable,
-            arguments=("-c", "import time; time.sleep(60)"),
+            arguments=("-c", "import time; time.sleep(600)"),
             cwd=str(self.base),
             readiness=HealthProbeSpec(
                 kind="tcp", host="127.0.0.1", port=9, timeout_seconds=0.2

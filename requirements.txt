@@ -32,6 +32,7 @@ pydantic>=2.10,<3
 psutil>=6,<8
 requests>=2.32,<3
 sqlalchemy>=2.1.10,<2.2
+urllib3>=2.3,<3
 waitress>=3.0.1,<4
 websockets>=15,<18
 onnxruntime>=1.20,<2

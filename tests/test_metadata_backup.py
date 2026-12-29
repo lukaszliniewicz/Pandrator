@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import logging
+import os
 import re
-import resource
 import signal
 import sqlite3
+import subprocess
 import sys
 import threading
 import time
@@ -406,10 +407,63 @@ def test_a_corrupt_database_is_copied_byte_for_byte_with_its_wal(
 
 
 @pytest.mark.skipif(
-    sys.platform == "win32" or not hasattr(resource, "RLIMIT_FSIZE"),
+    sys.platform == "win32",
+    reason="killing a child process in a transaction is POSIX",
+)
+def test_a_hot_rollback_journal_is_recovered_before_backup(tmp_path: Path) -> None:
+    paths = DataPaths.from_value(tmp_path).ensure()
+    with closing(sqlite3.connect(paths.database)) as connection:
+        connection.execute("CREATE TABLE kept (value TEXT)")
+        connection.executemany(
+            "INSERT INTO kept VALUES (?)",
+            [(f"row {index}",) for index in range(100)],
+        )
+        connection.commit()
+    marker = tmp_path / "pages-written"
+    script = (
+        "import pathlib, sqlite3, sys, time\n"
+        "connection = sqlite3.connect(sys.argv[1])\n"
+        "connection.execute('PRAGMA cache_size=1')\n"
+        "connection.execute('BEGIN IMMEDIATE')\n"
+        "connection.executemany(\n"
+        "    'INSERT INTO kept VALUES (?)',\n"
+        "    [(f'uncommitted {index}',) for index in range(3000)],\n"
+        ")\n"
+        "pathlib.Path(sys.argv[2]).write_text('ready')\n"
+        "time.sleep(60)\n"
+    )
+    child = subprocess.Popen(
+        [sys.executable, "-c", script, str(paths.database), str(marker)]
+    )
+    try:
+        deadline = time.monotonic() + 10
+        while not marker.exists():
+            assert time.monotonic() < deadline, "the writer did not begin"
+            time.sleep(0.02)
+        journal = paths.database.with_name(f"{paths.database.name}-journal")
+        assert journal.is_file() and journal.stat().st_size > 0
+        os.kill(child.pid, signal.SIGKILL)
+        child.wait(timeout=10)
+    finally:
+        if child.poll() is None:
+            child.kill()
+            child.wait(timeout=10)
+
+    target = tmp_path / "copied" / paths.database.name
+    target.parent.mkdir(parents=True, exist_ok=True)
+    legacy_migration._copy_sqlite_database(paths.database, target)
+    with closing(sqlite3.connect(target)) as copied:
+        rows = copied.execute("SELECT COUNT(*) FROM kept").fetchone()[0]
+    assert rows == 100
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32",
     reason="file size limits are POSIX",
 )
 def test_a_failed_copy_leaves_no_partial_folder(tmp_path: Path) -> None:
+    import resource
+
     paths = _fresh_paths(tmp_path)
     with closing(sqlite3.connect(paths.database)) as connection:
         connection.execute("PRAGMA wal_autocheckpoint=0")

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import os
+import re
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Protocol, cast
@@ -21,14 +22,15 @@ class _KeepRangeBounds(Protocol):
 
 
 def escape_ffmpeg_subtitles_filter_path(path: str) -> str:
-    """Escape an absolute subtitle path for FFmpeg's subtitles filter."""
+    """Write a path as the value of a filter option, to stand without quotes.
+
+    FFmpeg reads it twice, as part of the list of filters and then as an option
+    of one. Between quotes a backslash protects nothing, so an apostrophe in a
+    person's user name would end the value there.
+    """
     normalized_path = os.path.abspath(path).replace("\\", "/")
-    escaped_path = normalized_path.replace(":", r"\:")
-    escaped_path = escaped_path.replace("'", r"\'")
-    escaped_path = escaped_path.replace(",", r"\,")
-    escaped_path = escaped_path.replace("[", r"\[")
-    escaped_path = escaped_path.replace("]", r"\]")
-    return escaped_path
+    option = re.sub(r"([\\':])", r"\\\1", normalized_path)
+    return re.sub(r"([\\'\[\],;])", r"\\\1", option)
 
 
 BURN_VIDEO_ENCODERS = {
@@ -468,7 +470,7 @@ def build_add_subtitles_command(
         # text at the requested output size.
         extra_filters=(
             *tail_filters,
-            f"subtitles=filename='{escaped_subtitle_path}'",
+            f"subtitles=filename={escaped_subtitle_path}",
         ),
     )
     return [

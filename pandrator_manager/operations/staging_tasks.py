@@ -56,10 +56,10 @@ from ..control_files import atomic_json as _atomic_json
 from ..errors import CancellationRequested
 from ..failures import RETRY_DELAYS, is_transient, name_download
 from ..models import TaskSpec
-from ..planning import _approximate_size
 from ..processes.runner import CommandRunner, CommandSpec
 from ..processes.written_bytes import WrittenBytes
 from ..runtime_specs import application_pixi_environment, python_command
+from ..sizes import _approximate_size, _arrived_size
 from ..tls import select_ca_bundle
 from .contracts import OperationTaskContext, UnsupportedTask
 from .source_tasks import ComponentSourceTasks
@@ -78,12 +78,20 @@ def _going_on_progress(
     execution: OperationTaskContext,
     saved: int,
     whole: int | None,
+    *,
+    before: int = 0,
+    total: int | None = None,
 ) -> None:
     """Say once that a download is continuing from what is already on disk."""
 
+    fraction = (
+        (before + whole * min(saved / whole, 1.0)) / total
+        if whole and total
+        else (min(saved / whole, 1.0) if whole else None)
+    )
     execution.report_progress(
-        min(saved / whole, 1.0) if whole else None,
-        f"Going on at {_approximate_size(saved)} of {_approximate_size(whole or 0)}",
+        fraction,
+        f"Going on at {_arrived_size(saved, whole)}",
     )
 
 
@@ -237,8 +245,7 @@ class ComponentStagingTasks(ComponentSourceTasks):
             fraction = min(written / whole, 1.0) if whole else None
             execution.report_progress(
                 fraction,
-                f"Downloading {definition.label}: "
-                f"{_approximate_size(written)} of {_approximate_size(whole or 0)}",
+                f"Downloading {definition.label}: {_arrived_size(written, whole)}",
             )
 
         going_on_shown = False
@@ -531,8 +538,7 @@ class ComponentStagingTasks(ComponentSourceTasks):
                 execution.report_progress(
                     fraction,
                     "Downloading the model that finds sentences: "
-                    f"{_approximate_size(arrived)} of "
-                    f"{_approximate_size(SENTENCE_MODEL_DOWNLOAD_BYTES)}",
+                    f"{_arrived_size(arrived, SENTENCE_MODEL_DOWNLOAD_BYTES)}",
                 )
                 return arrived
 
@@ -676,7 +682,23 @@ class ComponentStagingTasks(ComponentSourceTasks):
 
         target = self._staging_source(execution, definition.id)
         markers = self._source_markers(execution, definition)
-        if target.is_dir() and self._markers_present(target, markers):
+        receipt = None
+        receipt_path = target / "install.json"
+        if target.is_dir() and receipt_path.is_file():
+            try:
+                loaded = json.loads(receipt_path.read_text(encoding="utf-8"))
+            except (OSError, ValueError, TypeError):
+                loaded = None
+            if isinstance(loaded, dict) and isinstance(
+                loaded.get("effective_backend"), str
+            ):
+                receipt = loaded
+        if receipt is not None and self._markers_present(target, markers):
+            effective = str(receipt.get("effective_backend") or effective)
+            revision = (
+                f"audio-cpp-{task.inputs.get('version') or AUDIO_CPP_VERSION}-"
+                f"{effective}-{execution.operation.id}"
+            )
             if all(
                 package.marker_path(target / "models").is_file()
                 and all(
@@ -780,20 +802,29 @@ class ComponentStagingTasks(ComponentSourceTasks):
                 execution.report_progress(
                     (before + size * min(written / whole, 1.0)) / total_bytes,
                     f"Downloading the speech program, file {number} of "
-                    f"{len(specifications)}: {_approximate_size(written)} of "
-                    f"{_approximate_size(whole)}",
+                    f"{len(specifications)}: {_arrived_size(written, whole)}",
                 )
 
             going_on_shown = False
 
             def resumed(
-                saved: int, declared: int | None, *, size: int = size
+                saved: int,
+                declared: int | None,
+                *,
+                size: int = size,
+                before: int = done_bytes,
             ) -> None:
                 nonlocal going_on_shown
                 if going_on_shown:
                     return
                 going_on_shown = True
-                _going_on_progress(execution, saved, declared or size)
+                _going_on_progress(
+                    execution,
+                    saved,
+                    declared or size,
+                    before=before,
+                    total=total_bytes,
+                )
 
             try:
                 selected = ArtifactDownloader(
@@ -982,8 +1013,7 @@ class ComponentStagingTasks(ComponentSourceTasks):
                 arrived = min(finished + written, size)
                 execution.report_progress(
                     (before + arrived) / total_bytes,
-                    f"Downloading {name}: {_approximate_size(arrived)} of "
-                    f"{_approximate_size(size)}",
+                    f"Downloading {name}: {_arrived_size(arrived, size)}",
                 )
 
             return ArtifactDownloader(

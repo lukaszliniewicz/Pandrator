@@ -1,11 +1,9 @@
-import difflib
 import re
 import unicodedata
 from functools import lru_cache
 
 import hasami
 import regex
-from num2words import num2words
 from sentence_splitter import SentenceSplitter
 from unidecode import unidecode
 
@@ -1025,9 +1023,6 @@ def split_chinese_sentences(text):
     ]
 
 
-def calculate_similarity(str1, str2):
-    return difflib.SequenceMatcher(None, str1, str2).ratio()
-
 def split_long_sentences(sentence_dict, max_sentence_length, language: str):
     sentence = sentence_dict["original_sentence"]
     if len(sentence) <= max_sentence_length:
@@ -1598,29 +1593,6 @@ def _audiobook_candidate_fits(text, max_chars, max_words, max_tokenizer_bytes):
         if byte_cost > max_tokenizer_bytes:
             return False
     return True
-
-def convert_digits_to_words(sentence: str, language_code: str):
-    def replace_numbers(match):
-        number = match.group(0)
-        try:
-            # Mapping from Silero names and XTTS codes to num2words language codes
-            lang_to_num2words_code = {
-                # Silero
-                "German (v3)": "de", "English (v3)": "en", "English Indic (v3)": "en",
-                "Spanish (v3)": "es", "French (v3)": "fr", "Indic (v3)": "hi",
-                "Russian (v3.1)": "ru", "Tatar (v3)": "tt", "Ukrainian (v3)": "uk",
-                "Uzbek (v3)": "uz", "Kalmyk (v3)": "ru", # Fallback to Russian
-                # XTTS - most are direct mappings
-                "en": "en", "es": "es", "fr": "fr", "de": "de", "it": "it",
-                "pt": "pt", "pl": "pl", "tr": "tr", "ru": "ru", "nl": "nl",
-                "cs": "cs", "ar": "ar", "zh-cn": "zh", "ja": "ja", "hu": "hu", 
-                "ko": "ko", "hi": "hi"
-            }
-            num2words_lang = lang_to_num2words_code.get(language_code, "en")
-            return num2words(int(number), lang=num2words_lang)
-        except (ValueError, NotImplementedError):
-            return number
-    return re.sub(r'\d+', replace_numbers, sentence)
 
 def _join_chapter_titles(titles: list[str]) -> str:
     text = ""
