@@ -8,14 +8,14 @@ import time
 from dataclasses import dataclass, field
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from pandrator.runtime import DataPaths
 
 from .database import Database
 from .maintenance import apply_retention
 from .maintenance_threads import MaintenanceThread
-from .models import AppSetting, Artifact, DispatchRun, utcnow
+from .models import AppSetting, Artifact, DispatchBatch, DispatchRun, utcnow
 from .session_purge import SessionPurgeService
 from .source_management import cleanup_reset_files
 from .uploads import ChunkUploadService
@@ -165,6 +165,20 @@ class StartupMaintenance:
                                 "version of Pandrator and cannot continue. Start it again."
                             )
                             run.updated_at = utcnow()
+                            # A lease that still ran would go on as if it counted.
+                            session.execute(
+                                update(DispatchBatch)
+                                .where(
+                                    DispatchBatch.dispatch_run_id == run.id,
+                                    DispatchBatch.status != "completed",
+                                )
+                                .values(
+                                    status="cancelled",
+                                    lease_token=None,
+                                    lease_expires_at=None,
+                                    updated_at=utcnow(),
+                                )
+                            )
                             cancelled += 1
                     result["unfinished_dispatch_runs"] = cancelled
                 except Exception:

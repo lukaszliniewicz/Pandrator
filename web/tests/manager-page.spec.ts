@@ -544,6 +544,7 @@ test('starting at login is switched under Maintenance', async ({ page }) => {
   await installManagerFixture(page);
   let enabled = false;
   let refuse = false;
+  let halfDone = true;
   await page.route('**/v1/autostart', (route) => {
     if (refuse)
       return route.fulfill({
@@ -551,14 +552,30 @@ test('starting at login is switched under Maintenance', async ({ page }) => {
         contentType: 'application/json',
         body: JSON.stringify({ error: { message: 'The folder is read-only.' } })
       });
-    if (route.request().method() === 'PUT')
+    if (route.request().method() === 'PUT') {
       enabled = route.request().postDataJSON().enabled;
+      if (halfDone)
+        return route.fulfill({
+          status: 409,
+          contentType: 'application/json',
+          body: JSON.stringify({ error: { message: 'One file is left.' } })
+        });
+    }
     return fulfillJson(route, { enabled, supported: true });
   });
   await page.goto('/recovery');
   await page.getByRole('tab', { name: 'Maintenance' }).click();
   const choice = page.getByRole('switch', { name: /Start Pandrator when I/ });
   await expect(choice).not.toBeChecked();
+  // Windows can refuse the second half of a change.
+  await choice.click();
+  await expect(page.locator('#start-at-login-error')).toHaveText(
+    'One file is left.'
+  );
+  await expect(choice).toBeChecked();
+  halfDone = false;
+  await choice.uncheck();
+  await expect.poll(() => enabled).toBe(false);
   await choice.check();
   await expect.poll(() => enabled).toBe(true);
   refuse = true;

@@ -2404,7 +2404,12 @@
     role="presentation"
   >
     <div
-      use:modalFocus={{ onclose: () => (deleteDialogOpen = false) }}
+      use:modalFocus={{
+        // While it is being deleted, a failure needs a place to be said.
+        onclose: () => {
+          if (!deletingVoice) deleteDialogOpen = false;
+        }
+      }}
       class="surface max-h-[94vh] w-full max-w-xl overflow-y-auto rounded-3xl p-6 shadow-2xl"
       role="dialog"
       aria-modal="true"

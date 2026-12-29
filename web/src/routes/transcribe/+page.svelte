@@ -81,6 +81,7 @@
   );
   // What the server says about these choices, before anything is uploaded.
   let answer = $state<TranscriptionAnswer | null>(null);
+  let checking = $state(true);
   const checkedSettings = $derived({
     stt_language: language,
     ...(engine ? { stt_engine: engine } : {}),
@@ -204,7 +205,7 @@
 
   async function transcribe() {
     if (!file || busy || recording || languageProblem) return;
-    if (answer?.state === 'missing') return;
+    if (checking || answer?.state === 'missing') return;
     error = '';
     notice = '';
     uploading = true;
@@ -638,7 +639,9 @@
         engine = id;
         attempt = null;
       }}
+      privately
       bind:answer
+      bind:checking
     />
     <div class="mt-6 flex flex-wrap items-center gap-4">
       <button
@@ -647,6 +650,7 @@
           busy ||
           recording ||
           capabilitiesPending ||
+          checking ||
           answer?.state === 'missing' ||
           Boolean(languageProblem)}
         onclick={transcribe}

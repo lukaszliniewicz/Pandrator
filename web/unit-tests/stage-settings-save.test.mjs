@@ -27,6 +27,7 @@ const names = new Set([
   'persistDefaultSection',
   'closeStageSettings',
   'captureStageSettings',
+  'basesForSaving',
   'stageSectionUpdates',
   'clearSectionOverrides',
   'revertStageToDefaults'

@@ -16,6 +16,7 @@ from pandrator_manager.application import ManagerApplication, create_application
 from pandrator_manager.components import ComponentRegistry
 from pandrator_manager.components.builtin import MarkerComponentDriver
 from pandrator_manager.components.crispasr import CRISPASR_VERSION
+from pandrator_manager.components.runtime_bootstrap import generated_runtime_files
 from pandrator_manager.components.slots import active_component_path, component_pointer
 from pandrator_manager.models import (
     TERMINAL_OPERATION_STATES,
@@ -551,7 +552,7 @@ class ComponentRepairSlotTests(unittest.TestCase):
         self.assertEqual(str(active), pointer["path"])
 
     def test_repair_of_xtts_without_run_py_replaces_the_slot(self):
-        revision = "9d9421080b7db528215d6e63867b95956d36af90"
+        revision = "cbac060809581168dabfe99a947dc438556dc1f3"
         result, stage, incomplete = self._activate(
             "xtts",
             "repair-xtts",
@@ -605,6 +606,23 @@ class ComponentRepairSlotTests(unittest.TestCase):
         self.assertEqual("KEPT", (active / "run.py").read_text())
         self.assertFalse(stage.exists())
         self.assertFalse(result["created_slot"])
+
+    def test_update_on_the_same_revision_brings_the_newer_way_to_start_it(self):
+        names = tuple(generated_runtime_files("voxcpm"))
+        new = {"pyproject.toml": "new", "run.py": "new"}
+        old = {"pyproject.toml": "kept", "run.py": "kept"}
+        _result, _stage, existing = self._activate(
+            "voxcpm",
+            "update-voxcpm",
+            OperationKind.UPDATE,
+            "d" * 40,
+            new | dict.fromkeys(names, "new"),
+            old | dict.fromkeys(names, "old"),
+        )
+        self.assertEqual(existing, active_component_path(self.layout, "voxcpm"))
+        self.assertEqual("kept", (existing / "run.py").read_text())
+        for name in names:
+            self.assertEqual("new", (existing / name).read_text())
 
     def test_update_after_repair_keeps_the_repaired_slot_at_the_same_revision(self):
         revision = f"crispasr-{CRISPASR_VERSION}-cpu"

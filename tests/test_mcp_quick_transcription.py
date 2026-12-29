@@ -137,6 +137,7 @@ def _runtime(root: Path, application: _Application):
     )
     return SimpleNamespace(
         profile=profile,
+        current_profile=lambda: profile,
         require_application=lambda: application,
     )
 

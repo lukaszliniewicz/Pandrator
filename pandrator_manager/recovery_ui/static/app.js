@@ -2167,7 +2167,7 @@ async function finishPendingInstall(
   operationId = pendingInstallOperationId,
   access = pendingPostInstallAccess,
 ) {
-  if (!operationId || finishingInstall) return;
+  if (!operationId || finishingInstall || autostartBusy) return;
   if (operationId !== pendingInstallOperationId) {
     pendingInstallOperationId = operationId;
     pendingPostInstallAccess = access;
@@ -2261,6 +2261,11 @@ async function saveAutostart(enabled) {
     });
   } catch (error) {
     setNotice(problem, error.message);
+    // A refusal can come after a part of the change was made.
+    snapshot.autostart = await requestJson("/v1/autostart").catch(
+      () => snapshot.autostart,
+    );
+    return error.message;
   } finally {
     autostartBusy = false;
     byId("start-at-login").disabled = false;
@@ -2863,6 +2868,7 @@ async function executePlan() {
   dialog.setAttribute("aria-busy", "true");
   const confirm = byId("confirm-plan");
   confirm.classList.add("busy");
+  let loginProblem = "";
   try {
     runtimeState.activeOperation = await requestJson("/v1/operations", {
       method: "POST",
@@ -2875,7 +2881,8 @@ async function executePlan() {
       pendingPostInstallAccess = changesAccess(postInstallAccess)
         ? postInstallAccess
         : null;
-      if (byId("plan-start-at-login").checked) await saveAutostart(true);
+      if (byId("plan-start-at-login").checked)
+        loginProblem = (await saveAutostart(true)) || "";
     }
     setText(
       byId("operation-note"),
@@ -2890,7 +2897,11 @@ async function executePlan() {
       removalStarted = true;
       renderRemoval();
     } else {
-      showMessage("");
+      showMessage(
+        loginProblem &&
+          `Pandrator will not start when you log in: ${loginProblem} You can try again under Maintenance.`,
+        Boolean(loginProblem),
+      );
     }
   } catch (error) {
     showPlanError(error.message);

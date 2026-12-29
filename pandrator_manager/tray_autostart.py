@@ -71,7 +71,9 @@ def tray_autostart_status(layout: WorkspaceLayout) -> dict[str, object]:
         value_name = windows_run_value_name(layout, "PandratorTray")
         return {
             "supported": True,
-            "installed": read_windows_run_value(value_name) is not None,
+            # Older versions left a batch file that still starts the tray.
+            "installed": read_windows_run_value(value_name) is not None
+            or _tray_autostart_path(layout).is_file(),
             "path": windows_run_location(value_name),
         }
     path = _tray_autostart_path(layout)

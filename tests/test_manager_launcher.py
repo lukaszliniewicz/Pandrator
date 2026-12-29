@@ -2760,6 +2760,66 @@ class DesktopEntryTests(unittest.TestCase):
         self.assertFalse(shortcut.exists())
         self.assertEqual({}, registry.values)
 
+    def test_a_shortcut_that_could_not_be_replaced_stays_with_its_owner(self):
+        from pandrator_manager.desktop_entry import (
+            install_desktop_entry,
+            remove_desktop_entry,
+            windows_start_menu_shortcut_path,
+        )
+
+        first = WorkspaceLayout.from_value(self.root / "first-win")
+        second = WorkspaceLayout.from_value(self.root / "second-win")
+        environ = {"APPDATA": str(self.root / "appdata")}
+        registry = _FakeWinReg()
+        launcher = first.bin / "pandrator-manager-launcher.exe"
+        shortcut = windows_start_menu_shortcut_path(environ=environ)
+        with (
+            mock.patch.dict(sys.modules, {"winreg": registry}),
+            mock.patch(
+                "pandrator_manager.desktop_entry.write_windows_shortcut",
+                side_effect=[None, OSError("Access is denied.")],
+            ),
+        ):
+            install_desktop_entry(first, launcher, system="windows", environ=environ)
+            shortcut.write_bytes(b"opens the first")
+            with self.assertRaises(OSError):
+                install_desktop_entry(
+                    second, launcher, system="windows", environ=environ
+                )
+            remove_desktop_entry(second, system="windows", environ=environ)
+        self.assertTrue(shortcut.is_file())
+        self.assertEqual({}, registry.values)
+
+    def test_a_registration_windows_keeps_is_reported_and_still_known(self):
+        from pandrator_manager.desktop_entry import (
+            install_desktop_entry,
+            remove_desktop_entry,
+        )
+
+        layout = WorkspaceLayout.from_value(self.root / "refused")
+        environ = {"APPDATA": str(self.root / "appdata")}
+        registry = _FakeWinReg()
+        with (
+            mock.patch.dict(sys.modules, {"winreg": registry}),
+            mock.patch("pandrator_manager.desktop_entry.write_windows_shortcut"),
+        ):
+            install_desktop_entry(
+                layout,
+                layout.bin / "pandrator-manager-launcher.exe",
+                system="windows",
+                environ=environ,
+            )
+            with (
+                mock.patch.object(
+                    registry, "DeleteKey", side_effect=PermissionError("denied")
+                ),
+                self.assertRaises(PermissionError),
+            ):
+                remove_desktop_entry(layout, system="windows", environ=environ)
+            self.assertEqual(str(layout.root), registry.values["InstallLocation"])
+            remove_desktop_entry(layout, system="windows", environ=environ)
+        self.assertEqual({}, registry.values)
+
     @unittest.skipIf(os.name == "nt", "the menu entry of Linux")
     def test_setup_writes_the_menu_entry_in_an_isolated_folder(self):
         from pandrator_manager.desktop_entry import (

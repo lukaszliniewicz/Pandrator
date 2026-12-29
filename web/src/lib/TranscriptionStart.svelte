@@ -17,8 +17,12 @@
     note = '',
     /** Another number when the saved settings have changed. */
     version = 0,
+    /** Quick Transcribe works in the person's own workspace, whichever is open. */
+    privately = false,
     onuse,
-    answer = $bindable(null)
+    answer = $bindable(null),
+    /** Until the first answer for these settings. */
+    checking = $bindable(true)
   }: {
     settings?: Record<string, unknown>;
     sessionId?: string;
@@ -27,27 +31,43 @@
     newTab?: boolean;
     note?: string;
     version?: number;
+    privately?: boolean;
     onuse: (engine: string, name: string) => unknown;
     answer?: TranscriptionAnswer | null;
+    checking?: boolean;
   } = $props();
 
   const selection = $derived(JSON.stringify(settings));
   const canConnect = $derived(
     !appState.collaborationEnabled ||
-      Boolean(appState.activeWorkspace?.allowed_actions.includes('manage'))
+      (Boolean(appState.activeWorkspace?.allowed_actions.includes('manage')) &&
+        (!privately || appState.activeWorkspace?.kind === 'personal'))
   );
   const target = $derived(newTab ? '_blank' : undefined);
   let asked = $state(0);
+  let answered = '';
 
   $effect(() => {
     const selected = JSON.parse(selection) as Record<string, unknown>;
     const id = sessionId;
     const timed = wordTimes;
-    const workspaceId = appState.collaborationEnabled
-      ? appState.activeWorkspaceId
-      : undefined;
+    const workspaceId =
+      appState.collaborationEnabled && !privately
+        ? appState.activeWorkspaceId
+        : undefined;
     void asked;
-    void version;
+    const question = JSON.stringify([
+      selected,
+      id,
+      timed,
+      workspaceId,
+      version
+    ]);
+    if (question !== answered) {
+      // What was said about other settings does not hold for these.
+      answer = null;
+      checking = true;
+    }
     const controller = new AbortController();
     void askTranscription(selected, {
       sessionId: id,
@@ -56,11 +76,16 @@
       signal: controller.signal
     })
       .then((result) => {
-        if (!controller.signal.aborted) answer = result;
+        if (controller.signal.aborted) return;
+        answer = result;
+        answered = question;
+        checking = false;
       })
       // The start itself is checked too, so nothing is held up by a failure.
       .catch(() => {
-        if (!controller.signal.aborted) answer = null;
+        if (controller.signal.aborted) return;
+        answer = null;
+        checking = false;
       });
     return () => controller.abort();
   });
@@ -76,7 +101,12 @@
 
 <svelte:window onfocus={lookAgain} />
 
-<div role="status" aria-label="Transcription check" class="[&>*]:mt-4">
+<div
+  role="status"
+  aria-label="Transcription check"
+  aria-busy={checking}
+  class="[&>*]:mt-4"
+>
   {#if answer?.state === 'missing'}
     <div class="rounded-xl border border-[var(--warning)] p-4 text-sm">
       {#if !(languageSaid && answer.code === 'language_unsupported')}<p>

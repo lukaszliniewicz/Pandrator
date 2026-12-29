@@ -19,6 +19,7 @@ LINUX_ENTRY_FILENAME = "pandrator.desktop"
 LINUX_ICON_FILENAME = "pandrator.png"
 WINDOWS_SHORTCUT_FILENAME = "Pandrator.lnk"
 WINDOWS_UNINSTALL_KEY = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Pandrator"
+WINDOWS_SHORTCUT_VALUE = "StartMenuShortcutOwner"
 
 _EXEC_RESERVED = frozenset(' \t\n"\'\\><~|&;$*?#()`')
 
@@ -241,7 +242,7 @@ def _write_windows_uninstall(
             )
 
 
-def _read_windows_install_location() -> str | None:
+def _windows_value(name: str) -> str | None:
     import winreg
 
     try:
@@ -249,40 +250,37 @@ def _read_windows_install_location() -> str | None:
             winreg.HKEY_CURRENT_USER,
             WINDOWS_UNINSTALL_KEY,
         ) as key:
-            value, _kind = winreg.QueryValueEx(key, "InstallLocation")
-    except (FileNotFoundError, OSError):
+            value, _kind = winreg.QueryValueEx(key, name)
+    except FileNotFoundError:
         return None
     return value if isinstance(value, str) else None
+
+
+def _record_windows_shortcut(layout: WorkspaceLayout) -> None:
+    import winreg
+
+    with winreg.CreateKeyEx(
+        winreg.HKEY_CURRENT_USER,
+        WINDOWS_UNINSTALL_KEY,
+        0,
+        winreg.KEY_SET_VALUE,
+    ) as key:
+        winreg.SetValueEx(
+            key,
+            WINDOWS_SHORTCUT_VALUE,
+            0,
+            winreg.REG_SZ,
+            str(layout.root),
+        )
 
 
 def _remove_windows_uninstall() -> None:
     import winreg
 
-    try:
-        with winreg.CreateKeyEx(
-            winreg.HKEY_CURRENT_USER,
-            WINDOWS_UNINSTALL_KEY,
-            0,
-            winreg.KEY_SET_VALUE,
-        ) as key:
-            for name in (
-                "DisplayName",
-                "DisplayVersion",
-                "InstallLocation",
-                "DisplayIcon",
-                "UninstallString",
-                "NoModify",
-                "NoRepair",
-            ):
-                try:
-                    winreg.DeleteValue(key, name)
-                except FileNotFoundError:
-                    pass
-    except OSError:
-        pass
+    # With its values in one step: what a refusal leaves still says whose it is.
     try:
         winreg.DeleteKey(winreg.HKEY_CURRENT_USER, WINDOWS_UNINSTALL_KEY)
-    except (FileNotFoundError, OSError):
+    except FileNotFoundError:
         pass
 
 
@@ -293,12 +291,13 @@ def _install_windows_entry(
     environ: Mapping[str, str] | None,
     home: str | os.PathLike[str] | None,
 ) -> Path:
-    # The entry under Installed apps comes first: it is also what says whose
-    # shortcut this is when the installation is removed.
+    # The entry under Installed apps comes first, so that it is there without
+    # the shortcut too. Whose shortcut it is, is recorded once it is written.
     _write_windows_uninstall(layout, executable)
     shortcut = windows_start_menu_shortcut_path(environ=environ, home=home)
     shortcut.parent.mkdir(parents=True, exist_ok=True)
     write_windows_shortcut(shortcut, executable)
+    _record_windows_shortcut(layout)
     return shortcut
 
 
@@ -349,6 +348,13 @@ def _linux_entry_belongs_to(entry: Path, layout: WorkspaceLayout) -> bool:
     return False
 
 
+def _is_windows_root(value: str | None, layout: WorkspaceLayout) -> bool:
+    return value is not None and (
+        Path(value).expanduser().resolve(strict=False)
+        == layout.root.resolve(strict=False)
+    )
+
+
 def remove_desktop_entry(
     layout: WorkspaceLayout,
     *,
@@ -370,17 +376,10 @@ def remove_desktop_entry(
                 pass
         return
     if selected_system == "windows":
-        location = _read_windows_install_location()
-        if location is None or (
-            Path(location).expanduser().resolve(strict=False)
-            != layout.root.resolve(strict=False)
-        ):
-            return
-        try:
+        if _is_windows_root(_windows_value(WINDOWS_SHORTCUT_VALUE), layout):
             windows_start_menu_shortcut_path(
                 environ=environ,
                 home=home,
-            ).unlink()
-        except FileNotFoundError:
-            pass
-        _remove_windows_uninstall()
+            ).unlink(missing_ok=True)
+        if _is_windows_root(_windows_value("InstallLocation"), layout):
+            _remove_windows_uninstall()

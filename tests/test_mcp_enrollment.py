@@ -404,7 +404,7 @@ def test_documented_remote_setup_runs_in_order_against_a_local_application(tmp_p
 
         code, _out, error = _cli([*base, "add", "team", *target, "--replace"])
         assert code == 2
-        assert "target logout" in error
+        assert f"target --config {config} logout" in error
         still = TargetStore(config).load(missing_ok=False)[0]
         assert still.application_credential is not None
 
@@ -462,7 +462,8 @@ def test_documented_remote_setup_runs_in_order_against_a_local_application(tmp_p
         )
         code, _output, error, _browser_open = run_login()
         assert code == 2
-        assert "--replace-identity" in error
+        assert "target logout" in error
+        assert "--replace" in error
         unchanged = TargetStore(config).load(missing_ok=False)[0]
         assert (
             unchanged.expected_identity.application_instance_id

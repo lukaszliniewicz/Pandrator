@@ -73,8 +73,13 @@ export class SourcePassageSettingsState {
       );
       if (!this.active || opening !== this.opening) return;
       this.settingsPayload = settings;
-      if (edit === this.edit && !this.touched)
+      if (edit === this.edit && !this.touched) {
         this.values = coerceSourcePassageValues(settings.effective);
+        // A preview made of the defaults meanwhile says nothing about these.
+        this.edit++;
+        this.preview = null;
+        this.previewLoading = false;
+      }
       this.overrideCount = Object.keys(settings.override ?? {}).length;
     } catch (caught) {
       if (this.active && opening === this.opening)

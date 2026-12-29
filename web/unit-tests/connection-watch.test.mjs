@@ -85,20 +85,42 @@ test('an answer that comes after the end changes nothing', async (t) => {
   assert.equal(recovered.mock.callCount(), 0);
 });
 
+test('an answer to an earlier watch counts for nothing', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_000 });
+  const waiting = [];
+  const reported = [];
+  const watch = new ConnectionWatch({
+    ask: () => new Promise((resolve) => waiting.push(resolve)),
+    report: (state) => reported.push(state),
+    recover: async () => {}
+  });
+  // Stopped and started again within the same millisecond.
+  watch.start();
+  watch.stop();
+  watch.start();
+  waiting[0]('starting');
+  await pass(t, 0);
+  assert.deepEqual(reported, []);
+  waiting[1]('ready');
+  await pass(t, 0);
+  assert.deepEqual(reported, ['ready']);
+  watch.stop();
+});
+
 test('what an answer means', async (t) => {
   const answer = (response) =>
     t.mock.method(globalThis, 'fetch', async () => {
       if (response instanceof Error) throw response;
       return response;
     });
-  answer(Response.json({ ready: true }));
-  assert.equal(await askServer(), 'ready');
+  answer(Response.json({ ready: true, version: '1.2.3' }));
+  assert.deepEqual(await askServer(), { state: 'ready', version: '1.2.3' });
   answer(Response.json({ ready: false }));
-  assert.equal(await askServer(), 'starting');
+  assert.equal((await askServer()).state, 'starting');
   answer(new Response('Bad gateway', { status: 502 }));
-  assert.equal(await askServer(), 'away');
+  assert.equal((await askServer()).state, 'away');
   answer(new TypeError('Failed to fetch'));
-  assert.equal(await askServer(), 'away');
+  assert.equal((await askServer()).state, 'away');
 });
 
 test("the browser's own words for no answer are not shown", () => {
