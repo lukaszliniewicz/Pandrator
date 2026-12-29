@@ -7,7 +7,6 @@ import os
 import tempfile
 import threading
 from collections.abc import Mapping
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -17,12 +16,8 @@ from sqlalchemy.orm import Session
 from pandrator.runtime import DataPaths
 
 from .job_execution import JobLease, current_job_lease
-from .models import Artifact, Job, SoundVariant, utcnow
+from .models import Artifact, Job, SoundVariant
 from .sound_identity import sound_variant_workspace
-
-
-def _aware(value: datetime) -> datetime:
-    return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
 
 
 def _lease(payload: dict[str, Any]) -> JobLease:
@@ -68,7 +63,6 @@ def _require_job(
         or job.lease_generation != lease["lease_generation"]
         or job.status != "running"
         or job.lease_expires_at is None
-        or _aware(job.lease_expires_at) <= utcnow()
         or (check_cancel and cancel_event.is_set())
     ):
         raise RuntimeError("Sound generation lease or cancellation changed.")

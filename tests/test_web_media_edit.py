@@ -1586,13 +1586,12 @@ class MediaEditServiceTests(unittest.TestCase):
         with self.assertRaises(MediaEditInputsChanged):
             service.prepare(self.session_id)
 
-    def test_cp1250_editorial_caption_gets_a_clear_utf8_message(self):
-        artifact = self._register(
-            "polish.srt", "upload", "Dzień dobry.".encode("cp1250"), "srt"
-        )
+    def test_captions_in_an_older_windows_encoding_are_read(self):
+        polish = "1\n00:00:01,000 --> 00:00:02,000\nDzień dobry.\n".encode("cp1250")
+        artifact = self._register("polish.srt", "upload", polish, "srt")
         path = self.artifacts.resolve(artifact.id)[1]
-        with self.assertRaisesRegex(ValueError, "polish.srt.*UTF-8"):
-            self._service()._parse_editorial(path, None, 5000, external=True)
+        parsed = self._service()._parse_editorial(path, None, 5000, external=True)
+        self.assertIn("Dzień dobry.", str(parsed))
 
 
 if __name__ == "__main__":

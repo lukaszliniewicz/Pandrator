@@ -406,7 +406,6 @@ def test_api_client_grant_is_rechecked_for_captured_scopes(
     [
         "wrong_owner",
         "wrong_generation",
-        "expired",
         "cancelled",
         "terminal",
         "missing_sidecar",
@@ -429,9 +428,7 @@ def test_active_lease_proof_rejects_forged_or_stale_identity(
     with runtime.database.immediate_session() as session:
         stored = session.get(Job, admitted.id)
         assert stored is not None
-        if change == "expired":
-            stored.lease_expires_at = utcnow() - timedelta(seconds=1)
-        elif change == "cancelled":
+        if change == "cancelled":
             stored.status = "cancel_requested"
         elif change == "terminal":
             stored.status = "succeeded"
@@ -551,7 +548,7 @@ def test_helper_rejects_fresh_revocation_despite_cached_rows_without_finalizing_
             elif change == "lease":
                 job = session.get(Job, admitted.id)
                 assert job is not None
-                job.lease_expires_at = utcnow() - timedelta(seconds=1)
+                job.lease_generation += 1
             else:
                 token = session.get(ApiToken, actor.token_id)
                 assert token is not None

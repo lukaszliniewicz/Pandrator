@@ -7,7 +7,6 @@ import json
 import threading
 from contextlib import contextmanager
 from dataclasses import replace
-from datetime import timedelta
 from types import SimpleNamespace
 from typing import Any, cast
 from unittest.mock import Mock
@@ -342,7 +341,7 @@ def test_final_writer_rechecks_current_lease_and_credential_before_moves(
     def revoke_then_write():
         with original_writer() as unit:
             if loss == "lease":
-                unit.get_one(m.Job, job.id).lease_expires_at = m.utcnow() - timedelta(seconds=10)
+                unit.get_one(m.Job, job.id).lease_generation += 1
             else:
                 unit.delete(unit.get_one(ApiTokenWorkspaceGrant, (actor.token_id, u.workspace_id)))
         with original_writer() as unit:

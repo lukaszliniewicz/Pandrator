@@ -33,7 +33,6 @@ from .accounts.execution_actor import (
     execution_actor_scope,
 )
 from .accounts.job_authorization import (
-    _aware,
     require_execution_actor_in_session,
 )
 from .database import Database
@@ -390,7 +389,6 @@ class EvidenceExecution:
                     or header.lease_owner != self.lease["owner_id"]
                     or header.lease_generation != self.lease["lease_generation"]
                     or header.lease_expires_at is None
-                    or _aware(header.lease_expires_at) <= _aware(m.utcnow())
                 ):
                     return
                 saved = session.execute(

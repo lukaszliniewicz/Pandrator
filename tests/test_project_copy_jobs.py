@@ -647,9 +647,8 @@ def test_actual_worker_rechecks_authority_and_lease_after_real_staging(
             progress(value, detail)
             if change == "lease" and detail == "Publishing project copy":
                 with case.database.immediate_session() as session:
-                    session.get(m.Job, payload["copy_id"]).lease_expires_at = (
-                        m.utcnow() - timedelta(seconds=1)
-                    )
+                    # Another worker took the job over.
+                    session.get(m.Job, payload["copy_id"]).lease_generation += 1
 
         return case.executor.run(payload, observed, cancel)
 

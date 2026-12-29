@@ -478,8 +478,8 @@
             Regenerates blocks whose recordings no longer match {settingsSourceRunId
               ? 'the saved'
               : 'the current'}
-            voice or settings, plus any missing, edited, or failed blocks. Matching
-            completed recordings are kept.
+            voice, settings or pronunciations, plus any missing, edited, or failed
+            blocks. Matching completed recordings are kept.
           </span>
         </span>
       </label>

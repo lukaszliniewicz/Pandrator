@@ -8,7 +8,6 @@ import threading
 import warnings
 import zipfile
 from contextlib import contextmanager
-from datetime import timedelta
 from pathlib import PurePosixPath
 from types import SimpleNamespace
 from typing import Any, cast
@@ -336,15 +335,15 @@ def test_current_authority_loss_rolls_back_every_root_and_owned_target(
         original_writer = f.case.database.immediate_session
 
         @contextmanager
-        def expire_then_write():
+        def take_over_then_write():
             nonlocal changed
             with original_writer() as unit:
-                unit.get_one(m.Job, job.id).lease_expires_at = m.utcnow() - timedelta(seconds=10)
+                unit.get_one(m.Job, job.id).lease_generation += 1
             changed = True
             with original_writer() as unit:
                 yield unit
 
-        monkeypatch.setattr(f.case.database, "immediate_session", expire_then_write)
+        monkeypatch.setattr(f.case.database, "immediate_session", take_over_then_write)
     with _leased_actor(actor, job), pytest.raises((AccessDenied, KeyError)):
         service.import_bundle(None, source_artifact_id=source.id, progress_callback=progress)
     assert changed and _counts(f) == before

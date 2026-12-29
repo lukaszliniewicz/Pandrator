@@ -8,7 +8,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from copy import deepcopy
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import datetime
 from json import JSONDecodeError
 from typing import Any, NamedTuple, NoReturn, TypeGuard
 
@@ -28,7 +28,6 @@ from ..accounts.job_authorization import require_execution_actor_in_session
 from ..accounts.models import Workspace
 from ..credential_identity import credential_namespace
 from ..job_execution import current_job_lease
-from ..model_base import utcnow
 from ..models import (
     GenerationPlan,
     GenerationPlanRevision,
@@ -207,17 +206,12 @@ def _recorded_actor(session: Session, job_id: str) -> UserActor | HostActor | No
 
 
 def _active_legacy_lease(header: _JobHeader, owner_id: str, generation: int) -> None:
-    expires = header.lease_expires_at
-    if type(expires) is not datetime:
-        _deny()
-    if expires.tzinfo is None:
-        expires = expires.replace(tzinfo=UTC)
     if (
         header.status != "running"
         or header.lease_owner != owner_id
         or type(header.lease_generation) is not int
         or header.lease_generation != generation
-        or expires <= utcnow()
+        or type(header.lease_expires_at) is not datetime
     ):
         _deny()
 

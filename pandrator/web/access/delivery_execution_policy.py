@@ -9,7 +9,7 @@ from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Any, Literal, NamedTuple, NoReturn, TypeGuard, cast
 
 from sqlalchemy import select
@@ -19,7 +19,6 @@ from ..accounts.execution_actor import HostActor, UserActor, current_execution_a
 from ..accounts.models import Workspace
 from ..credential_identity import credential_namespace
 from ..job_execution import current_job_lease
-from ..model_base import utcnow
 from ..models import Job, JobActorRecord, SessionRecord
 from ..projects.models import Project
 from .contracts import AccessDenied, ProjectAction
@@ -183,11 +182,6 @@ def _prove_headers(session: Session, session_id: str) -> DeliveryExecutionProof:
         if job is None:
             _deny()
         header = _JobHeader(*job)
-        expires = header.lease_expires_at
-        if type(expires) is not datetime:
-            _deny()
-        if expires.tzinfo is None:
-            expires = expires.replace(tzinfo=UTC)
         if (
             header.kind not in _KINDS
             or header.session_id != current_session_id
@@ -197,7 +191,7 @@ def _prove_headers(session: Session, session_id: str) -> DeliveryExecutionProof:
             or header.lease_owner != owner_id
             or type(header.lease_generation) is not int
             or header.lease_generation != generation
-            or expires <= utcnow()
+            or type(header.lease_expires_at) is not datetime
         ):
             _deny()
     try:

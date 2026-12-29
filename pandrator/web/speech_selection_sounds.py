@@ -55,9 +55,12 @@ def _prepare(session, session_id: str, values: dict[str, Any]):
     core_values = deepcopy(values)
     core_values.pop("expected_sound_plan_revision", None)
     core_values.pop("expected_preview_revision", None)
-    core_values["speech_xml"], markers = split_sound_markers(
+    # Named without a text it would read as an edit of the markup itself.
+    speech_xml, markers = split_sound_markers(
         model.speech_xml, model.expected_sound_plan_revision
     )
+    if speech_xml is not None:
+        core_values["speech_xml"] = speech_xml
     proposal = propose(
         session, session_id, segment.id, revision.id, text, markers,
         values.get("expected_sound_plan_revision"),

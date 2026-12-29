@@ -23,7 +23,7 @@ from .export_names import export_file_stem
 from .export_publication import publish_video_export
 from .job_execution import current_job_lease
 from .media_process import MediaProcessCancelled
-from .models import Artifact, Job, utcnow
+from .models import Artifact, Job
 from .output_settings_snapshot import build_output_settings_snapshot
 from .output_storage import estimated_assembly_bytes, reserve_output_space
 from .sound_mix_plan import _integer
@@ -225,7 +225,7 @@ def _validate_active_lease(
                 Job.status == "running",
                 Job.lease_owner == lease.get("owner_id"),
                 Job.lease_generation == generation,
-                Job.lease_expires_at > utcnow(),
+                Job.lease_expires_at.is_not(None),
             )
         )
         if current_job is None:

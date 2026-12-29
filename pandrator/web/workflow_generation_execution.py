@@ -762,7 +762,7 @@ def _run_generation(
     # attempt each: an outage then stops quickly, while one bad sentence does
     # not end the book.
     consecutive_failed_segments = 0
-    last_refusal: Exception | None = None
+    last_refusal: BaseException | None = None
     single_attempt_next = False
 
     class _PauseSignal:

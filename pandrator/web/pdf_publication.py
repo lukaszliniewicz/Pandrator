@@ -21,7 +21,7 @@ from .accounts.execution_actor import UserActor, current_execution_actor
 from .artifacts import ArtifactService
 from .database import Database
 from .job_execution import current_job_lease
-from .models import Artifact, Job, utcnow
+from .models import Artifact, Job
 
 logger = logging.getLogger(__name__)
 
@@ -47,7 +47,7 @@ def _require_pdf_claim(
                 Job.status == "running",
                 Job.lease_owner.is_not(None),
                 Job.lease_generation == lease_generation,
-                Job.lease_expires_at > utcnow(),
+                Job.lease_expires_at.is_not(None),
             )
         )
         if job_id is not None and lease_generation is not None

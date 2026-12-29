@@ -10,7 +10,6 @@ import wave
 from array import array
 from contextlib import contextmanager
 from dataclasses import replace
-from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
@@ -430,15 +429,15 @@ def test_live_role_credential_and_lease_loss_stops_next_effect_or_publication(
         writer = f.case.database.immediate_session
 
         @contextmanager
-        def expire_then_write():
+        def take_over_then_write():
             nonlocal changed
             with writer() as unit:
-                unit.get_one(m.Job, job.id).lease_expires_at = m.utcnow() - timedelta(seconds=10)
+                unit.get_one(m.Job, job.id).lease_generation += 1
             changed = True
             with writer() as unit:
                 yield unit
 
-        monkeypatch.setattr(f.case.database, "immediate_session", expire_then_write)
+        monkeypatch.setattr(f.case.database, "immediate_session", take_over_then_write)
     with _leased_actor(actor, job), pytest.raises((AccessDenied, SessionNotFound)):
         preview_output_mix(context, _payload(target, source, dubbing), progress, threading.Event())
     assert changed and _rows(f) == before and _files(f) == files

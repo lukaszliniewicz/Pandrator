@@ -223,6 +223,13 @@
   async function generateSelectedPlan(staleOnly = false) {
     if (planBusy) return;
     const chosen = speechPlan?.selected_revision_id;
+    // The dialog takes the plan that is shown, which a refresh can change meanwhile.
+    const stillChosen = () => {
+      if (!chosen || speechPlan?.selected_revision_id !== chosen)
+        throw new Error(
+          'The selected speech plan changed. Review its selection before generating.'
+        );
+    };
     planActions += 1;
     planBusy = true;
     error = '';
@@ -231,10 +238,7 @@
       const request = ++planRequest;
       const current = await speechPlanState(session.id, { summary: true });
       if (request === planRequest) speechPlan = current;
-      if (!chosen || current.selected_revision_id !== chosen)
-        throw new Error(
-          'The selected speech plan changed. Review its selection before generating.'
-        );
+      stillChosen();
       if (!current.can_generate)
         throw new Error(
           current.warning ||
@@ -243,6 +247,7 @@
         );
       const serviceProblem = await generationServiceProblem();
       if (serviceProblem) throw new Error(serviceProblem);
+      stillChosen();
       // Full-run starts always go through the explicit choice dialog: the
       // dialog previews the selection read-only and starts only on confirm.
       // The stale entry point preselects refresh; the run entry point

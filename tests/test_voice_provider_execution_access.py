@@ -218,9 +218,7 @@ def test_response_receipt_survives_without_overwriting_local_state(provider_case
                     session.get_one(m.WorkspaceMembership, (f.users.workspace_id, f.users.alice_id))
                 )
             elif loss == "lease":
-                session.get_one(m.Job, queued.id).lease_expires_at = m.utcnow() - timedelta(
-                    seconds=1
-                )
+                session.get_one(m.Job, queued.id).lease_generation += 1
             elif loss == "binding":
                 voice = session.get_one(m.Voice, f.voice["id"])
                 voice.metadata_json = {"providers": {"xtts": replacement}}
