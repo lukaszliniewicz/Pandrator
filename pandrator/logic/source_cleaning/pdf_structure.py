@@ -900,7 +900,7 @@ def _annotate_page_continuations(document: SourceDocument) -> None:
     hyphenated = {
         word.lower()
         for block in document.blocks
-        for word in re.findall(r"[^\W\d_]+(?:-[^\W\d_]+)+", block.text)
+        for word in re.findall(r"(?<![^\W\d_])[^\W\d_]+(?:-[^\W\d_]+)+", block.text)
     }
     pages = sorted(blocks_by_page)
     for previous_page, current_page in pairwise(pages):

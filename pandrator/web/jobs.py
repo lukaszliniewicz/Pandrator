@@ -3093,13 +3093,15 @@ class Worker:
                 error,
             )
             if job is not None and lease_generation is not None:
+                # A full disk can stop the record of a failure as well.
+                problem = database_problem(error)
                 try:
                     if resources_acquired:
                         self.queue.fail(
                             job.id,
                             self.worker_id,
-                            "worker_infrastructure_error",
-                            safe_message,
+                            problem.code if problem else "worker_infrastructure_error",
+                            problem.message if problem else safe_message,
                             lease_generation=lease_generation,
                             trace=safe_trace,
                         )

@@ -179,7 +179,7 @@ def _join_rows(rows: Iterable[str]) -> str:
     """Join reviewed rows, keeping the line breaks a person put inside one."""
     result = ""
     for row in rows:
-        text = row.strip()
+        text = re.sub(r"\r\n?", "\n", row).strip()
         if text:
             result += fragment_separator(result, text) + text
     return result

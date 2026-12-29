@@ -47,6 +47,7 @@ from .installed_speech_model import SpeechVoiceNotChosen
 from .jobs import JobQueue
 from .models import (
     Artifact,
+    AudioTake,
     GenerationPlan,
     GenerationPlanRevision,
     GenerationRun,
@@ -61,6 +62,7 @@ from .models import (
     SourceAsset,
     WorkflowExecutionPlan,
     WorkspaceSetting,
+    generation_revision_blocks_table,
     utcnow,
 )
 from .outcome_plans import resolve_workflow_inputs
@@ -418,6 +420,7 @@ class WorkflowExecutionPlanService:
         *,
         fingerprint_variant: str = FINGERPRINT_FULL,
         left_out_choices: bool = False,
+        chosen_takes: bool = False,
     ) -> dict[str, Any]:
         record = db_session.get(SessionRecord, session_id)
         if record is None:
@@ -690,6 +693,22 @@ class WorkflowExecutionPlanService:
                 for item in output_assemblies
             ],
         }
+        if chosen_takes and generation_revision is not None:
+            listing = generation_revision_blocks_table
+            snapshot["chosen_takes"] = canonical_digest(
+                [
+                    list(row)
+                    for row in db_session.execute(
+                        select(AudioTake.generation_segment_id, AudioTake.id)
+                        .join(listing, listing.c.block_id == AudioTake.generation_segment_id)
+                        .where(
+                            listing.c.revision_id == generation_revision.id,
+                            AudioTake.is_active.is_(True),
+                        )
+                        .order_by(AudioTake.generation_segment_id, AudioTake.id)
+                    )
+                ]
+            )
         if export_variant:
             # Both are resolved again when the export executes.
             snapshot.pop("output_assemblies")
@@ -703,6 +722,7 @@ class WorkflowExecutionPlanService:
         *,
         fingerprint_variant: str = FINGERPRINT_FULL,
         left_out_choices: bool = False,
+        chosen_takes: bool = False,
     ) -> str:
         return canonical_digest(
             cls._state_snapshot(
@@ -710,6 +730,7 @@ class WorkflowExecutionPlanService:
                 session_id,
                 fingerprint_variant=fingerprint_variant,
                 left_out_choices=left_out_choices,
+                chosen_takes=chosen_takes,
             )
         )
 
@@ -2766,12 +2787,14 @@ class WorkflowExecutionPlanService:
                     "The workflow changed while its plan was being created.",
                     retryable=True,
                 )
-            if _cleans_source(steps):
+            keeps_takes = bool(execution_payload.get("missing_only"))
+            if _cleans_source(steps) or keeps_takes:
                 after = self._state_fingerprint(
                     db_session,
                     session_id,
                     fingerprint_variant=fingerprint_variant,
-                    left_out_choices=True,
+                    left_out_choices=_cleans_source(steps),
+                    chosen_takes=keeps_takes,
                 )
             db_session.add(
                 WorkflowExecutionPlan(
@@ -2895,6 +2918,12 @@ class WorkflowExecutionPlanService:
                 ),
                 left_out_choices=_cleans_source(
                     record.plan_json.get("ordered_steps") or []
+                ),
+                # What it promises to keep are the recordings chosen when it was made.
+                chosen_takes=bool(
+                    ((record.plan_json.get("_execution") or {}).get("payload") or {}).get(
+                        "missing_only"
+                    )
                 ),
             )
             if not hmac.compare_digest(

@@ -228,6 +228,13 @@ def test_the_suggested_selector_matches_what_is_counted_as_a_heading(text):
     assert re.match(NUMBERED_HEADING_PATTERN, text, re.IGNORECASE)
 
 
+def test_a_sentence_that_begins_like_a_chapter_gets_no_chapter_mark():
+    for text in ("One part of the story was lost.", "Первая часть рассказа пропала."):
+        assert not re.match(NUMBERED_HEADING_PATTERN, text, re.IGNORECASE), text
+    for text in ("First Chapter", "First Chapter: Loomings", "First Chapter Loomings"):
+        assert re.match(NUMBERED_HEADING_PATTERN, text, re.IGNORECASE), text
+
+
 @pytest.mark.parametrize("text", SENTENCES)
 def test_sentences_are_not_recognised_as_headings(text):
     flags = _users(text)

@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from functools import lru_cache
 from pathlib import Path
 
 from charset_normalizer import from_bytes
@@ -58,7 +59,17 @@ _EVERYDAY_CJK = frozenset(
 _EVERYDAY_SHARE = 0.4
 _QUOTES = set("’‘“”„–—…«»§°€©®·¿¡•‚‹›´")
 _SAMPLE_BYTES = 200_000
-_HIGH_CONTROL_RE = re.compile("[\x80-\x9f]")
+# An upload larger than this is checked by its beginning; the job reads the rest.
+_UPLOAD_CHECK_BYTES = 8_000_000
+# Lead bytes of the everyday part of each national set: the first level, which is
+# ordered by sound or strokes, and in Korean every syllable.
+_FIRST_LEVELS = (
+    ("gb2312", 0xB0, 0xD7), ("big5", 0xA4, 0xC6), ("shift_jis", 0x88, 0x98),
+    ("euc_kr", 0xB0, 0xC8),
+)
+_VOWELS = frozenset("aeiouyæœøаеёиоуыэюяієαεηιουω")
+# U+0085 is a line break.
+_HIGH_CONTROL_RE = re.compile("[\x80-\x84\x86-\x9f]")
 _WORD_RE = re.compile(r"[^\W\d_]+", re.UNICODE)
 _FOREIGN_SIGN_RE = re.compile(
     r"(?<=[^\W\d_])[^\w\s'’‘\-.,;:!?)\]»”“\"/…–—*_·(&@+\u0590-\u06ff](?=[^\W\d_])"
@@ -94,13 +105,45 @@ def _plausible_text(text: str) -> bool:
     return bad == 0
 
 
-def _reads_as_east_asian(text: str) -> bool:
+def _reads_as_east_asian(text: str, raw: bytes) -> bool:
     """Whether a multibyte decoding looks like Chinese, Japanese or Korean."""
     signs = [char for char in text[:_SAMPLE_BYTES] if not char.isascii() and not char.isspace()]
     everyday = sum(
         char in _EVERYDAY_CJK or "\u3041" <= char <= "\u30fa" for char in signs
     )
-    return everyday >= len(signs) * _EVERYDAY_SHARE
+    if everyday >= len(signs) * _EVERYDAY_SHARE:
+        return True
+    # A caption of a word or two: common signs, and nonsense in a European page.
+    if not all(_is_common_sign(char) for char in signs):
+        return False
+    chosen = _choose_code_page(raw[:_SAMPLE_BYTES])
+    return chosen is None or not _reads_as_words(chosen[1], chosen[0])
+
+
+@lru_cache(maxsize=8192)
+def _is_common_sign(char: str) -> bool:
+    if char in _EVERYDAY_CJK or "\u3041" <= char <= "\u30fa":
+        return True
+    for encoding, first, last in _FIRST_LEVELS:
+        try:
+            code = char.encode(encoding)
+        except UnicodeEncodeError:
+            continue
+        if len(code) == 2 and first <= code[0] <= last:
+            return True
+    return False
+
+
+def _reads_as_words(text: str, encoding: str) -> bool:
+    """Whether a single-byte decoding could be words: usual signs, and vowels in them."""
+    if _oddness(text, encoding):
+        return False
+    for word in _WORD_RE.findall(text):
+        letters = unicodedata.normalize("NFD", word.lower())
+        if len(word) >= 3 and not word.isascii() and _VOWELS.isdisjoint(letters):
+            # Hebrew and Arabic write no vowels.
+            return "\u0590" <= word[0] <= "\u06ff"
+    return True
 
 
 def _script_mixes(text: str) -> int:
@@ -165,14 +208,14 @@ def _choose_code_page(raw: bytes) -> tuple[str, str, int] | None:
     not know, so the returned text is never a truncated sample. Each U+FFFD
     costs ten points; coherence only breaks a tie between equally odd pages.
     """
-    rows: list[tuple[int, str, str, int]] = []
+    rows: list[tuple[int, str, int]] = []
     for encoding in ("utf-8", *SINGLE_BYTE_ENCODINGS):
         whole = raw.decode(encoding, errors="replace")
         damaged = whole.count("\ufffd")
         if not _plausible_text(whole):
             continue
         score = _oddness(whole[:_SAMPLE_BYTES], encoding) + 10 * damaged
-        rows.append((score, encoding, whole, damaged))
+        rows.append((score, encoding, damaged))
     if not rows:
         return None
     lowest = min(row[0] for row in rows)
@@ -185,8 +228,8 @@ def _choose_code_page(raw: bytes) -> tuple[str, str, int] | None:
             for match in from_bytes(raw[:_SAMPLE_BYTES], cp_isolation=tied_pages)
         }
 
-    def rank(row: tuple[int, str, str, int]) -> tuple[float, bool, int]:
-        _score, encoding, _text, _damaged = row
+    def rank(row: tuple[int, str, int]) -> tuple[float, bool, int]:
+        _score, encoding, _damaged = row
         usual = (
             -SINGLE_BYTE_ENCODINGS.index(encoding)
             if encoding in SINGLE_BYTE_ENCODINGS
@@ -194,8 +237,9 @@ def _choose_code_page(raw: bytes) -> tuple[str, str, int] | None:
         )
         return (coherences.get(encoding, 0.0), encoding == "utf-8", usual)
 
-    _score, encoding, text, damaged = max(candidates, key=rank)
-    return encoding, text, damaged
+    _score, encoding, damaged = max(candidates, key=rank)
+    # Decoded again rather than kept: fourteen readings of a book are a lot of memory.
+    return encoding, raw.decode(encoding, errors="replace"), damaged
 
 
 def decode_text_bytes(raw: bytes, filename: str = "the file") -> TextRead:
@@ -230,7 +274,7 @@ def decode_text_bytes(raw: bytes, filename: str = "the file") -> TextRead:
     if best is not None and best.encoding in MULTI_BYTE_ENCODINGS:
         text = str(best)
         # A few bytes of a European code page also pass for a multibyte one.
-        if _plausible_text(text) and _reads_as_east_asian(text):
+        if _plausible_text(text) and _reads_as_east_asian(text, raw):
             return TextRead(text, str(best.encoding), True)
     chosen = _choose_code_page(raw)
     if chosen is not None:
@@ -257,16 +301,25 @@ def _unreadable(filename: str) -> ValueError:
 
 
 def read_text_file(path: str | Path) -> TextRead:
-    """Read a text or caption file in whatever encoding it was saved in."""
+    """Read a text or caption file in whatever encoding it was saved in.
+
+    Line ends of every system become plain ones, as in Python's own reading of text.
+    """
     source = Path(path)
-    return decode_text_bytes(source.read_bytes(), source.name)
+    read = decode_text_bytes(source.read_bytes(), source.name)
+    return replace(read, text=read.text.replace("\r\n", "\n").replace("\r", "\n"))
 
 
 def validate_text_source(path: str | Path, name: str) -> TextRead:
     """Refuse an unreadable text or caption file before a job is started.
 
-    ``name`` is the file's own name: an upload waits under a temporary one.
+    ``name`` is the file's own name: an upload waits under a temporary one. A very
+    large file is judged by its beginning, up to a line break.
     """
     if Path(name).suffix.lower() not in TEXT_SOURCE_SUFFIXES:
         return TextRead("", "utf-8", False)
-    return decode_text_bytes(Path(path).read_bytes(), name)
+    with Path(path).open("rb") as stream:
+        raw = stream.read(_UPLOAD_CHECK_BYTES + 1)
+    if len(raw) > _UPLOAD_CHECK_BYTES:
+        raw = raw[: raw.rfind(b"\n") + 1] or raw
+    return decode_text_bytes(raw, name)

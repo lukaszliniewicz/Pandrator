@@ -405,3 +405,18 @@ class FailureReceiptTests(unittest.TestCase):
             [True, True, True, False],
             [item["failure"] is not None for item in self._passages(session_id)],
         )
+
+    def test_the_silent_passage_that_ends_a_run_is_counted_once(self):
+        from pandrator.web import workflow_generation_execution as execution
+
+        session_id, _revision, ids = self._create_case(texts=["One", "Two", "Three", "Four"])
+        started = self.generation.start(session_id, run_override=self._override(max_attempts=1))
+        with self.database.immediate_session() as session:
+            session.get(Job, started["job_id"]).max_attempts = 1
+
+        self._run_as_worker(lambda *_args, **_kwargs: None)
+
+        self.assertEqual(3, execution.MAX_CONSECUTIVE_NO_AUDIO_SEGMENTS)
+        with self.database.session() as session:
+            details = session.get(Job, started["job_id"]).result_json
+        self.assertEqual(ids[:3], [item["segment_id"] for item in details["failed_segments"]])

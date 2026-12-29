@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import threading
+from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
@@ -11,7 +12,12 @@ import fitz
 import pytest
 from sqlalchemy import select
 
-from pandrator.logic.source_cleaning.left_out import LeftOut, read_left_out, words_left_out
+from pandrator.logic.source_cleaning.left_out import (
+    LeftOut,
+    occurrence_numbers,
+    read_left_out,
+    words_left_out,
+)
 from pandrator.logic.source_cleaning.models import PipelineResult
 from pandrator.web.artifacts import ArtifactService
 from pandrator.web.database import Database
@@ -19,6 +25,7 @@ from pandrator.web.models import Artifact, SessionStageSelection
 from pandrator.web.sessions import SessionService
 from pandrator.web.source_left_out import (
     LeftOutRevisionConflict,
+    _choices_with,
     apply_kept_choices,
     choice_for,
     insert_passages,
@@ -324,11 +331,39 @@ def test_saved_choices_move_the_places_of_what_is_still_left_out():
     assert insert_passages(text, entries)[0] == whole
     for kept in range(1, 2 ** len(entries)):
         chosen = [entry for number, entry in enumerate(entries) if kept >> number & 1]
-        saved = [choice_for(entry) for entry in chosen]
+        saved = [choice for entry in chosen for choice in _choices_with([], entry, 1)]
         partly, remaining = apply_kept_choices(saved, text, entries)
         assert len(remaining) == len(entries) - len(chosen)
         assert_before_matches_cleaned_text(partly, remaining)
         assert insert_passages(partly, remaining)[0] == whole
+
+
+def _twice(count: int) -> list[LeftOut]:
+    return shift_entries(
+        [LeftOut("Twice.", "note", "", before_index=1, count=count, order=0)], [], "One.\n\nTwo."
+    )
+
+
+def test_passages_listed_together_are_chosen_one_by_one():
+    text, both = "One.\n\nTwo.", _twice(2)
+    for number in (1, 2):
+        partly, remaining = apply_kept_choices([choice_for(both[0], number)], text, both)
+        assert partly == "One.\n\nTwice.\n\nTwo."
+        assert [(entry.text, entry.count) for entry in remaining] == [("Twice.", 1)]
+        # The other one goes back later, and the next cleaning keeps both.
+        first = occurrence_numbers(partly, remaining)[remaining[0].entry_id]
+        kept = _choices_with([choice_for(both[0], number)], remaining[0], first)
+        whole, left = apply_kept_choices(kept, text, both)
+        assert whole == "One.\n\nTwice.\n\nTwice.\n\nTwo." and left == []
+
+    # Put back together: each of them stays, also when only one is left out again.
+    kept = _choices_with([], both[0], 1)
+    assert len(kept) == 2
+    second = shift_entries(_twice(1), [], "One.\n\nTwice.\n\nTwo.")
+    second = [replace(second[0], before_index=2)]
+    assert apply_kept_choices(kept, "One.\n\nTwice.\n\nTwo.", second)[0] == (
+        "One.\n\nTwice.\n\nTwice.\n\nTwo."
+    )
 
 
 def test_two_people_cannot_put_back_from_the_same_list(book):

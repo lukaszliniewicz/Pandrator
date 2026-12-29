@@ -15,6 +15,7 @@ Changes since [0.22.1](release-notes-0.22.1.md).
 - **PDF.** Paragraphs are no longer cut at years, initials, notes and page breaks. Words divided at the end of a line are joined in Cyrillic and Greek too.
 - **Chapters** are found by one set of rules in PDFs, EPUB 3 books and plain text, also when their numbers are written as words, and in Chinese and Japanese. The first paragraph of a chapter is read even where the book gives the chapter its name only in the table of contents.
 - **EPUB.** Title, author, language and cover are taken from the book unless you wrote your own.
+- **WebP covers** work on Windows too. An export with one was refused there.
 - **Chapter names** appear as the book writes them. An export after renaming a project has the new title.
 - **Encodings.** Text and subtitle files in older encodings of seventeen languages can be imported. A file with a few damaged characters is read and says how many; one that cannot be read is refused when you upload it.
 

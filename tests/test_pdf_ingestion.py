@@ -2772,6 +2772,23 @@ class PDFParagraphReflowTests(unittest.TestCase):
 
         self.assertIn("a careful re-creation of the original", text)
 
+    def test_a_long_run_of_letters_does_not_hold_up_the_page_joins(self):
+        import time
+
+        from pandrator.logic.source_cleaning.models import SourceBlock, SourceDocument
+        from pandrator.logic.source_cleaning.pdf_structure import _annotate_page_continuations
+
+        document = SourceDocument(
+            source_type="pdf",
+            source_path="letters.pdf",
+            filename="letters.pdf",
+            blocks=[SourceBlock("b1", "a" * 60_000, line_start=1, line_end=1, page=1)],
+        )
+        started = time.perf_counter()
+        _annotate_page_continuations(document)
+        # It took over a minute when each letter began the search anew.
+        self.assertLess(time.perf_counter() - started, 10)
+
     def test_page_break_hyphen_stays_when_the_joined_word_is_unknown(self):
         def draw_first(page):
             page.insert_text((50, 500), "He had never seen such a lst-", fontsize=11)
@@ -2845,6 +2862,7 @@ class PDFParagraphReflowTests(unittest.TestCase):
             ["1 Flour", "2 Sugar", "3 Butter"],
             ["1. Pack", "2. Leave"],
             ["1 Flour", "3 Butter", "7 Eggs"],
+            ["1000. First requirement", "1001. Next requirement"],
         ):
             with self.subTest(items=items):
                 def draw(page, items=items):

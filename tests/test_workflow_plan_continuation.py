@@ -544,6 +544,43 @@ def test_continue_keeps_a_passage_recorded_on_purpose_at_another_speed(case, voi
     assert spoken == ([WORDS[1]] if voice else []) + missing
 
 
+def test_a_continuation_is_planned_again_when_another_recording_was_chosen(case):
+    sid = _start_voiceover(case)
+    calls, broken = [], [True]
+    with _speaking(case, calls, broken, heard="speed"), _speech_settings(case):
+        _start_run(case, sid, {})
+        _drain_real(case, "chosen-w1")
+        page = _passages(case, sid)
+        first = page["items"][0]
+        _start_run(
+            case,
+            sid,
+            {
+                "segment_ids": [first["id"]],
+                "speech_plan_revision_id": page["plan_revision_id"],
+                "selected_segment_override": {"tts": {"speed": 1.5}},
+            },
+        )
+        _drain_real(case, "chosen-w2")
+        plans = workflow_plans.WorkflowExecutionPlanTests
+        plan = plans._plan(case, sid, target_stage="generate_audio")
+
+        now = _passages(case, sid)["items"][0]
+        older = next(take["id"] for take in first["takes"])
+        assert older != next(take["id"] for take in now["takes"] if take["is_active"])
+        chosen = case.client.post(
+            f"/api/v1/generation-segments/{now['id']}/takes/{older}/select",
+            headers={**case.headers, "If-Match": f'"{now["revision"]}"'},
+        )
+        assert chosen.status_code == 200, chosen.get_json()
+
+        refused = plans._execute(case, plan, key="chosen-continue")
+        assert refused.status_code == 409
+        assert refused.get_json()["error"]["code"] == "plan_stale"
+        again = plans._plan(case, sid, target_stage="generate_audio")
+        assert plans._execute(case, again, key="chosen-again").status_code == 202
+
+
 @pytest.mark.parametrize("alone", [False, True], ids=["all-of-them", "one-on-its-own"])
 def test_continue_finishes_a_replace_all_that_stopped(case, alone):
     """The first voice is not left in the passages the run was still to replace."""

@@ -120,6 +120,21 @@ def choice_for(entry: LeftOut, occurrence: int = 1) -> dict[str, str]:
     }
 
 
+def _choices_with(
+    choices: list[dict[str, str]], entry: LeftOut, first: int
+) -> list[dict[str, str]]:
+    """Add one choice for each passage an entry stands for, as many as its count."""
+    known = {item["key"] for item in choices}
+    added: list[dict[str, str]] = []
+    number = first
+    while len(added) < entry.count:
+        choice = choice_for(entry, number)
+        if choice["key"] not in known:
+            added.append(choice)
+        number += 1
+    return [*choices, *added]
+
+
 def resolve_left_out_artifacts(
     session, session_id: str, artifact_id: str
 ) -> tuple[Artifact, Artifact]:
@@ -342,16 +357,21 @@ def apply_kept_choices(
     if not kept_keys:
         return cleaned_text, entries
     numbers = occurrence_numbers(cleaned_text, entries)
-    selected = [
-        entry
-        for entry in entries
-        if not entry.part and choice_key(entry.text, numbers[entry.entry_id]) in kept_keys
-    ]
+    selected: list[LeftOut] = []
+    remaining: list[LeftOut] = []
+    for entry in entries:
+        first = numbers.get(entry.entry_id, 0)
+        kept = 0 if entry.part else sum(
+            choice_key(entry.text, number) in kept_keys
+            for number in range(first, first + entry.count)
+        )
+        if kept:
+            selected.append(replace(entry, count=kept))
+        if kept < entry.count:
+            remaining.append(replace(entry, count=entry.count - kept))
     if not selected:
         return cleaned_text, entries
     restored_text, _placements, shifts = insert_passages(cleaned_text, selected)
-    chosen = {entry.entry_id for entry in selected}
-    remaining = [entry for entry in entries if entry.entry_id not in chosen]
     return restored_text, shift_entries(remaining, shifts, restored_text)
 
 
@@ -507,11 +527,9 @@ def put_back_left_out(
             selection.artifact_id = new_clean.id
             selection.revision = int(selection.revision or 1) + 1
             selection.updated_at = utcnow()
-        set_choices(
-            session,
-            session_id,
-            choices + [choice_for(entry, numbers[entry.entry_id]) for entry in selected],
-        )
+        for entry in selected:
+            choices = _choices_with(choices, entry, numbers[entry.entry_id])
+        set_choices(session, session_id, choices)
     except Exception:
         for path in written:
             path.unlink(missing_ok=True)

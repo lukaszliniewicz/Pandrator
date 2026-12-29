@@ -2291,6 +2291,8 @@ class GenerationService(GenerationHistoryReader):
                         "run_override": run_override,
                     },
                 )
+            active = session.get(GenerationPlanRevision, bound_revision_id)
+            plan_reviewed = active is not None and plan_is_reviewed(session, active)
         public = {
             key: selection[key]
             for key in (
@@ -2317,13 +2319,8 @@ class GenerationService(GenerationHistoryReader):
         public["provider_preflight"] = generation_provider_preflight(
             self.database, resolved, session_id=session_id
         )
-        active = session.get(GenerationPlanRevision, bound_revision_id)
         text_settings = adapt_runtime_settings("text", dict(resolved.get("text") or {}))
-        if (
-            active is not None
-            and plan_is_reviewed(session, active)
-            and bool(text_settings.get("llm_tts_optimization"))
-        ):
+        if plan_reviewed and bool(text_settings.get("llm_tts_optimization")):
             public["optimization_skipped"] = {
                 "code": "reviewed_speech_plan",
                 "message": (

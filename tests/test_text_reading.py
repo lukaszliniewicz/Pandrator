@@ -8,6 +8,7 @@ from uuid import uuid4
 
 import pytest
 
+from pandrator.logic import text_reading
 from pandrator.logic.dubbing.srt_utils import read_caption_text
 from pandrator.logic.text_reading import TextRead, decode_text_bytes
 from pandrator.web.api import create_app
@@ -156,6 +157,8 @@ def test_a_damaged_byte_behind_a_byte_order_mark_keeps_the_named_encoding(encodi
         ("Łódź czeka.", "iso8859_2"),
         ("Őszintén.", "cp1250"),
         ("Где ты?", "cp1251"),
+        ("Była", "cp1250"),
+        ("ПРИВЕТ", "cp1251"),
     ],
 )
 def test_a_short_caption_is_not_read_as_an_east_asian_one(text, encoding):
@@ -169,12 +172,40 @@ def test_a_short_caption_is_not_read_as_an_east_asian_one(text, encoding):
     [
         ("こんにちは。", "cp932"), ("どこですか？", "euc_jp"), ("明日来ます", "cp932"),
         ("她坐在箱子上，数着车站的灯。", "gb18030"), ("我們走吧", "big5"), ("안녕하세요", "cp949"),
+        ("謝謝", "big5"), ("警察署", "cp932"),
     ],
 )
 def test_a_short_east_asian_caption_is_still_read(text, encoding):
     raw = f"1\n00:00:01,000 --> 00:00:03,000\n{text}\n".encode(encoding)
 
     assert decode_text_bytes(raw, "short.srt").text == raw.decode(encoding)
+
+
+@pytest.mark.parametrize("encoding", ["utf-8-sig", "utf-16", "utf-32"])
+def test_the_old_line_separator_is_no_damage(encoding):
+    text = "First line\x85Second line."
+
+    assert decode_text_bytes(text.encode(encoding), "lines.txt").text == text
+
+
+def test_a_very_large_upload_is_judged_by_its_beginning(tmp_path, monkeypatch):
+    monkeypatch.setattr(text_reading, "_UPLOAD_CHECK_BYTES", 4_000)
+    seen: list[int] = []
+    decode = text_reading.decode_text_bytes
+    monkeypatch.setattr(
+        text_reading, "decode_text_bytes",
+        lambda raw, name: seen.append(len(raw)) or decode(raw, name),
+    )
+    book = tmp_path / "upload.part"
+    book.write_bytes("\n".join([ENCODING_CASES[0][1]] * 500).encode("cp1250"))
+
+    read = text_reading.validate_text_source(book, "large.txt")
+
+    assert (read.encoding, read.damaged) == ("cp1250", 0)
+    assert seen and seen[0] <= 4_000
+    book.write_bytes(bytes(range(256)) * 100)
+    with pytest.raises(ValueError, match="large.txt.*Save the file as UTF-8"):
+        text_reading.validate_text_source(book, "large.txt")
 
 
 def test_a_file_of_all_byte_values_is_refused():
@@ -257,6 +288,22 @@ def test_polish_page_reaches_prepared_text_in_every_encoding(prepared_text, enco
         assert report["text_encoding"].lower() == "cp1250"
     else:
         assert "text_encoding_guessed" not in report
+
+
+@pytest.mark.parametrize("ending", ["\r\n", "\r"], ids=["windows", "old-mac"])
+def test_a_text_with_the_line_ends_of_another_system_keeps_its_paragraphs(
+    tmp_path, prepared_text, ending
+):
+    book = "The first paragraph.\n\nThe second one\ngoes on here.\n\nThe third."
+    plain, _report = prepared_text(book.encode(), "plain.txt")
+
+    other, _report = prepared_text(book.replace("\n", ending).encode(), "other.txt")
+
+    assert other == plain
+    assert len(plain) >= 3
+    path = tmp_path / "read.txt"
+    path.write_bytes(book.replace("\n", ending).encode("cp1252"))
+    assert text_reading.read_text_file(path).text == book
 
 
 def test_preparing_narration_says_that_characters_were_damaged(tmp_path):

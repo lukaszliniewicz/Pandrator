@@ -23,6 +23,7 @@ from .artifacts import ArtifactService
 from .generation_audio_version_assembly import revalidate_audio_version_assembly
 from .generation_audio_versions import audio_version_take_ids
 from .generation_run_selection import resolve_generation_run_take_ids
+from .media_types import is_picture
 from .models import (
     Artifact,
     AudioTake,
@@ -1188,7 +1189,7 @@ def assemble_generation_output(
                 if (
                     cover_artifact.state != "current"
                     or not candidate.is_file()
-                    or not str(cover_artifact.mime_type or "").startswith("image/")
+                    or not is_picture(cover_artifact.mime_type, candidate.name)
                 ):
                     raise ValueError(
                         "The selected cover artifact is not an available image."

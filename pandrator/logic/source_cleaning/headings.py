@@ -275,7 +275,8 @@ STANDALONE_CHAPTER_RE = _STANDALONE_LABEL_RE
 NUMBERED_HEADING_PATTERN = (
     r"^(?!(?:[CDLM]\.)(?:\s|$))"
     rf"(?:(?:{CHAPTER_LABELS})\s+{_NUMBER_TOKEN}\b"
-    rf"|(?:{NUMBER_WORDS})\s+(?:{CHAPTER_LABELS})\b"
+    # "First Chapter", but not "One part of the story was lost."
+    rf"|(?:{NUMBER_WORDS})\s+(?:{CHAPTER_LABELS})\b(?!\s+(?-i:[a-zß-öø-ÿα-ωά-ώа-џ]))"
     rf"|(?:{_CJK_STANDALONE})$"
     r"|(?:\d{1,4}|(?-i:[IVXLCDM]){1,12})(?:[.:)]\s*|\s*[-–—]\s*|$)"
     rf"|[{_CJK_DIGITS}]{{1,6}}[、.．](?![{_CJK_DIGITS}\d])"
