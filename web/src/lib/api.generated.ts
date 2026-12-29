@@ -8599,6 +8599,12 @@ export interface components {
              */
             export_kind?: "configured" | "subtitles";
             /**
+             * Mode
+             * @default missing
+             * @enum {string}
+             */
+            mode?: "missing" | "all";
+            /**
              * Outputs
              * @default null
              */
