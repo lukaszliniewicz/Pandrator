@@ -52,6 +52,16 @@ const cue = (name: string, more: object = {}) => ({
   ...more
 });
 
+/** A row grows when its sounds arrive: a press on it before that can miss. */
+async function openPicker(page: Page) {
+  await expect(
+    page.getByRole('button', { name: 'Rain' }).first()
+  ).toBeVisible();
+  await page
+    .getByRole('button', { name: 'Add sound effect to segment 1' })
+    .click();
+}
+
 async function project(page: Page) {
   await page.goto('/');
   await page.getByLabel('Owner password').fill('pandrator-e2e');
@@ -303,9 +313,7 @@ test('another volume does not confirm a place that is still to be checked', asyn
 test('every saved sound can be reached', async ({ page }) => {
   const { id, server } = await project(page);
   await page.goto(`/sessions/${id}/generation`);
-  await page
-    .getByRole('button', { name: 'Add sound effect to segment 1' })
-    .click();
+  await openPicker(page);
   const picker = page.getByRole('dialog', { name: 'Add sound or music' });
   await expect(picker.getByRole('button', { name: 'Sound 40' })).toBeAttached();
   await picker.getByRole('button', { name: 'More sounds' }).click();
@@ -363,9 +371,7 @@ test('a chosen gain and the found sounds stay when more is looked for', async ({
     })
   );
   await page.goto(`/sessions/${id}/generation`);
-  await page
-    .getByRole('button', { name: 'Add sound effect to segment 1' })
-    .click();
+  await openPicker(page);
   const picker = page.getByRole('dialog', { name: 'Add sound or music' });
   const theme = picker.getByRole('button', { name: 'Theme' }).first();
   await expect(theme).toBeVisible();
