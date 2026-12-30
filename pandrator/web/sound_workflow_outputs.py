@@ -12,12 +12,16 @@ from .sound_project_models import ProjectSoundCue, ProjectSoundPlan
 from .workflow_output_context import OutputWorkflowContext, require_output_access
 
 
+def _latest_plan(session_id: str, *columns: Any):
+    return select(*columns).where(
+        ProjectSoundPlan.session_id == session_id
+    ).order_by(ProjectSoundPlan.revision.desc()).limit(1)
+
+
 def has_output_sounds(context: OutputWorkflowContext, session_id: str, settings: dict) -> bool:
     if settings.get("include_sounds", True) is False or getattr(context, "_render_sound_mix", None) is None:
         return False
-    latest = select(ProjectSoundPlan.id).where(
-        ProjectSoundPlan.session_id == session_id
-    ).order_by(ProjectSoundPlan.revision.desc()).limit(1).scalar_subquery()
+    latest = _latest_plan(session_id, ProjectSoundPlan.id).scalar_subquery()
     with context.database.snapshot_session() as session:
         require_output_access(context, session)
         return bool(session.scalar(select(exists().where(
@@ -28,7 +32,7 @@ def has_output_sounds(context: OutputWorkflowContext, session_id: str, settings:
 def render_output_sounds(
     context: OutputWorkflowContext, audio: Artifact, *, session_id: str,
     settings: dict[str, Any], progress: Callable, cancel_event: threading.Event,
-    timeline_artifact_id: str | None = None,
+    timeline_artifact_id: str | None = None, expected_revision: int | None = None,
 ) -> Artifact:
     """Keep the original speech/master artifact and publish a separate sound mix."""
     callback = getattr(context, "_render_sound_mix", None)
@@ -45,6 +49,7 @@ def render_output_sounds(
     return callback(
         session_id, audio.id, timeline_artifact_id=timeline_artifact_id,
         progress=progress, cancel_event=cancel_event,
+        **({} if expected_revision is None else {"expected_revision": expected_revision}),
     )
 
 
@@ -62,14 +67,24 @@ def finish_sound_assembly(
     # Timed speech is mixed after the source soundtrack master, during export.
     if context._session_record(str(audio.session_id)).workflow_kind != "audiobook":
         return result
+    with context.database.snapshot_session() as session:
+        require_output_access(context, session)
+        # A sound that is corrected makes a new plan; an error stays with this one,
+        # and so does the mix.
+        plan = session.execute(_latest_plan(
+            str(audio.session_id), ProjectSoundPlan.id, ProjectSoundPlan.revision
+        )).first()
     try:
         mixed = render_output_sounds(
             context, audio, session_id=str(audio.session_id), settings=settings,
             progress=lambda value, detail: progress(0.96 + value * 0.04, detail),
-            cancel_event=cancel_event,
+            cancel_event=cancel_event, expected_revision=plan.revision if plan else None,
         )
     except ValueError as error:
-        return {**result, "sound_mix_status": "not_rendered", "sound_mix_error": str(error)}
+        return {
+            **result, "sound_mix_status": "not_rendered", "sound_mix_error": str(error),
+            "sound_mix_plan_id": plan.id if plan else None,
+        }
     if mixed.id == audio.id:
         return result
     return {**result, "sound_mix_artifact_id": mixed.id, "sound_mix_status": "ready"}

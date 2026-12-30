@@ -403,8 +403,8 @@ def without_host_paths(value: Any) -> Any:
         return {key: without_host_paths(item) for key, item in value.items()}
     if isinstance(value, (list, tuple)):
         return [without_host_paths(item) for item in value]
-    if not isinstance(value, str):
-        return value
+    if not isinstance(value, str) or value.startswith("/api/v1/"):
+        return value  # an address of the program itself is no place on the computer
     if PurePosixPath(value).is_absolute() or PureWindowsPath(value).is_absolute():
         return None
     return _HOST_PATH.sub("…", value)

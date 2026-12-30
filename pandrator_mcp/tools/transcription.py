@@ -265,6 +265,7 @@ def _following(result: object, wait_seconds: int | None) -> list[NextAction]:
         str(result["id"]),
         str(result.get("status") or ""),
         wait_seconds=wait_seconds or 0,
+        format=str(result.get("format") or ""),
     )
 
 

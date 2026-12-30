@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 from pydub import AudioSegment
@@ -11,6 +12,7 @@ from sqlalchemy import select
 
 from pandrator.web import models as m
 from pandrator.web.api import create_app
+from pandrator.web.artifacts import ArtifactService
 from pandrator.web.auth import BootstrapTokenStore
 from pandrator.web.jobs import Worker
 
@@ -83,17 +85,18 @@ class ExportCurrentRecordingsTests(unittest.TestCase):
         self._post(f"sessions/{self.session_id}/generation-runs", {"operation": "generate"}, 202)
         self._work(duration_ms)
 
-    def _choose_older_first_passage(self) -> None:
+    def _choose_older_first_passage(self, *, newest: bool = False) -> None:
         with self.database.session() as session:
             segment = session.scalar(
                 select(m.GenerationSegment).where(m.GenerationSegment.ordinal == 0)
             )
-            older = session.scalars(
+            takes = session.scalars(
                 select(m.AudioTake)
                 .where(m.AudioTake.generation_segment_id == segment.id)
                 .order_by(m.AudioTake.created_at)
-            ).first()
-            path = f"generation-segments/{segment.id}/takes/{older.id}/select"
+            ).all()
+            chosen = takes[-1 if newest else 0]
+            path = f"generation-segments/{segment.id}/takes/{chosen.id}/select"
             revision = segment.revision
         self._post(path, {}, 200, **{"If-Match": f'"{revision}"'})
 
@@ -208,6 +211,158 @@ class ExportCurrentRecordingsTests(unittest.TestCase):
     def test_a_missing_recording_is_named_before_anything_is_queued(self):
         refused = self._export({"current_recordings": True}, 409)
         self.assertIn("2 passages have no recording yet", str(refused))
+
+    def _media_edit(self) -> None:
+        """A media edit with a rendered cut of a 2 s recording and two passages."""
+
+        services = self.services
+        self.session_id = self._post(
+            "sessions", {"name": "Cut", "workflow_kind": "media_edit"}, 201
+        )["id"]
+        for section, value in {
+            "tts": {"service": "XTTS", "voice": "fixture"},
+            "text": {"llm_tts_optimization": False},
+            "audio": {
+                "tts_service": "XTTS", "sentence_silence_ms": 0, "paragraph_silence_ms": 0,
+                "trim_silence": False,
+            },
+        }.items():
+            path = f"/api/v1/sessions/{self.session_id}/settings/{section}"
+            revision = self.client.get(path).get_json().get("revision", 0)
+            saved = self.client.patch(
+                path, json={"value": value},
+                headers={**self.headers, "If-Match": f'"{revision}"'},
+            )
+            self.assertEqual(200, saved.status_code, saved.get_json())
+
+        def register(name: str, role: str, kind: str, parents=None, metadata=None):
+            path = Path(self.temporary.name) / name
+            if kind == "wav":
+                AudioSegment.silent(duration=2000).export(path, format="wav")
+            else:
+                path.write_text("1\n00:00:00,000 --> 00:00:01,000\nCut.\n", encoding="utf-8")
+            return ArtifactService(self.database, services["paths"]).register(
+                path, kind=kind, role=role, session_id=self.session_id,
+                parent_ids=parents, metadata=metadata or {"original_filename": name},
+            )
+
+        upload = register("recording.wav", "upload", "wav")
+        asset = services["source_library"].ensure_for_artifact(
+            upload.id, display_name="recording.wav", kind="wav"
+        )
+        services["source_library"].attach(self.session_id, asset.id)
+        captions = register("captions.srt", "captions", "srt", [upload.id])
+        with self.database.session() as session:
+            plan = m.MediaEditPlan(session_id=self.session_id)
+            session.add(plan)
+            session.flush()
+            revision = m.MediaEditPlanRevision(
+                plan_id=plan.id, revision_number=1, source_media_artifact_id=upload.id,
+                editorial_transcript_artifact_id=captions.id, duration_ms=2000,
+                content_hash="cut-hash",
+            )
+            session.add(revision)
+            session.flush()
+            plan.active_revision_id = revision.id
+            made = {
+                "revision_id": revision.id, "media_edit_revision_id": revision.id,
+                "content_hash": "cut-hash", "media_edit_plan_id": plan.id,
+                "revision_number": 1,
+            }
+        register("cut.wav", "media_edit_media", "wav", [upload.id], made)
+        register(
+            "cut.srt", "media_edit_subtitles", "srt", [captions.id],
+            {key: value for key, value in made.items() if key != "revision_id"},
+        )
+        self._post(
+            f"sessions/{self.session_id}/generation-plan",
+            {"segments": [
+                {"text": "First passage.", "language": "en"},
+                {"text": "Second passage.", "language": "en"},
+            ]},
+            201,
+        )
+
+    def test_a_media_edit_is_exported_with_the_current_recordings(self):
+        self._media_edit()
+        self._speak(300)
+        for mode in ("dubbing_only", "mixed"):
+            with self.subTest(mode):
+                self._export({
+                    "current_recordings": True, "export_mode": "audio", "audio_mode": mode,
+                    "format": "wav",
+                })
+                self._work()
+        self.assertEqual(2, len(self._exports()))
+        with self.database.session() as session:
+            assembly = session.scalar(
+                select(m.OutputAssembly).where(m.OutputAssembly.generation_run_id.is_(None))
+            )
+            exports = session.scalars(
+                select(m.Artifact)
+                .where(m.Artifact.kind == "export")
+                .order_by(m.Artifact.created_at)
+            ).all()
+            self.assertEqual(
+                ["export_dubbed_audio", "export_mixed_audio"], [item.role for item in exports]
+            )
+            # Both are made from the recordings chosen now.
+            self.assertEqual(
+                [assembly.artifact_id] * 2,
+                [item.metadata_json["soundtrack"]["speech_id"] for item in exports],
+            )
+
+    def test_a_plan_describes_the_audio_of_the_current_recordings(self):
+        self._speak(300)
+        with self.database.session() as session:
+            run_id = session.scalar(select(m.GenerationRun.id))
+        # An assembly of the run is there, then another take is chosen.
+        self._export({"generation_run_id": run_id})
+        self._work()
+        self._speak(700)
+        self._choose_older_first_passage()
+        body = {
+            "target_stage": "export",
+            "continuation": False,
+            "overrides": {"output": {"current_recordings": True, "export_mode": "media"}},
+        }
+        path = f"sessions/{self.session_id}/workflow-plans"
+        plan = self._post(path, body, 201)
+        self.assertEqual("will_be_made", plan["export_audio"]["status"])
+        self.assertIsNone(plan["export_audio"]["version"])
+        self.assertIsNone(plan.get("speech_timing"))
+        self.assertTrue(any("will be made" in item for item in plan["warnings"]))
+
+        self._export({"current_recordings": True})
+        self._work()
+        plan = self._post(path, body, 201)
+        step = next(item for item in plan["ordered_steps"] if item["stage"] == "assemble_audio")
+        self.assertEqual("named", plan["export_audio"]["status"])
+        self.assertEqual(step["artifact_id"], plan["export_audio"]["version"]["artifact_id"])
+        self.assertIsNone(plan["export_audio"]["version"]["generation_run_id"])
+        self._post(
+            f"workflow-plans/{plan['plan_id']}/execute",
+            {
+                "plan_digest": plan["plan_digest"],
+                "accepted_confirmations": plan["required_confirmations"],
+            },
+            202,
+        )
+        self._work()
+        self.assertEqual(3, len(self._exports()))
+
+        # The plan described this audio; after another choice it is asked for again.
+        plan = self._post(path, body, 201)
+        self._choose_older_first_passage(newest=True)
+        refused = self._post(
+            f"workflow-plans/{plan['plan_id']}/execute",
+            {
+                "plan_digest": plan["plan_digest"],
+                "accepted_confirmations": plan["required_confirmations"],
+            },
+            409,
+        )
+        self.assertEqual("plan_stale", refused["error"]["code"])
 
 
 if __name__ == "__main__":

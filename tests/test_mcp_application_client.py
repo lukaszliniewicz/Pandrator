@@ -1184,6 +1184,38 @@ class ApplicationClientTests(unittest.TestCase):
         self.assertEqual("inspect_state", uncertain_write.exception.details["retry_policy"])
         self.assertEqual(1, len(session.calls))
 
+    def test_a_part_of_a_transcription_upload_may_be_sent_again(self):
+        # The server takes the same index and bytes twice without another change.
+        for answer in (requests.exceptions.Timeout("slow"), None):
+            session = (
+                RaisingSession(answer)
+                if answer is not None
+                else FakeSession([FakeResponse(502, {})])
+            )
+            client = ApplicationClient(
+                local_registry("http://127.0.0.1:8097").bind("local"),
+                CredentialResolver(()),
+                session=session,
+                local_bootstrap=lambda _target, _session: "csrf-value",
+            )
+            with self.subTest(answer=answer), self.assertRaises(PandratorMcpError) as failed:
+                client.upload_transcription_chunk("transcription-1", 0, b"abc")
+            self.assertTrue(failed.exception.retryable)
+            self.assertEqual("same_request", failed.exception.details["retry_policy"])
+
+    def test_naming_the_takes_asks_for_every_take(self):
+        session = FakeSession([FakeResponse(200, {"items": []}) for _ in range(3)])
+        client = ApplicationClient(
+            local_registry("http://127.0.0.1:8097").bind("local"),
+            CredentialResolver(()),
+            session=session,
+            local_bootstrap=lambda _target, _session: "csrf-value",
+        )
+        for fields, history in ((None, "selected"), (["text"], "selected"), (["takes"], None)):
+            client.list_generation_segments("session-1", view="compact", fields=fields)
+            with self.subTest(fields=fields):
+                self.assertEqual(history, session.calls[-1]["params"].get("take_history"))
+
     def _lost_write(self, session: LostAnswerSession, clock: FakeClock, **kwargs: Any):
         client = ApplicationClient(
             local_registry("http://127.0.0.1:8097").bind("local"),

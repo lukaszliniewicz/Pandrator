@@ -77,8 +77,9 @@ from .models import (
     new_id,
     utcnow,
 )
-from .outcome_plans import resolve_workflow_inputs
+from .outcome_plans import apply_outcome_to_settings, resolve_workflow_inputs
 from .project_choices import VOICES_STAY, acts_for_guest
+from .settings_policy import selected_translation_backend
 from .source_urls import parse_source_url
 from .subtitle_sources import labels_left_in_text
 from .workflow_audio_preview import AudioPreviewContext
@@ -995,10 +996,7 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
             )
             if definition.key == target_key:
                 settings = {**settings, **direct_settings}
-            if definition.key == "generate_audio":
-                settings["llm_tts_optimization"] = bool(
-                    transformations.get("llm_tts_optimization")
-                )
+            apply_outcome_to_settings(definition.key, settings, transformations)
             deferred_export_assembly = (
                 definition.key == "export"
                 and export_requires_generation_assembly(
@@ -1726,12 +1724,7 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
     ) -> bool:
         if has_price:
             return True
-        if (
-            str(
-                settings.get("translation_backend") or settings.get("backend") or ""
-            ).lower()
-            == "deepl"
-        ):
+        if selected_translation_backend(settings) == "deepl":
             return True
         provider = model.split("/", 1)[0].lower() if "/" in model else ""
         if provider in {"ollama", "lm_studio", "local", "custom_local"}:
@@ -1805,13 +1798,7 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
             or settings.get("default_model")
             or "default"
         )
-        if (
-            stage == "translation"
-            and str(
-                settings.get("translation_backend") or settings.get("backend") or ""
-            ).lower()
-            == "deepl"
-        ):
+        if stage == "translation" and selected_translation_backend(settings) == "deepl":
             model = "deepl"
         provider = model.split("/", 1)[0] if "/" in model else "default"
         commercial = self._llm_usage_is_commercial(settings, model, cost is not None)

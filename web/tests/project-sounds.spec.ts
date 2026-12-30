@@ -52,6 +52,16 @@ const cue = (name: string, more: object = {}) => ({
   ...more
 });
 
+/** A row grows when its sounds arrive: a press on it before that can miss. */
+async function openPicker(page: Page) {
+  await expect(
+    page.getByRole('button', { name: 'Rain' }).first()
+  ).toBeVisible();
+  await page
+    .getByRole('button', { name: 'Add sound effect to segment 1' })
+    .click();
+}
+
 async function project(page: Page) {
   await page.goto('/');
   await page.getByLabel('Owner password').fill('pandrator-e2e');
@@ -230,6 +240,16 @@ test('a mix is followed to its end, also after the page was opened again, and sa
   await expect(
     page.getByText('The sound “Rain” cannot be read.')
   ).toBeVisible();
+
+  // An earlier mix that is still there does not hide that the new one failed.
+  Object.assign(server.mix, {
+    status: 'ready',
+    artifact_id: 'earlier-mix',
+    error: null,
+    last_error: 'The disk is full.'
+  });
+  await page.reload();
+  await expect(page.getByText('The disk is full.')).toBeVisible();
 });
 
 test('a sound without a place gets a new one in the list', async ({ page }) => {
@@ -273,12 +293,27 @@ test('a sound without a place gets a new one in the list', async ({ page }) => {
   });
 });
 
+test('another volume does not confirm a place that is still to be checked', async ({
+  page
+}) => {
+  const { id, server } = await project(page);
+  await page.goto(`/sessions/${id}/generation`);
+  await open(page);
+  await panel(page).getByRole('button', { name: 'Edit Rain' }).click();
+  const picker = page.getByRole('dialog', { name: 'Edit sound or music' });
+  await picker.getByText('Gain, trim and fades').click();
+  await picker.getByLabel('Gain (dB)').fill('-9');
+  await picker.getByRole('button', { name: 'Save cue' }).click();
+  await expect(picker).toHaveCount(0);
+  expect(server.changes).toHaveLength(1);
+  expect(server.changes[0]).toMatchObject({ playback: { gain_db: -9 } });
+  expect(server.changes[0]).not.toHaveProperty('anchor');
+});
+
 test('every saved sound can be reached', async ({ page }) => {
   const { id, server } = await project(page);
   await page.goto(`/sessions/${id}/generation`);
-  await page
-    .getByRole('button', { name: 'Add sound effect to segment 1' })
-    .click();
+  await openPicker(page);
   const picker = page.getByRole('dialog', { name: 'Add sound or music' });
   await expect(picker.getByRole('button', { name: 'Sound 40' })).toBeAttached();
   await picker.getByRole('button', { name: 'More sounds' }).click();
@@ -290,4 +325,71 @@ test('every saved sound can be reached', async ({ page }) => {
     0
   );
   expect(server.searches).toEqual(['first', 'page-2']);
+});
+
+test('a chosen gain and the found sounds stay when more is looked for', async ({
+  page
+}) => {
+  const { id } = await project(page);
+  const asked: string[] = [];
+  let refused = false;
+  await page.route('**/api/v1/sounds?*', (route) => {
+    const query = new URL(route.request().url()).searchParams;
+    asked.push(`${query.get('query') ?? ''}|${query.get('cursor') ?? ''}`);
+    if (refused)
+      return route.fulfill({
+        status: 503,
+        json: { error: { code: 'busy', message: 'Try again in a moment.' } }
+      });
+    return route.fulfill({
+      json: {
+        items: [{ id: 'theme', name: 'Theme', preferred_variant: null }],
+        next_cursor: 'page-2'
+      }
+    });
+  });
+  const music = (name: string) => ({
+    id: `variant-${name}`,
+    status: 'ready',
+    artifact_id: `artifact-${name}`,
+    item_id: 'theme',
+    duration_seconds: 20,
+    job_id: null,
+    sample_rate: 48000,
+    channels: 2,
+    created_at: '2026-12-29T10:00:00Z',
+    provenance: { kind: 'music' }
+  });
+  await page.route('**/api/v1/sounds/theme*', (route) =>
+    route.fulfill({
+      json: {
+        id: 'theme',
+        name: 'Theme',
+        preferred_variant: music('one'),
+        variants: { items: [music('one'), music('two')], next_cursor: null }
+      }
+    })
+  );
+  await page.goto(`/sessions/${id}/generation`);
+  await openPicker(page);
+  const picker = page.getByRole('dialog', { name: 'Add sound or music' });
+  const theme = picker.getByRole('button', { name: 'Theme' }).first();
+  await expect(theme).toBeVisible();
+
+  // A search that fails leaves the list and what "More sounds" goes on with.
+  refused = true;
+  await picker.getByLabel('Search saved sounds').fill('rain');
+  await picker.getByRole('button', { name: 'Search sounds' }).click();
+  await expect(picker).toContainText('Try again in a moment.');
+  refused = false;
+  await picker.getByRole('button', { name: 'More sounds' }).click();
+  await expect.poll(() => asked.at(-1)).toBe('|page-2');
+
+  await theme.click();
+  await picker.getByText('Gain, trim and fades').click();
+  const gain = picker.getByLabel('Gain (dB)');
+  await expect(gain).toHaveValue('-12');
+  await gain.fill('0');
+  await picker.getByLabel('Sound variant').selectOption('variant-two');
+  await expect(gain).toHaveValue('0');
 });

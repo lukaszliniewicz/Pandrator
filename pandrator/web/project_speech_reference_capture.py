@@ -158,6 +158,19 @@ def _validate_selector_identity(
         raise SpeechInputError("Speech selector model disagrees with selected settings.")
 
 
+def guest_built_in(selector: dict[str, Any], settings: dict[str, Any]) -> bool:
+    """Whether a guest named a voice the speech model has of its own.
+
+    Such a choice is not looked for in the library, also where a voice there
+    has the same name.
+    """
+    return (
+        acts_for_guest()
+        and not selector.get("voice_id")
+        and selector.get("voice") in builtin_voices(settings)
+    )
+
+
 def capture_speech_selection(
     session: Session,
     paths: DataPaths,
@@ -172,8 +185,12 @@ def capture_speech_selection(
     selected["voice"] = selected["speaker"] = alias
     for key in _INLINE_REFERENCE_KEYS:
         selected.pop(key, None)
-    core = capture_speech_input(
-        session, paths, selected, owner=owner, voice_id=selector["voice_id"]
+    core = (
+        SpeechInputCapture(owner, canonical_json(selected), False)
+        if guest_built_in(selector, settings)
+        else capture_speech_input(
+            session, paths, selected, owner=owner, voice_id=selector["voice_id"]
+        )
     )
     adapter, model = _selected_identity(core.settings)
     display_name = (
@@ -274,17 +291,12 @@ def capture_project_speech_reference(
         binding = twin.binding
     else:
         # A voice built into the model is not in the library, which a guest may not read.
-        built_in = acts_for_guest() and strict_selector["voice"] in builtin_voices(
-            selected_settings
-        )
-        if not built_in:
+        if not guest_built_in(strict_selector, selected_settings):
             _guard(session, source_authorization_guard)
         with session.no_autoflush:
             core, binding = capture_speech_selection(
                 session, paths, owner, strict_selector, selected_settings
             )
-        if built_in and core.requires_files:
-            _guard(session, source_authorization_guard)
         if (
             stored is not None
             and stored.pin is not None

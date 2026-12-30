@@ -26,7 +26,12 @@ from .sound_project_commands import (
 from .sound_project_models import ProjectSoundPlan
 from .sound_project_queries import cue_rows, cue_summary, current_header, plan_header
 from .sound_project_revisions import placed_cues
-from .sound_project_schemas import SoundCueCreate, SoundCueUpdate, SoundPlanRestore
+from .sound_project_schemas import (
+    WORD_ANCHORS,
+    SoundCueCreate,
+    SoundCueUpdate,
+    SoundPlanRestore,
+)
 
 
 class ProjectSoundService:
@@ -127,12 +132,14 @@ class ProjectSoundService:
             stored_anchor = self._public_anchor(cue["anchor_json"])
             anchor_input = request.anchor or stored_anchor
             playback_input = request.playback or self._playback(cue["playback_json"])
+            same_place = anchor_input == stored_anchor
+            included = cue["included"] if request.included is None else request.included
             anchor, playback, status = normalize_placement(
                 session, anchor_input, playback_input, record.workflow_kind, active,
-                included=anchor_input != stored_anchor or request.included is not False,
+                included=not same_place or included,
             )
-            # The picker sends the place with every change, also when only the gain differs.
-            if anchor_input == stored_anchor:
+            # An assistant may send the place with every change, also when only the gain differs.
+            if same_place:
                 retain_resolution = playback["mode"] == cue["playback_json"].get("mode")
                 anchor.update(
                     {
@@ -141,7 +148,11 @@ class ProjectSoundService:
                         if key.startswith("origin_") or (key == "resolution" and retain_resolution)
                     }
                 )
-                if retain_resolution:
+                # A place found for a word stays; saving another kind of place
+                # on purpose makes it ready again.
+                if retain_resolution and (
+                    request.anchor is None or anchor_input.kind in WORD_ANCHORS
+                ):
                     status = original_status
             cue.update(anchor_json=anchor, playback_json=playback, placement_status=status)
         if request.included is not None:

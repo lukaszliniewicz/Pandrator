@@ -19,6 +19,7 @@ from pandrator.logic.network_reach import (
     network_reach_scope,
     normalize_allowed_address,
 )
+from pandrator.web.capabilities import without_host_paths
 from pandrator.web.models import Provider, WorkspaceSetting
 from pandrator.web.network_reach import ALLOWED_ADDRESSES_SETTING, workspace_reach_scope
 from pandrator.web.provider_identity import NONINITIAL_LLM_PROVIDER_KEYS
@@ -26,6 +27,7 @@ from pandrator.web.provider_settings import build_llm_settings
 from pandrator.web.workflow_handlers import WorkflowHandlers
 from tests.test_account_authentication_integration import case as case  # noqa: F401
 from tests.test_collaboration_authentication import PASSWORD, enable, new_account
+from tests.test_tts_discover_sample_http import sample_body
 
 REFUSED = "This workspace may not use"
 PUBLIC = "93.184.216.34"
@@ -237,6 +239,20 @@ def test_an_address_on_the_internet_is_public(address):
 def test_every_spelling_of_this_computer_is_refused(host):
     with pytest.raises(AddressNotAllowed, match=REFUSED):
         NetworkReach().require_url(f"http://{host}:11434/v1")
+
+
+@pytest.mark.parametrize("host", ["127.1", "2130706433", "0x7f000001", "017700000001", "0"])
+def test_an_old_spelling_is_read_where_the_resolver_does_not_know_it(host, monkeypatch):
+    def unknown(*_args, **_kwargs):
+        raise socket.gaierror("As Windows answers for these.")
+
+    monkeypatch.setattr(socket, "getaddrinfo", unknown)
+    url = f"http://{host}:11434/v1"
+    with pytest.raises(AddressNotAllowed, match=REFUSED):
+        NetworkReach().require_url(url)
+    NetworkReach(frozenset({normalize_allowed_address(f"{host}:11434")})).require_url(url)
+    if host != "0":
+        NetworkReach(frozenset({"localhost:11434"})).require_url(url)
 
 
 def test_a_name_must_lead_to_public_addresses_only(monkeypatch):
@@ -545,3 +561,106 @@ def test_a_download_address_in_the_carrier_range_is_refused(monkeypatch):
         )
         with pytest.raises(ValueError, match="non-public"):
             WorkflowHandlers._validate_download_url("https://video.invalid/watch?v=1")
+
+
+def test_an_allowed_address_with_a_zone_is_allowed_on_that_interface_only(monkeypatch):
+    reach = NetworkReach(frozenset({normalize_allowed_address("[fe80::1%1]:11434")}))
+    reach.require("fe80::1%1", 11434)
+    with pytest.raises(AddressNotAllowed, match=REFUSED):
+        reach.require("fe80::1%2", 11434)
+
+    # A name keeps the zone beside the address, as the system gives it.
+    def lookup(scope):
+        return lambda *_args, **_kwargs: [(10, 1, 6, "", ("fe80::1", 11434, 0, scope))]
+
+    monkeypatch.setattr(socket, "getaddrinfo", lookup(1))
+    reach.require("speech.example", 11434)
+    monkeypatch.setattr(socket, "getaddrinfo", lookup(2))
+    with pytest.raises(AddressNotAllowed, match=REFUSED):
+        reach.require("speech.example", 11434)
+
+
+@pytest.mark.parametrize("written", ["http://[fe80::1%25{}]:11434", "[fe80::1%25{}]:11434"])
+@pytest.mark.parametrize("zone", ["1", "251", "eth0"])
+def test_a_zone_written_as_in_a_url_is_the_one_the_call_sends(written, zone):
+    stored = normalize_allowed_address(written.format(zone))
+    assert stored == f"[fe80::1%25{zone}]:11434"
+    reach = NetworkReach(frozenset({stored}))
+    reach.require(f"fe80::1%{zone}", 11434)
+    reach.require_url(f"http://[fe80::1%25{zone}]:11434/v1")
+    # The page sends the whole list again when one address is added.
+    assert normalize_allowed_address(stored) == stored
+
+
+def test_the_zone_that_is_checked_is_the_one_that_is_connected_to(monkeypatch):
+    """``requests`` decodes the address before the check: 251 must not become 1."""
+    connected = []
+
+    def connect(address, *_args, **_kwargs):
+        connected.append(address[0])
+        raise OSError("not in a test")
+
+    monkeypatch.setattr("urllib3.util.connection.create_connection", connect)
+    monkeypatch.setattr(network_reach, "resolved_addresses", lambda host, _port: [host])
+    for allowed, other in (("1", "251"), ("251", "1")):
+        stored = normalize_allowed_address(f"[fe80::1%25{allowed}]:11434")
+        with network_reach_scope(NetworkReach(frozenset({stored}))):
+            with pytest.raises(requests.ConnectionError):
+                requests.get(f"http://[fe80::1%25{allowed}]:11434/v1", timeout=2)
+            with pytest.raises(AddressNotAllowed, match=REFUSED):
+                requests.get(f"http://[fe80::1%25{other}]:11434/v1", timeout=2)
+    assert connected == ["fe80::1%1", "fe80::1%251"]
+
+
+def test_an_allowed_name_outside_ascii_is_allowed_as_the_call_sends_it(monkeypatch):
+    looked_up = []
+    monkeypatch.setattr(
+        network_reach,
+        "resolved_addresses",
+        lambda host, port: looked_up.append(host) or ["192.168.1.20"],
+    )
+    stored = normalize_allowed_address("B\u00fcro.example:11434")
+    assert stored == "b\u00fcro.example:11434"  # as the administrator wrote it
+    reach = NetworkReach(frozenset({stored}))
+    reach.require("xn--bro-hoa.example", 11434)
+    reach.require("b\u00fcro.example", 11434)
+    # The address looked up is the one the call will ask for, not another spelling of it.
+    with pytest.raises(AddressNotAllowed):
+        reach.require("fa\u00df.example", 80)
+    assert looked_up == ["xn--fa-hia.example"]
+
+
+@pytest.mark.parametrize("address", ["\u2603.example:11434", "b\u00fcro..example:11434"])
+def test_a_name_that_cannot_be_converted_is_refused_when_saved(address):
+    with pytest.raises(ValueError, match="is not an address"):
+        normalize_allowed_address(address)
+
+
+def test_a_voice_sample_from_an_address_that_is_not_allowed_says_so(case, alice, internal):
+    # Only an administrator may try a new service, also in a workspace of their own.
+    new_account(case, "bob", role="administrator")
+    client = case.app.test_client()
+    login = client.post("/api/v1/auth/login", json={"login_name": "bob", "password": PASSWORD})
+    bob = _Account(case, client, login.get_json()["csrf_token"])
+    base_url = f"http://{internal.place}"
+    answers = [
+        bob.send("POST", "/services/tts/discover", {"base_url": base_url}),
+        bob.send("POST", "/services/tts/discover/sample", sample_body(base_url)),
+    ]
+    for answer in answers:
+        assert answer.status_code == 422, answer.get_json()
+        assert answer.get_json()["error"]["code"] == "address_not_allowed", answer.get_json()
+    assert internal.seen == []
+
+
+def test_the_address_of_a_download_is_no_path_of_the_computer():
+    answer = {
+        "content_url": "/api/v1/artifacts/abc/content",
+        "manifest_content_url": "/api/v1/artifacts/def/content",
+        "path": "/home/someone/exports/book.zip",
+        "other": "/api/v2/elsewhere",
+    }
+    assert without_host_paths(answer) == {
+        **answer, "path": None, "other": None,
+    }
+

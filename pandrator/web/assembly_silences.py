@@ -99,6 +99,9 @@ def remap_render_parts_after_rvc(
                     part[key] = min(round(part[key] * target_rate / source_rate), target_frames)
                 if part is result[-1]:
                     part["end_frame"] = target_frames
+                part["duration_ms"] = round(
+                    (part["end_frame"] - part["start_frame"]) * 1000 / target_rate
+                )
             part["sample_rate_hz"] = target_rate
         else:
             for key in ("start_frame", "end_frame", "sample_rate_hz"):

@@ -201,7 +201,9 @@ before removing the assemblies they do not want with `pandrator_delete_output`
 run reports `status: "chosen_run"` and that run under `chosen_run`; when its
 `output_generation_run_id` is set, that run holds the audio: choose it only
 when `output_run_exportable` is true, and otherwise treat it as a
-non-exportable run by its `output_run_status`. When
+non-exportable run by its `output_run_status`. With `current_recordings=true`
+the status is `named` when that audio exists and `will_be_made` when the export
+assembles it first; `speech_timing` is empty until then. When
 `repaired_generation_run_id` is set, the chosen run is the original and that ID
 is the version with its timing repairs.
 Execute that immutable plan and poll it to terminal before planning another

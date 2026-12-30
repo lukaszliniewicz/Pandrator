@@ -52,9 +52,11 @@ def resolve_export_audio_mode(
 
     if workflow_kind not in {"voiceover", "media_edit"}:
         return None
-    if workflow_kind == "media_edit" and not str(
-        settings.get("generation_run_id") or ""
-    ).strip():
+    # A media edit has a voiceover only where the export chooses one.
+    if workflow_kind == "media_edit" and not (
+        str(settings.get("generation_run_id") or "").strip()
+        or exports_current_recordings(settings)
+    ):
         return None
     export_mode = normalize_export_mode(
         settings.get("export_mode"),

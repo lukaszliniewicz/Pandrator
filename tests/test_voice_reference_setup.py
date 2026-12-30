@@ -166,6 +166,11 @@ class VoiceReferenceSetupTests(unittest.TestCase):
             first = handler.publish_voice(self._pinned(voice, prepared), lambda *_: None, threading.Event())
             second = handler.publish_voice(self._pinned(voice, {**prepared, "voice_revision": first["voice_revision"]}), lambda *_: None, threading.Event())
             self.assertTrue(second["reused_registration"])
+            # The catalogue to read afterwards is that of the voice's workspace.
+            with extension["database"].session() as session:
+                published_to = session.get(Voice, voice["id"]).workspace_id
+            self.assertEqual(published_to, first["workspace_id"])
+            self.assertEqual(published_to, second["workspace_id"])
             self.assertEqual(first["voice_revision"], second["voice_revision"])
             settings["api_base"] = "http://local/b"
             third = handler.publish_voice(self._pinned(voice, {**prepared, "voice_revision": second["voice_revision"]}), lambda *_: None, threading.Event())
@@ -264,6 +269,8 @@ class VoiceReferenceSetupTests(unittest.TestCase):
         ), mock.patch.object(handler.tts_providers, "upload_voice", return_value="owned-old") as upload:
             result = handler.publish_voice(response.get_json()["payload_json"], lambda *_: None, threading.Event())
         self.assertEqual(prepared["sample_id"], result["sample_id"])
+        with extension["database"].session() as session:
+            self.assertEqual(session.get(Voice, voice["id"]).workspace_id, result["workspace_id"])
         self.assertEqual(original_path, upload.call_args.args[1])
         # Preparation must create a current reference rather than reuse this
         # historical match, which native synthesis would not select.

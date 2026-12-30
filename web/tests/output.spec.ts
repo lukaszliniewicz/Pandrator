@@ -640,12 +640,28 @@ test('the recordings chosen now are exported unless a run is picked', async ({
     ]
   }));
   let missing = 0;
-  await answers('export-audio', () => ({
-    status: 'none',
-    version: null,
-    candidates: [],
-    current_recordings: { passages: 12, without_recording: missing }
-  }));
+  let unread = 0;
+  let failing = false;
+  await page.route(
+    `**/api/v1/sessions/${session.id}/export-audio`,
+    async (route) => {
+      if (failing) {
+        unread += 1;
+        await route.fulfill({
+          status: 503,
+          json: { error: { code: 'busy', message: 'Try again in a moment.' } }
+        });
+      } else
+        await route.fulfill({
+          json: {
+            status: 'none',
+            version: null,
+            candidates: [],
+            current_recordings: { passages: 12, without_recording: missing }
+          }
+        });
+    }
+  );
   const submitted: Record<string, unknown>[] = [];
   await page.route(
     `**/api/v1/sessions/${session.id}/stages/export/run`,
@@ -680,14 +696,27 @@ test('the recordings chosen now are exported unless a run is picked', async ({
   expect(submitted[0]).toMatchObject({ current_recordings: true });
   expect(submitted[0]).not.toHaveProperty('generation_run_id');
 
+  // The page reads again after an export. If that fails, the choice stays.
+  failing = true;
+  await page.getByRole('button', { name: 'Create export' }).click();
+  await expect.poll(() => submitted.length).toBe(2);
+  await expect.poll(() => unread).toBeGreaterThan(0);
+  await expect(version).toHaveValue('current');
+  await page.getByRole('button', { name: 'Create export' }).click();
+  await expect.poll(() => submitted.length).toBe(3);
+  expect(submitted[2]).toMatchObject({ current_recordings: true });
+  failing = false;
+  await page.reload();
+  await expect(version).toHaveValue('current', { timeout: 20_000 });
+
   await version.selectOption('run-two');
   await expect(
     page.getByText('Recordings you chose by hand afterwards are left out.')
   ).toBeVisible();
   await page.getByRole('button', { name: 'Create export' }).click();
-  await expect.poll(() => submitted.length).toBe(2);
-  expect(submitted[1]).toMatchObject({ generation_run_id: 'run-two' });
-  expect(submitted[1]).not.toHaveProperty('current_recordings');
+  await expect.poll(() => submitted.length).toBe(4);
+  expect(submitted[3]).toMatchObject({ generation_run_id: 'run-two' });
+  expect(submitted[3]).not.toHaveProperty('current_recordings');
 
   // An unfinished book: the newest run comes first, and what is missing is named.
   missing = 3;

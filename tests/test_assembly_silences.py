@@ -209,10 +209,12 @@ def test_rvc_keeps_only_duration_verified_boundaries_and_forces_alignment():
     assert all(part["sample_rate_hz"] == 48000 and "speech_timing" not in part for part in converted)
     assert "speech_timing" in manifest[0]
     assert render_part_silences({"render_parts": converted}) == (AudioSilenceInsertion(4800, 48000, 100),)
+    assert [part["duration_ms"] for part in converted] == [100, 100]
     # A conversion loses the last few milliseconds: the voices still change where they did.
     shorter = remap_render_parts_after_rvc(manifest, source_frames=4800, source_rate=24000,
                                            target_frames=8640, target_rate=48000)
     assert [(part["start_frame"], part["end_frame"]) for part in shorter] == [(0, 4800), (4800, 8640)]
+    assert [part["duration_ms"] for part in shorter] == [100, 80]
     with pytest.raises(ValueError, match="changed the length"):
         remap_render_parts_after_rvc(manifest, source_frames=4800, source_rate=24000,
                                     target_frames=9600 + 2401, target_rate=48000)

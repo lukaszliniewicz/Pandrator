@@ -129,11 +129,12 @@ def _choices(value: Any, path: FieldPath = ()) -> Iterator[tuple[FieldPath, str,
             yield from _choices(item, (*path, index))
 
 
-def _same(section: str, left: Any, right: Any) -> bool:
+def _same(section: str, key: str, left: Any, right: Any) -> bool:
     first, second = _text(left), _text(right)
     if first == second:
         return True
-    if section == "stt":
+    if section == "stt" and key in _group("stt", "stt_engine"):
+        # Only an engine goes by several names; a model or a quantisation does not.
         return bool(first and second) and normalize_stt_backend(first) == normalize_stt_backend(
             second
         )
@@ -151,9 +152,14 @@ def _held(section: str, key: str, path: FieldPath, settings: Mapping[str, Any]) 
         found = lookup(settings, path)
         return [found if isinstance(found, (str, int, float)) else None]
     names = _group(section, key) or (key,)
-    if section == "tts" and key.endswith("_model") and key not in names:
-        # A service's own name for the model beside the common one.
-        names = (key, "model")
+    if (
+        section == "tts"
+        and key.endswith("_model")
+        and not _group(section, key)
+        and not _text(settings.get(key))
+    ):
+        # A service's own name for the model, where the project keeps the common one.
+        names = ("model",)
     return [settings[name] for name in names if _text(settings.get(name))] or [None]
 
 
@@ -164,7 +170,8 @@ def _is_kept(
 
     def same(section: str) -> bool:
         return any(
-            _same(section, item, held) for held in _held(section, key, path, resolved[section])
+            _same(section, key, item, held)
+            for held in _held(section, key, path, resolved[section])
         )
 
     sections = [section for section in resolved if section != "rvc" or key != "model"]

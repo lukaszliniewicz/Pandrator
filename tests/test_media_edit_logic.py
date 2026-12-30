@@ -873,7 +873,7 @@ def test_bisection_matches_the_old_function_key_by_key_on_200_random_transcripts
         assert observed == expected, trial
 
 
-def test_alignment_of_2400_cues_finishes_under_a_second():
+def test_alignment_of_2400_cues_does_not_grow_with_their_square():
     import time
 
     cues = [
@@ -888,10 +888,11 @@ def test_alignment_of_2400_cues_finishes_under_a_second():
             MediaWord("next", index * 1_000 + 450, index * 1_000 + 850),
         )
     ]
-    before = time.monotonic()
+    before = time.process_time()
     aligned = align_cues_to_words(cues, words)
-    elapsed = time.monotonic() - before
-    assert elapsed < 1.0, elapsed
+    elapsed = time.process_time() - before
+    # About half a second; a busy machine takes longer, comparing all with all much longer.
+    assert elapsed < 5.0, elapsed
     assert sum(bool(cue.words) for cue in aligned) == 2_400
 
 

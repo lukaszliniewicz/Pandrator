@@ -9,7 +9,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, aliased
 
 from .generation_run_selection import resolve_generation_run_take_ids
-from .models import AudioTake, GenerationRun
+from .models import Artifact, AudioTake, GenerationRun
+from .settings_policy import adapt_runtime_settings
 
 _BATCH_SIZE = 500
 
@@ -40,6 +41,11 @@ def recordings_to_convert(
     included. Without a run it is the recording chosen for the passage. A converted
     recording is never converted again: the one it was made from is, so that two
     voices can be compared from the same speech.
+
+    A recording that was converted while it was spoken (``tts_rvc``) has no unconverted
+    sound behind it. In the chosen model's voice it is left as it is (``in_voice``). With
+    another model it is converted from what there is: that works, but the original voice
+    is not kept.
     """
 
     chosen: dict[str, str] = {}
@@ -68,6 +74,42 @@ def recordings_to_convert(
                 )
             )
     return _as_spoken(session, chosen)
+
+
+def in_voice(session: Session, chosen: Mapping[str, str], model: str) -> dict[str, str]:
+    """The recordings to convert that were already spoken in this model's voice."""
+
+    take_ids = list(chosen.values())
+    made: list[tuple[str, str]] = []
+    for start in range(0, len(take_ids), _BATCH_SIZE):
+        for take_id, run_id, metadata in session.execute(
+            select(AudioTake.id, AudioTake.generation_run_id, Artifact.metadata_json)
+            .join(Artifact, Artifact.id == AudioTake.artifact_id)
+            .where(
+                AudioTake.id.in_(take_ids[start : start + _BATCH_SIZE]),
+                AudioTake.kind == "tts_rvc",
+            )
+        ):
+            # A regeneration can store its recording under another run than its own.
+            task_run_id = str((metadata or {}).get("generation_task_run_id") or run_id or "")
+            made.append((take_id, task_run_id))
+    models = {run_id: _model_of_run(session, run_id) for run_id in {run for _, run in made}}
+    done = {take_id for take_id, run_id in made if models[run_id] == model}
+    return {segment_id: take_id for segment_id, take_id in chosen.items() if take_id in done}
+
+
+def _model_of_run(session: Session, run_id: str) -> str:
+    """The model a run converted its new recordings with; empty where that is not known."""
+
+    snapshot = session.scalar(
+        select(GenerationRun.settings_snapshot_json).where(GenerationRun.id == run_id)
+    )
+    settings = new_recording_conversion(snapshot or {})
+    if not settings:
+        return ""
+    project = dict((snapshot or {}).get("rvc") or {})
+    used = {**adapt_runtime_settings("rvc", project), **adapt_runtime_settings("rvc", settings)}
+    return str(used.get("rvc_model") or "").strip()
 
 
 def _as_spoken(session: Session, chosen: dict[str, str]) -> dict[str, str]:

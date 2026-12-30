@@ -21,6 +21,7 @@ from pandrator_mcp.schemas.sessions import (
 )
 from pandrator_mcp.server import build_server
 from pandrator_mcp.tools import sessions as tools
+from pandrator_mcp.tools.sessions import _word_pattern
 from tests import test_mcp_next_steps as walks
 from tests.test_mcp_next_steps import _parse
 
@@ -334,3 +335,24 @@ def test_an_import_still_reaches_an_app_that_does_not_know_the_new_field(
     monkeypatch.setattr(client, "save_subtitle_review", older)
     imported = film.load(["One, again.", "Two."], revision=1)
     assert imported.result["revision"] == 2 and sent == [True, False]
+
+
+@pytest.mark.parametrize(("term", "text", "found"), [
+    ("_", "foo_bar", 0),
+    ("_", "a _ b", 1),
+    ("foo", "foo_bar and foo", 1),
+    ("foo_bar", "foo_bar, foo_bars, a_foo_bar", 1),
+    ("Dr.", "Dr. Who, MrDr. Who", 1),
+    ("C++", "C++ and ABC++", 1),
+    ("café", "café, cafés, décafé", 1),
+    ("cafe", "cafe\u0301 is one word", 0),
+    ("cafe\u0301", "cafe\u0301 and cafe\u0301s", 1),
+])
+def test_a_whole_word_ends_where_a_word_ends(term, text, found) -> None:
+    pattern, unspaced = _word_pattern(term, match_case=True, whole_word=True)
+    assert (len(pattern.findall(text)), unspaced) == (found, False)
+
+
+def test_a_chinese_word_is_found_inside_its_sentence() -> None:
+    pattern, unspaced = _word_pattern("北京", match_case=False, whole_word=True)
+    assert (pattern.findall("我在北京大学"), unspaced) == (["北京"], True)

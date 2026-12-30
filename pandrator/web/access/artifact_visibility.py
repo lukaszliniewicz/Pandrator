@@ -139,6 +139,8 @@ def _without_voice_recordings() -> ColumnElement[bool]:
 
     A project link lets a guest speak with the voice, not take its recording along.
     Recordings read it through ``speech_inputs``, which does not ask here.
+    A preview of a preview is withheld as well: it may hold the same sound, and
+    no page asks for one.
     """
     recording = aliased(Artifact)
     return and_(
@@ -150,7 +152,7 @@ def _without_voice_recordings() -> ColumnElement[bool]:
                 .join(recording, recording.id == ArtifactEdge.parent_artifact_id)
                 .where(
                     ArtifactEdge.child_artifact_id == Artifact.id,
-                    recording.role.in_(VOICE_RECORDING_ROLES),
+                    recording.role.in_((*VOICE_RECORDING_ROLES, *_PREVIEW_ROLES)),
                 )
                 .correlate(Artifact)
             ),

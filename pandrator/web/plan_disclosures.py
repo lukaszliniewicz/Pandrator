@@ -16,6 +16,8 @@ from pandrator.runtime import DataPaths
 
 from .database import Database
 from .provider_settings import build_llm_settings, requested_llm_model
+from .settings_policy import selected_translation_backend
+from .web_research import SEARCH_ROOT
 
 # Used where a provider has no address of its own in the settings.
 LOCAL_PROVIDER_IDS = frozenset(
@@ -83,7 +85,11 @@ def safe_endpoint(value: object) -> str | None:
 
 
 def is_external(service: Mapping[str, Any]) -> bool:
-    """Whether what is sent there leaves this computer and its network."""
+    """Whether what is sent there leaves this computer and its network.
+
+    The address decides, and without one the kind of the service. A name that somebody
+    gave a connection is only shown: ``kind`` stands beside it where they differ.
+    """
     base_url = str(service.get("base_url") or "").strip()
     if base_url:
         host = str(urlsplit(base_url).hostname or "")
@@ -92,17 +98,23 @@ def is_external(service: Mapping[str, Any]) -> bool:
             return not (address.is_loopback or address.is_private)
         except ValueError:
             return host not in {"localhost", "host.docker.internal"}
-    provider = str(service.get("provider") or "").strip().lower()
+    provider = str(service.get("kind") or service.get("provider") or "").strip().lower()
     return bool(provider and provider not in LOCAL_PROVIDER_IDS)
 
 
-def _service(section: str, provider: object, model: object, base_url: object) -> dict[str, Any]:
-    return {
+def _service(
+    section: str, provider: object, model: object, base_url: object, kind: object = None
+) -> dict[str, Any]:
+    service = {
         "section": section,
         "provider": str(provider or "").strip() or None,
         "model": str(model or "").strip() or None,
         "base_url": safe_endpoint(base_url),
     }
+    resolved = str(kind or "").strip().lower()
+    if resolved and resolved != str(service["provider"] or "").lower():
+        service["kind"] = resolved
+    return service
 
 
 def speech_service(settings: Mapping[str, Any]) -> dict[str, Any]:
@@ -112,9 +124,9 @@ def speech_service(settings: Mapping[str, Any]) -> dict[str, Any]:
     """
     from pandrator.logic.tts_language_preflight import selected_speech_route
 
-    service, model, address = selected_speech_route(settings)
+    service, model, address, kind = selected_speech_route(settings)
     own = SERVICE_ADDRESS_SETTINGS.get(normalize_service_id(service), "")
-    return _service("tts", service, model, settings.get(own) or address)
+    return _service("tts", service, model, settings.get(own) or address, kind)
 
 
 def _recognition_service(settings: Mapping[str, Any]) -> dict[str, Any] | None:
@@ -138,23 +150,18 @@ def _language_model(
     database: Database,
     paths: DataPaths | None,
     section: str,
-    purpose: str,
-    settings: Mapping[str, Any],
+    requested_model: str,
     session_id: str,
 ) -> dict[str, Any]:
     from pandrator.logic import llm_handler
 
-    if section == "translation" and str(
-        settings.get("backend") or settings.get("translation_backend") or ""
-    ).strip().lower() == "deepl":
-        return _service(section, "deepl", None, None)
     try:
         if paths is None:
             raise ValueError("The connections cannot be read here.")
         configured, model = build_llm_settings(
             database,
             paths,
-            requested_model=requested_llm_model(settings, purpose),
+            requested_model=requested_model,
             session_id=session_id,
         )
         route = llm_handler._resolve_model_request_details(model, configured)
@@ -165,8 +172,19 @@ def _language_model(
     if route["is_custom"]:
         provider = (route["provider_config"] or {}).get("name") or provider
     return _service(
-        section, provider, route["model"], route["request_overrides"].get("api_base")
+        section,
+        provider,
+        route["model"],
+        route["request_overrides"].get("api_base"),
+        route["provider_key"],
     )
+
+
+def researches_the_web(stage: str, settings: Mapping[str, Any]) -> bool:
+    """Whether names and terms of the text are looked up on the web before this step."""
+    if stage == "translate" and selected_translation_backend(settings) != "llm":
+        return False  # The step refuses the two together.
+    return stage in {"correct", "translate"} and bool(settings.get("web_research_enabled"))
 
 
 def uses_language_model(stage: str, settings: Mapping[str, Any]) -> bool:
@@ -194,9 +212,19 @@ def step_services(
                 services.append(recognition)
         if uses_language_model(stage, settings):
             section, purpose = _LLM_STEPS.get(stage, _LLM_STEPS["optimize_tts"])
-            services.append(
-                _language_model(database, paths, section, purpose, settings, session_id)
-            )
+            if stage == "translate" and selected_translation_backend(settings) == "deepl":
+                services.append(_service(section, "deepl", None, None))
+            else:
+                model = requested_llm_model(settings, purpose)
+                services.append(_language_model(database, paths, section, model, session_id))
+        if researches_the_web(stage, settings):
+            provider = settings.get("web_research_provider") or "jina"
+            services.append(_service("web_research", provider, None, SEARCH_ROOT))
+            # Another model may do the research; without one the step's own does.
+            if researcher := str(settings.get("web_research_model_name") or "").strip():
+                services.append(
+                    _language_model(database, paths, "web_research", researcher, session_id)
+                )
         if stage == "generate_audio":
             services.append(speech_service(settings))
     return sorted(services, key=lambda item: str(item["section"]))
@@ -207,6 +235,8 @@ def data_sent(steps: Mapping[str, Mapping[str, Any]]) -> list[str]:
     kinds: list[str] = []
     if any(uses_language_model(stage, settings) for stage, settings in steps.items()):
         kinds.append("document_or_subtitle_text")
+    if any(researches_the_web(stage, settings) for stage, settings in steps.items()):
+        kinds.append("web_search_terms")
     if "transcribe" in steps:
         kinds.append("source_audio_or_video")
     if "generate_audio" in steps:

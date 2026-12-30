@@ -232,7 +232,9 @@ instead of substituting current settings. Returned origins make this explicit.
    `status: "chosen_run"` and that run under `chosen_run`; when its
    `output_generation_run_id` is set, that run holds the audio: choose it only
    when `output_run_exportable` is true, and otherwise treat it as a
-   non-exportable run by its `output_run_status`. When
+   non-exportable run by its `output_run_status`. With
+   `current_recordings=true` the status is `named` when that audio exists and
+   `will_be_made` when the export assembles it first. When
    `repaired_generation_run_id` is set, the chosen run was given timing repairs
    afterwards and its own audio is without them: plan with that ID unless the
    user wants the original. Read `speech_timing`: `timing_drift` gives the worst block

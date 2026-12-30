@@ -225,8 +225,13 @@ def _language_model_ahead(
             return False
         if (
             stage.key in ahead
-            and stage.key not in reuse_stages
-            and (stage.key in rerun_stages or stage.output_role not in made)
+            # The worker makes a result again when its settings or its source no
+            # longer match, so only a reuse that was asked for is sure.
+            and not (
+                stage.key in reuse_stages
+                and stage.key not in rerun_stages
+                and stage.output_role in made
+            )
             and "service:llm" in resource_keys(session_id, stage.key, settings.get(stage.key) or {})
         ):
             return True

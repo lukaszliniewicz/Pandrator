@@ -10,10 +10,13 @@ const bundle = await build({
   format: 'esm',
   platform: 'browser'
 });
-const { uploadFailure, uploadManagedFile, uploadXttsModelBundle, ApiError } =
-  await import(
-    `data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`
+/** The module as one browser tab has it. */
+const openTab = (name) =>
+  import(
+    `data:text/javascript;base64,${Buffer.from(`${bundle.outputFiles[0].text}\n// ${name}`).toString('base64')}`
   );
+const { uploadFailure, uploadManagedFile, uploadXttsModelBundle, ApiError } =
+  await openTab('first');
 
 const MIB = 1024 * 1024;
 const pause = async () => {};
@@ -26,6 +29,31 @@ const largeFile = (name, size = 40 * MIB) => ({
   type: '',
   slice: (start, end) => new Blob([new Uint8Array(end - start)])
 });
+
+/** The locks that browsers share between tabs; Node has them from 24.5 on only. */
+function shareLocks(t) {
+  const held = new Set();
+  const locks = {
+    async request(name, _options, use) {
+      if (held.has(name)) return use(null);
+      held.add(name);
+      try {
+        return await use({ name });
+      } finally {
+        held.delete(name);
+      }
+    }
+  };
+  const before = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  Object.defineProperty(globalThis, 'navigator', {
+    configurable: true,
+    value: { locks }
+  });
+  t.after(() => {
+    if (before) Object.defineProperty(globalThis, 'navigator', before);
+    else delete globalThis.navigator;
+  });
+}
 
 const failure = (status, code) =>
   Response.json({ error: { code, message: code } }, { status });
@@ -246,6 +274,56 @@ test('two uploads of the same file at once do not share one', async (t) => {
     uploadManagedFile(file, 'session', undefined, undefined, { pause })
   ]);
   assert.equal(uploads.size, 2);
+});
+
+test('stopping an upload leaves the same one in another tab alone', async (t) => {
+  const kept = keepInMemory(t);
+  shareLocks(t);
+  const other = await openTab('second');
+  const file = largeFile('video.mp4');
+  const controller = new AbortController();
+  const { uploads } = server(t, async (line, request) => {
+    if (line.endsWith('/uploads/u1/chunks/1'))
+      await assert.rejects(
+        other.uploadManagedFile(file, 'session', undefined, undefined, {
+          pause,
+          signal: controller.signal
+        })
+      );
+    if (line.endsWith('/uploads/u2/chunks/1')) {
+      controller.abort();
+      throw request.signal.reason;
+    }
+    return undefined;
+  });
+  const result = await uploadManagedFile(
+    file,
+    'session',
+    (value) => {
+      if (value < 1) assert.equal([...kept.values()][0], 'u1');
+    },
+    undefined,
+    { pause }
+  );
+  assert.deepEqual(result, { artifact_id: 'artifact-u1' });
+  assert.equal(uploads.get('u2').state, 'canceled');
+  assert.equal(kept.size, 0);
+});
+
+test('a small file is not stopped halfway, since the server keeps it', async (t) => {
+  const controller = new AbortController();
+  t.mock.method(globalThis, 'fetch', async (_path, request) => {
+    controller.abort();
+    assert.equal(request.signal?.aborted ?? false, false);
+    return Response.json({ artifact_id: 'small' }, { status: 201 });
+  });
+  const small = new File(['text'], 'book.txt');
+  assert.deepEqual(
+    await uploadManagedFile(small, 'session', undefined, undefined, {
+      signal: controller.signal
+    }),
+    { artifact_id: 'small' }
+  );
 });
 
 test('an XTTS model goes in four uploads and is installed from them', async (t) => {

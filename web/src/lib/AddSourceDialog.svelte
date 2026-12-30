@@ -8,7 +8,7 @@
     Upload,
     X
   } from '@lucide/svelte';
-  import { uploadFailure, uploadManagedFile } from './api';
+  import { uploadFailure, uploadManagedFile, uploadsInParts } from './api';
   import { sessionApi, sourceApi } from './domain-api';
   import type { SourceAsset } from './api-models';
   import SearchReplaceBar from './SearchReplaceBar.svelte';
@@ -226,7 +226,9 @@
         const projectStaging = Boolean(
           appState.projectLink && (onpick || role !== 'primary')
         );
-        sending = new AbortController();
+        const stop = new AbortController();
+        const inParts = uploadsInParts(file);
+        if (inParts) sending = stop;
         const uploaded = await uploadManagedFile(
           file,
           (role === 'primary' && !onpick) || appState.projectLink
@@ -234,10 +236,13 @@
             : undefined,
           (value) => {
             progress = value;
-            if (value >= 1) finishing();
+            // It starts to send again when the server has lost a part.
+            sending = inParts && value < 1 ? stop : undefined;
+            progressDetail =
+              value < 1 ? 'Uploading source' : 'Finishing the source';
           },
           workspaceId,
-          { attachToSession: !projectStaging, signal: sending.signal }
+          { attachToSession: !projectStaging, signal: stop.signal }
         );
         if (role !== 'primary' || onpick) {
           const sourceId = String(uploaded.source_asset_id ?? '');
@@ -290,11 +295,6 @@
       busy = false;
       sending = undefined;
     }
-  }
-
-  function finishing() {
-    sending = undefined;
-    progressDetail = 'Finishing the source';
   }
 
   $effect(() => {

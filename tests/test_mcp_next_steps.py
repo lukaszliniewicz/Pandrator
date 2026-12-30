@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import socket
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -89,6 +90,31 @@ def test_every_suggestion_is_taken_by_its_tool(dub_app) -> None:
             assert not action.arguments.get("include_events")
 
 
+def test_an_event_loop_starts_behind_the_guard_as_on_windows(cut_off, monkeypatch) -> None:
+    # Windows has no socketpair of its own: Python connects two over 127.0.0.1.
+    stand_in = getattr(socket, "_fallback_socketpair", socket.socketpair)
+    monkeypatch.setattr(socket, "socketpair", stand_in)
+
+    async def nothing() -> None:
+        return None
+
+    asyncio.run(nothing())
+    with socket.socket() as direct, pytest.raises(AssertionError, match="tried to reach"):
+        direct.connect(("127.0.0.1", 9))
+
+
+def test_a_published_voice_is_read_in_the_workspace_it_went_to() -> None:
+    def after(**summary: Any) -> dict[str, Any]:
+        work = {"id": "job-1", "kind": "voice.publish", "result_summary": summary}
+        return next_steps.after_work(work, "succeeded")[0].arguments
+
+    assert after(voice_id="voice-1", workspace_id="shared-1") == {
+        "query": "voice-1", "kind": "managed", "workspace_id": "shared-1",
+    }
+    # An older program does not name it.
+    assert after(voice_id="voice-1") == {"query": "voice-1", "kind": "managed"}
+
+
 def test_the_open_step_comes_from_the_project_not_the_goal() -> None:
     def stage(key: str, status: str, **more: Any) -> dict[str, Any]:
         return {"key": key, "status": status, "included": True, "executable": True, **more}
@@ -130,7 +156,12 @@ def cut_off(dub_app, monkeypatch):
     client.stream_session_factory = lambda: BridgeSession(http)
     client.binding = local_registry("http://127.0.0.1:9").bind("local")
 
-    def refuse(_socket, address):
+    connect = socket.socket.connect
+
+    def refuse(own, address):
+        # On Windows an event loop makes its pair of sockets by connecting to itself.
+        if "socketpair" in sys._getframe(1).f_code.co_name:
+            return connect(own, address)
         raise AssertionError(f"The walk tried to reach {address}.")
 
     monkeypatch.setattr(socket.socket, "connect", refuse)

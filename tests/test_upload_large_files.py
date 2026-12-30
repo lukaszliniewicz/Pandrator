@@ -24,7 +24,8 @@ from tests.test_upload_publication import workspace as workspace  # noqa: F401
 from tests.web_test_support import prepare_web_test_data_root
 
 MIB = 1024 * 1024
-PAYLOAD = os.urandom(2 * MIB + 17)
+# Text, since a file that is none is refused; never the same twice.
+PAYLOAD = (os.urandom(MIB).hex() + "and a short end.\n").encode()
 
 
 def start(workspace, payload=PAYLOAD, *, filename="book.txt", session=True, key=None):
@@ -204,6 +205,38 @@ def test_cancel_removes_a_file_left_between_moving_and_registering(workspace):
     assert not folder(workspace, upload_id).exists()
 
 
+def test_a_chunk_sent_again_leaves_the_later_joined_ones(workspace, monkeypatch):
+    services = workspace[0].application.extensions["pandrator"]
+    upload_id = send(workspace)
+
+    def fail(*_args, **_kwargs):
+        raise RuntimeError("publication failed")
+
+    monkeypatch.setattr(services["source_library"], "ensure_for_artifact_in_session", fail)
+    with pytest.raises(RuntimeError):
+        complete(workspace, upload_id)
+    monkeypatch.undo()
+    # The joined file is the only copy; the first chunk is sent again, changed.
+    changed = b"a" * MIB + PAYLOAD[MIB:]
+    assert put(workspace, upload_id, 0, changed).status_code == 200
+    assert_published(workspace, complete(workspace, upload_id), changed)
+
+
+def test_a_damaged_chunk_leaves_the_later_joined_ones(workspace):
+    upload_id = send(workspace)
+    directory = folder(workspace, upload_id)
+    (directory / "assembled.part").write_bytes(PAYLOAD)
+    (directory / "assembled.part").open("r+b").write(b"spoilt")
+    (directory / "00000000.part").write_bytes(b"short")
+    for index in (1, 2):
+        (directory / f"{index:08d}.part").unlink()
+    response = complete(workspace, upload_id)
+    assert response.get_json()["error"]["code"] == "upload_incomplete"
+    assert status(workspace, upload_id)["received"] == [1, 2]
+    assert put(workspace, upload_id, 0).status_code == 200
+    assert_published(workspace, complete(workspace, upload_id))
+
+
 def test_chunks_keep_an_upload_alive_and_old_ones_go_while_the_server_runs(workspace):
     services = workspace[0].application.extensions["pandrator"]
     database = workspace[3]
@@ -290,6 +323,36 @@ def test_xtts_model_uploads_that_cannot_be_used(workspace):
     response, sent = _install(workspace, ids)
     assert (response.status_code, sent) == (409, [])
     assert status(workspace, ids[1])["received"] == [0, 2]
+
+
+def test_a_shortened_part_is_asked_for_again_before_a_model_is_handed_on(workspace):
+    ids = [send(workspace, data, filename=name, session=False) for name, data in XTTS_FILES.items()]
+    part = folder(workspace, ids[1]) / "00000001.part"
+    part.write_bytes(part.read_bytes()[:-1])
+    response, sent = _install(workspace, ids)
+    assert (response.status_code, sent) == (409, [])
+    assert status(workspace, ids[1])["received"] == [0, 2]
+
+
+def test_a_given_checksum_is_checked_before_a_model_is_handed_on(workspace):
+    client, headers, *_ = workspace
+    ids = [send(workspace, data, filename=name, session=False) for name, data in XTTS_FILES.items()]
+    database = workspace[3]
+
+    def expect(upload_id, value):
+        with database.immediate_session() as unit:
+            unit.get_one(m.UploadSessionRecord, upload_id).expected_hash = value
+
+    expect(ids[1], hashlib.sha256(b"something else").hexdigest())
+    response, sent = _install(workspace, ids)
+    assert (response.status_code, sent) == (409, []), response.get_json()
+    assert status(workspace, ids[1])["received"] == []
+    for index in range(3):
+        assert put(workspace, ids[1], index).status_code == 200
+    expect(ids[1], hashlib.sha256(PAYLOAD).hexdigest())
+    response, sent = _install(workspace, ids)
+    assert response.status_code == 201, response.get_json()
+    assert PAYLOAD in sent[0]
 
 
 def test_bundle_import_names_a_finished_upload(workspace):

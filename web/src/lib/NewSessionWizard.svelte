@@ -17,7 +17,13 @@
     X
   } from '@lucide/svelte';
   import { untrack } from 'svelte';
-  import { ApiError, createId, uploadFailure, uploadManagedFile } from './api';
+  import {
+    ApiError,
+    createId,
+    uploadFailure,
+    uploadManagedFile,
+    uploadsInParts
+  } from './api';
   import { sessionApi, sourceApi } from './domain-api';
   import type { SessionRecord, SourceAsset } from './api-models';
   import { appState } from './app-state.svelte';
@@ -535,18 +541,21 @@
             : null;
       if (file) {
         progressDetail = 'Uploading source';
-        sending = new AbortController();
+        const stop = new AbortController();
+        const inParts = uploadsInParts(file);
+        if (inParts) sending = stop;
         await uploadManagedFile(
           file,
           session.id,
           (value) => {
             progress = 0.65 + Math.max(0, Math.min(1, value)) * 0.3;
-            if (value < 1) return;
-            sending = undefined;
-            progressDetail = 'Finishing the source';
+            // It starts to send again when the server has lost a part.
+            sending = inParts && value < 1 ? stop : undefined;
+            progressDetail =
+              value < 1 ? 'Uploading source' : 'Finishing the source';
           },
           workspaceId,
-          { signal: sending.signal }
+          { signal: stop.signal }
         );
       } else if (sourceMode === 'url' && sourceUrl.trim()) {
         progress = 0.8;

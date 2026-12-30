@@ -6,6 +6,7 @@ stand-in on a free port, which notes the address, the key and the request.
 
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import math
@@ -24,7 +25,13 @@ from pandrator.web.accounts.auth_models import BrowserAuthSession
 from pandrator.web.accounts.execution_actor import UserActor, execution_actor_scope
 from pandrator.web.accounts.models import Workspace
 from pandrator.web.guest_choices import require_guest_recognition
-from pandrator.web.project_choices import SERVICES_STAY, VOICES_STAY, ProjectChoiceDenied
+from pandrator.web.project_choices import (
+    SERVICES_STAY,
+    VOICES_STAY,
+    ProjectChoiceDenied,
+    refused_choices,
+)
+from pandrator.web.projects.speech_reference_models import ProjectSpeechReference
 from tests.test_first_narration_model import Studio, engine  # noqa: F401
 
 OWNER_KEY = "sk-owner-paid-key"
@@ -257,6 +264,17 @@ def test_a_guest_speaks_with_the_voice_and_gets_no_recording_of_it(cloned):
     assert house.own("POST", f"/artifacts/{kept}/waveform").status_code in (200, 202)
     house.work()
     [peaks] = house.artifacts(session_id, "waveform_peaks")
+    # And to a preview, and to a preview of that preview.
+    previews = []
+    for source in (kept, None):
+        asked = house.own("POST", f"/artifacts/{source or previews[-1]}/audio-preview")
+        assert asked.status_code in (200, 202), asked.get_json()
+        house.work()
+        previews += [
+            item for item in house.artifacts(session_id, "source_audio_preview")
+            if item not in previews
+        ]
+    assert len(previews) == 2
 
     started = guest("POST", f"/sessions/{session_id}/generation-runs", {})
     assert started.status_code == 202, started.get_json()
@@ -279,7 +297,7 @@ def test_a_guest_speaks_with_the_voice_and_gets_no_recording_of_it(cloned):
 
     assert roles(house.own) >= RECORDING_ROLES
     assert not roles(guest) & (RECORDING_ROLES | {"waveform_peaks"})
-    for artifact_id in (kept, words, peaks):
+    for artifact_id in (kept, words, peaks, *previews):
         assert house.own("GET", f"/artifacts/{artifact_id}/content").status_code == 200
         assert house.own("GET", f"/artifacts/{artifact_id}/context").status_code == 200
         for method, path in (
@@ -790,7 +808,9 @@ def test_an_answer_to_a_guest_names_no_address_account_or_folder(house, tmp_path
         f"/generation-runs/{failed['generation_run_id']}",
         f"/generation-operations/{failed['id']}",
     ]
-    details = (f":{port}", f"port={port}", "127.0.0.1", "db:tts:paid", str(tmp_path), "Traceback")
+    # As the answers write it: a Windows folder has its strokes doubled there.
+    folder = json.dumps(str(tmp_path))[1:-1]
+    details = (f":{port}", f"port={port}", "127.0.0.1", "db:tts:paid", folder, "Traceback")
     answers.extend(guest("GET", path) for path in paths)
     for answer in answers:
         assert answer.status_code < 300, (answer.request.path, answer.get_json())
@@ -870,3 +890,180 @@ def test_a_subtitle_of_another_project_is_not_found(cloned):
         ]
         assert known.status_code == unknown.status_code == 404, (kind, known.get_json())
         assert known.get_json()["error"]["message"] == unknown.get_json()["error"]["message"]
+
+
+def test_a_request_sent_again_gets_its_answer_after_the_owner_has_chosen_anew(
+    cloned, monkeypatch
+):
+    house = cloned.house
+    house.paid_service()
+    session_id = house.book(service="paid", model="paid-hd", voice="alloy")
+    guest = house.link(session_id)
+    text = house.services["paths"].artifacts / "clean.txt"
+    text.write_text("A short sentence.", encoding="utf-8")
+    source = house.services["services"].artifacts.register(
+        text, kind="document", role="clean_text", session_id=session_id
+    )
+    named = {"run_override": {"tts": {"model": "paid-hd"}}}
+    sent = []
+
+    def send(path, body):
+        sent.append((path, body))
+        return guest(
+            "POST", f"/sessions/{session_id}/{path}", body, Idempotency_Key=f"again-{path}"
+        )
+
+    started = send("generation-runs", named)
+    assert started.status_code == 202, started.get_json()
+    house.work()
+    for path, body in (
+        ("output-assemblies", named),
+        ("generation-admissions", named),
+        ("speech-optimization-dispatch-runs",
+         {"source_artifact_id": source.id, "tts_service": "paid"}),
+    ):
+        answer = send(path, body)
+        assert answer.status_code in (201, 202), (path, answer.get_json())
+    # The owner moves the project to the computer's own engine.
+    house.choose(session_id, service="audio_cpp", model=BASE, voice="AuntVoice")
+
+    for path, body in list(sent):
+        again = send(path, body)
+        assert again.status_code in (201, 202), (path, again.get_json())
+        # A new request is compared with what the project has now.
+        refused(guest("POST", f"/sessions/{session_id}/{path}", body), SERVICES_STAY)
+
+
+def test_a_refused_request_leaves_its_key_free(cloned):
+    house = cloned.house
+    house.paid_service()
+    session_id = house.book(service="paid", model="paid-hd", voice="alloy")
+    guest = house.link(session_id)
+
+    def start(model):
+        return guest(
+            "POST", f"/sessions/{session_id}/generation-runs",
+            {"run_override": {"tts": {"model": model}}}, Idempotency_Key="one-key-for-the-run",
+        )
+
+    refused(start("paid-small"), SERVICES_STAY)
+    # The same key with the same body, once the owner has chosen that model.
+    house.choose(session_id, service="paid", model="paid-small", voice="alloy")
+    answer = start("paid-small")
+    assert answer.status_code == 202, answer.get_json()
+
+
+def test_a_repeated_proposal_gets_its_answer_after_the_owner_has_chosen_anew(
+    cloned, monkeypatch
+):
+    house, session_id = cloned.house, cloned.session_id
+    first = "anthropic/claude-opus-5-6"
+
+    def choose(model):
+        revision = house.settings(session_id, "correction")["revision"]
+        chosen = house.own(
+            "PATCH", f"/sessions/{session_id}/settings/correction",
+            {"value": {"model_name": model}}, If_Match=str(revision),
+        )
+        assert chosen.status_code == 200, chosen.get_json()
+
+    choose(first)
+    monkeypatch.setattr(
+        house.services["media_edit"], "state", lambda *_: {"plan": {"revision": 1}}
+    )
+    guest = house.link(session_id)
+
+    def propose():
+        return guest(
+            "POST", f"/sessions/{session_id}/media-edit/propose",
+            {"revision": 1, "instructions": "Remove pauses.", "model": first},
+            Idempotency_Key="one-key-for-the-proposal",
+        )
+
+    proposed = propose()
+    assert proposed.status_code == 202, proposed.get_json()
+    choose("anthropic/claude-sonnet-5-6")
+    again = propose()
+    assert again.status_code == 202, again.get_json()
+    assert again.headers["Idempotency-Replayed"] == "true"
+
+
+def test_only_the_recogniser_answers_to_several_names():
+    held = {"stt": {"stt_engine": "whisper", "qwen_asr_model": "qwen3_asr_0_6b",
+                    "stt_model_quantization": "f16"}}
+    assert refused_choices({"stt_engine": "Whisper"}, held)[0] == []
+    for name, other in (
+        ("qwen_asr_model", "qwen3_asr_1_7b"), ("stt_model_quantization", "q8_0"),
+    ):
+        assert refused_choices({name: held["stt"][name]}, held)[0] == []
+        assert refused_choices({name: other}, held)[0] == [name]
+
+
+def test_a_services_own_name_for_the_projects_model_is_that_model():
+    held = {"tts": {"service": "elevenlabs", "model": "eleven_multilingual_v2"}}
+    same = {"elevenlabs_model": "eleven_multilingual_v2"}
+    assert refused_choices(same, held)[0] == []
+    other = {"elevenlabs_model": "eleven_v3"}
+    assert refused_choices(other, held)[0] == ["elevenlabs_model"]
+    # Once the project keeps a name of its own for the service, that one counts.
+    held["tts"]["elevenlabs_model"] = "eleven_v3"
+    assert refused_choices(other, held)[0] == []
+    assert refused_choices(same, held)[0] == ["elevenlabs_model"]
+
+
+def test_a_built_in_voice_of_a_guest_takes_nothing_of_the_library(house):
+    house.engine.models = [HYBRID]
+    house.voice("AuntVoice", "The words of aunt.", 440)
+    # A voice of the owner's that happens to be called like a built-in one.
+    house.voice("alba", "The words of the owner's alba.", 550)
+    session_id = house.book(service="audio_cpp", model=HYBRID, voice="AuntVoice")
+    guest = house.link(session_id)
+
+    changed = guest.patch(session_id, "tts", {"voice": "alba"})
+    assert changed.status_code == 200, changed.get_json()
+    started = guest("POST", f"/sessions/{session_id}/generation-runs", {})
+    assert started.status_code == 202, started.get_json()
+    house.work()
+
+    assert house.last_job() == ("succeeded", None)
+    [spoken] = house.engine.spoken
+    assert spoken.get("voice") == "alba" and "voice_ref" not in spoken
+    assert "owner's alba" not in json.dumps(spoken)
+    library = hashlib.sha256(recording(550)).hexdigest()
+    with house.database.session() as session:
+        kept = session.query(m.Artifact).filter_by(session_id=session_id).all()
+        assert library not in {item.content_hash for item in kept}
+        assert not [
+            row for row in session.query(ProjectSpeechReference).filter_by(session_id=session_id)
+            if row.selector_json.get("voice") == "alba" and row.input_artifact_id
+        ]
+
+
+def test_a_guest_names_the_analysis_model_the_owner_saved_for_the_purpose(cloned):
+    house, session_id = cloned.house, cloned.session_id
+    revision = house.settings(session_id)["revision"]
+    saved = house.own(
+        "PATCH", f"/sessions/{session_id}/settings/tts",
+        {"value": {"speech_analysis_preferences": {
+            "delivery": {"model_name": "anthropic/claude-opus-5-6"}
+        }}},
+        If_Match=str(revision),
+    )
+    assert saved.status_code == 200, saved.get_json()
+    guest = house.link(session_id)
+    plan = guest("GET", f"/sessions/{session_id}/generation-segments").get_json()[
+        "active_plan_revision_id"
+    ]
+
+    def draft(model, purpose="delivery"):
+        return guest(
+            "POST", f"/sessions/{session_id}/performance-plans",
+            {"expected_plan_revision_id": plan, "mode": "manual", "purpose": purpose,
+             "annotation_format": "xml", "model_name": model},
+        )
+
+    made = draft("anthropic/claude-opus-5-6")
+    assert made.status_code == 201, made.get_json()
+    refused(draft("anthropic/claude-sonnet-5-6"), SERVICES_STAY)
+    # Saved for one purpose only.
+    refused(draft("anthropic/claude-opus-5-6", "speakers"), SERVICES_STAY)

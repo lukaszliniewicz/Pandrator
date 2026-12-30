@@ -688,7 +688,7 @@ def publish_voice(
         )
         retained = effect.previous_result(session)
         if retained is not None:
-            return retained
+            return {**retained, "workspace_id": workspace.id}
         _voice_provider_proof(
             context, payload, "voice.publish", voice_id=voice_id,
             workspace_id=workspace.id, session=session,
@@ -921,6 +921,7 @@ def publish_voice(
                     "voice_revision": voice.revision, "linked": True,
                     "sample_id": sample.id, "artifact_id": sample.artifact_id,
                     "sample_sha256": sample_hash, "reused_registration": True,
+                    "workspace_id": workspace_id,
                 }
             providers[registration_service_id] = registration
             metadata["providers"] = providers
@@ -942,6 +943,7 @@ def publish_voice(
             "artifact_id": sample.artifact_id,
             "sample_sha256": sample_hash,
             "reused_registration": False,
+            "workspace_id": workspace_id,
         }
     reference_text_mode = str(
         service_config.get("voice_reference_text") or "ignored"
@@ -1078,7 +1080,8 @@ def publish_voice(
     _voice_provider_proof(
         context, payload, "voice.publish", workspace_id=workspace_id, voice_id=voice_id,
     )
-    return result
+    # Named after the receipt is stored, which older programs still read.
+    return {**result, "workspace_id": workspace_id}
 
 
 def unpublish_voice(

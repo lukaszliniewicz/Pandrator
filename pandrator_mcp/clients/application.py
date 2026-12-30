@@ -855,9 +855,14 @@ class ApplicationClient(
         content_type: str,
         extra_headers: dict[str, str] | None = None,
         parameters: dict[str, str] | None = None,
+        replay_safe: bool = False,
         _allow_local_retry: bool = True,
     ) -> dict[str, Any]:
-        """Send one bounded binary body through the normal target boundary."""
+        """Send one bounded binary body through the normal target boundary.
+
+        ``replay_safe`` is for a write the server takes twice without another
+        change, so that it may be sent again although it carries no key.
+        """
 
         if method.upper() != "PUT":
             raise ValueError("Binary application requests are limited to PUT.")
@@ -890,7 +895,11 @@ class ApplicationClient(
         )
         request_auth_generation = 0
         keyed = "Idempotency-Key" in headers
-        retry_policy = "same_request_and_idempotency_key" if keyed else "inspect_state"
+        retry_policy = (
+            "same_request_and_idempotency_key" if keyed
+            else "same_request" if replay_safe
+            else "inspect_state"
+        )
         retry_details = {"operation_outcome": "unknown", "retry_policy": retry_policy}
         try:
             with self._session_lock:
@@ -970,7 +979,7 @@ class ApplicationClient(
                     "timeout_seconds": _DEFAULT_REQUEST_TIMEOUT_LIMIT_SECONDS,
                     **retry_details,
                 },
-                retryable=keyed,
+                retryable=keyed or replay_safe,
             ) from error
         except requests.RequestException as error:
             raise PandratorMcpError(
@@ -989,6 +998,7 @@ class ApplicationClient(
                 content_type=content_type,
                 extra_headers=extra_headers,
                 parameters=parameters,
+                replay_safe=replay_safe,
                 _allow_local_retry=False,
             )
         if status_code == 401:

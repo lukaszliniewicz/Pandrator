@@ -19,8 +19,12 @@ from .access.voice_policy import require_current_voice_library_read
 from .database import Database
 from .generation_cast_runtime import saved_reference_is_refused
 from .generation_rendering import is_strict_single_voice
-from .project_choices import acts_for_guest, builtin_voices
-from .project_speech_reference_capture import _current_owner, capture_speech_selection
+from .project_choices import acts_for_guest
+from .project_speech_reference_capture import (
+    _current_owner,
+    capture_speech_selection,
+    guest_built_in,
+)
 from .project_speech_references import (
     list_project_speech_references,
     put_project_speech_reference,
@@ -199,13 +203,10 @@ class GenerationSpeechPreparation:
         if key in self._selections:
             return self._selections[key].value
         # A voice built into the model is not in the library, which a guest may not read.
-        built_in = acts_for_guest() and selector.get("voice") in builtin_voices(settings)
-        self._guard(session, source=not built_in)
+        self._guard(session, source=not guest_built_in(selector, settings))
         if self._before_io is not None:
             self._before_io()
         core, binding = capture_speech_selection(session, self._paths, self._owner, selector, settings)
-        if built_in and core.requires_files:
-            self._guard(session, source=True)
         material_key = canonical_json({
             "source": core.source_state_json, "envelope": core.envelope_json,
             "fingerprint": core.source_fingerprint, "binding": binding,

@@ -430,3 +430,21 @@ def test_windows_1252_srt_reaches_prepared_captions(tmp_path):
         "Le café était calme et la naïve élève résumé son étude.",
         "Elle a préparé des crêpes pour toute la famille avant le départ.",
     ]
+
+
+@pytest.mark.parametrize("encoding", ["utf-8-sig", "utf-16"])
+def test_earlier_damage_does_not_keep_a_cut_character_in_a_marked_upload(
+    tmp_path, monkeypatch, encoding
+):
+    # A stray byte, or half a surrogate pair, near the start of one long line.
+    stray = b"\x81" if encoding == "utf-8-sig" else b"\x00\xd8"
+    mark = "".encode(encoding)
+    rest = ("\U0001d11e" * 2_000).encode(encoding)[len(mark):]
+    book = tmp_path / "upload.part"
+    book.write_bytes(mark + "a".encode(encoding)[len(mark):] * 600 + stray + rest)
+    for limit in range(2_000, 2_005):
+        monkeypatch.setattr(text_reading, "_UPLOAD_CHECK_BYTES", limit)
+
+        read = text_reading.validate_text_source(book, "large.txt")
+
+        assert (read.encoding, read.damaged) == (encoding, 1), limit

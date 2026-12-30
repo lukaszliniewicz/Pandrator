@@ -12,6 +12,9 @@ from pydub import AudioSegment
 from sqlalchemy import select
 
 from pandrator.logic import rvc_handler
+from pandrator.web import plan_blocks
+from pandrator.web import workflow_generation_execution as execution
+from pandrator.web.access.contracts import AccessDenied
 from pandrator.web.generation_summary import get_generation_summary
 from pandrator.web.jobs import Worker
 from pandrator.web.models import Artifact, AudioTake, GenerationRun, Job
@@ -44,7 +47,7 @@ class Services:
     def get(self, _url, **_options):
         if not self.online:
             raise requests.ConnectionError("refused")
-        return Mock(json=lambda: {"ready": True, "models": ["narrator"]})
+        return Mock(json=lambda: {"ready": True, "models": ["narrator", "other"]})
 
     def post(self, _url, *, files, **_options):
         if not self.online or len(self.converted) == self.lost_after:
@@ -283,3 +286,117 @@ def test_a_conversion_that_fails_never_returns_the_recording(answer, sentence):
         pytest.raises(RuntimeError, match=sentence),
     ):
         rvc_handler.process_with_rvc(AudioSegment.silent(duration=50), {"rvc_model": "x"})
+
+
+def test_a_model_the_service_no_longer_has_stops_the_run_before_anything_is_spoken(
+    case, services
+):
+    run(case)
+    services.spoken.clear()
+    gone = {"rvc": {"enabled": True, "model": "gone", "rvc_model": "gone"}}
+    stopped = run(
+        case,
+        operation="regenerate",
+        segment_ids=case.segment_ids[:1],
+        selected_segment_override={"tts": {"voice": "other"}, **gone},
+    )
+    assert services.spoken == []
+    with stored(case, stopped) as (record, job):
+        assert record.status == "failed"
+        assert "\u201cgone\u201d" in job.error_message
+
+
+def test_a_recording_already_in_the_chosen_voice_is_not_converted_again(case, services):
+    run(case)
+    run(case, run_override=CONVERT)
+    spoken_and_converted = active(case)
+    services.converted.clear()
+
+    again = run(case, operation="rvc", run_override=CONVERT)
+
+    assert services.converted == []
+    assert active(case) == spoken_and_converted
+    with stored(case, again) as (record, job):
+        assert (record.status, job.status) == ("completed", "succeeded")
+
+
+def test_the_voice_a_recording_was_made_with_is_chosen_again_without_converting(
+    case, services
+):
+    run(case)
+    run(case, run_override=CONVERT)
+    other = {"rvc": {"enabled": True, "model": "other", "rvc_model": "other"}}
+    services.converted.clear()
+    run(case, operation="rvc", run_override=other)
+    assert len(services.converted) == 3
+    assert [kind for kind, _length in active(case)] == ["rvc", "rvc", "rvc"]
+
+    services.converted.clear()
+    run(case, operation="rvc", run_override=CONVERT)
+
+    assert services.converted == []
+    assert [kind for kind, _length in active(case)] == ["tts_rvc", "tts_rvc", "tts_rvc"]
+
+
+def test_a_choice_made_while_a_conversion_waits_stays(case, services):
+    run(case)
+    run(case, run_override=CONVERT)
+    other = {"rvc": {"enabled": True, "model": "other", "rvc_model": "other"}}
+    run(case, operation="rvc", run_override=other)
+    first = page(case)["items"][0]
+    spoken = next(take for take in first["takes"] if take["kind"] == "tts")
+    started = case._start(
+        operation="rvc",
+        run_override=CONVERT,
+        speech_plan_revision_id=page(case)["plan_revision_id"],
+    )
+    case.app.extensions["pandrator"]["services"].generation.select_take(
+        first["id"], spoken["id"], page(case)["items"][0]["revision"]
+    )
+    work(case)
+
+    assert [kind for kind, _length in active(case)] == ["tts", "tts_rvc", "tts_rvc"]
+    with stored(case, started["id"]) as (record, job):
+        assert (record.status, job.status) == ("completed", "succeeded")
+
+
+def test_a_recording_that_plays_again_completes_its_passage(case, services):
+    run(case)
+    run(case, run_override=CONVERT)
+    with case.database.session() as session:
+        for item in page(case)["items"]:
+            plan_blocks.block_by_id(session, item["id"]).status = "ready"
+
+    again = run(case, operation="rvc", run_override=CONVERT)
+
+    assert {item["status"] for item in page(case)["items"]} == {"completed"}
+    with stored(case, again) as (record, _job):
+        assert record.status == "completed"
+
+
+def test_a_conversion_whose_rights_ended_chooses_nothing_more(case, services):
+    run(case)
+    run(case, run_override=CONVERT)
+    other = {"rvc": {"enabled": True, "model": "other", "rvc_model": "other"}}
+    run(case, operation="rvc", run_override=other)
+    keep, allow, kept = (
+        execution._keep_converted_take, execution.require_generation_execution, [],
+    )
+
+    def keep_one(*arguments):
+        kept.append(arguments[2].id)
+        keep(*arguments)
+
+    def allowed(*arguments, **options):
+        if kept:
+            raise AccessDenied()
+        return allow(*arguments, **options)
+
+    with (
+        patch.object(execution, "_keep_converted_take", side_effect=keep_one),
+        patch.object(execution, "require_generation_execution", side_effect=allowed),
+    ):
+        run(case, operation="rvc", run_override=CONVERT)
+
+    assert len(kept) == 1
+    assert "tts_rvc" not in [kind for kind, _length in active(case)][1:]

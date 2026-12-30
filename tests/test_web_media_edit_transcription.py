@@ -11,7 +11,6 @@ from unittest.mock import Mock, patch
 from sqlalchemy import select
 
 from pandrator.logic.cancellable_process import ProcessCancelled
-from pandrator.logic.ffprobe_answer import read_ffprobe_json
 from pandrator.web.artifact_selection import selected_artifacts
 from pandrator.web.artifacts import ArtifactService
 from pandrator.web.database import Database
@@ -1325,7 +1324,7 @@ class MediaEditTranscriptionHandlerTests(unittest.TestCase):
             word.segment_id for word in timed_words
         ])
         self.assertEqual(["Alice", "Bob"], [segment.speaker for segment in segments])
-        payload = read_ffprobe_json(
+        payload = json.loads(
             self.artifacts.resolve(word_artifact.id)[1].read_text(encoding="utf-8")
         )
         self.assertEqual("plan-1", payload["metadata"]["plan_id"])

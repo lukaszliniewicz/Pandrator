@@ -85,8 +85,16 @@ _CATALOGUE_KEYS = frozenset({"provider_configs", "service_configs", "openai_audi
 _MESSAGE_KEYS = frozenset(
     {"detail", "error", "error_message", "last_error", "message", "progress_detail"}
 )
-# What people wrote or said may begin with a stroke and is no folder.
-_WORDS_KEY = re.compile(r"(?:^|_)(?:text|xml|transcript|title|label|note|name)$")
+# What people wrote or said may hold a stroke and is no folder: texts and names,
+# what a model or voice is told (prompts, instructions, directions, glossaries),
+# and what they describe or ask. A page sends much of it back as it was read.
+_WORDS_KEY = re.compile(
+    r"(?:^|_)(?:text|xml|transcript|title|label|notes?|name"
+    r"|prompts?|instructions?|directions?|descriptions?|glossary|context"
+    r"|goal|question|lyrics|hotwords)$"
+)
+# Tables from one of a person's words to another, by the name of the table.
+_WORD_TABLE_KEY = re.compile(r"(?:^|_)glossary$")
 _ADDRESS = re.compile(
     r"""https?://[^\s'"<>)]+                              # an address
       | \bhost='[^']*',\s*port=\d+                        # as urllib3 writes it
@@ -123,6 +131,14 @@ def _field(name: str, value: Any) -> Any:
         return None
     if name in _CATALOGUE_KEYS and value:
         return type(value)()
+    if isinstance(value, dict) and _WORD_TABLE_KEY.search(name):
+        # Its keys are a person's words too, so no name in it says what it holds.
+        return {
+            key: item if isinstance(item, str) else without_host_details(item)
+            for key, item in value.items()
+        }
+    if isinstance(value, list) and _WORDS_KEY.search(name):
+        return [item if isinstance(item, str) else without_host_details(item) for item in value]
     if isinstance(value, str):
         if _WORDS_KEY.search(name):
             return value

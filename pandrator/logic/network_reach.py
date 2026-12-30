@@ -24,7 +24,7 @@ from dataclasses import dataclass
 from functools import wraps
 from threading import Lock
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import SplitResult, urlsplit
 
 _NAT64 = ipaddress.ip_network("64:ff9b::/96")
 _THIS_COMPUTER = frozenset({"localhost", "127.0.0.1", "::1"})
@@ -55,14 +55,37 @@ def is_public_address(value: str) -> bool:
     )
 
 
+def _old_ipv4(host: str) -> str | None:
+    """The address behind a spelling such as 127.1 or 0x7f000001.
+
+    The resolver of Windows does not know these, though other parts of a system may.
+    """
+    text = host.rstrip(".")
+    # ``inet_aton`` of some systems passes over whatever follows a space.
+    if not text.isascii() or any(character.isspace() for character in text):
+        return None
+    try:
+        return socket.inet_ntoa(socket.inet_aton(text))
+    except (OSError, ValueError):
+        return None
+
+
 def resolved_addresses(host: str, port: int) -> list[str]:
     """Every address the name leads to, as the call itself would find them."""
+    literal = _old_ipv4(host)
+    if literal is not None:
+        return [literal]
     found: dict[str, None] = {}
     # A last dot belongs to the name for some clients and not for others.
     for name in dict.fromkeys((host, host.rstrip("."))):
         try:
             for item in socket.getaddrinfo(name, port, type=socket.SOCK_STREAM):
-                found[str(item[4][0])] = None
+                sockaddr = item[4]
+                address = str(sockaddr[0])
+                # The zone of a link-local address comes apart from it.
+                if len(sockaddr) == 4 and sockaddr[3] and "%" not in address:
+                    address = f"{address}%{sockaddr[3]}"
+                found[address] = None
         except (OSError, UnicodeError):
             continue
     return list(found)
@@ -70,22 +93,61 @@ def resolved_addresses(host: str, port: int) -> list[str]:
 
 def _host_and_port(url: str) -> tuple[str, int]:
     parsed = urlsplit(url)
-    host = str(parsed.hostname or "")
+    host = _written_host(parsed)
     if parsed.scheme not in {"http", "https", "ws", "wss"} or not host:
         raise ValueError("Give the address in full, for example http://192.168.1.20:11434.")
     return host, parsed.port or (443 if parsed.scheme in {"https", "wss"} else 80)
 
 
-def _same_place(host: str, port: int) -> str:
-    """One spelling for a host and port; the names of this computer are alike."""
-    host = host.lower().rstrip(".")
+def _sent_name(host: str) -> str:
+    """A name as ``requests`` and ``httpx`` send it; ``ValueError`` if they cannot."""
+    if host.isascii():
+        return host
+    import idna
+
+    return idna.encode(host, uts46=True).decode("ascii")
+
+
+def _spelled(host: str, port: int) -> str:
+    """A host and port in one form; the names of this computer are alike."""
+    address, percent, zone = host.partition("%")
+    address = address.lower().rstrip(".")
+    address = _old_ipv4(address) or address
     try:
-        host = str(_ip(host))
+        address = str(_ip(address))
     except ValueError:
         pass
-    if host in _THIS_COMPUTER:
-        host = "localhost"
+    if address in _THIS_COMPUTER:
+        address, percent, zone = "localhost", "", ""
+    host = f"{address}{percent}{zone}"
     return f"[{host}]:{port}" if ":" in host else f"{host}:{port}"
+
+
+def _written_host(parsed: SplitResult) -> str:
+    """The host of a written address, with a zone as the call sends it.
+
+    The sign before a zone is itself written as %25 in a URL. ``requests`` reads
+    it so whenever something follows, a number too.
+    """
+    address, percent, zone = str(parsed.hostname or "").partition("%")
+    if zone.startswith("25") and len(zone) > 2:
+        zone = zone[2:]
+    return f"{address}{percent}{zone}"
+
+
+def _same_place(host: str, port: int) -> str:
+    """One key for a host and port, however they were written."""
+    address, percent, zone = host.partition("%")
+    try:
+        address = _sent_name(address)
+    except ValueError:
+        pass  # Such a name cannot be called either.
+    if zone:
+        try:
+            zone = str(socket.if_nametoindex(zone))
+        except (OSError, ValueError):
+            pass  # Already a number, or no interface of this computer.
+    return _spelled(f"{address}{percent}{zone}", port)
 
 
 def normalize_allowed_address(value: object) -> str:
@@ -97,7 +159,7 @@ def normalize_allowed_address(value: object) -> str:
         port = parsed.port
     except ValueError as error:
         raise ValueError(hint) from error
-    host = str(parsed.hostname or "")
+    host = _written_host(parsed)
     if port is None and parsed.scheme in {"http", "https"}:
         port = 443 if parsed.scheme == "https" else 80
     if (
@@ -108,7 +170,21 @@ def normalize_allowed_address(value: object) -> str:
         or any(character.isspace() or character in "*,;" for character in host)
     ):
         raise ValueError(hint)
-    return _same_place(host, port)
+    try:
+        _sent_name(host.partition("%")[0].rstrip("."))
+    except ValueError as error:
+        raise ValueError(hint) from error
+    # Stored as in a URL, sign before a zone and all: read again, it stays the same.
+    return _spelled(host.replace("%", "%25"), port)
+
+
+def _key_of(entry: str) -> str:
+    """The key of a stored ``host:port``."""
+    try:
+        parsed = urlsplit(f"//{entry}")
+        return _same_place(_written_host(parsed), parsed.port or 0)
+    except ValueError:
+        return entry
 
 
 @dataclass(frozen=True)
@@ -123,10 +199,16 @@ class NetworkReach:
         A name nobody can resolve is left to the call, which then fails in its
         usual way and is tried again where that makes sense.
         """
-        if _same_place(host, port) in self.allowed:
+        allowed = {_key_of(entry) for entry in self.allowed}
+        if _same_place(host, port) in allowed:
             return
-        for address in resolved_addresses(host, port):
-            if not is_public_address(address) and _same_place(address, port) not in self.allowed:
+        try:
+            # Look up what the call will ask for, not another spelling of the name.
+            name = _sent_name(host)
+        except ValueError:
+            name = host
+        for address in resolved_addresses(name, port):
+            if not is_public_address(address) and _same_place(address, port) not in allowed:
                 raise AddressNotAllowed(
                     f"This workspace may not use {host}:{port}, because the address belongs to "
                     "the server or its own network. An administrator can allow it in "
@@ -163,7 +245,12 @@ def _check_every_request() -> None:
 
         @wraps(send)
         def checked_send(self: Any, request: Any, *args: Any, **kwargs: Any) -> Any:
-            require_reachable(request.url)
+            reach = _reach.get()
+            if reach is not None:
+                # Decoded already: this is the host that it connects to as it stands.
+                url = urlsplit(request.url)
+                port = url.port or (443 if url.scheme == "https" else 80)
+                reach.require(str(url.hostname or ""), port)
             return send(self, request, *args, **kwargs)
 
         @wraps(handle_request)

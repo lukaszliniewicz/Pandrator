@@ -126,6 +126,9 @@
   const currentComplete = $derived(
     Boolean(currentRecordings?.passages && !currentRecordings.without_recording)
   );
+  const currentOffered = $derived(
+    Boolean(currentRecordings?.passages) || selectedRunId === CURRENT_RECORDINGS
+  );
   // The runs the Audio version select below offers, in the same order.
   const selectableRuns = $derived(
     session?.workflow_kind === 'subtitles'
@@ -365,6 +368,8 @@
   }
   /** The recordings somebody chose come first; a choice made here is kept while it exists. */
   function preselectAudio() {
+    // What the recordings are could not be read: the choice stays as it is.
+    if (selectedRunId === CURRENT_RECORDINGS && !exportAudio) return;
     const present =
       selectedRunId === CURRENT_RECORDINGS
         ? currentComplete
@@ -811,7 +816,7 @@
       </p>
     </div>
     <div class="flex flex-wrap items-end gap-2">
-      {#if (historyRuns.length || currentRecordings?.passages) && session?.workflow_kind !== 'subtitles'}<label
+      {#if (historyRuns.length || currentOffered) && session?.workflow_kind !== 'subtitles'}<label
           class="text-xs font-semibold"
           >Audio version<select
             bind:value={selectedRunId}
@@ -822,12 +827,12 @@
               audioVersionSide = 'after';
             }}
             class="input mt-1 block max-w-sm"
-            >{#if currentRecordings?.passages}<option
+            >{#if currentOffered}<option
                 value={CURRENT_RECORDINGS}
-                disabled={!currentComplete}
-                >Your current recordings{currentComplete
-                  ? ''
-                  : ` · ${currentRecordings.without_recording} missing`}</option
+                disabled={Boolean(currentRecordings?.without_recording)}
+                >Your current recordings{currentRecordings?.without_recording
+                  ? ` · ${currentRecordings.without_recording} missing`
+                  : ''}</option
               >{/if}{#if !currentComplete}<option value=""
                 >Audio assembled before</option
               >{/if}{#each selectableRuns as item}<option value={item.id}

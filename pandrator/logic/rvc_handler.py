@@ -48,12 +48,30 @@ def is_rvc_available() -> bool:
 
 def require_rvc(settings: dict) -> None:
     """Refuse a conversion that cannot succeed, before anything is spoken for it."""
-    _required_model(settings)
+    model_name = _required_model(settings)
     if not is_rvc_available():
         raise RuntimeError(
             "The voice conversion service (RVC) could not be reached. Start it in "
             "Pandrator Manager, or switch voice conversion off, and try again."
         )
+    listed = _models_of_the_service()
+    if listed is not None and model_name not in listed:
+        raise ValueError(
+            f"The voice conversion model (RVC) \u201c{model_name}\u201d is not there any "
+            "more. Choose another one, or switch voice conversion off, and try again."
+        )
+
+
+@network_reach_scope(None)
+def _models_of_the_service() -> list[str] | None:
+    """The models the service has now; None where it cannot say, as while it converts."""
+    try:
+        response = requests.get(f"{RVC_API_URL}/v1/models", timeout=RVC_HEALTH_TIMEOUT_SECONDS)
+        response.raise_for_status()
+        models = response.json()["models"]
+        return [str(model) for model in models]
+    except (requests.RequestException, ValueError, KeyError, TypeError):
+        return None
 
 
 def _required_model(settings: dict) -> str:

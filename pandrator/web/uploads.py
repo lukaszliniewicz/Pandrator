@@ -197,39 +197,41 @@ def _join_parts(directory: Path, record: UploadSessionRecord) -> str:
     assembled = _regular_upload_file(directory / _ASSEMBLED_NAME)
     digest = hashlib.sha256()
 
-    def missing_from(start: int) -> list[int]:
+    def is_joined(output: IO[bytes], index: int) -> bytes | None:
+        """The chunk as the joined file holds it, where it holds it whole."""
+        length = _chunk_length(record, index)
+        output.seek(index * record.chunk_size)
+        joined = output.read(length)
+        whole = len(joined) == length and hashlib.sha256(joined).hexdigest() == received.get(str(index))
+        return joined if whole else None
+
+    def lost_from(output: IO[bytes], start: int) -> list[int]:
         return [
             index for index in range(start, record.chunk_count)
-            if not _part_path(directory, index).exists()
+            if not _part_path(directory, index).exists() and is_joined(output, index) is None
         ]
 
     with assembled.open("r+b" if assembled.exists() else "x+b") as output:
         for index in range(record.chunk_count):
-            offset = index * record.chunk_size
-            length = _chunk_length(record, index)
             part = _part_path(directory, index)
-            output.seek(offset)
-            joined = output.read(length)
-            if len(joined) == length and hashlib.sha256(joined).hexdigest() == received.get(str(index)):
-                digest.update(joined)
-            else:
-                output.seek(offset)
-                output.truncate()
+            data = is_joined(output, index)
+            if data is None:
+                # Checked before it is written: the chunks after this one may
+                # be in the joined file only.
                 if not part.exists():
-                    raise _ChunksLost(missing_from(index))
-                chunk_digest = hashlib.sha256()
-                with part.open("rb") as source:
-                    while data := source.read(1024 * 1024):
-                        output.write(data)
-                        digest.update(data)
-                        chunk_digest.update(data)
-                if output.tell() != offset + length or chunk_digest.hexdigest() != received.get(str(index)):
-                    output.seek(offset)
-                    output.truncate()
+                    raise _ChunksLost(lost_from(output, index))
+                data = part.read_bytes()
+                if (
+                    len(data) != _chunk_length(record, index)
+                    or hashlib.sha256(data).hexdigest() != received.get(str(index))
+                ):
                     part.unlink()
-                    raise _ChunksLost(missing_from(index))
+                    raise _ChunksLost(lost_from(output, index))
+                output.seek(index * record.chunk_size)
+                output.write(data)
                 output.flush()
                 os.fsync(output.fileno())
+            digest.update(data)
             # Windows may hold the part open for a moment; it goes with the folder.
             with suppress(PermissionError):
                 part.unlink(missing_ok=True)
@@ -749,15 +751,28 @@ class ChunkUploadService:
                 record = self._locked_record(initial, workspace_id=workspace_id)
                 directory = managed_upload_directory(self.paths, record.id, record.temporary_relative_path)
                 received = record.received_json or {}
+                # A part of the wrong length is as lost as an absent one. Its
+                # contents are not read for this: a model is gigabytes.
                 missing = [
                     index for index in range(record.chunk_count)
-                    if str(index) not in received or not _part_path(directory, index).exists()
+                    if str(index) not in received
+                    or not _part_path(directory, index).exists()
+                    or _part_path(directory, index).stat().st_size != _chunk_length(record, index)
                 ]
                 if missing:
                     # So that the status asks for them again.
                     self._forget_chunks(upload_id, missing, workspace_id)
                     raise _ChunksLost(missing)
-                files.append(ReceivedFile(record.filename, _PartsReader(directory, record)))
+                reader = _PartsReader(directory, record)
+                if record.expected_hash:
+                    digest = hashlib.sha256()
+                    while data := reader.read(1024 * 1024):
+                        digest.update(data)
+                    if digest.hexdigest() != record.expected_hash:
+                        self._forget_chunks(upload_id, range(record.chunk_count), workspace_id)
+                        raise ValueError("Assembled upload SHA-256 mismatch.")
+                    reader.seek(0)
+                files.append(ReceivedFile(record.filename, reader))
             yield files
 
     def cancel(self, upload_id: str, *, workspace_id: str | None = None) -> None:

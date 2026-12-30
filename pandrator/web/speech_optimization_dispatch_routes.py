@@ -116,10 +116,6 @@ def register_speech_optimization_dispatch_routes(
         if key_error is not None:
             return key_error
         body = payload.model_dump(mode="json")
-        if payload.tts_service:
-            require_guest_run_choices(
-                database, session_id, {"tts": {"service": payload.tts_service}}
-            )
         try:
             with database.immediate_session() as db_session:
                 reservation = None
@@ -141,6 +137,11 @@ def register_speech_optimization_dispatch_routes(
                     replay = replay_response(reservation)
                     if replay is not None:
                         return replay
+                if payload.tts_service:
+                    # Only a new request is held to the project's present choice.
+                    require_guest_run_choices(
+                        database, session_id, {"tts": {"service": payload.tts_service}}
+                    )
                 result = dispatch.create_in_session(
                     db_session,
                     session_id=session_id,

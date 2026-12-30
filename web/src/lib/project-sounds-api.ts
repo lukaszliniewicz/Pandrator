@@ -77,7 +77,8 @@ export function changeProjectSound(
   revision: number,
   cue: {
     variant_id: string;
-    anchor: SoundAnchor;
+    /** Left out, a sound keeps its place and what is known of it. */
+    anchor?: SoundAnchor;
     playback: SoundPlayback;
     included: boolean;
   },
@@ -149,12 +150,16 @@ export type SoundMixStatus = {
   sound_plan_revision: number | null;
   /** Why the last try to mix these sounds failed. */
   error?: string | null;
+  /** The earlier mix is still there, and a later try to replace it failed. */
+  last_error?: string | null;
   /** Sounds that were cut and faded out where the recording ends. */
   shortened_cue_ids?: string[];
 };
 /** What a person reads about the mix; empty while there is nothing to say. */
 export function soundMixText(mix: SoundMixStatus): string {
   const why = mix.error ? ` ${mix.error}` : '';
+  if (mix.last_error && ['ready', 'stale'].includes(mix.status))
+    return `The sounds could not be mixed again. ${mix.last_error} The earlier mix is still there.`;
   switch (mix.status) {
     case 'inactive':
       return '';

@@ -39,6 +39,7 @@ class ApplicationRequests(ABC):
         content_type: str,
         extra_headers: dict[str, str] | None = None,
         parameters: dict[str, str] | None = None,
+        replay_safe: bool = False,
         _allow_local_retry: bool = True,
     ) -> dict[str, Any]:
         raise NotImplementedError

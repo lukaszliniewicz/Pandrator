@@ -16,7 +16,7 @@
     Trash2,
     X
   } from '@lucide/svelte';
-  import { uploadFailure, uploadManagedFile } from '$lib/api';
+  import { uploadFailure, uploadManagedFile, uploadsInParts } from '$lib/api';
   import { sourceApi } from '$lib/domain-api';
   import type { SourceAsset, SourceReferencesPage } from '$lib/api-models';
   import {
@@ -121,7 +121,9 @@
     const input = event.currentTarget as HTMLInputElement;
     const file = input.files?.[0];
     if (!file) return;
-    const stop = (sending = new AbortController());
+    const stop = new AbortController();
+    const inParts = uploadsInParts(file);
+    if (inParts) sending = stop;
     uploading = true;
     progress = 0;
     error = '';
@@ -131,7 +133,8 @@
         undefined,
         (value) => {
           progress = value;
-          if (value >= 1) sending = undefined;
+          // It starts to send again when the server has lost a part.
+          sending = inParts && value < 1 ? stop : undefined;
         },
         workspaceId,
         { signal: stop.signal }

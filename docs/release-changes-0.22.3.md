@@ -15,22 +15,24 @@ Changes since [0.22.2](release-notes-0.22.2.md).
 - **A damaged voice recording** is reported as one, preparing a voice can be cancelled at once, and a cloned Qwen voice that the server lost is named.
 - **Long passages** no longer stop a voiceover when their spoken form grows past the chosen length.
 - **Speech markup** in a text is refused before any paid request.
+- **On Windows,** listening to a voice while a recording runs with audio.cpp waits its turn. It could fail with "Permission denied", in the recording too.
 
 ## Voice conversion (RVC)
 
 - The project's own switch works: every new recording is converted.
-- Pandrator asks the service first and stops if it is not there. Before, a whole book could keep its old voice and count as converted.
+- Pandrator asks the service first and stops if it is not there or no longer has the model. Before, a whole book could keep its old voice and count as converted.
+- A recording that already has the chosen voice is not converted again.
 - The recordings you chose are converted, passages with several voices too, and a paused conversion goes on converting.
 
 ## Sounds and music
 
 - Loud speech with loud music is no longer distorted. New music under speech starts 12 dB lower.
 - Music that is longer than the recording ends with it and fades out.
-- The panel says why sounds are not in a recording. A sound that lost its place gets a new one with **Place again**.
+- The panel says why sounds are not in a recording, and when a new mix failed while the earlier one is still there. A sound that lost its place gets a new one with **Place again**.
 
 ## Exports
 
-- **Your current recordings** comes first on the Output page: the recording you chose for each passage, whichever run made it.
+- **Your current recordings** comes first on the Output page: the recording you chose for each passage, whichever run made it. Recording edits can be exported this way too.
 
 ## Large files
 
@@ -46,9 +48,9 @@ Changes since [0.22.2](release-notes-0.22.2.md).
 - **Folders and programs of the computer** are shown only to its owner.
 - **Permanent deletion** also removes corrections sent through review links and the text kept by earlier copies. It no longer fails because of an assistant's unfinished work. Voice previews go after 30 days unless a voice was made of them.
 
-## What leaves your computer
+## Where your text goes
 
-- A plan names every service that will get your text, step by step, and asks before. A model on your own computer is no longer called an unresolved provider.
+- A plan names every service that will get your text, step by step, with its address. It asks before anything goes to a service outside your own network. A model on your own computer is no longer called an unresolved provider. Web research is named as well: the service that gets the search terms, and the model that reads the text for them.
 - The check of a caption with another recogniser says why it failed.
 - An EPUB that unpacks to an enormous size is refused instead of filling the memory.
 

@@ -202,12 +202,14 @@
       );
       if (!alive) return;
       if (receipt.job_id && jobIsActive(receipt)) {
-        if (mix && action === 'render')
+        if (mix && action === 'render') {
           Object.assign(mix, {
             job_id: receipt.job_id,
             status: receipt.status,
             error: null
           });
+          onmixchange?.(mix);
+        }
         followWork(receipt.job_id);
       } else refresh();
     } catch (failure) {
@@ -378,8 +380,9 @@
           Finding the words in the recordings.
         </p>{:else if mixText}<p
           class="mt-3 text-sm"
-          class:muted={!mix?.error}
-          class:text-[var(--danger)]={mix?.status === 'failed'}
+          class:muted={!mix?.error && !mix?.last_error}
+          class:text-[var(--danger)]={mix?.status === 'failed' ||
+            Boolean(mix?.last_error)}
           role="status"
         >
           {mixText}

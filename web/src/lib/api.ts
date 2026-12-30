@@ -532,6 +532,14 @@ export async function exchangeBootstrapToken(token: string) {
 const SINGLE_REQUEST_LIMIT = 32 * 1024 * 1024;
 
 /**
+ * Whether a file goes in parts. Only such an upload can be stopped: the server
+ * keeps a small file as soon as it has arrived, whoever still waits for it.
+ */
+export function uploadsInParts(file: File): boolean {
+  return file.size > SINGLE_REQUEST_LIMIT;
+}
+
+/**
  * What to say after an upload that failed. A large file goes on from where it
  * stopped, unless the server refused the file itself.
  */
@@ -540,7 +548,7 @@ export function uploadFailure(caught: unknown, file: File): string {
   const refused =
     caught instanceof ApiError &&
     ((caught.status >= 400 && caught.status < 500) || caught.status === 507);
-  return file.size > SINGLE_REQUEST_LIMIT && !refused
+  return uploadsInParts(file) && !refused
     ? 'What was sent so far is kept for a day. Try again with the same file to go on from there.'
     : '';
 }
@@ -557,7 +565,7 @@ type ChunkedUpload = {
 
 export type UploadOptions = {
   attachToSession?: boolean;
-  /** Stops the upload and removes what the server has of it. */
+  /** Stops an upload in parts, and removes what the server has of it. */
   signal?: AbortSignal;
   /** How to wait before trying again. */
   pause?: (milliseconds: number, signal?: AbortSignal) => Promise<void>;
@@ -570,6 +578,35 @@ const BUSY_PAUSE_LIMIT = 900;
 
 /** The uploads this page is sending now, so that two never share one. */
 const sendingNow = new Set<string>();
+
+/**
+ * Hold an upload for this tab until the returned function is called; null when
+ * this or another tab is sending it. Browsers have such locks only over HTTPS
+ * and on the computer itself, so elsewhere only this tab knows of its uploads.
+ */
+async function holdUpload(key: string): Promise<(() => void) | null> {
+  if (sendingNow.has(key)) return null;
+  sendingNow.add(key);
+  const forget = () => void sendingNow.delete(key);
+  const locks = globalThis.navigator?.locks;
+  if (!locks) return forget;
+  return new Promise((resolve) => {
+    locks
+      .request(key, { ifAvailable: true }, (lock) => {
+        if (!lock) {
+          forget();
+          return resolve(null);
+        }
+        return new Promise<void>((release) =>
+          resolve(() => {
+            forget();
+            release();
+          })
+        );
+      })
+      .catch(() => resolve(forget));
+  });
+}
 
 function wait(milliseconds: number, signal?: AbortSignal) {
   return new Promise<void>((resolve, reject) => {
@@ -733,10 +770,14 @@ async function sendInChunks<T>(
   onProgress: UploadProgressCallback | undefined,
   options: UploadOptions,
   finish: (upload: ChunkedUpload) => Promise<T>
-): Promise<{ result: T; key: string }> {
+): Promise<{ result: T; forget: () => void }> {
   const key = `pandrator.upload:${JSON.stringify([file.name, file.size, file.lastModified, target])}`;
-  const shared = sendingNow.has(key);
-  sendingNow.add(key);
+  const release = await holdUpload(key);
+  const shared = release === null;
+  // Another tab remembers its own upload of this file; that stays.
+  const forget = () => {
+    if (!shared) rememberUpload(key, null);
+  };
   let upload: ChunkedUpload | null = null;
   try {
     upload = shared ? null : await earlierUpload(key, file, options);
@@ -770,12 +811,12 @@ async function sendInChunks<T>(
         if (upload.state !== 'completed')
           await sendChunks(file, upload, onProgress, options);
         options.signal?.throwIfAborted();
-        return { result: await finish(upload), key };
+        return { result: await finish(upload), forget };
       } catch (caught) {
         options.signal?.throwIfAborted();
         // The file itself was refused.
         if (caught instanceof ApiError && caught.code === 'validation_error') {
-          rememberUpload(key, null);
+          forget();
           throw caught;
         }
         if (attempt >= 3 || mayPass(caught)) throw caught;
@@ -791,7 +832,7 @@ async function sendInChunks<T>(
         ) {
           upload = current;
         } else if (gone && resumed) {
-          rememberUpload(key, null);
+          forget();
           upload = null;
           resumed = false;
         } else {
@@ -801,12 +842,12 @@ async function sendInChunks<T>(
     }
   } catch (caught) {
     if (options.signal?.aborted && upload) {
-      rememberUpload(key, null);
+      forget();
       await discardUpload(upload.id, options);
     }
     throw caught;
   } finally {
-    if (!shared) sendingNow.delete(key);
+    release?.();
   }
 }
 
@@ -817,7 +858,7 @@ export async function uploadManagedFile(
   workspaceId?: string,
   options: UploadOptions = {}
 ) {
-  if (file.size <= SINGLE_REQUEST_LIMIT) {
+  if (!uploadsInParts(file)) {
     const form = new FormData();
     if (sessionId) form.set('session_id', sessionId);
     if (workspaceId) form.set('workspace_id', workspaceId);
@@ -830,7 +871,6 @@ export async function uploadManagedFile(
       Record<string, unknown>
     >('/api/v1/uploads', 'post', {
       body: form,
-      signal: options.signal,
       query: new URLSearchParams({
         ...(sessionId ? { session_id: sessionId } : {}),
         ...(workspaceId ? { workspace_id: workspaceId } : {})
@@ -840,7 +880,7 @@ export async function uploadManagedFile(
     return result;
   }
   // Once everything is sent the server finishes the file; that is not stopped.
-  const { result, key } = await sendInChunks(
+  const { result, forget } = await sendInChunks(
     file,
     {
       session_id: sessionId || null,
@@ -870,7 +910,7 @@ export async function uploadManagedFile(
       }
     }
   );
-  rememberUpload(key, null);
+  forget();
   return result;
 }
 
@@ -891,11 +931,11 @@ export async function uploadXttsModelBundle<T>(
     ? { workspace_id: workspaceId }
     : {};
   const total = files.reduce((sum, file) => sum + file.size, 0);
-  const sent: { id: string; key: string }[] = [];
+  const sent: { id: string; forget: () => void }[] = [];
   let done = 0;
   try {
     for (const file of files) {
-      const { result, key } = await sendInChunks(
+      const { result, forget } = await sendInChunks(
         file,
         target,
         (fraction) => onProgress?.((done + fraction * file.size) / total),
@@ -903,13 +943,13 @@ export async function uploadXttsModelBundle<T>(
         async (upload) => upload.id
       );
       done += file.size;
-      sent.push({ id: result, key });
+      sent.push({ id: result, forget });
     }
     options.signal?.throwIfAborted();
   } catch (caught) {
     if (options.signal?.aborted)
-      for (const { id, key } of sent) {
-        rememberUpload(key, null);
+      for (const { id, forget } of sent) {
+        forget();
         await discardUpload(id, options);
       }
     throw caught;
@@ -927,6 +967,6 @@ export async function uploadXttsModelBundle<T>(
       headers: { 'Content-Type': 'application/json' }
     }
   );
-  for (const { key } of sent) rememberUpload(key, null);
+  for (const { forget } of sent) forget();
   return installed;
 }

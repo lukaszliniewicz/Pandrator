@@ -682,15 +682,17 @@
         </div>
       </div>
       <div class="flex flex-wrap items-end gap-3">
-        {#if canCopyProject}<button
-            class="btn btn-secondary"
-            disabled={copyRefusal !== undefined}
-            title={copyRefusal}
-            onclick={() => void openCopying()}
-            ><Copy size={16} />Copy to workspace{#if copyRefusal}<span
-                class="sr-only">. {copyRefusal}</span
-              >{/if}</button
-          >{/if}
+        {#if canCopyProject}<div>
+            {#if copyRefusal}<p class="muted mb-1 text-xs" id="copy-refusal">
+                {copyRefusal}
+              </p>{/if}<button
+              class="btn btn-secondary"
+              disabled={copyRefusal !== undefined}
+              aria-describedby={copyRefusal ? 'copy-refusal' : undefined}
+              onclick={() => void openCopying()}
+              ><Copy size={16} />Copy to workspace</button
+            >
+          </div>{/if}
         {#if canManageViewing || canUsePublicLinks}<button
             class="btn btn-secondary"
             onclick={() =>

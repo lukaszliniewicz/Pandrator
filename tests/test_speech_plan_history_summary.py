@@ -460,7 +460,7 @@ def test_speech_plan_status_resolves_tts_only_and_honours_its_limit(workspace):
         row.revision = int(row.revision or 0) + 1
     overridden = w["client"].get(status_url, query_string={"summary": "true"}).get_json()
     assert overridden["warning"] is not None
-    assert "20-character limit" in overridden["warning"]
+    assert "more than the 20 set for this project" in overridden["warning"]
 
 
 def test_undo_stays_server_authoritative_after_summary(workspace):

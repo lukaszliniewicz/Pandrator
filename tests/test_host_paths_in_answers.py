@@ -7,6 +7,7 @@ import json
 import pytest
 
 from pandrator.web import capabilities
+from pandrator.web.host_details import without_host_details
 from pandrator.web.models import SessionRecord, new_id
 from tests.test_account_authentication_integration import case as case  # noqa: F401
 from tests.test_collaboration_authentication import PASSWORD, enable, new_account
@@ -154,3 +155,35 @@ def test_a_guest_with_a_management_link_reads_no_path(case, owner, probes):
         assert paths_in(case, guest.get(route)) == [], route
     assert len(probes) == before
     assert len(guest.get("/artifacts?output_only=true")["items"]) == 1
+
+
+def test_what_a_person_wrote_is_not_cut_for_containing_a_stroke() -> None:
+    wrote = "Speak /softly/ and clearly."
+    begins = "/softly/ at first, then out loud."
+    words = {
+        "generation_prompt": wrote, "negative_prompt": begins, "prompt": begins,
+        "instructions": begins, "style_instructions": wrote, "instruction": begins,
+        "general_direction": begins, "direction": wrote, "directions": [begins],
+        "description": begins, "voice_description": wrote, "notes": [wrote, begins],
+        "goal": begins, "session_context": begins, "lyrics": begins, "question": begins,
+        "stt_hotwords": begins,
+        # The terms are a person's words, whatever they are.
+        "glossary": {"and/or": "/or/", "url": "/address/", "/detail/": begins},
+    }
+    assert without_host_details(words) == words
+    # Where things lie and run stays hidden.
+    hidden = without_host_details({
+        "executable": PROGRAM,
+        "base_url": "http://192.168.1.4:8020",
+        "message": f"http://192.168.1.4:8020 did not run {PROGRAM}.",
+        "result_summary": {"path": PROGRAM},
+        "context": {"api_base": "http://192.168.1.4:8020", "detail": "from 192.168.1.4"},
+    })
+    assert "somebody" not in json.dumps(hidden) and "192.168" not in json.dumps(hidden)
+
+    # A context is also a table of the program's own fields, each judged by its name.
+    table = {"source_profile": "document", "audio_path": "/home/someone/book.wav",
+             "note": "Speak /softly/"}
+    assert without_host_details({"context": table}) == {
+        "context": {**table, "audio_path": None}
+    }

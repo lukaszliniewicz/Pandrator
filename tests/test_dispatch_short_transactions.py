@@ -4,13 +4,15 @@ import sqlite3
 import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from datetime import timedelta
 from unittest.mock import patch
 
 from sqlalchemy import select
 
 from pandrator.web.artifact_selection import choose_artifact
 from pandrator.web.database import Database
-from pandrator.web.models import ApiIdempotency, Artifact, DispatchBatch, DispatchRun
+from pandrator.web.models import ApiIdempotency, Artifact, DispatchBatch, DispatchRun, utcnow
+from pandrator.web.session_purge import SessionPurgeService
 from tests import test_web_dispatch as dispatch_support
 
 
@@ -131,6 +133,30 @@ class DispatchShortTransactionTests(unittest.TestCase):
         status, result = self._submit(claim, body)
         self.assertEqual(200, status, result)
         self.assertEqual(1, len(self._outputs(run["id"])))
+
+    def test_a_replay_keeps_the_project_from_deletion_while_it_prepares(self):
+        session_id, _, run, claim, body = self._case()
+        dispatch = self.extension["dispatch"]
+        with patch.object(
+            dispatch, "finalize_pending", side_effect=SystemExit("synthetic process loss")
+        ):
+            with self.assertRaises(SystemExit):
+                self._submit(claim, body)
+        database = self.extension["database"]
+        with database.session() as session:
+            session.get(DispatchBatch, claim["batch_id"]).updated_at = utcnow() - timedelta(hours=1)
+        purge = SessionPurgeService(database, self.extension["paths"])
+        prepare = dispatch._prepare_materialization
+        blockers = []
+
+        def watched(snapshot):
+            blockers.extend(purge.preview(session_id)["blockers"])
+            return prepare(snapshot)
+
+        with patch.object(dispatch, "_prepare_materialization", side_effect=watched):
+            status, result = self._submit(claim, body)
+        self.assertEqual(200, status, result)
+        self.assertIn("unfinished:dispatch_runs:finalizing", blockers)
 
     def test_concurrent_preparations_publish_one_artifact_and_keep_winner_file(self):
         _, _, run, claim, body = self._case()

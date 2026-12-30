@@ -17,6 +17,7 @@ from .generation_admission import (
 )
 from .generation_history_reads import project_generation_run
 from .generation_summary import get_generation_summary
+from .guest_run_choices import require_guest_run_choices
 from .http_idempotency import MutationIdempotency
 from .http_serialization import job_payload as _job_payload
 from .http_session_access import require_session_action
@@ -655,8 +656,19 @@ def register_generation_routes(
             workspace_id=None,
             session_id=session_id,
             flat_sections=GENERATION_SECTIONS,
+            compare_choices=False,
         ):
             return rejected
+
+        def compare_choices() -> None:
+            require_guest_run_choices(
+                database,
+                session_id,
+                payload.run_override,
+                payload.selected_segment_override,
+                flat_sections=GENERATION_SECTIONS,
+            )
+
         idempotency_key, idempotency_error = mutation_idempotency_key()
         if idempotency_error is not None:
             return idempotency_error
@@ -682,6 +694,8 @@ def register_generation_routes(
                         response.status_code = status_code
                         response.headers["Idempotency-Replayed"] = "true"
                         return response
+                    # After the stored answer: what the project has may have changed.
+                    compare_choices()
             except (IdempotencyConflict, IdempotencyInProgress) as error:
                 return idempotency_failure(error)
             except ValueError as error:
@@ -757,6 +771,7 @@ def register_generation_routes(
             finally:
                 generation.cleanup_prepared_start(prepared)
             return public_response(project_generation_run(result, view=view)), 202
+        compare_choices()
         try:
             result = generation.start(
                 session_id,
@@ -795,6 +810,7 @@ def register_generation_routes(
             workspace_id=None,
             session_id=session_id,
             flat_sections=GENERATION_SECTIONS,
+            compare_choices=False,
         ):
             return rejected
         key = str(request.headers.get("Idempotency-Key") or "").strip()
@@ -817,6 +833,14 @@ def register_generation_routes(
                     payload={"session_id": session_id, **request_fields},
                 )
             if answered is None:
+                # A stored answer is given whatever the project has chosen since.
+                require_guest_run_choices(
+                    database,
+                    session_id,
+                    payload.run_override,
+                    payload.selected_segment_override,
+                    flat_sections=GENERATION_SECTIONS,
+                )
                 # Asked before the job exists; the worker prepares with the answer.
                 generation.keep_installed_model(
                     session_id,
@@ -1063,8 +1087,15 @@ def register_generation_routes(
             workspace_id=None,
             session_id=session_id,
             flat_sections=EXPORT_SECTIONS,
+            compare_choices=False,
         ):
             return rejected
+
+        def compare_choices() -> None:
+            require_guest_run_choices(
+                database, session_id, payload.run_override, flat_sections=EXPORT_SECTIONS
+            )
+
         idempotency_key, idempotency_error = mutation_idempotency_key()
         if idempotency_error is not None:
             return idempotency_error
@@ -1103,6 +1134,7 @@ def register_generation_routes(
                         response.status_code = status_code
                         response.headers["Idempotency-Replayed"] = "true"
                         return response
+                    compare_choices()
                     reservation_id = reservation.record.id
                 prepared = generation.prepare_assembly(
                     session_id, generation_run_id=payload.generation_run_id,
@@ -1141,6 +1173,7 @@ def register_generation_routes(
                 abandon_assembly_reservation()
                 raise
             return public_response(result), 202
+        compare_choices()
         try:
             result = generation.create_assembly(
                 session_id,

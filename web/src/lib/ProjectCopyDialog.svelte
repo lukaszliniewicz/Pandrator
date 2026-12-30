@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy, onMount } from 'svelte';
+  import { onDestroy, onMount, untrack } from 'svelte';
   import { Copy, X } from '@lucide/svelte';
   import { ApiError, ApiMutationAttempt } from './api';
   import { formatBytes } from './artifact-display';
@@ -104,6 +104,16 @@
       !lookupFailed
     )
       void refreshStatus();
+  });
+  // A job that begins or ends waiting for disk space goes back to the queue or
+  // leaves it: only the copy's own status says why.
+  const observedState = $derived(observed?.status);
+  $effect(() => {
+    const state = observedState;
+    untrack(() => {
+      if (state && running && !terminal.has(state) && state !== status?.state)
+        void refreshStatus();
+    });
   });
   $effect(() => {
     if (!running || (appState.eventsHealthy && observed) || lookupFailed)
@@ -415,7 +425,7 @@
                 ? ', saved video edits'
                 : ''}, settings, and {preview.file_count}
               file{preview.file_count === 1 ? '' : 's'}{preview.known_bytes
-                ? ` (${formatBytes(preview.known_bytes)})`
+                ? ` (${preview.unknown_size_count ? 'at least ' : ''}${formatBytes(preview.known_bytes)})`
                 : ''}.
             </p>
             <p class="muted mt-2 text-xs">
