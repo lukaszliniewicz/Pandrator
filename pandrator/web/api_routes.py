@@ -173,6 +173,7 @@ from .speech_optimization_dispatch_routes import (
 )
 from .subtitle_sources import SubtitleValidationError
 from .transcription_readiness_routes import register_transcription_readiness_routes
+from .upload_activity import UploadBusy
 from .upload_publication import publish_multipart_upload
 from .uploads import (
     DEFAULT_MAX_UPLOAD_SIZE,
@@ -1159,13 +1160,26 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
         payload = BundleImportRequest.model_validate(
             request.get_json(silent=True) or {}
         )
+        source_artifact_id = payload.source_artifact_id or ""
+        if payload.upload_id is not None:
+            try:
+                upload_status = chunk_uploads.status(payload.upload_id)
+            except KeyError:
+                return error_response("not_found", "Upload not found.", 404)
+            except ValueError as error:
+                return error_response("upload_conflict", str(error), 409)
+            source_artifact_id = (upload_status["result"] or {}).get("artifact_id")
+            if not source_artifact_id:
+                return error_response(
+                    "upload_incomplete", "Finish the upload before importing it.", 409
+                )
         try:
             with database.immediate_session() as db_session:
                 job = enqueue_bundle_import_in_session(
                     db_session,
                     context.guards.access_context(),
                     jobs,
-                    source_artifact_id=payload.source_artifact_id,
+                    source_artifact_id=source_artifact_id,
                     name=payload.name,
                 )
         except KeyError:
@@ -1959,6 +1973,8 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
             return jsonify(result), 201
         except KeyError:
             return error_response("not_found", "Project not found.", 404)
+        except UploadBusy:
+            raise
         except ValueError as error:
             return error_response("validation_error", str(error), 422)
         finally:
@@ -2071,6 +2087,8 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
             return jsonify(chunk_uploads.status(upload_id))
         except KeyError:
             return error_response("not_found", "Upload not found.", 404)
+        except ValueError as error:
+            return error_response("upload_conflict", str(error), 409)
 
     @app.put("/api/v1/uploads/<upload_id>/chunks/<int:index>")
     @require_auth
@@ -2091,6 +2109,8 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
             )
         except KeyError:
             return error_response("not_found", "Upload not found.", 404)
+        except UploadBusy:
+            raise
         except ValueError as error:
             return error_response("invalid_chunk", str(error), 422)
         return jsonify(result)
@@ -2104,6 +2124,8 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
             return error_response("not_found", "Upload not found.", 404)
         except SubtitleValidationError as error:
             return error_response("validation_error", str(error), 422)
+        except UploadBusy:
+            raise
         except ValueError as error:
             return error_response("upload_incomplete", str(error), 409)
 
@@ -2114,6 +2136,8 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
             chunk_uploads.cancel(upload_id)
         except KeyError:
             return error_response("not_found", "Upload not found.", 404)
+        except UploadBusy:
+            raise
         except ValueError as error:
             return error_response("upload_conflict", str(error), 409)
         return "", 204

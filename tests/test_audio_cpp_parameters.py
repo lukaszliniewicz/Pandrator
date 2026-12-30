@@ -49,6 +49,8 @@ class AudioCppParameterTests(unittest.TestCase):
             {},
             {"speed": None},
             {"speed": 1},
+            # The speed set for every service is left out, whatever it says.
+            {"speed": 1.2},
             {"audio_cpp_speed": 1.0},
             {"audio_cpp_options": {"speed": 1}},
             {"audio_cpp_options": {"speed": None}},
@@ -83,12 +85,10 @@ class AudioCppParameterTests(unittest.TestCase):
 
     def test_breeze_rejects_non_neutral_legacy_speed_locally(self):
         for speed_settings in (
-            {"speed": 1.2},
             {"audio_cpp_speed": 0.8},
             {"audio_cpp_options": {"speed": 1.2}},
             {"options": {"speed": 0.8}},
             {"speed": 1, "audio_cpp_options": {"speed": 1.2}},
-            {"speed": True},
             {"audio_cpp_options": {"speed": "1"}},
         ):
             with self.subTest(speed_settings=speed_settings):

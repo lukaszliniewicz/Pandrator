@@ -302,6 +302,30 @@ def _managed_wav_seconds(reference: Any) -> float | None:
         return None
 
 
+def takes_common_speed(family: str) -> bool:
+    """Whether the speed set for every service reaches this audio.cpp family."""
+    return family not in _UNSUPPORTED_SPEED_FAMILIES and family != "ming3_tts"
+
+
+def left_out_speed_note(tts_settings: Mapping[str, Any], family: str, model: str) -> str:
+    """What to say when the project's speed does not reach the chosen model.
+
+    Only the speed set for every service is left out. One given for this model
+    (``audio_cpp_speed``, its options) is still refused when the request is built.
+    """
+    speed = tts_settings.get("speed")
+    model_settings = tts_settings.get("audio_cpp_model_settings")
+    if (
+        takes_common_speed(family)
+        or speed in (None, "", 1)
+        or tts_settings.get("audio_cpp_speed") not in (None, "")
+        or (isinstance(model_settings, Mapping) and model in model_settings)
+    ):
+        return ""
+    name = _UNSUPPORTED_SPEED_FAMILIES.get(family, "Ming3 TTS")
+    return f"Speed {speed} is left out: {name} has no speed control and speaks at its own pace."
+
+
 def _omit_neutral_speed(fields: dict[str, Any], family_name: str) -> None:
     speed = fields.pop("speed", None)
     if speed is not None and (
@@ -807,7 +831,7 @@ def _build_audio_cpp_audio_payload(
             value = tts_settings.get(f"audio_cpp_{key}")
             if value in (None, "") and key == "seed":
                 value = tts_settings.get("seed")
-            if value in (None, "") and key == "speed":
+            if value in (None, "") and key == "speed" and takes_common_speed(family):
                 value = tts_settings.get("speed")
             if value not in (None, ""):
                 if is_design and key == "seed":

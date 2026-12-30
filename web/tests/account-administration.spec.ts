@@ -258,3 +258,57 @@ test('account editor supports a narrow viewport, keyboard dismissal and accessib
   await expect(dialog).not.toBeVisible();
   await expect(add).toBeFocused();
 });
+
+test('an administrator allows an address in the own network for the others', async ({
+  page
+}) => {
+  await signIn(page);
+  // Collaboration cannot be switched off again, so the page only believes it is on.
+  await page.route('**/api/v1/auth/status', async (route) => {
+    const response = await route.fetch();
+    const status = await response.json();
+    await route.fulfill({
+      response,
+      json: {
+        ...status,
+        installation: { ...status.installation, collaboration_enabled: true }
+      }
+    });
+  });
+  await page.route(/\/api\/v1\/workspaces(\?.*)?$/, (route) =>
+    route.fulfill({
+      json: {
+        items: [
+          {
+            id: 'own',
+            kind: 'personal',
+            name: 'Workspace of Ada',
+            state: 'active',
+            revision: 1,
+            role: 'manager',
+            allowed_actions: ['read', 'edit', 'manage'],
+            created_at: '2026-12-28T08:00:00+00:00',
+            updated_at: '2026-12-28T08:00:00+00:00'
+          }
+        ]
+      }
+    })
+  );
+  await page.goto('/settings/collaboration');
+  const addresses = page.getByLabel('Allowed addresses, one on each line');
+  const save = page.getByRole('button', { name: 'Save addresses' });
+  await expect(save).toBeDisabled();
+  await addresses.fill('my computer');
+  await save.click();
+  await expect(page.getByRole('alert')).toContainText('192.168.1.20:11434');
+  await expect(addresses).toHaveValue('my computer');
+  await addresses.fill('http://192.168.1.20:11434/\n\n10.0.0.5:8020');
+  await save.click();
+  await expect(page.getByText(/^Saved\. It counts/)).toBeVisible();
+  await expect(addresses).toHaveValue('192.168.1.20:11434\n10.0.0.5:8020');
+  await page.reload();
+  await expect(addresses).toHaveValue('192.168.1.20:11434\n10.0.0.5:8020');
+  await addresses.fill('');
+  await save.click();
+  await expect(page.getByText(/^Saved\. It counts/)).toBeVisible();
+});

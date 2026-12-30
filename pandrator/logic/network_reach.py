@@ -130,7 +130,7 @@ class NetworkReach:
                 raise AddressNotAllowed(
                     f"This workspace may not use {host}:{port}, because the address belongs to "
                     "the server or its own network. An administrator can allow it in "
-                    "Application settings."
+                    "Application settings, under Collaboration."
                 )
 
     def require_url(self, url: str) -> None:

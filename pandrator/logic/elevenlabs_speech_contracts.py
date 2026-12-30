@@ -22,7 +22,7 @@ def _validated_elevenlabs_voice_settings(
         "stability": (0.0, 1.0),
         "similarity_boost": (0.0, 1.0),
         "style": (0.0, 1.0),
-        "speed": (0.25, 4.0),
+        "speed": (0.7, 1.2),
     }
     allowed = {*numeric_ranges, "use_speaker_boost"}
     selected_model = str(model_id or "").casefold()
@@ -43,7 +43,11 @@ def _validated_elevenlabs_voice_settings(
             or not numeric_ranges[key][0] <= item <= numeric_ranges[key][1]
             or not math.isfinite(item)
         ):
-            raise ValueError(f"ElevenLabs {key} is outside its supported numeric range.")
+            low, high = numeric_ranges[key]
+            raise ValueError(
+                f"ElevenLabs {key} is outside its supported numeric range "
+                f"({low:g} to {high:g})."
+            )
         validated[key] = item
     return validated
 

@@ -255,7 +255,7 @@ class ElevenLabsRequestTests(unittest.TestCase):
 @pytest.mark.parametrize("value", [
     {"stability": True}, {"stability": float("nan")},
     {"stability": 10**400}, {"stability": -(10**400)},
-    {"style": float("inf")}, {"speed": 0.24}, {"speed": 4.01},
+    {"style": float("inf")}, {"speed": 0.69}, {"speed": 1.21},
     {"similarity_boost": 1.01}, {"use_speaker_boost": 1},
     {"unknown": 0.5}, ["stability"],
 ])
@@ -273,8 +273,8 @@ def test_invalid_elevenlabs_voice_settings_fail_before_http(value):
 @pytest.mark.parametrize("value", [
     {"stability": 0.3},
     {"stability": 0.3, "similarity_boost": 0.5, "style": 0.5,
-     "speed": 4.0, "use_speaker_boost": True},
-    {"speed": 0.25},
+     "speed": 1.2, "use_speaker_boost": True},
+    {"speed": 0.7},
 ])
 def test_v3_accepts_valid_generic_voice_settings_with_qualified_report(value):
     settings = ElevenLabsRequestTests()._settings()

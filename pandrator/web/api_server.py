@@ -24,6 +24,9 @@ from .manager_credential import is_loopback_address
 REQUEST_LOOKAHEAD = 1
 # The forwarded headers waitress itself clears from a peer it does not trust.
 FORWARDED_HEADERS = tuple(sorted(PROXY_HEADERS))
+# The largest request either waitress or Flask accepts. Waitress stores a body
+# before anyone is asked who sends it, so larger files go in chunks.
+MAX_REQUEST_BODY_BYTES = 1024 * 1024 * 1024
 
 
 class ReadDisconnectChannel(HTTPChannel):
@@ -90,6 +93,7 @@ def create_api_server(
         # own clearing would remove them from the loopback proxy too.
         application = keep_loopback_proxy_headers(application)
         adjustments["clear_untrusted_proxy_headers"] = False
+    adjustments.setdefault("max_request_body_size", MAX_REQUEST_BODY_BYTES)
     server = create_server(
         application,
         map=socket_map,

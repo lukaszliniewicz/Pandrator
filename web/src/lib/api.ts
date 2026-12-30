@@ -529,14 +529,295 @@ export async function exchangeBootstrapToken(token: string) {
   return result;
 }
 
+const SINGLE_REQUEST_LIMIT = 32 * 1024 * 1024;
+
+/**
+ * What to say after an upload that failed. A large file goes on from where it
+ * stopped, unless the server refused the file itself.
+ */
+export function uploadFailure(caught: unknown, file: File): string {
+  // A full disk is a 507, and its message says what to do.
+  const refused =
+    caught instanceof ApiError &&
+    ((caught.status >= 400 && caught.status < 500) || caught.status === 507);
+  return file.size > SINGLE_REQUEST_LIMIT && !refused
+    ? 'What was sent so far is kept for a day. Try again with the same file to go on from there.'
+    : '';
+}
+
+type ChunkedUpload = {
+  id: string;
+  state: string;
+  size_bytes: number;
+  chunk_size: number;
+  chunk_count: number;
+  received: number[];
+  result?: Record<string, unknown> | null;
+};
+
+export type UploadOptions = {
+  attachToSession?: boolean;
+  /** Stops the upload and removes what the server has of it. */
+  signal?: AbortSignal;
+  /** How to wait before trying again. */
+  pause?: (milliseconds: number, signal?: AbortSignal) => Promise<void>;
+};
+
+const RETRY_PAUSES = [1_000, 2_000, 4_000, 8_000, 15_000];
+// Joining a large file takes minutes, and its project waits meanwhile.
+const BUSY_PAUSE_MS = 2_000;
+const BUSY_PAUSE_LIMIT = 900;
+
+/** The uploads this page is sending now, so that two never share one. */
+const sendingNow = new Set<string>();
+
+function wait(milliseconds: number, signal?: AbortSignal) {
+  return new Promise<void>((resolve, reject) => {
+    const stop = () => {
+      clearTimeout(timer);
+      reject(signal?.reason);
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', stop);
+      resolve();
+    }, milliseconds);
+    signal?.addEventListener('abort', stop, { once: true });
+  });
+}
+
+/** Whether the same request may well succeed a little later. */
+function mayPass(error: unknown) {
+  if (error instanceof TypeError) return true;
+  if (!(error instanceof ApiError)) return false;
+  return (
+    [0, 408, 429].includes(error.status) ||
+    (error.status >= 500 && error.status !== 507)
+  );
+}
+
+async function persist<T>(
+  send: () => Promise<T>,
+  options: UploadOptions
+): Promise<T> {
+  const pause = options.pause ?? wait;
+  let failures = 0;
+  let busy = 0;
+  for (;;) {
+    options.signal?.throwIfAborted();
+    try {
+      return await send();
+    } catch (caught) {
+      options.signal?.throwIfAborted();
+      if (
+        caught instanceof ApiError &&
+        caught.code === 'upload_busy' &&
+        busy < BUSY_PAUSE_LIMIT
+      ) {
+        busy += 1;
+        await pause(BUSY_PAUSE_MS, options.signal);
+      } else if (mayPass(caught) && failures < RETRY_PAUSES.length) {
+        await pause(RETRY_PAUSES[failures], options.signal);
+        failures += 1;
+      } else {
+        throw caught;
+      }
+    }
+  }
+}
+
+// A browser may refuse to keep anything; an upload then only starts again.
+function rememberedUpload(key: string) {
+  try {
+    return globalThis.localStorage?.getItem(key) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function rememberUpload(key: string, uploadId: string | null) {
+  try {
+    if (uploadId) globalThis.localStorage?.setItem(key, uploadId);
+    else globalThis.localStorage?.removeItem(key);
+  } catch {
+    // See rememberedUpload.
+  }
+}
+
+function uploadStatus(uploadId: string, options: UploadOptions) {
+  return persist(
+    () =>
+      typedApiJson<'/api/v1/uploads/{uploadId}', 'get', ChunkedUpload>(
+        '/api/v1/uploads/{uploadId}',
+        'get',
+        { path: { uploadId }, signal: options.signal }
+      ),
+    options
+  );
+}
+
+async function discardUpload(uploadId: string, options: UploadOptions) {
+  try {
+    await persist(
+      () =>
+        apiResponse(`/uploads/${encodeURIComponent(uploadId)}`, {
+          method: 'DELETE'
+        }),
+      { pause: options.pause }
+    );
+  } catch {
+    // The server removes what nobody finishes after a day.
+  }
+}
+
+/** The upload of this file that was begun before, if it can go on. */
+async function earlierUpload(key: string, file: File, options: UploadOptions) {
+  const id = rememberedUpload(key);
+  if (!id) return null;
+  try {
+    const upload = await uploadStatus(id, options);
+    if (
+      upload.size_bytes === file.size &&
+      (upload.state === 'open' ||
+        (upload.state === 'completed' && upload.result))
+    )
+      return upload;
+  } catch (caught) {
+    if (options.signal?.aborted || mayPass(caught)) throw caught;
+  }
+  rememberUpload(key, null);
+  return null;
+}
+
+async function sendChunks(
+  file: File,
+  upload: ChunkedUpload,
+  onProgress: UploadProgressCallback | undefined,
+  options: UploadOptions
+) {
+  const received = new Set(upload.received);
+  for (let index = 0; index < upload.chunk_count; index += 1) {
+    if (!received.has(index)) {
+      const start = index * upload.chunk_size;
+      const body = file.slice(
+        start,
+        Math.min(file.size, start + upload.chunk_size)
+      );
+      await persist(
+        () =>
+          typedApiJson<
+            '/api/v1/uploads/{uploadId}/chunks/{index}',
+            'put',
+            Record<string, unknown>
+          >('/api/v1/uploads/{uploadId}/chunks/{index}', 'put', {
+            path: { uploadId: upload.id, index },
+            headers: { 'Content-Type': 'application/octet-stream' },
+            body,
+            signal: options.signal
+          }),
+        options
+      );
+      received.add(index);
+    }
+    onProgress?.(received.size / upload.chunk_count);
+  }
+}
+
+/**
+ * Send a file in chunks, going on with an earlier upload of the same file
+ * (by name, size and time) when there is one. `finish` is what turns the
+ * received chunks into something; it may run again if the server lost some.
+ */
+async function sendInChunks<T>(
+  file: File,
+  target: Record<string, unknown>,
+  onProgress: UploadProgressCallback | undefined,
+  options: UploadOptions,
+  finish: (upload: ChunkedUpload) => Promise<T>
+): Promise<{ result: T; key: string }> {
+  const key = `pandrator.upload:${JSON.stringify([file.name, file.size, file.lastModified, target])}`;
+  const shared = sendingNow.has(key);
+  sendingNow.add(key);
+  let upload: ChunkedUpload | null = null;
+  try {
+    upload = shared ? null : await earlierUpload(key, file, options);
+    let resumed = upload !== null;
+    for (let attempt = 1; ; attempt += 1) {
+      if (!upload) {
+        const headers = { 'Idempotency-Key': createId() };
+        upload = await persist(
+          () =>
+            typedApiJson<'/api/v1/uploads/init', 'post', ChunkedUpload>(
+              '/api/v1/uploads/init',
+              'post',
+              {
+                headers,
+                signal: options.signal,
+                body: {
+                  filename: file.name,
+                  size_bytes: file.size,
+                  mime_type: file.type || null,
+                  ...target,
+                  sha256: null,
+                  chunk_size: 8 * 1024 * 1024
+                }
+              }
+            ),
+          options
+        );
+        if (!shared) rememberUpload(key, upload.id);
+      }
+      try {
+        if (upload.state !== 'completed')
+          await sendChunks(file, upload, onProgress, options);
+        options.signal?.throwIfAborted();
+        return { result: await finish(upload), key };
+      } catch (caught) {
+        options.signal?.throwIfAborted();
+        // The file itself was refused.
+        if (caught instanceof ApiError && caught.code === 'validation_error') {
+          rememberUpload(key, null);
+          throw caught;
+        }
+        if (attempt >= 3 || mayPass(caught)) throw caught;
+        // Another tab may have finished or cancelled it, or some of it is lost.
+        const current: ChunkedUpload | null = await uploadStatus(
+          upload.id,
+          options
+        ).catch(() => null);
+        const gone = !current || !['open', 'completed'].includes(current.state);
+        if (
+          current?.state === 'completed' ||
+          (caught instanceof ApiError && caught.code === 'upload_incomplete')
+        ) {
+          upload = current;
+        } else if (gone && resumed) {
+          rememberUpload(key, null);
+          upload = null;
+          resumed = false;
+        } else {
+          throw caught;
+        }
+      }
+    }
+  } catch (caught) {
+    if (options.signal?.aborted && upload) {
+      rememberUpload(key, null);
+      await discardUpload(upload.id, options);
+    }
+    throw caught;
+  } finally {
+    if (!shared) sendingNow.delete(key);
+  }
+}
+
 export async function uploadManagedFile(
   file: File,
   sessionId?: string,
   onProgress?: (fraction: number) => void,
   workspaceId?: string,
-  options: { attachToSession?: boolean } = {}
+  options: UploadOptions = {}
 ) {
-  if (file.size <= 32 * 1024 * 1024) {
+  if (file.size <= SINGLE_REQUEST_LIMIT) {
     const form = new FormData();
     if (sessionId) form.set('session_id', sessionId);
     if (workspaceId) form.set('workspace_id', workspaceId);
@@ -549,6 +830,7 @@ export async function uploadManagedFile(
       Record<string, unknown>
     >('/api/v1/uploads', 'post', {
       body: form,
+      signal: options.signal,
       query: new URLSearchParams({
         ...(sessionId ? { session_id: sessionId } : {}),
         ...(workspaceId ? { workspace_id: workspaceId } : {})
@@ -557,46 +839,94 @@ export async function uploadManagedFile(
     onProgress?.(1);
     return result;
   }
-  const upload = await typedApiJson<
-    '/api/v1/uploads/init',
-    'post',
-    { id: string; chunk_size: number; chunk_count: number }
-  >('/api/v1/uploads/init', 'post', {
-    body: {
-      filename: file.name,
-      size_bytes: file.size,
-      mime_type: file.type || null,
+  // Once everything is sent the server finishes the file; that is not stopped.
+  const { result, key } = await sendInChunks(
+    file,
+    {
       session_id: sessionId || null,
       ...(workspaceId ? { workspace_id: workspaceId } : {}),
-      ...(options.attachToSession === false
-        ? { attach_to_session: false }
-        : {}),
-      sha256: null,
-      chunk_size: 8 * 1024 * 1024
+      ...(options.attachToSession === false ? { attach_to_session: false } : {})
+    },
+    onProgress,
+    options,
+    async (upload) => {
+      try {
+        return await persist(
+          () =>
+            typedApiJson<
+              '/api/v1/uploads/{uploadId}/complete',
+              'post',
+              Record<string, unknown>
+            >('/api/v1/uploads/{uploadId}/complete', 'post', {
+              path: { uploadId: upload.id }
+            }),
+          { pause: options.pause }
+        );
+      } catch (caught) {
+        // A file the server will never accept is not kept there.
+        if (caught instanceof ApiError && caught.code === 'validation_error')
+          await discardUpload(upload.id, options);
+        throw caught;
+      }
     }
-  });
-  for (let index = 0; index < upload.chunk_count; index += 1) {
-    const start = index * upload.chunk_size;
-    const body = file.slice(
-      start,
-      Math.min(file.size, start + upload.chunk_size)
-    );
-    await typedApiJson<
-      '/api/v1/uploads/{uploadId}/chunks/{index}',
-      'put',
-      Record<string, unknown>
-    >('/api/v1/uploads/{uploadId}/chunks/{index}', 'put', {
-      path: { uploadId: upload.id, index },
-      headers: { 'Content-Type': 'application/octet-stream' },
-      body
-    });
-    onProgress?.((index + 1) / upload.chunk_count);
+  );
+  rememberUpload(key, null);
+  return result;
+}
+
+/**
+ * Install an XTTS model. Its files are larger than one request may be, so each
+ * goes in chunks and the service reads them where they arrived. After a failure
+ * the same files go on from where they were.
+ */
+export async function uploadXttsModelBundle<T>(
+  modelId: string,
+  files: File[],
+  workspaceId?: string,
+  onProgress?: UploadProgressCallback,
+  onTransferComplete?: UploadTransferCompleteCallback,
+  options: UploadOptions = {}
+): Promise<T> {
+  const target: Record<string, string> = workspaceId
+    ? { workspace_id: workspaceId }
+    : {};
+  const total = files.reduce((sum, file) => sum + file.size, 0);
+  const sent: { id: string; key: string }[] = [];
+  let done = 0;
+  try {
+    for (const file of files) {
+      const { result, key } = await sendInChunks(
+        file,
+        target,
+        (fraction) => onProgress?.((done + fraction * file.size) / total),
+        options,
+        async (upload) => upload.id
+      );
+      done += file.size;
+      sent.push({ id: result, key });
+    }
+    options.signal?.throwIfAborted();
+  } catch (caught) {
+    if (options.signal?.aborted)
+      for (const { id, key } of sent) {
+        rememberUpload(key, null);
+        await discardUpload(id, options);
+      }
+    throw caught;
   }
-  return typedApiJson<
-    '/api/v1/uploads/{uploadId}/complete',
-    'post',
-    Record<string, unknown>
-  >('/api/v1/uploads/{uploadId}/complete', 'post', {
-    path: { uploadId: upload.id }
-  });
+  onTransferComplete?.();
+  const query = new URLSearchParams(target).toString();
+  const installed = await apiJsonUpload<T>(
+    `/services/tts/xtts/models${query ? `?${query}` : ''}`,
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        model_id: modelId,
+        upload_ids: sent.map((upload) => upload.id)
+      }),
+      headers: { 'Content-Type': 'application/json' }
+    }
+  );
+  for (const { key } of sent) rememberUpload(key, null);
+  return installed;
 }

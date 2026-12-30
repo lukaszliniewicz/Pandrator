@@ -295,6 +295,40 @@ test('settings send only what was changed, and a refused save keeps what was typ
     expect(record).not.toHaveProperty(copied);
 });
 
+test('a value of XTTS can be set and given back to XTTS', async ({ page }) => {
+  const state = await services(page, [
+    {
+      ...HOME,
+      id: 'xtts',
+      name: 'XTTS',
+      kind: 'local',
+      settings: { temperature: 0.7, do_sample: false },
+      credential_source: 'none'
+    }
+  ]);
+  const card = page.getByRole('article', { name: 'XTTS' });
+  await card.getByRole('button', { name: 'Settings' }).click();
+  const dialog = page.getByRole('dialog', { name: 'XTTS' });
+  const temperature = dialog.getByRole('spinbutton', { name: 'Temperature' });
+  const beams = dialog.getByRole('spinbutton', { name: 'Num Beams' });
+  const sampling = dialog.getByRole('combobox', { name: 'Do Sample' });
+  await expect(temperature).toHaveValue('0.7');
+  await expect(sampling).toHaveValue('false');
+  // Nothing is set here, and the field says who decides.
+  await expect(beams).toHaveValue('');
+  await expect(beams).toHaveAttribute('placeholder', 'As XTTS does');
+  await temperature.fill('');
+  await beams.fill('3');
+  await sampling.selectOption('As XTTS does');
+  await dialog.getByRole('button', { name: 'Save' }).click();
+  await expect(dialog).toBeHidden();
+  expect(state.writes[0][0].settings).toEqual({
+    temperature: null,
+    num_beams: 3,
+    do_sample: null
+  });
+});
+
 test('saving again after somebody else has saved changes only what was changed here', async ({
   page
 }) => {

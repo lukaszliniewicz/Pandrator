@@ -340,7 +340,8 @@ def test_completion_scope_revalidation_rolls_back_output_and_keeps_chunks(
     monkeypatch.setattr(uploads.artifacts, "prepare_registration", prepare_then_change_scope)
     with pytest.raises(KeyError):
         uploads.service.complete(initialized["id"], workspace_id=uploads.other_workspace_id)
-    assert (directory / "00000000.part").read_bytes() == b"prepared bytes"
+    # The part is gone once it is joined; the joined file holds its bytes.
+    assert (directory / "assembled.part").read_bytes() == b"prepared bytes"
     assert not list(uploads.paths.uploads.glob("*source.txt"))
     with uploads.database.session() as session:
         row = session.get(UploadSessionRecord, initialized["id"])

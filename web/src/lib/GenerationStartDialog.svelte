@@ -601,6 +601,9 @@
           >
             {preview.provider_preflight.configuration_warning}
           </p>{/if}
+        {#if preview.provider_preflight?.speed_note}<p class="mt-2 text-sm">
+            {preview.provider_preflight.speed_note}
+          </p>{/if}
         {#if noWork}
           <p class="mt-2 text-sm" data-testid="generation-start-noop">
             {preview.blocked_reason ?? 'Nothing to generate for this choice.'}

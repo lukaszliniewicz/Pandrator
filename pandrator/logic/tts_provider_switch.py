@@ -27,14 +27,28 @@ def _service(values: dict[str, Any]) -> str:
     return _ALIASES.get(key, key)
 
 
-def normalize_tts_voice_aliases(values: dict[str, Any]) -> dict[str, Any]:
-    """Keep one settings layer's UI voice and legacy speaker in agreement.
+def normalize_tts_model_aliases(values: dict[str, Any]) -> dict[str, Any]:
+    """Keep one settings layer's two names of the model in agreement.
 
-    An explicit UI choice (including an empty value to clear it) is canonical.
-    Speaker-only legacy clients remain supported. Apply before layering so a
-    session speaker override cannot be hidden by a global voice default.
+    ``model`` is what people choose and wins over the legacy ``xtts_model``.
     """
     result = deepcopy(values)
+    if "model" in result:
+        result["xtts_model"] = deepcopy(result["model"])
+    elif "xtts_model" in result:
+        result["model"] = deepcopy(result["xtts_model"])
+    return result
+
+
+def normalize_tts_voice_aliases(values: dict[str, Any]) -> dict[str, Any]:
+    """Keep one settings layer's two names of the voice and model in agreement.
+
+    ``voice`` and ``model`` are what people choose (including an empty value to
+    clear it) and win over the legacy ``speaker`` and ``xtts_model``, which
+    old clients may still send alone. Apply before layering, so that a session
+    value under one name is not hidden by a global one under the other.
+    """
+    result = normalize_tts_model_aliases(values)
     if "voice" in result:
         result["speaker"] = deepcopy(result["voice"])
     elif "speaker" in result:

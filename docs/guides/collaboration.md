@@ -58,6 +58,17 @@ or changing security authority invalidates affected credentials; the person
 should sign in and re-enroll their assistant when necessary. Disabling an account
 blocks its access while retaining its work.
 
+## Services in your own network
+
+The owner's own workspace can use a speech service or language model at any
+address, for example Ollama on the same computer. All other workspaces reach
+only addresses on the internet, so that nobody can look around in your network
+through Pandrator. If they are to use a service beside the server, an
+Administrator opens **Application settings → Collaboration** and writes its
+address and port under **Services in your own network**, such as
+`192.168.1.20:11434`. The list holds for the whole installation and counts from
+the next request on, for addresses entered earlier too.
+
 ## Start a shared project
 
 Open **Workspaces & invitations**, create a workspace, then invite an existing

@@ -60,9 +60,11 @@ general PDF or EPUB URL fetcher. Playlists are disabled.
 Browser uploads up to 32 MiB use a normal multipart request. Larger uploads use
 resumable chunks: 8 MiB by default, with a valid range of 1–16 MiB, per-chunk
 hash validation, optional whole-file SHA-256 validation, and a 24-hour upload
-session. The default resumable-upload ceiling is 100 GiB. The separate 10 GiB
-Flask multipart ceiling protects direct requests; it is not the browser's
-large-file path.
+session, counted from the last chunk received. The default resumable-upload
+ceiling is 100 GiB, and an upload is refused at the start when the disk has not
+room for it. A chunk that fails is sent again, and an interrupted upload of the
+same file (name, size and date) goes on from where it stopped. A single request,
+multipart included, may not exceed 1 GiB.
 
 Upload accepts a source before deciding which workflow adapter will consume
 it. An unsupported document extension can therefore upload successfully and

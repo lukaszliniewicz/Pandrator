@@ -129,8 +129,9 @@ def test_passages_are_kept_within_what_each_model_speaks_well(family, language, 
 @pytest.mark.parametrize("model", [LIBRA, IRODORI, LONGCAT])
 def test_a_speed_the_model_does_not_have_is_refused(model):
     language = package_metadata(model)["supported_languages"][0]
+    assert "speed" not in _request(model, speed=1.3, language=language)
     with pytest.raises(ValueError, match="speed is unsupported"):
-        _request(model, speed=1.3, language=language)
+        _request(model, audio_cpp_speed=1.3, language=language)
 
 
 @pytest.mark.parametrize(

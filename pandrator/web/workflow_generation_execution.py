@@ -508,6 +508,7 @@ def _run_generation(
                 run.updated_at = utcnow()
         raise ValueError("No generation segments match this request.")
 
+    from .generation_provider_preflight import left_out_speed
     from .output_assembly_lifecycle import mark_output_assemblies_stale
     from .settings_policy import adapt_runtime_settings
 
@@ -527,6 +528,9 @@ def _run_generation(
     if operation != "rvc" and not selected_tts_override:
         tts_settings = hydrate(tts_settings)
     prove(None)
+    speed_note = "" if operation == "rvc" else left_out_speed(tts_settings)
+    if speed_note:
+        context._logger.warning(speed_note)
     selected_tts_runtime: dict[str, Any] | None = None
     if selected_tts_override:
         # Alternate settings are a small UI payload, not a complete TTS
@@ -1763,6 +1767,7 @@ def _run_generation(
         "skipped": skipped,
         "remaining": incomplete,
         "verification_warnings": verification_warning_count,
+        **({"speed_note": speed_note} if speed_note else {}),
         **({"failed_segments": failed_segments} if failed_segments else {}),
     }
     if auto_resume_source_id:

@@ -9,6 +9,7 @@ from flask import Flask
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 from .api_routes import register_routes
+from .api_server import MAX_REQUEST_BODY_BYTES
 from .application_services import ApplicationServices
 from .auth import BootstrapTokenStore
 from .http_lifecycle import (
@@ -69,7 +70,7 @@ def create_app(
         app.config.update(
             SECRET_KEY=load_or_create_flask_secret(services.paths),
             TESTING=testing,
-            MAX_CONTENT_LENGTH=10 * 1024 * 1024 * 1024,
+            MAX_CONTENT_LENGTH=MAX_REQUEST_BODY_BYTES,
             # Cookies are shared across ports on a host. Keep local apps from
             # replacing Pandrator's authenticated session with their own.
             SESSION_COOKIE_NAME="pandrator_session",

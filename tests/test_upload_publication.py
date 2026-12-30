@@ -166,7 +166,8 @@ def test_multipart_rejects_concurrent_owner_activity(workspace):
     before = snapshot(workspace)
     with upload_activity(workspace[4], session_id=workspace[2]):
         response = upload(workspace)
-    assert response.status_code == 422
+    assert response.status_code == 409
+    assert response.get_json()["error"]["code"] == "upload_busy"
     assert snapshot(workspace) == before
     assert not list(workspace[4].temporary.glob("upload-*.part"))
 

@@ -3022,9 +3022,17 @@ def build_openapi_document() -> dict:
                 },
                 "post": {
                     "operationId": "uploadXttsModel",
+                    "description": (
+                        "Install an XTTS model. A model is usually larger than one request "
+                        "may be: send each file with the chunked upload, leave it "
+                        "uncompleted and give the four upload IDs."
+                    ),
                     "requestBody": {
                         "required": True,
                         "content": {
+                            "application/json": {
+                                "schema": {"$ref": "#/components/schemas/XttsModelFromUploads"}
+                            },
                             "multipart/form-data": {
                                 "schema": {
                                     "type": "object",
