@@ -789,6 +789,9 @@ _REFUSED_TO_GUESTS = {
     ("/purge-inspections", "POST"),
     ("/purge-preview", "GET"),
     ("/reindex", "POST"),
+    # What takes the owner's disk, and clearing it.
+    ("/space", "GET"),
+    ("/space/clear", "POST"),
     # These make a project of their own, or put this one into the owner's folders.
     ("/bundle", "POST"),
     ("/forks", "POST"),

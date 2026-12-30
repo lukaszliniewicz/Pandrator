@@ -41,8 +41,8 @@
         })
       });
       message = enabled
-        ? `Projects moved to Trash from now on will be deleted after ${days} days.`
-        : 'Automatic project deletion is off.';
+        ? `Projects and sources moved to Trash from now on will be deleted after ${days} days.`
+        : 'Automatic deletion is off.';
     } catch (caught) {
       error = errorMessage(caught);
     } finally {
@@ -54,11 +54,11 @@
   });
 </script>
 
-<section class="surface rounded-2xl p-5" aria-label="Project trash retention">
-  <h2 class="text-lg font-semibold">Project Trash</h2>
+<section class="surface rounded-2xl p-5" aria-label="Trash retention">
+  <h2 class="text-lg font-semibold">Trash</h2>
   <p class="muted mt-2 text-sm">
-    Keep deleted projects for recovery, or choose when to remove them
-    permanently.
+    Keep deleted projects and sources for recovery, or choose when to remove
+    them permanently.
   </p>
   {#if error}<p role="alert" class="mt-3 text-sm text-[var(--danger)]">
       {error} <button class="underline" onclick={load}>Reload policy</button>
@@ -67,7 +67,7 @@
     <fieldset disabled={busy} class="mt-4 space-y-3">
       <label class="flex items-center gap-2 text-sm"
         ><input type="checkbox" bind:checked={enabled} />Automatically delete
-        projects from Trash</label
+        projects and sources from Trash</label
       >
       {#if enabled}<label class="block text-sm"
           >Days in Trash<input
@@ -82,7 +82,7 @@
       <p class="muted text-xs leading-relaxed">
         {enabled
           ? 'Deletion is permanent. This policy applies to future moves to Trash; existing entries keep their saved dates. Disabling it pauses scheduled deletion. Cleanup runs while Pandrator is open and catches up after startup. Cleanup that has already started will finish.'
-          : 'Projects stay recoverable until you choose Delete permanently. Previously scheduled deletion is paused. Cleanup that has already started will finish.'}
+          : 'Projects and sources stay recoverable until you choose Delete permanently. Previously scheduled deletion is paused. Cleanup that has already started will finish.'}
       </p>
       <button
         class="btn"
@@ -95,7 +95,7 @@
   {:else if policy}<p class="muted mt-4 text-sm">
       {policy.days === null
         ? 'Automatic deletion is off.'
-        : `Projects moved to Trash are scheduled for deletion after ${policy.days} days.`}
+        : `Projects and sources moved to Trash are scheduled for deletion after ${policy.days} days.`}
       Changing this policy requires an Administrator with write access.
     </p>
   {:else if !error}<p class="muted mt-3 text-sm">Loading Trash policy…</p>{/if}

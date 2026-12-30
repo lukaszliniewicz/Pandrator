@@ -1101,6 +1101,129 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/library-copies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The last backup, and what is being copied */
+        get: operations["getLibraryCopies"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/library-copies/backup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Copy the library into a folder of the computer Pandrator runs on
+         * @description A second backup into the same folder copies only what is new.
+         */
+        post: operations["backUpLibrary"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/library-copies/look": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** What the backup in a folder has */
+        post: operations["lookAtLibraryBackup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/library-copies/replaced/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete the library that a restore has put aside */
+        delete: operations["deleteReplacedLibrary"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/library-copies/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Copy a backup beside the library; the next start puts it in place */
+        post: operations["restoreLibrary"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/library-copies/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Stop what is running, or give up a restore that waits */
+        post: operations["stopLibraryCopy"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/library-file": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The size of the library's file, and how much of it is unused */
+        get: operations["getLibraryFile"];
+        /** Ask for the file to be made smaller at the next start, or take that back */
+        put: operations["updateLibraryFile"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/link-submissions/{submissionId}": {
         parameters: {
             query?: never;
@@ -1564,6 +1687,23 @@ export interface paths {
         put?: never;
         /** @description Revoke the project link and its associated browser sessions at the expected revision. */
         post: operations["revokeProjectLink"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/project-sizes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** How many bytes each project takes */
+        get: operations["getProjectSizes"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -3774,6 +3914,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/sessions/{sessionId}/space": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What takes the space in a project, by kind of file */
+        get: operations["getProjectSpace"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sessions/{sessionId}/space/clear": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Remove the files of one kind that can be made again */
+        post: operations["clearProjectSpace"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/sessions/{sessionId}/speech-optimization-dispatch-runs": {
         parameters: {
             query?: never;
@@ -4544,6 +4718,23 @@ export interface paths {
         options?: never;
         head?: never;
         patch: operations["updateSourceAsset"];
+        trace?: never;
+    };
+    "/api/v1/sources/{sourceAssetId}/purge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Permanently remove a trashed source with its file */
+        post: operations["purgeSource"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/sources/{sourceAssetId}/references": {
@@ -8075,6 +8266,23 @@ export interface components {
              */
             session_id?: string | null;
         };
+        /** LastLibraryBackup */
+        LastLibraryBackup: {
+            /** Bytes */
+            bytes: number;
+            /** Files */
+            files: number;
+            /** Finished At */
+            finished_at: string;
+            /** Folder */
+            folder: string;
+            /** Keys */
+            keys: boolean;
+            /** Missing */
+            missing: number;
+            /** Work Only */
+            work_only: boolean;
+        };
         /** LeftOutPutBackRequest */
         LeftOutPutBackRequest: {
             /** Entry Ids */
@@ -8099,6 +8307,94 @@ export interface components {
              * @default false
              */
             take_back?: boolean;
+        };
+        /** LibraryBackup */
+        LibraryBackup: {
+            /** Bytes */
+            bytes: number;
+            /** Created At */
+            created_at: string;
+            /** Files */
+            files: number;
+            /** Folder */
+            folder: string;
+            /** Keys */
+            keys: boolean;
+            /** Missing */
+            missing: number;
+            /** Projects */
+            projects: number;
+            /** Version */
+            version: string;
+            /** Work Only */
+            work_only: boolean;
+        };
+        /** LibraryBackupFolder */
+        LibraryBackupFolder: {
+            /** Folder */
+            folder: string;
+        };
+        /** LibraryBackupStart */
+        LibraryBackupStart: {
+            /** Folder */
+            folder: string;
+            /**
+             * Keys
+             * @default false
+             */
+            keys?: boolean;
+            /**
+             * Work Only
+             * @default false
+             */
+            work_only?: boolean;
+        };
+        /** LibraryFile */
+        LibraryFile: {
+            /** Bytes */
+            bytes: number;
+            /** Compact At Next Start */
+            compact_at_next_start: boolean;
+            /** Enough Room */
+            enough_room: boolean;
+            /** Free Disk Bytes */
+            free_disk_bytes: number;
+            /** Needed Disk Bytes */
+            needed_disk_bytes: number;
+            /** Unused Bytes */
+            unused_bytes: number;
+        };
+        /** LibraryFileUpdate */
+        LibraryFileUpdate: {
+            /** Compact At Next Start */
+            compact_at_next_start: boolean;
+        };
+        /** LibraryTask */
+        LibraryTask: {
+            /** Done Bytes */
+            done_bytes: number;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "backup" | "restore" | "delete";
+            /**
+             * Stage
+             * @enum {string}
+             */
+            stage: "counting" | "files" | "database" | "finishing";
+            /** Total Bytes */
+            total_bytes: number;
+        };
+        /** LibraryTasksState */
+        LibraryTasksState: {
+            /** Error */
+            error: string | null;
+            last_backup: components["schemas"]["LastLibraryBackup"] | null;
+            /** Replaced */
+            replaced: components["schemas"]["ReplacedLibrary"][];
+            running: components["schemas"]["LibraryTask"] | null;
+            waiting_restore: components["schemas"]["WaitingLibraryRestore"] | null;
         };
         /** LinkSubmissionDetailResponse */
         LinkSubmissionDetailResponse: {
@@ -9570,6 +9866,52 @@ export interface components {
             /** Warnings */
             warnings: components["schemas"]["ProjectLinkServiceWarning"][];
         };
+        /** ProjectSizes */
+        ProjectSizes: {
+            /** Sizes */
+            sizes: {
+                [key: string]: number;
+            };
+        };
+        /** ProjectSpace */
+        ProjectSpace: {
+            /** Bytes */
+            bytes: number;
+            /** Groups */
+            groups: components["schemas"]["ProjectSpaceGroup"][];
+        };
+        /** ProjectSpaceClear */
+        ProjectSpaceClear: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "working" | "joined";
+        };
+        /** ProjectSpaceCleared */
+        ProjectSpaceCleared: {
+            /** Freed Bytes */
+            freed_bytes: number;
+            /** Kept */
+            kept: number;
+            /** Reason */
+            reason: string | null;
+            space: components["schemas"]["ProjectSpace"];
+        };
+        /** ProjectSpaceGroup */
+        ProjectSpaceGroup: {
+            /** Bytes */
+            bytes: number;
+            /** Can Be Made Again */
+            can_be_made_again: boolean;
+            /** Files */
+            files: number;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "working" | "joined" | "exports" | "edits" | "recordings" | "sources" | "other";
+        };
         /** ProjectViewer */
         ProjectViewer: {
             /**
@@ -10115,6 +10457,13 @@ export interface components {
             /** Expected State Hash */
             expected_state_hash: string;
         };
+        /** ReplacedLibrary */
+        ReplacedLibrary: {
+            /** Bytes */
+            bytes: number;
+            /** Name */
+            name: string;
+        };
         /** RequestedTranscriptionSelection */
         RequestedTranscriptionSelection: {
             /** Compute Backend */
@@ -10321,6 +10670,12 @@ export interface components {
             blockers: string[];
             can_purge: boolean;
             impact_token: string;
+            /** @description Sources of the library that no other project uses. They stay unless delete_sources names them. */
+            own_sources?: {
+                display_name: string;
+                id: string;
+                size_bytes: number;
+            }[];
             owned_bytes: number;
             owned_file_count: number;
             retained_shared_count: number;
@@ -10329,11 +10684,17 @@ export interface components {
             scheduled_delete_at: string | null;
         };
         SessionPurgeRequest: {
+            /** @description Ids from own_sources that are deleted from the library too. */
+            delete_sources?: string[];
             expected_revision: number;
             impact_token: string;
         };
         SessionPurgeResult: {
             error?: string;
+            kept_sources?: {
+                id: string;
+                reason: string;
+            }[];
             /** @enum {string} */
             state: "complete" | "purging" | "failed";
         };
@@ -11012,6 +11373,12 @@ export interface components {
              * @default null
              */
             source_artifact_id?: string | null;
+        };
+        SourceDeleted: {
+            freed_bytes: number;
+            id: string;
+            /** @enum {string} */
+            state: "deleted";
         };
         /** SourcePassagePreviewRequest */
         SourcePassagePreviewRequest: {
@@ -12939,6 +13306,29 @@ export interface components {
              * @default null
              */
             voice_category?: ("male" | "female" | "androgynous" | "unspecified") | null;
+        };
+        /** WaitingLibraryRestore */
+        WaitingLibraryRestore: {
+            /** Bytes */
+            bytes: number;
+            /** Created At */
+            created_at: string;
+            /** Error */
+            error: string | null;
+            /** Files */
+            files: number;
+            /** Folder */
+            folder: string;
+            /** Keys */
+            keys: boolean;
+            /** Missing */
+            missing: number;
+            /** Projects */
+            projects: number;
+            /** Version */
+            version: string;
+            /** Work Only */
+            work_only: boolean;
         };
         /** WorkError */
         WorkError: {
@@ -16181,6 +16571,366 @@ export interface operations {
             };
         };
     };
+    getLibraryCopies: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description How things stand. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LibraryTasksState"];
+                };
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Administrators only. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    backUpLibrary: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LibraryBackupStart"];
+            };
+        };
+        responses: {
+            /** @description Under way. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LibraryTasksState"];
+                };
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Administrators only. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not possible with this folder, or now; the message says why. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid request. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    lookAtLibraryBackup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LibraryBackupFolder"];
+            };
+        };
+        responses: {
+            /** @description The backup. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LibraryBackup"];
+                };
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Administrators only. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not possible with this folder, or now; the message says why. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid request. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    deleteReplacedLibrary: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Under way. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LibraryTasksState"];
+                };
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Administrators only. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such folder. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not possible with this folder, or now; the message says why. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid request. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    restoreLibrary: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LibraryBackupFolder"];
+            };
+        };
+        responses: {
+            /** @description Under way. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LibraryTasksState"];
+                };
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Administrators only. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not possible with this folder, or now; the message says why. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid request. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    stopLibraryCopy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description How things stand. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LibraryTasksState"];
+                };
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Administrators only. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    getLibraryFile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The library's file. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LibraryFile"];
+                };
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Administrators only. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    updateLibraryFile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LibraryFileUpdate"];
+            };
+        };
+        responses: {
+            /** @description The library's file. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LibraryFile"];
+                };
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Administrators only. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid request. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     getLinkSubmission: {
         parameters: {
             query?: {
@@ -17303,6 +18053,33 @@ export interface operations {
             };
             /** @description Invalid bounded request */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    getProjectSizes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The bytes by project. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectSizes"];
+                };
+            };
+            /** @description Authentication required. */
+            401: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -24384,6 +25161,110 @@ export interface operations {
             };
         };
     };
+    getProjectSpace: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The space. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectSpace"];
+                };
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not allowed in this project. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Project not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    clearProjectSpace: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProjectSpaceClear"];
+            };
+        };
+        responses: {
+            /** @description What became free, and what is left. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectSpaceCleared"];
+                };
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not allowed in this project. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Project not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description A job of the project is waiting or at work. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid request. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     listSpeechOptimizationDispatchRuns: {
         parameters: {
             query?: {
@@ -26804,6 +27685,73 @@ export interface operations {
         responses: {
             /** @description Source asset updated */
             200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    purgeSource: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The current revision of the source. */
+                "If-Match": string;
+            };
+            path: {
+                sourceAssetId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The source and its file are deleted. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SourceDeleted"];
+                };
+            };
+            /** @description Invalid request. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Required scope or Manager/Administrator authority unavailable. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Session not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Revision, impact, active work or storage conflict. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description If-Match is missing. */
+            428: {
                 headers: {
                     [name: string]: unknown;
                 };

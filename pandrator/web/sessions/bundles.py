@@ -6,7 +6,6 @@ import hashlib
 import json
 import os
 import shutil
-import tempfile
 import threading
 import uuid
 import zipfile
@@ -18,6 +17,7 @@ from sqlalchemy import case, literal, or_, select, update
 from sqlalchemy.orm import Session
 
 from pandrator.runtime import DataPaths
+from pandrator.runtime.work_folders import WorkFolder
 
 from ..access.artifact_visibility import resource_visibility_clause
 from ..access.contracts import AccessDenied, ProjectAction
@@ -620,9 +620,7 @@ class SessionBundleService:
         try:
             with zipfile.ZipFile(source, "r") as archive:
                 manifest, manifest_artifacts = self._read_import_manifest(archive)
-                with tempfile.TemporaryDirectory(
-                    prefix="pandrator-bundle-", dir=self.paths.temporary
-                ) as temporary_directory:
+                with WorkFolder("bundle", self.paths.temporary) as temporary_directory:
                     staging = Path(temporary_directory)
                     staged: dict[str, Path] = {}
                     for index, item in enumerate(manifest_artifacts, start=1):

@@ -10,6 +10,48 @@ What changed for people who use Pandrator. Every release has its own notes, with
 - **Versions.** Pandrator 0.23.0 and MCP 0.9.17. Manager 0.9.43 is unchanged.
 - **The database** gets new indexes at the first start. 0.22 and older cannot open the data folder afterwards.
 
+### Backup
+
+- **The whole library can be backed up and restored** in the settings, also to move to another computer. The backup goes into a folder you choose, while you go on working, and the next one copies only what is new. Exports and other things that can be made again can be left out; API keys are only in it if you ask for it.
+- A restore checks every file before it changes anything. The restored library is there after the next start, and the present one is kept beside it until you delete it. The commands `pandrator library backup` and `pandrator library restore` do the same.
+
+### Disk space
+
+- **Every project says how much space it takes,** and the list can be sorted by it. Open a project's files to see what the space goes to, and clear what Pandrator can make again: mixed soundtracks, previews and joined narration.
+- **Mixed soundtracks** of film exports, about 1 GB for an hour of film, stayed in the project for good and were shown nowhere. Now each project keeps the last two for each way of mixing, for a week. Previews of projects that nobody has changed for a while go too.
+- **Comparison recordings** made by an assistant appear on the Output page and can be removed there.
+- **The database** takes far less room. Copies of settings, passages and captions that runs, jobs and exports keep are stored compressed, and it grows more slowly. What is there already is packed in the background, a few minutes a day. The database is upgraded, and an older version cannot open it afterwards.
+- **The database file can be made smaller**: deleting never gave the room back to the disk. When more than a fifth of the file is unused, the settings page offers under **Disk space** to make it smaller at the next start.
+- **What an interrupted export, assembly or copy leaves behind** is removed: these folders could hold gigabytes each. Pandrator tidies up once a day, also when it runs for months.
+- **Timing repairs that were not accepted** no longer fill the library: a film can have hundreds of attempts, each with a copy of all its passages. Their outcome stays in the history; their recordings go after the time you set under **Disk space** in the settings.
+- **Recordings in the source library can be deleted for good.** Moving one to the trash only hid it, and its file stayed for ever, also after the project was deleted. A trashed source now has **Delete permanently**, and the dialog that deletes a project lists the sources only that project uses, so that they can go with it.
+- **A project with several languages** can be deleted completely: its source goes when the last language has gone.
+- If the trash empties itself, that now includes sources that are moved there from now on.
+- **A deleted voice** leaves nothing behind: its recordings, transcripts and the raw uploads go with it. What earlier versions left is removed too.
+- **Transcriptions** no longer leave their working sound in the project, about 115 MB for each hour of recording and as much again with separated voices. What earlier versions left goes after a week.
+
+### Work that was interrupted
+
+- **A full disk no longer costs money**: an assistant's plan that had to wait for space translated and spoke everything again every minute. It now goes on with the stage it had reached, also after Pandrator was restarted in the middle.
+- **An export that waits for space** has published nothing yet, so trying again leaves no second copies of the captions.
+- The progress bar counts stages that were already done.
+- **A transcription is saved in one step**: if something fails at the end, nothing half finished is left, and the end of a two-hour film no longer stands still while its words are matched with the captions.
+
+### Costs
+
+- **Transcription by a cloud service** appears among the costs of a project, estimated from the published price.
+
+### Sounds and music
+
+- **A removed sound** can be put back with one press.
+- Discarding several takes in the sound workshop asks first.
+
+### Videos
+
+- **Previews of long videos** finish: they are no longer stopped after half an hour, and a film of four hours fits into the largest file. A sound preview that failed names the reason, for example a full disk.
+
+## 0.23.0
+
 ### Long books and films
 
 - **While a recording runs,** pages read again only what has changed. The overview, the languages page and the speech directions no longer load everything about once a second, and the directions can be read during a recording.

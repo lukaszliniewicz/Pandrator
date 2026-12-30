@@ -948,7 +948,7 @@ class VoiceLibraryApiTests(unittest.TestCase):
         self.assertEqual(200, final.status_code, final.get_json())
         with extension["database"].session() as session:
             self.assertEqual("deleted", session.get(Artifact, artifact.id).state)
-            self.assertEqual("stale", session.get(Artifact, descendant.id).state)
+            self.assertEqual("deleted", session.get(Artifact, descendant.id).state)
         self.assertFalse(path.exists())
 
     @execution_actor_scope(HostActor("pandrator-cli"))
@@ -999,7 +999,7 @@ class VoiceLibraryApiTests(unittest.TestCase):
         with self.app.extensions["pandrator"]["database"].session() as session:
             self.assertIsNone(session.get(Voice, voice_id))
             self.assertEqual("deleted", session.get(Artifact, artifact.id).state)
-            self.assertEqual("stale", session.get(Artifact, descendant.id).state)
+            self.assertEqual("deleted", session.get(Artifact, descendant.id).state)
         self.assertFalse(path.exists())
 
     def test_voice_and_sample_lifecycle_is_revisioned_and_cleans_managed_files(self):

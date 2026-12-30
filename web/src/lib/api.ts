@@ -269,14 +269,14 @@ function serializeBody(body: unknown, headers: Headers) {
   if (
     body instanceof FormData ||
     body instanceof Blob ||
-    body instanceof ArrayBuffer ||
-    typeof body === 'string'
+    body instanceof ArrayBuffer
   ) {
     return body;
   }
+  // Without it a browser sends text as text/plain, and the server reads no JSON in that.
   if (!headers.has('Content-Type'))
     headers.set('Content-Type', 'application/json');
-  return JSON.stringify(body);
+  return typeof body === 'string' ? body : JSON.stringify(body);
 }
 
 const XHR_NETWORK_ERROR_MESSAGE =

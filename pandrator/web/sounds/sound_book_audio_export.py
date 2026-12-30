@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import math
-import tempfile
 import threading
 import wave
 from copy import deepcopy
@@ -19,6 +18,7 @@ from pandrator.logic.media.audio_assembly import (
     preferred_pcm_format,
 )
 from pandrator.logic.media.media_process import MediaProcessCancelled
+from pandrator.runtime.work_folders import WorkFolder
 
 from ..artifacts.artifacts import sha256_file
 from ..artifacts.media_types import is_picture
@@ -307,7 +307,7 @@ def export_mixed_book_audio(
     }
     include_sounds = settings.get("include_sounds", True)
 
-    with tempfile.TemporaryDirectory(prefix="sound-book-audio-", dir=staging_parent) as temp:
+    with WorkFolder("audiobook", staging_parent) as temp:
         scratch_output = Path(temp) / f"mixed.{output_format}"
         progress(0.1, "Encoding sound-mixed audiobook")
         check_output_io(context)

@@ -1550,4 +1550,5 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
             self.delivery,
             self.handler_registry,
             self._run_reviewable_generation,
+            self.jobs.redact_diagnostic,
         ).run(payload, progress, cancel_event)

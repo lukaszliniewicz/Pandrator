@@ -338,6 +338,7 @@ class RepairHistoryContext(TypedDict):
     workflow_kind: str | None
     runs: list[GenerationRun]
     usage_by_run_id: dict[str, dict[str, Any]]
+    take_counts: dict[str, int]
 
 
 class RunHistoryContext(RepairHistoryContext):
@@ -350,7 +351,6 @@ class RunHistoryContext(RepairHistoryContext):
     blocking_jobs: list[Job]
     assemblies_by_run_id: dict[str, OutputAssembly]
     assembly_versions_by_run_id: dict[str, dict[str, OutputAssembly]]
-    take_counts: dict[str, int]
     visible_sequences: dict[str, int]
 
 
@@ -1032,6 +1032,7 @@ class GenerationHistoryReader:
             reported_pass_completed = regroup_outcome.completed
         result = history.result
         versions = []
+        take_counts = context["take_counts"]
         for child in history.repair_children:
             operation = history.repair_operations.get(str(child.id), {})
             versions.append(
@@ -1046,6 +1047,11 @@ class GenerationHistoryReader:
                     # passage_regroup); additive and authoritative for kind.
                     "reason": operation.get("reason"),
                     "source_block_ordinal": operation.get("source_block_ordinal"),
+                    # An attempt that was not accepted keeps its recordings as
+                    # long as history is kept (repair/rejected_attempts.py).
+                    "audio_cleared": operation.get("repair_status") != "applied"
+                    and child.status == "completed"
+                    and not take_counts.get(child.id),
                     "created_at": as_utc(child.created_at).isoformat(),
                 }
             )

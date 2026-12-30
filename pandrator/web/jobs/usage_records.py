@@ -143,6 +143,36 @@ class UsageRecords:
             event.raw_usage_json = raw_usage
 
 
+def record_transcription(
+    database: Database, session_id: str, job_id: str, result: Any, usage: Any
+) -> str | None:
+    """Enter what a cloud service has transcribed, at the price it publishes.
+
+    It is entered as soon as the service has answered: it costs the same if
+    something goes wrong afterwards. Returns nothing for a model on this computer.
+    """
+    if not isinstance(usage, dict) or not usage.get("billable_audio_seconds"):
+        return None
+    from ..ownership.usage_identity import bind_usage_ownership
+
+    engine = str(result.engine)
+    event = UsageEvent(
+        session_id=session_id,
+        job_id=job_id or None,
+        stage="transcription",
+        provider_key=engine,
+        model_id=str((getattr(result, "routing", None) or {}).get("model") or engine),
+        cost_usd=usage.get("estimated_cost_usd"),
+        cost_source=usage.get("cost_source") or None,
+        raw_usage_json={**usage, "commercial": True, "estimated": True, "response_count": 1},
+    )
+    with database.immediate_session() as session:
+        bind_usage_ownership(session, event)
+        session.add(event)
+        session.flush()
+        return event.id
+
+
 def _llm_usage_is_commercial(settings: dict[str, Any], model: str, has_price: bool) -> bool:
     if has_price:
         return True

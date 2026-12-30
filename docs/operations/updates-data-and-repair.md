@@ -132,29 +132,63 @@ version of Pandrator, and a newer database does not open in an older
 Pandrator. If a new version has a fault, use a corrected release rather than
 trying to downgrade the installation.
 
-To save a library by hand:
+### Back up the library
 
-1. Stop Pandrator, the Manager and any local speech or transcription engines.
-   Let running work finish or cancel it cleanly first. Do not copy a library
-   while a service is writing to it.
-2. Copy the whole data folder to another folder or disk. It contains
-   `pandrator.sqlite3` together with its `-wal` and `-shm` files, `sessions`,
-   `artifacts`, `voices`, `uploads`, `sounds`, `models` and `secrets.json`.
-   The copy holds the API keys that Pandrator keeps in this folder, so save it
-   where only you can read it, and keep the permissions of the files (on Linux:
-   `cp -a`). Keys in the system's credential store, in secret files elsewhere or
-   in environment variables are not in it: note which connections use them.
-   Keep the copy together: copying the database without its `-wal` file loses
-   recent changes, and a `-wal` file left beside a restored database is
-   replayed by SQLite and can damage it.
-3. To put a library back, stop Pandrator and the Manager, move the current data
-   folder aside, copy the whole saved folder back into its place, and start
-   Pandrator again. Open a project, play a take, and test a connection that uses
-   a saved key before removing the folder you moved aside. On Linux, Pandrator
-   refuses a `secrets.json` that other users can read; `chmod 600 secrets.json`
-   corrects that. A saved library also brings back accounts, API tokens and
-   links that you removed after you saved it: revoke them again before others
-   can reach Pandrator.
+Open **Settings** and give a folder under **Backup**, best on another disk. Only
+an administrator sees this. Pandrator copies everything a library is made of:
+projects, sources, recordings, exports, voices, sounds, uploaded models,
+settings and accounts. You can go on working meanwhile. If the folder has other
+things in it, the backup gets a folder of its own there, `Pandrator backup`.
+
+- The next backup into the same folder copies only what is new and removes what
+  you have deleted since. Use a second folder if you want to keep an older state.
+- If a backup is stopped, the one before stays whole, and the next goes on from
+  there.
+- **Leave out what can be made again** saves the room of finished exports, joined
+  narration, soundtracks and previews.
+- API keys are not in the backup unless you ask for it. Then save it where only
+  you can read it. Keys in the system's credential store, in secret files
+  elsewhere or in environment variables are never in it: note which connections
+  use them.
+- The disk needs a file system that holds files over 4 GB, such as exFAT, NTFS or
+  ext4, and not FAT32.
+
+There is no schedule. The same as a command, for a script of your own:
+
+```
+pandrator library backup /path/to/folder [--work-only] [--keys]
+```
+
+### Restore it, on another computer too
+
+1. Under **Settings → Backup → Restore a backup**, give the folder and look at what
+   is in it. The version of Pandrator must be the same as in the backup, or newer.
+2. **Restore it at the next start** copies the backup beside the present library and
+   checks every file. A damaged or incomplete backup is refused here, and nothing
+   has changed.
+3. Restart Pandrator. The restored library is in place, and you sign in with its
+   accounts. Accounts, API tokens and project links that you removed after the
+   backup are back as well: remove them again before others can reach Pandrator.
+
+Nothing that was unfinished when the backup was made goes on by itself, since it
+could cost money again; start it from its project. What lies in the trash gets
+its full time again.
+
+The library from before is kept in the data folder as `replaced-<date and time>`.
+Open a project, play a recording and test a connection that uses a saved key, then
+delete it under **Backup**. To go back to it instead, stop Pandrator and the
+Manager and move what is in that folder back to its place.
+
+If Pandrator no longer starts because its database is damaged, stop it and use
+the command, which does all of this at once:
+
+```
+pandrator library restore /path/to/folder
+```
+
+You can still copy the data folder by hand while Pandrator and the Manager are
+stopped. Keep `pandrator.sqlite3` together with its `-wal` and `-shm` files: without
+them recent changes are lost, and left beside another database they damage it.
 
 The copies that Pandrator makes in `backups/` (such as
 `backups/pre-web-<date and time>`) hold the database and settings made during

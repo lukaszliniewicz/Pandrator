@@ -1,7 +1,9 @@
-"""Conservative retention for compactable metadata and disposable files."""
+"""What the program tidies away by itself: old history, texts nobody holds, and files left behind."""
 
 from __future__ import annotations
 
+import logging
+import shutil
 from datetime import timedelta
 from pathlib import PurePosixPath
 from typing import Any, cast
@@ -20,6 +22,7 @@ from sqlalchemy import (
 from sqlalchemy.orm import Session
 
 from pandrator.runtime import DataPaths
+from pandrator.runtime.work_folders import abandoned
 
 from ..http.idempotency import delete_expired_records
 from ..projects.copy_contracts import PROJECT_COPY_JOB_KIND
@@ -41,6 +44,8 @@ from .models import (
     WorkspaceSettingHistory,
     utcnow,
 )
+
+logger = logging.getLogger(__name__)
 
 RETENTION_DAYS = range(1, 3651)
 _ENDED_JOB = ("succeeded", "failed", "canceled")
@@ -95,9 +100,13 @@ def apply_retention(database: Database, paths: DataPaths, days: int) -> dict[str
         )
     files = 0
     cutoff_timestamp = cutoff.timestamp()
-    for root in (paths.temporary, paths.logs):
+    # Whoever waits for a lock has its file open, so a new file would be another lock.
+    locks = paths.temporary / "upload-locks"
+    for root in (paths.temporary, paths.logs, paths.root / "sounds" / "staging"):
         resolved_root = root.resolve()
         for candidate in root.rglob("*") if root.is_dir() else ():
+            if candidate.is_relative_to(locks):
+                continue
             try:
                 resolved = candidate.resolve()
                 if (
@@ -117,6 +126,29 @@ def apply_retention(database: Database, paths: DataPaths, days: int) -> dict[str
         "session_setting_history": session_history,
         "files": files,
     }
+
+
+def remove_abandoned_work(database: Database, paths: DataPaths) -> int:
+    """Remove the folders of exports, assemblies and copies that were interrupted.
+
+    A finished copy of a project stays in the folder it was prepared in, so a
+    folder goes only when no file of the library lies in it.
+    """
+    removed = 0
+    for folder in abandoned(paths.root):
+        inside = folder.relative_to(paths.root).as_posix() + "/"
+        with database.snapshot_session() as session:
+            named = session.scalar(
+                select(Artifact.id)
+                .where(Artifact.relative_path >= inside, Artifact.relative_path < inside[:-1] + "0")
+                .limit(1)
+            )
+        if named is None:
+            shutil.rmtree(folder, ignore_errors=True)
+            removed += 1
+    if removed:
+        logger.info("Removed %d folders that interrupted work had left behind", removed)
+    return removed
 
 
 def forget_deleted_text(database: Database, paths: DataPaths, days: int) -> dict[str, int]:

@@ -558,26 +558,6 @@ def export(
                 )
                 if refusal:
                     raise ValueError(refusal)
-            subtitle_dir.mkdir(parents=True, exist_ok=True)
-            for index, item in enumerate(selected_subtitles, start=1):
-                progress(
-                    0.35 + 0.3 * ((index - 1) / max(1, len(selected_subtitles))),
-                    f"Writing standalone subtitle {index} of {len(selected_subtitles)}",
-                )
-                track_name, language, title, _default = track_details(item)
-                _subtitle_record, subtitle_path = context._resolve_input(item.id)
-                write_srt_track(
-                    item,
-                    subtitle_path,
-                    track_name,
-                    language,
-                    title,
-                    "srt",
-                )
-                progress(
-                    0.35 + 0.3 * (index / len(selected_subtitles)),
-                    f"Exported standalone subtitle {index} of {len(selected_subtitles)}",
-                )
             if upload_audio and audio_mode == "source":
                 progress(0.7, "Copying source audio")
                 _source_record, source_audio_path = context._resolve_input(upload_audio.id)
@@ -694,6 +674,30 @@ def export(
                         )
                     )
                 progress(0.92, "Standalone audio export ready")
+            # After the audio, which may have to wait for space on the disk: a job
+            # that waits has published nothing, so trying again makes no second copies.
+            audio, produced = produced, []
+            subtitle_dir.mkdir(parents=True, exist_ok=True)
+            for index, item in enumerate(selected_subtitles, start=1):
+                progress(
+                    0.92 + 0.05 * ((index - 1) / len(selected_subtitles)),
+                    f"Writing standalone subtitle {index} of {len(selected_subtitles)}",
+                )
+                track_name, language, title, _default = track_details(item)
+                _subtitle_record, subtitle_path = context._resolve_input(item.id)
+                write_srt_track(
+                    item,
+                    subtitle_path,
+                    track_name,
+                    language,
+                    title,
+                    "srt",
+                )
+                progress(
+                    0.92 + 0.05 * (index / len(selected_subtitles)),
+                    f"Exported standalone subtitle {index} of {len(selected_subtitles)}",
+                )
+            produced.extend(audio)
             if not produced:
                 raise ValueError("No subtitle or audio artifact is available to export.")
     warnings: list[str] = []

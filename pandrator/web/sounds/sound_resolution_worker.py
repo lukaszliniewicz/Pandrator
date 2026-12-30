@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import logging
-import tempfile
 import threading
 from pathlib import Path
 from typing import Any, Callable
@@ -13,6 +12,7 @@ from sqlalchemy.orm import Session
 from pandrator.logic.book_timing import AlignedBookText
 from pandrator.logic.model_acquisition import ModelAcquisitionDenied
 from pandrator.logic.sound_boundary_refinement import BOUNDARY_REFINEMENT_VERSION
+from pandrator.runtime.work_folders import WorkFolder
 
 from ..access.artifact_policy import ArtifactNotFound
 from ..access.session_policy import SessionNotFound
@@ -196,9 +196,7 @@ def run_resolution(
     service.paths.temporary.mkdir(mode=0o700, parents=True, exist_ok=True)
     if before_io is not None:
         before_io()
-    with tempfile.TemporaryDirectory(
-        prefix="sound-resolution-", dir=service.paths.temporary
-    ) as temporary:
+    with WorkFolder("sound-places", service.paths.temporary) as temporary:
         workroot = Path(temporary)
         for index, item in enumerate(snapshot.items):
             if cancel_event.is_set():

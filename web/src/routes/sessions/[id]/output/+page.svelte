@@ -336,6 +336,7 @@
         (item) =>
           item.role === 'export' ||
           item.role.startsWith('export_') ||
+          item.role === 'comparison_export.audio' ||
           [
             'assembled_audio',
             'audiobook_audio',
@@ -505,6 +506,7 @@
       artifact.kind === 'export' ||
       artifact.role === 'export' ||
       artifact.role.startsWith('export_') ||
+      artifact.role === 'comparison_export.audio' ||
       (removableAssemblyRoles as readonly string[]).includes(artifact.role)
     );
   }

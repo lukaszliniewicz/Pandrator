@@ -180,15 +180,6 @@ class SoundtrackCacheApplicabilityTests(unittest.TestCase):
         self.assertEqual(set(MIX_KEYS), set(definition["mix"]))
         self.assertEqual(1, len(self.render_calls))
 
-        for index, key in enumerate(MIX_KEYS, start=1):
-            with self.subTest(key=key):
-                changed = {**self.settings, key: self._changed_mix_value(key)}
-                rendered = self._master(settings=changed)
-                self.assertNotEqual(baseline.id, rendered.id)
-                self.assertEqual(index + 1, len(self.render_calls))
-                self.assertEqual(rendered.id, self._master(settings=changed).id)
-                self.assertEqual(index + 1, len(self.render_calls))
-
         final_export_changes = {
             **self.settings,
             "bitrate": "192k",
@@ -198,7 +189,16 @@ class SoundtrackCacheApplicabilityTests(unittest.TestCase):
         }
         reused = self._master(settings=final_export_changes)
         self.assertEqual(baseline.id, reused.id)
-        self.assertEqual(1 + len(MIX_KEYS), len(self.render_calls))
+        self.assertEqual(1, len(self.render_calls))
+
+        for index, key in enumerate(MIX_KEYS, start=1):
+            with self.subTest(key=key):
+                changed = {**self.settings, key: self._changed_mix_value(key)}
+                rendered = self._master(settings=changed)
+                self.assertNotEqual(baseline.id, rendered.id)
+                self.assertEqual(index + 1, len(self.render_calls))
+                self.assertEqual(rendered.id, self._master(settings=changed).id)
+                self.assertEqual(index + 1, len(self.render_calls))
 
     def test_source_speech_mode_match_and_tail_inputs_remain_in_master_identity(self):
         baseline = self._master()

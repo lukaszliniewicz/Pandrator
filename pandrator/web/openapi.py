@@ -6,6 +6,7 @@ import re
 
 from .accounts.account_openapi import ACCOUNT_SCHEMAS, account_paths
 from .accounts.workspace_openapi import WORKSPACE_SCHEMAS, workspace_paths
+from .artifacts.project_space_routes import PROJECT_SPACE_SCHEMAS, project_space_paths
 from .cast.generation_control_openapi import (
     GENERATION_CONTROL_SCHEMAS,
     generation_control_paths,
@@ -26,6 +27,7 @@ from .languages.project_export_bundle_routes import (
 )
 from .languages.project_operation_routes import PROJECT_OPERATION_SCHEMAS, project_operation_paths
 from .languages.translation_project_routes import PROJECT_SCHEMAS, translation_project_paths
+from .library.library_routes import LIBRARY_SCHEMAS, library_paths
 from .openapi_parameters import state_parameters
 from .openapi_scopes import state_scopes
 from .plans.performance_openapi import PERFORMANCE_SCHEMAS, performance_paths
@@ -40,6 +42,7 @@ from .repair.repair_batch_openapi import repair_batch_paths
 from .repair.repair_batch_schemas import RepairBatchUndoRequest
 from .sessions.session_purge_job_openapi import SESSION_PURGE_JOB_SCHEMAS, session_purge_job_paths
 from .sessions.session_purge_openapi import SESSION_PURGE_SCHEMAS, session_purge_paths
+from .settings.library_file_routes import LIBRARY_FILE_SCHEMAS, library_file_paths
 from .sounds.sound_openapi import SOUND_SCHEMAS, sound_paths
 from .transcription.quick_transcription_openapi import transcription_paths
 from .transcription.quick_transcription_schemas import (
@@ -65,6 +68,9 @@ def build_openapi_document() -> dict:
     schemas: dict[str, dict] = dict(SESSION_PURGE_SCHEMAS)
     contract_models = {
         **PUBLIC_LINK_SCHEMAS,
+        **LIBRARY_FILE_SCHEMAS,
+        **LIBRARY_SCHEMAS,
+        **PROJECT_SPACE_SCHEMAS,
         **ACCOUNT_SCHEMAS,
         **WORKSPACE_SCHEMAS,
         **SCHEMA_MODELS,
@@ -4584,6 +4590,9 @@ def build_openapi_document() -> dict:
     paths.update(project_export_bundle_paths())
     paths.update(performance_paths())
     paths.update(session_purge_paths())
+    paths.update(library_file_paths())
+    paths.update(library_paths())
+    paths.update(project_space_paths())
     paths.update(session_purge_job_paths())
     paths.update(comparison_export_paths())
     paths.update(generation_control_paths())

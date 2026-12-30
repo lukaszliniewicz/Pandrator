@@ -126,8 +126,11 @@ clears what was kept outside the project:
 
 Some things stay on purpose:
 
-- **The original file** you uploaded. It belongs to the source library, where
-  other projects can use it.
+- **The original file** you uploaded, unless you tick it in the dialog, which
+  lists the sources that no other project uses. It belongs to the source library.
+  There you can delete it later: move it to the trash, show the trash, and choose
+  **Delete permanently**. The file, its previews and its name are then gone. A
+  source that a project, a voice or a sound still uses is refused.
 - **The text cache**, `cache/text-pipeline.sqlite3` in the data folder. It
   holds sentences from all books in their spoken form, up to 200,000 entries, so
   that preparing a book again takes seconds. It does not know which book a
@@ -138,6 +141,10 @@ Some things stay on purpose:
   with them.
 - **Voices** and the recordings and transcripts they were made from.
 - **Backups**, and whatever a provider keeps.
+
+The source of a project with several languages can be deleted when its last
+language version is gone. If you let the trash empty itself (Application
+settings), that applies to sources too, from the moment they are moved there.
 
 The database reuses the space of deleted rows over time and does not overwrite
 it at once. Full-disk encryption protects what is left there.

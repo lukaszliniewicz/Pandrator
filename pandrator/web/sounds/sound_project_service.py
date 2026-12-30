@@ -6,17 +6,14 @@ from copy import deepcopy
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..access.contracts import ProjectAction
 from ..access.current_session_policy import require_current_session_access
 from ..artifacts.artifacts import ArtifactService
 from ..db.database import Database
-from ..db.models import GenerationSegment
 from .sound_project_commands import (
     assert_revision,
-    latest_cues,
     lower_music,
     new_cue,
     normalize_placement,
@@ -182,31 +179,7 @@ class ProjectSoundService:
         source = session.get(ProjectSoundPlan, request.source_plan_id)
         if source is None or source.session_id != session_id:
             raise KeyError(request.source_plan_id)
-        cues = latest_cues(session, source)
-        if source.speech_plan_revision_id != active:
-            anchored_ids = {
-                cue["anchor_json"]["segment_id"]
-                for cue in cues
-                if cue["anchor_json"].get("segment_id")
-            }
-            active_ids = set(
-                session.scalars(
-                    select(GenerationSegment.id).where(
-                        GenerationSegment.plan_revision_id == active,
-                        GenerationSegment.id.in_(anchored_ids),
-                    )
-                )
-            )
-            for cue in cues:
-                anchor = cue["anchor_json"]
-                if anchor["kind"] in {"after_word", "next_pause"} or (
-                    anchor["kind"] != "source_time" and anchor.get("segment_id") not in active_ids
-                ):
-                    cue["placement_status"] = "needs_placement"
-        for cue in cues:
-            if cue["anchor_json"]["kind"] in {"after_word", "next_pause"}:
-                cue["placement_status"] = "needs_placement"
-                cue["anchor_json"].pop("resolution", None)
+        cues = placed_cues(session, source, active)
         plan = write_version(session, session_id, old, active, cues)
         return {**plan_header(session_id, plan, active), "restored_from_plan_id": source.id}
 

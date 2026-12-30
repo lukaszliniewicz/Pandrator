@@ -473,7 +473,7 @@ class DispatchWebTests(unittest.TestCase):
         uploads = Mock()
         uploads.cleanup_expired.return_value = 0
         result = StartupMaintenance(
-            self.extension["database"], self.extension["paths"], uploads
+            self.extension["database"], self.extension["paths"], uploads, Mock()
         ).run()
         self.assertEqual(1, result["unfinished_dispatch_runs"])
         with self.extension["database"].session() as session:

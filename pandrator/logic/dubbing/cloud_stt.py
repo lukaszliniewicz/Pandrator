@@ -14,7 +14,6 @@ import math
 import os
 import re
 import struct
-import tempfile
 import threading
 import time
 import wave
@@ -28,6 +27,8 @@ from typing import Any
 from urllib.parse import urljoin, urlsplit
 
 import requests
+
+from pandrator.runtime.work_folders import WorkFolder
 
 from ..cancellable_process import ProcessCancelled
 from .crispasr import CrispASRTranscriptionResult, _BeforeIoOptions
@@ -1345,7 +1346,7 @@ def transcribe(
     parsed_chunks: list[NormalizedTranscript] = []
     if before_io is not None:
         before_io()
-    with tempfile.TemporaryDirectory(prefix="cloud-stt-", dir=str(session_path)) as temp_dir:
+    with WorkFolder("cloud-stt", session_path) as temp_dir:
         temporary_root = Path(temp_dir)
         for chunk_index, chunk in enumerate(chunks):
             _check_cancelled(cancel_event)

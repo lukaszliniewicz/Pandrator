@@ -15,7 +15,7 @@ import time
 import traceback
 import uuid
 import webbrowser
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import timedelta
@@ -41,6 +41,7 @@ from .api import create_app, static_directory
 from .api_server import ApiShutdownIncomplete
 from .api_server import serve_api as waitress_serve
 from .artifacts.artifacts import ArtifactService
+from .db.compaction import compact_if_asked
 from .db.database import BACKGROUND_CHECKPOINT_SECONDS, WRITE_WAIT_MS, Database
 from .db.models import (
     Artifact,
@@ -57,6 +58,8 @@ from .jobs.jobs import JOB_WRITE_WAIT_MS, JobQueue, Worker, noop_handler
 from .jobs.process_guard import another_live_worker, worker_liveness_dir
 from .jobs.worker_shutdown import worker_termination
 from .legacy_migration import LibraryUpgradeRefusal, import_legacy_data
+from .library.backup import back_up_library
+from .library.restore import is_open, prepare_restore, put_in_place, settle_restored_library
 from .openapi import build_openapi_document
 from .providers.tts_providers import TtsProviderRegistry
 from .sessions.bundles import SessionBundleService
@@ -543,7 +546,10 @@ def command_serve(args) -> int:
         nonlocal exit_code, owner_password
         try:
             # The paths were made already, before the port was bound.
+            put_in_place(paths)
             _, database = _database(args)
+            settle_restored_library(database, paths)
+            compact_if_asked(paths)
             startup_status.report(startup_status.STARTING)
             initialized = False
             try:
@@ -785,6 +791,50 @@ def command_worker(args) -> int:
         finally:
             database.dispose()
     return exit_code
+
+
+def _say_progress() -> Callable[[str, int, int], None]:
+    said = -1
+
+    def report(stage: str, done: int, total: int) -> None:
+        nonlocal said
+        percent = 100 * done // total if total else 0
+        if percent != said:
+            said = percent
+            print(f"{stage}: {percent} % of {total / 1024**3:.1f} GB", file=sys.stderr)
+
+    return report
+
+
+def command_library_backup(args) -> int:
+    with _command_database(args) as (paths, database):
+        result = back_up_library(
+            database,
+            paths,
+            args.folder,
+            work_only=args.work_only,
+            keys=args.keys,
+            report=_say_progress(),
+        )
+    _emit(result, args.json)
+    return 0
+
+
+def command_library_restore(args) -> int:
+    # The present library may be damaged, so it is not opened.
+    paths = _paths(args)
+    result = prepare_restore(paths, args.folder, report=_say_progress())
+    in_place = not is_open(paths.database) and put_in_place(paths)
+    if in_place:
+        _, database = _database(args)
+        try:
+            settle_restored_library(database, paths)
+        finally:
+            database.dispose()
+    else:
+        print("Pandrator is running. Its next start puts the library in place.", file=sys.stderr)
+    _emit({**result, "in_place": in_place}, args.json)
+    return 0
 
 
 def command_auth_init(args) -> int:
@@ -1311,6 +1361,28 @@ def build_parser() -> argparse.ArgumentParser:
     worker.add_argument("--once", action="store_true")
     worker.add_argument("--poll-interval", type=float, default=0.5)
     worker.set_defaults(handler=command_worker)
+
+    library = commands.add_parser("library", help="Back up the whole library, or restore it.")
+    library_commands = library.add_subparsers(dest="library_command", required=True)
+    library_backup = library_commands.add_parser(
+        "backup", help="Copy the library into a folder. A second copy takes only what is new."
+    )
+    library_backup.add_argument("folder", help="A new or empty folder, or one with a backup.")
+    library_backup.add_argument(
+        "--work-only",
+        action="store_true",
+        help="Leave out what can be made again: exports, joined narration, soundtracks, previews.",
+    )
+    library_backup.add_argument(
+        "--keys", action="store_true", help="Take the file with the keys of the services along."
+    )
+    library_backup.set_defaults(handler=command_library_backup)
+    library_restore = library_commands.add_parser(
+        "restore",
+        help="Put a backup in place of the library, which is kept beside it.",
+    )
+    library_restore.add_argument("folder", help="The folder with the backup.")
+    library_restore.set_defaults(handler=command_library_restore)
 
     auth = commands.add_parser(
         "auth",

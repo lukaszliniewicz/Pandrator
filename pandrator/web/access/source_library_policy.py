@@ -21,8 +21,13 @@ from .project_visibility import project_ids_for_user, workspace_authority
 
 def _source_action(action: ProjectAction) -> ProjectAction:
     action = validate_project_action(action)
-    if action not in {ProjectAction.READ, ProjectAction.EDIT, ProjectAction.RUN}:
-        raise TypeError("A source-library READ, EDIT or RUN action is required.")
+    if action not in {
+        ProjectAction.READ,
+        ProjectAction.EDIT,
+        ProjectAction.RUN,
+        ProjectAction.PURGE,
+    }:
+        raise TypeError("A source-library READ, EDIT, RUN or PURGE action is required.")
     return action
 
 

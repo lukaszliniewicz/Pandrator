@@ -61,6 +61,7 @@ from ..public_links.models import ProjectLink as ProjectLink
 from ..public_links.models import ProjectLinkSession as ProjectLinkSession
 from ..public_links.models import ProjectLinkSubmission as ProjectLinkSubmission
 from .model_base import Base, new_id, new_ordered_id, utcnow
+from .packed_json import PackedJSON
 
 
 class AppSetting(Base):
@@ -662,7 +663,7 @@ class Job(Base):
         ForeignKey("workflow_runs.id", ondelete="CASCADE")
     )
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="queued", index=True)
-    payload_json: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    payload_json: Mapped[dict[str, Any]] = mapped_column(PackedJSON(), nullable=False, default=dict)
     resource_keys_json: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
     result_json: Mapped[dict[str, Any] | None] = mapped_column(JSON)
     external_effect_json: Mapped[dict[str, Any] | None] = mapped_column(
@@ -783,7 +784,9 @@ class Artifact(Base):
     content_hash: Mapped[str | None] = mapped_column(String(128), index=True)
     state: Mapped[str] = mapped_column(String(32), nullable=False, default="current")
     settings_hash: Mapped[str | None] = mapped_column(String(128))
-    metadata_json: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    metadata_json: Mapped[dict[str, Any]] = mapped_column(
+        PackedJSON(), nullable=False, default=dict
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, nullable=False
     )
@@ -1019,7 +1022,9 @@ class GenerationPlanRevision(Base):
         ForeignKey("generation_plan_revisions.id", ondelete="SET NULL"), index=True
     )
     revision_number: Mapped[int] = mapped_column(Integer, nullable=False)
-    settings_json: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    settings_json: Mapped[dict[str, Any]] = mapped_column(
+        PackedJSON(), nullable=False, default=dict
+    )
     operation_json: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
     content_hash: Mapped[str] = mapped_column(String(128), nullable=False)
     created_at: Mapped[datetime] = mapped_column(
@@ -1101,7 +1106,9 @@ class MediaEditPlanRevision(Base):
     keep_ranges_json: Mapped[list[dict[str, Any]]] = mapped_column(
         JSON, nullable=False, default=list
     )
-    cues_json: Mapped[list[dict[str, Any]]] = mapped_column(JSON, nullable=False, default=list)
+    cues_json: Mapped[list[dict[str, Any]]] = mapped_column(
+        PackedJSON(whole=True), nullable=False, default=list
+    )
     evidence_json: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
     operation_json: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
     reviewed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
@@ -1145,7 +1152,7 @@ class GenerationRun(Base):
         Boolean, nullable=False, default=False
     )
     settings_snapshot_json: Mapped[dict[str, Any]] = mapped_column(
-        JSON, nullable=False, default=dict
+        PackedJSON(), nullable=False, default=dict
     )
     audio_version_json: Mapped[dict[str, Any] | None] = mapped_column(JSON)
     settings_hash: Mapped[str | None] = mapped_column(String(128))
@@ -1296,7 +1303,12 @@ generation_blocks_table = Table(
         index=True,
     ),
     Column("source_segment_ids_json", JSON, nullable=False, default=list),
-    Column("speech_block_provenance_json", JSON, nullable=False, default=dict),
+    Column(
+        "speech_block_provenance_json",
+        PackedJSON(whole=True, beside=("risk_flags",)),
+        nullable=False,
+        default=dict,
+    ),
     Column("node_kind", String(40), nullable=False, default="paragraph"),
     Column("paragraph_break_after", Boolean, nullable=False, default=False),
     Column("speaker", String(160)),
@@ -1745,7 +1757,9 @@ class DispatchBatch(Base):
         ForeignKey("dispatch_runs.id", ondelete="CASCADE"), nullable=False, index=True
     )
     ordinal: Mapped[int] = mapped_column(Integer, nullable=False)
-    input_json: Mapped[list[dict[str, Any]]] = mapped_column(JSON, nullable=False, default=list)
+    input_json: Mapped[list[dict[str, Any]]] = mapped_column(
+        PackedJSON(whole=True), nullable=False, default=list
+    )
     input_hash: Mapped[str] = mapped_column(String(64), nullable=False)
     status: Mapped[str] = mapped_column(String(24), nullable=False, default="ready", index=True)
     lease_token: Mapped[str | None] = mapped_column(String(160))
@@ -2551,7 +2565,7 @@ class WorkflowExecutionPlan(Base):
         index=True,
     )
     plan_json: Mapped[dict[str, Any]] = mapped_column(
-        JSON,
+        PackedJSON(whole=True),
         nullable=False,
     )
     state_fingerprint: Mapped[str] = mapped_column(

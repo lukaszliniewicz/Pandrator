@@ -103,7 +103,7 @@ def test_render_uses_audio_range_synthetic_background_and_same_ass(tmp_path, lay
     assert command[command.index("-t") + 1] == "1.000"
     assert command[command.index("-pix_fmt") + 1] == "yuv420p"
     assert "libx264" in command and "aac" in command
-    assert not list(tmp_path.glob(".book-video-*"))
+    assert not list(tmp_path.glob(".work-book-video-*"))
 
 
 def test_render_in_a_folder_with_an_apostrophe_uses_real_ffmpeg(tmp_path, layout):
@@ -175,7 +175,7 @@ def test_render_cancellation_reaps_only_owned_process(tmp_path, layout):
                 progress=lambda *_: None,
                 cancel_event=threading.Event(),
             )
-    assert not list(tmp_path.glob(".book-video-*"))
+    assert not list(tmp_path.glob(".work-book-video-*"))
 
 
 def test_the_font_is_read_as_fontconfig_writes_it_on_windows_too(tmp_path):

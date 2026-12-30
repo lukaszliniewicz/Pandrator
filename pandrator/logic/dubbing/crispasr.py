@@ -22,6 +22,7 @@ from urllib.parse import quote
 from urllib.request import Request, urlopen
 
 import pandrator.logic.dubbing.qwen_alignment as qwen_alignment
+from pandrator.runtime.work_folders import WorkFolder
 
 from ..cancellable_process import ProcessCancelled, run_cancellable
 from ..model_acquisition import require_model_acquisition
@@ -1577,9 +1578,7 @@ def _align_moss_segments(
     frame_size = params.nchannels * params.sampwidth
     if before_io is not None:
         before_io()
-    with tempfile.TemporaryDirectory(
-        prefix="pandrator-moss-ctc-", dir=str(metadata_path.parent)
-    ) as temp_dir:
+    with WorkFolder("alignment", metadata_path.parent) as temp_dir:
         temp_root = Path(temp_dir)
         for index, segment in enumerate(segments):
             if cancel_event is not None and cancel_event.is_set():

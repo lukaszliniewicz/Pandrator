@@ -127,6 +127,8 @@
               <p class="mt-0.5 text-[var(--muted)]">
                 {outcome(version.repair_status)}{reason(version.repair_reason)
                   ? ` · ${reason(version.repair_reason)}`
+                  : ''}{version.audio_cleared
+                  ? ' · Its recordings are no longer kept.'
                   : ''}
               </p>
             </div>
@@ -134,7 +136,9 @@
               type="button"
               class:chosen={versionId === version.generation_run_id}
               aria-pressed={versionId === version.generation_run_id}
-              disabled={disabled || version.status !== 'completed'}
+              disabled={disabled ||
+                version.status !== 'completed' ||
+                version.audio_cleared === true}
               onclick={() => onSelectVersion(version.generation_run_id)}
               aria-label={historyInspectLabel(run, index)}>Inspect audio</button
             >

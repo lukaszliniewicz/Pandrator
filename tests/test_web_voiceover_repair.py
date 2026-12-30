@@ -1,12 +1,13 @@
 import tempfile
 import threading
 import unittest
+from datetime import timedelta
 from pathlib import Path
 from unittest.mock import patch
 
 from pydub import AudioSegment
 from pydub.generators import Sine
-from sqlalchemy import func, insert, select
+from sqlalchemy import func, insert, select, update
 
 from pandrator.logic.dubbing.audio_sync import align_audio_blocks
 from pandrator.logic.dubbing.models import AudioAlignmentBlock
@@ -23,12 +24,15 @@ from pandrator.web.db.models import (
     GenerationSegment,
     Job,
     Segment,
+    generation_blocks_table,
     generation_run_takes_table,
+    utcnow,
 )
 from pandrator.web.generation.generation_review import revision_history
 from pandrator.web.generation.generation_service import GenerationService
 from pandrator.web.ownership.job_identity import job_creation_ownership
 from pandrator.web.projects.models import Project
+from pandrator.web.repair.rejected_attempts import clear_rejected_attempts
 from pandrator.web.repair.voiceover_repair import (
     _load_groups,
     advance_timing,
@@ -2220,6 +2224,92 @@ class VoiceoverRepairTests(unittest.TestCase):
         self.assertEqual(self.revision_id, self.active())
         self.assertEqual("not_applied", self.repairs()[0]["repair_status"])
         self.assertEqual("added_delay", self.repairs()[0]["repair_reason"])
+
+    def test_what_a_rejected_repair_made_goes_when_history_does(self):
+        """Its passages, recordings and settings go; its outcome and the voiceover stay."""
+        self.plan()
+
+        def synth(text, *_args, **_kwargs):
+            is_child = text in (self.first, self.second)
+            return Sine(440).to_audio_segment(duration=16000 if is_child else 2000)
+
+        self.generate(synth)
+        attempt = self.repairs()[0]
+        self.assertEqual("not_applied", attempt["repair_status"])
+
+        def held():
+            with self.database.session() as session:
+                files = {
+                    self.paths.managed_path(path).is_file()
+                    for path in session.scalars(
+                        select(Artifact.relative_path).where(
+                            Artifact.state != "deleted",
+                            Artifact.id.in_(select(AudioTake.artifact_id)),
+                        )
+                    )
+                }
+                return {
+                    "blocks": session.scalar(
+                        select(func.count()).select_from(generation_blocks_table)
+                    ),
+                    "takes": session.scalar(select(func.count()).select_from(AudioTake)),
+                    "of the plan": [
+                        (block.id, block.text)
+                        for block in session.scalars(
+                            select(GenerationSegment)
+                            .where(GenerationSegment.plan_revision_id == self.revision_id)
+                            .order_by(GenerationSegment.ordinal)
+                        )
+                    ],
+                    "every file is there": files,
+                }
+
+        def audio_files():
+            return set((self.paths.sessions / self.record.storage_key).rglob("*.wav"))
+
+        before, files = held(), audio_files()
+        self.assertEqual(0, clear_rejected_attempts(self.database, self.paths, 30))
+        self.assertEqual(before, held())
+        with self.database.session() as session:
+            revision = session.get(GenerationPlanRevision, attempt["id"])
+            revision.created_at = utcnow() - timedelta(days=31)
+            run = session.scalar(
+                select(GenerationRun).where(GenerationRun.plan_revision_id == attempt["id"])
+            )
+            run_id, run.settings_snapshot_json = (
+                run.id,
+                {**run.settings_snapshot_json, "generation_audio_identities": {"a": "b" * 900}},
+            )
+        self.assertEqual(1, clear_rejected_attempts(self.database, self.paths, 30))
+        after = held()
+        self.assertEqual(before["of the plan"], after["of the plan"])
+        self.assertEqual({True}, after["every file is there"])
+        self.assertGreater(before["blocks"], len(before["of the plan"]))
+        self.assertEqual(len(after["of the plan"]), after["blocks"])
+        self.assertLess(after["takes"], before["takes"])
+        self.assertEqual(2, len(files - audio_files()))
+        with self.database.session() as session:
+            snapshot = session.get(GenerationRun, run_id).settings_snapshot_json
+            self.assertNotIn("generation_audio_identities", snapshot)
+            self.assertIn("tts", snapshot)
+        # The outcome is still in the history of repairs, and there is nothing left to do.
+        self.assertEqual(
+            [("not_applied", "added_delay")],
+            [(item["repair_status"], item["repair_reason"]) for item in self.repairs()],
+        )
+        version = self.history_run(self.run_id)["timing_repair"]["versions"][0]
+        self.assertTrue(version["audio_cleared"])
+        self.assertEqual(0, clear_rejected_attempts(self.database, self.paths, 30))
+
+    def test_an_accepted_repair_is_history_and_stays(self):
+        self.plan()
+        result, _calls = self.generate()
+        self.assertEqual(1, result.get("repaired_blocks"))
+        with self.database.session() as session:
+            session.execute(
+                update(GenerationPlanRevision).values(created_at=utcnow() - timedelta(days=99))
+            )
+        self.assertEqual(0, clear_rejected_attempts(self.database, self.paths, 30))
 
     def test_failure_keeps_original_plan_and_successful_original_run(self):
         self.plan()

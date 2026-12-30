@@ -14,6 +14,7 @@ from sqlalchemy import select
 
 from pandrator.web.artifacts.artifacts import ArtifactService
 from pandrator.web.db.database import Database
+from pandrator.web.db.job_execution import current_job_lease
 from pandrator.web.db.models import Artifact, ArtifactEdge, SessionStageSelection, utcnow
 from pandrator.web.jobs.jobs import Worker
 from pandrator.web.sessions.sessions import SessionService
@@ -677,13 +678,23 @@ def test_stale_video_attempt_cannot_overwrite_new_owner_output(video_publication
             # attempt picked before rendering. Use real artifact registration.
             path = case.output_dir / "video" / "Video_cleanup.mp4"
             path.write_bytes(b"new owner output")
-            artifact = case.artifacts.register(
-                path,
-                kind="export",
-                role="export",
-                session_id=case.session.id,
-                parent_ids=[case.source.id, case.speech.id],
+            lease = current_job_lease.set(
+                {
+                    "job_id": claim.id,
+                    "owner_id": "new",
+                    "lease_generation": claim.lease_generation,
+                }
             )
+            try:
+                artifact = case.artifacts.register(
+                    path,
+                    kind="export",
+                    role="export",
+                    session_id=case.session.id,
+                    parent_ids=[case.source.id, case.speech.id],
+                )
+            finally:
+                current_job_lease.reset(lease)
             winner.append((artifact.id, path, artifact.content_hash))
         return result
 

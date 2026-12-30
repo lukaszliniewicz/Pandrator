@@ -606,6 +606,8 @@ export type SourceAsset = {
   revision: number;
   reference_count: number;
   current_reference_count: number;
+  /** When a source in the trash is deleted by itself. */
+  purge_after?: string | null;
   created_at: string;
   updated_at: string;
 };
@@ -1882,6 +1884,8 @@ export type GenerationRun = {
       reason?: string | null;
       member_count?: number | null;
       source_block_ordinal?: number | null;
+      /** The recordings of an attempt that was not accepted go after a while. */
+      audio_cleared?: boolean;
       created_at?: string;
     }[];
   };

@@ -173,7 +173,7 @@
     try {
       await sourceApi.trash(item);
       message =
-        'Source moved to recoverable trash; its managed file was preserved.';
+        'Source moved to the trash. Its file stays until you delete it permanently.';
       await load();
     } catch (caught) {
       error = errorMessage(caught);
@@ -184,6 +184,22 @@
     try {
       await sourceApi.restore(item);
       message = 'Source restored.';
+      await load();
+    } catch (caught) {
+      error = errorMessage(caught);
+    }
+  }
+  async function remove(item: SourceAsset) {
+    if (
+      !window.confirm(
+        `Delete “${item.display_name}” permanently? Its file (${formatFileSize(item.size_bytes)}) is removed from the computer that runs Pandrator and cannot be restored.`
+      )
+    )
+      return;
+    error = '';
+    try {
+      await sourceApi.purge(item);
+      message = 'Source deleted.';
       await load();
     } catch (caught) {
       error = errorMessage(caught);
@@ -419,6 +435,11 @@
               >{/if}
           </div>
         {/if}
+        {#if item.state === 'trashed' && item.purge_after}<p
+            class="muted mt-3 text-xs"
+          >
+            Deleted for good after {new Date(item.purge_after).toLocaleString()}
+          </p>{/if}
         <div class="mt-4 flex gap-2">
           {#if item.artifact_id}<button
               onclick={() => {
@@ -436,12 +457,17 @@
             >{/if}{#if item.state === 'trashed'}<button
               onclick={() => restore(item)}
               class="action"><ArchiveRestore size={15} /> Restore</button
+            ><button
+              onclick={() => remove(item)}
+              title="Delete permanently"
+              aria-label={`Delete ${item.display_name} permanently`}
+              class="action danger"><Trash2 size={15} /></button
             >{:else}<button
               onclick={() => trash(item)}
               disabled={item.reference_count > 0}
               title={item.reference_count
                 ? `Detach ${item.reference_count} project attachment(s) first`
-                : 'Move to recoverable trash'}
+                : 'Move to trash'}
               class="action danger"><Trash2 size={15} /></button
             >{/if}
         </div>

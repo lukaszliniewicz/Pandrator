@@ -1,32 +1,43 @@
 """Disposable regression witnesses for transcription publication boundaries."""
 
 import json
+import os
 import threading
+import time
 import wave
+from contextlib import contextmanager
 from copy import deepcopy
+from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
-from sqlalchemy import inspect, select
+from sqlalchemy import func, inspect, select
 
 from pandrator.logic.cancellable_process import ProcessCancelled
 from pandrator.logic.dubbing.transcript_normalization import normalize_transcript
 from pandrator.web.artifacts.artifact_selection import selected_artifacts
 from pandrator.web.artifacts.artifacts import ArtifactService
 from pandrator.web.db.database import Database
+from pandrator.web.db.job_execution import current_job_lease
 from pandrator.web.db.models import (
     Artifact,
     ArtifactEdge,
     Document,
     DocumentRevision,
+    Job,
     Segment,
     SessionSource,
     SessionStageSelection,
     SourceAsset,
     TimedWord,
+    UsageEvent,
+    utcnow,
 )
+from pandrator.web.jobs.job_lease_fence import JobLeaseLost
 from pandrator.web.sessions.sessions import SessionService
+from pandrator.web.subtitles.subtitle_records import store_timed_words_in_session
+from pandrator.web.transcription.working_sound import remove_old_working_sound
 from pandrator.web.workflow.workflow_handlers import WorkflowHandlers
 from tests.web_test_support import prepare_web_test_data_root
 
@@ -349,35 +360,159 @@ def test_cancel_at_publication_preparation_preserves_previous_output(case):
     _assert_previous_preserved(case)
 
 
+def _word_storage(case, side_effect):
+    """Stand in for the storing of the words, which a plain transcription does in one step."""
+    if case.mode == "plain-asr":
+        return patch(
+            "pandrator.web.transcription.workflow_transcription.store_timed_words_in_session",
+            side_effect=side_effect,
+        )
+    return patch.object(case.handlers.subtitles, "store_timed_words", side_effect=side_effect)
+
+
+def _everything(case):
+    """How many rows there are, for a plain transcription that must leave nothing."""
+    with case.database.session() as session:
+        return {
+            model.__tablename__: session.scalar(select(func.count()).select_from(model))
+            for model in (Artifact, ArtifactEdge, Document, DocumentRevision, Segment, TimedWord)
+        }
+
+
 @pytest.mark.parametrize("case", ["caption-asr", "plain-asr", "ctc"], indirect=True)
 def test_cancel_after_native_word_storage_preserves_previous_output(case):
     event = threading.Event()
-    store = case.handlers.subtitles.store_timed_words
+    native = (
+        store_timed_words_in_session
+        if case.mode == "plain-asr"
+        else case.handlers.subtitles.store_timed_words
+    )
+    before = _everything(case)
     stored = []
 
     def store_then_cancel(*args, **kwargs):
-        count = store(*args, **kwargs)
-        stored.append((args[0], count))
+        count = native(*args, **kwargs)
+        stored.append(count)
         event.set()
         return count
 
-    with patch.object(case.handlers.subtitles, "store_timed_words", side_effect=store_then_cancel):
+    with _word_storage(case, store_then_cancel):
         with pytest.raises(ProcessCancelled):
             _run(case, event=event)
-    assert len(stored) == 1 and stored[0][1] == 2
-    with case.database.session() as session:
-        assert session.get(DocumentRevision, stored[0][0]) is not None
+    assert stored == [2]
+    assert (_everything(case) == before) is (case.mode == "plain-asr")
     _assert_previous_preserved(case)
 
 
 @pytest.mark.parametrize("case", ["caption-asr", "plain-asr"], indirect=True)
 def test_native_word_storage_failure_preserves_previous_output(case):
     error = RuntimeError("sentinel word storage failure")
-    with patch.object(case.handlers.subtitles, "store_timed_words", side_effect=error):
+    before = _everything(case)
+    with _word_storage(case, error):
         with pytest.raises(RuntimeError) as caught:
             _run(case)
     assert caught.value is error
+    assert (_everything(case) == before) is (case.mode == "plain-asr")
     _assert_previous_preserved(case)
+
+
+@contextmanager
+def _worker_that_lost_its_job(case):
+    with case.database.session() as session:
+        job = Job(
+            kind="workflow.transcribe",
+            workspace_id=session.get_one(Artifact, case.source.id).workspace_id,
+            payload_json={},
+            status="running",
+            lease_owner="the next worker",
+            lease_generation=2,
+            lease_expires_at=utcnow() + timedelta(minutes=5),
+        )
+        session.add(job)
+        session.flush()
+        job_id = job.id
+    lease = current_job_lease.set({"job_id": job_id, "owner_id": "late", "lease_generation": 1})
+    try:
+        yield
+    finally:
+        current_job_lease.reset(lease)
+
+
+@pytest.mark.parametrize("case", ["caption-asr", "plain-asr", "ctc"], indirect=True)
+def test_a_worker_that_lost_its_job_replaces_nothing(case):
+    before = _everything(case)
+    with _worker_that_lost_its_job(case), pytest.raises(JobLeaseLost):
+        _run(case)
+    assert _everything(case) == before
+    _assert_previous_preserved(case)
+
+
+@pytest.mark.parametrize("case", ["caption-asr", "plain-asr", "ctc"], indirect=True)
+@pytest.mark.parametrize("outcome", ["finished", "failed"])
+def test_no_sound_is_left_behind(case, outcome):
+    """An hour of recording leaves 115 MB, and nothing ever showed or removed it."""
+
+    def transcriber(folder, *_args, **_kwargs):
+        (folder / "recording.wav").write_bytes(b"sound")
+        (folder / "recording_vocals.wav").write_bytes(b"sound")
+        (folder / "recording.json").write_text("{}", encoding="utf-8")
+        return case.result
+
+    if outcome == "failed":
+        with _word_storage(case, RuntimeError("full")), pytest.raises(RuntimeError):
+            _run(case, transcriber=transcriber)
+    else:
+        _run(case, transcriber=transcriber)
+    folders = list(case.paths.sessions.glob("*/stage-runs/transcribe-*"))
+    assert folders
+    assert not [sound for folder in folders for sound in folder.rglob("*.wav")]
+
+
+def test_sound_of_earlier_versions_goes_after_a_week(case):
+    folder = case.paths.sessions / "a-project" / "stage-runs" / "transcribe-1"
+    folder.mkdir(parents=True)
+    old, young, named = (folder / f"{name}.wav" for name in ("old", "young", "named"))
+    for sound in (old, young, named):
+        sound.write_bytes(b"sound")
+    case.artifacts.register(named, kind="wav", role="upload", session_id=case.session.id)
+    ago = time.time() - 8 * 24 * 3600
+    for sound in (old, named):
+        os.utime(sound, (ago, ago))
+    assert remove_old_working_sound(case.database, case.paths) == len(b"sound")
+    assert [sound.exists() for sound in (old, young, named)] == [False, True, True]
+
+
+@pytest.mark.parametrize("case", ["caption-asr", "plain-asr"], indirect=True)
+@pytest.mark.parametrize("outcome", ["finished", "failed"])
+def test_what_a_cloud_service_was_paid_is_kept(case, outcome):
+    words = json.loads(case.raw_words_path.read_text(encoding="utf-8"))
+    words["metadata"] = {
+        "usage": {
+            "billable_audio_seconds": 3600,
+            "estimated_cost_usd": 0.36,
+            "cost_source": "published_list_price_estimate",
+        }
+    }
+    case.raw_words_path.write_text(json.dumps(words), encoding="utf-8")
+    result = None
+    if outcome == "failed":
+        with _word_storage(case, RuntimeError("full")), pytest.raises(RuntimeError):
+            _run(case)
+    else:
+        result = _run(case)
+    with case.database.session() as session:
+        (event,) = session.scalars(select(UsageEvent))
+        assert (event.stage, event.cost_usd) == ("transcription", 0.36)
+        assert event.raw_usage_json["estimated"] and event.raw_usage_json["commercial"]
+        if case.mode == "plain-asr":
+            assert event.artifact_id == (result["artifact_id"] if result else None)
+
+
+@pytest.mark.parametrize("case", ["plain-asr"], indirect=True)
+def test_a_model_on_this_computer_costs_nothing(case):
+    _run(case)
+    with case.database.session() as session:
+        assert session.scalar(select(func.count()).select_from(UsageEvent)) == 0
 
 
 @pytest.mark.parametrize("case", ["plain-asr"], indirect=True)
