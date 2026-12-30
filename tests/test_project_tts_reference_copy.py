@@ -317,7 +317,7 @@ def test_public_copy_of_saved_private_narrator_runs_for_member_without_source_ac
             settings={},
             segments=[{"text": "A copied narrator belongs to the workspace.", "language": "en"}],
         )
-    monkeypatch.setattr(handlers, "prepare_audio_cpp_voice_reference", no_library)
+    monkeypatch.setattr(handlers.voice_references, "prepare_audio_cpp", no_library)
     calls = transport(monkeypatch)
     admission = body(
         users.bob.post(

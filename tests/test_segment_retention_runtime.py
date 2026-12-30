@@ -148,8 +148,8 @@ def test_registered_segment_uses_retained_recording_after_library_fk_is_cleared(
         with execution_actor_scope(c.actor), r.f.case.database.snapshot_session() as session:
             assert plan_signature(session, c.plan["active_revision_id"]) == signature
         monkeypatch.setattr(
-            g.handlers,
-            "prepare_audio_cpp_voice_reference",
+            g.handlers.voice_references,
+            "prepare_audio_cpp",
             lambda *_a, **_k: pytest.fail("Saved segment reached the mutable library materializer"),
         )
         monkeypatch.setattr(

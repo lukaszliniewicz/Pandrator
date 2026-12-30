@@ -59,7 +59,7 @@ def test_legacy_matching_wav_is_reassembled_once_then_reused(case):
     handler = WorkflowHandlers(state.database, state.paths)
 
     def assemble():
-        return handler._ensure_export_generation_assembly(
+        return handler.delivery.ensure_assembly(
             session_id=state.record.id,
             generation_run_id=run_id,
             resolved_settings_snapshot=snapshot,

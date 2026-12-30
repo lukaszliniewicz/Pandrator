@@ -1315,7 +1315,7 @@ def test_real_mixed_selected_copy_member_assembly_and_partial_recast(
         "pandrator.web.plans.generation_audio_identity.voice_reference_index",
     ):
         monkeypatch.setattr(path, no_library)
-    monkeypatch.setattr(handlers, "prepare_audio_cpp_voice_reference", no_library)
+    monkeypatch.setattr(handlers.voice_references, "prepare_audio_cpp", no_library)
     preview = body(
         users.bob.post(
             f"/api/v1/sessions/{target}/generation-recast/preview",

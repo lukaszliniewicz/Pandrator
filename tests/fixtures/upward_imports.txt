@@ -144,5 +144,5 @@ pandrator.web.workflow.workflow_handlers -> pandrator.web.languages.project_expo
 pandrator.web.workflow.workflow_handlers -> pandrator.web.languages.translation_project_jobs
 pandrator.web.workflow.workflow_handlers -> pandrator.web.languages.translation_refresh
 pandrator.web.workflow.workflow_handlers -> pandrator.web.project_copy.copy_jobs
-pandrator.web.workflow.workflow_handlers -> pandrator.web.sessions.bundles
+pandrator.web.workflow.workflow_handlers -> pandrator.web.sessions.bundle_jobs
 pandrator.web.workflow.workflow_routes -> pandrator.web.sessions.sessions

@@ -145,19 +145,16 @@ class TtsCataloguePass2Tests(unittest.TestCase):
                 catalogue_service, "_previews", return_value=previews
             ) as preview_loader,
             mock.patch.object(
-                catalogue_service, "snapshot", wraps=catalogue_service.snapshot
-            ) as snapshot_loader,
+                catalogue_service, "internal_catalog", wraps=catalogue_service.internal_catalog
+            ) as catalogue_loader,
         ):
             payload = self._payload(
                 self.client.get("/api/v1/voice-catalog?kind=provider&service_id=openai&model=tts-1")
             )
             profile_loader.assert_not_called()
             preview_loader.assert_called_once_with(workspace_id=workspace_id)
-            snapshot_loader.assert_called_once()
-            snapshot_arguments = snapshot_loader.call_args.kwargs
-            self.assertFalse(snapshot_arguments["refresh"])
-            self.assertFalse(snapshot_arguments["include_profiles"])
-            self.assertEqual(workspace_id, snapshot_arguments["workspace_id"])
+            catalogue_loader.assert_called_once()
+            self.assertEqual(workspace_id, catalogue_loader.call_args.kwargs["workspace_id"])
         alloy = next(item for item in payload["items"] if item["id"] == "alloy")
         self.assertEqual("provider-preview", alloy["preview_artifact_id"])
 

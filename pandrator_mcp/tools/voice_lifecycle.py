@@ -441,6 +441,7 @@ def voice_catalog(runtime: McpRuntime, arguments: VoiceCatalogInput) -> dict[str
             "catalog_revision",
             "total",
             "next_cursor",
+            "cursor_reset",
         )
         + envelope_fields
         if key in payload

@@ -110,13 +110,14 @@ def submit(case, *, key=None, name="editor", subject=None):
 def synthetic_worker(case, monkeypatch, *, synthesis=None):
     handlers = case.services.workflow_handlers
     monkeypatch.setattr(
-        handlers, "_tts_urls", lambda _settings: {"kobold_qwen_base_url": "fake://qwen"}
+        "pandrator.web.generation.voice_previews.speech_service_urls",
+        lambda _settings: {"kobold_qwen_base_url": "fake://qwen"},
     )
     prepare = Mock(side_effect=lambda settings, **_kwargs: settings)
     ensure = Mock()
     synthesize = Mock(side_effect=synthesis or (lambda *_args, **_kwargs: AudioSegment.silent(25)))
-    monkeypatch.setattr(handlers, "prepare_audio_cpp_voice_reference", prepare)
-    monkeypatch.setattr(handlers, "_ensure_qwen_cloned_voice", ensure)
+    monkeypatch.setattr(handlers.voice_references, "prepare_audio_cpp", prepare)
+    monkeypatch.setattr(handlers.voice_references, "require_qwen_voice", ensure)
     monkeypatch.setattr(handlers.tts_providers, "synthesize", synthesize)
     worker = Worker(
         case.services.jobs, "synthetic-private-preview", {"tts.preview": handlers.preview_tts_voice}
@@ -601,7 +602,7 @@ def test_legacy_unpinned_reference_revocation_fails_closed(case, monkeypatch):
 
     worker, _, ensure, synthesize = synthetic_worker(case, monkeypatch)
     monkeypatch.setattr(
-        case.services.workflow_handlers, "prepare_audio_cpp_voice_reference", prepare
+        case.services.workflow_handlers.voice_references, "prepare_audio_cpp", prepare
     )
     assert worker.run_once()
     completed = case.services.jobs.get(identifier)

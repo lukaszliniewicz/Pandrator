@@ -97,6 +97,205 @@ TAXONOMY = {
 
 _EVIDENCE = {"source": "provider", "status": "described"}
 
+# Named harmless fields copied out of the built service catalogue. Anything
+# else on a service, model or voice record (request parameters, credentials,
+# private paths) never reaches a voice answer.
+_PROVENANCE_FIELDS = ("source", "scope", "service_id", "checked_at", "complete", "error")
+_SERVICE_SCALARS = (
+    "name",
+    "adapter",
+    "available",
+    "health_checked_at",
+    "availability_reason",
+    "supports_voice_cloning",
+    "voice_reference_text",
+    "default_model",
+)
+_MODEL_SCALARS = ("id", "family", "voice_mode", "reference_text", "usage_note")
+_EXPRESSIVE_SCALARS = ("voice_design", "instructions", "status")
+_VOICE_SCALARS = (
+    "id",
+    "voice_id",
+    "name",
+    "display_name",
+    "description",
+    "gender",
+    "locale",
+    "language_code",
+    "language",
+    "accent",
+    "expire_time",
+    "type",
+    "model",
+    "pandrator_preset",
+)
+_PREVIEW_FIELDS = (
+    "artifact_id",
+    "service_id",
+    "model",
+    "voice",
+    "language",
+    "preview_text",
+    "updated_at",
+)
+
+
+def _safe_scalar(value: Any) -> bool:
+    return value is None or isinstance(value, (str, bool, int, float))
+
+
+def _safe_languages(values: Any) -> list[Any] | None:
+    if not isinstance(values, list):
+        return None
+    result: list[Any] = []
+    for entry in values:
+        if isinstance(entry, str) and entry.strip():
+            result.append(entry)
+        elif isinstance(entry, dict):
+            codes = {
+                key: entry[key]
+                for key in ("id", "code", "language_id")
+                if isinstance(entry.get(key), str) and entry[key].strip()
+            }
+            if codes:
+                result.append(codes)
+    return result
+
+
+def _safe_expressive(value: Any) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        return {}
+    result: dict[str, Any] = {}
+    for key in _EXPRESSIVE_SCALARS:
+        if key in value and _safe_scalar(value[key]):
+            result[key] = value[key]
+    if isinstance(value.get("voice_design"), bool):
+        result["voice_design"] = value["voice_design"]
+    if isinstance(value.get("instruction_scope"), list):
+        result["instruction_scope"] = [
+            item for item in value["instruction_scope"] if isinstance(item, str) and item.strip()
+        ]
+    if isinstance(value.get("event_tags"), dict):
+        result["event_tags"] = {
+            key: None for key in value["event_tags"] if isinstance(key, str) and key.strip()
+        }
+    return result
+
+
+def _safe_model(model: Any) -> dict[str, Any]:
+    if not isinstance(model, dict):
+        return {}
+    result: dict[str, Any] = {}
+    for key in _MODEL_SCALARS:
+        if key in model and _safe_scalar(model[key]):
+            result[key] = model[key]
+    for key in ("languages", "supported_languages"):
+        if key in model and (languages := _safe_languages(model[key])) is not None:
+            result[key] = languages
+    if isinstance(model.get("license"), dict):
+        result["license"] = {
+            key: model["license"][key]
+            for key in ("name", "url", "commercial_use")
+            if key in model["license"] and _safe_scalar(model["license"][key])
+        }
+    if isinstance(model.get("expressive_capabilities"), dict):
+        result["expressive_capabilities"] = _safe_expressive(model["expressive_capabilities"])
+    return result
+
+
+def _safe_voice_record(record: Any) -> Any:
+    if not isinstance(record, dict):
+        return record
+    result: dict[str, Any] = {}
+    for key in _VOICE_SCALARS:
+        if key in record and _safe_scalar(record[key]):
+            result[key] = record[key]
+    if isinstance(record.get("profile"), dict):
+        # normalized_profile validates against the strict VoiceProfile schema.
+        result["profile"] = record["profile"]
+    if isinstance(record.get("labels"), dict):
+        result["labels"] = {
+            key: record["labels"][key]
+            for key in ("gender", "language", "accent")
+            if isinstance(record["labels"].get(key), str)
+        }
+    for key in ("languages", "supported_languages"):
+        if key in record and (languages := _safe_languages(record[key])) is not None:
+            result[key] = languages
+    return result
+
+
+def safe_catalog_view(catalog: dict[str, Any]) -> dict[str, Any]:
+    """Project a built service catalogue onto the named fields voice answers use."""
+
+    services: list[dict[str, Any]] = []
+    for service in catalog.get("services") or []:
+        if not isinstance(service, dict):
+            continue
+        row: dict[str, Any] = {"id": str(service.get("id") or "")}
+        for key in _SERVICE_SCALARS:
+            if key in service and _safe_scalar(service[key]):
+                row[key] = service[key]
+        for key in ("models", "managed_google_voice_ids"):
+            if isinstance(service.get(key), list):
+                row[key] = [str(item) for item in service[key]]
+        for key in ("languages", "supported_languages"):
+            if key in service and (languages := _safe_languages(service[key])) is not None:
+                row[key] = languages
+        if isinstance(service.get("catalogue"), dict):
+            row["catalogue"] = {
+                key: service["catalogue"][key]
+                for key in _PROVENANCE_FIELDS
+                if key in service["catalogue"] and _safe_scalar(service["catalogue"][key])
+            }
+        if isinstance(service.get("model_catalog"), list):
+            row["model_catalog"] = [
+                _safe_model(item) for item in service["model_catalog"] if isinstance(item, dict)
+            ]
+        if isinstance(service.get("model_voice_modes"), dict):
+            row["model_voice_modes"] = {
+                str(key): value
+                for key, value in service["model_voice_modes"].items()
+                if isinstance(value, str)
+            }
+        if isinstance(service.get("expressive_capabilities"), dict):
+            row["expressive_capabilities"] = {
+                str(key): _safe_expressive(value)
+                for key, value in service["expressive_capabilities"].items()
+                if isinstance(value, dict)
+            }
+        if isinstance(service.get("voice_catalogues"), dict):
+            row["voice_catalogues"] = {
+                str(key): (
+                    [_safe_voice_record(item) for item in items]
+                    if isinstance(items, list)
+                    else [
+                        {"id": voice, **_safe_voice_record(meta)} for voice, meta in items.items()
+                    ]
+                    if isinstance(items, dict)
+                    else []
+                )
+                for key, items in service["voice_catalogues"].items()
+            }
+        if isinstance(service.get("voices"), list):
+            row["voices"] = [_safe_voice_record(item) for item in service["voices"]]
+        if isinstance(service.get("voice_metadata"), dict):
+            row["voice_metadata"] = {
+                str(key): _safe_voice_record(value)
+                for key, value in service["voice_metadata"].items()
+            }
+        services.append(row)
+    previews = [
+        {
+            key: preview[key]
+            for key in _PREVIEW_FIELDS
+            if key in preview and _safe_scalar(preview[key])
+        }
+        for preview in catalog.get("previews", [])
+        if isinstance(preview, dict)
+    ]
+    return {"services": services, "previews": previews}
+
 
 def normalized_profile(raw: Any) -> dict[str, Any]:
     try:
@@ -241,6 +440,16 @@ def _compatibility_payload(
     has_observation = isinstance(checked_at, str) and bool(checked_at)
     available = service.get("available")
     reason = service.get("availability_reason")
+    provenance = service.get("catalogue")
+    catalogue = (
+        {
+            key: provenance[key]
+            for key in _PROVENANCE_FIELDS
+            if key in provenance and _safe_scalar(provenance[key])
+        }
+        if isinstance(provenance, dict)
+        else None
+    )
     return VoiceCompatibility(
         service_id=service_id,
         model=model_id,
@@ -252,7 +461,7 @@ def _compatibility_payload(
         supported_languages=languages,
         service_available=available if has_observation and type(available) is bool else None,
         health_checked_at=checked_at if has_observation else None,
-        catalogue=service.get("catalogue") if isinstance(service.get("catalogue"), dict) else None,
+        catalogue=catalogue,
         availability_reason=reason if has_observation and isinstance(reason, str) else None,
     ).model_dump()
 
@@ -330,6 +539,37 @@ def catalog_entries(
             memberships.setdefault(member["key"], []).append(
                 {"id": collection["id"], "name": collection["name"]}
             )
+    # One build of each service's model projections for the whole page of
+    # entries, with no cache surviving this call.
+    model_cache: dict[str, list[dict[str, Any]]] = {}
+    listed_cache: dict[str, list[str]] = {}
+    modes_cache: dict[tuple[str, str], dict[str, Any]] = {}
+    languages_cache: dict[tuple[str, str], list[str]] = {}
+
+    def models_for(service: dict[str, Any]) -> list[dict[str, Any]]:
+        service_id = str(service["id"])
+        if service_id not in model_cache:
+            model_cache[service_id] = catalog_models(service)
+        return model_cache[service_id]
+
+    def listed_for(service: dict[str, Any]) -> list[str]:
+        service_id = str(service["id"])
+        if service_id not in listed_cache:
+            listed_cache[service_id] = listed_models(service)
+        return listed_cache[service_id]
+
+    def modes_for(service: dict[str, Any], model: dict[str, Any]) -> dict[str, Any]:
+        key = (str(service["id"]), str(model["id"]))
+        if key not in modes_cache:
+            modes_cache[key] = model_modes(service, model)
+        return dict(modes_cache[key])
+
+    def languages_for(service: dict[str, Any], model: dict[str, Any]) -> list[str]:
+        key = (str(service["id"]), str(model["id"]))
+        if key not in languages_cache:
+            languages_cache[key] = supported_languages(service, model)
+        return list(languages_cache[key])
+
     entries = []
     for voice in managed:
         ref = VoiceReference(kind="managed", voice_id=voice["id"])
@@ -349,8 +589,8 @@ def catalog_entries(
         compatibility = []
         for service in services:
             registration = (metadata.get("providers") or {}).get(service["id"]) or {}
-            for model in catalog_models(service):
-                modes = model_modes(service, model)
+            for model in models_for(service):
+                modes = modes_for(service, model)
                 google_design = (
                     service["id"] in {"gemini", "vertex_ai"}
                     and model["id"] in GOOGLE_VOICE_DESIGN_MODELS
@@ -381,7 +621,7 @@ def catalog_entries(
                             and status != "scope_mismatch",
                             voice=registration.get("voice_id"),
                             modes=modes,
-                            languages=supported_languages(service, model),
+                            languages=languages_for(service, model),
                         )
                     )
                     continue
@@ -413,7 +653,7 @@ def catalog_entries(
                     if service.get("available") is True
                     else "unknown"
                 )
-                if status == "ready" and model["id"] not in listed_models(service):
+                if status == "ready" and model["id"] not in listed_for(service):
                     provenance = service.get("catalogue")
                     complete = (
                         isinstance(provenance, dict)
@@ -443,7 +683,7 @@ def catalog_entries(
                         },
                         voice=registration.get("voice_id"),
                         modes=modes,
-                        languages=supported_languages(service, model),
+                        languages=languages_for(service, model),
                     )
                 )
         entries.append(
@@ -478,8 +718,8 @@ def catalog_entries(
             }
         )
     for service in services:
-        for model in catalog_models(service):
-            modes = model_modes(service, model)
+        for model in models_for(service):
+            modes = modes_for(service, model)
             if not modes["prebuilt"] and not modes["cloning"]:
                 continue
             catalogues = service.get("voice_catalogues") or {}
@@ -515,7 +755,7 @@ def catalog_entries(
                 )
                 key = canonical_voice_key(ref)
                 category, description, profile = _provider_profile(service, model, voice, metadata)
-                languages = supported_languages(service, model)
+                languages = languages_for(service, model)
                 if metadata.get("pandrator_preset") and metadata.get("supported_languages"):
                     languages = [
                         language
@@ -532,7 +772,7 @@ def catalog_entries(
                     profile = normalized_profile(override["profile"])
                 status = (
                     "ready"
-                    if service.get("available") is True and model["id"] in listed_models(service)
+                    if service.get("available") is True and model["id"] in listed_for(service)
                     else "unavailable"
                     if service.get("available") is False
                     else "unknown"
@@ -587,16 +827,22 @@ def _digest(value: Any) -> str:
 def query_catalog(entries: list[dict[str, Any]], query: VoiceCatalogQuery) -> dict[str, Any]:
     params = query.model_dump(exclude={"cursor", "limit"})
     fingerprint = _digest(params)
-    revision = _digest(entries)
+    revision = _digest([(i["key"], i["name"], i["revision"]) for i in entries])
     offset = 0
+    cursor_reset = False
     if query.cursor:
         try:
             cursor = json.loads(base64.urlsafe_b64decode(query.cursor.encode()).decode())
-            if cursor["query"] != fingerprint or cursor["revision"] != revision:
+            if cursor["query"] != fingerprint:
                 raise ValueError("The catalog or filters changed. Restart the search.")
-            offset = cursor["offset"]
-            if type(offset) is not int or offset < 0:
-                raise ValueError("Invalid catalog cursor.")
+            if cursor["revision"] != revision:
+                # Health observations and discovery timestamps expire while a
+                # page is open; that must not break a harmless page two.
+                cursor_reset = True
+            else:
+                offset = cursor["offset"]
+                if type(offset) is not int or offset < 0:
+                    raise ValueError("Invalid catalog cursor.")
         except (KeyError, TypeError, json.JSONDecodeError, UnicodeError) as error:
             raise ValueError("Invalid catalog cursor.") from error
     tokens = query.query.casefold().split()
@@ -604,15 +850,14 @@ def query_catalog(entries: list[dict[str, Any]], query: VoiceCatalogQuery) -> di
     for original in entries:
         if query.kind != "all" and original["kind"] != query.kind:
             continue
-        item = deepcopy(original)
-        profile = item["profile"]
+        profile = original["profile"]
         if query.collection_id and not any(
-            c["id"] == query.collection_id for c in item["collections"]
+            c["id"] == query.collection_id for c in original["collections"]
         ):
             continue
-        if query.origin and item["origin"] != query.origin:
+        if query.origin and original["origin"] != query.origin:
             continue
-        if query.voice_category and item["voice_category"] != query.voice_category:
+        if query.voice_category and original["voice_category"] != query.voice_category:
             continue
         if query.pitch and profile.get("pitch") != query.pitch:
             continue
@@ -663,7 +908,7 @@ def query_catalog(entries: list[dict[str, Any]], query: VoiceCatalogQuery) -> di
             continue
         compatibility = [
             c
-            for c in item["compatibility"]
+            for c in original["compatibility"]
             if (
                 not query.service_id
                 or normalize_service_id(c["service_id"]) == normalize_service_id(query.service_id)
@@ -692,10 +937,10 @@ def query_catalog(entries: list[dict[str, Any]], query: VoiceCatalogQuery) -> di
             continue
         searchable = " ".join(
             [
-                item["id"],
-                item["name"],
-                item["description"],
-                item["voice_category"],
+                original["id"],
+                original["name"],
+                original["description"],
+                original["voice_category"],
                 str(profile.get("pitch") or ""),
                 str(profile.get("perceived_age") or ""),
                 *profile["textures"],
@@ -720,8 +965,7 @@ def query_catalog(entries: list[dict[str, Any]], query: VoiceCatalogQuery) -> di
             ]
         ):
             continue
-        item["compatibility"] = compatibility
-        item["match_reasons"] = [
+        match_reasons = [
             f"{label}: {value}"
             for label, value in [
                 ("Language", query.language),
@@ -736,19 +980,26 @@ def query_catalog(entries: list[dict[str, Any]], query: VoiceCatalogQuery) -> di
             ]
             if value
         ]
-        item["match_reasons"] += ["Reviewed trait evidence"] if query.reviewed_only else []
+        match_reasons += ["Reviewed trait evidence"] if query.reviewed_only else []
         if query.language and not linguistic:
-            item["match_reasons"].append(
+            match_reasons.append(
                 "Language supported by renderer; this voice's accent is unreviewed"
             )
-        results.append(item)
-    results.sort(key=lambda i: (i["name"].casefold(), i["key"]))
+        results.append((original, compatibility, match_reasons))
+    results.sort(key=lambda row: (row[0]["name"].casefold(), row[0]["key"]))
     if query.sort in {"recently_added", "recently_updated"}:
         field = "created_at" if query.sort == "recently_added" else "updated_at"
-        results.sort(key=lambda i: i.get(field) or "", reverse=True)
+        results.sort(key=lambda row: row[0].get(field) or "", reverse=True)
     elif query.sort == "relevance" and tokens:
-        results.sort(key=lambda i: sum(t in i["name"].casefold() for t in tokens), reverse=True)
-    page = results[offset : offset + query.limit]
+        results.sort(
+            key=lambda row: sum(t in row[0]["name"].casefold() for t in tokens), reverse=True
+        )
+    page = []
+    for original, compatibility, match_reasons in results[offset : offset + query.limit]:
+        item = deepcopy(original)
+        item["compatibility"] = deepcopy(compatibility)
+        item["match_reasons"] = match_reasons
+        page.append(item)
     next_offset = offset + len(page)
     cursor = (
         base64.urlsafe_b64encode(
@@ -764,7 +1015,7 @@ def query_catalog(entries: list[dict[str, Any]], query: VoiceCatalogQuery) -> di
     facets["language"] = dict(
         Counter(lang["language"] for i in entries for lang in i["profile"]["languages"])
     )
-    return {
+    response: dict[str, Any] = {
         "schema_version": "1",
         "catalog_revision": revision,
         "items": page,
@@ -773,3 +1024,6 @@ def query_catalog(entries: list[dict[str, Any]], query: VoiceCatalogQuery) -> di
         "facets": facets,
         "taxonomy": TAXONOMY,
     }
+    if cursor_reset:
+        response["cursor_reset"] = "The catalog changed; showing the first page."
+    return response

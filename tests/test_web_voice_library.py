@@ -137,7 +137,7 @@ class VoiceLibraryApiTests(unittest.TestCase):
                     threading.Event(),
                 )
                 self.assertTrue(linked["linked"])
-                prepared = handler.prepare_audio_cpp_voice_reference(
+                prepared = handler.voice_references.prepare_audio_cpp(
                     {
                         "service": "audio_cpp",
                         "xtts_model": "qwen3_tts_1_7b_base_q8_0",
@@ -211,7 +211,7 @@ class VoiceLibraryApiTests(unittest.TestCase):
                 entry = catalog_entries([payload], {"services": [service]}, [])[0]
                 self.assertEqual("too_long", entry["compatibility"][0]["status"])
                 with self.assertRaises(ValueError) as legacy:
-                    handler.prepare_audio_cpp_voice_reference(
+                    handler.voice_references.prepare_audio_cpp(
                         {
                             "service": "audio_cpp",
                             "xtts_model": "qwen3_tts_1_7b_base_q8_0",
@@ -1550,7 +1550,7 @@ class VoiceProviderPublishTests(unittest.TestCase):
                 upload.assert_not_called()
                 self.assertTrue(linked["linked"])
 
-                prepared = handler.prepare_audio_cpp_voice_reference(
+                prepared = handler.voice_references.prepare_audio_cpp(
                     {
                         "service": "audio_cpp",
                         "xtts_model": "qwen3_tts_1_7b_base_q8_0",
@@ -1564,11 +1564,11 @@ class VoiceProviderPublishTests(unittest.TestCase):
                 self.assertTrue(
                     prepared["audio_cpp_voice_ref"]["data"].startswith("data:audio/wav;base64,")
                 )
-                self.assertEqual(1, len(handler._audio_cpp_voice_ref_cache))
+                self.assertEqual(1, len(handler.voice_references._encoded))
 
                 for model in ("voxcpm2_q8_0", "fireredtts3_base_q8_0"):
                     with self.subTest(model=model):
-                        clone_settings = handler.prepare_audio_cpp_voice_reference(
+                        clone_settings = handler.voice_references.prepare_audio_cpp(
                             {
                                 "service": "audio.cpp",
                                 "model": model,
@@ -1680,7 +1680,7 @@ class VoiceProviderPublishTests(unittest.TestCase):
                         stored.metadata_json.get("providers", {}),
                     )
 
-                prepared = handler.prepare_audio_cpp_voice_reference(
+                prepared = handler.voice_references.prepare_audio_cpp(
                     {
                         "service": tts_handler.OPENAI_COMPAT_SERVICE,
                         "openai_audio_endpoint": "audio-cpp-experimental",
@@ -2023,7 +2023,7 @@ class VoiceProviderPublishTests(unittest.TestCase):
                     with self.assertRaisesRegex(
                         ValueError, "Qwen voice 'My_narrator'.*Voice Library"
                     ):
-                        handler._ensure_qwen_cloned_voice(
+                        handler.voice_references.require_qwen_voice(
                             {
                                 "service": "Qwen3 TTS",
                                 "model": "Voice Cloning",
@@ -2050,7 +2050,7 @@ class VoiceProviderPublishTests(unittest.TestCase):
                     ),
                     self.assertRaisesRegex(ValueError, "Add a voice with a recording"),
                 ):
-                    handler._ensure_qwen_cloned_voice(
+                    handler.voice_references.require_qwen_voice(
                         {
                             "service": "Qwen3 TTS",
                             "model": "Voice Cloning",

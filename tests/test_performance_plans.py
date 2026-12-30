@@ -930,7 +930,7 @@ def test_usage_initialization_failure_preserves_error_and_releases_lease(case, f
             "pandrator.logic.llm_handler.chat_completion_with_metadata",
             side_effect=_llm_response,
         ) as provider,
-        patch.object(handlers, "_record_usage", wraps=handlers._record_usage) as accounting,
+        patch.object(handlers.usage, "record", wraps=handlers.usage.record) as accounting,
     ):
         with pytest.raises(RuntimeError, match="^Usage initialization failed$"):
             plans.run_analysis(handlers, payload, lambda *args: None, threading.Event())
@@ -982,7 +982,7 @@ def test_progress_failure_releases_only_its_owned_analysis_lease(case, replaceme
             return_value=(SimpleNamespace(provider_configs=[]), "local/test"),
         ),
         patch("pandrator.logic.llm_handler.chat_completion_with_metadata") as provider,
-        patch.object(handlers, "_record_usage") as accounting,
+        patch.object(handlers.usage, "record") as accounting,
     ):
         with pytest.raises(RuntimeError, match="^Progress update failed$"):
             plans.run_analysis(handlers, payload, fail_progress, threading.Event())
@@ -3018,14 +3018,14 @@ def test_an_edit_that_fits_keeps_a_locked_entry_locked(case):
 
 
 def test_a_later_edit_heals_a_plan_an_earlier_edit_left_stale(case):
-    from pandrator.web.generation import workspace
+    from pandrator.web.generation import generation_segment_edits
 
     _planned_book(case)
     revision = case["revision_id"]
     blocks = _active_plan(case)[1]
     first_text = "Yet this reverse would be temporary."
     second_text = "Membership tripled soon afterwards."
-    with patch.object(workspace, "follow_block_edits", lambda *args, **kwargs: None):
+    with patch.object(generation_segment_edits, "follow_block_edits", lambda *args, **kwargs: None):
         _text_edit(case, blocks[1], first_text)
     revision_now, blocks_now, plan = _active_plan(case)
     assert revision_now == revision

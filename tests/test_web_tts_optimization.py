@@ -318,7 +318,7 @@ class TtsOptimizationHandlerTests(unittest.TestCase):
                 session_id=self.session.id,
                 parent_ids=[parent.id] if parent else [],
             )
-            handlers._store_srt_document(
+            handlers.subtitles.store_srt_document(
                 self.session.id,
                 artifact,
                 "tts_optimization" if parent else "transcription",
@@ -470,7 +470,7 @@ class TtsOptimizationHandlerTests(unittest.TestCase):
         case = self._publication_case()
         failure = RuntimeError("fixture native document failure")
         with (
-            mock.patch.object(case.handlers, "_store_srt_document", side_effect=failure),
+            mock.patch.object(case.handlers.subtitles, "store_srt_document", side_effect=failure),
             self.assertRaises(RuntimeError) as caught,
         ):
             self._run_publication(case)
@@ -487,7 +487,7 @@ class TtsOptimizationHandlerTests(unittest.TestCase):
                 event.set()
 
         with (
-            mock.patch.object(case.handlers, "_store_srt_document") as store,
+            mock.patch.object(case.handlers.subtitles, "store_srt_document") as store,
             self.assertRaisesRegex(ProcessCancelled, "Speech optimization was canceled\\."),
         ):
             self._run_publication(case, event=event, progress=progress)
@@ -498,7 +498,7 @@ class TtsOptimizationHandlerTests(unittest.TestCase):
     def test_srt_cancellation_after_native_storage_preserves_previous_output(self):
         case = self._publication_case()
         event = threading.Event()
-        native = case.handlers._store_srt_document
+        native = case.handlers.subtitles.store_srt_document
 
         def store(*args, **kwargs):
             self.assertEqual("tts_optimization_candidate", args[1].role)
@@ -510,7 +510,7 @@ class TtsOptimizationHandlerTests(unittest.TestCase):
             return receipt
 
         with (
-            mock.patch.object(case.handlers, "_store_srt_document", side_effect=store),
+            mock.patch.object(case.handlers.subtitles, "store_srt_document", side_effect=store),
             self.assertRaisesRegex(ProcessCancelled, "Speech optimization was canceled\\."),
         ):
             self._run_publication(case, event=event)
@@ -620,7 +620,9 @@ class TtsOptimizationHandlerTests(unittest.TestCase):
             source_path, kind="srt", role="transcription", session_id=self.session.id
         )
         handlers = WorkflowHandlers(self.database, self.paths)
-        handlers._store_srt_document(self.session.id, source, "transcription", language="en")
+        handlers.subtitles.store_srt_document(
+            self.session.id, source, "transcription", language="en"
+        )
         planned = SimpleNamespace(
             results=[
                 SimpleNamespace(
@@ -658,7 +660,9 @@ class TtsOptimizationHandlerTests(unittest.TestCase):
         with (
             mock.patch.object(handlers, "_with_database_llm_settings", return_value=hydrated),
             mock.patch.object(
-                handlers, "_store_srt_document", wraps=handlers._store_srt_document
+                handlers.subtitles,
+                "store_srt_document",
+                wraps=handlers.subtitles.store_srt_document,
             ) as store_document,
             mock.patch(
                 "pandrator.web.plans.speech_planning.plan_speech_text_batch",

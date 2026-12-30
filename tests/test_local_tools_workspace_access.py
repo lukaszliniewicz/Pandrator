@@ -619,7 +619,6 @@ def test_actorless_model_upload_denies_before_workspace_queries_or_effects(monke
 
     monkeypatch.setattr(policy, "initial_personal_workspace", owner)
     monkeypatch.setattr(policy, "voice_execution_workspace", roots)
-    monkeypatch.setattr(workflow_voice, "voice_execution_workspace", roots, raising=False)
     context = SimpleNamespace(
         database=SimpleNamespace(
             session=lambda: nullcontext(session),

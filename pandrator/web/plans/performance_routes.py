@@ -396,7 +396,7 @@ def register_performance_routes(app, context) -> None:
                 {"tts": {key: value for key, value in choices.items() if value is not None}},
             )
             with services.database.session() as session:
-                project_access = require_session_access(
+                require_session_access(
                     session, guards.access_context(), session_id, ProjectAction.READ
                 )
                 plan = plans.get_plan(session, session_id, plan_id)
@@ -480,29 +480,7 @@ def register_performance_routes(app, context) -> None:
                         and plan.status == "adopted",
                     ),
                 }
-                model = result["capabilities"].get("model")
-                backend = result["capabilities"].get("backend")
-                catalogue_settings = services.tts_catalogue._settings(
-                    db_session=session, workspace_id=project_access.workspace_id
-                )
-            catalogue, _ = services.tts_catalogue.snapshot(
-                refresh=False,
-                view="compact",
-                include_profiles=False,
-                workspace_id=project_access.workspace_id,
-                settings_snapshot=catalogue_settings,
-                approved_only=True,
-                allow_host_adc=False,
-            )
-            service = next(
-                (item for item in catalogue.get("services", []) if item.get("id") == backend), None
-            )
-            ready = bool(
-                service and service.get("available") and model in (service.get("models") or [])
-            )
             result["readiness"] = {
-                "model_available": ready,
-                "status": "ready" if ready else "unavailable_or_unverified",
                 "compilation_only": True,
                 "acoustic_compliance": "not_tested",
             }

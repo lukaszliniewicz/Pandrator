@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 
 from pandrator.runtime import DataPaths
 
+from ..accounts.models import Workspace
 from ..artifacts.artifacts import ArtifactService, sha256_file
 from ..cast.speech_input_contracts import (
     AUDIO_CPP_MAX_REFERENCE_SECONDS,
@@ -28,6 +29,7 @@ from ..db.database import Database
 from ..db.models import Artifact, User, Voice, VoiceSample, utcnow
 from ..ownership.voice_identity import (
     voice_creation_workspace,
+    voice_sample_ownership_bundle,
     voice_sample_workspace,
     voice_workspace,
 )
@@ -156,8 +158,11 @@ def sample_file_status(
     session: Session,
     paths: DataPaths,
     sample: VoiceSample,
+    *,
+    checked_owner: bool = False,
 ) -> tuple[str, Path | None]:
-    voice_sample_workspace(session, sample)
+    if not checked_owner:
+        voice_sample_workspace(session, sample)
     artifact = session.get(Artifact, sample.artifact_id)
     if artifact is None or artifact.state == "deleted":
         return "missing", None
@@ -230,10 +235,17 @@ def voice_payload(
     *,
     samples: list[VoiceSample] | None = None,
     workspace_id: str | None = None,
+    checked_workspace: Workspace | None = None,
+    artifacts_by_id: Mapping[str, Artifact] | None = None,
 ) -> dict[str, Any]:
     """Return a voice while deriving stale provider state from local files."""
 
-    workspace = voice_workspace(session, voice, workspace_id=workspace_id)
+    workspace = (
+        checked_workspace
+        if checked_workspace is not None
+        else voice_workspace(session, voice, workspace_id=workspace_id)
+    )
+    checked_owner = checked_workspace is not None
     if samples is None:
         sample_rows = session.execute(
             select(VoiceSample, Artifact)
@@ -245,9 +257,12 @@ def voice_payload(
     for sample in samples:
         if sample.voice_id != voice.id:
             raise ValueError("A voice sample belongs to another voice.")
-        voice_sample_workspace(session, sample, workspace_id=workspace.id)
+        if not checked_owner:
+            voice_sample_workspace(session, sample, workspace_id=workspace.id)
     available_ids = {
-        sample.id for sample in samples if sample_file_status(session, paths, sample)[0] == "ready"
+        sample.id
+        for sample in samples
+        if sample_file_status(session, paths, sample, checked_owner=checked_owner)[0] == "ready"
     }
     newest_available_sample = next(
         (sample for sample in samples if sample.id in available_ids),
@@ -256,7 +271,9 @@ def voice_payload(
     newest_available = newest_available_sample.id if newest_available_sample else None
     sample_duration_seconds = None
     if newest_available_sample is not None:
-        status, sample_path = sample_file_status(session, paths, newest_available_sample)
+        status, sample_path = sample_file_status(
+            session, paths, newest_available_sample, checked_owner=checked_owner
+        )
         if status == "ready" and sample_path is not None:
             sample_duration_seconds = voice_sample_duration_seconds(sample_path)
     metadata = deepcopy(voice.metadata_json or {})
@@ -290,7 +307,9 @@ def voice_payload(
         (sample.artifact_id for sample in samples if sample.id == newest_available),
         None,
     )
-    source = session.get(Artifact, preferred_artifact) if preferred_artifact else None
+    source = (artifacts_by_id or {}).get(preferred_artifact) if preferred_artifact else None
+    if preferred_artifact and source is None:
+        source = session.get(Artifact, preferred_artifact)
     provenance = (source.metadata_json or {}).get("sample_provenance", {}) if source else {}
     origin = (
         "builtin"
@@ -345,9 +364,6 @@ def voice_payloads(
     records = list(voices)
     if not records:
         return []
-    workspace = voice_workspace(session, records[0], workspace_id=workspace_id)
-    for voice in records:
-        voice_workspace(session, voice, workspace_id=workspace.id)
     samples_by_voice: dict[str, list[VoiceSample]] = {voice.id: [] for voice in records}
     sample_rows = session.execute(
         select(VoiceSample, Artifact)
@@ -355,8 +371,10 @@ def voice_payloads(
         .where(VoiceSample.voice_id.in_(samples_by_voice))
         .order_by(VoiceSample.voice_id, VoiceSample.created_at.desc())
     ).all()
+    workspace, artifacts_by_id = voice_sample_ownership_bundle(
+        session, records, sample_rows, workspace_id=workspace_id
+    )
     for sample, _artifact in sample_rows:
-        voice_sample_workspace(session, sample, workspace_id=workspace.id)
         samples_by_voice.setdefault(sample.voice_id, []).append(sample)
     return [
         voice_payload(
@@ -365,6 +383,8 @@ def voice_payloads(
             voice,
             samples=samples_by_voice.get(voice.id, []),
             workspace_id=workspace.id,
+            checked_workspace=workspace,
+            artifacts_by_id=artifacts_by_id,
         )
         for voice in records
     ]

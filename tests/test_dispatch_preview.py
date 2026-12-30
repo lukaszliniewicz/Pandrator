@@ -64,7 +64,7 @@ class DispatchPreviewTests(unittest.TestCase):
             role="transcription",
             session_id=record.id,
         )
-        self.services.workflow_handlers._store_srt_document(
+        self.services.workflow_handlers.subtitles.store_srt_document(
             record.id,
             artifact,
             "transcription",

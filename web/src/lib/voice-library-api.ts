@@ -88,6 +88,8 @@ export type VoiceCatalogPage = VoiceWorkspaceInfo & {
   items: CatalogVoice[];
   total: number;
   next_cursor: string | null;
+  /** The list changed while a page was open: these are its first voices again. */
+  cursor_reset?: string;
   facets: Record<string, Record<string, number>>;
   taxonomy: Record<string, string[]>;
   collections: Pick<

@@ -818,8 +818,9 @@ class SubtitleFirstWorkflowTests(unittest.TestCase):
         )
         handlers = self.services["workflow_handlers"]
         with (
-            patch.object(
-                handlers, "_transcribe_media_edit_with_ctc", return_value={"word_count": 42}
+            patch(
+                "pandrator.web.transcription.workflow_transcription.transcribe_media_edit_with_ctc",
+                return_value={"word_count": 42},
             ) as aligner,
             patch(
                 "pandrator.logic.dubbing.transcription.transcribe_source_file_with_metadata"
@@ -1013,7 +1014,9 @@ class SubtitleFirstWorkflowTests(unittest.TestCase):
         self.switch_media_attachment_in_db(session_id, media_b["source_asset_id"])
         handlers = self.services["workflow_handlers"]
         with (
-            patch.object(handlers, "_transcribe_media_edit_with_ctc") as aligner,
+            patch(
+                "pandrator.web.transcription.workflow_transcription.transcribe_media_edit_with_ctc"
+            ) as aligner,
             self.assertRaisesRegex(ValueError, "attached recording changed"),
         ):
             handlers.transcribe(payload, lambda *args: None, threading.Event())

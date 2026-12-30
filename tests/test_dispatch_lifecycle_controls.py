@@ -60,7 +60,7 @@ class DispatchLifecycleControlTests(unittest.TestCase):
             role="transcription",
             session_id=record.id,
         )
-        self.extension["workflow_handlers"]._store_srt_document(
+        self.extension["workflow_handlers"].subtitles.store_srt_document(
             record.id, artifact, "transcription", language="en"
         )
         return record.id, artifact.id

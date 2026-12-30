@@ -18,7 +18,7 @@ from pandrator.web.db.database import Database
 from pandrator.web.db.models import Artifact, ArtifactEdge, Job
 from pandrator.web.jobs.jobs import JobQueue, Worker
 from pandrator.web.sessions.sessions import SessionService
-from pandrator.web.sources import pdf_editor
+from pandrator.web.sources import pdf_edit_jobs, pdf_editor
 from pandrator.web.sources.pdf_editor import (
     PdfEditPlan,
     PdfRect,
@@ -474,7 +474,7 @@ class PdfWorkerPublicationTests(unittest.TestCase):
             self.helper_destinations.append(destination)
             return real_apply(source, destination, plan, parent_artifact_id=parent_artifact_id)
 
-        with patch.object(pdf_editor, "apply_pdf_edit_plan", observed_apply):
+        with patch.object(pdf_edit_jobs, "apply_pdf_edit_plan", observed_apply):
             yield
 
     @contextmanager
@@ -512,7 +512,7 @@ class PdfWorkerPublicationTests(unittest.TestCase):
             except Exception as error:
                 outcome["exception"] = error
 
-        with patch.object(pdf_editor, "apply_pdf_edit_plan", scheduled_apply):
+        with patch.object(pdf_edit_jobs, "apply_pdf_edit_plan", scheduled_apply):
             thread = threading.Thread(target=run_first, name="pdf-first-paused")
             thread.start()
             try:

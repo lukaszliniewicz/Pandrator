@@ -432,8 +432,14 @@ def test_mcp_voice_and_session_lifecycle_reaches_native_http_routes():
                 assert _error_code(protected_source) == "state_conflict"
                 assert source_path.exists()
 
-        with patch(
-            "pandrator.web.providers.tts_providers.TtsCatalogueService.snapshot",
-            return_value=(provider_catalog, 1),
+        with (
+            patch(
+                "pandrator.web.providers.tts_providers.TtsCatalogueService.snapshot",
+                return_value=(provider_catalog, 1),
+            ),
+            patch(
+                "pandrator.web.providers.tts_providers.TtsCatalogueService.internal_catalog",
+                return_value=(provider_catalog, 1),
+            ),
         ):
             asyncio.run(exercise())

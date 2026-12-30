@@ -17,14 +17,13 @@ class _McpCatalogueApplication:
     def tts_catalog(
         self,
         *,
-        refresh,
         service_id=None,
         workspace_id=None,
         session_id=None,
         model=None,
         view="summary",
     ):
-        del refresh, workspace_id, session_id, model, view
+        del workspace_id, session_id, model, view
         if service_id is None:
             return self.payload
         normalized_service_id = service_id.casefold().replace("-", "_").replace(" ", "_")

@@ -20,12 +20,12 @@ from pandrator.web.accounts.models import User
 from pandrator.web.accounts.resource_grant_models import ApiTokenWorkspaceGrant
 from pandrator.web.credentials.credentials import ResolvedCredential
 from pandrator.web.db.models import Voice
+from pandrator.web.generation import voice_previews
 from pandrator.web.generation.generation_provider_preflight import generation_provider_preflight
 from pandrator.web.ownership.credential_identity import credential_namespace
 from pandrator.web.providers.speech_catalogue_access import CatalogueChanged, SpeechFence
 from pandrator.web.providers.tts_catalogue_service import TtsCatalogueService
 from pandrator.web.voices import google_voice_design, workflow_voice
-from pandrator.web.workflow import workflow_handlers
 from tests import test_generation_execution_policy as generation
 from tests import test_generation_voice_workspace as voice_fixtures
 from tests.test_generation_execution_policy import template as template  # noqa: F401
@@ -177,12 +177,16 @@ def test_preview_native_boundary_gets_false_or_reproves_before_host_effect(
             }
         ],
     }
-    monkeypatch.setattr(workflow_handlers, "hydrate_tts_settings", lambda *_args, **_kw: settings)
-    monkeypatch.setattr(f.handlers, "prepare_audio_cpp_voice_reference", lambda value, **_kw: value)
-    monkeypatch.setattr(f.handlers, "_ensure_qwen_cloned_voice", lambda *_args, **_kw: None)
+    monkeypatch.setattr(voice_previews, "hydrate_tts_settings", lambda *_args, **_kw: settings)
+    monkeypatch.setattr(
+        f.handlers.voice_references, "prepare_audio_cpp", lambda value, **_kw: value
+    )
+    monkeypatch.setattr(
+        f.handlers.voice_references, "require_qwen_voice", lambda *_args, **_kw: None
+    )
     effects: list[str] = []
     environment_reads: list[str] = []
-    original_getenv = workflow_handlers.os.getenv
+    original_getenv = voice_previews.os.getenv
 
     def getenv(name: str, default: Any = None) -> Any:
         if name == "SYNTHETIC_PREVIEW_KEY":
@@ -190,7 +194,7 @@ def test_preview_native_boundary_gets_false_or_reproves_before_host_effect(
             return "synthetic-host-key"
         return original_getenv(name, default)
 
-    monkeypatch.setattr(workflow_handlers.os, "getenv", getenv)
+    monkeypatch.setattr(voice_previews.os, "getenv", getenv)
 
     def synthesize(*_args: Any, **_kwargs: Any) -> Any:
         policy = current_tts_io_policy()

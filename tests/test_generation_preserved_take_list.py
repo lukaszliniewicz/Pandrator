@@ -24,7 +24,7 @@ from pandrator.web.db.models import (
     Job,
     generation_run_takes_table,
 )
-from pandrator.web.generation import workspace
+from pandrator.web.generation import generation_service
 from pandrator.web.settings.settings_policy import RevisionConflict
 from tests import test_generation_missing_only as missing_tests
 
@@ -178,7 +178,7 @@ class PreservedTakeListTests(unittest.TestCase):
 
     def test_a_take_missing_from_the_rechecked_state_conflicts(self):
         with self.database.session() as session, self.assertRaises(RevisionConflict):
-            workspace._list_preserved_takes(
+            generation_service._list_preserved_takes(
                 session,
                 run_id="run",
                 plan_revision_id="revision",
@@ -188,7 +188,7 @@ class PreservedTakeListTests(unittest.TestCase):
                 judged={},
             )
         with self.database.session() as session, self.assertRaises(RevisionConflict):
-            workspace._list_preserved_takes(
+            generation_service._list_preserved_takes(
                 session,
                 run_id="run",
                 plan_revision_id="revision",
@@ -231,7 +231,7 @@ class PreservedTakeListTests(unittest.TestCase):
             )
             session.add(run)
             session.flush()
-            workspace._list_preserved_takes(
+            generation_service._list_preserved_takes(
                 session,
                 run_id=run.id,
                 plan_revision_id=plan_revision_id or revision_id,

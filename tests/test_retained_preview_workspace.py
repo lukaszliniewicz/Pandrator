@@ -177,8 +177,8 @@ def test_member_queue_survives_original_sample_deletion_and_exact_retry(retained
     calls = transport(monkeypatch)
     handlers, run = worker(r.f)
     monkeypatch.setattr(
-        handlers,
-        "prepare_audio_cpp_voice_reference",
+        handlers.voice_references,
+        "prepare_audio_cpp",
         lambda *_a, **_k: pytest.fail("Worker reread library"),
     )
     assert run.run_once()
@@ -366,8 +366,8 @@ def test_new_alias_after_admission_cannot_change_a_no_reference_preview(retained
     settings_seen = []
     handlers, run = worker(r.f)
     monkeypatch.setattr(
-        handlers,
-        "prepare_audio_cpp_voice_reference",
+        handlers.voice_references,
+        "prepare_audio_cpp",
         lambda *_a, **_k: pytest.fail("No-reference preview resolved a late alias"),
     )
 

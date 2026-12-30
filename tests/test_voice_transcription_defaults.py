@@ -300,12 +300,12 @@ class VoiceTranscriptionDefaultTests(unittest.TestCase):
                 "pandrator.logic.dubbing.transcription.transcribe_source_file_with_metadata",
                 return_value=result_stub,
             ),
-            mock.patch.object(handler, "_current_media_edit_transcript", return_value=None),
+            mock.patch.object(handler.transcription, "_attached_captions", return_value=None),
             mock.patch.object(
-                handler, "_store_srt_document", return_value=("document", "revision")
+                handler.subtitles, "store_srt_document", return_value=("document", "revision")
             ) as store,
-            mock.patch.object(handler, "_store_timed_words", return_value=1),
-            mock.patch.object(handler, "_subtitle_speaker_map", return_value={}),
+            mock.patch.object(handler.subtitles, "store_timed_words", return_value=1),
+            mock.patch.object(handler.subtitles, "speaker_map", return_value={}),
         ):
             result = handler.transcribe(
                 {"session_id": record.id, "source_artifact_id": source.id, "settings": requested},

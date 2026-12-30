@@ -31,6 +31,7 @@ from pandrator.web.media_edit.media_edit import MediaEditService
 from pandrator.web.sessions.sessions import SessionService
 from pandrator.web.settings.outcome_plans import OutcomePlanService
 from pandrator.web.settings.workflow_stages import MEDIA_EDIT_STAGES
+from pandrator.web.workflow.workflow_continuation import _matches_active_media_edit
 from pandrator.web.workflow.workflow_handlers import WorkflowHandlers
 from pandrator.web.workflow.workflows import WorkflowService
 
@@ -381,7 +382,7 @@ class MediaEditWorkflowTests(unittest.TestCase):
         )
         for resolved in (pinned_preserve, legacy_mixed_without_run):
             inputs = resolve_export_inputs(
-                self.handlers._output_workflow_context(),
+                self.handlers.delivery.context(),
                 resolved.payload,
             )
             selection = select_media_export(inputs)
@@ -830,7 +831,7 @@ class MediaEditWorkflowTests(unittest.TestCase):
             mock.patch(
                 "pandrator.logic.dubbing.audio_sync.media_has_audio_stream"
             ) as media_has_audio_stream,
-            mock.patch.object(self.handlers, "_resolve_input") as resolve_input,
+            mock.patch.object(self.handlers.files, "resolve_input") as resolve_input,
             mock.patch.object(self.handlers.artifacts, "register") as register,
         ):
             with self.assertRaisesRegex(ValueError, "selected media edit changed"):
@@ -875,7 +876,7 @@ class MediaEditWorkflowTests(unittest.TestCase):
             mock.patch(
                 "pandrator.logic.dubbing.audio_sync.media_has_audio_stream"
             ) as media_has_audio_stream,
-            mock.patch.object(self.handlers, "_resolve_input") as resolve_input,
+            mock.patch.object(self.handlers.files, "resolve_input") as resolve_input,
             mock.patch.object(self.handlers.artifacts, "register") as register,
         ):
             with self.assertRaisesRegex(ValueError, "media-edit revision changed"):
@@ -907,7 +908,7 @@ class MediaEditWorkflowTests(unittest.TestCase):
         with self.database.session() as session:
             self.assertEqual("current", session.get(Artifact, edited_media.id).state)
         selection = select_media_export(
-            resolve_export_inputs(self.handlers._output_workflow_context(), queued.payload)
+            resolve_export_inputs(self.handlers.delivery.context(), queued.payload)
         )
         self.assertEqual(edited_media.id, selection.upload_media.id)
 
@@ -1016,9 +1017,7 @@ class MediaEditWorkflowTests(unittest.TestCase):
                 self.assertEqual(render.content_hash, contract["source_content_hash"])
                 self.assertEqual("derived_media_edit", contract["source_resolution"])
                 selection = select_media_export(
-                    resolve_export_inputs(
-                        self.handlers._output_workflow_context(), resolved.payload
-                    )
+                    resolve_export_inputs(self.handlers.delivery.context(), resolved.payload)
                 )
                 self.assertEqual(render.id, selection.upload_media.id)
                 self.assertIsNone(selection.upload_audio)
@@ -1305,7 +1304,8 @@ class MediaEditWorkflowTests(unittest.TestCase):
 
                 self.assertEqual(
                     expected,
-                    self.handlers._matches_active_media_edit_revision(
+                    _matches_active_media_edit(
+                        self.database,
                         self.record.id,
                         artifact,
                     ),

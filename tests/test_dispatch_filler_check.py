@@ -213,7 +213,7 @@ class FillerCheckReceiptTests(unittest.TestCase):
             role="transcription",
             session_id=session.id,
         )
-        self.extension["workflow_handlers"]._store_srt_document(
+        self.extension["workflow_handlers"].subtitles.store_srt_document(
             session.id,
             artifact,
             "transcription",

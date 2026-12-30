@@ -138,7 +138,7 @@ def project(case, monkeypatch, request):
     translation = services.artifacts.register(
         folder / "polish.srt", kind="srt", role="translation", session_id=polish
     )
-    services.workflow_handlers._store_srt_document(polish, translation, "translation")
+    services.workflow_handlers.subtitles.store_srt_document(polish, translation, "translation")
     return SimpleNamespace(
         owner=owner,
         csrf=csrf,
@@ -217,7 +217,7 @@ def _run(project):
 
 def _hear_a_voice(case, project, monkeypatch):
     handlers = project.services.workflow_handlers
-    monkeypatch.setattr(handlers, "_ensure_qwen_cloned_voice", Mock())
+    monkeypatch.setattr(handlers.voice_references, "require_qwen_voice", Mock())
     monkeypatch.setattr(
         handlers.tts_providers, "synthesize", Mock(return_value=AudioSegment.silent(25))
     )

@@ -760,10 +760,9 @@
       });
       voiceChoices = [
         ...new Map(
-          [...(more ? voiceChoices : []), ...choices].map((choice) => [
-            choice.value,
-            choice
-          ])
+          [...(more && !page.cursor_reset ? voiceChoices : []), ...choices].map(
+            (choice) => [choice.value, choice]
+          )
         ).values()
       ];
     } catch (caught) {

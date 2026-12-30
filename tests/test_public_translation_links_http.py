@@ -108,7 +108,7 @@ def review_link(case):
     artifact = services.artifacts.register(
         translation_path, kind="srt", role="translation", session_id=target.id
     )
-    services.workflow_handlers._store_srt_document(target.id, artifact, "translation")
+    services.workflow_handlers.subtitles.store_srt_document(target.id, artifact, "translation")
     principal = current_browser_principal(case)
     owner_actor = actor_from_principal(principal)
     assert owner_actor is not None

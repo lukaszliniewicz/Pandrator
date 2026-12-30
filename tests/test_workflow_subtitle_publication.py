@@ -35,6 +35,7 @@ from pandrator.web.providers.context_budget import ContextBudget
 from pandrator.web.sessions.sessions import SessionService
 from pandrator.web.sources.knowledge import KnowledgeLedgerStore
 from pandrator.web.sources.web_research import WebResearchResult
+from pandrator.web.subtitles.workflow_passages import resolve_run_passage_settings
 from pandrator.web.workflow.workflow_handlers import WorkflowHandlers
 from tests.web_test_support import prepare_web_test_data_root
 
@@ -85,7 +86,7 @@ def _native_subtitle(case, name, text, role, *, parent=None):
         session_id=case.session.id,
         parent_ids=[parent.id] if parent else [],
     )
-    _document, revision = case.handlers._store_srt_document(
+    _document, revision = case.handlers.subtitles.store_srt_document(
         case.session.id,
         artifact,
         role,
@@ -111,7 +112,7 @@ def _native_subtitle(case, name, text, role, *, parent=None):
         ),
         encoding="utf-8",
     )
-    case.handlers._store_timed_words(revision, words_path)
+    case.handlers.subtitles.store_timed_words(revision, words_path)
     case.protected_files.extend([path, words_path])
     return case.artifacts.resolve(artifact.id)[0], path
 
@@ -152,19 +153,19 @@ def case(tmp_path, request):
             "correction_style": "publishable",
             "glossary_enabled": True,
         }
-        effective, revision = value.handlers._resolve_run_passage_settings(
+        effective, revision = resolve_run_passage_settings(
             value.session.id, value.settings, database=database
         )
         prime = paths.root / "primed-passages"
         prime.mkdir()
-        value.handlers._prepare_passage_input(
+        value.handlers.passages.prepare_input(
             value.source,
             value.source_path,
             prime,
             source_passage_settings=effective,
             source_passage_settings_revision=revision,
         )
-        value.handlers._passage_display_settings(value.session.id)
+        value.handlers.passages.display_settings(value.session.id)
         value.source, value.source_path = value.artifacts.resolve(value.source.id)
         value.knowledge = KnowledgeLedgerStore(database)
         value.knowledge_languages = {
@@ -510,7 +511,7 @@ def test_progress_cancellation_preserves_previous_output_and_interrupts_run(case
 def test_native_storage_failure_preserves_previous_output(case):
     failure = RuntimeError("fixture native document failure")
     with (
-        patch.object(case.handlers, "_store_srt_document", side_effect=failure),
+        patch.object(case.handlers.subtitles, "store_srt_document", side_effect=failure),
         pytest.raises(RuntimeError) as caught,
     ):
         _run(case)
@@ -523,7 +524,7 @@ def test_native_storage_failure_preserves_previous_output(case):
 @pytest.mark.parametrize("case", MODES, indirect=True)
 def test_cancel_after_native_storage_preserves_previous_output(case):
     event = threading.Event()
-    native = case.handlers._store_srt_document
+    native = case.handlers.subtitles.store_srt_document
 
     def store(*args, **kwargs):
         result = native(*args, **kwargs)
@@ -531,7 +532,7 @@ def test_cancel_after_native_storage_preserves_previous_output(case):
         return result
 
     with (
-        patch.object(case.handlers, "_store_srt_document", side_effect=store),
+        patch.object(case.handlers.subtitles, "store_srt_document", side_effect=store),
         pytest.raises(InterruptedError, match=f"Subtitle {case.stage} was canceled\\."),
     ):
         _run(case, event=event)
@@ -689,122 +690,6 @@ def test_finish_bookkeeping_failure_retains_complete_published_output(case):
         assert session.get(Artifact, case.child.id).state == "stale"
     assert (case.paths.root / artifact.relative_path).is_file()
     assert {str(path): path.read_bytes() for path in case.protected_files} == case.before["files"]
-
-
-def test_subtitle_facades_recapture_ports_and_preserve_result_and_error_identity():
-    from pandrator.web.subtitles import workflow_subtitle_transforms as owner
-    from pandrator.web.workflow import workflow_handlers as root
-
-    assert root._correct_impl is owner.correct
-    assert root._translate_impl is owner.translate
-    handlers = WorkflowHandlers.__new__(WorkflowHandlers)
-    instance_ports = (
-        "database",
-        "paths",
-        "artifacts",
-        "_resolve_input",
-        "_operation_dir",
-        "_resolve_run_passage_settings",
-        "_prepare_passage_input",
-        "_passage_display_settings",
-        "_source_passage_run_ledger",
-        "_with_database_llm_settings",
-        "_begin_agentic_operation",
-        "_run_stage_web_research",
-        "_research_metadata",
-        "_render_passage_output",
-        "_store_srt_document",
-        "_record_usage",
-    )
-    global_ports = {
-        "_stage_settings_fingerprint": "_stage_settings_fingerprint",
-        "_scaled_progress_callback": "_scaled_progress_callback",
-        "_normalize_correction_style": "normalize_correction_style",
-        "_resolve_auxiliary_credential": "resolve_auxiliary_credential",
-    }
-    payload, progress, event = {}, Mock(), threading.Event()
-    result, failure, contexts = object(), RuntimeError("owner sentinel"), []
-
-    def delegate(context, passed_payload, passed_progress, passed_event):
-        assert passed_payload is payload
-        assert passed_progress is progress
-        assert passed_event is event
-        contexts.append(context)
-        if len(contexts) == 3:
-            raise failure
-        return result
-
-    with (
-        patch.object(root, "_correct_impl", side_effect=delegate),
-        patch.object(root, "_translate_impl", side_effect=delegate),
-    ):
-        for method in (handlers.correct, handlers.translate):
-            ports = {name: Mock() for name in instance_ports}
-            helper_ports = {name: Mock() for name in global_ports}
-            for name, value in ports.items():
-                setattr(handlers, name, value)
-            with ExitStack() as stack:
-                for name, value in helper_ports.items():
-                    stack.enter_context(patch.object(root, global_ports[name], value))
-                assert method(payload, progress, event) is result
-            context = contexts[-1]
-            assert all(getattr(context, name) is value for name, value in ports.items())
-            assert all(getattr(context, name) is value for name, value in helper_ports.items())
-        with pytest.raises(RuntimeError) as caught:
-            handlers.translate(payload, progress, event)
-    assert caught.value is failure
-    assert len({id(context) for context in contexts}) == 3
-
-
-def test_research_facade_recaptures_ports_and_preserves_keyword_identity():
-    from pandrator.web.sources import workflow_web_research as owner
-    from pandrator.web.workflow import workflow_handlers as root
-
-    assert root._run_stage_web_research_impl is owner.run_stage_web_research
-    handlers = WorkflowHandlers.__new__(WorkflowHandlers)
-    instance_ports = ("database", "paths", "_subtitle_speaker_map")
-    global_ports = {
-        "_resolve_auxiliary_credential": "resolve_auxiliary_credential",
-        "_fraction_message_callback": "_fraction_message_callback",
-    }
-    arguments = {
-        "stage": "correction",
-        "session_id": "fixture-session",
-        "source_artifact": object(),
-        "source_path": Path("fixture.srt"),
-        "settings": {},
-        "progress": Mock(),
-        "cancel_event": threading.Event(),
-        "completed_units": {},
-        "persist_checkpoint": Mock(),
-    }
-    result, failure, contexts = object(), RuntimeError("research sentinel"), []
-
-    def delegate(context, **passed):
-        assert passed.keys() == arguments.keys()
-        assert all(passed[key] is value for key, value in arguments.items())
-        contexts.append(context)
-        if len(contexts) == 3:
-            raise failure
-        return result
-
-    with patch.object(root, "_run_stage_web_research_impl", side_effect=delegate):
-        for _ in range(2):
-            ports = {name: Mock() for name in instance_ports}
-            helper_ports = {name: Mock() for name in global_ports}
-            for name, value in ports.items():
-                setattr(handlers, name, value)
-            with ExitStack() as stack:
-                for name, value in helper_ports.items():
-                    stack.enter_context(patch.object(root, global_ports[name], value))
-                assert handlers._run_stage_web_research(**arguments) is result
-            context = contexts[-1]
-            assert all(getattr(context, name) is value for name, value in ports.items())
-            assert all(getattr(context, name) is value for name, value in helper_ports.items())
-        with pytest.raises(RuntimeError) as caught:
-            handlers._run_stage_web_research(**arguments)
-    assert caught.value is failure
-    assert len({id(context) for context in contexts}) == 3
 
 
 @pytest.mark.parametrize("case", ["llm-translation"], indirect=True)

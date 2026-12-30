@@ -160,7 +160,7 @@ def test_clause_punctuation_is_preferred_over_balanced_line_lengths(language, te
 def test_other_languages_never_enter_the_new_analysis_path(language, text):
     config = subtitles.SubtitleFinalizationConfig.from_settings({}, language=language)
     with (
-        patch.object(cjk_words, "layout_units", side_effect=AssertionError("JA/ZH only")),
+        patch.object(subtitles, "cjk_layout_units", side_effect=AssertionError("JA/ZH only")),
         patch.object(cjk_words, "word_boundaries", side_effect=AssertionError("JA/ZH only")),
         patch.object(
             subtitles.sentence_segmenter,

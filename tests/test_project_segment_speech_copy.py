@@ -306,7 +306,7 @@ def test_registered_segment_copy_keeps_review_and_member_generation_after_depart
         "pandrator.web.plans.generation_audio_identity.voice_reference_index", no_library
     )
     monkeypatch.setattr(
-        f.services.workflow_handlers, "prepare_audio_cpp_voice_reference", no_library
+        f.services.workflow_handlers.voice_references, "prepare_audio_cpp", no_library
     )
     reads = []
 
@@ -600,7 +600,7 @@ def test_current_recorded_segment_copy_and_recopy_keep_owned_audio_and_saved_cho
     ):
         monkeypatch.setattr(path, no_library)
     monkeypatch.setattr(
-        f.services.workflow_handlers, "prepare_audio_cpp_voice_reference", no_library
+        f.services.workflow_handlers.voice_references, "prepare_audio_cpp", no_library
     )
     regenerated = member_generation(c, copied, auth=auth, operation="regenerate")
     assert copied.worker.run_once()

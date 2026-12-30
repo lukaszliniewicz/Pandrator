@@ -153,7 +153,7 @@ class WebSessionForkTests(unittest.TestCase):
             parent_ids=[parent.id],
             metadata={"language": "pl" if role == "translation" else "en"},
         )
-        self.handlers._store_srt_document(
+        self.handlers.subtitles.store_srt_document(
             session_id,
             artifact,
             role,

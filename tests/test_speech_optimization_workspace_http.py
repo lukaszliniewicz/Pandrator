@@ -72,7 +72,7 @@ def _source(case, record, *, srt=False):
             session_id=record["id"],
         )
         if srt:
-            services.workflow_handlers._store_srt_document(
+            services.workflow_handlers.subtitles.store_srt_document(
                 record["id"], artifact, "transcription", language="en"
             )
     return artifact.id, path

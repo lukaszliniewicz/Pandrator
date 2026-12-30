@@ -229,9 +229,55 @@ def test_pagination_has_no_duplicates_and_rejects_changed_filters():
     assert {v["key"] for v in first["items"]}.isdisjoint(v["key"] for v in second["items"])
     with pytest.raises(ValueError, match="changed"):
         query_catalog(entries, VoiceCatalogQuery(query="voice", cursor=first["next_cursor"]))
-    changed = [*entries, {**entries[0], "key": "new"}]
-    with pytest.raises(ValueError, match="changed"):
-        query_catalog(changed, VoiceCatalogQuery(cursor=first["next_cursor"]))
+    changed = [
+        *entries,
+        {**entries[0], "key": "new", "id": "new", "name": "new"},
+    ]
+    restarted = query_catalog(changed, VoiceCatalogQuery(limit=2, cursor=first["next_cursor"]))
+    fresh = query_catalog(changed, VoiceCatalogQuery(limit=2))
+    assert [v["key"] for v in restarted["items"]] == [v["key"] for v in fresh["items"]]
+    assert restarted["catalog_revision"] != first["catalog_revision"]
+    assert "cursor_reset" in restarted
+
+
+def test_query_catalog_filters_before_copying_and_survives_health_expiry():
+    from copy import deepcopy
+
+    voices = [_voice(f"voice-{i}") for i in range(50)]
+    service = {
+        "id": "audio_cpp",
+        "adapter": "audio_cpp",
+        "available": True,
+        "health_checked_at": "checked",
+        "models": ["basic"],
+        "model_catalog": [
+            {"id": "basic", "voice_mode": "cloning", "reference_text": "required_with_reference"}
+        ],
+    }
+    entries = catalog_entries(voices, {"services": [service]}, [])
+    first = query_catalog(entries, VoiceCatalogQuery(limit=10))
+    entry_ids = {id(item) for item in entries}
+    copied = []
+
+    def counting_deepcopy(value):
+        if id(value) in entry_ids:
+            copied.append(value["key"])
+        return deepcopy(value)
+
+    with patch("pandrator.web.voices.voice_catalog.deepcopy", side_effect=counting_deepcopy):
+        second = query_catalog(entries, VoiceCatalogQuery(limit=10, cursor=first["next_cursor"]))
+        assert len(copied) == 10
+    assert "cursor_reset" not in second
+    assert len({item["key"] for item in first["items"] + second["items"]}) == 20
+
+    # A health observation expiring between page one and Load more is not a
+    # catalogue change: keys, names and revisions stay the same.
+    expired = dict(service, available=None, health_checked_at=None)
+    after_expiry = catalog_entries(voices, {"services": [expired]}, [])
+    resumed = query_catalog(after_expiry, VoiceCatalogQuery(limit=10, cursor=first["next_cursor"]))
+    assert "cursor_reset" not in resumed
+    assert [item["key"] for item in resumed["items"]] == [item["key"] for item in second["items"]]
+    assert all(item["compatibility"][0]["service_available"] is None for item in resumed["items"])
 
 
 def test_model_language_support_is_separate_from_native_accent():
@@ -468,7 +514,7 @@ def test_shared_query_and_collection_mutations_are_revisioned(catalog_client):
     assert replay.status_code == 200
     assert replay.headers["Idempotency-Replayed"] == "true"
     with patch(
-        "pandrator.web.providers.tts_providers.TtsCatalogueService.snapshot",
+        "pandrator.web.providers.tts_providers.TtsCatalogueService.internal_catalog",
         return_value=({"services": []}, 1),
     ):
         result = client.get(
@@ -494,7 +540,7 @@ def test_provider_metadata_survives_catalog_refresh(catalog_client):
         "voice": "stable-id",
     }
     with patch(
-        "pandrator.web.providers.tts_providers.TtsCatalogueService.snapshot",
+        "pandrator.web.providers.tts_providers.TtsCatalogueService.internal_catalog",
         return_value=({"services": [service]}, 1),
     ):
         saved = client.patch(

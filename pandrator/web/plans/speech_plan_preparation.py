@@ -318,7 +318,7 @@ def run_speech_preparation(
         except Exception as error:
             partial = getattr(error, "result", None)
             if partial is not None:
-                handlers._record_usage(
+                handlers.usage.record(
                     session_id,
                     "tts_optimization",
                     usage_settings,
@@ -326,11 +326,11 @@ def run_speech_preparation(
                     job_id=job_id,
                 )
             raise
-        handlers._record_usage(session_id, "tts_optimization", usage_settings, usage, job_id=job_id)
+        handlers.usage.record(session_id, "tts_optimization", usage_settings, usage, job_id=job_id)
         captured_usage.clear()
     finally:
         for key, raw in captured_usage.items():
-            handlers._record_usage(
+            handlers.usage.record(
                 session_id,
                 "tts_optimization",
                 usage_settings,

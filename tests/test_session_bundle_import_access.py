@@ -28,8 +28,7 @@ from pandrator.web.accounts.models import WorkspaceMembership
 from pandrator.web.accounts.resource_grant_models import ApiTokenWorkspaceGrant
 from pandrator.web.db import models as m
 from pandrator.web.projects.models import Project
-from pandrator.web.sessions import bundles
-from pandrator.web.workflow import workflow_handlers
+from pandrator.web.sessions import bundle_jobs, bundles
 from pandrator.web.workflow.workflow_handlers import WorkflowHandlers
 from tests.test_account_authentication_integration import case as case  # noqa: F401
 from tests.test_provider_workspace_access import no_network as no_network  # noqa: F401
@@ -162,13 +161,17 @@ def test_none_policy_and_injected_handler_ports_remain_compatible(library, monke
         "artifacts": 0,
         "source_bundle_sha256": "digest",
     }
-    monkeypatch.setattr(bundles, "SessionBundleService", Mock(return_value=native))
+    monkeypatch.setattr(bundle_jobs, "SessionBundleService", Mock(return_value=native))
     owner = Mock(return_value=SimpleNamespace(workspace_id="actual-workspace"))
-    monkeypatch.setattr(workflow_handlers, "artifact_job_ownership", owner)
+    monkeypatch.setattr(bundle_jobs, "artifact_job_ownership", owner)
     callback = Mock()
     handler = cast(
         WorkflowHandlers,
-        SimpleNamespace(database=f.case.database, paths=f.services.paths, _resolve_input=resolver),
+        SimpleNamespace(
+            database=f.case.database,
+            paths=f.services.paths,
+            files=SimpleNamespace(resolve_input=resolver),
+        ),
     )
     with execution_actor_scope(None):
         result = WorkflowHandlers.import_session_bundle(

@@ -331,14 +331,14 @@ def test_registered_continuation_keeps_one_lease_through_assembly_and_export(
 
 def test_delivery_revocation_after_assembly_keeps_completed_audio(delivery_case, monkeypatch):
     d = delivery_case
-    export = d.g.handlers.export
+    export = d.g.handlers.delivery.export
 
     def revoke_then_export(payload, progress, cancel_event):
         assert payload["pinned_assembly_artifact_id"]
         revoke_member(d)
         return export(payload, progress, cancel_event)
 
-    monkeypatch.setattr(d.g.handlers, "export", revoke_then_export)
+    monkeypatch.setattr(d.g.handlers.delivery, "export", revoke_then_export)
     assert d.g.worker.run_once()
     job = d.g.f.services.jobs.get(d.queued["id"])
     assert job.status == "failed", job.error_message

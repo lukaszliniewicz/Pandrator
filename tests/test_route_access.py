@@ -180,7 +180,7 @@ def _rows(world: World, record, subject: str) -> tuple[dict[str, str], dict[str,
     media = file("talk.mp4", b"not a real video", "video", "source")
     srt = file("talk.srt", SRT.encode(), "srt", "transcription", [media.id])
     text = file("talk.txt", b"SECRET text of the project.", "text", "clean_text")
-    services.workflow_handlers._store_srt_document(record.id, srt, "transcription")
+    services.workflow_handlers.subtitles.store_srt_document(record.id, srt, "transcription")
     speech = services.generation.create_plan(
         record.id,
         source_revision_id=None,
@@ -922,11 +922,13 @@ def test_only_members_direct_the_speech(world: World) -> None:
 def test_only_members_branch_off_choose_inputs_and_take_batches(world: World) -> None:
     project = Shared(world, "voiceover")
     text = project.file("talk.srt", SRT, "srt", "transcription")
-    world.services.workflow_handlers._store_srt_document(project.id, text, "transcription")
+    world.services.workflow_handlers.subtitles.store_srt_document(project.id, text, "transcription")
     corrected = project.file(
         "corrected.srt", SRT.replace("SECRET", "Secret"), "srt", "correction", [text.id]
     )
-    world.services.workflow_handlers._store_srt_document(project.id, corrected, "correction")
+    world.services.workflow_handlers.subtitles.store_srt_document(
+        project.id, corrected, "correction"
+    )
     project.work("POST", project.base + "/forks", {"checkpoint_artifact_id": corrected.id})
     inputs = project.read(project.base + "/workflow-inputs")
     with world.database.snapshot_session() as session:

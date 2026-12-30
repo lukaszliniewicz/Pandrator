@@ -121,7 +121,7 @@ def generation_case(design, monkeypatch, request):
     marker = dict(admitted.result_json)
     segment = f.services.generation.list_segments(source["id"])["items"][0]
     keep = (
-        handlers._session_dir(source["id"])
+        handlers.files.session_dir(source["id"])
         / "generation"
         / plan["active_revision_id"]
         / segment["id"]

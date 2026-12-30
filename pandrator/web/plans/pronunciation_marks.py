@@ -58,7 +58,7 @@ class PronunciationMarks:
     """What the reviewed dictionary does to the passages of one speech plan.
 
     It follows the rules by which a run finds the words it speaks
-    (``workflow_speech_optimization.optimize_generation_texts``). ``alternate`` and
+    (``run_wording.optimize_generation_texts``). ``alternate`` and
     ``language`` are a run's own service and language, where somebody chose one for it.
     """
 

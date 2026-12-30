@@ -25,7 +25,7 @@ from pandrator.web.accounts.resource_grant_models import ApiTokenWorkspaceGrant
 from pandrator.web.db import models as m
 from pandrator.web.db.job_execution import current_job_lease
 from pandrator.web.projects.models import ProjectMembership
-from pandrator.web.sources import pdf_editor, pdf_publication
+from pandrator.web.sources import pdf_edit_jobs, pdf_editor, pdf_publication
 from pandrator.web.workflow.workflow_handlers import WorkflowHandlers
 from tests.test_account_authentication_integration import case as case  # noqa: F401
 from tests.test_provider_workspace_access import no_network as no_network  # noqa: F401
@@ -130,8 +130,7 @@ def test_trusted_policy_fast_path_and_legacy_injected_handler_ports(library, mon
             database=f.case.database,
             paths=f.services.paths,
             artifacts=f.services.artifacts,
-            _resolve_input=resolver,
-            _session_dir=directory,
+            files=SimpleNamespace(resolve_input=resolver, session_dir=directory),
         ),
     )
     native = Mock(
@@ -142,8 +141,8 @@ def test_trusted_policy_fast_path_and_legacy_injected_handler_ports(library, mon
         )
     )
     publish = Mock(return_value=(SimpleNamespace(id="pdf-id"), SimpleNamespace(id="manifest-id")))
-    monkeypatch.setattr(pdf_editor, "apply_pdf_edit_plan", native)
-    monkeypatch.setattr(pdf_publication, "publish_pdf_edit", publish)
+    monkeypatch.setattr(pdf_edit_jobs, "apply_pdf_edit_plan", native)
+    monkeypatch.setattr(pdf_edit_jobs, "publish_pdf_edit", publish)
     callback, cancel = Mock(), threading.Event()
     with execution_actor_scope(actor):
         result = WorkflowHandlers.apply_pdf_edits(
@@ -233,8 +232,8 @@ def test_denial_precedes_legacy_resolver_source_body_and_native_pdf(library, mon
     else:
         actor = _actor(f.case, u.alice_id, RUN_SCOPES, workspaces=(u.workspace_id,))
     forbidden = Mock(side_effect=AssertionError("Denied edit reached old source/native port"))
-    monkeypatch.setattr(f.services.workflow_handlers, "_resolve_input", forbidden)
-    monkeypatch.setattr(pdf_editor, "apply_pdf_edit_plan", forbidden)
+    monkeypatch.setattr(f.services.workflow_handlers.files, "resolve_input", forbidden)
+    monkeypatch.setattr(pdf_edit_jobs, "apply_pdf_edit_plan", forbidden)
     values = _payload(target, source)
     if denial == "missing_target":
         values.pop("session_id")
@@ -312,7 +311,7 @@ def test_membership_loss_in_progress_stops_native_or_publication(library, monkey
     original, files, before = path.read_bytes(), _files(f), _rows(f)
     actor = _actor(f.case, u.alice_id, RUN_SCOPES, workspaces=(u.workspace_id,))
     native = Mock(wraps=pdf_editor.apply_pdf_edit_plan)
-    monkeypatch.setattr(pdf_editor, "apply_pdf_edit_plan", native)
+    monkeypatch.setattr(pdf_edit_jobs, "apply_pdf_edit_plan", native)
 
     def revoke(value, _detail):
         if value == boundary:
@@ -401,7 +400,7 @@ def test_cancellation_only_swallows_interruptions_with_real_set_event(
         cancel.set()
         return result
 
-    monkeypatch.setattr(pdf_editor, "apply_pdf_edit_plan", interrupt)
+    monkeypatch.setattr(pdf_edit_jobs, "apply_pdf_edit_plan", interrupt)
     with execution_actor_scope(actor):
         if cancelled:
             assert _edit(f, target, source, cancel=cancel) == {}
@@ -497,7 +496,7 @@ def test_changed_native_source_digest_rejects_before_publication(library, monkey
         provenance["source"]["sha256"] = "f" * 64
         return destination, manifest, provenance
 
-    monkeypatch.setattr(pdf_editor, "apply_pdf_edit_plan", wrong_source_digest)
+    monkeypatch.setattr(pdf_edit_jobs, "apply_pdf_edit_plan", wrong_source_digest)
     with (
         execution_actor_scope(actor),
         pytest.raises(ValueError, match="The PDF source changed before publication"),

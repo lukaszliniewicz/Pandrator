@@ -496,7 +496,7 @@ def _fork_source(services):
         parent_ids=[upload.id],
         metadata={"language": "en"},
     )
-    services["workflow_handlers"]._store_srt_document(
+    services["workflow_handlers"].subtitles.store_srt_document(
         record.id,
         checkpoint,
         "correction",

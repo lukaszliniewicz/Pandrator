@@ -172,9 +172,9 @@ class ExportSelectorWorkerTests(TestCase):
             }
             with (
                 self.subTest(selector=selector),
-                patch.object(self.handlers, "_resolve_input") as read,
+                patch.object(self.handlers.files, "resolve_input") as read,
             ):
-                inputs = resolve_export_inputs(self.handlers._output_workflow_context(), payload)
+                inputs = resolve_export_inputs(self.handlers.delivery.context(), payload)
                 with self.assertRaisesRegex(SubtitleSelectionUnavailable, "translation"):
                     select_media_export(inputs)
                 read.assert_not_called()
@@ -184,7 +184,7 @@ class ExportSelectorWorkerTests(TestCase):
         with self.database.session() as session:
             session.get(Artifact, self.display.id).state = "deleted"
             clear_selection(session, self.record.id, "transcribe")
-        context = self.handlers._output_workflow_context()
+        context = self.handlers.delivery.context()
         payload = {"session_id": self.record.id, "settings": {"export_mode": "subtitles"}}
         self.assertEqual(
             [target.id],
@@ -203,7 +203,7 @@ class ExportSelectorWorkerTests(TestCase):
         target = self._artifact("translation.srt", "translated", "translation")
         payload = {"session_id": self.record.id, "settings": {"export_mode": "subtitles"}}
         selection = select_media_export(
-            resolve_export_inputs(self.handlers._output_workflow_context(), payload)
+            resolve_export_inputs(self.handlers.delivery.context(), payload)
         )
         self.assertEqual(
             [self.display.id, target.id], [item.id for item in selection.selected_subtitles]
@@ -272,9 +272,7 @@ class ExportSelectorWorkerTests(TestCase):
         self._artifact("late.srt", "late", "translation")
         payload["settings"]["subtitle_selection"] = "dual"
         with self.assertRaisesRegex(SubtitleSelectionUnavailable, "translation"):
-            select_media_export(
-                resolve_export_inputs(self.handlers._output_workflow_context(), payload)
-            )
+            select_media_export(resolve_export_inputs(self.handlers.delivery.context(), payload))
 
 
 class ExportSelectorAdmissionTests(TestCase):

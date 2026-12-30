@@ -475,7 +475,7 @@ def test_normal_workflow_pins_raw_source(app_case):
     with case.extension["database"].session() as session:
         artifact = session.get(Artifact, source_id)
         session.expunge(artifact)
-    processing_path, rows, _speakers = handlers._prepare_passage_input(_record, path, path.parent)
+    processing_path, rows, _speakers = handlers.passages.prepare_input(_record, path, path.parent)
     assert rows
     assert processing_path != path
     with case.extension["database"].session() as session:
@@ -509,7 +509,7 @@ def _custom_source(case, texts, name="custom-branches.srt"):
         role="transcription",
         session_id=session.id,
     )
-    case.extension["workflow_handlers"]._store_srt_document(
+    case.extension["workflow_handlers"].subtitles.store_srt_document(
         session.id, artifact, "transcription", language="en"
     )
     with case.extension["database"].immediate_session() as db_session:
@@ -687,7 +687,7 @@ def test_run_settings_drive_construction_not_live_defaults(app_case):
     assert response.status_code == 200, response.get_json()
     handlers = case.extension["workflow_handlers"]
     _record, path = case.extension["artifacts"].resolve(source_id)
-    _processing, rows, _speakers = handlers._prepare_passage_input(
+    _processing, rows, _speakers = handlers.passages.prepare_input(
         _record,
         path,
         path.parent,
@@ -718,9 +718,9 @@ def test_dispatch_uses_pinned_provenance_not_live_settings(app_case):
 
 
 def test_resolve_run_passage_settings_rejects_invalid():
-    from pandrator.web.workflow.workflow_handlers import WorkflowHandlers
+    from pandrator.web.subtitles.workflow_passages import resolve_run_passage_settings
 
-    resolve = WorkflowHandlers._resolve_run_passage_settings
+    resolve = resolve_run_passage_settings
     with pytest.raises((TypeError, ValueError)):
         resolve("session", {"source_passages": {"min_chars": "huge"}})
     with pytest.raises((TypeError, ValueError)):
@@ -935,7 +935,7 @@ class SourcePassageScopeTests(unittest.TestCase):
             role="transcription",
             session_id=session.id,
         )
-        self.extension["workflow_handlers"]._store_srt_document(
+        self.extension["workflow_handlers"].subtitles.store_srt_document(
             session.id, artifact, "transcription", language="en"
         )
         return session.id, artifact.id

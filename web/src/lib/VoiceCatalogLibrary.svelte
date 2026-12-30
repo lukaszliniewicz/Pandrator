@@ -273,7 +273,7 @@
         return load();
       }
       page =
-        cursor && page
+        cursor && page && !result.cursor_reset
           ? { ...result, items: [...page.items, ...result.items] }
           : result;
     } catch (caught) {
@@ -1356,6 +1356,9 @@
                 class="catalog-chip">{filter}</span
               >{/each}
           </div>{/if}
+        {#if page?.cursor_reset}<p class="mb-3 text-sm" role="status">
+            The list changed, so it starts from the top again.
+          </p>{/if}
         <div class="space-y-3" aria-busy={loading}>
           {#each voiceGroups as group (group.key)}
             {@const voice = group.voice}

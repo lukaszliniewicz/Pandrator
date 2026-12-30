@@ -41,6 +41,7 @@ from pandrator.web.plans.speech_selection import get_speech_selection_context
 from pandrator.web.projects.identity import session_project
 from pandrator.web.sessions.sessions import SessionService
 from pandrator.web.workflow.workflow_handlers import WorkflowHandlers
+from tests.support.run_wording import optimize_in_run
 from tests.test_performance_plans import _adopted, adopt, create, get  # noqa: PLC0414
 from tests.test_performance_plans import case as case
 from tests.web_test_support import prepare_web_test_data_root
@@ -383,7 +384,8 @@ def test_the_optimisation_pass_moves_the_signature_of_every_revision_that_lists_
             ),
             patch.object(pass_.handlers, "_save_speech_plan_proposals", return_value=[]),
         ):
-            output, _model = pass_.handlers._optimize_generation_texts(
+            output, _model = optimize_in_run(
+                pass_.handlers,
                 pass_.session.id,
                 list(block_ids),
                 ["Dr. Jones"],

@@ -152,3 +152,36 @@ test('phone filters are usable without horizontal overflow and restore focus', a
     )
   ).toBeTruthy();
 });
+
+test('a list that changed starts again instead of showing voices twice', async ({
+  page
+}) => {
+  const { name } = await seed(page, 'Restart');
+  let further = 0;
+  await page.route('**/api/v1/voice-catalog?*', async (route) => {
+    const response = await route.fetch({
+      url: route
+        .request()
+        .url()
+        .replace(/([?&])cursor=[^&]*/, '$1')
+    });
+    const body = await response.json();
+    if (new URL(route.request().url()).searchParams.has('cursor')) {
+      further += 1;
+      body.cursor_reset = 'The catalog changed; showing the first page.';
+      body.next_cursor = null;
+    } else {
+      body.next_cursor = 'older';
+    }
+    await route.fulfill({ response, json: body });
+  });
+  await page.getByLabel('Search voices', { exact: true }).fill(name);
+  const voice = page.getByRole('button', { name, exact: true });
+  await expect(voice).toHaveCount(1);
+  await page.getByRole('button', { name: 'Load more voices' }).click();
+  await expect(
+    page.getByText('The list changed, so it starts from the top again.')
+  ).toBeVisible();
+  await expect(voice).toHaveCount(1);
+  expect(further).toBe(1);
+});

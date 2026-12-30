@@ -30,7 +30,7 @@ from pandrator.web.accounts.execution_actor import (
     UserActor,
     execution_actor_scope,
 )
-from pandrator.web.generation import generation_routes
+from pandrator.web.generation import generation_routes, voice_previews
 from pandrator.web.settings.connection_fields import (
     CONNECTION_FIELD_KEYS,
     CONNECTION_FIELD_SUFFIXES,
@@ -46,7 +46,6 @@ from pandrator.web.settings.connection_fields import (
     same_value,
 )
 from pandrator.web.voices import voice_routes
-from pandrator.web.workflow import workflow_handlers
 from pandrator_mcp.clients.application import ApplicationClient
 from tests.test_account_authentication_integration import case as case  # noqa: F401
 from tests.test_audio_cpp_contract_fixes import _inventory_path_option_names
@@ -884,7 +883,7 @@ def test_plain_token_run_still_resolves_the_stored_workspace_credential(case, mo
     admitted = f.services.jobs.get(queued["id"])
     assert admitted.status == "succeeded", admitted.error_message
     references = []
-    original = workflow_handlers.hydrate_tts_settings
+    original = voice_previews.hydrate_tts_settings
 
     def hydrate(database, paths, settings, **kwargs):
         references.extend(
@@ -894,7 +893,7 @@ def test_plain_token_run_still_resolves_the_stored_workspace_credential(case, mo
         )
         return original(database, paths, settings, **kwargs)
 
-    monkeypatch.setattr(workflow_handlers, "hydrate_tts_settings", hydrate)
+    monkeypatch.setattr(voice_previews, "hydrate_tts_settings", hydrate)
     calls = fake_post(monkeypatch)
     assert worker.run_once()
     job = f.services.jobs.get(admitted.result_json["job_id"])

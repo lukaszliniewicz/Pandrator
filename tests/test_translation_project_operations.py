@@ -1132,7 +1132,7 @@ def test_finished_export_receipt_does_not_walk_its_ancestry(case):
 def create_dispatch(case, branch):
     with case.database.session() as db:
         source = db.get(m.Artifact, branch["source_checkpoint_artifact_id"])
-    case.services.workflow_handlers._store_srt_document(
+    case.services.workflow_handlers.subtitles.store_srt_document(
         branch["session_id"], source, "correction", language="en"
     )
     with case.database.immediate_session() as db:

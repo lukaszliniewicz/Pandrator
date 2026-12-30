@@ -400,7 +400,7 @@ class DispatchWebTests(unittest.TestCase):
             role="transcription",
             session_id=session.id,
         )
-        self.extension["workflow_handlers"]._store_srt_document(
+        self.extension["workflow_handlers"].subtitles.store_srt_document(
             session.id,
             artifact,
             "transcription",
@@ -434,7 +434,7 @@ class DispatchWebTests(unittest.TestCase):
             session_id=session_id,
             parent_ids=[parent_id],
         )
-        self.extension["workflow_handlers"]._store_srt_document(
+        self.extension["workflow_handlers"].subtitles.store_srt_document(
             session_id,
             artifact,
             role,
@@ -1943,7 +1943,7 @@ class DispatchWebTests(unittest.TestCase):
             session_id=session_id,
             parent_ids=[source_id],
         )
-        self.extension["workflow_handlers"]._store_srt_document(
+        self.extension["workflow_handlers"].subtitles.store_srt_document(
             session_id, competitor, "correction", language="en"
         )
         response = self.client.post(
