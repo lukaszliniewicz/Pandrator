@@ -32,6 +32,7 @@ from .jobs.agent_run_commands import AgentRunCommands
 from .jobs.jobs import JobQueue, noop_handler
 from .jobs.work import WorkService
 from .legacy_migration import import_legacy_data
+from .library.tasks import LibraryTasks
 from .media_edit.media_edit import MediaEditService
 from .ownership.settings_identity import settings_workspace_id, workspace_setting_in_workspace
 from .providers.capabilities import CapabilityService, crispasr_install_preferences
@@ -105,6 +106,7 @@ class ApplicationServices:
     pronunciations: PronunciationLibrary
     chunk_uploads: ChunkUploadService
     startup_maintenance: StartupMaintenance
+    library_tasks: LibraryTasks
     subtitle_review: SubtitleReviewService
     subtitle_evidence: SubtitleEvidenceService
     dispatch: DispatchRunService
@@ -257,10 +259,12 @@ class ApplicationServices:
                 artifacts,
                 source_library,
             )
+            library_tasks = LibraryTasks(database, paths)
             startup_maintenance = StartupMaintenance(
                 database,
                 paths,
                 chunk_uploads,
+                automation_enrollment,
             )
 
             subtitle_review = SubtitleReviewService(
@@ -330,6 +334,7 @@ class ApplicationServices:
                 pronunciations=pronunciations,
                 chunk_uploads=chunk_uploads,
                 startup_maintenance=startup_maintenance,
+                library_tasks=library_tasks,
                 subtitle_review=subtitle_review,
                 subtitle_evidence=subtitle_evidence,
                 dispatch=dispatch,
@@ -347,14 +352,16 @@ class ApplicationServices:
         """Retire application resources only after both maintenance services finish."""
 
         try:
+            self.library_tasks.close(timeout=0)
             self.startup_maintenance.stop(timeout=0)
         finally:
             self.quick_transcriptions.stop_maintenance(timeout=0)
         try:
+            library_complete = self.library_tasks.close(timeout=None)
             startup_complete = self.startup_maintenance.stop(timeout=None)
         finally:
             quick_complete = self.quick_transcriptions.stop_maintenance(timeout=None)
-        if not startup_complete or not quick_complete:
+        if not library_complete or not startup_complete or not quick_complete:
             raise RuntimeError(
                 "Cannot retire application resources while maintenance is still active."
             )
@@ -407,6 +414,7 @@ class ApplicationServices:
             "pronunciations": self.pronunciations,
             "chunk_uploads": self.chunk_uploads,
             "startup_maintenance": self.startup_maintenance,
+            "library_tasks": self.library_tasks,
             "subtitle_review": self.subtitle_review,
             "subtitle_evidence": self.subtitle_evidence,
             "dispatch": self.dispatch,

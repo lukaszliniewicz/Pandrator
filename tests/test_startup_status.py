@@ -27,7 +27,7 @@ from pandrator.web.db.database import SCHEMA_HEAD, upgrade_database
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = ROOT / "tests/fixtures/schema-0089-cast-book.sql.gz"
-STEPS_BETWEEN_0089_AND_HEAD = 12
+STEPS_BETWEEN_0089_AND_HEAD = 14
 KILLED_STEPS = (
     "0090_revision_block_lists",
     "0092_block_content_hash",
@@ -390,14 +390,16 @@ def test_an_upgrade_reports_its_steps_and_its_log(tmp_path: Path, monkeypatch, c
         "0099_speech_plan_status_indexes",
         "0100_job_quick",
         "0101_deletion_indexes",
+        "0102_packed_values",
+        "0103_artifact_sizes",
     ]
-    assert indexes == list(range(1, 13))
+    assert indexes == list(range(1, 15))
     assert steps
     assert any(write["detail"] == "Moved the entries of 5 performance plans." for write in writes)
     # The reference check after the last step reads the whole database and
     # says so, instead of leaving the last step standing for minutes.
     assert any(
-        write["step"] == "0101_deletion_indexes"
+        write["step"] == "0103_artifact_sizes"
         and write["detail"] == "Checking every reference in the upgraded database."
         for write in writes
     )

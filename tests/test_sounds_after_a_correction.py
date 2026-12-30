@@ -283,6 +283,27 @@ def test_corrections_of_several_passages_at_once_keep_the_other_sounds(book):
     ]
 
 
+def test_a_removed_sound_comes_back_and_the_others_keep_their_places(book):
+    cues = book.place_sounds()
+    before = placed_test_sounds(book.database, book.session_id, cues)
+    client, path = book.project.client, f"/api/v1/sessions/{book.session_id}/sound-plan"
+    plan = client.get(path).get_json()
+
+    def headers(**more: str) -> dict[str, str]:
+        return {**book.project.headers, "Idempotency-Key": uuid4().hex, **more}
+
+    removed = client.delete(
+        f"{path}/cues/{cues[0]}", headers=headers(**{"If-Match": str(plan["revision"])})
+    ).get_json()
+    restored = client.post(
+        f"{path}/restore",
+        json={"expected_revision": removed["revision"], "source_plan_id": plan["plan_id"]},
+        headers=headers(),
+    )
+    assert restored.status_code == 200, restored.get_json()
+    assert placed_test_sounds(book.database, book.session_id, cues) == before
+
+
 def test_a_word_has_its_place_again_when_the_earlier_plan_is_selected(book):
     cues = book.place_sounds()
     original = book.page()["plan_revision_id"]

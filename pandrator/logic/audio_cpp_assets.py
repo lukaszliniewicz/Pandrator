@@ -20,12 +20,10 @@ that is enforced like every other allowlist row.
 
 from __future__ import annotations
 
-import errno
 import hashlib
 import logging
 import os
 import shutil
-import sys
 import tempfile
 import threading
 from collections.abc import Callable
@@ -33,6 +31,8 @@ from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
+
+from pandrator.runtime.file_locks import file_lock
 
 from . import audio_cpp_cli
 from .cancellable_process import ProcessCancelled
@@ -148,6 +148,11 @@ def check_cancelled(event: threading.Event | None) -> None:
         raise ProcessCancelled("Audio asset operation was canceled.")
 
 
+def _pause(event: threading.Event | None) -> None:
+    (event or threading.Event()).wait(0.1)
+    check_cancelled(event)
+
+
 def model_info(model_id: str) -> dict:
     try:
         return dict(MODELS[model_id])
@@ -169,45 +174,10 @@ def _model_lock(path: Path, model_id: str, event: threading.Event | None):
     while not lock.acquire(timeout=0.1):
         check_cancelled(event)
     try:
+        check_cancelled(event)
         path.parent.mkdir(parents=True, exist_ok=True)
-        with path.with_suffix(".lock").open("a+b") as handle:
-            # On Windows nobody can read the byte while another process holds it.
-            if os.fstat(handle.fileno()).st_size == 0:
-                handle.write(b"0")
-                handle.flush()
-            while True:
-                check_cancelled(event)
-                try:
-                    handle.seek(0)
-                    if sys.platform == "win32":
-                        import msvcrt
-
-                        msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
-                    else:
-                        import fcntl
-
-                        fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-                    break
-                except OSError as error:
-                    if error.errno not in {
-                        errno.EACCES,
-                        errno.EAGAIN,
-                        errno.EDEADLK,
-                    }:
-                        raise
-                    (event or threading.Event()).wait(0.1)
-            try:
-                yield
-            finally:
-                handle.seek(0)
-                if sys.platform == "win32":
-                    import msvcrt
-
-                    msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
-                else:
-                    import fcntl
-
-                    fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+        with file_lock(path.with_suffix(".lock"), lambda: _pause(event)):
+            yield
     finally:
         lock.release()
 

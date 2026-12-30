@@ -1,1 +1,0 @@
-import{a5 as i,D as n,a as c,b as s,o as v,t as p,j as _,f as d}from"./CcLHyqZx.js";var g=d('<p role="alert" class="mt-3 text-sm text-[var(--danger)]"> </p>');function h(o,t){var e=i(),m=n(e);{var f=a=>{var r=g(),l=v(r,!0);p(()=>_(l,t.message)),s(a,r)};c(m,a=>{t.message&&a(f)})}s(o,e)}export{h as D};

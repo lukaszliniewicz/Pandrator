@@ -6,13 +6,18 @@ import logging
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import insert, select
+from sqlalchemy.orm import Session
 
-from pandrator.logic.dubbing.transcript_normalization import load_transcript
+from pandrator.logic.dubbing.transcript_normalization import (
+    NormalizedTranscript,
+    load_transcript,
+)
 
 from ..artifacts.artifacts import ArtifactService
 from ..db.database import Database
 from ..db.models import Artifact, Document, DocumentRevision, Segment, TimedWord
+from ..db.temporal_overlap import overlap_indexes
 from .subtitle_sources import labels_left_in_text
 from .workflow_srt_documents import (
     SpeakerTimes,
@@ -176,95 +181,94 @@ class SubtitleRecords:
         segment_by_word_ordinal: dict[int, int] | None = None,
     ) -> int:
         transcript = load_transcript(metadata_path)
-        canonical_words = transcript.words
-        words = [
+        with self.database.session() as session:
+            return store_timed_words_in_session(
+                session,
+                revision_id,
+                transcript,
+                segment_by_source_cue_id=segment_by_source_cue_id,
+                segment_by_word_ordinal=segment_by_word_ordinal,
+            )
+
+
+def store_timed_words_in_session(
+    session: Session,
+    revision_id: str,
+    transcript: NormalizedTranscript,
+    *,
+    segment_by_source_cue_id: dict[str, int] | None = None,
+    segment_by_word_ordinal: dict[int, int] | None = None,
+) -> int:
+    """Store the words of a transcript, each with its caption, and who speaks the captions."""
+    words = transcript.words
+    segments = list(
+        session.scalars(
+            select(Segment).where(Segment.revision_id == revision_id).order_by(Segment.ordinal)
+        )
+    )
+    segments_by_ordinal = {segment.ordinal: segment for segment in segments}
+    if segment_by_word_ordinal is not None and any(
+        target not in segments_by_ordinal for target in segment_by_word_ordinal.values()
+    ):
+        raise ValueError("Timed-word ownership references an unknown segment ordinal.")
+    captions_by_word = (
+        overlap_indexes(
+            [
+                (0, 0)
+                if segment.start_ms is None or segment.end_ms is None
+                else (segment.start_ms, segment.end_ms)
+                for segment in segments
+            ],
+            [(word.start_ms, word.end_ms) for word in words],
+        )
+        if segment_by_word_ordinal is None
+        else None
+    )
+    assigned_speakers: dict[str, list[Any]] = {}
+    rows: list[dict[str, Any]] = []
+    for ordinal, word in enumerate(words):
+        owner = None
+        if captions_by_word is None:
+            named = (segment_by_word_ordinal or {}).get(ordinal)
+        else:
+            named = (segment_by_source_cue_id or {}).get(
+                str(word.metadata.get("source_cue_id") or "")
+            )
+        if named is not None:
+            owner = segments_by_ordinal.get(named)
+        if owner is None and captions_by_word is not None and captions_by_word[ordinal]:
+            owner = segments[captions_by_word[ordinal][0]]
+        if owner is not None and word.speaker:
+            assigned_speakers.setdefault(owner.id, []).append(word)
+        rows.append(
             {
+                "revision_id": revision_id,
+                "segment_id": owner.id if owner else None,
+                "ordinal": ordinal,
                 "text": word.text,
                 "start_ms": word.start_ms,
                 "end_ms": word.end_ms,
                 "speaker": word.speaker or None,
-                "confidence": word.confidence,
-                "metadata": dict(word.metadata),
+                "confidence": float(word.confidence) if word.confidence is not None else None,
+                "metadata_json": dict(word.metadata),
             }
-            for word in canonical_words
-        ]
-        with self.database.session() as session:
-            segments = list(
-                session.scalars(
-                    select(Segment)
-                    .where(Segment.revision_id == revision_id)
-                    .order_by(Segment.ordinal)
-                ).all()
-            )
-            segments_by_ordinal = {segment.ordinal: segment for segment in segments}
-            if segment_by_word_ordinal is not None and any(
-                target not in segments_by_ordinal for target in segment_by_word_ordinal.values()
-            ):
-                raise ValueError("Timed-word ownership references an unknown segment ordinal.")
-            assigned_speakers: dict[str, list[Any]] = {}
-            for ordinal, word in enumerate(words):
-                source_cue_id = str(word["metadata"].get("source_cue_id") or "")
-                owner = None
-                if segment_by_word_ordinal is not None:
-                    owner_ordinal = segment_by_word_ordinal.get(ordinal)
-                    if owner_ordinal is not None:
-                        owner = segments_by_ordinal[owner_ordinal]
-                elif segment_by_source_cue_id and source_cue_id:
-                    owner_ordinal = segment_by_source_cue_id.get(source_cue_id)
-                    owner = next(
-                        (segment for segment in segments if segment.ordinal == owner_ordinal),
-                        None,
-                    )
-                if owner is None and segment_by_word_ordinal is None:
-                    owner = next(
-                        (
-                            segment
-                            for segment in segments
-                            if segment.start_ms is not None
-                            and segment.end_ms is not None
-                            and min(segment.end_ms, word["end_ms"])
-                            > max(segment.start_ms, word["start_ms"])
-                        ),
-                        None,
-                    )
-                if owner is not None and word["speaker"]:
-                    assigned_speakers.setdefault(owner.id, []).append(canonical_words[ordinal])
-                session.add(
-                    TimedWord(
-                        revision_id=revision_id,
-                        segment_id=owner.id if owner else None,
-                        ordinal=ordinal,
-                        text=word["text"],
-                        start_ms=word["start_ms"],
-                        end_ms=word["end_ms"],
-                        speaker=word["speaker"],
-                        confidence=(
-                            float(word["confidence"]) if word["confidence"] is not None else None
-                        ),
-                        metadata_json=word["metadata"],
-                    )
-                )
+        )
+    if rows:
+        session.execute(insert(TimedWord), rows)
 
-            transcript_speakers = SpeakerTimes(
-                [item for item in transcript.segments if item.speaker]
-            )
-            for segment in segments:
-                if segment.start_ms is None or segment.end_ms is None:
-                    continue
-                if (
-                    str((segment.metadata_json or {}).get("speaker_source") or "")
-                    == "model_reviewed"
-                ):
-                    continue
-                speakers = (
-                    SpeakerTimes(assigned_speakers.get(segment.id, []))
-                    if words
-                    else transcript_speakers
-                )
-                speaker = speakers.dominant(segment.start_ms, segment.end_ms)
-                if speaker:
-                    segment.speaker = speaker
-            revision = session.get(DocumentRevision, revision_id)
-            if revision is not None:
-                revision.content_hash = _hash_segments(segments)
-        return len(words)
+    transcript_speakers = SpeakerTimes([item for item in transcript.segments if item.speaker])
+    for segment in segments:
+        if segment.start_ms is None or segment.end_ms is None:
+            continue
+        if (segment.metadata_json or {}).get("speaker_source") == "model_reviewed":
+            continue
+        speakers = (
+            SpeakerTimes(assigned_speakers.get(segment.id, [])) if words else transcript_speakers
+        )
+        speaker = speakers.dominant(segment.start_ms, segment.end_ms)
+        if speaker:
+            segment.speaker = speaker
+    revision = session.get(DocumentRevision, revision_id)
+    if revision is not None:
+        revision.content_hash = _hash_segments(segments)
+    return len(words)

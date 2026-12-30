@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import math
 import os
-import tempfile
 import threading
 import wave
 from contextlib import contextmanager
@@ -15,6 +14,7 @@ from typing import Callable, Iterable, Iterator
 import numpy as np
 
 from pandrator.logic.media_input_policy import LOCAL_MEDIA_DEMUXERS, LOCAL_MEDIA_INPUT_OPTIONS
+from pandrator.runtime.work_folders import WorkFolder
 
 from .media_process import (
     MediaProcessCancelled,
@@ -696,7 +696,7 @@ def _assemble_streaming(
 
     if before_io is not None:
         before_io()
-    with tempfile.TemporaryDirectory(prefix=".assembly-stream-", dir=work_dir) as temporary:
+    with WorkFolder("encoding", work_dir) as temporary:
         temporary_path = Path(temporary)
         encoded = temporary_path / f"encoded.{encoding.output_format}"
         timeline = encoded if encoding.output_format == "wav" else temporary_path / "timeline.pcm"

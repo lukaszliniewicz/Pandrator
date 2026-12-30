@@ -1,3 +1,4 @@
+import errno
 import hashlib
 import shutil
 import tempfile
@@ -9,6 +10,7 @@ from unittest import mock
 from pydub.generators import Sine
 from sqlalchemy import select
 
+from pandrator.logic.job_failures import explain_job_failure
 from pandrator.logic.media.media_process import run_media_process
 from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
@@ -348,6 +350,22 @@ class AudioPreviewTests(unittest.TestCase):
         self.assertFalse(
             any(path.name.startswith(".audio-preview-v1-") for path in self.session_dir.iterdir())
         )
+
+    def test_a_full_disk_is_named(self):
+        source = self._source("long-recording.wav")
+        with (
+            mock.patch(
+                "pandrator.logic.media.media_process.run_media_process",
+                side_effect=OSError(errno.ENOSPC, "No space left on device"),
+            ),
+            self.assertRaises(RuntimeError) as raised,
+        ):
+            self.handlers.generate_audio_preview(
+                {"source_artifact_id": source.id}, lambda *_args: None, threading.Event()
+            )
+        failure = explain_job_failure(raised.exception)
+        self.assertIsNotNone(failure)
+        self.assertEqual("disk_full", failure.code)
 
     def test_transcode_error_does_not_expose_managed_paths(self):
         source = self._source("private-source.wav")

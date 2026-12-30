@@ -35,7 +35,7 @@ from .model_base import new_ordered_id
 
 logger = logging.getLogger(__name__)
 
-SCHEMA_HEAD = "0101_deletion_indexes"
+SCHEMA_HEAD = "0103_artifact_sizes"
 MIGRATIONS = Path(__file__).parents[1] / "migrations"
 _WriteResult = TypeVar("_WriteResult")
 # How long a connection waits for SQLite's single write lock before the write fails.

@@ -6,7 +6,6 @@ import errno
 import os
 import re
 import stat
-import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -14,6 +13,7 @@ from pathlib import Path
 from sqlalchemy.orm import Session
 
 from pandrator.runtime import DataPaths
+from pandrator.runtime.file_locks import try_lock, unlock
 
 from ..db.models import SessionRecord
 
@@ -117,22 +117,8 @@ def upload_activity(
             or (opened.st_dev, opened.st_ino) != (visible.st_dev, visible.st_ino)
         ):
             raise ValueError("Upload activity lock path changed or is nonregular.")
-        try:
-            if sys.platform == "win32":
-                import msvcrt
-
-                if opened.st_size == 0:
-                    os.write(descriptor, b"\0")
-                os.lseek(descriptor, 0, os.SEEK_SET)
-                msvcrt.locking(descriptor, msvcrt.LK_NBLCK, 1)
-            else:
-                import fcntl
-
-                fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError as error:
-            if error.errno in {errno.EACCES, errno.EAGAIN, errno.EDEADLK}:
-                raise UploadBusy("Upload filesystem activity is already in progress.") from error
-            raise
+        if not try_lock(descriptor):
+            raise UploadBusy("Upload filesystem activity is already in progress.")
         acquired = True
         visible = path.lstat()
         if not stat.S_ISREG(visible.st_mode) or (opened.st_dev, opened.st_ino) != (
@@ -144,14 +130,6 @@ def upload_activity(
     finally:
         try:
             if acquired:
-                if sys.platform == "win32":
-                    import msvcrt
-
-                    os.lseek(descriptor, 0, os.SEEK_SET)
-                    msvcrt.locking(descriptor, msvcrt.LK_UNLCK, 1)
-                else:
-                    import fcntl
-
-                    fcntl.flock(descriptor, fcntl.LOCK_UN)
+                unlock(descriptor)
         finally:
             os.close(descriptor)

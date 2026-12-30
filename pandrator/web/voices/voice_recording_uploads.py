@@ -19,7 +19,7 @@ from ..db.models import Job, VoiceSample
 from ..jobs.jobs import JobQueue
 from ..jobs.stt_resources import audio_cpp_resource_keys
 from ..ownership.voice_execution_identity import voice_execution_workspace
-from .voice_library import is_bundled_voice
+from .voice_library import RECORDING_UPLOAD_ROLE, is_bundled_voice
 
 logger = logging.getLogger(__name__)
 
@@ -107,7 +107,7 @@ def queue_voice_recording(
                 session,
                 temporary,
                 kind="audio",
-                role="recording_upload",
+                role=RECORDING_UPLOAD_ROLE,
                 workspace_id=selected_workspace_id,
                 _prepared=prepared,
             )

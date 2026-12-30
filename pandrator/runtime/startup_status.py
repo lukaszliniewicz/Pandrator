@@ -33,6 +33,7 @@ SCHEMA = 1
 PREPARING = "preparing"
 BACKUP = "backup"
 MIGRATING = "migrating"
+COMPACTING = "compacting"
 STARTING = "starting"
 READY = "ready"
 FAILED = "failed"

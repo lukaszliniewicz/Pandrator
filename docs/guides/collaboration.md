@@ -130,8 +130,7 @@ configure HTTPS. A team on other computers needs a separately configured stable
 application origin, trusted hosts and HTTPS/proxy settings. Follow
 [remote and headless operation](../operations/remote-and-headless.md).
 
-Before a major update, preserve a consistent backup of the application database,
-managed media and secrets together, with the matching application version. Use
-the supported maintenance/backup procedure; copying only a live SQLite database
-or restoring a database over newer media is not a complete recovery set. See
-[updates, data and repair](../operations/updates-data-and-repair.md).
+Before a major update, back up the library under **Settings → Backup**. People
+can go on working meanwhile. A restore brings back the accounts, memberships and
+links of that time too. See
+[updates, data and repair](../operations/updates-data-and-repair.md#backups).

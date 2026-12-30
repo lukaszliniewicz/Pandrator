@@ -1,7 +1,7 @@
 <script lang="ts">
   import { Bell, X, Pencil, Trash2 } from '@lucide/svelte';
   import { onDestroy, untrack } from 'svelte';
-  import { ApiMutationAttempt } from './api';
+  import { ApiError, ApiMutationAttempt } from './api';
   import { errorMessage } from './errors';
   import { followJob, jobIsActive } from './job-following';
   import { modalFocus } from './modal-focus';
@@ -10,6 +10,7 @@
     projectSounds,
     projectSoundMix,
     removeProjectSound,
+    restoreProjectSounds,
     runProjectSounds,
     missingPlaceText,
     soundMixText,
@@ -60,6 +61,12 @@
     jobError = $state('');
   /** A sound that gets a new place: the next one chosen in the list. */
   let moving = $state<ProjectSoundCue | null>(null);
+  /** The sound that was removed last, with the versions before and after it. */
+  let removed = $state<{
+    name: string;
+    planId: string;
+    revision: number;
+  } | null>(null);
   let previewMix = $state(false);
   let alive = true,
     serial = 0,
@@ -219,13 +226,40 @@
     }
   }
   async function remove(cue: ProjectSoundCue) {
-    if (!plan || busy) return;
+    if (!plan?.plan_id || busy) return;
     busy = true;
+    const planId = plan.plan_id;
     try {
-      await removeProjectSound(sessionId, plan.revision, cue.logical_id);
-      if (alive) refresh();
+      const { revision } = await removeProjectSound(
+        sessionId,
+        plan.revision,
+        cue.logical_id
+      );
+      if (!alive) return;
+      removed = { name: cue.sound.name, planId, revision };
+      refresh();
     } catch (failure) {
       if (alive) error = errorMessage(failure);
+    } finally {
+      if (alive) busy = false;
+    }
+  }
+  async function putBack() {
+    if (!removed || busy) return;
+    busy = true;
+    const { name, planId, revision } = removed;
+    try {
+      await restoreProjectSounds(sessionId, revision, planId);
+      if (!alive) return;
+      removed = null;
+      refresh();
+    } catch (failure) {
+      if (!alive) return;
+      if (failure instanceof ApiError && failure.status === 409) {
+        removed = null;
+        await load();
+        error = `“${name}” was not put back, because the sounds were changed in the meantime. Add it again in its passage.`;
+      } else error = errorMessage(failure);
     } finally {
       if (alive) busy = false;
     }
@@ -281,6 +315,17 @@
           : 'The sounds stay when you change the voice. Mixing them again records no speech anew.'}
       </p>
       {#if loading}<p class="muted" role="status">Loading…</p>{/if}
+      {#if removed && plan?.revision === removed.revision}<p
+          class="mb-2 flex items-center gap-3 text-sm"
+          role="status"
+        >
+          <span class="min-w-0 truncate">“{removed.name}” was removed.</span>
+          <button
+            class="btn btn-secondary"
+            disabled={busy}
+            onclick={() => void putBack()}>Undo</button
+          >
+        </p>{/if}
       {#if plan}
         {#each plan.cues.items as cue (cue.logical_id)}<div
             class="mb-2 flex items-center gap-3 rounded-lg border border-[var(--line)] p-3"

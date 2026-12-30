@@ -68,6 +68,7 @@ from .voice_library import (
     is_bundled_voice,
     mark_provider_registrations_stale,
     remove_managed_files,
+    remove_voice_folder,
     retire_sample_artifact,
     sample_file_status,
     validate_profile_evidence,
@@ -441,14 +442,13 @@ def register_voice_routes(app: DomainBlueprints, context: RouteContext) -> None:
                 ).all()
             )
             for sample in samples:
-                path = retire_sample_artifact(db_session, paths, sample)
-                if path is not None:
-                    removable.append(path)
+                removable.extend(retire_sample_artifact(db_session, paths, sample))
                 db_session.delete(sample)
             # Finish explicit sample deletions before the voice FK cascade.
             db_session.flush()
             db_session.delete(voice)
         remove_managed_files(removable)
+        remove_voice_folder(database, paths, voice_id)
         return "", 204
 
     @app.get("/api/v1/voices/<voice_id>/samples")
@@ -1200,9 +1200,7 @@ def register_voice_routes(app: DomainBlueprints, context: RouteContext) -> None:
                     "The voice changed in another client.",
                     409,
                 )
-            path = retire_sample_artifact(db_session, paths, sample)
-            if path is not None:
-                removable.append(path)
+            removable.extend(retire_sample_artifact(db_session, paths, sample))
             db_session.delete(sample)
             mark_provider_registrations_stale(
                 voice,

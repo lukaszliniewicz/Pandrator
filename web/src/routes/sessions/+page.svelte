@@ -24,7 +24,7 @@
   import { appState } from '$lib/app-state.svelte';
   import { apiJson } from '$lib/api';
   import { errorMessage } from '$lib/errors';
-  import { artifactRoleLabel } from '$lib/artifact-display';
+  import { artifactRoleLabel, formatBytes } from '$lib/artifact-display';
   import { WORKFLOW_LABELS } from '$lib/library-display';
   import { languageLabel } from '$lib/language-registry';
   import {
@@ -41,6 +41,7 @@
   import { ProjectFoldersStore } from '$lib/project-folders-store.svelte';
   import ArtifactPreview from '$lib/ArtifactPreview.svelte';
   import NewSessionWizard from '$lib/NewSessionWizard.svelte';
+  import ProjectSpace from '$lib/ProjectSpace.svelte';
   import SessionDeleteDialog from '$lib/SessionDeleteDialog.svelte';
   import ProjectFolders from '$lib/ProjectFolders.svelte';
   import ProjectFolderDialog from '$lib/ProjectFolderDialog.svelte';
@@ -65,6 +66,7 @@
       { items: ArtifactRecord[]; total: number; recordings: number }
     >
   >({});
+  let sizes = $state<Record<string, number>>({});
   let filesLoading = $state('');
   let filesError = $state('');
   let reindexing = $state('');
@@ -85,6 +87,7 @@
     folders.value.items.find((folder) => folder.id === selectedFolder)
   );
   const allProjects = $derived(libraryProjects(items));
+  const hasSizes = $derived(Object.keys(sizes).length > 0);
   const filtersActive = $derived(
     Boolean(search.trim() || workflowKind || projectStatus)
   );
@@ -97,6 +100,13 @@
         .toLowerCase()
         .includes(search.trim().toLowerCase())
     );
+  }
+  function projectSize(group: LibraryProject) {
+    const parts = new Set([
+      group.sourceId,
+      ...group.versions.map((item) => item.id)
+    ]);
+    return [...parts].reduce((sum, id) => sum + (sizes[id] ?? 0), 0);
   }
   const groups = $derived.by(() => {
     const memberships = folders.value.memberships;
@@ -121,6 +131,7 @@
         if (sort === 'manual' && currentFolder)
           return (positions.get(a.id) ?? 0) - (positions.get(b.id) ?? 0);
         if (sort === 'name') return a.name.localeCompare(b.name);
+        if (sort === 'size') return projectSize(b) - projectSize(a);
         const field = sort === 'created' ? 'created_at' : 'updated_at';
         return (
           Math.max(...b.versions.map((item) => Date.parse(item[field]))) -
@@ -153,12 +164,20 @@
       ]);
       if (current === request) {
         items = sessions.items;
+        void loadSizes();
         retentionEnabled = policy.days !== null;
       }
     } catch (caught) {
       if (current === request) error = errorMessage(caught);
     } finally {
       if (current === request) loading = false;
+    }
+  }
+  async function loadSizes() {
+    try {
+      sizes = await sessionApi.sizes();
+    } catch {
+      // The list is complete without them.
     }
   }
   function expand(id: string) {
@@ -393,7 +412,9 @@
             >{#if currentFolder}<option value="manual">Course order</option
               >{/if}<option value="updated">Recently updated</option><option
               value="created">Recently created</option
-            ><option value="name">Name</option></select
+            ><option value="name">Name</option>{#if hasSizes}<option
+                value="size">Disk space</option
+              >{/if}</select
           ></label
         >
         <p role="status" class="muted ml-auto py-2 text-xs">
@@ -452,7 +473,11 @@
                 <p class="muted mt-1 text-xs">
                   {nested
                     ? `${languageLabel(group.source?.source_language || group.versions[0].source_language)} source · ${group.versions.length} language version${group.versions.length === 1 ? '' : 's'}`
-                    : `${WORKFLOW_LABELS[group.versions[0].workflow_kind]} · ${projectActivity(group.versions[0], appState.jobs)} · Updated ${new Date(group.versions[0].updated_at).toLocaleString()}`}
+                    : `${WORKFLOW_LABELS[group.versions[0].workflow_kind]} · ${projectActivity(group.versions[0], appState.jobs)} · Updated ${new Date(group.versions[0].updated_at).toLocaleString()}`}{projectSize(
+                    group
+                  )
+                    ? ` · ${formatBytes(projectSize(group))}`
+                    : ''}
                 </p>
                 {#if nested}<p class="muted mt-2 text-xs">
                     {group.versions.map(versionLanguageLabel).join(' · ')}
@@ -504,6 +529,13 @@
                           class="flex w-full items-center gap-2 rounded-lg p-2 text-left text-xs"
                           onclick={() => restore(group.source!)}
                           ><ArchiveRestore size={15} />Restore shared source</button
+                        ><button
+                          class="flex w-full items-center gap-2 rounded-lg p-2 text-left text-xs text-[var(--danger)]"
+                          onclick={() => (deleteTarget = group.source!)}
+                          ><Trash2 size={15} />{group.source.status ===
+                          'purging'
+                            ? 'Retry deletion'
+                            : 'Delete permanently'}</button
                         >{:else}<button
                           class="flex w-full items-center gap-2 rounded-lg p-2 text-left text-xs text-[var(--danger)]"
                           onclick={() => trash(group.source!)}
@@ -681,6 +713,15 @@
 {#snippet artifactList(item: SessionRecord)}
   {@const shown = files[item.id]}
   <div class="mt-3 border-t border-[var(--line)] bg-[var(--paper)] p-3">
+    <div class="mb-4">
+      <ProjectSpace
+        sessionId={item.id}
+        onchange={(bytes) => {
+          sizes[item.id] = bytes;
+          void loadFiles(item.id);
+        }}
+      />
+    </div>
     <div class="section-label mb-3">Artifacts</div>
     <div class="grid gap-2 md:grid-cols-2">
       {#each shown?.items ?? [] as artifact (artifact.id)}<button

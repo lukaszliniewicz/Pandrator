@@ -20,6 +20,7 @@ from ..access.source_library_policy import (
 from ..accounts.execution_actor import UserActor, current_execution_actor
 from ..artifacts.artifact_selection import select_source_path
 from ..artifacts.source_resolution import classify_source, resolve_media_source
+from ..db.batches import in_batches
 from ..db.database import Database
 from ..db.models import (
     Artifact,
@@ -31,6 +32,7 @@ from ..db.models import (
 )
 from ..projects.source_identity import source_creation_workspace, validate_source_attachment
 from ..settings.settings_policy import RevisionConflict
+from ..settings.trash_policy import deleted_after
 
 
 class SourceLibraryService:
@@ -68,6 +70,7 @@ class SourceLibraryService:
             "content_hash": asset.content_hash,
             "state": asset.state,
             "metadata": asset.metadata_json,
+            "purge_after": (asset.metadata_json or {}).get("purge_after"),
             "revision": asset.revision,
             "reference_count": reference_count,
             "current_reference_count": current_reference_count,
@@ -399,6 +402,13 @@ class SourceLibraryService:
             if state == "trashed" and in_use:
                 raise ValueError("Detach this source from its projects before moving it to trash.")
             asset.state = state
+            asset.metadata_json = {
+                key: value
+                for key, value in (asset.metadata_json or {}).items()
+                if key != "purge_after"
+            }
+            if state == "trashed" and (after := deleted_after(session, utcnow())):
+                asset.metadata_json = {**asset.metadata_json, "purge_after": after.isoformat()}
             asset.revision += 1
             asset.updated_at = utcnow()
             session.flush()
@@ -583,9 +593,20 @@ class SourceLibraryService:
             if ids
             else {}
         )
+        # Kept with the details of a source, which are read for the trash alone.
+        in_trash = [row["id"] for row in rows if row["state"] == "trashed"]
+        dates: dict[str, str | None] = {}
+        for batch in in_batches(in_trash):
+            for asset_id, after in session.execute(
+                select(SourceAsset.id, SourceAsset.metadata_json["purge_after"].as_string()).where(
+                    SourceAsset.id.in_(batch)
+                )
+            ):
+                dates[asset_id] = after
         items = []
         for row in rows:
             item = {key: row[key] for key in fields}
+            item["purge_after"] = dates.get(row["id"])
             for key in ("created_at", "updated_at"):
                 item[key] = item[key].isoformat()
             item["reference_count"], item["current_reference_count"] = counts.get(row["id"], (0, 0))

@@ -97,6 +97,7 @@ async function project(page: Page) {
       shortened_cue_ids: [] as string[]
     },
     job: { status: 'running', error_message: null as string | null },
+    before: [] as ReturnType<typeof cue>[],
     changes: [] as Record<string, unknown>[],
     refuse: 0,
     searches: [] as string[]
@@ -161,8 +162,27 @@ async function project(page: Page) {
       });
     }
     server.revision += 1;
+    if (route.request().method() === 'DELETE') {
+      server.before = server.cues;
+      server.cues = server.cues.filter(
+        (item) => !route.request().url().endsWith(item.logical_id)
+      );
+      return route.fulfill({ json: { revision: server.revision } });
+    }
     server.cues[1] = cue('Door bell', { anchor: change.anchor });
     return route.fulfill({ json: { cue: server.cues[1] } });
+  });
+  await page.route(`${base}/sound-plan/restore`, (route) => {
+    const change = route.request().postDataJSON();
+    server.changes.push(change);
+    if (change.expected_revision !== server.revision)
+      return route.fulfill({
+        status: 409,
+        json: { error: { code: 'revision_conflict', message: 'Changed.' } }
+      });
+    server.revision += 1;
+    server.cues = server.before;
+    return route.fulfill({ json: { revision: server.revision } });
   });
   await page.route('**/api/v1/jobs/mix-job', (route) =>
     route.fulfill({
@@ -417,4 +437,45 @@ test('a chosen gain and the found sounds stay when more is looked for', async ({
   await gain.fill('0');
   await picker.getByLabel('Sound variant').selectOption('variant-two');
   await expect(gain).toHaveValue('0');
+});
+
+test('a removed sound is put back with one press', async ({ page }) => {
+  const { id, server } = await project(page);
+  await page.goto(`/sessions/${id}/generation`);
+  await open(page);
+  await panel(page).getByRole('button', { name: 'Remove Rain' }).click();
+  await expect(panel(page).getByText('“Rain” was removed.')).toBeVisible();
+  await expect(
+    panel(page).getByRole('button', { name: 'Remove Rain' })
+  ).toHaveCount(0);
+
+  const undo = panel(page).getByRole('button', { name: 'Undo' });
+  await undo.click();
+  await expect(
+    panel(page).getByRole('button', { name: 'Remove Rain' })
+  ).toBeVisible();
+  await expect(undo).toHaveCount(0);
+  expect(server.changes.at(-1)).toEqual({
+    expected_revision: 5,
+    source_plan_id: 'plan-of-sounds'
+  });
+});
+
+test('a sound is not put back over the changes of somebody else', async ({
+  page
+}) => {
+  const { id, server } = await project(page);
+  await page.goto(`/sessions/${id}/generation`);
+  await open(page);
+  await panel(page).getByRole('button', { name: 'Remove Rain' }).click();
+  const undo = panel(page).getByRole('button', { name: 'Undo' });
+  await expect(undo).toBeVisible();
+  // An assistant adds a sound, and the page has not noticed yet.
+  server.revision += 1;
+  server.cues = [...server.cues, cue('Thunder')];
+  await undo.click();
+  await expect(panel(page).getByRole('alert')).toHaveText(
+    '“Rain” was not put back, because the sounds were changed in the meantime. Add it again in its passage.'
+  );
+  await expect(panel(page).getByText('Thunder')).toBeVisible();
 });

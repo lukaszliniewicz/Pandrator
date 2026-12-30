@@ -574,7 +574,7 @@ class TestEpubBookMetadata:
         with self.db.immediate_session() as db_session:
             source = db_session.get(Artifact, source_id)
             source.state = "deleted"
-            services["artifacts"].retire_source_cover(db_session, source_id, utcnow())
+            services["artifacts"].retire_made_from(db_session, source_id, utcnow())
         with self.db.session() as db_session:
             assert db_session.get(Artifact, cover_id).state == "deleted"
 

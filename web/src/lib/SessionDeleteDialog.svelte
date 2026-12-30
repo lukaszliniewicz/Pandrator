@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { apiJson } from './api';
+  import { formatBytes } from './artifact-display';
   import { errorMessage } from './errors';
   import { modalDialog } from './modal-dialog';
   import type { SessionRecord } from './api-models';
@@ -27,11 +28,16 @@
       artifact_ids: string[];
     };
     scheduled_delete_at: string | null;
+    /** Sources that no other project uses. They stay unless they are chosen. */
+    own_sources?: { id: string; display_name: string; size_bytes: number }[];
   };
   let preview = $state<Preview | null>(null);
   let busy = $state(false);
   let error = $state('');
   let started = $state(false);
+  let chosen = $state<string[]>([]);
+  /** Why chosen sources are still there after the project has gone. */
+  let kept = $state<string[]>([]);
   async function load() {
     try {
       preview = await apiJson<Preview>(`/sessions/${session.id}/purge-preview`);
@@ -45,17 +51,19 @@
     busy = true;
     error = '';
     try {
-      const result = await apiJson<{ state: string; error?: string }>(
-        `/sessions/${session.id}/purge`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            expected_revision: preview.revision,
-            impact_token: preview.impact_token
-          })
-        }
-      );
+      const result = await apiJson<{
+        state: string;
+        error?: string;
+        kept_sources?: { id: string; reason: string }[];
+      }>(`/sessions/${session.id}/purge`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          expected_revision: preview.revision,
+          impact_token: preview.impact_token,
+          ...(chosen.length ? { delete_sources: chosen } : {})
+        })
+      });
       if (result.state !== 'complete') {
         started = true;
         throw new Error(
@@ -63,13 +71,42 @@
             'Cleanup is incomplete. Retry to finish deleting the remaining files.'
         );
       }
+      kept = (result.kept_sources ?? []).map(({ id, reason }) => {
+        const source = preview?.own_sources?.find((item) => item.id === id);
+        return `${source?.display_name ?? 'A source'}: ${reason}`;
+      });
       await ondeleted();
-      onclose();
+      if (!kept.length) onclose();
     } catch (caught) {
       error = errorMessage(caught);
     } finally {
       busy = false;
     }
+  }
+  function blockerLabels(reasons: string[]) {
+    const languages = reasons.find((reason) =>
+      reason.startsWith('language_versions:')
+    );
+    // The languages hold on to the source in several ways; one sentence says it.
+    const others = languages
+      ? reasons.filter(
+          (reason) =>
+            !/^(language_versions|external_reference|delete_constraint):/.test(
+              reason
+            )
+        )
+      : reasons;
+    const count = Number(languages?.split(':')[1]);
+    return [
+      ...(languages
+        ? [
+            count === 1
+              ? 'One language version of this project is still there. Delete it permanently first.'
+              : `${count} language versions of this project are still there. Delete them permanently first.`
+          ]
+        : []),
+      ...new Set(others.map(blockerLabel))
+    ];
   }
   const blockerLabel = (reason: string) =>
     reason.startsWith('unfinished:')
@@ -112,9 +149,36 @@
       Shared source and voice-library files, external originals, and
       independently saved exports are retained.
     </p>
-    {#if preview.retained_shared_count}<p class="muted mt-2 text-xs">
-        {preview.retained_shared_count} shared files will be kept.
+    {#if preview.retained_shared_count > chosen.length}<p
+        class="muted mt-2 text-xs"
+      >
+        {preview.retained_shared_count - chosen.length} shared files will be kept.
       </p>{/if}
+    {#if preview.own_sources?.length}<fieldset
+        class="mt-4 text-sm"
+        disabled={busy || kept.length > 0}
+      >
+        <legend class="font-semibold"
+          >Sources that only this project uses</legend
+        >
+        <p class="muted mt-1 text-xs">
+          They stay in the source library. Tick those that you want to delete
+          for good too.
+        </p>
+        {#each preview.own_sources as source (source.id)}<label
+            class="mt-2 flex items-start gap-2"
+            ><input
+              class="mt-1"
+              type="checkbox"
+              value={source.id}
+              bind:group={chosen}
+            /><span class="min-w-0 break-words"
+              >{source.display_name}
+              <span class="muted">({formatBytes(source.size_bytes)})</span
+              ></span
+            ></label
+          >{/each}
+      </fieldset>{/if}
     {#if preview.retained_project_exports?.bundle_count || preview.retained_project_exports?.manifest_count}<p
         class="mt-3 text-sm"
       >
@@ -126,7 +190,7 @@
     {#if preview.blockers.length}<ul
         class="mt-4 list-disc space-y-2 pl-5 text-sm text-[var(--warning)]"
       >
-        {#each [...new Set(preview.blockers.map(blockerLabel))] as blocker}<li>
+        {#each blockerLabels(preview.blockers) as blocker}<li>
             {blocker}
           </li>{/each}
       </ul>{/if}
@@ -143,19 +207,25 @@
       Deletion has started. Retry cleanup to finish; this project can no longer
       be restored.
     </p>{/if}
+  {#if kept.length}<div class="mt-4 text-sm" role="alert">
+      <p>The project is deleted. These sources are still in the library:</p>
+      <ul class="mt-2 list-disc pl-5">
+        {#each kept as line}<li class="break-words">{line}</li>{/each}
+      </ul>
+    </div>{/if}
   <div class="mt-6 flex flex-wrap justify-end gap-3">
     <button class="btn" disabled={busy} onclick={onclose}
-      >{started ? 'Close' : 'Keep in Trash'}</button
+      >{started || kept.length ? 'Close' : 'Keep in Trash'}</button
     >
-    <button
-      class="btn border-[var(--danger)] text-[var(--danger)]"
-      disabled={busy || !preview?.can_purge}
-      onclick={remove}
-      >{busy
-        ? 'Deleting…'
-        : started
-          ? 'Retry deletion'
-          : 'Delete permanently'}</button
-    >
+    {#if !kept.length}<button
+        class="btn border-[var(--danger)] text-[var(--danger)]"
+        disabled={busy || !preview?.can_purge}
+        onclick={remove}
+        >{busy
+          ? 'Deleting…'
+          : started
+            ? 'Retry deletion'
+            : 'Delete permanently'}</button
+      >{/if}
   </div>
 </dialog>

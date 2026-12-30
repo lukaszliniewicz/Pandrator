@@ -29,6 +29,7 @@ from pandrator.logic.timeline_audio import (
     timeline_video_null_output,
 )
 
+from ..artifacts.working_files import remove_earlier_soundtracks
 from ..db.models import Artifact, new_id
 from ..jobs.workflow_output_context import (
     check_output_io,
@@ -569,7 +570,7 @@ def ensure_soundtrack_master(
         if cancel_event.is_set():
             raise InterruptedError("Soundtrack export cancelled.")
         temporary.replace(destination)
-        return publish_output(
+        master = publish_output(
             handler,
             destination,
             kind="audio",
@@ -602,6 +603,8 @@ def ensure_soundtrack_master(
                 ),
             },
         )
+        remove_earlier_soundtracks(handler.database, handler.paths, master)
+        return master
     finally:
         temporary.unlink(missing_ok=True)
 

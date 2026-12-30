@@ -22,6 +22,29 @@ SESSION_PURGE_SCHEMAS: dict[str, dict] = {
             "owned_bytes": {"type": "integer", "minimum": 0},
             "retained_shared_count": {"type": "integer", "minimum": 0},
             "scheduled_delete_at": {"type": ["string", "null"], "format": "date-time"},
+            "own_sources": {
+                "type": "array",
+                "description": "Sources of the library that no other project uses. They stay "
+                "unless delete_sources names them.",
+                "items": {
+                    "type": "object",
+                    "required": ["id", "display_name", "size_bytes"],
+                    "properties": {
+                        "id": {"type": "string"},
+                        "display_name": {"type": "string"},
+                        "size_bytes": {"type": "integer", "minimum": 0},
+                    },
+                },
+            },
+        },
+    },
+    "SourceDeleted": {
+        "type": "object",
+        "required": ["id", "state", "freed_bytes"],
+        "properties": {
+            "id": {"type": "string"},
+            "state": {"type": "string", "enum": ["deleted"]},
+            "freed_bytes": {"type": "integer", "minimum": 0},
         },
     },
     "SessionPurgeRequest": {
@@ -30,6 +53,11 @@ SESSION_PURGE_SCHEMAS: dict[str, dict] = {
         "properties": {
             "expected_revision": {"type": "integer", "minimum": 1},
             "impact_token": {"type": "string", "minLength": 64, "maxLength": 64},
+            "delete_sources": {
+                "type": "array",
+                "description": "Ids from own_sources that are deleted from the library too.",
+                "items": {"type": "string"},
+            },
         },
         "additionalProperties": False,
     },
@@ -39,6 +67,14 @@ SESSION_PURGE_SCHEMAS: dict[str, dict] = {
         "properties": {
             "state": {"type": "string", "enum": ["complete", "purging", "failed"]},
             "error": {"type": "string"},
+            "kept_sources": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "required": ["id", "reason"],
+                    "properties": {"id": {"type": "string"}, "reason": {"type": "string"}},
+                },
+            },
         },
     },
     "SessionTrashPolicy": {
@@ -116,6 +152,33 @@ def session_purge_paths() -> dict:
                 "responses": {
                     "200": _response("Durable cleanup state.", "SessionPurgeResult"),
                     **errors,
+                },
+            }
+        },
+        "/api/v1/sources/{sourceAssetId}/purge": {
+            "post": {
+                "operationId": "purgeSource",
+                "summary": "Permanently remove a trashed source with its file",
+                "security": _security("app.write"),
+                "parameters": [
+                    {
+                        "name": "sourceAssetId",
+                        "in": "path",
+                        "required": True,
+                        "schema": {"type": "string"},
+                    },
+                    {
+                        "name": "If-Match",
+                        "in": "header",
+                        "required": True,
+                        "description": "The current revision of the source.",
+                        "schema": {"type": "string"},
+                    },
+                ],
+                "responses": {
+                    "200": _response("The source and its file are deleted.", "SourceDeleted"),
+                    **errors,
+                    "428": {"description": "If-Match is missing."},
                 },
             }
         },

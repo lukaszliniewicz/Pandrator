@@ -13,6 +13,8 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from pandrator.runtime.work_folders import WorkFolder
+
 from ..access.artifact_visibility import artifact_roots_clause, resource_visibility_clause
 from ..access.assembly_execution_policy import AssemblyExecutionProof, require_assembly_execution
 from ..access.contracts import AccessDenied
@@ -329,7 +331,7 @@ class DeliveryRuntime:
         record = self.session_record(self.proof.session_id)
         self._session_root = self.base.paths.sessions / record.storage_key
         self._session_root.mkdir(parents=True, exist_ok=True)
-        self._temporary = tempfile.TemporaryDirectory(prefix=".delivery-", dir=self._session_root)
+        self._temporary = WorkFolder("delivery", self._session_root)
         self._stage = Path(self._temporary.name)
         return replace(
             scoped,

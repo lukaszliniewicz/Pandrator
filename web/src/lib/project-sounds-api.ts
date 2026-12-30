@@ -102,12 +102,29 @@ export function removeProjectSound(
   logicalId: string
 ) {
   const path = `${base(id)}/cues/${encodeURIComponent(logicalId)}`;
-  return apiJson(path, {
+  return apiJson<{ revision: number }>(path, {
     method: 'DELETE',
     headers: {
       ...new ApiMutationAttempt().headersFor(path, { revision }),
       'If-Match': String(revision)
     }
+  });
+}
+/** Bring back the sounds as they were in an earlier version of the plan. */
+export function restoreProjectSounds(
+  id: string,
+  revision: number,
+  planId: string
+) {
+  const path = `${base(id)}/restore`;
+  const body = { expected_revision: revision, source_plan_id: planId };
+  return apiJson<{ revision: number }>(path, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...new ApiMutationAttempt().headersFor(path, body)
+    },
+    body: JSON.stringify(body)
   });
 }
 export const soundPlacementLabel = (anchor: SoundAnchor) => {

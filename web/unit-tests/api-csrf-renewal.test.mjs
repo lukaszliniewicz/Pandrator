@@ -31,6 +31,7 @@ function server(t, token) {
       url,
       key: init.headers.get('Idempotency-Key'),
       token: init.headers.get('X-CSRF-Token'),
+      type: init.headers.get('Content-Type'),
       body: init.body
     });
     return init.headers.get('X-CSRF-Token') === token
@@ -141,4 +142,19 @@ test('an upload takes the same way', async (t) => {
   );
   assert.equal(sent.length, 2);
   assert.equal(sent[0]['idempotency-key'], sent[1]['idempotency-key']);
+});
+
+test('what is sent is called JSON, as text and as an object', async (t) => {
+  const api = await client();
+  const writes = server(t, 'new');
+  api.setCsrfToken('new');
+  await save(api);
+  await api.apiJson('/sessions/a', {
+    method: 'PATCH',
+    body: { name: 'Draft' }
+  });
+  assert.deepEqual(
+    writes.map((write) => [write.type, write.body]),
+    Array(2).fill(['application/json', '{"name":"Draft"}'])
+  );
 });

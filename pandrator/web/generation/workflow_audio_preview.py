@@ -77,8 +77,8 @@ def generate_audio_preview(
                 break
     except AccessDenied:
         raise
-    except (KeyError, OSError, ValueError):
-        raise RuntimeError("The source audio preview could not be prepared.") from None
+    except (KeyError, OSError, ValueError) as error:
+        raise RuntimeError("The source audio preview could not be prepared.") from error
 
     destination = destination_dir / f"audio-preview-v1-{source.id}-{context.new_id()}.mp3"
     temporary = destination_dir / f".audio-preview-v1-{source.id}-{context.new_id()}.mp3"
@@ -150,8 +150,8 @@ def generate_audio_preview(
             run_media_process(command, cancel_event=cancel_event, progress_callback=report)
         except MediaProcessCancelled:
             return {}
-        except MediaProcessError:
-            raise RuntimeError("The source audio preview could not be transcoded.") from None
+        except MediaProcessError as error:
+            raise RuntimeError("The source audio preview could not be transcoded.") from error
         if cancel_event.is_set():
             return {}
         prepared = replace(
@@ -198,10 +198,10 @@ def generate_audio_preview(
         return {}
     except AccessDenied:
         raise
-    except Exception:  # noqa: BLE001
-        raise RuntimeError("The source audio preview could not be prepared.") from None
+    except Exception as error:
+        raise RuntimeError("The source audio preview could not be prepared.") from error
     finally:
-        cleanup_failed = False
+        cleanup_failed: OSError | None = None
         for path, owned in (
             (temporary, temporary_created),
             (destination, destination_created and not committed),
@@ -209,10 +209,12 @@ def generate_audio_preview(
             if owned:
                 try:
                     path.unlink(missing_ok=True)
-                except OSError:
-                    cleanup_failed = True
-        if cleanup_failed:
-            raise RuntimeError("The source audio preview could not be prepared.") from None
+                except OSError as error:
+                    cleanup_failed = error
+        if cleanup_failed is not None:
+            raise RuntimeError(
+                "The source audio preview could not be prepared."
+            ) from cleanup_failed
 
 
 def _prove_output_mix(context: AudioPreviewContext, captured: MixPreviewInput) -> None:

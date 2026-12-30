@@ -17,7 +17,7 @@ class StartupMaintenanceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             paths = prepare_web_test_data_root(directory)
             database = Database(paths.database)
-            uploads = mock.Mock()
+            uploads, enrollment = mock.Mock(), mock.Mock()
             uploads.cleanup_expired.return_value = 3
             started = threading.Event()
             release = threading.Event()
@@ -28,7 +28,7 @@ class StartupMaintenanceTests(unittest.TestCase):
                 release.wait(120)
                 return {"removed_sessions": 2}
 
-            runner = StartupMaintenance(database, paths, uploads)
+            runner = StartupMaintenance(database, paths, uploads, enrollment)
             try:
                 with mock.patch(
                     "pandrator.web.startup.apply_retention",
@@ -106,9 +106,10 @@ class StartupMaintenanceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             paths = prepare_web_test_data_root(directory)
             database = Database(paths.database)
-            uploads = mock.Mock()
+            uploads, enrollment = mock.Mock(), mock.Mock()
             uploads.cleanup_expired.return_value = 4
-            runner = StartupMaintenance(database, paths, uploads)
+            enrollment.cleanup.return_value = 2
+            runner = StartupMaintenance(database, paths, uploads, enrollment)
             try:
                 with mock.patch(
                     "pandrator.web.startup.apply_retention",
@@ -120,18 +121,39 @@ class StartupMaintenanceTests(unittest.TestCase):
                         "expired_uploads": 4,
                         "source_reset_cleanup": {},
                         "unfinished_dispatch_runs": 0,
+                        "expired_enrollments": 2,
+                        "abandoned_work": 0,
+                        "transcription_sound": 0,
+                        "working_files": 0,
+                        "deleted_voices": 0,
+                        "raw_recordings": 0,
+                        "rejected_repairs": 0,
+                        "deleted_projects": {"attempted": 0, "complete": 0, "failed": 0},
+                        "deleted_sources": 0,
                         "deleted_text": {
                             "project_copies": 0,
                             "request_receipts": 0,
                             "voice_previews": 0,
                             "voice_preview_jobs": 0,
                         },
+                        "packed_bytes": 0,
                     },
                     result,
                 )
                 uploads.cleanup_expired.assert_called_once_with()
             finally:
                 database.dispose()
+
+    def test_a_program_that_runs_for_days_tidies_up_every_hour_and_every_day(self):
+        runner = StartupMaintenance(mock.Mock(), mock.Mock(), mock.Mock(), mock.Mock())
+        runner._completed.set()
+        runner._stop = mock.Mock(wait=mock.Mock(side_effect=[False] * 50 + [True]))
+        with (
+            mock.patch.object(StartupMaintenance, "_hourly") as hourly,
+            mock.patch.object(StartupMaintenance, "_daily") as daily,
+        ):
+            runner._periodic_purge()
+        self.assertEqual((50, 2), (hourly.call_count, daily.call_count))
 
 
 if __name__ == "__main__":

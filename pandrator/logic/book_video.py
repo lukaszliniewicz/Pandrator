@@ -5,7 +5,6 @@ from __future__ import annotations
 import logging
 import shutil
 import subprocess
-import tempfile
 import threading
 from collections.abc import Iterable
 from dataclasses import dataclass, field
@@ -14,6 +13,8 @@ from typing import Callable, Sequence, cast
 
 import regex
 from PIL import ImageFont, features
+
+from pandrator.runtime.work_folders import WorkFolder
 
 from .book_cues import BookCue
 from .book_settings import BOOK_DEFAULTS, validate_book_settings
@@ -322,7 +323,7 @@ def render_book_video(
     options = {**BOOK_DEFAULTS, **settings}
     if before_io is not None:
         before_io()
-    with tempfile.TemporaryDirectory(prefix=".book-video-", dir=destination.parent) as directory:
+    with WorkFolder("book-video", destination.parent) as directory:
         root = Path(directory)
         ass = root / "passages.ass"
         fonts = root / "fonts"
