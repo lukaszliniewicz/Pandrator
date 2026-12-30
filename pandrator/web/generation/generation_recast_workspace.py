@@ -23,7 +23,7 @@ from .generation_selection import collect_row_state
 from .generation_start_preparation import snapshot_guard
 
 if TYPE_CHECKING:
-    from .workspace import GenerationService
+    from .generation_service import GenerationService
 
 
 def start_recast_in_session(

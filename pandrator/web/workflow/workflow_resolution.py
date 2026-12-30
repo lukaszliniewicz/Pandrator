@@ -533,7 +533,7 @@ def resolve_workflow_stage_in_session(
         )
         if deferred_export_assembly and exports_current_recordings(flattened):
             from ..artifacts.export_audio_version import require_current_recordings
-            from ..generation.workspace import find_current_recordings_assembly
+            from ..exports.output_assembly import find_current_recordings_assembly
 
             require_current_recordings(session, session_id)
             matching_assembly = find_current_recordings_assembly(
@@ -559,7 +559,7 @@ def resolve_workflow_stage_in_session(
                 raise ValueError("The selected generation run does not belong to this session.")
             if generation_run.status != "completed" and generation_run.audio_version_json is None:
                 raise ValueError("Only a completed generation run can be exported.")
-            from ..generation.workspace import find_matching_output_assembly
+            from ..exports.output_assembly import find_matching_output_assembly
 
             matching_assembly, _assembly_snapshot, _assembly_hash = find_matching_output_assembly(
                 session,

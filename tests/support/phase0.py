@@ -25,16 +25,15 @@ from pandrator.web.db.models import (
     GenerationSegment,
     Job,
 )
-from pandrator.web.generation.workspace import (
-    GenerationService,
-    WorkspaceSettingsService,
-)
+from pandrator.web.generation.generation_service import GenerationService
 from pandrator.web.jobs.jobs import JobQueue
 from pandrator.web.ownership.job_identity import job_creation_ownership
 from pandrator.web.projects.artifact_identity import resolve_artifact_ownership
 from pandrator.web.sessions.sessions import SessionService
+from pandrator.web.settings.workspace_settings import WorkspaceSettingsService
 from pandrator.web.workflow.workflow_handlers import WorkflowHandlers
 from pandrator.web.workflow.workflows import WorkflowService
+from tests.web_test_support import assemblies_of
 
 
 def _round_ms(seconds: float) -> float:
@@ -237,7 +236,7 @@ def benchmark_generation_assembly(
                 )
             )
 
-    assembly = generation.create_assembly(
+    assembly = assemblies_of(generation).create(
         record.id,
         generation_run_id=generation_run_id,
     )

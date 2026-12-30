@@ -22,7 +22,7 @@ from pandrator.web.db.models import (
     SourceAsset,
 )
 from pandrator.web.exports.export_inputs import resolve_export_inputs, select_media_export
-from pandrator.web.generation.workspace import (
+from pandrator.web.exports.output_assembly import (
     expected_output_assembly_snapshot,
     output_assembly_settings_hash,
 )

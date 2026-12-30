@@ -751,7 +751,7 @@ def test_queries_and_model_hydration_are_constant_with_1000_runs_30000_takes(sum
                 patch.object(services.generation, "list_segments", side_effect=AssertionError),
                 patch.object(services.generation, "list_runs", side_effect=AssertionError),
                 patch.object(services.generation, "latest_run", side_effect=AssertionError),
-                patch.object(services.generation, "latest_assembly", side_effect=AssertionError),
+                patch.object(services.assemblies, "latest", side_effect=AssertionError),
             ):
                 result = get_generation_summary(services.database, session_id)
         finally:

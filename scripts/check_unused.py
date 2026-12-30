@@ -49,9 +49,8 @@ ALLOWED = {
     "pandrator/web/generation/generation_history_reads.py:latest_run": "compared with the summary",
     "pandrator/web/jobs/jobs.py:events_for": "what a job recorded",
     "pandrator/web/sources/source_library.py:ensure_for_artifact": "one step of a request",
-    "pandrator/web/generation/workspace.py:update_segment": "one step of a request",
-    "pandrator/web/generation/workspace.py:update_segments": "one step of a request",
-    "pandrator/web/generation/workspace.py:request_timing_repair": "one step of a request",
+    "pandrator/web/generation/generation_segment_edits.py:update_segment": "one step of a request",
+    "pandrator/web/generation/generation_segment_edits.py:update_segments": "one step of a request",
     "pandrator_manager/state/store.py:events_after": "what the Manager recorded",
     "pandrator_manager/state/store.py:event_bounds": "what the Manager recorded",
 }

@@ -43,7 +43,7 @@ from ..cast.speech_input_contracts import (
 )
 from ..db import models as m
 from ..http.abandoned_requests import raise_if_abandoned
-from ..jobs.jobs import JobQueue
+from ..jobs.job_reconciliation import GENERATION_JOB_TERMINAL_STATUS
 from ..plans.generation_audio_identity import (
     IDENTITY_KEY,
     AudioIdentityContext,
@@ -111,7 +111,7 @@ def collect_recast_job_guard(session, session_id: str, revision_id: str) -> list
             .where(
                 m.Job.session_id == session_id,
                 m.Job.kind == "generation.run",
-                m.Job.status.not_in(sorted(JobQueue.GENERATION_JOB_TERMINAL_STATUS)),
+                m.Job.status.not_in(sorted(GENERATION_JOB_TERMINAL_STATUS)),
                 m.GenerationRun.session_id == session_id,
                 m.GenerationRun.plan_revision_id == revision_id,
             )

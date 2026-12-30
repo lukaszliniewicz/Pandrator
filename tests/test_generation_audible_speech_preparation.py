@@ -2163,7 +2163,7 @@ def test_a_cast_job_shares_the_frozen_catalogue_and_cannot_change_it(run_project
     p = run_project.p
     cast_setup(run_project)
     publish(run_project, freeze(run_project))
-    from pandrator.web.generation import workflow_generation_execution as execution
+    from pandrator.web.generation import segment_renderer as execution
 
     shared_fields = ("voice_metadata", "expressive_capabilities", "voice_catalogues")
     received: list[dict] = []

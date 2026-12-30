@@ -553,7 +553,7 @@ def test_breath_removal_with_fades_preserves_output_frames(tmp_path, rate, monke
 
 
 def test_interrupted_or_expressive_endings_keep_their_audio():
-    from pandrator.web.exports.workflow_output_assembly import _allows_breath_removal
+    from pandrator.web.exports.assembly_renderers import _allows_breath_removal
 
     assert _allows_breath_removal("Done.", None, "Done.")
     for text in (
@@ -576,7 +576,7 @@ def test_interrupted_or_expressive_endings_keep_their_audio():
 
 
 def test_zero_pause_still_bounds_breath_detection_to_last_audiobook_voice():
-    from pandrator.web.exports.workflow_output_assembly import _book_tail_settings
+    from pandrator.web.exports.assembly_renderers import _book_tail_settings
 
     _, manifest = rendered()
     segment = SimpleNamespace(text="AB", optimized_text=None)

@@ -31,6 +31,7 @@ from ..db.models import (
     TranslationProjectOperation,
     utcnow,
 )
+from ..jobs.job_lease_fence import require_inline_job_lease
 from ..jobs.review_holds import ReviewHoldActive, hold_overrides_cover, live_holds_for_branch
 from ..plans.speech_plan_context import plan_signature, signature_matches
 from ..plans.speech_plan_source import TIMING_ONLY_WARNING, revision_source_compatibility
@@ -308,7 +309,7 @@ def _cached_assembly_duration_ms(
     rows: list[tuple[GenerationSegment, AudioTake, int, Artifact | None]],
     audio_settings: dict[str, Any],
 ) -> int | None:
-    from ..generation.workspace import OUTPUT_ASSEMBLY_ALGORITHM_VERSION
+    from ..exports.output_assembly import OUTPUT_ASSEMBLY_ALGORITHM_VERSION
 
     if not rows:
         return None
@@ -714,10 +715,8 @@ def _stamp_refresh_export_outputs(
     changes anything, and stamps only artifacts that are still current.
     Returns exactly the IDs it validated and stamped.
     """
-    from ..generation.workspace import _require_live_inline_job_lease
-
     with handler.database.immediate_session() as session:
-        _require_live_inline_job_lease(session, session_id, job_id)
+        require_inline_job_lease(session, session_id, job_id)
         stamped: list[str] = []
         for artifact_id in artifact_ids:
             artifact = session.get(Artifact, str(artifact_id))
@@ -1089,7 +1088,8 @@ def run_refresh_outputs(
         delivery_child_scope,
     )
     from ..db.job_execution import current_job_lease
-    from ..generation.workspace import GenerationService
+    from ..exports.output_assembly import OutputAssemblyService
+    from ..generation.generation_service import GenerationService
     from ..settings.workspace_settings import WorkspaceSettingsService
 
     session_id = str(payload.get("session_id") or "")
@@ -1119,12 +1119,11 @@ def run_refresh_outputs(
         translation_revision = translation_revision_number(session, translation)
     validated_settings = _validated_refresh_settings_snapshot(handler, session_id, payload)
 
+    settings = WorkspaceSettingsService(handler.database)
     generation = GenerationService(
-        handler.database,
-        handler.jobs,
-        WorkspaceSettingsService(handler.database),
-        artifacts=handler.artifacts,
+        handler.database, handler.jobs, settings, artifacts=handler.artifacts
     )
+    assemblies = OutputAssemblyService(handler.database, handler.jobs, settings, handler.artifacts)
     if cancel_event.is_set():
         return {}
     generate_count = 0
@@ -1228,7 +1227,7 @@ def run_refresh_outputs(
     if assembled is None:
         if assembly_id is None:
             progress(0.62, "Assembling dub audio")
-            prepared_assembly = generation.prepare_assembly(
+            prepared_assembly = assemblies.prepare(
                 session_id,
                 generation_run_id=new_run_id,
                 audio_version_side="after",
@@ -1243,9 +1242,9 @@ def run_refresh_outputs(
                 if new_run_id is None:
                     from ..artifacts.output_assembly_lifecycle import mark_output_assemblies_stale
 
-                    generation.require_live_inline_job_lease(session, session_id, job_id)
+                    require_inline_job_lease(session, session_id, job_id)
                     mark_output_assemblies_stale(session, session_id)
-                assembly = generation.create_assembly_in_session(
+                assembly = assemblies.create_in_session(
                     session,
                     session_id,
                     generation_run_id=new_run_id,

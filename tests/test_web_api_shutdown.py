@@ -79,7 +79,7 @@ class ApiShutdownTests(unittest.TestCase):
             f"""import json, signal, sys, time
 from pathlib import Path
 sys.path.insert(0, {str(REPO)!r})
-from pandrator.web.generation.workspace import GenerationService
+from pandrator.web.generation.generation_service import GenerationService
 from pandrator.web import cli
 from pandrator.web.cli import main
 native_create_app = cli.create_app

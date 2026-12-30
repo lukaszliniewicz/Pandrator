@@ -438,7 +438,7 @@ class TailExportTests(unittest.TestCase):
         self.assertLess(mean_abs_diff(source_last, output_last), 12.0)
 
     def test_resolve_reports_comparable_assembly_digest(self):
-        from pandrator.web.generation.workspace import output_assembly_settings_hash
+        from pandrator.web.exports.output_assembly import output_assembly_settings_hash
 
         response = self.client.post(
             f"/api/v1/sessions/{self.sid}/settings/resolve",

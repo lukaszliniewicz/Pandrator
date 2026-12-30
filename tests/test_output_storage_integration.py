@@ -37,7 +37,7 @@ from pandrator.web.db.storage_admission import (
 )
 from pandrator.web.exports import export_video, soundtrack_export
 from pandrator.web.exports.export_inputs import ExportInputs, MediaExportSelection
-from pandrator.web.generation.workspace import GenerationService
+from pandrator.web.generation.generation_service import GenerationService
 from pandrator.web.jobs.jobs import JobQueue, Worker
 from pandrator.web.jobs.output_storage import (
     estimated_pcm_bytes,
@@ -50,7 +50,7 @@ from pandrator.web.sessions.sessions import SessionService
 from pandrator.web.settings.workspace_settings import WorkspaceSettingsService
 from pandrator.web.workflow.workflow_handlers import WorkflowHandlers
 from pandrator.web.workflow.workflows import WorkflowService
-from tests.web_test_support import prepare_web_test_data_root
+from tests.web_test_support import assemblies_of, prepare_web_test_data_root
 
 
 @pytest.fixture
@@ -127,7 +127,9 @@ def test_assembly_storage_hold_preserves_takes_and_resumes_same_assembly(runtime
         session.add(take)
         session.flush()
         take_id = take.id
-    assembly = generation.create_assembly(record.id, run_override={"output": {"format": "wav"}})
+    assembly = assemblies_of(generation).create(
+        record.id, run_override={"output": {"format": "wav"}}
+    )
     worker = Worker(
         case.queue,
         "storage-assembly-worker",

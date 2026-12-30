@@ -15,6 +15,7 @@ from sqlalchemy.sql.elements import ColumnElement
 
 from ..db.job_execution import current_job_lease
 from ..db.models import Job
+from ..settings.settings_policy import RevisionConflict
 
 #: A worker still owns a job its user asked to stop until it settles the stop.
 OWNED_JOB_STATUSES = frozenset({"running", "cancel_requested"})
@@ -98,11 +99,36 @@ def require_job_lease(session: Session) -> None:
         raise JobLeaseLost()
 
 
+def require_inline_job_lease(session: Session, session_id: str, job_id: str) -> None:
+    """Refuse to stage an inline child unless its parent lease is current."""
+    lease = current_job_lease.get()
+    if (
+        not isinstance(lease, dict)
+        or lease.get("job_id") != job_id
+        or not isinstance(lease.get("owner_id"), str)
+        or not lease.get("owner_id")
+        or type(lease.get("lease_generation")) is not int
+        or lease["lease_generation"] <= 0
+    ):
+        raise RevisionConflict("The inline job lease is no longer current.")
+    job = session.get(Job, job_id)
+    if (
+        job is None
+        or job.session_id != session_id
+        or job.status != "running"
+        or job.lease_owner != lease["owner_id"]
+        or job.lease_generation != lease["lease_generation"]
+        or job.lease_expires_at is None
+    ):
+        raise RevisionConflict("The inline job lease is no longer current.")
+
+
 __all__ = [
     "OWNED_JOB_STATUSES",
     "JobLeaseLost",
     "job_lease_held",
     "job_lease_owned_filter",
     "owns_job_lease",
+    "require_inline_job_lease",
     "require_job_lease",
 ]

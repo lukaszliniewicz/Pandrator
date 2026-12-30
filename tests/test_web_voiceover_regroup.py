@@ -26,7 +26,7 @@ from pandrator.web.db.models import (
     Segment,
 )
 from pandrator.web.generation.generation_history_reads import GenerationHistoryReader
-from pandrator.web.generation.workspace import GenerationService
+from pandrator.web.generation.generation_service import GenerationService
 from pandrator.web.sessions.sessions import SessionService
 from pandrator.web.settings.workspace_settings import WorkspaceSettingsService
 from pandrator.web.workflow.workflow_handlers import WorkflowHandlers

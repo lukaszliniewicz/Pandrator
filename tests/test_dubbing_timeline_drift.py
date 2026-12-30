@@ -14,7 +14,7 @@ import pytest
 
 from pandrator.logic.dubbing import audio_sync
 from pandrator.logic.dubbing.models import AudioAlignmentBlock
-from pandrator.web.exports.workflow_output_assembly import _place_takes_in_speech_frames
+from pandrator.web.exports.assembly_renderers import _place_takes_in_speech_frames
 
 ffmpeg = pytest.mark.skipif(not shutil.which("ffmpeg"), reason="FFmpeg required")
 

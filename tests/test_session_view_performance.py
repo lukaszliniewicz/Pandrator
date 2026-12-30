@@ -287,7 +287,9 @@ class SessionViewPerformanceTests(unittest.TestCase):
         with (
             patch.object(self.generation, "database", replacement_database),
             patch.object(self.generation, "settings", replacement_settings),
-            patch("pandrator.web.generation.workspace.GenerationSegmentReader") as reader_class,
+            patch(
+                "pandrator.web.generation.generation_service.GenerationSegmentReader"
+            ) as reader_class,
         ):
             expected = {"items": []}
             reader_class.return_value.list_segments.return_value = expected

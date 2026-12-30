@@ -25,7 +25,7 @@ from pandrator.web.db.models import (
     generation_run_takes_table,
 )
 from pandrator.web.generation.generation_run_selection import resolve_generation_run_take_ids
-from pandrator.web.generation.workspace import GenerationService
+from pandrator.web.generation.generation_service import GenerationService
 from pandrator.web.plans.generation_audio_identity import IDENTITY_KEY, AudioIdentityContext
 from pandrator.web.plans.speech_plan_context import plan_signature
 from pandrator.web.settings.settings_policy import RevisionConflict, stable_hash

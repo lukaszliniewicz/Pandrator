@@ -22,8 +22,8 @@ from pandrator.web.db.job_execution import JobLease, current_job_lease
 from pandrator.web.db.models import GenerationSegment
 from pandrator.web.generation.generation_review import revision_detail, revision_history
 from pandrator.web.generation.generation_segment_reads import GenerationSegmentReader
+from pandrator.web.generation.generation_service import GenerationService
 from pandrator.web.generation.generation_summary import get_generation_summary
-from pandrator.web.generation.workspace import GenerationService
 from pandrator.web.plans.generation_topology import GenerationTopologyService
 from pandrator.web.settings.workspace_settings import WorkspaceSettingsService
 from tests.test_generation_execution_policy import (
@@ -38,6 +38,7 @@ from tests.test_generation_execution_policy import (
 from tests.test_generation_execution_policy import (
     template as template,  # noqa: F401
 )
+from tests.web_test_support import assemblies_of
 
 _SAFE_DENIALS = (AccessDenied, SessionNotFound)
 
@@ -130,7 +131,7 @@ def test_foreign_generation_reads_deny_before_protected_payload_queries(
         lambda: service.preview_selection(case.b.id),
         lambda: service.request_pause(run_id),
         lambda: service.resume(run_id),
-        lambda: service.latest_assembly(case.b.id),
+        lambda: assemblies_of(service).latest(case.b.id),
         lambda: get_generation_summary(case.database, case.b.id),
     )
     with _capture_statements(case.database) as statements:
@@ -276,4 +277,4 @@ def test_internal_none_and_validated_host_access_paths_still_read(case: Any) -> 
         assert reader.list_segments(case.a.id)["total"] == 1
         assert get_generation_summary(case.database, case.a.id)["total"] == 1
     with execution_actor_scope(HostActor("pandrator-cli")):
-        assert service.latest_assembly(case.a.id) is None
+        assert assemblies_of(service).latest(case.a.id) is None

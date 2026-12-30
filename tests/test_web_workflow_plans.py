@@ -36,8 +36,8 @@ from pandrator.web.db.models import (
     WorkspaceSetting,
     utcnow,
 )
+from pandrator.web.exports.output_assembly import output_assembly_settings_hash
 from pandrator.web.generation.generation_history_reads import GenerationHistoryReader
-from pandrator.web.generation.workspace import output_assembly_settings_hash
 from pandrator.web.jobs.jobs import Worker
 from pandrator.web.projects.artifact_identity import resolve_artifact_ownership
 from pandrator.web.settings.workspace_settings import WorkspaceSettingsService
@@ -1832,7 +1832,7 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
     ):
         """Create a completed run plus the assembly an export plan will reuse."""
 
-        from pandrator.web.generation.workspace import expected_output_assembly_snapshot
+        from pandrator.web.exports.output_assembly import expected_output_assembly_snapshot
 
         database = self.extension["database"]
         with database.session() as db_session:
@@ -2825,7 +2825,7 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
                 # Reading a recast side needs its pinned takes; the choice of
                 # side is what is under test, so the assembly lookup is stubbed.
                 with patch(
-                    "pandrator.web.generation.workspace.find_matching_output_assembly",
+                    "pandrator.web.exports.output_assembly.find_matching_output_assembly",
                     return_value=(None, {}, ""),
                 ):
                     plan = self._plan(

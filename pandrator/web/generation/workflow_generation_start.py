@@ -16,7 +16,7 @@ from sqlalchemy import func, select
 from ..credentials.credentials import redact_inline_secrets
 from ..db.database import Database
 from ..db.models import Artifact, GenerationPlan, GenerationPlanRevision, GenerationRun, utcnow
-from ..jobs.jobs import JobQueue
+from ..jobs.job_reconciliation import GENERATION_ACTIVE_STATUSES
 from .workflow_generation_binding import GenerationPlanStoreProtocol
 
 Progress = Callable[[float, str | None], None]
@@ -358,7 +358,7 @@ def run_reviewable_generation(
         with context.database.immediate_session() as session:
             failed = session.get(GenerationRun, run_id)
             # A late reporting error must not replace a finished domain result.
-            if failed is not None and failed.status in JobQueue.GENERATION_ACTIVE_STATUSES:
+            if failed is not None and failed.status in GENERATION_ACTIVE_STATUSES:
                 failed.status = "failed"
                 failed.updated_at = utcnow()
         raise

@@ -34,7 +34,7 @@ from pandrator.web.db.models import (
     generation_revision_blocks_table,
 )
 from pandrator.web.generation.generation_review import revise_topology_batch_in_session
-from pandrator.web.generation.workspace import GenerationService
+from pandrator.web.generation.generation_service import GenerationService
 from pandrator.web.jobs.jobs import JobQueue
 from pandrator.web.plans import performance_entries, performance_plans
 from pandrator.web.plans.audiobook_resegmentation import copy_unchanged_annotations

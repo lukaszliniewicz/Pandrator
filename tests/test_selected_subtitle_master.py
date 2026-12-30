@@ -24,7 +24,7 @@ from pandrator.web.db.models import (
     GenerationSegment,
 )
 from pandrator.web.exports.generation_subtitles import capture_display_subtitle_snapshot
-from pandrator.web.generation.workspace import GenerationService
+from pandrator.web.generation.generation_service import GenerationService
 from pandrator.web.jobs.jobs import JobQueue
 from pandrator.web.providers.tts_providers import TtsCapabilities
 from pandrator.web.sessions.sessions import SessionService

@@ -24,7 +24,8 @@ from .dispatch.dispatch import DispatchRunService
 from .dispatch.media_edit_dispatch import MediaEditDispatchRunService
 from .dispatch.source_cleaning_dispatch import SourceCleaningDispatchRunService
 from .dispatch.speech_optimization_dispatch import SpeechOptimizationDispatchRunService
-from .generation.workspace import GenerationService
+from .exports.output_assembly import OutputAssemblyService
+from .generation.generation_service import GenerationService
 from .http.idempotency import IdempotencyService
 from .identity import ApplicationIdentityService
 from .jobs.agent_run_commands import AgentRunCommands
@@ -36,6 +37,7 @@ from .ownership.settings_identity import settings_workspace_id, workspace_settin
 from .providers.capabilities import CapabilityService, crispasr_install_preferences
 from .providers.tts_catalogue_service import TtsCatalogueService
 from .providers.tts_providers import TtsProviderRegistry
+from .repair.repair_admission import TimingRepairService
 from .sessions.session_forks import SessionForkService
 from .sessions.sessions import SessionService
 from .settings.global_settings import GlobalSettingsService
@@ -98,6 +100,8 @@ class ApplicationServices:
     outcome_plans: OutcomePlanService
     source_library: SourceLibraryService
     generation: GenerationService
+    assemblies: OutputAssemblyService
+    timing_repairs: TimingRepairService
     pronunciations: PronunciationLibrary
     chunk_uploads: ChunkUploadService
     startup_maintenance: StartupMaintenance
@@ -321,6 +325,8 @@ class ApplicationServices:
                 outcome_plans=outcome_plans,
                 source_library=source_library,
                 generation=generation,
+                assemblies=OutputAssemblyService(database, jobs, workspace_settings, artifacts),
+                timing_repairs=TimingRepairService(database, jobs, workspace_settings, artifacts),
                 pronunciations=pronunciations,
                 chunk_uploads=chunk_uploads,
                 startup_maintenance=startup_maintenance,
@@ -396,6 +402,8 @@ class ApplicationServices:
             "outcome_plans": self.outcome_plans,
             "source_library": self.source_library,
             "generation": self.generation,
+            "assemblies": self.assemblies,
+            "timing_repairs": self.timing_repairs,
             "pronunciations": self.pronunciations,
             "chunk_uploads": self.chunk_uploads,
             "startup_maintenance": self.startup_maintenance,

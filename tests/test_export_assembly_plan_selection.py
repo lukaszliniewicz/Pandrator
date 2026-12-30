@@ -28,7 +28,7 @@ from pandrator.web.db.models import (
     GenerationRun,
     OutputAssembly,
 )
-from pandrator.web.generation.workspace import (
+from pandrator.web.exports.output_assembly import (
     LEGACY_OUTPUT_ASSEMBLY_ALGORITHM_VERSION,
     OUTPUT_ASSEMBLY_ALGORITHM_VERSION,
     output_assembly_settings_hash,
@@ -203,7 +203,7 @@ class ExportAssemblyPlanSelectionTests(unittest.TestCase):
 
     def test_resolved_title_makes_a_project_rename_produce_new_audio(self):
         from pandrator.web.db.models import SessionRecord
-        from pandrator.web.generation.workspace import expected_output_assembly_snapshot
+        from pandrator.web.exports.output_assembly import expected_output_assembly_snapshot
 
         snapshot = {"audio": {}, "output": {"format": "m4b"}}
         with self.database.session() as session:
@@ -251,7 +251,7 @@ class ExportAssemblyPlanSelectionTests(unittest.TestCase):
         self.assertEqual(self._ensure(self.run_new_id, snapshot), self.artifact_new_id)
 
     def test_assembly_snapshot_records_the_algorithm_version(self):
-        from pandrator.web.generation.workspace import (
+        from pandrator.web.exports.output_assembly import (
             OUTPUT_ASSEMBLY_ALGORITHM_VERSION,
             output_assembly_settings_snapshot,
         )

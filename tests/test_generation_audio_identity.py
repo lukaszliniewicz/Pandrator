@@ -35,6 +35,7 @@ from pandrator.web.plans.generation_audio_identity import (
 )
 from pandrator.web.projects.identity import initial_personal_workspace
 from pandrator.web.providers.tts_providers import TtsBatchResult, TtsCapabilities
+from tests.web_test_support import assemblies_of
 
 # Vertex AI's native TTS limit, in UTF-8 bytes of input plus instructions. The
 # route is configured in the run override below; nothing is sent anywhere.
@@ -2034,7 +2035,7 @@ class GenerationAudioIdentityTests(unittest.TestCase):
         with self.database.session() as session:
             stored = session.get(GenerationRun, started["id"]).settings_snapshot_json
         self.assertEqual(sorted(rendered), stored["generation_control_snapshot"]["scope"])
-        queued = self.generation.create_assembly(
+        queued = assemblies_of(self.generation).create(
             session_id,
             generation_run_id=started["id"],
             run_override={"output": {"format": "wav"}},

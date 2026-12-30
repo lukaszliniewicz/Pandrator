@@ -1037,7 +1037,7 @@ class GenerationRegenerationTests(unittest.TestCase):
             # Enqueueing work for a trashed session is refused.
             session.get(SessionRecord, self.session_id).trashed_at = utcnow()
 
-        with self.assertLogs("pandrator.web.jobs.jobs", level="WARNING") as logs:
+        with self.assertLogs("pandrator.web.jobs.job_reconciliation", level="WARNING") as logs:
             queue.reconcile()
 
         self.assertIn(replacement["id"], "\n".join(logs.output))
@@ -1079,7 +1079,7 @@ class GenerationRegenerationTests(unittest.TestCase):
             session.get(SessionRecord, self.session_id).trashed_at = utcnow()
         clock = [1_000.0]
         with patch("pandrator.web.jobs.jobs.time.monotonic", lambda: clock[0]):
-            with self.assertLogs("pandrator.web.jobs.jobs", level="WARNING"):
+            with self.assertLogs("pandrator.web.jobs.job_reconciliation", level="WARNING"):
                 queue.list()  # an ordinary read runs the reaper's pass
             with self.database.immediate_session() as session:
                 session.get(SessionRecord, self.session_id).trashed_at = None
@@ -1110,7 +1110,7 @@ class GenerationRegenerationTests(unittest.TestCase):
             session.get(SessionRecord, self.session_id).trashed_at = utcnow()
         clock = [1_000.0]
         with patch("pandrator.web.jobs.jobs.time.monotonic", lambda: clock[0]):
-            with self.assertLogs("pandrator.web.jobs.jobs", level="WARNING"):
+            with self.assertLogs("pandrator.web.jobs.job_reconciliation", level="WARNING"):
                 queue.reconcile()
             with self.database.immediate_session() as session:
                 session.get(SessionRecord, self.session_id).trashed_at = None

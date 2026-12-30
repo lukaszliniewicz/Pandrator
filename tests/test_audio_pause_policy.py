@@ -1594,7 +1594,7 @@ def test_a_freeze_without_store_keys_leaves_no_key_map_behind(case):
 
 
 def test_a_start_from_a_runs_saved_settings_begins_without_a_key_map(case):
-    from pandrator.web.generation.workspace import GenerationService
+    from pandrator.web.generation.generation_service import GenerationService
 
     prepared = {
         "run_override": {},

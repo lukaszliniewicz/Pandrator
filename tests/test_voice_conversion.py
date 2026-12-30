@@ -15,6 +15,7 @@ from pandrator.logic import rvc_handler
 from pandrator.web.access.contracts import AccessDenied
 from pandrator.web.cast import plan_blocks
 from pandrator.web.db.models import Artifact, AudioTake, GenerationRun, Job
+from pandrator.web.generation import segment_renderer
 from pandrator.web.generation import workflow_generation_execution as execution
 from pandrator.web.generation.generation_summary import get_generation_summary
 from pandrator.web.jobs.jobs import Worker
@@ -377,7 +378,7 @@ def test_a_conversion_whose_rights_ended_chooses_nothing_more(case, services):
     other = {"rvc": {"enabled": True, "model": "other", "rvc_model": "other"}}
     run(case, operation="rvc", run_override=other)
     keep, allow, kept = (
-        execution._keep_converted_take,
+        segment_renderer._keep_converted_take,
         execution.require_generation_execution,
         [],
     )
@@ -392,7 +393,7 @@ def test_a_conversion_whose_rights_ended_chooses_nothing_more(case, services):
         return allow(*arguments, **options)
 
     with (
-        patch.object(execution, "_keep_converted_take", side_effect=keep_one),
+        patch.object(segment_renderer, "_keep_converted_take", side_effect=keep_one),
         patch.object(execution, "require_generation_execution", side_effect=allowed),
     ):
         run(case, operation="rvc", run_override=CONVERT)

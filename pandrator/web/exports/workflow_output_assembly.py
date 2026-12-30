@@ -5,16 +5,15 @@ from __future__ import annotations
 import logging
 import os
 import stat
+import tempfile
 import threading
 import time
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable
 
 from sqlalchemy import and_, func, select, update
 from sqlalchemy.orm import Session
-
-from pandrator.logic.dubbing.models import AudioAlignmentBlock
 
 from ..access.assembly_execution_policy import AssemblyExecutionProof, require_assembly_execution
 from ..access.assembly_input_policy import AssemblyCoverInput, require_assembly_cover
@@ -47,13 +46,10 @@ from ..jobs.workflow_output_context import OutputWorkflowContext
 from ..plans.speech_boundaries import assembly_pause
 from ..settings.output_settings_snapshot import build_output_settings_snapshot
 from ..settings.settings_policy import RevisionConflict
+from .assembly_renderers import Rendered, RenderJob, render_by_subtitles, render_in_sequence
 
 if TYPE_CHECKING:
-    from pandrator.logic.media.audio_assembly import (
-        AudioAssemblyPart,
-        AudioAssemblyResult,
-        AudioSilenceInsertion,
-    )
+    from ..db.database import Database
 
 # Preserve the historical logger name for existing log filters and dashboards.
 logger = logging.getLogger("pandrator.web.workflow.workflow_handlers")
@@ -64,35 +60,6 @@ logger = logging.getLogger("pandrator.web.workflow.workflow_handlers")
 # at the next prove() boundary. Publication always proves again before bytes
 # become visible.
 _ASSEMBLY_PROOF_REUSE_SECONDS = 30.0
-
-
-def _assembly_fades(audio_settings: dict[str, Any]) -> tuple[int, int]:
-    if not audio_settings.get("fade_enabled", audio_settings.get("enable_fade", False)):
-        return 0, 0
-    return (
-        max(
-            0, int(audio_settings.get("fade_in_ms", audio_settings.get("fade_in_duration", 0)) or 0)
-        ),
-        max(
-            0,
-            int(audio_settings.get("fade_out_ms", audio_settings.get("fade_out_duration", 0)) or 0),
-        ),
-    )
-
-
-def _allows_breath_removal(*texts: str | None) -> bool:
-    """Keep deliberate effects, interruptions and expressive endings intact."""
-    for value in texts:
-        if not isinstance(value, str):
-            continue
-        end = len(value)
-        while end and (value[end - 1].isspace() or value[end - 1] in "\"'’”»」』“«‘"):
-            end -= 1
-        if value[:end].endswith(
-            ("...", "…", "-", "–", "—", "!", "?", "！", "？", "؟", "]", ")", "）", ">")
-        ):
-            return False
-    return True
 
 
 def _directed_segments(
@@ -222,113 +189,6 @@ def _directed_segments(
             if copied is not None:
                 inspect_copied(copied[1], {segment.id})
     return protected
-
-
-def _book_tail_settings(
-    audiobook: bool,
-    segment: GenerationSegment,
-    metadata: dict[str, Any],
-    audio_settings: dict[str, Any],
-    remove_breaths: bool,
-) -> tuple[tuple[AudioSilenceInsertion, ...], bool]:
-    from pandrator.logic.media.audio_assembly import AudioSilenceInsertion
-
-    from ..cast.assembly_silences import render_part_silences
-
-    if not audiobook:
-        return (), False
-    pauses = render_part_silences(metadata, audio_settings)
-    inspect_tail = remove_breaths and _allows_breath_removal(
-        segment.text,
-        segment.optimized_text,
-        metadata.get("source_text"),
-        metadata.get("synthesized_text"),
-    )
-    render_parts = metadata.get("render_parts")
-    if inspect_tail and isinstance(render_parts, list) and len(render_parts) > 1:
-        # Only assembly-v1 supplies validated frame coordinates. Preserve
-        # the last boundary even when its requested pause is zero.
-        last = render_parts[-1]
-        if not isinstance(last, dict) or last.get("silence_policy") != "assembly-v1":
-            inspect_tail = False
-        elif not pauses or pauses[-1].offset_frames != last["start_frame"]:
-            pauses += (AudioSilenceInsertion(last["start_frame"], last["sample_rate_hz"], 0),)
-    return pauses, inspect_tail
-
-
-def _breath_summary(assembly_result: AudioAssemblyResult, eligible_count: int) -> dict[str, Any]:
-    ranges = [pair for pair in assembly_result.breath_ranges if pair is not None]
-    affected_frames = sum(end - start for start, end in ranges)
-    return {
-        "eligible_count": eligible_count,
-        "removed_count": len(ranges),
-        "duration_ms": round(affected_frames * 1000 / assembly_result.sample_rate_hz),
-        "sample_rate_hz": assembly_result.sample_rate_hz,
-        "ranges": [{"start_frame": start, "end_frame": end} for start, end in ranges[:10]],
-    }
-
-
-def _breath_diagnostics(
-    enabled: bool,
-    result: AudioAssemblyResult,
-    parts: list[AudioAssemblyPart],
-    manifest: list[dict[str, Any]],
-) -> dict[str, Any]:
-    if not enabled:
-        return {}
-    for row, bounds in zip(manifest, result.breath_ranges, strict=True):
-        if bounds is not None:
-            row["trailing_breath_removal"] = {"start_frame": bounds[0], "end_frame": bounds[1]}
-    return {
-        "trailing_breath_removal": _breath_summary(
-            result, sum(part.remove_breath for part in parts)
-        )
-    }
-
-
-def _place_takes_in_speech_frames(
-    manifest: list[dict[str, Any]],
-    alignment_blocks: list[AudioAlignmentBlock],
-    speech_frames: list[tuple[int, int]],
-    manifest_indices_by_block: dict[str, list[int]],
-    sample_rate_hz: int,
-    sentence_gap_ms: int,
-) -> None:
-    """Write the aligned speech's frame bounds into the takes list.
-
-    Sounds before or after a passage use these frames instead of the subtitle
-    times, so an assembly with a start delay or an overrunning passage keeps
-    its sounds beside the words that were actually spoken. Merged takes are
-    scaled to fill the spoken span: trimming and tempo adjustment change their
-    lengths, while their original durations only give their relative shares.
-    """
-
-    gap_frames = round(sentence_gap_ms * sample_rate_hz / 1000)
-    ordered = sorted(
-        alignment_blocks,
-        key=lambda item: (item.start_ms, item.end_ms, item.number),
-    )
-    for block, (block_start, block_end) in zip(ordered, speech_frames, strict=False):
-        indices = manifest_indices_by_block.get(block.number) or []
-        if not indices:
-            continue
-        weights = [max(0.0, float(manifest[index].get("duration_ms") or 0)) for index in indices]
-        total_weight = sum(weights)
-        if total_weight <= 0:
-            weights = [1.0] * len(indices)
-            total_weight = float(len(indices))
-        available = max(0, block_end - block_start - gap_frames * (len(indices) - 1))
-        shares = [round(available * weight / total_weight) for weight in weights]
-        shares[-1] += available - sum(shares)
-        cursor = block_start
-        for position, (index, share) in enumerate(zip(indices, shares, strict=True)):
-            if position:
-                cursor += gap_frames
-            end = block_end if position == len(indices) - 1 else cursor + share
-            manifest[index]["sample_rate_hz"] = sample_rate_hz
-            manifest[index]["start_frame"] = cursor
-            manifest[index]["end_frame"] = max(cursor, end)
-            cursor = max(cursor, end)
 
 
 def _require_refresh_translation_pin(session: Session, assembly: OutputAssembly) -> None:
@@ -555,6 +415,125 @@ def _validate_loaded_takes(
     return loaded, parent_ids, sample_rate_hz, channels
 
 
+class _Authority:
+    """Whether this worker may still make this file; asked again at each step."""
+
+    def __init__(self, database: Database, payload: dict[str, Any]) -> None:
+        self._database = database
+        self._payload = payload
+        self._proven_at: float | None = None
+        self.cover: AssemblyCoverInput | None = None
+        with database.snapshot_session() as session:
+            self.captured = require_assembly_execution(session, payload)
+
+    def prove(self, session: Session | None = None) -> None:
+        """Prove current authorization and start a new IO phase."""
+        if session is None:
+            with self._database.snapshot_session() as current:
+                self.prove(current)
+            return
+        require_assembly_execution(session, self._payload, expected=self.captured)
+        if self.cover is not None:
+            require_assembly_cover(session, self.cover.artifact_id, expected=self.cover)
+        self._proven_at = time.monotonic()
+
+    def prove_once(self) -> None:
+        """Reuse a recent proof for repeated IO, as a cost reduction only.
+
+        IO between explicit proofs may continue against the frozen inputs, and
+        writes stay inside private staging. The reuse window only decides
+        whether the next call re-proves; it does not interrupt reads. Durable
+        boundaries and publication call prove() directly, so a revocation is
+        observed before any observable effect and the SQL cost does not scale
+        with segment count.
+        """
+        if (
+            self._proven_at is None
+            or time.monotonic() - self._proven_at >= _ASSEMBLY_PROOF_REUSE_SECONDS
+        ):
+            self.prove()
+
+
+@dataclass(frozen=True, slots=True)
+class _Order:
+    """What the queued assembly asks for."""
+
+    assembly_id: str
+    session_id: str
+    generation_run_id: str | None
+    plan_revision_id: str
+    source_revision_id: str | None
+    selected_run: GenerationRun | None
+    settings: dict[str, Any]
+    resolved: dict[str, Any]
+    audio_settings: dict[str, Any]
+    output_settings: dict[str, Any]
+
+    @property
+    def is_recast(self) -> bool:
+        return (
+            self.selected_run is not None and audio_version_take_ids(self.selected_run) is not None
+        )
+
+    @property
+    def frozen_selection(self) -> dict[str, Any]:
+        return {
+            key: self.settings.get(key)
+            for key in (
+                "generation_run_id",
+                "plan_revision_id",
+                "audio_version_side",
+                "audio_version_take_ids",
+                "audio_version_selection_hash",
+            )
+        }
+
+
+class _PublishedFile:
+    """The finished file beside the project's others; it goes again if it was not recorded."""
+
+    def __init__(self, context: OutputWorkflowContext) -> None:
+        self._context = context
+        self._path: Path | None = None
+        self._identity: tuple[int, int] | None = None
+        self._content_hash: str | None = None
+        self.recorded = False
+
+    def place(self, source: Path, wanted: Path, content_hash: str | None) -> Path:
+        path = self._context.artifacts.next_available_path(wanted)
+        self._path = path
+        os.replace(source, path)
+        identity = path.lstat()
+        self._identity = (identity.st_dev, identity.st_ino)
+        self._content_hash = content_hash
+        return path
+
+    def settle(self, assembly_id: str) -> None:
+        if self._path is None or self._identity is None or self.recorded:
+            return
+        # A commit with an uncertain outcome is a reason to preserve bytes.
+        try:
+            with self._context.database.snapshot_session() as session:
+                registered = session.scalar(
+                    select(Artifact.id).where(
+                        Artifact.relative_path
+                        == self._context.paths.relative_managed_path(self._path),
+                        Artifact.content_hash == self._content_hash,
+                    )
+                )
+            if registered is None:
+                current = self._path.lstat()
+                if (
+                    stat.S_ISREG(current.st_mode)
+                    and (current.st_dev, current.st_ino) == self._identity
+                ):
+                    self._path.unlink()
+        except FileNotFoundError:
+            pass
+        except Exception:
+            logger.warning("Preserving uncertain assembly output %s", assembly_id, exc_info=True)
+
+
 def assemble_generation_output(
     context: OutputWorkflowContext,
     payload: dict[str, Any],
@@ -562,102 +541,103 @@ def assemble_generation_output(
     cancel_event: threading.Event,
 ) -> dict[str, Any]:
     """Assemble the current selected takes in plan order into an immutable artifact."""
-    import tempfile
 
-    from pandrator.logic.dubbing.audio_sync import (
-        align_audio_blocks,
-        min_block_gap_ms_from_settings,
-        sentence_gap_ms_from_settings,
-        slowdown_enabled_from_settings,
-        trim_silence_enabled_from_settings,
-    )
-    from pandrator.logic.dubbing.models import AudioAlignmentBlock
-    from pandrator.logic.media.audio_assembly import (
-        AudioAssemblyPart,
-        assemble_audio_plan,
-        build_audio_assembly_plan,
-        cap_pcm_format,
-        check_wav_output_limit,
-    )
-    from pandrator.logic.media.media_process import MediaProcessCancelled, probe_audio_stream
+    from pandrator.logic.media.media_process import MediaProcessCancelled
 
-    with context.database.snapshot_session() as session:
-        captured = require_assembly_execution(session, payload)
-
-    cover_input: AssemblyCoverInput | None = None
-    phase_proven_at: float | None = None
-
-    def prove(session: Session | None = None) -> None:
-        """Prove current authorization and start a new IO phase."""
-        nonlocal phase_proven_at
-        if session is None:
-            with context.database.snapshot_session() as current:
-                prove(current)
-            return
-        require_assembly_execution(session, payload, expected=captured)
-        if cover_input is not None:
-            require_assembly_cover(session, cover_input.artifact_id, expected=cover_input)
-        phase_proven_at = time.monotonic()
-
-    def _prove_once() -> None:
-        """Reuse a recent proof for repeated IO, as a cost reduction only.
-
-        IO between explicit proofs may continue against the frozen inputs, and
-        writes stay inside private staging. The reuse window only decides
-        whether the next _prove_once() call re-proves; it does not interrupt
-        reads. Durable boundaries and publication call prove() directly, so a
-        revocation is observed before any observable effect and the SQL cost
-        does not scale with segment count.
-        """
-        proven_at = phase_proven_at
-        if proven_at is not None and time.monotonic() - proven_at < _ASSEMBLY_PROOF_REUSE_SECONDS:
-            return
-        prove()
-
-    assembly_id = str(payload.get("output_assembly_id") or "")
-    destination: Path | None = None
-    requested_destination: Path | None = None
-    staging: tempfile.TemporaryDirectory[str] | None = None
-    published_path: Path | None = None
-    published_identity: tuple[int, int] | None = None
-    published_hash: str | None = None
-    output_registered = False
-
-    def record_failure(status: str, error: str | None = None) -> None:
-        # Terminal bookkeeping belongs to the already-proven attempt. It must
-        # remain possible after revocation, without following a retargeted row.
-        from ..db.models import SessionRecord
-        from ..projects.models import Project
-
-        with context.database.immediate_session() as session:
-            current = session.scalar(
-                select(OutputAssembly.id)
-                .join(SessionRecord, SessionRecord.id == OutputAssembly.session_id)
-                .join(Project, Project.id == SessionRecord.project_id)
-                .where(
-                    OutputAssembly.id == captured.assembly_id,
-                    OutputAssembly.session_id == captured.session_id,
-                    OutputAssembly.job_id == captured.assembly_job_id,
-                    OutputAssembly.generation_run_id == captured.generation_run_id,
-                    OutputAssembly.settings_hash == captured.settings_hash,
-                    OutputAssembly.status != "completed",
-                    Project.id == captured.project_id,
-                    Project.workspace_id == captured.workspace_id,
+    authority = _Authority(context.database, payload)
+    order = _start(context, str(payload.get("output_assembly_id") or ""), authority, cancel_event)
+    if order is None:
+        return {}
+    published = _PublishedFile(context)
+    staging: list[tempfile.TemporaryDirectory[str]] = []
+    try:
+        return _make_and_publish(
+            context, order, authority, published, staging, progress, cancel_event
+        )
+    except StoragePressure as error:
+        _record_failure(context, authority.captured, "queued", storage_wait_detail(error))
+        raise
+    except MediaProcessCancelled:
+        _record_failure(context, authority.captured, "canceled")
+        return {}
+    except Exception as error:
+        _record_failure(context, authority.captured, "failed", str(error))
+        raise
+    finally:
+        published.settle(order.assembly_id)
+        for folder in staging:
+            try:
+                folder.cleanup()
+            except OSError:
+                logger.warning(
+                    "Could not remove assembly staging %s", order.assembly_id, exc_info=True
                 )
+
+
+def _record_failure(
+    context: OutputWorkflowContext,
+    captured: AssemblyExecutionProof,
+    status: str,
+    error: str | None = None,
+) -> None:
+    # Terminal bookkeeping belongs to the already-proven attempt. It must
+    # remain possible after revocation, without following a retargeted row.
+    from ..db.models import SessionRecord
+    from ..projects.models import Project
+
+    with context.database.immediate_session() as session:
+        current = session.scalar(
+            select(OutputAssembly.id)
+            .join(SessionRecord, SessionRecord.id == OutputAssembly.session_id)
+            .join(Project, Project.id == SessionRecord.project_id)
+            .where(
+                OutputAssembly.id == captured.assembly_id,
+                OutputAssembly.session_id == captured.session_id,
+                OutputAssembly.job_id == captured.assembly_job_id,
+                OutputAssembly.generation_run_id == captured.generation_run_id,
+                OutputAssembly.settings_hash == captured.settings_hash,
+                OutputAssembly.status != "completed",
+                Project.id == captured.project_id,
+                Project.workspace_id == captured.workspace_id,
             )
-            if current is not None:
-                session.execute(
-                    update(OutputAssembly)
-                    .where(
-                        OutputAssembly.id == current,
-                        OutputAssembly.status != "completed",
-                    )
-                    .values(status=status, error_message=error, updated_at=utcnow())
-                )
+        )
+        if current is not None:
+            session.execute(
+                update(OutputAssembly)
+                .where(OutputAssembly.id == current, OutputAssembly.status != "completed")
+                .values(status=status, error_message=error, updated_at=utcnow())
+            )
+
+
+def _is_superseded(
+    assembly: OutputAssembly,
+    plan: GenerationPlan | None,
+    plan_revision_id: str,
+    cancel_event: threading.Event,
+) -> bool:
+    """Whether nobody wants this file any more: stopped, or its plan was replaced."""
+
+    return (
+        cancel_event.is_set()
+        or assembly.status in {"stale", "canceled", "cancel_requested"}
+        or (
+            assembly.generation_run_id is None
+            and (plan is None or str(plan.active_revision_id or "") != plan_revision_id)
+        )
+    )
+
+
+def _start(
+    context: OutputWorkflowContext,
+    assembly_id: str,
+    authority: _Authority,
+    cancel_event: threading.Event,
+) -> _Order | None:
+    """Mark the assembly as running and read what it asks for; None if it is not wanted."""
 
     with context.database.session() as session:
-        prove(session)
-        assembly_row = session.execute(
+        authority.prove(session)
+        row = session.execute(
             select(OutputAssembly, GenerationPlan)
             .select_from(OutputAssembly)
             .outerjoin(
@@ -669,848 +649,472 @@ def assemble_generation_output(
             )
             .where(OutputAssembly.id == assembly_id)
         ).one_or_none()
-        if assembly_row is None:
+        if row is None:
             raise KeyError(assembly_id)
-        assembly, current_plan = assembly_row
-        session_id = assembly.session_id
-        settings_container = dict(assembly.settings_json or {})
-        plan_revision_id = str(settings_container.get("plan_revision_id") or "")
-        if (
-            cancel_event.is_set()
-            or assembly.status in {"stale", "canceled", "cancel_requested"}
-            or (
-                assembly.generation_run_id is None
-                and (
-                    current_plan is None
-                    or str(current_plan.active_revision_id or "") != plan_revision_id
-                )
-            )
-        ):
-            assembly.status = "canceled"
-            assembly.error_message = None
-            assembly.updated_at = utcnow()
-            return {}
-        assembly.status = "running"
-        if settings_container.pop(SELECTION_CHANGED, None):
-            assembly.settings_json = dict(settings_container)
+        assembly, plan = row
+        settings = dict(assembly.settings_json or {})
+        plan_revision_id = str(settings.get("plan_revision_id") or "")
         assembly.error_message = None
         assembly.updated_at = utcnow()
-        resolved = settings_container.get("resolved")
+        if _is_superseded(assembly, plan, plan_revision_id, cancel_event):
+            assembly.status = "canceled"
+            return None
+        assembly.status = "running"
+        if settings.pop(SELECTION_CHANGED, None):
+            assembly.settings_json = dict(settings)
+        resolved = settings.get("resolved")
         if not isinstance(resolved, dict):
             resolved = {}
-        audio_settings = dict(resolved.get("audio") or {})
-        output_settings = dict(resolved.get("output") or {})
-        selected_run = (
-            session.get(GenerationRun, assembly.generation_run_id)
-            if assembly.generation_run_id
-            else None
+        run_id = assembly.generation_run_id
+        plan_revision = session.get(GenerationPlanRevision, plan_revision_id)
+        return _Order(
+            assembly_id=assembly_id,
+            session_id=assembly.session_id,
+            generation_run_id=run_id,
+            plan_revision_id=plan_revision_id,
+            source_revision_id=(
+                plan_revision.source_revision_id if plan_revision is not None else None
+            ),
+            selected_run=session.get(GenerationRun, run_id) if run_id else None,
+            settings=settings,
+            resolved=resolved,
+            audio_settings=dict(resolved.get("audio") or {}),
+            output_settings=dict(resolved.get("output") or {}),
         )
-        plan_revision = session.get(
-            GenerationPlanRevision,
-            plan_revision_id,
-        )
-        source_revision_id = plan_revision.source_revision_id if plan_revision is not None else None
 
-    try:
-        with context.database.session() as session:
-            prove(session)
-            source_timings = []
-            if source_revision_id:
-                source_timings = [
-                    (item.id, item.ordinal, item.start_ms, item.end_ms)
-                    for item in session.scalars(
-                        select(Segment)
-                        .where(Segment.revision_id == source_revision_id)
-                        .order_by(Segment.ordinal)
-                    ).all()
-                ]
-            frozen_selection = {
-                key: settings_container.get(key)
-                for key in (
-                    "generation_run_id",
-                    "plan_revision_id",
-                    "audio_version_side",
-                    "audio_version_take_ids",
-                    "audio_version_selection_hash",
-                )
-            }
-            is_recast = (
-                selected_run is not None and audio_version_take_ids(selected_run) is not None
-            )
-            if is_recast or settings_container.get("audio_version_take_ids") is not None:
-                selected = revalidate_audio_version_assembly(
-                    session,
-                    session_id,
-                    session.get(GenerationRun, assembly.generation_run_id),
-                    frozen_selection,
-                )
-            else:
-                selected = _selected_segments(session, selected_run, plan_revision_id, captured)
-            directed = (
-                _directed_segments(session, session_id, selected_run, selected)
-                if audio_settings.get("trailing_breath_removal_enabled") is True
-                else set()
-            )
-        if not selected:
-            raise ValueError("No active generation segments are available for assembly.")
 
-        loaded, parent_ids, sample_rate_hz, channels = _validate_loaded_takes(
-            context=context,
-            selected=selected,
-            captured=captured,
-            session_id=session_id,
-            cancel_event=cancel_event,
-            progress=progress,
-            prove_once=_prove_once,
-        )
-        manifest: list[dict[str, Any]] = []
-        timeline_metadata: dict[str, Any] = {}
-        breath_diagnostics: dict[str, Any] = {}
-        chapter_markers: list[tuple[float, str]] = []
+def _read_selection(
+    context: OutputWorkflowContext, order: _Order, authority: _Authority
+) -> tuple[
+    list[tuple[GenerationSegment, AudioTake, Artifact]],
+    set[str],
+    dict[str, tuple[int, int, int]],
+]:
+    """The recordings to join, those with authored vocal events, and the times of the cues."""
 
-        source_timing_by_ref: dict[str, tuple[int, int, int]] = {}
-        for source_id, ordinal, start_ms, end_ms in source_timings:
-            if start_ms is None or end_ms is None:
-                continue
-            timing = (int(start_ms), int(end_ms), int(ordinal) + 1)
-            source_timing_by_ref[str(source_id)] = timing
-            source_timing_by_ref[str(int(ordinal) + 1)] = timing
-        subtitle_timed = bool(source_timing_by_ref) and any(
-            segment.node_kind == "subtitle_cue" for segment, *_rest in loaded
-        )
-        alignment_diagnostics: dict[str, Any] = {
-            "mode": "sequential",
-            "block_count": len(loaded),
-            "speed_adjusted_block_count": 0,
-            "silence_trimmed_ms": 0,
-            "silence_trimmed_block_count": 0,
-        }
-
-        prove()
-        session_record = context._session_record(session_id)
-        output_format = str(output_settings.get("format") or "wav").lower()
-        if session_record.workflow_kind != "audiobook" and output_format == "m4b":
-            output_format = "wav"
-        bitrate = str(output_settings.get("bitrate") or "192k")
-        assemblies_dir = context._session_dir(session_id) / "assemblies"
-        _prove_once()
-        assemblies_dir.mkdir(parents=True, exist_ok=True)
-        requested_destination = assemblies_dir / f"assembly-{assembly_id}.{output_format}"
-        staging = tempfile.TemporaryDirectory(
-            prefix=f".assembly-{assembly_id}-", dir=assemblies_dir
-        )
-        destination = Path(staging.name) / requested_destination.name
-        fade_in_ms, fade_out_ms = _assembly_fades(audio_settings)
-        sample_rate_hz, channels = cap_pcm_format(sample_rate_hz, channels)
-        # Budget before creating normalized/aligned copies. Caption-timed work
-        # can retain both segment WAVs and its complete aligned timeline.
-        spoken_ms = sum(item[4] for item in loaded)
-        sequential_ms = spoken_ms + sum(assembly_pause(item[0], resolved) for item in loaded[:-1])
-        timeline_ms = (
-            max((end for _start, end, _ordinal in source_timing_by_ref.values()), default=0)
-            if subtitle_timed
-            else 0
-        )
-        # Room on the disk is reserved for the most the work could take.
-        duration_bound_ms = sequential_ms + timeline_ms
-        # A file timed by subtitles speaks inside their timeline, not after it.
-        check_wav_output_limit(
-            output_format,
-            max(spoken_ms, timeline_ms) if subtitle_timed else sequential_ms,
-            sample_rate_hz,
-            channels,
-        )
-        assembly_bytes = estimated_assembly_bytes(duration_bound_ms, sample_rate_hz, channels)
-        reserve_output_space(context, assemblies_dir, assembly_bytes, label="assembly")
-
-        if subtitle_timed:
-            from pandrator.logic.dubbing.timing_drift import (
-                PlacedSpeechBlock,
-                block_lag_metrics,
-                late_cue_metrics,
-            )
-
-            alignment_blocks: list[AudioAlignmentBlock] = []
-            # Each final alignment block keeps its display cue windows here (and
-            # only here) so placement can be compared with the subtitles after
-            # alignment. A window is keyed by its source cue identity, so a cue
-            # that two merged segments both reference is counted once instead of
-            # twice. The windows are never stored in metadata.
-            cues_by_block: dict[str, dict[int, tuple[int, int]]] = {}
-            manifest_indices_by_block: dict[str, list[int]] = {}
-            previous_alignment_group: str | None = None
-            with tempfile.TemporaryDirectory(
-                prefix=f".assembly-{assembly_id}-",
-                dir=assemblies_dir,
-            ) as temporary:
-                temporary_path = Path(temporary)
-                for index, (
-                    segment,
-                    take,
-                    artifact,
-                    source_path,
-                    duration_ms,
-                ) in enumerate(loaded):
-                    timings = sorted(
-                        {
-                            source_timing_by_ref[str(reference)]
-                            for reference in segment.source_segment_ids_json
-                            if str(reference) in source_timing_by_ref
-                        },
-                        key=lambda value: (value[0], value[1], value[2]),
-                    )
-                    if not timings:
-                        raise ValueError(
-                            f"Subtitle generation segment {segment.ordinal + 1} has no source timing references. Regenerate its speech-block plan."
-                        )
-                    cue_windows = {value[2]: (value[0], value[1]) for value in timings}
-                    input_path = temporary_path / f"segment-{index + 1:06d}.wav"
-                    segment_plan = build_audio_assembly_plan(
-                        [
-                            AudioAssemblyPart(
-                                path=source_path,
-                                expected_duration_ms=duration_ms,
-                                fade_in_ms=fade_in_ms,
-                                fade_out_ms=fade_out_ms,
-                            )
-                        ],
-                        output_format="wav",
-                        sample_rate_hz=sample_rate_hz,
-                        channels=channels,
-                    )
-                    segment_result = assemble_audio_plan(
-                        segment_plan,
-                        input_path,
-                        work_dir=temporary_path,
-                        cancel_event=cancel_event,
-                        before_io=_prove_once,
-                    )
-                    block = AudioAlignmentBlock(
-                        number=str(index + 1).zfill(4),
-                        text=segment.text,
-                        start_ms=timings[0][0],
-                        end_ms=timings[-1][1],
-                        audio_files=[input_path],
-                        subtitles=[value[2] for value in timings],
-                    )
-                    alignment_group = str(segment.alignment_group or "").strip() or None
-                    same_explicit_group = bool(
-                        alignment_blocks
-                        and alignment_group
-                        and alignment_group == previous_alignment_group
-                    )
-                    legacy_shared_boundary = bool(
-                        alignment_blocks
-                        and not alignment_group
-                        and not previous_alignment_group
-                        and alignment_blocks[-1].subtitles[-1:] == block.subtitles[:1]
-                    )
-                    if same_explicit_group or legacy_shared_boundary:
-                        previous = alignment_blocks[-1]
-                        alignment_blocks[-1] = AudioAlignmentBlock(
-                            number=f"{previous.number}-{block.number}",
-                            text=f"{previous.text} {block.text}".strip(),
-                            start_ms=previous.start_ms,
-                            end_ms=max(previous.end_ms, block.end_ms),
-                            audio_files=[*previous.audio_files, *block.audio_files],
-                            subtitles=sorted({*previous.subtitles, *block.subtitles}),
-                        )
-                        cues_by_block[alignment_blocks[-1].number] = {
-                            **cues_by_block.pop(previous.number, {}),
-                            **cue_windows,
-                        }
-                        manifest_indices_by_block[alignment_blocks[-1].number] = [
-                            *manifest_indices_by_block.pop(previous.number, []),
-                            len(manifest),
-                        ]
-                    else:
-                        alignment_blocks.append(block)
-                        cues_by_block[block.number] = dict(cue_windows)
-                        manifest_indices_by_block[block.number] = [len(manifest)]
-                    previous_alignment_group = alignment_group
-                    manifest.append(
-                        {
-                            "segment_id": segment.id,
-                            "segment_revision": segment.revision,
-                            "node_kind": segment.node_kind,
-                            "speaker": segment.speaker,
-                            "alignment_group": alignment_group,
-                            "take_id": take.id,
-                            "take_revision": take.revision,
-                            "artifact_id": artifact.id,
-                            "kind": take.kind,
-                            "duration_ms": segment_result.part_duration_ms[0],
-                            "silence_after_ms": 0,
-                            "target_start_ms": timings[0][0],
-                            "target_end_ms": timings[-1][1],
-                            "source_subtitles": [value[2] for value in timings],
-                        }
-                    )
-                    progress(
-                        0.2 + 0.25 * ((index + 1) / len(loaded)),
-                        f"Prepared timing block {index + 1} of {len(loaded)}",
-                    )
-                raw_speed = float(audio_settings.get("synchronization_speed") or 1.0)
-                speed_up_percent = round(raw_speed * 100 if raw_speed <= 10 else raw_speed)
-                logger.info(
-                    "Assembling %s with subtitle timing: blocks=%d max_speed=%.3fx max_delay=%dms sentence_gap=%dms min_block_gap=%dms slowdown=%s trim=%s",
-                    assembly_id,
-                    len(alignment_blocks),
-                    max(1.0, speed_up_percent / 100.0),
-                    max(
-                        0,
-                        int(audio_settings.get("synchronization_delay_ms") or 0),
-                    ),
-                    sentence_gap_ms_from_settings(audio_settings),
-                    min_block_gap_ms_from_settings(audio_settings),
-                    slowdown_enabled_from_settings(audio_settings),
-                    trim_silence_enabled_from_settings(audio_settings),
-                )
-                progress(
-                    0.48,
-                    f"Synchronizing {len(alignment_blocks)} speech blocks",
-                )
-                prove()
-                synchronization_sentence_gap_ms = sentence_gap_ms_from_settings(audio_settings)
-                block_speech_frames: list[tuple[int, int]] = []
-                aligned_path = Path(
-                    align_audio_blocks(
-                        alignment_blocks,
-                        temporary_path,
-                        delay_start_ms=max(
-                            0,
-                            int(audio_settings.get("synchronization_delay_ms") or 0),
-                        ),
-                        speed_up_percent=max(100, speed_up_percent),
-                        allow_slowdown=slowdown_enabled_from_settings(audio_settings),
-                        sentence_gap_ms=synchronization_sentence_gap_ms,
-                        min_block_gap_ms=min_block_gap_ms_from_settings(audio_settings),
-                        trim_silence=trim_silence_enabled_from_settings(audio_settings),
-                        output_path=temporary_path / "aligned.wav",
-                        diagnostics=alignment_diagnostics,
-                        cancel_event=cancel_event,
-                        progress=lambda done, total: progress(
-                            0.48 + 0.12 * done / max(1, total),
-                            f"Synchronizing {done} of {total} speech blocks",
-                        ),
-                        speech_frames=block_speech_frames,
-                    )
-                )
-                prove()
-                _place_takes_in_speech_frames(
-                    manifest,
-                    alignment_blocks,
-                    block_speech_frames,
-                    manifest_indices_by_block,
-                    sample_rate_hz,
-                    synchronization_sentence_gap_ms,
-                )
-                # Placement is known now, so the cue windows can say how many
-                # subtitles appear after their words were spoken, and the block
-                # details can be summarised for the export plan. Both stay out
-                # of the CLI path: only this assembly worker records them.
-                for detail in alignment_diagnostics.get("blocks") or []:
-                    speech_start = int(detail.get("speech_start_ms") or 0)
-                    speech_end = int(detail.get("speech_end_ms") or 0)
-                    cues = list(cues_by_block.get(str(detail.get("block")), {}).values())
-                    cue_metrics = late_cue_metrics(
-                        [PlacedSpeechBlock(speech_start, speech_end, cues)]
-                    )
-                    detail["late_cue_count"] = cue_metrics["late_cues"]
-                    detail["worst_cue_lag_ms"] = cue_metrics["worst_lag_ms"]
-                    detail["cue_count"] = cue_metrics["cues"]
-                alignment_diagnostics["timing_drift"] = block_lag_metrics(
-                    alignment_diagnostics.get("blocks") or []
-                )
-                aligned_duration_ms = probe_audio_stream(
-                    aligned_path,
-                    cancel_event=cancel_event,
-                ).duration_ms
-                output_plan = build_audio_assembly_plan(
-                    [
-                        AudioAssemblyPart(
-                            path=aligned_path,
-                            expected_duration_ms=aligned_duration_ms,
-                        )
-                    ],
-                    output_format=output_format,
-                    bitrate=bitrate,
-                    sample_rate_hz=sample_rate_hz,
-                    channels=channels,
-                )
-                reserve_output_space(
-                    context,
-                    assemblies_dir,
-                    estimated_assembly_bytes(
-                        output_plan.expected_duration_ms,
-                        sample_rate_hz,
-                        channels,
-                        copies=3,
-                    ),
-                    label="assembly",
-                )
-                assembly_result = assemble_audio_plan(
-                    output_plan,
-                    destination,
-                    work_dir=temporary_path,
-                    cancel_event=cancel_event,
-                    before_io=_prove_once,
-                    progress=lambda fraction, detail: progress(
-                        0.62 + 0.2 * fraction,
-                        detail,
-                    ),
-                )
-            progress(0.82, "Subtitle-timed audio synchronized")
-            logger.info(
-                "Assembly %s synchronization applied speed-up to %d/%d blocks (max effective %.3fx, final drift %dms)",
-                assembly_id,
-                int(alignment_diagnostics.get("speed_adjusted_block_count") or 0),
-                int(alignment_diagnostics.get("block_count") or 0),
-                float(alignment_diagnostics.get("max_effective_speed_factor") or 1.0),
-                int(alignment_diagnostics.get("final_drift_ms") or 0),
+    with context.database.session() as session:
+        authority.prove(session)
+        cue_times: dict[str, tuple[int, int, int]] = {}
+        if order.source_revision_id:
+            for cue in session.scalars(
+                select(Segment)
+                .where(Segment.revision_id == order.source_revision_id)
+                .order_by(Segment.ordinal)
+            ):
+                if cue.start_ms is None or cue.end_ms is None:
+                    continue
+                number = int(cue.ordinal) + 1
+                timing = (int(cue.start_ms), int(cue.end_ms), number)
+                cue_times[str(cue.id)] = timing
+                cue_times[str(number)] = timing
+        if order.is_recast or order.settings.get("audio_version_take_ids") is not None:
+            selected = revalidate_audio_version_assembly(
+                session,
+                order.session_id,
+                session.get(GenerationRun, order.generation_run_id),
+                order.frozen_selection,
             )
         else:
-            from ..cast.assembly_silences import silence_manifest
-
-            audiobook = session_record.workflow_kind == "audiobook"
-            remove_breaths = (
-                audiobook and audio_settings.get("trailing_breath_removal_enabled") is True
+            selected = _selected_segments(
+                session, order.selected_run, order.plan_revision_id, authority.captured
             )
-            planned_parts: list[AudioAssemblyPart] = []
-            planned_chapters: list[tuple[int, str]] = []
-            for index, (
-                segment,
-                take,
-                _artifact,
-                source_path,
-                duration_ms,
-            ) in enumerate(loaded):
-                silence_after_ms = (
-                    assembly_pause(segment, resolved) if index < len(loaded) - 1 else 0
-                )
-                pauses, inspect_tail = _book_tail_settings(
-                    audiobook,
-                    segment,
-                    _artifact.metadata_json or {},
-                    audio_settings,
-                    remove_breaths and sample_rate_hz >= 12000 and segment.id not in directed,
-                )
-                planned_parts.append(
-                    AudioAssemblyPart(
-                        path=source_path,
-                        expected_duration_ms=duration_ms,
-                        silence_after_ms=silence_after_ms,
-                        fade_in_ms=fade_in_ms,
-                        fade_out_ms=fade_out_ms,
-                        label=f"{segment.id} (take {take.id})",
-                        internal_silences=pauses,
-                        remove_breath=inspect_tail,
-                    )
-                )
-                if segment.node_kind == "chapter_marker":
-                    planned_chapters.append((index, segment.text))
-            output_plan = build_audio_assembly_plan(
-                planned_parts,
-                output_format=output_format,
-                bitrate=bitrate,
-                sample_rate_hz=sample_rate_hz,
-                channels=channels,
-                chapters=planned_chapters,
-            )
-            reserve_output_space(
-                context,
-                assemblies_dir,
-                estimated_assembly_bytes(
-                    output_plan.expected_duration_ms,
-                    sample_rate_hz,
-                    channels,
-                    copies=3,
-                ),
-                label="assembly",
-            )
-            assembly_result = assemble_audio_plan(
-                output_plan,
-                destination,
-                work_dir=assemblies_dir,
-                cancel_event=cancel_event,
-                before_io=_prove_once,
-                progress=lambda fraction, detail: progress(
-                    0.2 + 0.62 * fraction,
-                    detail,
-                ),
-            )
-            chapter_markers = [
-                (start_ms / 1000, chapter.title)
-                for chapter, start_ms in zip(
-                    output_plan.chapters,
-                    assembly_result.chapter_starts_ms,
-                    strict=True,
-                )
-            ]
-            timeline_metadata = {
-                "audio_timeline": {
-                    "version": 1,
-                    "sample_rate_hz": assembly_result.sample_rate_hz,
-                    "total_frames": assembly_result.total_frames,
-                }
-            }
-            for index, (
-                segment,
-                take,
-                artifact,
-                _source_path,
-                _duration_ms,
-            ) in enumerate(loaded):
-                manifest.append(
-                    {
-                        "segment_id": segment.id,
-                        "segment_revision": segment.revision,
-                        "node_kind": segment.node_kind,
-                        "speaker": segment.speaker,
-                        "take_id": take.id,
-                        "take_revision": take.revision,
-                        "artifact_id": artifact.id,
-                        "kind": take.kind,
-                        "duration_ms": assembly_result.part_duration_ms[index],
-                        "start_frame": assembly_result.part_start_frames[index],
-                        "end_frame": assembly_result.part_end_frames[index],
-                        "silence_after_ms": planned_parts[index].silence_after_ms,
-                        "silence_policy": "assembly-v1",
-                        "internal_silences": silence_manifest(
-                            planned_parts[index].internal_silences
-                        ),
-                    }
-                )
-            breath_diagnostics = _breath_diagnostics(
-                remove_breaths, assembly_result, planned_parts, manifest
-            )
-            timeline_metadata.update(breath_diagnostics)
-
-        progress(0.9, "Applying output metadata")
-        metadata: dict[str, str] = {}
-        cover_artifact_id = ""
-        cover_path = None
-        if session_record.workflow_kind == "audiobook":
-            metadata = {
-                # The name the run was queued under, which its record keeps.
-                "title": str(
-                    output_settings.get("title")
-                    or output_settings.get("resolved_title")
-                    or session_record.name
-                ),
-                "artist": str(output_settings.get("artist") or ""),
-                "album": str(output_settings.get("album") or ""),
-                "genre": str(output_settings.get("genre") or ""),
-                "language": str(output_settings.get("language") or ""),
-            }
-            cover_artifact_id = str(output_settings.get("cover_artifact_id") or "").strip()
-            if cover_artifact_id:
-                with context.database.snapshot_session() as session:
-                    prove(session)
-                    cover_input = require_assembly_cover(session, cover_artifact_id)
-                cover_artifact, candidate = context._resolve_input(cover_artifact_id)
-                if (
-                    cover_artifact.state != "current"
-                    or not candidate.is_file()
-                    or not is_picture(cover_artifact.mime_type, candidate.name)
-                ):
-                    raise ValueError("The selected cover artifact is not an available image.")
-                cover_path = candidate
-                parent_ids.append(cover_artifact.id)
-            from pandrator.logic.audio_processor import (
-                _add_chapters_to_m4b,
-                _save_metadata_and_cover,
-            )
-
-            prove()
-            reserve_output_space(
-                context,
-                assemblies_dir,
-                2 * destination.stat().st_size + (cover_path.stat().st_size if cover_path else 0),
-                label="audiobook metadata",
-            )
-            _save_metadata_and_cover(
-                str(destination),
-                output_format,
-                metadata,
-                str(cover_path) if cover_path else None,
-                raise_on_error=True,
-            )
-            if output_format == "m4b" and chapter_markers:
-                prove()
-                _add_chapters_to_m4b(
-                    str(destination),
-                    chapter_markers,
-                    total_duration_sec=assembly_result.duration_ms / 1000,
-                    raise_on_error=True,
-                )
-                prove()
-                _save_metadata_and_cover(
-                    str(destination),
-                    output_format,
-                    metadata,
-                    str(cover_path) if cover_path else None,
-                    raise_on_error=True,
-                )
-        progress(0.96, "Registering assembled audio")
-        output_settings_snapshot = build_output_settings_snapshot(
-            {},
-            {
-                "audio": audio_settings,
-                "output": output_settings,
-            },
+        directed = (
+            _directed_segments(session, order.session_id, order.selected_run, selected)
+            if order.audio_settings.get("trailing_breath_removal_enabled") is True
+            else set()
         )
-        if cancel_event.is_set():
-            raise MediaProcessCancelled("Output assembly was canceled.")
-        artifact_settings = {
-            "audio": audio_settings,
-            "output": output_settings,
-            # Frame coordinates describe the rendered output, not settings.
-            # Keep the historical settings hash input unchanged.
-            "takes": [
-                {
-                    key: value
-                    for key, value in item.items()
-                    if key not in {"start_frame", "end_frame", "trailing_breath_removal"}
-                }
-                for item in manifest
-            ],
-        }
-        speech_languages = {segment.language or "" for segment, _take, _artifact in selected}
-        artifact_metadata = {
-            "output_assembly_id": assembly_id,
-            # What an exported sound track is tagged with; empty for a mixed text.
-            "speech_language": speech_languages.pop() if len(speech_languages) == 1 else "",
-            **(
-                {
-                    key: frozen_selection[key]
-                    for key in (
-                        "audio_version_side",
-                        "audio_version_take_ids",
-                        "audio_version_selection_hash",
-                    )
-                }
-                if is_recast
-                else {}
+    if not selected:
+        raise ValueError("No active generation segments are available for assembly.")
+    return selected, directed, cue_times
+
+
+def _make_and_publish(
+    context: OutputWorkflowContext,
+    order: _Order,
+    authority: _Authority,
+    published: _PublishedFile,
+    staging: list[tempfile.TemporaryDirectory[str]],
+    progress: Callable[[float, str | None], None],
+    cancel_event: threading.Event,
+) -> dict[str, Any]:
+    from pandrator.logic.media.audio_assembly import cap_pcm_format, check_wav_output_limit
+    from pandrator.logic.media.media_process import MediaProcessCancelled
+
+    selected, directed, cue_times = _read_selection(context, order, authority)
+    loaded, parent_ids, sample_rate_hz, channels = _validate_loaded_takes(
+        context=context,
+        selected=selected,
+        captured=authority.captured,
+        session_id=order.session_id,
+        cancel_event=cancel_event,
+        progress=progress,
+        prove_once=authority.prove_once,
+    )
+    subtitle_timed = bool(cue_times) and any(
+        segment.node_kind == "subtitle_cue" for segment, *_rest in loaded
+    )
+    authority.prove()
+    session_record = context._session_record(order.session_id)
+    is_audiobook = session_record.workflow_kind == "audiobook"
+    output_format = str(order.output_settings.get("format") or "wav").lower()
+    if not is_audiobook and output_format == "m4b":
+        output_format = "wav"
+    bitrate = str(order.output_settings.get("bitrate") or "192k")
+    folder = context._session_dir(order.session_id) / "assemblies"
+    authority.prove_once()
+    folder.mkdir(parents=True, exist_ok=True)
+    wanted = folder / f"assembly-{order.assembly_id}.{output_format}"
+    staging.append(
+        tempfile.TemporaryDirectory(prefix=f".assembly-{order.assembly_id}-", dir=folder)
+    )
+    destination = Path(staging[-1].name) / wanted.name
+    sample_rate_hz, channels = cap_pcm_format(sample_rate_hz, channels)
+
+    def reserve(size: int, label: str) -> None:
+        reserve_output_space(context, folder, size, label=label)
+
+    # Budget before creating normalized/aligned copies. Caption-timed work
+    # can retain both segment WAVs and its complete aligned timeline.
+    spoken_ms = sum(item[4] for item in loaded)
+    sequential_ms = spoken_ms + sum(assembly_pause(item[0], order.resolved) for item in loaded[:-1])
+    timeline_ms = (
+        max((end for _start, end, _number in cue_times.values()), default=0)
+        if subtitle_timed
+        else 0
+    )
+    # A file timed by subtitles speaks inside their timeline, not after it.
+    check_wav_output_limit(
+        output_format,
+        max(spoken_ms, timeline_ms) if subtitle_timed else sequential_ms,
+        sample_rate_hz,
+        channels,
+    )
+    # Room on the disk is reserved for the most the work could take.
+    reserve(
+        estimated_assembly_bytes(sequential_ms + timeline_ms, sample_rate_hz, channels), "assembly"
+    )
+    job = RenderJob(
+        assembly_id=order.assembly_id,
+        loaded=loaded,
+        resolved=order.resolved,
+        audio_settings=order.audio_settings,
+        is_audiobook=is_audiobook,
+        directed=directed,
+        output_format=output_format,
+        bitrate=bitrate,
+        sample_rate_hz=sample_rate_hz,
+        channels=channels,
+        folder=folder,
+        destination=destination,
+        prove=authority.prove,
+        prove_once=authority.prove_once,
+        reserve=reserve,
+        progress=progress,
+        cancel_event=cancel_event,
+    )
+    rendered = render_by_subtitles(job, cue_times) if subtitle_timed else render_in_sequence(job)
+
+    progress(0.9, "Applying output metadata")
+    tags: dict[str, str] = {}
+    cover_artifact_id = ""
+    if is_audiobook:
+        settings = order.output_settings
+        tags = {
+            # The name the run was queued under, which its record keeps.
+            "title": str(
+                settings.get("title") or settings.get("resolved_title") or session_record.name
             ),
-            "duration_ms": assembly_result.duration_ms,
-            "segment_count": len(selected),
-            "format": output_format,
-            "bitrate": bitrate,
-            "assembly_backend": assembly_result.backend,
-            "metadata": metadata,
-            "cover_artifact_id": cover_artifact_id or None,
-            "chapters": [
-                {"start_ms": int(start * 1000), "title": title} for start, title in chapter_markers
-            ],
-            "takes": manifest,
-            **timeline_metadata,
-            "synchronization": alignment_diagnostics,
-            "output_settings": output_settings_snapshot,
-        }
-        prove()
-        prepared_artifact = context.artifacts.prepare_registration(
-            destination,
-            settings=artifact_settings,
-        )
-
-        def publication_state(session: Session, assembly: OutputAssembly):
-            current_plan = (
-                session.scalar(
-                    select(GenerationPlan)
-                    .where(GenerationPlan.session_id == session_id)
-                    .execution_options(populate_existing=True)
-                )
-                if assembly.generation_run_id is None
-                else None
-            )
-            invalidated = (
-                cancel_event.is_set()
-                or assembly.status in {"stale", "canceled", "cancel_requested"}
-                or (
-                    assembly.generation_run_id is None
-                    and (
-                        current_plan is None
-                        or str(current_plan.active_revision_id or "") != plan_revision_id
-                    )
-                )
-            )
-            pin_error = None
-            if is_recast:
-                try:
-                    current_selection = dict(assembly.settings_json or {})
-                    for key, value in frozen_selection.items():
-                        if current_selection.get(key) != value:
-                            raise RevisionConflict(
-                                "The queued recast assembly pin changed during rendering."
-                            )
-                    revalidate_audio_version_assembly(
-                        session,
-                        session_id,
-                        session.get(GenerationRun, assembly.generation_run_id),
-                        frozen_selection,
-                    )
-                except RevisionConflict as error:
-                    pin_error = error
-                    invalidated = True
-            return invalidated, pin_error
-
-        artifact = None
-        outdated = False
-        with context.database.immediate_session() as session:
-            prove(session)
-            assembly = session.get(OutputAssembly, assembly_id)
-            if assembly is None:
-                raise KeyError(assembly_id)
-            _require_refresh_translation_pin(session, assembly)
-            invalidated, pin_error = publication_state(session, assembly)
-            if not invalidated:
-                # Compare input headers in batches, without re-reading media in
-                # the writer. A replaced/staled input cannot publish new output.
-                expected_inputs = {
-                    item.id: (
-                        item.state,
-                        item.content_hash,
-                        item.relative_path,
-                        item.session_id,
-                        item.project_id,
-                        item.workspace_id,
-                    )
-                    for _segment, _take, item in selected
-                }
-                input_ids = list(expected_inputs)
-                actual_inputs = {}
-                for offset in range(0, len(input_ids), 500):
-                    for row in session.execute(
-                        select(
-                            Artifact.id,
-                            Artifact.state,
-                            Artifact.content_hash,
-                            Artifact.relative_path,
-                            Artifact.session_id,
-                            Artifact.project_id,
-                            Artifact.workspace_id,
-                        ).where(Artifact.id.in_(input_ids[offset : offset + 500]))
-                    ):
-                        actual_inputs[row.id] = tuple(row[1:])
-                if actual_inputs != expected_inputs:
-                    raise RevisionConflict("A selected audio input changed during assembly.")
-                assert requested_destination is not None
-                published_path = context.artifacts.next_available_path(requested_destination)
-                os.replace(destination, published_path)
-                identity = published_path.lstat()
-                published_identity = (identity.st_dev, identity.st_ino)
-                published_hash = prepared_artifact.content_hash
-                prepared_artifact = replace(
-                    prepared_artifact,
-                    relative_path=context.paths.relative_managed_path(published_path),
-                )
-                captured_translation = _captured_translation_lineage(settings_container)
-                artifact = context.artifacts.register_in_session(
-                    session,
-                    published_path,
-                    kind="audio",
-                    role="assembled_audio",
-                    session_id=session_id,
-                    parent_ids=parent_ids,
-                    settings=artifact_settings,
-                    metadata={
-                        **artifact_metadata,
-                        **translation_lineage_metadata(
-                            session,
-                            parent_ids,
-                            plan_revision_id=plan_revision_id,
-                            captured_translation=captured_translation,
-                        ),
-                    },
-                    _prepared=prepared_artifact,
-                )
-                invalidated, pin_error = publication_state(session, assembly)
-                assembly.artifact_id = artifact.id
-                if invalidated:
-                    artifact.state = "stale"
-                    ArtifactService._mark_descendants_stale(session, artifact.id)
-            if invalidated:
-                assembly.status = "failed" if pin_error else "canceled"
-                assembly.error_message = str(pin_error) if pin_error else None
-            else:
-                # Another recording was chosen meanwhile: the finished file is kept,
-                # and marked as it would be by a change made a moment later.
-                outdated = bool((assembly.settings_json or {}).get(SELECTION_CHANGED))
-                assembly.status = "stale" if outdated else "completed"
-                if outdated and artifact is not None:
-                    artifact.state = "stale"
-                assembly.error_message = None
-                assembly.settings_json = {
-                    **dict(assembly.settings_json or {}),
-                    "takes": manifest,
-                    **timeline_metadata,
-                    "duration_ms": assembly_result.duration_ms,
-                    "assembly_backend": assembly_result.backend,
-                    "synchronization": alignment_diagnostics,
-                }
-            assembly.updated_at = utcnow()
-        output_registered = artifact is not None
-        if pin_error:
-            raise pin_error
-        if invalidated:
-            return {}
-        assert artifact is not None
-        progress(
-            1.0,
-            "Ready, but outdated: the recordings were changed meanwhile"
-            if outdated
-            else "Output assembly ready",
-        )
-        return {
-            "output_assembly_id": assembly_id,
-            **({"outdated": True} if outdated else {}),
-            "artifact_id": artifact.id,
-            "duration_ms": assembly_result.duration_ms,
-            "segment_count": len(selected),
-            "format": output_format,
-            "assembly_backend": assembly_result.backend,
-            **breath_diagnostics,
-            "synchronization": {
-                key: value for key, value in alignment_diagnostics.items() if key != "blocks"
+            **{
+                key: str(settings.get(key) or "")
+                for key in ("artist", "album", "genre", "language")
             },
         }
-    except StoragePressure as error:
-        record_failure("queued", storage_wait_detail(error))
-        raise
-    except MediaProcessCancelled:
-        record_failure("canceled")
+        cover_artifact_id = str(settings.get("cover_artifact_id") or "").strip()
+        cover_path = None
+        if cover_artifact_id:
+            cover_path = _cover(context, authority, cover_artifact_id)
+            parent_ids.append(cover_artifact_id)
+        _tag_audiobook(job, rendered, tags, cover_path)
+    progress(0.96, "Registering assembled audio")
+    if cancel_event.is_set():
+        raise MediaProcessCancelled("Output assembly was canceled.")
+    artifact_settings = {
+        "audio": order.audio_settings,
+        "output": order.output_settings,
+        # Frame coordinates describe the rendered output, not settings.
+        # Keep the historical settings hash input unchanged.
+        "takes": [
+            {
+                key: value
+                for key, value in item.items()
+                if key not in {"start_frame", "end_frame", "trailing_breath_removal"}
+            }
+            for item in rendered.manifest
+        ],
+    }
+    speech_languages = {segment.language or "" for segment, _take, _artifact in selected}
+    recast_pins = ("audio_version_side", "audio_version_take_ids", "audio_version_selection_hash")
+    artifact_metadata = {
+        "output_assembly_id": order.assembly_id,
+        # What an exported sound track is tagged with; empty for a mixed text.
+        "speech_language": speech_languages.pop() if len(speech_languages) == 1 else "",
+        **({key: order.frozen_selection[key] for key in recast_pins} if order.is_recast else {}),
+        "duration_ms": rendered.result.duration_ms,
+        "segment_count": len(selected),
+        "format": output_format,
+        "bitrate": bitrate,
+        "assembly_backend": rendered.result.backend,
+        "metadata": tags,
+        "cover_artifact_id": cover_artifact_id or None,
+        "chapters": [
+            {"start_ms": int(start * 1000), "title": title} for start, title in rendered.chapters
+        ],
+        "takes": rendered.manifest,
+        **rendered.timeline,
+        "synchronization": rendered.synchronization,
+        "output_settings": build_output_settings_snapshot(
+            {}, {"audio": order.audio_settings, "output": order.output_settings}
+        ),
+    }
+    authority.prove()
+    artifact_id, outdated = _publish(
+        context,
+        order,
+        authority,
+        published,
+        rendered,
+        [artifact for _segment, _take, artifact in selected],
+        source=destination,
+        wanted=wanted,
+        parent_ids=parent_ids,
+        settings=artifact_settings,
+        metadata=artifact_metadata,
+        cancel_event=cancel_event,
+    )
+    if artifact_id is None:
         return {}
-    except Exception as error:
-        record_failure("failed", str(error))
-        raise
-    finally:
-        if published_path is not None and not output_registered and published_identity is not None:
-            # A commit with an uncertain outcome is a reason to preserve bytes.
-            try:
-                with context.database.snapshot_session() as session:
-                    registered = session.scalar(
-                        select(Artifact.id).where(
-                            Artifact.relative_path
-                            == context.paths.relative_managed_path(published_path),
-                            Artifact.content_hash == published_hash,
-                        )
-                    )
-                if registered is None:
-                    current = published_path.lstat()
-                    if (
-                        stat.S_ISREG(current.st_mode)
-                        and (current.st_dev, current.st_ino) == published_identity
-                    ):
-                        published_path.unlink()
-            except FileNotFoundError:
-                pass
-            except Exception:
-                logger.warning(
-                    "Preserving uncertain assembly output %s", assembly_id, exc_info=True
-                )
-        if staging is not None:
-            try:
-                staging.cleanup()
-            except OSError:
-                logger.warning("Could not remove assembly staging %s", assembly_id, exc_info=True)
+    progress(
+        1.0,
+        "Ready, but outdated: the recordings were changed meanwhile"
+        if outdated
+        else "Output assembly ready",
+    )
+    return {
+        "output_assembly_id": order.assembly_id,
+        **({"outdated": True} if outdated else {}),
+        "artifact_id": artifact_id,
+        "duration_ms": rendered.result.duration_ms,
+        "segment_count": len(selected),
+        "format": output_format,
+        "assembly_backend": rendered.result.backend,
+        **rendered.breaths,
+        "synchronization": {
+            key: value for key, value in rendered.synchronization.items() if key != "blocks"
+        },
+    }
+
+
+def _cover(context: OutputWorkflowContext, authority: _Authority, artifact_id: str) -> Path:
+    """The picture of the audiobook, which must stay what it is until the file is out."""
+
+    with context.database.snapshot_session() as session:
+        authority.prove(session)
+        authority.cover = require_assembly_cover(session, artifact_id)
+    artifact, path = context._resolve_input(artifact_id)
+    if (
+        artifact.state != "current"
+        or not path.is_file()
+        or not is_picture(artifact.mime_type, path.name)
+    ):
+        raise ValueError("The selected cover artifact is not an available image.")
+    return path
+
+
+def _tag_audiobook(
+    job: RenderJob, rendered: Rendered, tags: dict[str, str], cover_path: Path | None
+) -> None:
+    """Write title, picture and chapters into the file."""
+
+    from pandrator.logic.audio_processor import _add_chapters_to_m4b, _save_metadata_and_cover
+
+    def save_tags() -> None:
+        _save_metadata_and_cover(
+            str(job.destination),
+            job.output_format,
+            tags,
+            str(cover_path) if cover_path else None,
+            raise_on_error=True,
+        )
+
+    job.prove()
+    job.reserve(
+        2 * job.destination.stat().st_size + (cover_path.stat().st_size if cover_path else 0),
+        "audiobook metadata",
+    )
+    save_tags()
+    if job.output_format == "m4b" and rendered.chapters:
+        job.prove()
+        _add_chapters_to_m4b(
+            str(job.destination),
+            rendered.chapters,
+            total_duration_sec=rendered.result.duration_ms / 1000,
+            raise_on_error=True,
+        )
+        job.prove()
+        save_tags()
+
+
+def _publication_state(
+    session: Session, order: _Order, assembly: OutputAssembly, cancel_event: threading.Event
+) -> tuple[bool, RevisionConflict | None]:
+    """Whether the file is still wanted, and what changed under a recast version."""
+
+    plan = (
+        session.scalar(
+            select(GenerationPlan)
+            .where(GenerationPlan.session_id == order.session_id)
+            .execution_options(populate_existing=True)
+        )
+        if assembly.generation_run_id is None
+        else None
+    )
+    superseded = _is_superseded(assembly, plan, order.plan_revision_id, cancel_event)
+    if not order.is_recast:
+        return superseded, None
+    try:
+        current = dict(assembly.settings_json or {})
+        if any(current.get(key) != value for key, value in order.frozen_selection.items()):
+            raise RevisionConflict("The queued recast assembly pin changed during rendering.")
+        revalidate_audio_version_assembly(
+            session,
+            order.session_id,
+            session.get(GenerationRun, assembly.generation_run_id),
+            order.frozen_selection,
+        )
+    except RevisionConflict as error:
+        return True, error
+    return superseded, None
+
+
+def _require_unchanged_inputs(session: Session, inputs: list[Artifact]) -> None:
+    """Compare input headers in batches, without re-reading media in the writer.
+
+    A replaced or staled input cannot publish new output.
+    """
+
+    columns = (
+        Artifact.id,
+        Artifact.state,
+        Artifact.content_hash,
+        Artifact.relative_path,
+        Artifact.session_id,
+        Artifact.project_id,
+        Artifact.workspace_id,
+    )
+    expected = {
+        item.id: (
+            item.state,
+            item.content_hash,
+            item.relative_path,
+            item.session_id,
+            item.project_id,
+            item.workspace_id,
+        )
+        for item in inputs
+    }
+    ids = list(expected)
+    actual = {
+        row.id: tuple(row[1:])
+        for offset in range(0, len(ids), 500)
+        for row in session.execute(
+            select(*columns).where(Artifact.id.in_(ids[offset : offset + 500]))
+        )
+    }
+    if actual != expected:
+        raise RevisionConflict("A selected audio input changed during assembly.")
+
+
+def _publish(
+    context: OutputWorkflowContext,
+    order: _Order,
+    authority: _Authority,
+    published: _PublishedFile,
+    rendered: Rendered,
+    inputs: list[Artifact],
+    *,
+    source: Path,
+    wanted: Path,
+    parent_ids: list[str],
+    settings: dict[str, Any],
+    metadata: dict[str, Any],
+    cancel_event: threading.Event,
+) -> tuple[str | None, bool]:
+    """Move the file to its place and record it, both or neither.
+
+    Answers with its identifier, or None when nobody wants it any more, and whether
+    another recording was chosen while it was made.
+    """
+
+    prepared = context.artifacts.prepare_registration(source, settings=settings)
+    artifact = None
+    outdated = False
+    with context.database.immediate_session() as session:
+        authority.prove(session)
+        assembly = session.get(OutputAssembly, order.assembly_id)
+        if assembly is None:
+            raise KeyError(order.assembly_id)
+        _require_refresh_translation_pin(session, assembly)
+        superseded, pin_error = _publication_state(session, order, assembly, cancel_event)
+        if not superseded:
+            _require_unchanged_inputs(session, inputs)
+            path = published.place(source, wanted, prepared.content_hash)
+            artifact = context.artifacts.register_in_session(
+                session,
+                path,
+                kind="audio",
+                role="assembled_audio",
+                session_id=order.session_id,
+                parent_ids=parent_ids,
+                settings=settings,
+                metadata={
+                    **metadata,
+                    **translation_lineage_metadata(
+                        session,
+                        parent_ids,
+                        plan_revision_id=order.plan_revision_id,
+                        captured_translation=_captured_translation_lineage(order.settings),
+                    ),
+                },
+                _prepared=replace(
+                    prepared, relative_path=context.paths.relative_managed_path(path)
+                ),
+            )
+            superseded, pin_error = _publication_state(session, order, assembly, cancel_event)
+            assembly.artifact_id = artifact.id
+            if superseded:
+                artifact.state = "stale"
+                ArtifactService._mark_descendants_stale(session, artifact.id)
+        if superseded:
+            assembly.status = "failed" if pin_error else "canceled"
+            assembly.error_message = str(pin_error) if pin_error else None
+        else:
+            # Another recording was chosen meanwhile: the finished file is kept,
+            # and marked as it would be by a change made a moment later.
+            outdated = bool((assembly.settings_json or {}).get(SELECTION_CHANGED))
+            assembly.status = "stale" if outdated else "completed"
+            if outdated and artifact is not None:
+                artifact.state = "stale"
+            assembly.error_message = None
+            assembly.settings_json = {
+                **dict(assembly.settings_json or {}),
+                "takes": rendered.manifest,
+                **rendered.timeline,
+                "duration_ms": rendered.result.duration_ms,
+                "assembly_backend": rendered.result.backend,
+                "synchronization": rendered.synchronization,
+            }
+        assembly.updated_at = utcnow()
+    published.recorded = artifact is not None
+    if pin_error:
+        raise pin_error
+    return (artifact.id if artifact is not None and not superseded else None), outdated

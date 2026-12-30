@@ -76,7 +76,7 @@ def test_assembly_replay_precedes_preparation_failures(
     # Inject the two production preparation failure types, without claiming a
     # real session purge or settings mutation occurred in this fixture.
     with mock.patch.object(
-        app.extensions["pandrator"]["generation"], "prepare_assembly", side_effect=failure
+        app.extensions["pandrator"]["assemblies"], "prepare", side_effect=failure
     ) as preparation:
         replay = client.post(uri, json={}, headers=headers)
     assert replay.status_code == 202, replay.get_json()
@@ -122,9 +122,7 @@ def test_automation_assembly_requires_key_before_preparation(
     application: tuple[Flask, FlaskClient, dict[str, str], str],
 ) -> None:
     app, client, authorization, session_id = application
-    with mock.patch.object(
-        app.extensions["pandrator"]["generation"], "prepare_assembly"
-    ) as prepare:
+    with mock.patch.object(app.extensions["pandrator"]["assemblies"], "prepare") as prepare:
         response = client.post(
             f"/api/v1/sessions/{session_id}/output-assemblies", json={}, headers=authorization
         )

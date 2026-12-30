@@ -50,7 +50,7 @@ from pandrator.web.db.models import (
     UsageEvent,
     WorkspaceSetting,
 )
-from pandrator.web.generation.workspace import GenerationService
+from pandrator.web.generation.generation_service import GenerationService
 from pandrator.web.jobs.jobs import JobQueue
 from pandrator.web.plans.generation_audio_identity import IDENTITY_KEY, AudioIdentityContext
 from pandrator.web.plans.speech_planning import SPEECH_PROMPT_REVISION
@@ -2242,10 +2242,8 @@ class WebWorkflowHandlerTests(unittest.TestCase):
             self.assertEqual(original_segments, list(db.scalars(select(GenerationSegment.id))))
 
     def test_standalone_generation_execution_preserves_checkpoint_files_and_paid_usage(self):
-        from pandrator.web.generation.workflow_generation_execution import (
-            GenerationExecutionContext,
-            run_generation,
-        )
+        from pandrator.web.generation.generation_run_inputs import GenerationExecutionContext
+        from pandrator.web.generation.workflow_generation_execution import run_generation
         from pandrator.web.workflow import workflow_handlers
 
         source_path = self.session_dir / "standalone-execution.json"

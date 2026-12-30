@@ -16,7 +16,7 @@ from pandrator.web.db.database import Database
 from pandrator.web.db.models import Artifact, AudioTake, GenerationRun, GenerationSegment
 from pandrator.web.exports.export_inputs import ExportInputs
 from pandrator.web.exports.workflow_book_export import export_book
-from pandrator.web.generation.workspace import GenerationService
+from pandrator.web.generation.generation_service import GenerationService
 from pandrator.web.jobs.jobs import JobQueue
 from pandrator.web.jobs.workflow_output_context import OutputWorkflowContext
 from pandrator.web.sessions.sessions import SessionService

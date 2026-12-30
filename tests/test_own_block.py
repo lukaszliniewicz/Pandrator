@@ -31,7 +31,7 @@ from pandrator.web.db.models import (
     generation_blocks_table,
     generation_revision_blocks_table,
 )
-from pandrator.web.generation.workspace import GenerationService
+from pandrator.web.generation.generation_service import GenerationService
 from pandrator.web.jobs.jobs import JobQueue
 from pandrator.web.plans import block_successors, performance_entries
 from pandrator.web.plans.performance_plans import rename_blocks

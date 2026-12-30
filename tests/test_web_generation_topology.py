@@ -24,7 +24,7 @@ from pandrator.web.db.models import (
     Job,
     OutputAssembly,
 )
-from pandrator.web.generation.workspace import GenerationService
+from pandrator.web.generation.generation_service import GenerationService
 from pandrator.web.ownership.job_identity import job_creation_ownership
 from pandrator.web.projects.artifact_identity import resolve_artifact_ownership
 from pandrator.web.settings.settings_policy import RevisionConflict, stable_hash
@@ -273,7 +273,9 @@ class GenerationTopologyTests(unittest.TestCase):
         with (
             patch.object(generation, "database", database),
             patch.object(generation, "jobs", jobs),
-            patch("pandrator.web.generation.workspace.GenerationTopologyService") as owner_class,
+            patch(
+                "pandrator.web.generation.generation_segment_edits.GenerationTopologyService"
+            ) as owner_class,
         ):
             expected = {"forwarded": True}
             owner_class.return_value.create_plan.return_value = expected

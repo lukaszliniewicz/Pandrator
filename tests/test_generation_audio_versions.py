@@ -33,12 +33,12 @@ from pandrator.web.generation.generation_audio_versions import (
     preview_audio_version_undo,
     record_audio_version_take,
 )
+from pandrator.web.generation.generation_service import GenerationService
 from pandrator.web.generation.workflow_generation_finalization import finalize_generation_run
 from pandrator.web.generation.workflow_generation_publication import (
     GenerationTakePublication,
     publish_generation_take,
 )
-from pandrator.web.generation.workspace import GenerationService
 from pandrator.web.ownership.job_identity import job_creation_ownership
 from pandrator.web.plans.generation_edit_audio import selection_guard
 from pandrator.web.projects.artifact_identity import resolve_artifact_ownership

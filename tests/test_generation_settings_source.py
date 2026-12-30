@@ -550,7 +550,7 @@ class GenerationSettingsSourceTests(unittest.TestCase):
             )
 
     def test_settings_source_walk_reaches_sixty_revisions_old_and_stops_on_a_cycle(self):
-        from pandrator.web.generation.workspace import _settings_source_revision_ids
+        from pandrator.web.generation.generation_service import _settings_source_revision_ids
 
         ids = [self.revision_id]
         with self.database.immediate_session() as session:

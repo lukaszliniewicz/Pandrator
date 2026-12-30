@@ -678,14 +678,14 @@ def test_large_identity_check_reuses_plan_rows_without_skipping_workspace_checks
 
 
 def test_take_name_collision_preserves_existing_file(generation_case, monkeypatch):
-    from pandrator.web.generation import workflow_generation_execution
+    from pandrator.web.generation import segment_renderer
 
     g = generation_case
     kept = g.keep.with_name("tts-fixed-attempt.wav")
     kept.write_bytes(b"Preexisting bytes must never be overwritten")
     g.wav_before.add(kept)
     calls = fake_post(monkeypatch)
-    monkeypatch.setattr(workflow_generation_execution, "new_id", lambda: "fixed-attempt")
+    monkeypatch.setattr(segment_renderer, "new_id", lambda: "fixed-attempt")
     assert g.worker.run_once()
     assert len(calls) == 1
     assert kept.read_bytes() == b"Preexisting bytes must never be overwritten"

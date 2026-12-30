@@ -1035,7 +1035,7 @@ def register_generation_routes(
                         response.status_code = status_code
                         response.headers["Idempotency-Replayed"] = "true"
                         return response
-                result = generation.request_timing_repair_in_session(
+                result = services.timing_repairs.request_in_session(
                     db_session, run_id, preview=payload.preview
                 )
                 status_code = 200 if result["reused_job"] else 202
@@ -1085,7 +1085,7 @@ def register_generation_routes(
             sessions.get(session_id)
         except KeyError:
             return error_response("not_found", "Project not found.", 404)
-        return public_response({"item": generation.latest_assembly(session_id)})
+        return public_response({"item": services.assemblies.latest(session_id)})
 
     @app.get("/api/v1/sessions/<session_id>/export-audio")
     @require_scope("app.read")
@@ -1167,7 +1167,7 @@ def register_generation_routes(
                         return response
                     compare_choices()
                     reservation_id = reservation.record.id
-                prepared = generation.prepare_assembly(
+                prepared = services.assemblies.prepare(
                     session_id,
                     generation_run_id=payload.generation_run_id,
                     audio_version_side=payload.audio_version_side,
@@ -1180,7 +1180,7 @@ def register_generation_routes(
                     reservation = services.idempotency.load_in_progress(
                         db_session, reservation_id, principal=principal
                     )
-                    result = generation.create_assembly_in_session(
+                    result = services.assemblies.create_in_session(
                         db_session,
                         session_id,
                         generation_run_id=payload.generation_run_id,
@@ -1209,7 +1209,7 @@ def register_generation_routes(
             return public_response(result), 202
         compare_choices()
         try:
-            result = generation.create_assembly(
+            result = services.assemblies.create(
                 session_id,
                 generation_run_id=payload.generation_run_id,
                 audio_version_side=payload.audio_version_side,

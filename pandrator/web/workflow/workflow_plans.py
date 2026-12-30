@@ -984,7 +984,7 @@ class WorkflowExecutionPlanService:
         elif target_stage == "export" and needs_assembly:
             snapshot = resolved.payload.get("resolved_settings_snapshot")
             snapshot = snapshot if isinstance(snapshot, dict) else {}
-            from ..generation.workspace import find_matching_output_assembly
+            from ..exports.output_assembly import find_matching_output_assembly
 
             with self.database.session() as db_session:
                 generation_run = db_session.get(GenerationRun, generation_run_id)
@@ -1113,7 +1113,7 @@ class WorkflowExecutionPlanService:
                     run = db_session.get(GenerationRun, run_id)
                     if run is None or run.session_id != session_id:
                         return None
-                    from ..generation.workspace import find_matching_output_assembly
+                    from ..exports.output_assembly import find_matching_output_assembly
 
                     assembly, _snapshot, _hash = find_matching_output_assembly(
                         db_session,
@@ -1250,7 +1250,7 @@ class WorkflowExecutionPlanService:
                 run = db_session.get(GenerationRun, run_id)
                 if run is None or run.session_id != session_id:
                     return None
-                from ..generation.workspace import find_matching_output_assembly
+                from ..exports.output_assembly import find_matching_output_assembly
 
                 side = str(settings.get("audio_version_side") or "after")
                 assembly, _snapshot, _hash = find_matching_output_assembly(

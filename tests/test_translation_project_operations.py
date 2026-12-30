@@ -49,7 +49,7 @@ from pandrator.web.plans.speech_plan_source import TIMING_ONLY_WARNING, source_s
 from pandrator.web.plans.speech_plan_workspace import review_speech_plan, speech_plan_status
 from pandrator.web.providers.tts_providers import TtsCapabilities
 from pandrator.web.settings.settings_policy import RevisionConflict
-from tests.web_test_support import prepare_web_test_data_root
+from tests.web_test_support import assemblies_of, prepare_web_test_data_root
 
 
 @pytest.fixture
@@ -1704,7 +1704,7 @@ def test_refresh_outputs_refusals_order_override_records_and_s7_outputs(case):
 
 
 def test_refresh_video_tail_policy_ask_refuses_dub_video_preview(case, monkeypatch):
-    from pandrator.web.generation.workspace import OUTPUT_ASSEMBLY_ALGORITHM_VERSION
+    from pandrator.web.exports.output_assembly import OUTPUT_ASSEMBLY_ALGORITHM_VERSION
 
     branch = case.branches[0]
     revision_id, translated = reviewed_plan(case, branch, reviewed=True)
@@ -2689,7 +2689,7 @@ def test_refresh_video_tail_projection_ignores_silence_the_assembler_trims(case,
 
 
 def test_refresh_video_tail_reuses_cached_duration_only_for_current_takes(case, monkeypatch):
-    from pandrator.web.generation.workspace import OUTPUT_ASSEMBLY_ALGORITHM_VERSION
+    from pandrator.web.exports.output_assembly import OUTPUT_ASSEMBLY_ALGORITHM_VERSION
 
     branch = case.branches[0]
     _voiceover_branch(case, branch)
@@ -3760,7 +3760,7 @@ def test_inline_staging_requires_the_live_parent_lease(case):
         speech_plan_revision_id=revision_id,
         stale_only=True,
     )
-    prepared_assembly = generation_service.prepare_assembly(branch["session_id"])
+    prepared_assembly = assemblies_of(generation_service).prepare(branch["session_id"])
     token = current_job_lease.set(
         {
             "job_id": parent.id,
@@ -3787,7 +3787,7 @@ def test_inline_staging_requires_the_live_parent_lease(case):
                     )
             with pytest.raises(RevisionConflict):
                 with case.database.immediate_session() as db:
-                    generation_service.create_assembly_in_session(
+                    assemblies_of(generation_service).create_in_session(
                         db,
                         branch["session_id"],
                         prepared=prepared_assembly,
@@ -4080,7 +4080,7 @@ def _silent_speech(calls):
 
 
 def test_refresh_assembly_uses_validated_settings_snapshot(case, monkeypatch):
-    from pandrator.web.generation.workspace import GenerationService
+    from pandrator.web.exports.output_assembly import OutputAssemblyService
 
     branch = case.branches[0]
     _revision_id, translated = reviewed_plan(case, branch, reviewed=True)
@@ -4093,7 +4093,7 @@ def test_refresh_assembly_uses_validated_settings_snapshot(case, monkeypatch):
     assert preview.status_code == 201, preview.get_json()
     assert _refresh_execute(case, headers, preview.get_json()).status_code == 202
     refresh_job = next(job for job in jobs(case) if job.kind == "outputs.refresh")
-    original_prepare = GenerationService.prepare_assembly
+    original_prepare = OutputAssemblyService.prepare
     edited: list[bool] = []
 
     def edit_then_prepare(self, *args, **kwargs):
@@ -4107,7 +4107,7 @@ def test_refresh_assembly_uses_validated_settings_snapshot(case, monkeypatch):
             )
         return original_prepare(self, *args, **kwargs)
 
-    monkeypatch.setattr(GenerationService, "prepare_assembly", edit_then_prepare)
+    monkeypatch.setattr(OutputAssemblyService, "prepare", edit_then_prepare)
     synthesized: list[str] = []
     worker = _refresh_worker(case, "refresh-assembly-snapshot-worker")
     with (
