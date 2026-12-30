@@ -1,6 +1,8 @@
 # Direct Internet clients -> Caddy -> loopback Pandrator; exactly one trusted proxy hop.
 # Configure Pandrator's public origin to the same HTTPS origin before starting it.
 pandrator.example.com {
+    # Texts and lists get three to twenty times smaller; live updates pass as they are written.
+    encode
     reverse_proxy 127.0.0.1:8097 {
         header_up Host pandrator.example.com
         header_up X-Forwarded-Host pandrator.example.com

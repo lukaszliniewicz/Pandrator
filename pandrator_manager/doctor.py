@@ -459,139 +459,125 @@ class ManagerDoctor:
 
     def _release_checks(self) -> Iterable[DoctorCheck]:
         layout = self.context.layout
-        products = (
-            (
-                "pandrator",
-                layout.app_versions,
-                layout.root / "app" / "current.json",
-            ),
-            (
-                "pandrator-manager",
-                layout.manager_versions,
-                layout.root / "manager" / "current.json",
-            ),
-        )
-        for product, versions, pointer_path in products:
-            accepted = self.store.accepted_release(product)
-            slots = self.store.release_slots(product)
-            pointer, error = _read_json(pointer_path)
-            if pointer is None:
-                # Not installed yet is a state, not a problem.
-                status = "error" if accepted or slots else "pass"
+        pointer_path = layout.root / "app" / "current.json"
+        pointer, _error = _read_json(pointer_path)
+        if pointer is not None and pointer.get("component_id") == "pandrator":
+            version = str(pointer.get("version") or "")
+            slot = active_component_path(layout, "pandrator")
+            if slot is not None and version and slot.name == version:
                 yield _check(
-                    f"release.{product}.pointer",
+                    "release.pandrator.pointer",
                     "release",
-                    status,
+                    "pass",
                     (
-                        f"The active {product} release pointer is invalid."
-                        if status == "error"
-                        else f"No managed {product} release is installed."
+                        "Pandrator is active through a managed "
+                        "source-component slot."
                     ),
-                    repairable=status == "error",
-                    repair_target=f"release:{product}",
-                    reason=error,
-                    path=str(pointer_path),
-                )
-                continue
-            if (
-                product == "pandrator"
-                and pointer.get("component_id") == product
-                and accepted is None
-                and not slots
-            ):
-                version = str(pointer.get("version") or "")
-                slot = active_component_path(layout, product)
-                if slot is not None and version and slot.name == version:
-                    yield _check(
-                        f"release.{product}.pointer",
-                        "release",
-                        "pass",
-                        (
-                            "Pandrator is active through a managed "
-                            "source-component slot."
-                        ),
-                        install_mode="source_component",
-                        version=version,
-                        slot_path=str(slot),
-                    )
-                else:
-                    yield _check(
-                        f"release.{product}.pointer",
-                        "release",
-                        "error",
-                        "The active Pandrator component pointer is invalid.",
-                        repairable=True,
-                        repair_target="component:pandrator",
-                        path=str(pointer_path),
-                    )
-                continue
-            try:
-                version = str(pointer["version"])
-                slot = layout.require_within(
-                    str(pointer["path"]),
-                    roots=(versions,),
-                )
-                bundle = validate_release_bundle(
-                    slot,
-                    product=product,
+                    install_mode="source_component",
                     version=version,
+                    slot_path=str(slot),
                 )
-                digest = str(pointer.get("manifest_digest") or "")
-                active_slots = [item for item in slots if item["active"]]
-                accepted_matches = bool(
-                    accepted
-                    and accepted["version"] == version
-                    and accepted["manifest_digest"] == digest
-                )
-                slot_matches = bool(
-                    len(active_slots) == 1
-                    and Path(active_slots[0]["slot_path"]).resolve(strict=False)
-                    == bundle.root
-                    and active_slots[0]["version"] == version
-                    and active_slots[0]["manifest_digest"] == digest
-                    and active_slots[0]["healthy"]
-                )
-                if accepted is None and not slots:
-                    # A legacy/imported pointer can be structurally sound while
-                    # still lacking signed-release provenance.
-                    status = "warning"
-                    message = (
-                        f"The {product} bundle is valid but has no accepted "
-                        "signed release record."
-                    )
-                elif accepted_matches and slot_matches:
-                    status = "pass"
-                    message = f"The active {product} release is consistent."
-                else:
-                    status = "error"
-                    message = (
-                        f"The {product} pointer, slot, and accepted release "
-                        "records disagree."
-                    )
+            else:
                 yield _check(
-                    f"release.{product}.pointer",
-                    "release",
-                    status,
-                    message,
-                    repairable=status != "pass",
-                    repair_target=f"release:{product}",
-                    version=version,
-                    slot_path=str(bundle.root),
-                    manifest_digest=digest,
-                    accepted_matches=accepted_matches,
-                    slot_matches=slot_matches,
-                )
-            except Exception as release_error:
-                yield _check(
-                    f"release.{product}.pointer",
+                    "release.pandrator.pointer",
                     "release",
                     "error",
-                    f"The active {product} release pointer or bundle is invalid.",
+                    "The active Pandrator component pointer is invalid.",
                     repairable=True,
-                    repair_target=f"release:{product}",
+                    repair_target="component:pandrator",
                     path=str(pointer_path),
-                    reason=str(release_error),
                 )
+        product = "pandrator-manager"
+        versions = layout.manager_versions
+        pointer_path = layout.root / "manager" / "current.json"
+        accepted = self.store.accepted_release(product)
+        slots = self.store.release_slots(product)
+        pointer, error = _read_json(pointer_path)
+        if pointer is None:
+            # Not installed yet is a state, not a problem.
+            status = "error" if accepted or slots else "pass"
+            yield _check(
+                f"release.{product}.pointer",
+                "release",
+                status,
+                (
+                    f"The active {product} release pointer is invalid."
+                    if status == "error"
+                    else f"No managed {product} release is installed."
+                ),
+                repairable=status == "error",
+                repair_target=f"release:{product}",
+                reason=error,
+                path=str(pointer_path),
+            )
+            return
+        try:
+            version = str(pointer["version"])
+            slot = layout.require_within(
+                str(pointer["path"]),
+                roots=(versions,),
+            )
+            bundle = validate_release_bundle(
+                slot,
+                product=product,
+                version=version,
+            )
+            digest = str(pointer.get("manifest_digest") or "")
+            active_slots = [item for item in slots if item["active"]]
+            accepted_matches = bool(
+                accepted
+                and accepted["version"] == version
+                and accepted["manifest_digest"] == digest
+            )
+            slot_matches = bool(
+                len(active_slots) == 1
+                and Path(active_slots[0]["slot_path"]).resolve(strict=False)
+                == bundle.root
+                and active_slots[0]["version"] == version
+                and active_slots[0]["manifest_digest"] == digest
+                and active_slots[0]["healthy"]
+            )
+            if accepted is None and not slots:
+                # A legacy/imported pointer can be structurally sound while
+                # still lacking signed-release provenance.
+                status = "warning"
+                message = (
+                    f"The {product} bundle is valid but has no accepted "
+                    "signed release record."
+                )
+            elif accepted_matches and slot_matches:
+                status = "pass"
+                message = f"The active {product} release is consistent."
+            else:
+                status = "error"
+                message = (
+                    f"The {product} pointer, slot, and accepted release "
+                    "records disagree."
+                )
+            yield _check(
+                f"release.{product}.pointer",
+                "release",
+                status,
+                message,
+                repairable=status != "pass",
+                repair_target=f"release:{product}",
+                version=version,
+                slot_path=str(bundle.root),
+                manifest_digest=digest,
+                accepted_matches=accepted_matches,
+                slot_matches=slot_matches,
+            )
+        except Exception as release_error:
+            yield _check(
+                f"release.{product}.pointer",
+                "release",
+                "error",
+                f"The active {product} release pointer or bundle is invalid.",
+                repairable=True,
+                repair_target=f"release:{product}",
+                path=str(pointer_path),
+                reason=str(release_error),
+            )
 
     def _component_checks(self) -> Iterable[DoctorCheck]:
         stored = self.store.component_records()

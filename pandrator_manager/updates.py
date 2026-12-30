@@ -29,7 +29,6 @@ from .components.crispasr import CRISPASR_VERSION
 from .components.slots import active_component_path
 from .context import ManagerContext
 from .models import ComponentState
-from .releases.bundles import active_release_bundle
 from .tls import dulwich_config_with_ca
 
 KEEP = timedelta(hours=12)
@@ -72,9 +71,6 @@ def _read_version(path: Path) -> str | None:
 
 
 def installed_pandrator(context: ManagerContext) -> str | None:
-    release = active_release_bundle(context.layout)
-    if release is not None:
-        return release.metadata.version
     active = active_component_path(context.layout, "pandrator")
     root = active or context.layout.root / "Pandrator"
     return _read_version(root / "pyproject.toml")

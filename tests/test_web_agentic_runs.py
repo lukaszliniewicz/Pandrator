@@ -244,6 +244,14 @@ class AgenticRunStoreTests(unittest.TestCase):
             research["payload"]["conflicts"][0]["rejected"],
             "Federal Diet",
         )
+        again = store.merge_glossary(
+            self.session_id,
+            source_language="de",
+            target_language="en",
+            entries=[{"source": "Bundestag", "target": "Federal Diet"}],
+            origin="research",
+        )
+        self.assertEqual(1, len(again["payload"]["conflicts"]))
 
     def test_a_run_brings_no_term_back_that_was_changed_while_it_worked(self):
         store = KnowledgeLedgerStore(self.database)

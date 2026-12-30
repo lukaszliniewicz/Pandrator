@@ -261,7 +261,8 @@ def test_artifact_compact_audio_pages_take_labels_and_legacy_full(browse_case):
         )
     url = "/api/v1/artifacts?session_id=a"
     full = client.get(url).get_json()
-    assert set(full) == {"items"}
+    assert set(full) == {"items", "total", "single_recordings"}
+    assert full["total"] == len(full["items"])
     assert {"metadata_json", "relative_path", "content_hash"} <= set(full["items"][0])
     # Where a file lies on the computer is told for finished outputs only.
     assert "path" not in full["items"][0]

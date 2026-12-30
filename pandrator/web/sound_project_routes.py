@@ -39,7 +39,7 @@ def register_project_sound_routes(app: DomainBlueprints, context: RouteContext) 
         )
 
     @app.get("/api/v1/sessions/<session_id>/sound-plan")
-    @guards.require_auth
+    @guards.require_scope("app.read")
     @require_session_action(context, ProjectAction.READ)
     def get_project_sound_plan(session_id: str):
         try:
@@ -58,7 +58,7 @@ def register_project_sound_routes(app: DomainBlueprints, context: RouteContext) 
             return mutations.failure(error)
 
     @app.post("/api/v1/sessions/<session_id>/sound-plan/cues")
-    @guards.require_auth
+    @guards.require_scope("app.write")
     @require_session_action(context, ProjectAction.EDIT)
     def add_project_sound(session_id: str):
         try:
@@ -76,7 +76,7 @@ def register_project_sound_routes(app: DomainBlueprints, context: RouteContext) 
             return mutations.failure(error)
 
     @app.patch("/api/v1/sessions/<session_id>/sound-plan/cues/<cue_id>")
-    @guards.require_auth
+    @guards.require_scope("app.write")
     @require_session_action(context, ProjectAction.EDIT)
     def update_project_sound(session_id: str, cue_id: str):
         try:
@@ -93,7 +93,7 @@ def register_project_sound_routes(app: DomainBlueprints, context: RouteContext) 
             return mutations.failure(error)
 
     @app.delete("/api/v1/sessions/<session_id>/sound-plan/cues/<cue_id>")
-    @guards.require_auth
+    @guards.require_scope("app.write")
     @require_session_action(context, ProjectAction.EDIT)
     def remove_project_sound(session_id: str, cue_id: str):
         raw = request.headers.get("If-Match", "").strip('"')
@@ -112,7 +112,7 @@ def register_project_sound_routes(app: DomainBlueprints, context: RouteContext) 
         )
 
     @app.post("/api/v1/sessions/<session_id>/sound-plan/restore")
-    @guards.require_auth
+    @guards.require_scope("app.write")
     @require_session_action(context, ProjectAction.EDIT)
     def restore_project_sound_plan(session_id: str):
         try:

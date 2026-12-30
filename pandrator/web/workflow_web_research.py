@@ -25,6 +25,9 @@ if TYPE_CHECKING:
 
 
 _PRIOR_LEDGER_UNIT = "research:prior_ledger"
+# So many findings of earlier runs go into each paid request, the newest ones; the
+# project keeps them all.
+_EARLIER_EVIDENCE = 40
 
 
 def _research_attempts(completed_units: Mapping[str, Any], first: str) -> Iterator[str]:
@@ -213,7 +216,7 @@ def run_stage_web_research(
                 dict(item)
                 for item in saved_research.get("evidence", [])
                 if isinstance(item, dict)
-            ],
+            ][-_EARLIER_EVIDENCE:],
             glossary=[
                 {
                     "source": str(item.get("source") or ""),

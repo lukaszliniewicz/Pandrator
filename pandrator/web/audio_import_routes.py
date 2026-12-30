@@ -195,16 +195,16 @@ def register_audio_import_routes(app: DomainBlueprints, context: RouteContext) -
                 cleanup_prepared_audio_import(prepared)
 
     @app.post("/api/v1/sounds/import")
-    @guards.require_auth
+    @guards.require_scope("app.write")
     def import_sound_multipart():
         return upload(voice_reference=False)
 
     @app.put("/api/v1/sounds/import")
-    @guards.require_auth
+    @guards.require_scope("app.write")
     def import_sound_binary():
         return upload(voice_reference=False)
 
     @app.put("/api/v1/voices/reference-audio/import")
-    @guards.require_auth
+    @guards.require_scope("app.write")
     def import_voice_reference_binary():
         return upload(voice_reference=True)

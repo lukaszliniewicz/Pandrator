@@ -195,7 +195,6 @@
   );
   let releaseManifest = $state<File | null>(null);
   let releaseOffline = $state(false);
-  let releaseKeepStopped = $state(false);
   let releaseBusy = $state(false);
   let pollTimer: ReturnType<typeof setTimeout> | null = null;
   let pollStopped = false;
@@ -849,8 +848,7 @@
       pendingPlan = await managerApi.releasePlan<ManagerPlan>({
         manifest: manifest as Record<string, unknown>,
         expected_revision: status?.status?.configuration_revision,
-        offline: releaseOffline,
-        start_after_activation: !releaseKeepStopped
+        offline: releaseOffline
       });
       planAction = 'Install this update';
     } catch (caught) {
@@ -1393,14 +1391,13 @@
 
       <div class="mt-4 grid gap-4 lg:grid-cols-2">
         <div class="rounded-xl border border-[var(--line)] p-4">
-          <h4 class="font-semibold">Update from a file</h4>
+          <h4 class="font-semibold">Update the Manager from a file</h4>
           <p class="muted mt-1 text-xs">
-            For a computer without a connection. Installed now: Pandrator {releases
-              .current.pandrator?.version ?? 'unknown'}, Manager {releases
+            For a computer without a connection. Installed Manager {releases
               .current['pandrator-manager']?.version ?? 'unknown'}.
           </p>
           <label class="mt-4 block text-xs font-semibold">
-            Release file (JSON, signed by the project)
+            Manager release file (JSON, signed by the project)
             <input
               class="input mt-1.5 w-full"
               type="file"
@@ -1416,14 +1413,6 @@
               class="mt-0.5"
             />
             Use only what has already been downloaded
-          </label>
-          <label class="mt-2 flex items-start gap-2 text-xs">
-            <input
-              type="checkbox"
-              bind:checked={releaseKeepStopped}
-              class="mt-0.5"
-            />
-            Leave Pandrator stopped afterwards
           </label>
           <button
             class="btn btn-primary mt-4"

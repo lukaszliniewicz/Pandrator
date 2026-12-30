@@ -286,15 +286,16 @@ class KnowledgeLedgerStore:
             if current_entry.get("status") == "disabled" and not proposed["locked"]:
                 continue
             if current_entry.get("locked") and not proposed["locked"]:
-                if _normalized(current_entry.get("target")) != _normalized(target):
-                    payload.setdefault("conflicts", []).append(
-                        {
-                            "source": source,
-                            "kept": current_entry.get("target"),
-                            "rejected": target,
-                            "reason": "locked_manual_entry",
-                        }
-                    )
+                conflict = {
+                    "source": source,
+                    "kept": current_entry.get("target"),
+                    "rejected": target,
+                    "reason": "locked_manual_entry",
+                }
+                if _normalized(conflict["kept"]) != _normalized(target) and conflict not in (
+                    conflicts := payload.setdefault("conflicts", [])
+                ):
+                    conflicts.append(conflict)
                 continue
             records[position] = proposed
         payload["entries"] = records

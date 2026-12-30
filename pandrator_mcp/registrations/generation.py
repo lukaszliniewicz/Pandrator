@@ -9,7 +9,6 @@ from pydantic import Field
 
 from ..context import McpRuntime
 from ..native_enums import NativeNullableEnum
-from ..native_text import NativeNullableString
 from ..schemas import (
     AssembleGenerationRunInput,
     GenerateSpeechPlanInput,
@@ -82,7 +81,7 @@ def register_generation_plan_tools(
         limit: Annotated[int, Field(ge=1, le=100)] = 20,
         include_repairs: bool = False,
         view: Literal["compact", "full"] = "compact",
-        generation_run_id: NativeNullableString = None,
+        generation_run_id: str | None = None,
         response_mode: Literal["standard", "structured"] = "standard",
     ) -> dict[str, Any]:
         """List generation runs for review or export selection.
@@ -113,15 +112,15 @@ def register_generation_plan_tools(
         session_id: Annotated[str, Field(min_length=1, max_length=80)],
         cursor: Annotated[int, Field(ge=0)] = 0,
         limit: Annotated[int, Field(ge=1, le=200)] = 25,
-        generation_run_id: Annotated[NativeNullableString, Field(max_length=80)] = None,
-        plan_revision_id: NativeNullableString = None,
+        generation_run_id: Annotated[str | None, Field(max_length=80)] = None,
+        plan_revision_id: str | None = None,
         view: Literal["full", "compact", "provenance", "review"] = "compact",
         doubtful_only: bool = False,
         fields: list[GenerationSegmentField] | None = None,
         segment_ids: Annotated[list[str] | None, Field(min_length=1, max_length=100)] = None,
         end_ordinal: int | None = None,
         around_ordinal: int | None = None,
-        source_cue_id: NativeNullableString = None,
+        source_cue_id: str | None = None,
         radius: Annotated[int, Field(ge=0, le=25)] = 2,
         audio_version_side: Literal["before", "after"] = "after",
         operation: Literal["summary", "full"] = "summary",
@@ -194,7 +193,7 @@ def register_generation_plan_tools(
         expected_revision: int,
         source_artifact_id: str,
         idempotency_key: IdempotencyKey,
-        expected_plan_revision_id: NativeNullableString = None,
+        expected_plan_revision_id: str | None = None,
         response_mode: Literal["standard", "structured"] = "standard",
     ) -> dict[str, Any]:
         """Deterministically prepare speech blocks from the selected subtitle/text artifact without starting synthesis.
@@ -365,15 +364,15 @@ def register_generation_execution_tools(
         expected_revision_id: Annotated[str, Field(min_length=1, max_length=80)],
         action: Literal["split", "merge", "restore", "resegment"],
         idempotency_key: IdempotencyKey,
-        segment_id: Annotated[NativeNullableString, Field(min_length=1, max_length=80)] = None,
+        segment_id: Annotated[str | None, Field(min_length=1, max_length=80)] = None,
         cursor: Annotated[int | None, Field(strict=True)] = None,
         text_layer: NativeNullableEnum[Literal["display", "speech"]] = None,
-        left_segment_id: Annotated[NativeNullableString, Field(min_length=1, max_length=80)] = None,
+        left_segment_id: Annotated[str | None, Field(min_length=1, max_length=80)] = None,
         right_segment_id: Annotated[
-            NativeNullableString, Field(min_length=1, max_length=80)
+            str | None, Field(min_length=1, max_length=80)
         ] = None,
         target_revision_id: Annotated[
-            NativeNullableString, Field(min_length=1, max_length=80)
+            str | None, Field(min_length=1, max_length=80)
         ] = None,
         segment_ids: list[str] | None = None,
         boundaries: list[int] | None = None,
@@ -416,13 +415,13 @@ def register_generation_execution_tools(
         expected_revision: Annotated[int, Field(ge=0)],
         idempotency_key: IdempotencyKey,
         text: Annotated[
-            NativeNullableString, Field(min_length=1, max_length=2000, pattern=r"\S")
+            str | None, Field(min_length=1, max_length=2000, pattern=r"\S")
         ] = None,
-        optimized_text: Annotated[NativeNullableString, Field(max_length=2000)] = None,
+        optimized_text: Annotated[str | None, Field(max_length=2000)] = None,
         removed: bool | None = None,
-        voice_id: Annotated[NativeNullableString, Field(max_length=100)] = None,
-        voice: Annotated[NativeNullableString, Field(max_length=100)] = None,
-        language: Annotated[NativeNullableString, Field(max_length=20)] = None,
+        voice_id: Annotated[str | None, Field(max_length=100)] = None,
+        voice: Annotated[str | None, Field(max_length=100)] = None,
+        language: Annotated[str | None, Field(max_length=20)] = None,
         clear_voice_override: Annotated[
             bool,
             Field(description="Set true to inherit the project voice. Leave voice and voice_id unset; null by itself keeps the existing value."),
@@ -591,7 +590,7 @@ def register_generation_execution_tools(
     def generation_assemble_tool(
         session_id: Annotated[str, Field(min_length=1, max_length=80)],
         idempotency_key: IdempotencyKey,
-        generation_run_id: Annotated[NativeNullableString, Field(max_length=80)] = None,
+        generation_run_id: Annotated[str | None, Field(max_length=80)] = None,
         audio_version_side: Literal["before", "after"] = "after",
         response_mode: Literal["standard", "structured"] = "standard",
     ) -> dict[str, Any]:

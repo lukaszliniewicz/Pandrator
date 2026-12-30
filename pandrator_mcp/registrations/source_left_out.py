@@ -8,7 +8,6 @@ from typing import Annotated, Any, Literal
 from pydantic import Field
 
 from ..context import McpRuntime
-from ..native_text import NativeNullableString
 from ..schemas.common import IDEMPOTENCY_KEY_PATTERN
 from ..schemas.source_left_out import SourceLeftOutInput
 from ..tools.source_left_out import source_left_out
@@ -32,13 +31,13 @@ def register_source_left_out_tools(
         session_id: str,
         artifact_id: str,
         entry_ids: Annotated[list[str], Field(max_length=500)] | None = None,
-        reason: NativeNullableString = None,
+        reason: str | None = None,
         offset: Annotated[int, Field(ge=0)] = 0,
         limit: Annotated[int, Field(ge=1, le=500)] = 100,
-        expected_clean_text_artifact_id: NativeNullableString = None,
-        expected_content_hash: NativeNullableString = None,
+        expected_clean_text_artifact_id: str | None = None,
+        expected_content_hash: str | None = None,
         idempotency_key: Annotated[
-            NativeNullableString, Field(min_length=8, max_length=200, pattern=IDEMPOTENCY_KEY_PATTERN)
+            str | None, Field(min_length=8, max_length=200, pattern=IDEMPOTENCY_KEY_PATTERN)
         ] = None,
     ) -> dict[str, Any]:
         """List passages cleaning left out of a book, grouped by reason, or put passages back by ID or a whole reason. Putting back makes a new cleaned text; it starts no job."""

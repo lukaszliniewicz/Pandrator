@@ -37,7 +37,7 @@ def register_automation_routes(
     auth = services.auth
     throttle = services.login_throttle
     error_response = context.guards.error_response
-    require_auth = context.guards.require_auth
+    require_scope = context.guards.require_scope
 
     def html_page(
         title: str,
@@ -418,12 +418,12 @@ def register_automation_routes(
         )
 
     @app.get("/api/v1/auth/automation-clients")
-    @require_auth
+    @require_scope("app.credentials.read")
     def automation_client_list():
         return jsonify({"items": enrollment.list_clients(actor=context.guards.access_context().actor)})
 
     @app.post("/api/v1/auth/automation-clients")
-    @require_auth
+    @require_scope("app.credentials.write")
     def automation_client_register():
         payload = AutomationClientCreateRequest.model_validate(
             request.get_json(silent=True) or {}
@@ -546,7 +546,7 @@ def register_automation_routes(
         )
 
     @app.delete("/api/v1/auth/automation-clients/<client_id>")
-    @require_auth
+    @require_scope("app.credentials.write")
     def automation_client_revoke(client_id: str):
         try:
             enrollment.revoke(client_id, actor=context.guards.access_context().actor)

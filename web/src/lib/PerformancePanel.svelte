@@ -200,6 +200,8 @@
     previewKey = $state('');
   let opened = $state(untrack(() => initialOpen)),
     externalRevision = $state(0);
+  // Something changed elsewhere while the page was loading or saving.
+  let changedMeanwhile = $state(false);
   let characters = $state<Character[]>([]),
     speaker = $state(''),
     category = $state('unspecified');
@@ -276,6 +278,8 @@
     wantedBlock = unit.ordinal + 1;
   }
   const blocked = $derived(pending || busy);
+  // Reading goes on while a job of the project runs.
+  const unreadable = $derived(pending);
   const settingsKey = $derived(
     JSON.stringify({
       general,
@@ -397,16 +401,23 @@
   onMount(() =>
     invalidationBus.subscribe((change) => {
       if (
-        invalidates(change, 'generation', sessionId) ||
-        invalidates(change, 'workflow', sessionId) ||
-        invalidates(change, 'voices') ||
-        invalidates(change, 'capabilities')
+        !change.progressOnly &&
+        (invalidates(change, 'generation', sessionId) ||
+          invalidates(change, 'workflow', sessionId) ||
+          invalidates(change, 'voices') ||
+          invalidates(change, 'capabilities'))
       ) {
         externalRevision++;
-        if (opened && !pending) void load();
+        if (pending) changedMeanwhile = true;
+        else if (opened) void loadQuietly();
       }
     })
   );
+  $effect(() => {
+    if (pending || !changedMeanwhile) return;
+    changedMeanwhile = false;
+    if (opened) void untrack(loadQuietly);
+  });
   onDestroy(() => {
     alive = false;
     serial++;
@@ -489,15 +500,24 @@
   async function load(
     planId?: string,
     newOffset = offset,
-    preserve = true
+    preserve = true,
+    quietly = false
   ): Promise<boolean> {
     const request = ++serial;
-    pending = true;
-    error = '';
-    const oldUnit = unitId,
-      oldPlan = selected?.id,
-      keepEditor = preserve && editorDirty,
-      keepSettings = settingsDirty;
+    if (!quietly) {
+      pending = true;
+      error = '';
+    }
+    // The page stays in use during a quiet reload: what a person saved or
+    // opened meanwhile is newer than this answer.
+    let known = stored;
+    const shown = selected;
+    const overtaken = () => {
+      if (!quietly || (!pending && stored === known && selected === shown))
+        return false;
+      changedMeanwhile = true;
+      return true;
+    };
     try {
       const [listing, settings, dictionary] = await Promise.all([
         apiJson<{
@@ -513,19 +533,36 @@
         )
       ]);
       if (!alive || request !== serial) return false;
+      if (overtaken()) return false;
       history = listing.items;
       ancestorPlan = listing.ancestor_adopted_plan ?? null;
       capability = listing.capabilities;
       characters = dictionary.characters;
+      // Asked now, not before the request: in a quiet reload the page stays in use.
+      const keepSettings = settingsDirty;
       if (!keepSettings) applySettings(settings);
       // A draft based on an old revision must conflict instead of overwriting another client's settings.
       if (!keepSettings || !stored) stored = settings;
+      known = stored;
       const id = planId ?? selected?.id ?? history[0]?.id;
       if (id) {
         const result = await apiJson<Plan>(
           `${base}/${encodeURIComponent(id)}?offset=${newOffset}&limit=20&filter=${filter}`
         );
         if (!alive || request !== serial) return false;
+        if (overtaken()) return false;
+        const oldUnit = unitId,
+          oldPlan = selected?.id,
+          keepEditor = preserve && editorDirty;
+        if (
+          quietly &&
+          keepEditor &&
+          !result.items?.some((unit) => unit.id === oldUnit)
+        ) {
+          message =
+            'The block you are editing is no longer in this list. Your draft is kept: save or discard it to see the new list.';
+          return true;
+        }
         const oldVersion = selected?.version;
         selected = result;
         offset = newOffset;
@@ -549,12 +586,14 @@
       } else selected = null;
       return true;
     } catch (caught) {
-      if (alive && request === serial) error = errorMessage(caught);
+      if (alive && request === serial && !quietly) error = errorMessage(caught);
       return false;
     } finally {
-      if (alive && request === serial) pending = false;
+      if (alive && request === serial && !quietly) pending = false;
     }
   }
+  /** Something changed elsewhere: read again without taking the page away. */
+  const loadQuietly = () => load(undefined, offset, true, true);
   async function action<T>(
     path: string,
     body: unknown,
@@ -1189,7 +1228,7 @@
           >Copy for editing</button
         >{/if}<button
         class="btn btn-secondary"
-        disabled={blocked}
+        disabled={unreadable}
         onclick={() => void load()}>Refresh</button
       >
     </div>
@@ -1223,7 +1262,7 @@
     {#if history.length}<label class="block text-sm"
         >Annotation draft<select
           class="input mt-1 w-full"
-          disabled={blocked}
+          disabled={unreadable}
           value={selected?.id ?? ''}
           onchange={(event) => {
             const id = event.currentTarget.value;
@@ -1321,7 +1360,7 @@
         <label class="block text-sm"
           >Show blocks<select
             class="input mt-1 w-full"
-            disabled={blocked}
+            disabled={unreadable}
             value={filter}
             onchange={(event) => {
               const value = event.currentTarget.value;
@@ -1350,7 +1389,7 @@
               class="block w-full p-3 text-left text-sm hover:bg-[var(--accent-soft)]"
               class:bg-[var(--accent-soft)]={unitId === unit.id}
               aria-current={unitId === unit.id ? 'true' : undefined}
-              disabled={blocked}
+              disabled={unreadable}
               onclick={() => navigate(() => selectUnit(unit.id))}
               ><span class="font-medium">#{unit.ordinal + 1}</span> · {unit
                 .annotation?.decision === 'steer'
@@ -1366,7 +1405,7 @@
         <div class="flex flex-wrap items-center gap-2 text-xs">
           <button
             class="btn"
-            disabled={blocked || !offset}
+            disabled={unreadable || !offset}
             onclick={() =>
               navigate(() =>
                 load(selected?.id, Math.max(0, offset - 20), false)
@@ -1375,7 +1414,7 @@
             >{total ? offset + 1 : 0}–{Math.min(offset + 20, total)} of {total}</span
           ><button
             class="btn"
-            disabled={blocked || offset + 20 >= total}
+            disabled={unreadable || offset + 20 >= total}
             onclick={() =>
               navigate(() => load(selected?.id, offset + 20, false))}
             >Next blocks</button
@@ -1393,7 +1432,7 @@
                 type="number"
                 min="1"
                 bind:value={wantedBlock}
-                disabled={blocked}
+                disabled={unreadable}
                 class="input input-sm w-24"
               /></label
             >
@@ -1814,7 +1853,7 @@
         }}>Save and continue</button
       ><button
         class="btn"
-        disabled={blocked}
+        disabled={unreadable}
         onclick={() => {
           const next = navigation;
           selectUnit(unitId);
@@ -1827,7 +1866,7 @@
         }}>Discard and continue</button
       ><button
         class="btn"
-        disabled={blocked}
+        disabled={unreadable}
         onclick={() => (navigation = null)}>Stay here</button
       >
     </div>

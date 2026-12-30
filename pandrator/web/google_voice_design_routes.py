@@ -37,7 +37,7 @@ def register_google_voice_design_routes(app: DomainBlueprints, context: RouteCon
     services = context.services
     database = services.database
     error_response = context.guards.error_response
-    require_auth = context.guards.require_auth
+    require_scope = context.guards.require_scope
     idempotency = MutationIdempotency(context)
 
     def scope_errors(function):
@@ -82,7 +82,7 @@ def register_google_voice_design_routes(app: DomainBlueprints, context: RouteCon
         return reservation
 
     @app.post("/api/v1/voices/design/google")
-    @require_auth
+    @require_scope("app.write")
     @scope_errors
     def design_google_voice():
         if "session_id" in request.args:

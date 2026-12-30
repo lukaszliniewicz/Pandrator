@@ -789,9 +789,6 @@ _REFUSED_TO_GUESTS = {
     ("/sources/start-new-session", "POST"),
     # The owner's computer would fetch an address a stranger chose.
     ("/sources/url", "POST"),
-    # The raw store of glossary, cast and pronunciations; the pages use their own routes.
-    ("/knowledge/<kind>", "GET"),
-    ("/knowledge/<kind>", "POST"),
 }
 
 
@@ -839,7 +836,7 @@ def test_static_allowlist_matches_current_backend_registration_templates() -> No
 
     registered = set()
     root = Path(__file__).resolve().parents[1] / "pandrator/web"
-    for path in root.glob("*routes.py"):
+    for path in root.rglob("*routes.py"):
         tree = ast.parse(path.read_text(encoding="utf-8"))
         names = {}
         for node in ast.walk(tree):

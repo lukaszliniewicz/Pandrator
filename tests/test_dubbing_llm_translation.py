@@ -3,9 +3,11 @@ import os
 import tempfile
 import time
 import unittest
-from threading import Event, Lock
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from threading import Event, Lock, Thread
 from types import SimpleNamespace
 
+import deepl
 import pytest
 
 from pandrator.logic import llm_handler
@@ -273,6 +275,76 @@ hello = czesc
         self.assertEqual(fake_translator.batches, [["Hello.", "Remove this."]])
         self.assertEqual(responses[0]["translation"], ["Czesc.", "Usun to."])
         self.assertEqual(responses[0]["original_indices"], [1, 2])
+
+    def test_the_deepl_library_sends_what_is_written_and_leaves_an_empty_caption(self):
+        """With the real client, whose rules change between its versions."""
+        requests = []
+
+        class Answer(BaseHTTPRequestHandler):
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                requests.append(
+                    {key: body[key] for key in ("text", "source_lang", "target_lang")}
+                    | {"path": self.path, "key": self.headers["Authorization"]}
+                )
+                answer = json.dumps(
+                    {
+                        "translations": [
+                            {"detected_source_language": "EN", "text": text.upper()}
+                            for text in body["text"]
+                        ]
+                    }
+                ).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(answer)))
+                self.end_headers()
+                self.wfile.write(answer)
+
+            def log_message(self, *_arguments):
+                pass
+
+        captions = [
+            {"index": 1, "text": "Hello."},
+            {"index": 2, "text": " "},
+            {"index": 3, "text": "Remove this."},
+        ]
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Answer)
+        Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            responses = llm_translation.translate_blocks_deepl(
+                [captions, [{"index": 4, "text": ""}]],
+                "English",
+                "pl",
+                "test-key",
+                translator_factory=lambda key: deepl.DeepLClient(
+                    key, server_url=f"http://127.0.0.1:{server.server_port}"
+                ),
+            )
+            only_empty = llm_translation.translate_blocks_deepl(
+                [[{"index": 1, "text": ""}]], "English", "pl", "test-key"
+            )
+        finally:
+            server.shutdown()
+            server.server_close()
+
+        self.assertEqual(
+            requests,
+            [
+                {
+                    "path": "/v2/translate",
+                    "key": "DeepL-Auth-Key test-key",
+                    "text": ["Hello.", "Remove this."],
+                    "source_lang": "EN",
+                    "target_lang": "PL",
+                }
+            ],
+        )
+        self.assertEqual(
+            [response["translation"] for response in responses],
+            [["HELLO.", "", "REMOVE THIS."], [""]],
+        )
+        self.assertEqual(only_empty[0]["translation"], [""])
 
     def test_translate_srt_content_uses_pandrator_llm_request_shape(self):
         calls = []

@@ -388,7 +388,7 @@ class LocalManagerProxy:
 def register_manager_routes(
     app,
     *,
-    require_auth: Callable,
+    require_scope: Callable,
     error_response: Callable,
     proxy: LocalManagerProxy,
     plan_response_transform: (
@@ -445,7 +445,7 @@ def register_manager_routes(
         return jsonify(payload), status
 
     @app.get("/api/v1/manager/status")
-    @require_auth
+    @require_scope("manager.read")
     def manager_status():
         try:
             health, _ = manager.request_json("GET", "/v1/health", timeout=3)
@@ -464,34 +464,34 @@ def register_manager_routes(
         return jsonify({"available": True, "health": health, "status": status})
 
     @app.get("/api/v1/manager/components")
-    @require_auth
+    @require_scope("manager.read")
     def manager_components():
         return forward("GET", "/v1/components")
 
     @app.get("/api/v1/manager/doctor")
-    @require_auth
+    @require_scope("manager.read")
     def manager_doctor():
         return forward("GET", "/v1/doctor", timeout=120)
 
     @app.get("/api/v1/manager/services")
-    @require_auth
+    @require_scope("manager.read")
     def manager_services():
         return forward("GET", "/v1/services")
 
     @app.get("/api/v1/manager/updates")
-    @require_auth
+    @require_scope("manager.read")
     def manager_updates():
         refresh = "?refresh=1" if request.args.get("refresh") == "1" else ""
         # The Manager may wait 20 seconds for the release channels.
         return forward("GET", f"/v1/updates{refresh}", timeout=45)
 
     @app.get("/api/v1/manager/releases")
-    @require_auth
+    @require_scope("manager.read")
     def manager_releases():
         return forward("GET", "/v1/releases")
 
     @app.post("/api/v1/manager/releases/plans")
-    @require_auth
+    @require_scope("manager.read")
     def manager_release_plans():
         payload = ManagerReleasePlanRequest.model_validate(
             request.get_json(silent=True) or {}
@@ -503,7 +503,7 @@ def register_manager_routes(
         )
 
     @app.post("/api/v1/manager/plans")
-    @require_auth
+    @require_scope("manager.read")
     def manager_plans():
         payload = ManagerPlanRequest.model_validate(
             request.get_json(silent=True) or {}
@@ -524,7 +524,7 @@ def register_manager_routes(
         )
 
     @app.route("/api/v1/manager/operations", methods=["GET", "POST"])
-    @require_auth
+    @require_scope(GET="manager.read", POST="manager.mutate")
     def manager_operations():
         body = None
         if request.method == "POST":
@@ -539,17 +539,17 @@ def register_manager_routes(
         )
 
     @app.get("/api/v1/manager/operations/<operation_id>")
-    @require_auth
+    @require_scope("manager.read")
     def manager_operation(operation_id: str):
         return forward("GET", f"/v1/operations/{operation_id}")
 
     @app.get("/api/v1/manager/operations/<operation_id>/tasks")
-    @require_auth
+    @require_scope("manager.read")
     def manager_operation_tasks(operation_id: str):
         return forward("GET", f"/v1/operations/{operation_id}/tasks")
 
     @app.post("/api/v1/manager/operations/<operation_id>/cancel")
-    @require_auth
+    @require_scope("manager.mutate")
     def manager_operation_cancel(operation_id: str):
         return forward(
             "POST",
@@ -558,7 +558,7 @@ def register_manager_routes(
         )
 
     @app.post("/api/v1/manager/runtime/<action>")
-    @require_auth
+    @require_scope("manager.runtime")
     def manager_runtime(action: str):
         if action not in {"start", "stop", "restart"}:
             return error_response(
@@ -577,7 +577,7 @@ def register_manager_routes(
         )
 
     @app.get("/api/v1/manager/logs")
-    @require_auth
+    @require_scope("manager.read")
     def manager_logs():
         service_id = request.args.get("service_id", "")
         maximum = request.args.get("bytes", "65536")

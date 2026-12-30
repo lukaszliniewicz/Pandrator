@@ -704,7 +704,6 @@ class ManagerClient:
         *,
         expected_revision: int | None = None,
         offline: bool = False,
-        start_after_activation: bool = True,
         idempotency_key: str | None = None,
     ) -> OperationPlan:
         response = self.request(
@@ -714,7 +713,6 @@ class ManagerClient:
                 "manifest": manifest,
                 "expected_revision": expected_revision,
                 "offline": offline,
-                "start_after_activation": start_after_activation,
             },
             idempotency_key=idempotency_key or str(uuid.uuid4()),
         )

@@ -57,7 +57,7 @@ class ManagerDoctorTests(unittest.TestCase):
         self.assertEqual(self.application.store.event_bounds(), events)
 
     def test_invalid_release_pointer_and_unsafe_ownership_are_errors(self):
-        slot = self.layout.app_versions / "1.0.0"
+        slot = self.layout.manager_versions / "1.0.0"
         slot.mkdir(parents=True)
         with self.application.store.transaction(write=True) as connection:
             connection.execute(
@@ -67,9 +67,9 @@ class ManagerDoctorTests(unittest.TestCase):
                     active, healthy, installed_at
                 ) VALUES (?, ?, ?, ?, 1, 1, 0)
                 """,
-                ("pandrator", "1.0.0", str(slot.resolve(strict=False)), "a" * 64),
+                ("pandrator-manager", "1.0.0", str(slot.resolve(strict=False)), "a" * 64),
             )
-        pointer = self.layout.root / "app" / "current.json"
+        pointer = self.layout.root / "manager" / "current.json"
         pointer.parent.mkdir(parents=True, exist_ok=True)
         pointer.write_text(
             json.dumps(
@@ -92,7 +92,7 @@ class ManagerDoctorTests(unittest.TestCase):
 
         self.assertFalse(report.healthy)
         self.assertEqual(
-            self.check(report, "release.pandrator.pointer").status,
+            self.check(report, "release.pandrator-manager.pointer").status,
             "error",
         )
         ownership = self.check(report, "ownership.manifest")

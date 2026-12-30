@@ -87,10 +87,10 @@ def register_session_list_routes(
     _session_payload: Callable[[SessionRecord], dict[str, Any]],
 ) -> None:
     database = context.services.database
-    require_auth = context.guards.require_auth
+    require_scope = context.guards.require_scope
 
     @app.get("/api/v1/sessions")
-    @require_auth
+    @require_scope("app.read")
     def session_list():
         access = context.guards.access_context()
         query = request.args.get("q") or request.args.get("query")
@@ -130,13 +130,13 @@ def register_session_lifecycle_routes(
     session_forks = services.session_forks
     artifacts = services.artifacts
     error_response = context.guards.error_response
-    require_auth = context.guards.require_auth
+    require_scope = context.guards.require_scope
     mutation_idempotency_key = idempotency.require_key
     idempotency_failure = idempotency.failure
     abandon_idempotency = idempotency.abandon
 
     @app.post("/api/v1/sessions")
-    @require_auth
+    @require_scope("app.write")
     def session_create():
         payload = SessionCreate.model_validate(request.get_json(silent=True) or {})
         if payload.overwrite_session_id is not None and payload.overwrite_revision is None:
@@ -389,7 +389,7 @@ def register_session_lifecycle_routes(
             raise
 
     @app.get("/api/v1/sessions/<session_id>")
-    @require_auth
+    @require_scope("app.read")
     def session_get(session_id: str):
         access = context.guards.access_context()
         try:
@@ -409,7 +409,7 @@ def register_session_lifecycle_routes(
         return response
 
     @app.post("/api/v1/sessions/<session_id>/forks")
-    @require_auth
+    @require_scope("app.write")
     def session_fork(session_id: str):
         payload = SessionForkRequest.model_validate(request.get_json(silent=True) or {})
         idempotency_key, idempotency_error = mutation_idempotency_key()
@@ -503,7 +503,7 @@ def register_session_lifecycle_routes(
             raise
 
     @app.patch("/api/v1/sessions/<session_id>")
-    @require_auth
+    @require_scope("app.write")
     def session_update(session_id: str):
         raw_etag = request.headers.get("If-Match", "").strip('W/" ')
         try:
@@ -642,7 +642,7 @@ def register_session_lifecycle_routes(
         return response
 
     @app.delete("/api/v1/sessions/<session_id>")
-    @require_auth
+    @require_scope("app.write")
     def session_trash(session_id: str):
         raw_etag = request.headers.get("If-Match", "").strip('W/" ')
         try:
@@ -687,7 +687,7 @@ def register_session_lifecycle_routes(
         return response
 
     @app.post("/api/v1/sessions/<session_id>/restore")
-    @require_auth
+    @require_scope("app.write")
     def session_restore(session_id: str):
         raw_etag = request.headers.get("If-Match", "").strip('W/" ')
         try:
@@ -724,7 +724,7 @@ def register_session_lifecycle_routes(
         return response
 
     @app.post("/api/v1/sessions/<session_id>/reindex")
-    @require_auth
+    @require_scope("app.write")
     def session_reindex(session_id: str):
         try:
             sessions.get(session_id)

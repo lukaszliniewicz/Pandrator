@@ -31,6 +31,11 @@ export type InvalidationBatch = {
   events: PandratorServerEvent[];
   /** The page missed events: whatever a view shows may be old. */
   everything?: true;
+  /**
+   * Only the progress of running work, about once a second for hours. What a
+   * job makes is announced with it, but settings, plans and sources stay.
+   */
+  progressOnly?: boolean;
 };
 
 const KNOWN_RESOURCES = new Set<string>(INVALIDATION_RESOURCES);
@@ -68,10 +73,13 @@ export class InvalidationCoordinator {
   private sessionIds = new Set<string>();
   private jobIds = new Set<string>();
 
-  constructor(
-    private readonly onFlush: (batch: InvalidationBatch) => void,
-    private readonly delayMs = 160
-  ) {}
+  private readonly onFlush: (batch: InvalidationBatch) => void;
+  private readonly delayMs: number;
+
+  constructor(onFlush: (batch: InvalidationBatch) => void, delayMs = 160) {
+    this.onFlush = onFlush;
+    this.delayMs = delayMs;
+  }
 
   enqueue(event: PandratorServerEvent) {
     this.events.push(event);
@@ -91,7 +99,8 @@ export class InvalidationCoordinator {
       resources: Array.from(this.resources),
       session_ids: Array.from(this.sessionIds),
       job_ids: Array.from(this.jobIds),
-      events: this.events
+      events: this.events,
+      progressOnly: this.events.every((event) => event.type === 'job.progress')
     };
     this.events = [];
     this.resources.clear();

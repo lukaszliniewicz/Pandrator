@@ -505,7 +505,6 @@ class ManagerApplication:
         *,
         expected_revision: int | None = None,
         offline: bool = False,
-        start_after_activation: bool = True,
         persist: bool = True,
     ) -> OperationPlan:
         revision = self.store.configuration_revision()
@@ -518,7 +517,6 @@ class ManagerApplication:
             ),
             actual_revision=revision,
             offline=offline,
-            start_after_activation=start_after_activation,
         )
         if persist:
             self.store.save_plan(plan)
@@ -608,14 +606,9 @@ class ManagerApplication:
         tasks = {task.kind: task for task in previous.tasks}
         verify = tasks.get("verify_release")
         if verify is not None:
-            activate = tasks.get("activate_application_release")
             return self.release_plan(
                 verify.inputs["manifest"],
                 offline=bool(verify.inputs.get("offline")),
-                start_after_activation=(
-                    activate is None
-                    or bool(activate.inputs.get("start_after_activation", True))
-                ),
             )
         uninstall = previous.impacts.get("uninstall")
         if isinstance(uninstall, dict):

@@ -12,6 +12,7 @@ from .api_routes import register_routes
 from .api_server import MAX_REQUEST_BODY_BYTES
 from .application_services import ApplicationServices
 from .auth import BootstrapTokenStore
+from .http_compression import register_compression
 from .http_lifecycle import (
     ApiGuards,
     frontend_script_policy,
@@ -101,6 +102,7 @@ def create_app(
             testing=testing,
             script_policy=frontend_script_policy(static_dir),
         )
+        register_compression(app)
         guards.register()
         register_routes(
             app,

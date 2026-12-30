@@ -112,6 +112,41 @@ def test_artifact_visibility_precedes_pagination_counts_and_json_decode(case, vi
         assert filtered.get_json()["total"] == 0
 
 
+def test_single_recordings_do_not_bury_the_files_of_a_project(case):
+    kept, _ = artifact(case)
+    for number in range(3):
+        path = case.services.paths.artifacts / f"{new_id()}.wav"
+        path.write_bytes(b"RIFF")
+        case.services.artifacts.register(
+            path,
+            kind="wav",
+            role="generation_take",
+            session_id=case.a.id,
+            metadata={"generation_audio_identity": {"text": "hash"}, "number": number},
+        )
+    reader = credential(case, "viewer")
+
+    def read(**query):
+        answer = reader.client.get(
+            "/api/v1/artifacts",
+            query_string={"session_id": case.a.id, **query},
+            headers=reader.headers,
+        )
+        assert answer.status_code == 200
+        return answer.get_json()
+
+    for view in ("full", "summary"):
+        page = read(view=view, limit=2)
+        assert [item["id"] for item in page["items"]] == [kept.id]
+        assert (page["total"], page["single_recordings"]) == (1, 3)
+    takes = read(role="generation_take")
+    assert takes["total"] == len(takes["items"]) == 3
+    assert "single_recordings" not in takes
+    assert [set(item["metadata_json"]) for item in takes["items"]] == [{"number"}] * 3
+    # The list to choose a recording from names each with its passage, and keeps them.
+    assert read(view="compact")["total"] == 4
+
+
 @pytest.mark.parametrize("suffix", ["context", "content", "pdf"])
 @pytest.mark.parametrize("method", ["get", "head"])
 def test_hidden_and_unknown_artifact_reads_deny_before_file_effects(

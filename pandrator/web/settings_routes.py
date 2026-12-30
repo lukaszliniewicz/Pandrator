@@ -16,14 +16,14 @@ from .settings_access import SettingsScopeInvalid
 def register_settings_routes(app: DomainBlueprints, context: RouteContext) -> None:
     services = context.services
     error_response = context.guards.error_response
-    require_auth = context.guards.require_auth
+    require_scope = context.guards.require_scope
 
     def reject_session():
         if "session_id" in request.args:
             raise SettingsScopeInvalid("Session scope is only available for defaults.")
 
     @app.get("/api/v1/defaults/<section>")
-    @require_auth
+    @require_scope("app.read")
     def global_default_get(section: str):
         try:
             result = services.global_settings.defaults(
@@ -41,7 +41,7 @@ def register_settings_routes(app: DomainBlueprints, context: RouteContext) -> No
         return response
 
     @app.get("/api/v1/settings/<setting_key>")
-    @require_auth
+    @require_scope("app.read")
     def setting_get(setting_key: str):
         try:
             reject_session()
@@ -59,7 +59,7 @@ def register_settings_routes(app: DomainBlueprints, context: RouteContext) -> No
         return response
 
     @app.put("/api/v1/settings/<setting_key>")
-    @require_auth
+    @require_scope("app.write")
     def setting_put(setting_key: str):
         if not setting_key or len(setting_key) > 120:
             return error_response("validation_error", "Invalid setting key.", 422)

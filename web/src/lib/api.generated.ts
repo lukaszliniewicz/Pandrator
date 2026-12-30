@@ -1101,23 +1101,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/knowledge/{ledgerId}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        /** @description Replace saved knowledge under current project editing authority and revision CAS. */
-        patch: operations["updateKnowledgeLedger"];
-        trace?: never;
-    };
     "/api/v1/link-submissions/{submissionId}": {
         parameters: {
             query?: never;
@@ -2855,24 +2838,6 @@ export interface paths {
         get: operations["getGenerationSummary"];
         put?: never;
         post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/sessions/{sessionId}/knowledge/{kind}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** @description Read saved knowledge under current project reading authority. An absent ledger returns empty content with null id and revision 0, without creating a row. */
-        get: operations["getKnowledgeLedger"];
-        put?: never;
-        /** @description Initialize an empty ledger once under current project editing authority. Repeating the same session/kind/language scope returns the existing row. */
-        post: operations["initializeKnowledgeLedger"];
         delete?: never;
         options?: never;
         head?: never;
@@ -8109,66 +8074,6 @@ export interface components {
              * @default null
              */
             session_id?: string | null;
-        };
-        /** KnowledgeLedgerResponse */
-        KnowledgeLedgerResponse: {
-            /** Id */
-            id: string | null;
-            /**
-             * Kind
-             * @enum {string}
-             */
-            kind: "research" | "glossary";
-            /** Payload */
-            payload: {
-                [key: string]: unknown;
-            };
-            /** Revision */
-            revision: number;
-            /** Session Id */
-            session_id: string;
-            /** Source Language */
-            source_language: string;
-            /** Target Language */
-            target_language: string;
-            /** Updated At */
-            updated_at: string | null;
-        };
-        /** KnowledgeScope */
-        KnowledgeScope: {
-            /**
-             * Source Language
-             * @default auto
-             */
-            source_language?: string;
-            /**
-             * Target Language
-             * @default
-             */
-            target_language?: string;
-        };
-        /** KnowledgeUpdateRequest */
-        KnowledgeUpdateRequest: {
-            /** Payload */
-            payload: {
-                [key: string]: unknown;
-            };
-        };
-        /** KnowledgeUpdateResponse */
-        KnowledgeUpdateResponse: {
-            /** Id */
-            id: string;
-            /** Payload */
-            payload: {
-                [key: string]: unknown;
-            };
-            /** Revision */
-            revision: number;
-            /**
-             * Updated At
-             * Format: date-time
-             */
-            updated_at: string;
         };
         /** LeftOutPutBackRequest */
         LeftOutPutBackRequest: {
@@ -14301,7 +14206,7 @@ export interface operations {
             query?: {
                 /** @description Compact pages add project and passage labels. Summary preserves hashes and subtitle diagnostics while omitting artifact bodies and paths. */
                 view?: "full" | "compact" | "summary";
-                /** @description Exact role filter applied before limit and offset. */
+                /** @description Exact role filter applied before limit and offset. Without it, the full and summary views leave out the single recordings of passages (role generation_take). */
                 role?: string;
                 /** @description Exact kind filter applied before limit and offset. */
                 kind?: string;
@@ -14317,7 +14222,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Artifacts */
+            /** @description Artifacts. With session_id, total counts the listed files and single_recordings those left out. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -16233,77 +16138,6 @@ export interface operations {
             };
             /** @description Warning already handled or export not awaiting a decision */
             409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    updateKnowledgeLedger: {
-        parameters: {
-            query?: never;
-            header: {
-                /** @description Current ledger revision. */
-                "If-Match": string;
-            };
-            path: {
-                ledgerId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["KnowledgeUpdateRequest"];
-            };
-        };
-        responses: {
-            /** @description Current ledger state */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["KnowledgeUpdateResponse"];
-                };
-            };
-            /** @description Authentication required */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Current action authority required */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Session or ledger unavailable */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Current ledger revision changed */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Invalid bounded request */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Current revision required */
-            428: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -21567,138 +21401,6 @@ export interface operations {
             };
             /** @description Session not found */
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    getKnowledgeLedger: {
-        parameters: {
-            query?: {
-                source_language?: string;
-                target_language?: string;
-            };
-            header?: never;
-            path: {
-                sessionId: string;
-                kind: "research" | "glossary";
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Current ledger state */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["KnowledgeLedgerResponse"];
-                };
-            };
-            /** @description Authentication required */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Current action authority required */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Session or ledger unavailable */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Current ledger revision changed */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Invalid bounded request */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    initializeKnowledgeLedger: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                sessionId: string;
-                kind: "research" | "glossary";
-            };
-            cookie?: never;
-        };
-        requestBody?: {
-            content: {
-                "application/json": components["schemas"]["KnowledgeScope"];
-            };
-        };
-        responses: {
-            /** @description Current ledger state */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["KnowledgeLedgerResponse"];
-                };
-            };
-            /** @description Ledger initialized */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["KnowledgeLedgerResponse"];
-                };
-            };
-            /** @description Authentication required */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Current action authority required */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Session or ledger unavailable */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Current ledger revision changed */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Invalid bounded request */
-            422: {
                 headers: {
                     [name: string]: unknown;
                 };

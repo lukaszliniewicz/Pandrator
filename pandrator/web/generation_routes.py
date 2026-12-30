@@ -89,12 +89,12 @@ def register_generation_routes(
 
     inline_credential_error = context.guards.inline_credential_error
     connection_scope_error = context.guards.connection_scope_error
-    require_auth = context.guards.require_auth
+    require_scope = context.guards.require_scope
     mutation_idempotency_key = idempotency.require_key
     idempotency_failure = idempotency.failure
 
     @app.get("/api/v1/sessions/<session_id>/generation/summary")
-    @require_auth
+    @require_scope("app.read")
     @require_session_action(context, ProjectAction.READ)
     def generation_summary(session_id: str):
         try:
@@ -103,7 +103,7 @@ def register_generation_routes(
             return error_response("not_found", "Project not found.", 404)
 
     @app.post("/api/v1/sessions/<session_id>/generation-plan")
-    @require_auth
+    @require_scope("app.write")
     @require_session_action(context, ProjectAction.EDIT)
     def generation_plan_create(session_id: str):
         payload = GenerationPlanCreate.model_validate(request.get_json(silent=True) or {})
@@ -131,7 +131,7 @@ def register_generation_routes(
         return public_response(result), 201
 
     @app.post("/api/v1/sessions/<session_id>/generation-plan/topology")
-    @require_auth
+    @require_scope("app.write")
     @require_session_action(context, ProjectAction.EDIT)
     def generation_plan_topology(session_id: str):
         payload = GenerationPlanTopologyRequest.model_validate(request.get_json(silent=True) or {})
@@ -210,7 +210,7 @@ def register_generation_routes(
         return response
 
     @app.get("/api/v1/sessions/<session_id>/generation-plan/revisions")
-    @require_auth
+    @require_scope("app.read")
     @require_session_action(context, ProjectAction.READ)
     def generation_plan_revisions(session_id: str):
         from .generation_review import parse_summary_flag, revision_history
@@ -235,7 +235,7 @@ def register_generation_routes(
         return public_response(result)
 
     @app.get("/api/v1/sessions/<session_id>/generation-plan/revisions/<revision_id>")
-    @require_auth
+    @require_scope("app.read")
     @require_session_action(context, ProjectAction.READ)
     def generation_plan_revision_detail(session_id: str, revision_id: str):
         from .generation_review import revision_detail
@@ -248,7 +248,7 @@ def register_generation_routes(
             return error_response("validation_error", str(error), 422)
 
     @app.post("/api/v1/sessions/<session_id>/generation-plan/topology/batch")
-    @require_auth
+    @require_scope("app.write")
     @require_session_action(context, ProjectAction.EDIT)
     def generation_plan_topology_batch(session_id: str):
         from .generation_review import revise_topology_batch_in_session
@@ -318,7 +318,7 @@ def register_generation_routes(
         return response
 
     @app.get("/api/v1/sessions/<session_id>/generation-segments")
-    @require_auth
+    @require_scope("app.read")
     @require_session_action(context, ProjectAction.READ)
     def generation_segment_list(session_id: str):
         def optional_bool_arg(name: str, *, default: bool | None = None) -> bool | None:
@@ -373,7 +373,7 @@ def register_generation_routes(
         return public_response(result)
 
     @app.patch("/api/v1/sessions/<session_id>/generation-segments")
-    @require_auth
+    @require_scope("app.write")
     @require_session_action(context, ProjectAction.EDIT)
     def generation_segments_update(session_id: str):
         payload = GenerationSegmentBatchUpdate.model_validate(request.get_json(silent=True) or {})
@@ -439,7 +439,7 @@ def register_generation_routes(
         return response
 
     @app.patch("/api/v1/generation-segments/<segment_id>")
-    @require_auth
+    @require_scope("app.write")
     @require_session_action(context, ProjectAction.EDIT, resource="segment")
     def generation_segment_update(segment_id: str):
         payload = GenerationSegmentUpdate.model_validate(request.get_json(silent=True) or {})
@@ -499,7 +499,7 @@ def register_generation_routes(
         return response
 
     @app.post("/api/v1/generation-segments/<segment_id>/takes/<take_id>/select")
-    @require_auth
+    @require_scope("app.write")
     @require_session_action(context, ProjectAction.EDIT, resource="segment")
     def generation_take_select(segment_id: str, take_id: str):
         idempotency_key, idempotency_error = mutation_idempotency_key()
@@ -573,7 +573,7 @@ def register_generation_routes(
         return response
 
     @app.get("/api/v1/sessions/<session_id>/generation-runs")
-    @require_auth
+    @require_scope("app.read")
     @require_session_action(context, ProjectAction.READ)
     def generation_run_list(session_id: str):
         view = request.args.get("view", "full")
@@ -619,7 +619,7 @@ def register_generation_routes(
         )
 
     @app.get("/api/v1/generation-runs/<run_id>")
-    @require_auth
+    @require_scope("app.read")
     @require_session_action(context, ProjectAction.READ, resource="run")
     def generation_run_detail(run_id: str):
         view = request.args.get("view", "full")
@@ -636,7 +636,7 @@ def register_generation_routes(
         return public_response(services.redactor.redact_value(project_generation_run(result, view=view)))
 
     @app.post("/api/v1/sessions/<session_id>/generation-runs")
-    @require_auth
+    @require_scope("app.run")
     @require_session_action(context, ProjectAction.RUN)
     def generation_run_start(session_id: str):
         view = request.args.get("view", "full")
@@ -795,7 +795,7 @@ def register_generation_routes(
         return public_response(project_generation_run(result, view=view)), 202
 
     @app.post("/api/v1/sessions/<session_id>/generation-admissions")
-    @require_auth
+    @require_scope("app.run")
     @require_session_action(context, ProjectAction.RUN)
     def generation_admission_create(session_id: str):
         payload = GenerationStartRequest.model_validate(request.get_json(silent=True) or {})
@@ -899,7 +899,7 @@ def register_generation_routes(
         return response
 
     @app.post("/api/v1/sessions/<session_id>/generation-runs/preview")
-    @require_auth
+    @require_scope("app.run")
     @require_session_action(context, ProjectAction.RUN)
     def generation_run_preview(session_id: str):
         payload = GenerationStartRequest.model_validate(request.get_json(silent=True) or {})
@@ -937,7 +937,7 @@ def register_generation_routes(
         return public_response(result), 200
 
     @app.post("/api/v1/generation-runs/<run_id>/pause")
-    @require_auth
+    @require_scope("app.run")
     @require_session_action(context, ProjectAction.CANCEL_ANY, resource="run")
     def generation_run_pause(run_id: str):
         try:
@@ -948,7 +948,7 @@ def register_generation_routes(
             return error_response("invalid_state", str(error), 409)
 
     @app.post("/api/v1/generation-runs/<run_id>/resume")
-    @require_auth
+    @require_scope("app.run")
     @require_session_action(context, ProjectAction.RUN, resource="run")
     def generation_run_resume(run_id: str):
         try:
@@ -959,7 +959,7 @@ def register_generation_routes(
             return error_response("invalid_state", str(error), 409)
 
     @app.post("/api/v1/generation-runs/<run_id>/repair-timing")
-    @require_auth
+    @require_scope("app.run")
     @require_session_action(context, ProjectAction.RUN, resource="run")
     def generation_run_repair_timing(run_id: str):
         """Preview or admit a durable timing-only repair for completed voiceover audio."""
@@ -1028,7 +1028,7 @@ def register_generation_routes(
         return public_response(result), status_code
 
     @app.post("/api/v1/generation-runs/<run_id>/cancel")
-    @require_auth
+    @require_scope("app.cancel")
     @require_session_action(context, ProjectAction.CANCEL_ANY, resource="run")
     def generation_run_cancel(run_id: str):
         try:
@@ -1037,7 +1037,7 @@ def register_generation_routes(
             return error_response("not_found", "Generation run not found.", 404)
 
     @app.delete("/api/v1/generation-runs/<run_id>")
-    @require_auth
+    @require_scope("app.run")
     @require_session_action(context, ProjectAction.EDIT, resource="run")
     def generation_run_delete(run_id: str):
         try:
@@ -1049,7 +1049,7 @@ def register_generation_routes(
         return "", 204
 
     @app.get("/api/v1/sessions/<session_id>/output-assemblies/latest")
-    @require_auth
+    @require_scope("app.read")
     @require_session_action(context, ProjectAction.READ)
     def output_assembly_latest(session_id: str):
         try:
@@ -1059,7 +1059,7 @@ def register_generation_routes(
         return public_response({"item": generation.latest_assembly(session_id)})
 
     @app.get("/api/v1/sessions/<session_id>/export-audio")
-    @require_auth
+    @require_scope("app.read")
     @require_session_action(context, ProjectAction.READ)
     def export_audio_version(session_id: str):
         try:
@@ -1075,7 +1075,7 @@ def register_generation_routes(
             )
 
     @app.post("/api/v1/sessions/<session_id>/output-assemblies")
-    @require_auth
+    @require_scope("app.write")
     @require_session_action(context, ProjectAction.RUN)
     def output_assembly_create(session_id: str):
         payload = OutputAssemblyCreateRequest.model_validate(request.get_json(silent=True) or {})
@@ -1188,7 +1188,7 @@ def register_generation_routes(
         return public_response(result), 202
 
     @app.post("/api/v1/sessions/<session_id>/output-mix-preview")
-    @require_auth
+    @require_scope("app.run")
     @require_session_action(context, ProjectAction.RUN)
     def output_mix_preview(session_id: str):
         """Queue a bounded audio preview from server-resolved mix inputs."""

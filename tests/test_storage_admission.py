@@ -17,7 +17,7 @@ from sqlalchemy import MetaData, Table, event, insert, inspect, select, text
 from sqlalchemy.exc import IntegrityError
 
 from pandrator.web import storage_admission as core
-from pandrator.web.database import SCHEMA_HEAD, Database, sqlite_url, upgrade_database
+from pandrator.web.database import MIGRATIONS, SCHEMA_HEAD, Database, sqlite_url, upgrade_database
 from pandrator.web.models import Base, Job, StorageReservation, Workspace
 from pandrator.web.storage_admission import (
     StorageAdmission,
@@ -441,7 +441,7 @@ def test_table_enforces_nonnegative_bytes_and_job_delete_cascades(database, monk
 
 def _migration_config(path: Path) -> Config:
     config = Config()
-    config.set_main_option("script_location", str(Path(core.__file__).with_name("migrations")))
+    config.set_main_option("script_location", str(MIGRATIONS))
     config.set_main_option("sqlalchemy.url", sqlite_url(path))
     return config
 

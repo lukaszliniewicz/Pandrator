@@ -50,7 +50,6 @@ from .models import (
     OperationState,
 )
 from .planning import _approximate_size
-from .releases.bundles import active_release_bundle
 from .runtime_specs import application_root, runtime_python
 from .uninstall import (
     clear_uninstall_status,
@@ -117,7 +116,7 @@ def _parser() -> argparse.ArgumentParser:
     )
     subparsers.add_parser(
         "releases",
-        help="Show accepted application and manager release slots.",
+        help="Show accepted Manager release slots.",
     )
     subparsers.add_parser("list", help="List component definitions and state.")
 
@@ -198,24 +197,19 @@ def _parser() -> argparse.ArgumentParser:
         release = subparsers.add_parser(
             command,
             help=(
-                "Review a signed product release plan."
+                "Review a signed Manager release plan."
                 if command == "release-plan"
-                else "Review or execute a signed product release."
+                else "Review or execute a signed Manager release."
             ),
         )
         release.add_argument(
             "--manifest",
             type=Path,
             required=True,
-            help="Path to the signed JSON release manifest.",
+            help="Path to the signed JSON Manager release manifest.",
         )
         release.add_argument("--expected-revision", type=int)
         release.add_argument("--offline", action="store_true")
-        release.add_argument(
-            "--keep-stopped",
-            action="store_true",
-            help="Health-check the application but leave it stopped afterward.",
-        )
         release.add_argument("--idempotency-key")
         release.add_argument("--yes", action="store_true")
         release.add_argument("--wait", action="store_true")
@@ -649,8 +643,6 @@ def _wait_for_operation(
 def _environment_problem(layout: WorkspaceLayout) -> str | None:
     """Why the application cannot run a command yet, if that is the reason."""
 
-    if active_release_bundle(layout) is not None:
-        return None
     active = active_component_path(layout, "pandrator")
     roots = [root for root in (active, layout.root / "Pandrator", layout.root) if root]
     roots.append(layout.environments / "pandrator_installer")
@@ -1190,7 +1182,6 @@ def main(argv: list[str] | None = None) -> int:
                 manifest,
                 expected_revision=args.expected_revision,
                 offline=args.offline,
-                start_after_activation=not args.keep_stopped,
                 idempotency_key=(
                     f"{args.idempotency_key}:plan"
                     if args.idempotency_key

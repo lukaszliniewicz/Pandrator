@@ -35,7 +35,7 @@ def register_source_library_routes(
     services = context.services
     database = services.database
     source_library = services.source_library
-    require_auth = context.guards.require_auth
+    require_scope = context.guards.require_scope
     error_response = context.guards.error_response
     mutation_idempotency_key = idempotency.require_key
     idempotency_failure = idempotency.failure
@@ -50,7 +50,7 @@ def register_source_library_routes(
         return None
 
     @app.get("/api/v1/sources")
-    @require_auth
+    @require_scope("app.read")
     def source_library_list():
         try:
             return jsonify(
@@ -68,7 +68,7 @@ def register_source_library_routes(
             return error_response("validation_error", str(error), 400)
 
     @app.get("/api/v1/sources/<source_asset_id>/references")
-    @require_auth
+    @require_scope("app.read")
     def source_library_references(source_asset_id: str):
         try:
             return jsonify(
@@ -84,7 +84,7 @@ def register_source_library_routes(
             return error_response("validation_error", str(error), 400)
 
     @app.patch("/api/v1/sources/<source_asset_id>")
-    @require_auth
+    @require_scope("app.write")
     def source_library_update(source_asset_id: str):
         denied = source_asset_guard(source_asset_id, ProjectAction.EDIT)
         if denied is not None:
@@ -110,7 +110,7 @@ def register_source_library_routes(
         return response
 
     @app.delete("/api/v1/sources/<source_asset_id>")
-    @require_auth
+    @require_scope("app.write")
     def source_library_trash(source_asset_id: str):
         denied = source_asset_guard(source_asset_id, ProjectAction.EDIT)
         if denied is not None:
@@ -137,7 +137,7 @@ def register_source_library_routes(
         return response
 
     @app.post("/api/v1/sources/<source_asset_id>/restore")
-    @require_auth
+    @require_scope("app.write")
     def source_library_restore(source_asset_id: str):
         denied = source_asset_guard(source_asset_id, ProjectAction.EDIT)
         if denied is not None:
@@ -162,7 +162,7 @@ def register_source_library_routes(
         return response
 
     @app.get("/api/v1/sessions/<session_id>/sources")
-    @require_auth
+    @require_scope("app.read")
     def session_source_list(session_id: str):
         try:
             items = source_library.list(session_id=session_id)
@@ -171,7 +171,7 @@ def register_source_library_routes(
         return jsonify({"items": items})
 
     @app.post("/api/v1/sessions/<session_id>/sources")
-    @require_auth
+    @require_scope("app.write")
     @require_session_action(context, ProjectAction.EDIT)
     def session_source_attach(session_id: str):
         payload = SourceAttachRequest.model_validate(request.get_json(silent=True) or {})
@@ -330,11 +330,11 @@ def register_source_library_routes(
 def register_source_document_routes(app: DomainBlueprints, context: RouteContext) -> None:
     database = context.services.database
     source_library = context.services.source_library
-    require_auth = context.guards.require_auth
+    require_scope = context.guards.require_scope
     error_response = context.guards.error_response
 
     @app.post("/api/v1/sessions/<session_id>/sources/adopt-subtitles")
-    @require_auth
+    @require_scope("app.write")
     @require_session_action(context, ProjectAction.EDIT)
     def session_source_adopt_subtitles(session_id: str):
         payload = SourceAttachRequest.model_validate(request.get_json(silent=True) or {})
@@ -363,7 +363,7 @@ def register_source_document_routes(app: DomainBlueprints, context: RouteContext
         return response, 200 if result["reused"] else 201
 
     @app.delete("/api/v1/sessions/<session_id>/sources/<attachment_id>")
-    @require_auth
+    @require_scope("app.write")
     @require_session_action(context, ProjectAction.EDIT)
     def session_source_detach(session_id: str, attachment_id: str):
         raw_etag = request.headers.get("If-Match", "").strip('W/" ')
@@ -384,7 +384,7 @@ def register_source_document_routes(app: DomainBlueprints, context: RouteContext
         return "", 204
 
     @app.get("/api/v1/sessions/<session_id>/documents")
-    @require_auth
+    @require_scope("app.read")
     def session_documents(session_id: str):
         try:
             result = list_session_documents(database, session_id)
@@ -395,7 +395,7 @@ def register_source_document_routes(app: DomainBlueprints, context: RouteContext
 def register_source_ingestion_routes(app: DomainBlueprints, context: RouteContext) -> None:
     database = context.services.database
     jobs = context.services.jobs
-    require_auth = context.guards.require_auth
+    require_scope = context.guards.require_scope
     error_response = context.guards.error_response
 
     def ingress_guard(kind: Literal["source.download_url", "source.reuse"]):
@@ -414,7 +414,7 @@ def register_source_ingestion_routes(app: DomainBlueprints, context: RouteContex
         return decorate
 
     @app.post("/api/v1/sessions/<session_id>/sources/url")
-    @require_auth
+    @require_scope("app.run")
     @ingress_guard("source.download_url")
     def source_download_url(session_id: str):
         # The host performs the fetch with yt-dlp, so the same authority that may
@@ -444,7 +444,7 @@ def register_source_ingestion_routes(app: DomainBlueprints, context: RouteContex
         return jsonify(result), 202
 
     @app.post("/api/v1/sessions/<session_id>/sources/reuse")
-    @require_auth
+    @require_scope("app.write")
     @ingress_guard("source.reuse")
     def source_reuse(session_id: str):
         payload = SourceReuseRequest.model_validate(request.get_json(silent=True) or {})

@@ -864,7 +864,7 @@ class SessionIdGivenForProject(ProjectNotFound):
 
 
 def register_translation_project_routes(
-    app, services, require_auth, error_response, principal,
+    app, services, require_scope, error_response, principal,
     *, access_context: Callable[[], AccessContext],
 ) -> None:
     def failure(error: Exception):
@@ -1146,7 +1146,7 @@ def register_translation_project_routes(
             return failure(error)
 
     @app.get("/api/v1/sessions/<session_id>/translation-project")
-    @require_auth
+    @require_scope("app.read")
     def session_translation_project(session_id):
         try:
             compact = compact_view()
@@ -1157,7 +1157,7 @@ def register_translation_project_routes(
             return failure(error)
 
     @app.post("/api/v1/sessions/<session_id>/translation-project")
-    @require_auth
+    @require_scope("app.write")
     def session_translation_project_create(session_id):
         payload = parsed(TranslationProjectCreateRequest)
         if not isinstance(payload, dict):
@@ -1187,7 +1187,7 @@ def register_translation_project_routes(
         )
 
     @app.get("/api/v1/translation-projects/<project_id>")
-    @require_auth
+    @require_scope("app.read")
     def translation_project_get(project_id):
         try:
             compact = compact_view()
@@ -1198,7 +1198,7 @@ def register_translation_project_routes(
             return failure(error)
 
     @app.patch("/api/v1/translation-projects/<project_id>/settings/<section>")
-    @require_auth
+    @require_scope("app.write")
     def translation_project_settings_patch(project_id, section):
         payload = parsed(TranslationProjectSettingsPatchRequest)
         if not isinstance(payload, dict):
@@ -1243,7 +1243,7 @@ def register_translation_project_routes(
         return response
 
     @app.patch("/api/v1/translation-projects/<project_id>")
-    @require_auth
+    @require_scope("app.write")
     def translation_project_rename(project_id):
         payload = parsed(TranslationProjectRenameRequest)
         if not isinstance(payload, dict):
@@ -1258,7 +1258,7 @@ def register_translation_project_routes(
         )
 
     @app.post("/api/v1/translation-projects/<project_id>/branches")
-    @require_auth
+    @require_scope("app.write")
     def translation_project_branches_create(project_id):
         payload = parsed(TranslationBranchesCreateRequest)
         if not isinstance(payload, dict):
@@ -1282,7 +1282,7 @@ def register_translation_project_routes(
         )
 
     @app.get("/api/v1/translation-branches/<branch_id>/passages")
-    @require_auth
+    @require_scope("app.read")
     def translation_branch_passages_get(branch_id):
         try:
             offset, limit = branch_page_params(200)
@@ -1306,7 +1306,7 @@ def register_translation_project_routes(
             return failure(error)
 
     @app.get("/api/v1/translation-branches/<branch_id>/revisions")
-    @require_auth
+    @require_scope("app.read")
     def translation_branch_revisions_get(branch_id):
         try:
             offset, limit = branch_page_params(50)
@@ -1320,7 +1320,7 @@ def register_translation_project_routes(
             return failure(error)
 
     @app.get("/api/v1/translation-branches/<branch_id>/holds")
-    @require_auth
+    @require_scope("app.read")
     def translation_branch_holds_get(branch_id):
         include = str(request.args.get("include") or "")
         if include not in {"", "live", "all"}:
@@ -1344,7 +1344,7 @@ def register_translation_project_routes(
             return failure(error)
 
     @app.post("/api/v1/translation-branches/<branch_id>/holds")
-    @require_auth
+    @require_scope("app.write")
     def translation_branch_hold_create(branch_id):
         payload = parsed(BranchHoldCreateRequest)
         if not isinstance(payload, dict):
@@ -1446,7 +1446,7 @@ def register_translation_project_routes(
             return failure(error)
 
     @app.post("/api/v1/translation-branches/<branch_id>/holds/<hold_id>/release")
-    @require_auth
+    @require_scope("app.write")
     def translation_branch_hold_release(branch_id, hold_id):
         payload = parsed(BranchHoldReleaseRequest)
         if not isinstance(payload, dict):
@@ -1487,7 +1487,7 @@ def register_translation_project_routes(
             return failure(error)
 
     @app.get("/api/v1/translation-branches/<branch_id>/outputs")
-    @require_auth
+    @require_scope("app.read")
     def translation_branch_outputs_get(branch_id):
         kind = str(request.args.get("kind") or "")
         if kind not in OUTPUT_KINDS:
@@ -1507,7 +1507,7 @@ def register_translation_project_routes(
             return failure(error)
 
     @app.post("/api/v1/translation-branches/<branch_id>/passages")
-    @require_auth
+    @require_scope("app.write")
     def translation_branch_passages_post(branch_id):
         payload = parsed(BranchPassagesWriteRequest)
         if not isinstance(payload, dict):
@@ -1562,7 +1562,7 @@ def register_translation_project_routes(
         return response
 
     @app.post("/api/v1/translation-projects/<project_id>/source")
-    @require_auth
+    @require_scope("app.write")
     def translation_project_source_update(project_id):
         payload = parsed(TranslationProjectSourceUpdateRequest)
         if not isinstance(payload, dict):

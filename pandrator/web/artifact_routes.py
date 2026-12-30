@@ -46,6 +46,9 @@ from .route_context import RouteContext
 from .schemas import OptimizationReviewRequest
 from .video_previews import VideoPreviewService, VideoPreviewUnsupported
 
+#: One recording of one passage, of which a book has thousands.
+SINGLE_RECORDING = "generation_take"
+
 
 def register_artifact_routes(app: DomainBlueprints, context: RouteContext) -> None:
     services = context.services
@@ -55,10 +58,10 @@ def register_artifact_routes(app: DomainBlueprints, context: RouteContext) -> No
     jobs = services.jobs
     workflow_handlers = services.workflow_handlers
     error_response = context.guards.error_response
-    require_auth = context.guards.require_auth
+    require_scope = context.guards.require_scope
 
     @app.get("/api/v1/artifacts")
-    @require_auth
+    @require_scope("app.read")
     def artifact_list():
         view = request.args.get("view", "full")
         media_type = request.args.get("media_type")
@@ -102,6 +105,20 @@ def register_artifact_routes(app: DomainBlueprints, context: RouteContext) -> No
                 value = request.args.get(field)
                 if value:
                     statement = statement.where(getattr(Artifact, field) == value)
+            recordings = None
+            if view != "compact" and not request.args.get("role"):
+                # A book has thousands of single recordings, which buried its
+                # source and exports. The compact list names each one's passage.
+                if requested_session:
+                    recordings = db_session.scalar(
+                        select(func.count()).select_from(
+                            statement.where(Artifact.role == SINGLE_RECORDING)
+                            .with_only_columns(Artifact.id, maintain_column_froms=True)
+                            .order_by(None)
+                            .subquery()
+                        )
+                    )
+                statement = statement.where(Artifact.role != SINGLE_RECORDING)
             if media_type:
                 kinds = (
                     (
@@ -143,7 +160,8 @@ def register_artifact_routes(app: DomainBlueprints, context: RouteContext) -> No
                 limit = max(1, min(500, int(request.args.get("limit") or 500)))
             except ValueError:
                 limit = 500
-            if view == "compact":
+            total = None
+            if view == "compact" or requested_session:
                 total = int(
                     db_session.scalar(
                         select(func.count()).select_from(
@@ -154,6 +172,7 @@ def register_artifact_routes(app: DomainBlueprints, context: RouteContext) -> No
                     )
                     or 0
                 )
+            if view == "compact":
                 compact_fields = (
                     "id",
                     "session_id",
@@ -232,7 +251,7 @@ def register_artifact_routes(app: DomainBlueprints, context: RouteContext) -> No
                         "items": items,
                         "total": total,
                         "offset": offset,
-                        "next_offset": offset + limit if offset + limit < total else None,
+                        "next_offset": offset + limit if offset + limit < (total or 0) else None,
                     }
                 )
             records = list(db_session.scalars(statement.limit(limit).offset(offset)).all())
@@ -266,6 +285,12 @@ def register_artifact_routes(app: DomainBlueprints, context: RouteContext) -> No
                     serialized.pop("relative_path", None)
                     items.append(serialized)
                     continue
+                # What a recording was made from, for finding it again: the server's.
+                serialized["metadata_json"] = {
+                    key: value
+                    for key, value in (serialized.get("metadata_json") or {}).items()
+                    if key != "generation_audio_identity"
+                }
                 # The owner may copy the server-local path of a completed output.
                 # The relative managed key remains the durable API identifier;
                 # this presentation field is intentionally read-only and never
@@ -273,10 +298,13 @@ def register_artifact_routes(app: DomainBlueprints, context: RouteContext) -> No
                 if with_path:
                     serialized["path"] = str(paths.managed_path(item.relative_path).resolve())
                 items.append(serialized)
-            return jsonify({"items": items})
+            counts = {"total": total, "single_recordings": recordings}
+            return jsonify(
+                {"items": items, **{key: count for key, count in counts.items() if count is not None}}
+            )
 
     @app.delete("/api/v1/sessions/<session_id>/outputs/<artifact_id>")
-    @require_auth
+    @require_scope("app.write")
     def output_artifact_delete(session_id: str, artifact_id: str):
         try:
             result = artifacts.remove_output(session_id, artifact_id)
@@ -295,7 +323,7 @@ def register_artifact_routes(app: DomainBlueprints, context: RouteContext) -> No
         return jsonify(result)
 
     @app.post("/api/v1/artifacts/<artifact_id>/optimization-review")
-    @require_auth
+    @require_scope("app.write")
     def artifact_optimization_review(artifact_id: str):
         payload = OptimizationReviewRequest.model_validate(request.get_json(silent=True) or {})
         access = context.guards.access_context()
@@ -445,7 +473,7 @@ def register_artifact_routes(app: DomainBlueprints, context: RouteContext) -> No
         ), 201
 
     @app.get("/api/v1/artifacts/<artifact_id>/context")
-    @require_auth
+    @require_scope("app.read")
     def artifact_context(artifact_id: str):
         """Return lightweight lineage metadata used by review and comparison UIs."""
         fields = (
@@ -535,7 +563,7 @@ def register_artifact_routes(app: DomainBlueprints, context: RouteContext) -> No
             )
 
     @app.get("/api/v1/artifacts/<artifact_id>/content")
-    @require_auth
+    @require_scope("app.read")
     def artifact_content(artifact_id: str):
         access = context.guards.access_context()
         try:
@@ -564,7 +592,7 @@ def register_artifact_routes(app: DomainBlueprints, context: RouteContext) -> No
 
     @app.get("/api/v1/artifacts/<artifact_id>/video-preview")
     @app.post("/api/v1/artifacts/<artifact_id>/video-preview")
-    @require_auth
+    @require_scope(GET="app.read", POST="app.run")
     def artifact_video_preview(artifact_id: str):
         try:
             result, status = VideoPreviewService(database, paths, artifacts, jobs).request_for_actor(
@@ -594,7 +622,7 @@ def register_artifact_routes(app: DomainBlueprints, context: RouteContext) -> No
 
     @app.get("/api/v1/artifacts/<artifact_id>/audio-preview")
     @app.post("/api/v1/artifacts/<artifact_id>/audio-preview")
-    @require_auth
+    @require_scope(GET="app.read", POST="app.run")
     def artifact_audio_preview(artifact_id: str):
         """Read a preview, or explicitly prepare one through POST."""
         try:
@@ -664,7 +692,7 @@ def register_artifact_routes(app: DomainBlueprints, context: RouteContext) -> No
 
     @app.get("/api/v1/artifacts/<artifact_id>/waveform")
     @app.post("/api/v1/artifacts/<artifact_id>/waveform")
-    @require_auth
+    @require_scope(GET="app.read", POST="app.run")
     def artifact_waveform(artifact_id: str):
         try:
             return waveform_response(artifact_id, context.guards.access_context())

@@ -190,7 +190,7 @@ def register_service_routes(
     jobs = services.jobs
     chunk_uploads = services.chunk_uploads
     error_response = context.guards.error_response
-    require_auth = context.guards.require_auth
+    require_scope = context.guards.require_scope
     mutation_idempotency_key = idempotency.require_key
     idempotency_failure = idempotency.failure
     replay_idempotency = idempotency.replay
@@ -369,31 +369,31 @@ def register_service_routes(
         return decorate
 
     @app.get("/api/v1/services/tts")
-    @require_auth
+    @require_scope("app.read")
     @speech_errors
     def tts_services():
         return catalogue_response()
 
     @app.get("/api/v1/services/tts/<service_id>")
-    @require_auth
+    @require_scope("app.read")
     @speech_errors
     def tts_service_detail(service_id: str):
         return catalogue_response(service_id)
 
     @app.post("/api/v1/services/tts/refresh")
-    @require_auth
+    @require_scope("app.write")
     @speech_errors
     def tts_services_refresh():
         return catalogue_response(refresh=True)
 
     @app.post("/api/v1/services/tts/<service_id>/refresh")
-    @require_auth
+    @require_scope("app.write")
     @speech_errors
     def tts_service_refresh(service_id: str):
         return catalogue_response(service_id, refresh=True)
 
     @app.get("/api/v1/services/audio-cpp/catalogue")
-    @require_auth
+    @require_scope("app.read")
     def audio_cpp_catalogue():
         try:
             filters = _catalogue_query(request.args)
@@ -409,7 +409,7 @@ def register_service_routes(
         return jsonify(payload)
 
     @app.get("/api/v1/services/models/catalogue")
-    @require_auth
+    @require_scope("app.read")
     def model_catalogue():
         try:
             filters = _catalogue_query(request.args, include_provider=True)
@@ -425,7 +425,7 @@ def register_service_routes(
         return jsonify(payload)
 
     @app.get("/api/v1/services/stt")
-    @require_auth
+    @require_scope("app.read")
     @speech_errors
     def stt_services():
         from .stt_providers import stt_catalogue_settings_in_session, stt_catalogue_snapshot
@@ -460,7 +460,7 @@ def register_service_routes(
         return finish_catalogue(payload, revision, access, fence)
 
     @app.get("/api/v1/services/tts/xtts/models")
-    @require_auth
+    @require_scope("app.read")
     @speech_errors
     @live_scope(WorkspaceAction.MANAGE_READ)
     def xtts_models_list(*, _speech):
@@ -567,7 +567,7 @@ def register_service_routes(
         )
 
     @app.post("/api/v1/services/tts/xtts/models")
-    @require_auth
+    @require_scope("app.write")
     @speech_errors
     @live_scope(WorkspaceAction.MANAGE)
     def xtts_model_upload(*, _speech):
@@ -753,7 +753,7 @@ def register_service_routes(
         )
 
     @app.delete("/api/v1/services/tts/xtts/models/<path:model_id>")
-    @require_auth
+    @require_scope("app.write")
     @speech_errors
     @live_scope(WorkspaceAction.MANAGE)
     def xtts_model_delete(model_id: str, *, _speech):
@@ -836,7 +836,7 @@ def register_service_routes(
         )
 
     @app.post("/api/v1/services/tts/discover")
-    @require_auth
+    @require_scope("app.write")
     @speech_errors
     def tts_service_discover():
         from pandrator.logic import tts_handler
@@ -890,7 +890,7 @@ def register_service_routes(
         return jsonify(result), 200 if result.get("success") else 422
 
     @app.post("/api/v1/services/tts/discover/sample")
-    @require_auth
+    @require_scope("app.write")
     @speech_errors
     def tts_service_discover_sample():
         from pandrator.logic.tts_discovery_sample import (
@@ -945,7 +945,7 @@ def register_service_routes(
         return response
 
     @app.post("/api/v1/services/tts/<service_id>/preview")
-    @require_auth
+    @require_scope("app.run")
     @speech_errors
     def tts_voice_preview(service_id: str):
         from .speech_input_contracts import SpeechInputOwner

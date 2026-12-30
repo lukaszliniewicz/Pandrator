@@ -1,0 +1,11 @@
+# Only the actions that the workflows run. Packages are renewed by hand, a few at
+# a time, since a change of them changes what people install.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]

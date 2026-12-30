@@ -7,7 +7,7 @@ import os
 import time
 import uuid
 from datetime import timedelta
-from functools import wraps
+from functools import cache, wraps
 from pathlib import Path
 from typing import Any
 
@@ -90,6 +90,7 @@ from .evidence_access import (
 from .generation_routes import register_generation_routes
 from .google_voice_design_routes import register_google_voice_design_routes
 from .guest_choices import require_guest_recognition
+from .http_compression import compress_file
 from .http_idempotency import MutationIdempotency, register_request_lookup_routes
 from .http_serialization import job_payload as _job_payload
 from .http_serialization import job_projects
@@ -193,6 +194,12 @@ from .workspace_recovery_routes import register_workspace_recovery_routes
 from .workspace_routes import register_workspace_routes
 
 
+@cache
+def _openapi_body() -> bytes:
+    """Written once: it costs half a second, stays the same and needs no sign-in."""
+    return json.dumps(build_openapi_document(), sort_keys=True).encode()
+
+
 def _session_payload(record) -> dict[str, Any]:
     return _model_dict(
         record,
@@ -282,7 +289,7 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
     static_dir = context.static_dir
     error_response = context.guards.error_response
     inline_credential_error = context.guards.inline_credential_error
-    require_auth = context.guards.require_auth
+    require_scope = context.guards.require_scope
 
 
     idempotency = MutationIdempotency(context)
@@ -355,7 +362,7 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
 
     register_manager_routes(
         app,
-        require_auth=require_auth,
+        require_scope=require_scope,
         error_response=error_response,
         proxy=services.manager_bridge,
         plan_response_transform=enrich_manager_plan,
@@ -426,13 +433,13 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
         )
 
     @app.get("/api/v1/system/identity")
-    @require_auth
+    @require_scope("app.read")
     def system_identity():
         identity = services.identity.snapshot(observed_origin=request.url_root)
         return jsonify(identity.model_dump(mode="json"))
 
     @app.get("/api/v1/parameter-definitions")
-    @require_auth
+    @require_scope("app.read")
     def parameter_definitions():
         raw_limit = request.args.get("limit")
         if raw_limit is None:
@@ -460,7 +467,7 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
 
     @app.get("/api/v1/openapi.json")
     def openapi():
-        return jsonify(build_openapi_document())
+        return Response(_openapi_body(), mimetype="application/json")
 
     @app.get("/api/v1/auth/status")
     def auth_status():
@@ -686,13 +693,13 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
         return jsonify({"authenticated": True, "csrf_token": session["csrf_token"]})
 
     @app.post("/api/v1/auth/logout")
-    @require_auth
+    @require_scope("app.write")
     def auth_logout():
         revoke_browser_session(auth)
         return jsonify({"authenticated": False})
 
     @app.get("/api/v1/auth/tokens")
-    @require_auth
+    @require_scope("app.credentials.read")
     def token_list():
         return jsonify(
             {
@@ -722,7 +729,7 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
         )
 
     @app.post("/api/v1/auth/tokens")
-    @require_auth
+    @require_scope("app.credentials.write")
     def token_create():
         principal = context.guards.principal()
         assert principal is not None
@@ -782,7 +789,7 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
         )
 
     @app.delete("/api/v1/auth/tokens/<token_id>")
-    @require_auth
+    @require_scope("app.credentials.write")
     def token_revoke(token_id: str):
         try:
             auth.revoke_token(token_id, actor=context.guards.access_context().actor)
@@ -791,7 +798,7 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
         return "", 204
 
     @app.get("/api/v1/capabilities")
-    @require_auth
+    @require_scope("app.read")
     def capabilities():
         force = request.args.get("refresh", "").lower() in {"1", "true", "yes"}
         payload = capability_service.get(
@@ -870,7 +877,7 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
     from .subtitle_source_routes import register_subtitle_source_routes
 
     register_subtitle_source_routes(
-        app, services, require_auth, context.guards.require_scope, error_response
+        app, services, require_scope, error_response
     )
     from .source_passage_routes import register_source_passage_routes
 
@@ -909,14 +916,10 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
 
     register_project_copy_routes(app, context)
 
-    from .knowledge_routes import register_knowledge_routes
-
-    register_knowledge_routes(app, context)
-
     from .translation_project_routes import register_translation_project_routes
 
     register_translation_project_routes(
-        app, services, require_auth, error_response, context.guards.principal,
+        app, services, require_scope, error_response, context.guards.principal,
         access_context=context.guards.access_context,
     )
     from .project_operation_routes import register_project_operation_routes
@@ -931,7 +934,7 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
     register_generation_routes(app, context, idempotency=idempotency)
 
     @app.get("/api/v1/sessions/<session_id>/agent-runs")
-    @require_auth
+    @require_scope("app.read")
     def agent_run_list(session_id: str):
         with database.session() as db_session:
             require_current_session_access(db_session, session_id, ProjectAction.READ)
@@ -970,7 +973,7 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
             )
 
     @app.post("/api/v1/sessions/<session_id>/agent-runs")
-    @require_auth
+    @require_scope("app.run")
     @require_session_action(context, ProjectAction.RUN)
     def agent_run_create(session_id: str):
         payload = AgentRunCreateRequest.model_validate(request.get_json(silent=True) or {})
@@ -993,7 +996,7 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
         return jsonify(result), 202
 
     @app.get("/api/v1/agent-runs/<run_id>/steps")
-    @require_auth
+    @require_scope("app.read")
     def agent_step_list(run_id: str):
         with database.session() as db_session:
             try:
@@ -1036,7 +1039,7 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
             )
 
     @app.post("/api/v1/agent-runs/<run_id>/resume")
-    @require_auth
+    @require_scope("app.run")
     def agent_run_resume(run_id: str):
         try:
             result = services.agent_runs.resume(run_id)
@@ -1047,7 +1050,7 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
         return jsonify(result), 202
 
     @app.post("/api/v1/agent-runs/<run_id>/accept")
-    @require_auth
+    @require_scope("app.write")
     def agent_run_accept(run_id: str):
         try:
             result = services.agent_runs.accept(run_id)
@@ -1137,7 +1140,7 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
         return jsonify(result), 202
 
     @app.post("/api/v1/sessions/<session_id>/bundle")
-    @require_auth
+    @require_scope("app.run")
     @require_session_action(context, ProjectAction.RUN)
     def session_bundle_export(session_id: str):
         payload = BundleExportRequest.model_validate(request.get_json(silent=True) or {})
@@ -1146,7 +1149,7 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
         )
 
     @app.post("/api/v1/session-bundles/import")
-    @require_auth
+    @require_scope("app.run")
     def session_bundle_import():
         payload = BundleImportRequest.model_validate(
             request.get_json(silent=True) or {}
@@ -1178,7 +1181,7 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
         return jsonify(_job_payload(job)), 202
 
     @app.get("/api/v1/jobs")
-    @require_auth
+    @require_scope("app.read")
     def job_list():
         view = request.args.get("view", "full")
         if view not in {"full", "compact"}:
@@ -1206,7 +1209,7 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
             )
 
     @app.post("/api/v1/jobs")
-    @require_auth
+    @require_scope("app.admin")
     def job_create():
         payload = JobCreate.model_validate(request.get_json(silent=True) or {})
         if rejected := inline_credential_error(payload.payload):
@@ -1246,7 +1249,7 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
         return jsonify(result), 202
 
     @app.get("/api/v1/jobs/<job_id>")
-    @require_auth
+    @require_scope("app.read")
     def job_get(job_id: str):
         try:
             with database.snapshot_session() as db_session:
@@ -1264,7 +1267,7 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
             return error_response("not_found", "Job not found.", 404)
 
     @app.get("/api/v1/jobs/<job_id>/logs")
-    @require_auth
+    @require_scope("app.read")
     def job_logs(job_id: str):
         """Return the job's durable event and captured worker-log timeline."""
         try:
@@ -1294,7 +1297,7 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
         return tuple(values)
 
     @app.get("/api/v1/work")
-    @require_auth
+    @require_scope("app.read")
     def work_list():
         with database.snapshot_session() as db_session:
             items = work.list_in_session(
@@ -1313,7 +1316,7 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
         )
 
     @app.get("/api/v1/work/<job_id>")
-    @require_auth
+    @require_scope("app.read")
     def work_get(job_id: str):
         try:
             with database.snapshot_session() as db_session:
@@ -1322,7 +1325,7 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
             return error_response("not_found", "Work item not found.", 404)
 
     @app.get("/api/v1/generation-operations/<operation_id>")
-    @require_auth
+    @require_scope("app.read")
     def generation_operation_get(operation_id: str):
         from .generation_operations import get_generation_operation
 
@@ -1344,7 +1347,7 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
             return error_response("validation_error", str(error), 422)
 
     @app.get("/api/v1/generation-runs/<run_id>/coverage")
-    @require_auth
+    @require_scope("app.read")
     @require_session_action(context, ProjectAction.READ, resource="run")
     def generation_run_coverage_get(run_id: str):
         from .generation_operations import get_generation_run_coverage
@@ -1360,7 +1363,7 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
             return error_response("validation_error", str(error), 422)
 
     @app.get("/api/v1/work/<job_id>/events")
-    @require_auth
+    @require_scope("app.read")
     def work_events(job_id: str):
         try:
             with database.snapshot_session() as db_session:
@@ -1374,7 +1377,7 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
         return jsonify(page.model_dump(mode="json"))
 
     @app.post("/api/v1/work/<job_id>/cancel")
-    @require_auth
+    @require_scope("app.cancel")
     def work_cancel(job_id: str):
         principal = context.guards.principal()
         if principal is None:
@@ -1443,7 +1446,7 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
         sessions=sessions,
         workflows=workflows,
         workflow_handlers=workflow_handlers,
-        require_auth=require_auth,
+        require_scope=require_scope,
         error_response=error_response,
         inline_credential_error=inline_credential_error,
         connection_scope_error=context.guards.connection_scope_error,
@@ -1474,7 +1477,7 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
     register_workflow_session_routes(app, workflow_route_context)
 
     @app.get("/api/v1/sessions/<session_id>/subtitles")
-    @require_auth
+    @require_scope("app.read")
     def subtitle_documents(session_id: str):
         rows = request.args.get("rows", "true").strip().lower()
         if rows not in {"true", "false"}:
@@ -1496,7 +1499,7 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
             return error_response("validation_error", str(error), 422)
 
     @app.get("/api/v1/sessions/<session_id>/subtitles/catalog")
-    @require_auth
+    @require_scope("app.read")
     def subtitle_catalog(session_id: str):
         try:
             sessions.get(session_id)
@@ -1505,7 +1508,7 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
             return error_response("not_found", "Project not found.", 404)
 
     @app.get("/api/v1/sessions/<session_id>/subtitles/review")
-    @require_auth
+    @require_scope("app.read")
     def subtitle_review_exact(session_id: str):
         try:
             sessions.get(session_id)
@@ -1551,12 +1554,12 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
         return response
 
     @app.post("/api/v1/sessions/<session_id>/subtitles/<stage>/review")
-    @require_auth
+    @require_scope("app.write")
     def subtitle_save_review(session_id: str, stage: str):
         return save_subtitle_mutation(session_id, stage, canonical=False)
 
     @app.post("/api/v1/sessions/<session_id>/subtitles/<stage>/passage-review")
-    @require_auth
+    @require_scope("app.write")
     def subtitle_save_passage_review(session_id: str, stage: str):
         return save_subtitle_mutation(session_id, stage, canonical=True)
 
@@ -1626,7 +1629,7 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
         return jsonify(result), 202
 
     @app.get("/api/v1/sessions/<session_id>/subtitle-evidence")
-    @require_auth
+    @require_scope("app.read")
     def subtitle_evidence_list(session_id: str):
         include_referenced = request.args.get("include_referenced", "false")
         source_artifact_id = request.args.get("source_artifact_id") or None
@@ -1647,7 +1650,7 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
             return error_response("validation_error", str(error), 422)
 
     @app.get("/api/v1/subtitle-evidence/<evidence_id>")
-    @require_auth
+    @require_scope("app.read")
     def subtitle_evidence_get(evidence_id: str):
         try:
             with database.snapshot_session() as db_session:
@@ -1730,7 +1733,7 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
     register_workflow_job_routes(app, workflow_route_context)
 
     @app.post("/api/v1/jobs/<job_id>/cancel")
-    @require_auth
+    @require_scope("app.cancel")
     def job_cancel(job_id: str):
         try:
             with database.immediate_session() as db_session:
@@ -1743,7 +1746,7 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
             return error_response("not_found", "Job not found.", 404)
 
     @app.get("/api/v1/events/snapshot")
-    @require_auth
+    @require_scope("app.read")
     def event_snapshot():
         from .session_routes import session_project_memberships
 
@@ -1794,7 +1797,7 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
         )
 
     @app.get("/api/v1/events")
-    @require_auth
+    @require_scope("app.read")
     def events():
         access = context.guards.access_context()
         with database.snapshot_session() as db_session:
@@ -2080,7 +2083,7 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
         return jsonify(result), 201
 
     @app.get("/api/v1/uploads/<upload_id>")
-    @require_auth
+    @require_scope("app.read")
     def chunk_upload_status(upload_id: str):
         try:
             return jsonify(chunk_uploads.status(upload_id))
@@ -2090,7 +2093,7 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
             return error_response("upload_conflict", str(error), 409)
 
     @app.put("/api/v1/uploads/<upload_id>/chunks/<int:index>")
-    @require_auth
+    @require_scope("app.write")
     def chunk_upload_write(upload_id: str, index: int):
         if (
             request.content_length is not None
@@ -2115,7 +2118,7 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
         return jsonify(result)
 
     @app.post("/api/v1/uploads/<upload_id>/complete")
-    @require_auth
+    @require_scope("app.write")
     def chunk_upload_complete(upload_id: str):
         try:
             return jsonify(chunk_uploads.complete(upload_id)), 201
@@ -2129,7 +2132,7 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
             return error_response("upload_incomplete", str(error), 409)
 
     @app.delete("/api/v1/uploads/<upload_id>")
-    @require_auth
+    @require_scope("app.write")
     def chunk_upload_cancel(upload_id: str):
         try:
             chunk_uploads.cancel(upload_id)
@@ -2146,7 +2149,7 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
     register_artifact_routes(app, context)
 
     @app.get("/api/v1/artifacts/<artifact_id>/pdf")
-    @require_auth
+    @require_scope("app.read")
     def pdf_metadata(artifact_id: str):
         from .pdf_editor import inspect_pdf
 
@@ -2170,7 +2173,7 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
             return error_response("not_found", "Artifact not found.", 404)
 
     @app.post("/api/v1/sessions/<session_id>/pdf/apply")
-    @require_auth
+    @require_scope("app.run")
     @require_session_action(context, ProjectAction.RUN)
     def pdf_apply(session_id: str):
         from .access.pdf_edit_policy import require_pdf_edit_access
@@ -2215,7 +2218,7 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
         return wrapped
 
     @app.get("/api/v1/pronunciations")
-    @require_auth
+    @require_scope("app.read")
     @pronunciation_errors
     def pronunciation_list():
         with database.snapshot_session() as db_session:
@@ -2242,7 +2245,7 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
         )
 
     @app.post("/api/v1/pronunciations")
-    @require_auth
+    @require_scope("app.write")
     @pronunciation_errors
     def pronunciation_create():
         payload = PronunciationCreate.model_validate(
@@ -2272,7 +2275,7 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
         return response, 201
 
     @app.patch("/api/v1/pronunciations/<entry_id>")
-    @require_auth
+    @require_scope("app.write")
     @pronunciation_errors
     def pronunciation_update(entry_id: str):
         raw_etag = request.headers.get("If-Match", "").strip('W/" ')
@@ -2324,7 +2327,7 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
         return response
 
     @app.delete("/api/v1/pronunciations/<entry_id>")
-    @require_auth
+    @require_scope("app.write")
     @pronunciation_errors
     def pronunciation_delete(entry_id: str):
         raw_etag = request.headers.get("If-Match", "").strip('W/" ')
@@ -2354,7 +2357,7 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
         return "", 204
 
     @app.get("/api/v1/audit/events")
-    @require_auth
+    @require_scope("app.admin")
     def audit_events():
         principal_subject = (
             str(request.args.get("principal_subject") or "").strip() or None
@@ -2370,7 +2373,7 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
 
 
     @app.get("/api/v1/rvc/models")
-    @require_auth
+    @require_scope("app.read")
     def rvc_model_list():
         from pandrator.logic import rvc_handler
 
@@ -2387,7 +2390,7 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
         )
 
     @app.post("/api/v1/rvc/models")
-    @require_auth
+    @require_scope("app.write")
     def rvc_model_upload():
         with database.snapshot_session() as db_session:
             workspace_id = require_local_tool_workspace(
@@ -2431,7 +2434,7 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
         return jsonify(_job_payload(job)), 202
 
     @app.post("/api/v1/rvc/convert")
-    @require_auth
+    @require_scope("app.run")
     def rvc_convert():
         with database.snapshot_session() as db_session:
             workspace_id = require_local_tool_workspace(
@@ -2486,8 +2489,14 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
             asset_path,
             mimetype=mimetype,
         )
-        response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
-        return response
+        # Only these names change with their content; version.json, which tells
+        # an open page that there is an update, keeps its name.
+        response.headers["Cache-Control"] = (
+            "public, max-age=31536000, immutable"
+            if asset_path.startswith("immutable/")
+            else "no-cache"
+        )
+        return compress_file(response, static_dir / "_app" / asset_path)
 
     @app.get("/")
     @app.get("/<path:client_path>")

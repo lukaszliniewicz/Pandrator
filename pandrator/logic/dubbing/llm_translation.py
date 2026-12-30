@@ -180,7 +180,7 @@ def _build_deepl_translator(auth_key: str) -> Any:
             "DeepL translation requires the 'deepl' package to be installed."
         ) from error
 
-    return deepl.Translator(auth_key)
+    return deepl.DeepLClient(auth_key)
 
 
 def _deepl_source_language_code(language: str) -> str:
@@ -308,16 +308,20 @@ def translate_blocks_deepl(
             kwargs: dict[str, Any] = {"target_lang": target_code}
             if source_code:
                 kwargs["source_lang"] = source_code
-            result = translator.translate_text(texts, **kwargs)
+            # DeepL refuses a list with an empty text. An empty caption stays one.
+            written = [text for text in texts if text.strip()]
+            result = translator.translate_text(written, **kwargs) if written else []
             results = result if isinstance(result, list) else [result]
-            batch_translations = [
-                str(getattr(item, "text", item) or "").strip() for item in results
-            ]
-            if len(batch_translations) != len(texts):
+            if len(results) != len(written):
                 raise ValueError(
                     "DeepL response count mismatch: "
-                    f"expected {len(texts)}, got {len(batch_translations)}."
+                    f"expected {len(written)}, got {len(results)}."
                 )
+            answers = iter(results)
+            batch_translations = [
+                str(getattr(item, "text", item) or "").strip()
+                for item in (next(answers) if text.strip() else "" for text in texts)
+            ]
             if on_unit_completed is not None:
                 on_unit_completed(
                     key,

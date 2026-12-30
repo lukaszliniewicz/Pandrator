@@ -4,7 +4,6 @@ from typing import Annotated, Any
 
 from pydantic import Field
 
-from ..native_text import NativeNullableString
 from ..schemas.common import IdempotencyKey
 from ..schemas.generation_recast import (
     PreviewRecastInput,
@@ -29,7 +28,7 @@ def register_generation_recast_tools(
         session_id: Annotated[str, Field(min_length=1, max_length=80)],
         selector_keys: Annotated[list[str] | None, Field(max_length=1000)] = None,
         speech_plan_revision_id: Annotated[
-            NativeNullableString, Field(min_length=1, max_length=80)
+            str | None, Field(min_length=1, max_length=80)
         ] = None,
         force: bool = False,
         include_missing: bool = False,
@@ -45,7 +44,7 @@ def register_generation_recast_tools(
         idempotency_key: IdempotencyKey,
         selector_keys: Annotated[list[str] | None, Field(max_length=1000)] = None,
         speech_plan_revision_id: Annotated[
-            NativeNullableString, Field(min_length=1, max_length=80)
+            str | None, Field(min_length=1, max_length=80)
         ] = None,
         force: bool = False,
         include_missing: bool = False,

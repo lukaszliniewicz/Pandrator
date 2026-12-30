@@ -112,7 +112,6 @@ def route_domain(rule: str) -> str:
             "/api/v1/project-folders",
             "/api/v1/projects",
             "/api/v1/project-copies",
-            "/api/v1/knowledge",
             "/api/v1/defaults",
             "/api/v1/settings",
         )

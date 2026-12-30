@@ -10,7 +10,6 @@ from pydantic.experimental.missing_sentinel import MISSING
 
 from ..context import McpRuntime
 from ..native_enums import NativeNullableEnum
-from ..native_text import NativeNullableString
 from ..schemas import (
     AttachExistingSourceInput,
     CreateSessionInput,
@@ -52,8 +51,8 @@ def register_session_library_tools(
             Literal["audiobook", "subtitles", "voiceover", "media_edit"]
         ] = None,
         include_trashed: bool = False,
-        state: NativeNullableString = None,
-        query: NativeNullableString = None,
+        state: str | None = None,
+        query: str | None = None,
     ) -> dict[str, Any]:
         """List bounded session summaries from the configured target."""
 
@@ -150,7 +149,7 @@ def register_session_setup_tools(
             Field(min_length=2, max_length=40),
         ] = "auto",
         target_language: Annotated[
-            NativeNullableString,
+            str | None,
             Field(min_length=2, max_length=40),
         ] = None,
         workflow_preset: Annotated[
@@ -177,7 +176,7 @@ def register_session_setup_tools(
         ] = (),
         multilingual_setup: MultilingualSetup | None = None,
         workspace_id: Annotated[
-            NativeNullableString,
+            str | None,
             Field(min_length=1, max_length=80),
         ] = None,
     ) -> dict[str, Any]:
@@ -209,7 +208,7 @@ def register_session_setup_tools(
         expected_revision: Annotated[int, Field(ge=1)],
         idempotency_key: IdempotencyKey,
         name: Annotated[
-            NativeNullableString,
+            str | None,
             Field(min_length=1, max_length=200),
         ] = None,
         workflow_kind: NativeNullableEnum[
@@ -222,15 +221,15 @@ def register_session_setup_tools(
         ] = None,
         multilingual_setup: MultilingualSetup | None | MISSING = MISSING,
         source_language: Annotated[
-            NativeNullableString,
+            str | None,
             Field(min_length=2, max_length=40),
         ] = None,
         target_language: Annotated[
-            NativeNullableString,
+            str | None,
             Field(min_length=2, max_length=40),
         ] = None,
         workflow_preset: Annotated[
-            NativeNullableString,
+            str | None,
             Field(
                 min_length=1,
                 max_length=64,

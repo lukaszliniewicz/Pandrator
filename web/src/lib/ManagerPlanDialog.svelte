@@ -34,7 +34,6 @@
         version: string;
         channel: string;
         sequence: number;
-        legacy_data?: { size_bytes: number; file_count: number } | null;
       };
     };
     application_impacts?: {
@@ -138,14 +137,6 @@
             >· {plan.impacts.release.channel} · sequence {plan.impacts.release
               .sequence}</span
           >
-          {#if plan.impacts.release.legacy_data}
-            <div class="muted mt-1 text-xs">
-              Legacy data reconciliation: {plan.impacts.release.legacy_data
-                .file_count} file(s), {formatBytes(
-                plan.impacts.release.legacy_data.size_bytes
-              )}; sources retained through activation.
-            </div>
-          {/if}
         </div>
       {/if}
       <h3 class="mt-5 text-sm font-semibold">Tasks</h3>

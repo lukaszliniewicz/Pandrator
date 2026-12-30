@@ -382,14 +382,16 @@
     const id = workspace.sourceId;
     if (!force && sourceProfileSessionId === id) return;
     const request = ++sourceProfileRequest;
+    // Before the answer: the page asks again whenever a part of it has loaded.
+    sourceProfileSessionId = id;
     try {
       const settings = await sessionApi.settings(id, 'output');
       if (request !== sourceProfileRequest) return;
       sourceProfile = String(settings.context?.source_profile ?? 'none');
-      sourceProfileSessionId = id;
     } catch {
       if (request !== sourceProfileRequest) return;
       sourceProfile = 'none';
+      sourceProfileSessionId = '';
     }
   }
   async function openWorkflowCustomizer() {

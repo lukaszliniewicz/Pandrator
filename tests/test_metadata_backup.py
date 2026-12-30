@@ -89,8 +89,7 @@ def test_json_files_are_still_copied_byte_for_byte(tmp_path: Path) -> None:
 def _alembic_config(database_path: Path) -> Config:
     """Point Alembic at one database the same way ``upgrade_database`` does."""
     config = Config()
-    migrations = Path(database_module.__file__).with_name("migrations")
-    config.set_main_option("script_location", str(migrations).replace("%", "%%"))
+    config.set_main_option("script_location", str(database_module.MIGRATIONS).replace("%", "%%"))
     config.set_main_option(
         "sqlalchemy.url", database_module.sqlite_url(database_path).replace("%", "%%")
     )

@@ -258,7 +258,7 @@ def register_provider_routes(app: DomainBlueprints, context: RouteContext) -> No
     database = context.services.database
     paths = context.services.paths
     error_response = context.guards.error_response
-    require_auth = context.guards.require_auth
+    require_scope = context.guards.require_scope
 
     def management_allowed(access: WorkspaceAccess) -> bool:
         return (
@@ -311,7 +311,7 @@ def register_provider_routes(app: DomainBlueprints, context: RouteContext) -> No
         return None
 
     @app.get("/api/v1/providers")
-    @require_auth
+    @require_scope("app.read")
     @scoped_errors
     def provider_list():
         with database.snapshot_session() as db_session:
@@ -339,19 +339,19 @@ def register_provider_routes(app: DomainBlueprints, context: RouteContext) -> No
             )
 
     @app.get("/api/v1/credential-backends")
-    @require_auth
+    @require_scope("app.read")
     def credential_backends():
         return jsonify({"items": credential_backend_profiles()})
 
     @app.get("/api/v1/providers/profiles")
-    @require_auth
+    @require_scope("app.read")
     def provider_profiles():
         from .provider_settings import list_llm_provider_profiles
 
         return jsonify({"items": list_llm_provider_profiles()})
 
     @app.post("/api/v1/providers")
-    @require_auth
+    @require_scope("app.credentials.write")
     @scoped_errors
     def provider_create():
         payload = ProviderCreate.model_validate(request.get_json(silent=True) or {})
@@ -442,7 +442,7 @@ def register_provider_routes(app: DomainBlueprints, context: RouteContext) -> No
         return jsonify(result), 201
 
     @app.patch("/api/v1/providers/<provider_id>")
-    @require_auth
+    @require_scope("app.credentials.write")
     @scoped_errors
     def provider_update(provider_id: str):
         raw_etag = request.headers.get("If-Match", "").strip('W/" ')
@@ -654,7 +654,7 @@ def register_provider_routes(app: DomainBlueprints, context: RouteContext) -> No
         return response
 
     @app.delete("/api/v1/providers/<provider_id>")
-    @require_auth
+    @require_scope("app.credentials.write")
     @scoped_errors
     def provider_delete(provider_id: str):
         replacement_id = str(
@@ -720,7 +720,7 @@ def register_provider_routes(app: DomainBlueprints, context: RouteContext) -> No
         return "", 204
 
     @app.post("/api/v1/providers/<provider_id>/models")
-    @require_auth
+    @require_scope("app.credentials.write")
     @scoped_errors
     def model_create(provider_id: str):
         payload = ModelCreate.model_validate(request.get_json(silent=True) or {})
@@ -768,7 +768,7 @@ def register_provider_routes(app: DomainBlueprints, context: RouteContext) -> No
         return jsonify(result), 201
 
     @app.post("/api/v1/providers/<provider_id>/test")
-    @require_auth
+    @require_scope("app.credentials.write")
     @scoped_errors
     def provider_test(provider_id: str):
         from pandrator.logic.llm_handler import chat_completion_with_metadata
@@ -871,7 +871,7 @@ def register_provider_routes(app: DomainBlueprints, context: RouteContext) -> No
         )
 
     @app.get("/api/v1/providers/<provider_id>/models")
-    @require_auth
+    @require_scope("app.read")
     @scoped_errors
     def model_list(provider_id: str):
         with database.snapshot_session() as db_session:
@@ -904,7 +904,7 @@ def register_provider_routes(app: DomainBlueprints, context: RouteContext) -> No
             )
 
     @app.patch("/api/v1/providers/<provider_id>/models/<model_record_id>")
-    @require_auth
+    @require_scope("app.credentials.write")
     @scoped_errors
     def model_update(provider_id: str, model_record_id: str):
         raw_etag = request.headers.get("If-Match", "").strip('W/" ')
@@ -975,7 +975,7 @@ def register_provider_routes(app: DomainBlueprints, context: RouteContext) -> No
         return response
 
     @app.delete("/api/v1/providers/<provider_id>/models/<model_record_id>")
-    @require_auth
+    @require_scope("app.credentials.write")
     @scoped_errors
     def model_delete(provider_id: str, model_record_id: str):
         body = request.get_json(silent=True) or {}
@@ -1035,7 +1035,7 @@ def register_provider_routes(app: DomainBlueprints, context: RouteContext) -> No
         return "", 204
 
     @app.post("/api/v1/providers/<provider_id>/models/refresh")
-    @require_auth
+    @require_scope("app.credentials.write")
     @scoped_errors
     def model_refresh(provider_id: str):
         from pandrator.logic.llm_handler import discover_provider_models
@@ -1145,7 +1145,7 @@ def register_provider_routes(app: DomainBlueprints, context: RouteContext) -> No
             )
 
     @app.get("/api/v1/credentials")
-    @require_auth
+    @require_scope("app.credentials.read")
     @scoped_errors
     def credential_list():
         with database.snapshot_session() as db_session:
@@ -1162,7 +1162,7 @@ def register_provider_routes(app: DomainBlueprints, context: RouteContext) -> No
         )
 
     @app.put("/api/v1/credentials/<credential_id>")
-    @require_auth
+    @require_scope("app.credentials.write")
     @scoped_errors
     def credential_update(credential_id: str):
         profile = next(

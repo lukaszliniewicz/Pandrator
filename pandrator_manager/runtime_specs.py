@@ -27,7 +27,6 @@ from .models import (
     RestartPolicy,
 )
 from .network import EndpointExposure
-from .releases.bundles import active_release_bundle
 from .tls import ca_bundle_environment
 
 PANDRATOR_API_SERVICE = "pandrator.api"
@@ -63,9 +62,6 @@ def _environment_python(environment: Path) -> Path:
 
 
 def runtime_python(layout: WorkspaceLayout) -> Path:
-    release = active_release_bundle(layout)
-    if release is not None:
-        return release.python
     active = active_component_path(layout, "pandrator")
     candidates = (
         *(
@@ -192,9 +188,6 @@ def python_command(layout: WorkspaceLayout) -> tuple[str, ...]:
 
 
 def application_root(layout: WorkspaceLayout) -> Path:
-    release = active_release_bundle(layout)
-    if release is not None:
-        return release.application_root
     active = active_component_path(layout, "pandrator")
     if active is not None:
         return active
@@ -263,14 +256,10 @@ def pandrator_runtime_specs(
     if port == 0:
         raise ValueError("Pandrator requires a fixed application port.")
     root = application_root(layout)
-    release = active_release_bundle(layout)
     modern_serve_contract = _supports_serve_option(root, "--public-url")
     active = active_component_path(layout, "pandrator")
     manifest = root / "pixi.toml"
-    if release is not None:
-        executable = str(release.python)
-        command_prefix: tuple[str, ...] = ()
-    elif active is not None and manifest.is_file():
+    if active is not None and manifest.is_file():
         executable, *prefix = _pixi_python(layout, root)
         command_prefix = tuple(prefix)
     else:
@@ -372,13 +361,7 @@ def pandrator_runtime_specs(
                     "v1" if modern_serve_contract else None
                 ),
                 expected_json=(
-                    {"version": release.metadata.version}
-                    if release is not None
-                    else (
-                        {}
-                        if modern_serve_contract
-                        else {"status": "ok"}
-                    )
+                    {} if modern_serve_contract else {"status": "ok"}
                 ),
             ),
             # The first `pixi run` may have to create the private application

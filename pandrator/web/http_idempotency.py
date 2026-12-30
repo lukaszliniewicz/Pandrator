@@ -17,7 +17,7 @@ def register_request_lookup_routes(app, context: RouteContext) -> None:
     services, guards = context.services, context.guards
 
     @app.get("/api/v1/requests/<idempotency_key>", endpoint="get_request_outcome")
-    @guards.require_auth
+    @guards.require_scope("app.read")
     def get_request_outcome(idempotency_key: str):
         principal = guards.principal()
         if principal is None:

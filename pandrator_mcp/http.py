@@ -144,7 +144,7 @@ def run_http_server(
         import uvicorn
     except ImportError as error:
         raise RuntimeError(
-            "pandrator-mcp requires the HTTP runtime bundled with mcp==2.2.0."
+            "The HTTP server that comes with the mcp package is missing. Install pandrator-mcp again."
         ) from error
     uvicorn.run(
         app,

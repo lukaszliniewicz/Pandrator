@@ -1,0 +1,1 @@
+const e=["pausing","pause_requested"];function n(s){return["queued","running",...e].includes(s.status)}function u(s){return e.includes(s.status)||s.status==="running"&&!!s.pause_requested}export{u as a,n as i};

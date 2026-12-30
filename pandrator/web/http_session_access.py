@@ -24,7 +24,7 @@ def require_session_action(
     *,
     resource: GenerationResource = "session",
 ) -> Callable[[Callable[P, R]], Callable[P, Any]]:
-    """Use after require_auth; persistence leaves recheck in their own unit."""
+    """Use after require_scope; persistence leaves recheck in their own unit."""
 
     def decorate(view: Callable[P, R]) -> Callable[P, Any]:
         @wraps(view)

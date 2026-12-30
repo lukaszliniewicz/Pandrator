@@ -761,11 +761,7 @@ export class GenerationStore {
     if (this.unsubscribe) return this.unsubscribe;
     this.unsubscribe = invalidationBus.subscribe((batch) => {
       this.patchLiveProgress(batch);
-      if (
-        batch.events.length &&
-        batch.events.every((event) => event.type === 'job.progress')
-      )
-        return;
+      if (batch.progressOnly) return;
       if (
         invalidates(batch, 'generation', this.sessionId) ||
         invalidates(batch, 'output', this.sessionId)

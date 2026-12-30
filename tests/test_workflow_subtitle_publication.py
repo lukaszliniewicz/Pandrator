@@ -1096,6 +1096,30 @@ def test_zero_search_and_extraction_limits_reach_the_research_config(case):
     assert seen == [(0, 0)]
 
 
+@pytest.mark.parametrize("case", ["llm-translation"], indirect=True)
+def test_the_newest_earlier_findings_go_into_a_request_and_all_stay_in_the_project(case):
+    languages = {"source_language": "en", "target_language": "de"}
+    case.knowledge.merge_research(
+        case.session.id,
+        evidence=[
+            {
+                "term": f"Term {number}",
+                "recommendation": f"Use {number}",
+                "source_url": f"https://example.invalid/{number}",
+            }
+            for number in range(100)
+        ],
+        **languages,
+    )
+
+    _run(case, research=True)
+
+    sent = [item["term"] for item in case.research_runner.call_args.kwargs["initial_ledger"].evidence]
+    assert sent == [f"Term {number}" for number in range(60, 100)]
+    kept = case.knowledge.get(case.session.id, "research", **languages)["payload"]["evidence"]
+    assert len(kept) == 102 and kept[-1]["term"] == "Nautilus"
+
+
 def test_research_metadata_facade_keeps_static_interface_and_object_identity():
     from pandrator.web import workflow_handlers as root
     from pandrator.web import workflow_web_research as owner
