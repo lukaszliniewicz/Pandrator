@@ -31,5 +31,5 @@ class ApplicationWorkspaceMethods(ApplicationRequests):
             read_only_operation=operation.method == "GET",
             parameters=parameters,
             body=values if operation.method != "GET" else None,
-            idempotency_key=key, maximum_body_bytes=16 * 1024,
+            idempotency_key=key,
         )

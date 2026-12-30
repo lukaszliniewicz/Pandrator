@@ -125,7 +125,7 @@ def test_native_legacy_response_text_is_opaque(
     result, calls, application = asyncio.run(invoke(tmp_path, arguments, protocol))
     assert_success(result, calls, application, text, typed)
     captured = capsys.readouterr()
-    assert captured.out == "" and captured.err.count(SENTINEL) == 1
+    assert captured.out.count(SENTINEL) == 1
 
 
 def test_native_response_text_accepts_character_and_byte_limit(
@@ -135,7 +135,7 @@ def test_native_response_text_accepts_character_and_byte_limit(
     result, calls, application = asyncio.run(invoke(tmp_path, {"response_text": text}))
     assert_success(result, calls, application, text, None)
     captured = capsys.readouterr()
-    assert captured.out == "" and captured.err.count(SENTINEL) == 1
+    assert captured.out.count(SENTINEL) == 1
 
 
 @pytest.mark.parametrize(

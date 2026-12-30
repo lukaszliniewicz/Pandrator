@@ -6,7 +6,6 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from .common import IdempotencyKey, ToolInput
 
-_IDEMPOTENCY_KEY_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9._:-]{7,199}$"
 _UUID = r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
 
 

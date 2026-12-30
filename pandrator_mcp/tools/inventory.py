@@ -9,7 +9,6 @@ from ..schemas import (
     DescribeParametersInput,
     ListArtifactsInput,
     ProviderStatusInput,
-    VoiceCatalogInput,
 )
 from ..schemas.inventory import MAX_ARTIFACT_LIST_OFFSET
 
@@ -214,15 +213,3 @@ def provider_status(
         **({"workspace_id": payload["workspace_id"]} if "workspace_id" in payload else {}),
         **({"can_manage": payload["can_manage"]} if type(payload.get("can_manage")) is bool else {}),
     }
-
-
-def voice_catalog(
-    runtime: McpRuntime,
-    arguments: VoiceCatalogInput,
-) -> dict[str, Any]:
-    # Kept as the historical import path; the normalized catalog implementation
-    # lives beside the lifecycle tools to keep the public tool contract in one
-    # place.
-    from .voice_lifecycle import voice_catalog as normalized_voice_catalog
-
-    return normalized_voice_catalog(runtime, arguments)

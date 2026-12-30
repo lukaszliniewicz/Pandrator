@@ -201,7 +201,6 @@ class ApplicationPronunciationMethods(ApplicationRequests):
                 "/api/v1/pronunciations",
                 method="POST",
                 body=body,
-                maximum_body_bytes=32 * 1024,
             )
 
         if action == "update":
@@ -219,7 +218,6 @@ class ApplicationPronunciationMethods(ApplicationRequests):
                 method="PATCH",
                 body=body,
                 if_match_revision=expected_revision,
-                maximum_body_bytes=32 * 1024,
             )
 
         entry_id = quote(_entry_id(values.get("entry_id")), safe="")

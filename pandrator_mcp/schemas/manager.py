@@ -257,9 +257,3 @@ class ControlRuntimeInput(ToolInput):
                 "Managed runtime control requires explicit service IDs."
             )
         return self
-
-
-# Compatibility aliases for integrations that imported the Phase-1
-# placeholders before Manager mutations were enabled.
-ManagerRuntimeInput = ControlRuntimeInput
-ManagerPlanExecutionInput = ExecuteComponentPlanInput

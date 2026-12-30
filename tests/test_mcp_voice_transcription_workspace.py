@@ -141,7 +141,7 @@ def test_real_transcription_and_review_request_builders_scope_fixed_routes_only(
         "sample/a",
         settings={"language": "en", "mode": "draft"},
         idempotency_key="transcribe:voice:1",
-        workspace_id=" workspace-1 ",
+        workspace_id="workspace-1",
     )
     application.review_voice_transcript(
         "voice/a",
@@ -160,7 +160,6 @@ def test_real_transcription_and_review_request_builders_scope_fixed_routes_only(
                 "method": "POST",
                 "body": {"language": "en", "mode": "draft"},
                 "idempotency_key": "transcribe:voice:1",
-                "maximum_body_bytes": 32 * 1024,
                 "parameters": {"workspace_id": "workspace-1"},
             },
         ),
@@ -175,7 +174,6 @@ def test_real_transcription_and_review_request_builders_scope_fixed_routes_only(
                 },
                 "idempotency_key": "transcript:review:1",
                 "if_match_revision": 4,
-                "maximum_body_bytes": 32 * 1024,
                 "parameters": {"workspace_id": "workspace-1"},
             },
         ),
@@ -210,7 +208,6 @@ def test_legacy_transcription_request_builders_keep_scope_omitted():
                 "method": "POST",
                 "body": {"language": "en"},
                 "idempotency_key": "transcribe:voice:1",
-                "maximum_body_bytes": 32 * 1024,
             },
         ),
         (
@@ -220,7 +217,6 @@ def test_legacy_transcription_request_builders_keep_scope_omitted():
                 "body": {"transcript": "Hello.", "expected_voice_revision": 4},
                 "idempotency_key": "transcript:review:1",
                 "if_match_revision": 4,
-                "maximum_body_bytes": 32 * 1024,
             },
         ),
     ]

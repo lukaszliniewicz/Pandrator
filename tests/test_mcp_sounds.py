@@ -34,6 +34,15 @@ from pandrator_mcp.schemas.voice_lifecycle import ImportVoiceReferenceInput
 from pandrator_mcp.server import _call_with_validated_input
 from pandrator_mcp.tools import project_sounds as project_sounds_module
 from pandrator_mcp.tools import sound_audio_import, sounds, voice_lifecycle
+from pandrator_mcp.tools.project_sounds import _safe_project_cue
+from pandrator_mcp.tools.sound_results import (
+    _safe_candidate,
+    _safe_catalogue,
+    _safe_generation_result,
+    _safe_provenance,
+    _safe_sound_detail,
+    _safe_sound_item,
+)
 
 
 def _runtime(application=None) -> McpRuntime:
@@ -242,7 +251,6 @@ def test_sound_client_mutations_are_guarded_and_send_only_domain_fields():
             "tags": ["door", "impact"],
         },
         "idempotency_key": "sound-save-001",
-        "maximum_body_bytes": 16 * 1024,
     }
 
     client.save_sound(
@@ -273,8 +281,7 @@ def test_sound_client_mutations_are_guarded_and_send_only_domain_fields():
                 "preferred_variant_id": "variant-2",
             },
             "idempotency_key": "sound-edit-001",
-            "maximum_body_bytes": 16 * 1024,
-        },
+            },
     )
 
     client.discard_sound_candidate("candidate-3", idempotency_key="sound-drop-001")
@@ -489,8 +496,7 @@ def test_project_sound_job_client_uses_fixed_routes_and_bounded_payloads():
                 "timeline_artifact_id": "timeline-1",
             },
             "idempotency_key": "sound-render-001",
-            "maximum_body_bytes": 16 * 1024,
-        },
+            },
     )
 
     client.resolve_project_sound_plan(
@@ -505,7 +511,6 @@ def test_project_sound_job_client_uses_fixed_routes_and_bounded_payloads():
             "method": "POST",
             "body": {"expected_revision": 3, "cue_ids": ["cue-1", "cue-2"]},
             "idempotency_key": "sound-resolve-001",
-            "maximum_body_bytes": 8 * 1024,
         },
     )
 
@@ -798,7 +803,6 @@ def test_voice_import_crop_schema_and_transcribe_route_target_sample_id():
             "method": "POST",
             "body": {"language": "en"},
             "idempotency_key": "voice-transcribe-001",
-            "maximum_body_bytes": 32 * 1024,
         },
     )
 
@@ -975,17 +979,17 @@ def test_sound_projections_keep_default_reads_compact_and_detail_bounded():
         },
         "raw_metadata": {"secret": "drop"},
     }
-    default = sounds._safe_candidate(candidate)
+    default = _safe_candidate(candidate)
     assert "provenance" not in default
     assert "raw_metadata" not in default
-    detail = sounds._safe_candidate(candidate, include_detail=True)
+    detail = _safe_candidate(candidate, include_detail=True)
     assert detail["provenance"] == {
         "provider": "audio_cpp", "prompt": "a bell rings", "threads": 4,
         "num_inference_steps": 8, "guidance_scale": 1.0,
         "runtime_identity": {"runtime_version": "0.9.1"},
     }
     assert "/private/runtime" not in str(detail)
-    assert sounds._safe_provenance({
+    assert _safe_provenance({
         "threads": "private", "num_inference_steps": True, "guidance_scale": float("nan"),
     }) is None
 
@@ -999,14 +1003,14 @@ def test_sound_projections_keep_default_reads_compact_and_detail_bounded():
         "variants": {"items": [candidate], "next_cursor": "opaque-next"},
         "source_path": "/must/not/escape",
     }
-    assert "provenance" not in str(sounds._safe_sound_item(item))
-    assert "source_path" not in sounds._safe_sound_item(item)
+    assert "provenance" not in str(_safe_sound_item(item))
+    assert "source_path" not in _safe_sound_item(item)
     assert (
         "prompt"
-        in sounds._safe_sound_item(item, include_detail=True)["preferred_variant"]["provenance"]
+        in _safe_sound_item(item, include_detail=True)["preferred_variant"]["provenance"]
     )
-    assert "provenance" not in str(sounds._safe_sound_detail(item, include_detail=False))
-    sound_detail = sounds._safe_sound_detail(item, include_detail=True)
+    assert "provenance" not in str(_safe_sound_detail(item, include_detail=False))
+    sound_detail = _safe_sound_detail(item, include_detail=True)
     assert sound_detail["variants"]["items"][0]["provenance"] == detail["provenance"]
     assert sound_detail["variants"]["next_cursor"] == "opaque-next"
     assert "/private" not in str(sound_detail)
@@ -1036,7 +1040,7 @@ def test_sound_projections_keep_default_reads_compact_and_detail_bounded():
         },
         "artifact_path": "/private",
     }
-    safe_cue = sounds._safe_project_cue(cue)
+    safe_cue = _safe_project_cue(cue)
     assert "origin_session_id" not in str(safe_cue)
     assert "artifact_path" not in str(safe_cue)
     assert "raw" not in safe_cue["playback"]
@@ -1047,7 +1051,7 @@ def test_sound_projections_keep_default_reads_compact_and_detail_bounded():
 
 
 def test_sound_catalogue_and_provenance_project_bounded_model_metadata():
-    catalogue = sounds._safe_catalogue(
+    catalogue = _safe_catalogue(
         {
             "provider": "audio_cpp",
             "operation": "gen",
@@ -1143,7 +1147,7 @@ def test_sound_catalogue_and_provenance_project_bounded_model_metadata():
     assert "/private" not in str(catalogue)
     assert catalogue["unavailable_models"][0]["available"] is False
 
-    detail = sounds._safe_provenance(
+    detail = _safe_provenance(
         {
             "kind": "music",
             "backend": "cuda",
@@ -1202,7 +1206,7 @@ def test_sound_catalogue_and_provenance_project_bounded_model_metadata():
     ]
     assert "/private" not in str(detail)
 
-    generation, _outcome = sounds._safe_generation_result(
+    generation, _outcome = _safe_generation_result(
         {
             "candidate_id": "candidate-cuda",
             "resolved_settings": {
@@ -1251,7 +1255,7 @@ def test_real_music3_q4_model_assets_are_safely_projected_in_candidate_provenanc
         },
     }
 
-    projected = sounds._safe_candidate(candidate, include_detail=True)
+    projected = _safe_candidate(candidate, include_detail=True)
     manifest = projected["provenance"]["runtime_identity"]["asset_manifest"]
 
     assert len(model.files) == len(manifest) == 13
@@ -1536,7 +1540,7 @@ def test_batch_generation_projection_includes_pending_cache_hits_and_filters_chi
         },
         "runtime_path": "/private/runtime",
     }
-    result, outcome = sounds._safe_generation_result(raw)
+    result, outcome = _safe_generation_result(raw)
 
     assert result["candidate_count"] == len(result["candidates"]) == 3
     assert result["cache_hit"] is False
@@ -1558,7 +1562,7 @@ def test_batch_generation_projection_includes_pending_cache_hits_and_filters_chi
 
 
 def test_ready_batch_generation_projection_has_no_work():
-    result, outcome = sounds._safe_generation_result(
+    result, outcome = _safe_generation_result(
         {
             "candidate_id": "candidate-ready-1",
             "job_id": "job-ready-1",
@@ -1592,7 +1596,7 @@ def test_ready_batch_generation_projection_has_no_work():
 
 
 def test_batch_projection_with_cached_ready_first_candidate_tracks_later_pending_job():
-    result, outcome = sounds._safe_generation_result(
+    result, outcome = _safe_generation_result(
         {
             "candidate_id": "candidate-cached-ready",
             "job_id": "job-cached-ready",

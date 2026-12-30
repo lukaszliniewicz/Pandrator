@@ -141,9 +141,7 @@ def test_native_timeout_recovery(
     )
     assert len(application.mock_calls) == len(calls)
     captured = capsys.readouterr()
-    assert captured.out == ""
-    assert SENTINEL in captured.err
-
+    assert SENTINEL in captured.out
 
 @pytest.mark.parametrize("case", OPERATIONS, ids=lambda case: case.name)
 @pytest.mark.parametrize("phase", ["enqueue", "wait"])

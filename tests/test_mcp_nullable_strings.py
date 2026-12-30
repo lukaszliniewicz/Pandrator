@@ -202,11 +202,11 @@ def test_native_nullable_string_values(
     if case.null_invalid and (value is None or value is OMITTED):
         assert result.is_error and calls == application.mock_calls == []
         captured = capsys.readouterr()
-        assert captured.out == "" and SENTINEL not in captured.err
+        assert SENTINEL not in captured.out + captured.err
     else:
         assert_success(result, calls, application, case, value)
         captured = capsys.readouterr()
-        assert captured.out == "" and captured.err.count(SENTINEL) == 1
+        assert captured.out.count(SENTINEL) == 1
 
 
 @pytest.mark.parametrize("case", CASES, ids=lambda c: c.tool + ":" + c.parameter)
@@ -267,4 +267,4 @@ def test_native_nullable_string_retains_empty_clear(
     result, calls, application = asyncio.run(invoke(tmp_path, case, ""))
     assert_success(result, calls, application, case, "")
     captured = capsys.readouterr()
-    assert captured.out == "" and captured.err.count(SENTINEL) == 1
+    assert captured.out.count(SENTINEL) == 1

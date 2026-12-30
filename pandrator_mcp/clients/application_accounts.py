@@ -3,11 +3,10 @@
 from __future__ import annotations
 
 import json
-import re
 from typing import Any
 from urllib.parse import quote
 
-from ..schemas.common import IDEMPOTENCY_KEY_PATTERN
+from ..schemas.common import IDEMPOTENCY_KEY as _IDEMPOTENCY_KEY
 from .application_requests import ApplicationRequests
 
 _LIST_FIELDS = frozenset()
@@ -15,7 +14,6 @@ _CREATE_FIELDS = frozenset({"login_name", "display_name", "role", "idempotency_k
 _UPDATE_FIELDS = frozenset({"user_id", "expected_auth_revision", "changes", "idempotency_key"})
 _RESET_FIELDS = frozenset({"user_id", "expected_auth_revision"})
 _CHANGE_FIELDS = frozenset({"display_name", "role", "is_active"})
-_IDEMPOTENCY_KEY = re.compile(IDEMPOTENCY_KEY_PATTERN)
 _MAX_REQUEST_BYTES = 16 * 1024
 
 
@@ -139,7 +137,6 @@ class ApplicationAccountMethods(ApplicationRequests):
                 method="POST",
                 body=body,
                 idempotency_key=key,
-                maximum_body_bytes=_MAX_REQUEST_BYTES,
             )
 
         if action == "update":
@@ -149,7 +146,6 @@ class ApplicationAccountMethods(ApplicationRequests):
                 method="PATCH",
                 body=body,
                 idempotency_key=key,
-                maximum_body_bytes=_MAX_REQUEST_BYTES,
             )
 
         _required(values, _RESET_FIELDS)
@@ -159,7 +155,6 @@ class ApplicationAccountMethods(ApplicationRequests):
             f"/api/v1/admin/users/{quote(user_id, safe='')}/password-reset",
             method="POST",
             body=_request_body({"expected_auth_revision": revision}),
-            maximum_body_bytes=_MAX_REQUEST_BYTES,
         )
 
 

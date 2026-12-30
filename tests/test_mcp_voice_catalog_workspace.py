@@ -208,7 +208,6 @@ def test_real_request_builders_forward_roots_only_as_fixed_query_parameters():
                 "method": "POST",
                 "body": {"name": "Narrators", "description": "Story voices"},
                 "idempotency_key": "collection:create:1",
-                "maximum_body_bytes": 32 * 1024,
                 "parameters": {"workspace_id": "workspace-1"},
             },
         ),

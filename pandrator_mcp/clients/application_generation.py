@@ -145,7 +145,6 @@ class ApplicationGenerationMethods(ApplicationRequests):
             f"/api/v1/sessions/{quote(session_id, safe='')}/speech-plan/preview",
             method="POST",
             body=body,
-            maximum_body_bytes=4096,
         )
 
     def preview_speech_selection(self, session_id: str, *, body: dict[str, Any]) -> dict[str, Any]:
@@ -163,7 +162,6 @@ class ApplicationGenerationMethods(ApplicationRequests):
             f"/api/v1/sessions/{quote(session_id, safe='')}/speech-plan/selection-context",
             method="POST",
             body=body,
-            maximum_body_bytes=4096,
         )
 
     def apply_speech_selection(

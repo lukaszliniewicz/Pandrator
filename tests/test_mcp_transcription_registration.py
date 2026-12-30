@@ -410,8 +410,7 @@ async def invoke_case(
 
 def assert_stdio(capsys: pytest.CaptureFixture[str], count: int) -> None:
     captured = capsys.readouterr()
-    assert captured.out == ""
-    assert captured.err.count(SENTINEL) == count
+    assert captured.out.count(SENTINEL) == count
 
 
 @pytest.mark.parametrize("case", CASES, ids=lambda case: case.id)

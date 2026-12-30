@@ -126,14 +126,6 @@ class TtsCatalogInput(ToolInput):
         default=True,
         description="Include managed voice registrations alongside service choices.",
     )
-    refresh: bool = Field(
-        default=False,
-        description=(
-            "Compatibility flag; true is rejected by this passive read. Use "
-            "pandrator_refresh_tts_catalog to refresh TTS connections."
-        ),
-    )
-
     @field_validator("workspace_id", "session_id", mode="before")
     @classmethod
     def trim_scope_ids(cls, value: Any) -> Any:

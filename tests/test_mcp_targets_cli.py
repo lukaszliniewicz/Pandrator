@@ -21,6 +21,7 @@ from pandrator_mcp.targets import (
     LocalSourceRoot,
     TargetIdentityExpectation,
     TargetProfile,
+    TargetRegistry,
     TargetStore,
 )
 
@@ -68,6 +69,42 @@ class TargetStoreTests(unittest.TestCase):
             self.assertEqual(
                 str((base / "outputs").resolve()), loaded.local_output_root
             )
+
+    def test_configure_local_paths_still_refuses_unabsolute_paths(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "targets.json"
+            store = TargetStore(path)
+            store.put(
+                TargetProfile(
+                    name="local",
+                    mode=TargetMode.LOCAL_MANAGED,
+                    workspace=str(Path(directory)),
+                )
+            )
+            with self.assertRaises(ValueError):
+                store.configure_local_paths("local", output_root="some/rel")
+            with self.assertRaises(ValueError):
+                store.configure_local_paths(
+                    "local",
+                    source_roots=(
+                        LocalSourceRoot.model_construct(name="bad", path="some/rel"),
+                    ),
+                )
+            self.assertEqual(store.load(missing_ok=False)[0].local_output_root, None)
+            self.assertEqual(store.load(missing_ok=False)[0].local_source_roots, ())
+
+    def test_from_file_refuses_duplicate_target_names(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "targets.json"
+            payload = {
+                "targets": [
+                    {"name": "local", "mode": "local-managed", "workspace": directory},
+                    {"name": "local", "mode": "local-managed", "workspace": directory},
+                ]
+            }
+            path.write_text(json.dumps(payload), encoding="utf-8")
+            with self.assertRaises(TargetResolutionError):
+                TargetRegistry.from_file(path)
 
     def test_atomic_store_round_trip_update_and_remove(self):
         with tempfile.TemporaryDirectory() as directory:

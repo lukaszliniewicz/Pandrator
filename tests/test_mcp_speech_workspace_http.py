@@ -219,7 +219,6 @@ def test_mcp_selected_model_uses_project_scoped_approved_detail(case, catalogue,
             "GET",
             {
                 "parameters": {"session_id": project["id"], "model": NATIVE_MODEL},
-                "maximum_body_bytes": 8 * 1024 * 1024,
             },
         )
     ]

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import math
 import re
 from typing import Any, Literal
@@ -33,17 +32,13 @@ _EVIDENCE_KEYS = (
     "clip_end_ms",
     "reason",
     "routes",
-    "routes_json",
     "audio_model_ids",
-    "audio_model_ids_json",
     "status",
     "job_id",
     "job_status",
     "clip_artifact_id",
     "candidates",
-    "candidates_json",
     "resolution",
-    "resolution_json",
     "error_message",
     "created_at",
     "updated_at",
@@ -180,28 +175,13 @@ def _candidate_summary(candidate: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
-def _candidate_collection(value: Any) -> Any:
+def _candidate_collection(value: Any) -> list[dict[str, Any]]:
     if isinstance(value, list):
         return [
             _candidate_summary(candidate)
             for candidate in value
             if isinstance(candidate, dict)
         ]
-    if isinstance(value, str):
-        try:
-            decoded = json.loads(value)
-        except (TypeError, ValueError):
-            return []
-        if isinstance(decoded, list):
-            return json.dumps(
-                [
-                    _candidate_summary(candidate)
-                    for candidate in decoded
-                    if isinstance(candidate, dict)
-                ],
-                ensure_ascii=False,
-                separators=(",", ":"),
-            )
     return []
 
 
@@ -212,16 +192,10 @@ def _record(
 ) -> dict[str, Any]:
     source = payload.get("record")
     if not isinstance(source, dict):
-        source = payload.get("evidence")
-    if not isinstance(source, dict):
-        source = payload.get("request")
-    if not isinstance(source, dict):
         source = payload
     projected = {key: source[key] for key in _EVIDENCE_KEYS if key in source}
-    if detail == "summary":
-        for key in ("candidates", "candidates_json"):
-            if key in source:
-                projected[key] = _candidate_collection(source[key])
+    if detail == "summary" and "candidates" in source:
+        projected["candidates"] = _candidate_collection(source["candidates"])
     evidence_id = str(
         projected.get("evidence_id") or projected.get("id") or ""
     ).strip()

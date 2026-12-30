@@ -30,7 +30,6 @@ class ApplicationProjectSharingMethods(ApplicationRequests):
             read_only_operation=is_read,
             parameters=parameters,
             body=body,
-            maximum_body_bytes=8 * 1024,
         )
 
 

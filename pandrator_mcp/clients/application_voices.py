@@ -7,19 +7,10 @@ import math
 from typing import Any
 from urllib.parse import quote
 
-from ..errors import PandratorMcpError
 from .application_requests import ApplicationRequests
-
-
-def _workspace_parameters(value: Any) -> dict[str, str]:
-    if value is None:
-        return {}
-    if not isinstance(value, str):
-        raise ValueError("workspace_id must be a nonblank string of at most 80 characters.")
-    workspace_id = value.strip()
-    if not workspace_id or len(workspace_id) > 80:
-        raise ValueError("workspace_id must be a nonblank string of at most 80 characters.")
-    return {"workspace_id": workspace_id}
+from .application_requests import (
+    workspace_parameters as _workspace_parameters,
+)
 
 
 class ApplicationVoiceMethods(ApplicationRequests):
@@ -39,7 +30,6 @@ class ApplicationVoiceMethods(ApplicationRequests):
             method="PATCH",
             body={"expected_revision": expected_revision, "mode": mode},
             idempotency_key=idempotency_key,
-            maximum_body_bytes=4096,
         )
 
     def voice_metadata_request(self, action: str, arguments: dict[str, Any]) -> dict[str, Any]:
@@ -86,7 +76,6 @@ class ApplicationVoiceMethods(ApplicationRequests):
             "method": "PATCH",
             "body": dict(changes),
             "if_match_revision": expected_revision,
-            "maximum_body_bytes": maximum_body_bytes,
         }
         if workspace_parameters:
             request_kwargs["parameters"] = workspace_parameters
@@ -215,7 +204,6 @@ class ApplicationVoiceMethods(ApplicationRequests):
             "method": "POST",
             "body": body,
             "idempotency_key": idempotency_key,
-            "maximum_body_bytes": 16 * 1024,
         }
         if workspace_parameters:
             request_kwargs["parameters"] = workspace_parameters
@@ -338,7 +326,6 @@ class ApplicationVoiceMethods(ApplicationRequests):
             "method": "POST",
             "body": settings,
             "idempotency_key": idempotency_key,
-            "maximum_body_bytes": 32 * 1024,
         }
         workspace_parameters = _workspace_parameters(workspace_id)
         if workspace_parameters:
@@ -371,7 +358,6 @@ class ApplicationVoiceMethods(ApplicationRequests):
             "body": body,
             "idempotency_key": idempotency_key,
             "if_match_revision": expected_voice_revision,
-            "maximum_body_bytes": 32 * 1024,
         }
         workspace_parameters = _workspace_parameters(workspace_id)
         if workspace_parameters:
@@ -512,7 +498,6 @@ class ApplicationVoiceMethods(ApplicationRequests):
             "method": "POST",
             "body": body,
             "idempotency_key": idempotency_key,
-            "maximum_body_bytes": 32 * 1024,
         }
         if workspace_id is not None:
             request_kwargs["parameters"] = {"workspace_id": workspace_id}
@@ -579,19 +564,12 @@ class ApplicationVoiceMethods(ApplicationRequests):
     def tts_catalog(
         self,
         *,
-        refresh: bool = False,
         service_id: str | None = None,
         workspace_id: str | None = None,
         session_id: str | None = None,
         model: str | None = None,
         view: str = "summary",
     ) -> dict[str, Any]:
-        if refresh:
-            raise PandratorMcpError(
-                "validation_error",
-                "The TTS catalogue read is passive; use "
-                "pandrator_refresh_tts_catalog to refresh TTS connections.",
-            )
         parameters: dict[str, Any] = {}
         if service_id:
             parameters["service_id"] = service_id
@@ -605,7 +583,6 @@ class ApplicationVoiceMethods(ApplicationRequests):
             payload = self._request_json(
                 f"/api/v1/services/tts/{quote(service_id, safe='')}",
                 parameters=parameters,
-                maximum_body_bytes=8 * 1024 * 1024,
             )
             return {
                 **{key: value for key, value in payload.items() if key != "service"},
@@ -616,7 +593,6 @@ class ApplicationVoiceMethods(ApplicationRequests):
             parameters["include_profiles"] = "false"
             return self._request_json(
                 "/api/v1/services/tts", parameters=parameters,
-                maximum_body_bytes=8 * 1024 * 1024,
             )
         return self._request_json("/api/v1/services/tts", parameters=parameters)
 

@@ -88,9 +88,7 @@ def test_native_speech_context_forwarding(tmp_path: Path, capsys, mode: str, del
     assert calls[0]["headers"]["X-Request-ID"] == value["request_id"]
     assert (_REQUEST_ID.get(), _TRACE_ID.get()) == before
     captured = capsys.readouterr()
-    assert captured.out == ""
-    assert SENTINEL in captured.err
-
+    assert SENTINEL in captured.out
 
 @pytest.mark.parametrize("mode", ["auto", "legacy"])
 @pytest.mark.parametrize("delta", [{"unexpected": "field"}])

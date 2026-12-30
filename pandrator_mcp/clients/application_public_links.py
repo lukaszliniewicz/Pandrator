@@ -98,7 +98,6 @@ class ApplicationPublicLinkMethods(ApplicationRequests):
             parameters=parameters,
             body=body,
             idempotency_key=idempotency_key,
-            maximum_body_bytes=_MAX_REQUEST_BYTES,
         )
 
 

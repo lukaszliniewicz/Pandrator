@@ -280,7 +280,6 @@ from .workflow import (
     ExecuteWorkflowPlanInput,
     PlanOrchestratedWorkflowInput,
     PlanWorkflowInput,
-    RunWorkflowInput,
 )
 from .workflow_controls import (
     GetDispatchPreviewInput,
@@ -634,7 +633,6 @@ __all__ = [
     "RenewSpeechOptimizationDispatchBatchInput",
     "RenewMediaEditDispatchBatchInput",
     "ReplaceSubtitleTextInput",
-    "RunWorkflowInput",
     "SelectTakeInput",
     "SubtitleStage",
     "SystemStatusInput",

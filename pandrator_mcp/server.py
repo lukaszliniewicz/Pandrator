@@ -5,8 +5,10 @@ from __future__ import annotations
 import json
 import logging
 import re
+import sys
 import uuid
 from collections.abc import Callable
+from contextlib import suppress
 from typing import Annotated, Any, Literal
 
 from pydantic import Field, TypeAdapter, ValidationError, WithJsonSchema
@@ -106,7 +108,6 @@ from .schemas.workflow_inputs import (
     GetWorkflowInputsInput,
     SelectWorkflowInputInput,
 )
-from .stdout_redirect import stdout_to_stderr
 from .tools import (
     adopt_subtitle_source,
     browse_local_sources,
@@ -193,14 +194,7 @@ def _guarded_call(function, *args, refuse_values: bool = True) -> tuple[str, Any
     request_id = str(uuid.uuid4())
     tokens = begin_request(request_id)
     try:
-        # Some optional ML and Manager dependencies still print diagnostics.
-        # Keep those writes on stderr so they can never become protocol frames,
-        # including on Windows where descriptor rebinding is not sufficient for
-        # every Python stream wrapper. MCP runs synchronous tools on worker
-        # threads; the redirect is shared, so calls from several clients of
-        # one server run side by side instead of one at a time.
-        with stdout_to_stderr():
-            result = function(*args)
+        result = function(*args)
     except PandratorMcpError as error:
         raise _tool_failure(error, request_id) from error
     except (ValueError, re.error) as error:
@@ -220,6 +214,11 @@ def _guarded_call(function, *args, refuse_values: bool = True) -> tuple[str, Any
             request_id,
         ) from error
     finally:
+        # While it serves, the stdio transport sends descriptor 1 to stderr. What a
+        # library printed goes there now, not onto the wire once serving has ended.
+        # A server without a console may have no standard output at all.
+        with suppress(AttributeError, OSError, ValueError):
+            sys.stdout.flush()
         end_request(tokens)
     return request_id, result
 
@@ -349,7 +348,7 @@ def build_server(runtime: McpRuntime):
         from mcp.types import ToolAnnotations
     except ImportError as error:
         raise RuntimeError(
-            "pandrator-mcp requires the pinned mcp==2.2.0 runtime dependency."
+            "pandrator-mcp requires the pinned mcp==2.4.1 runtime dependency."
         ) from error
 
     def registered_tool_schema(name: str) -> dict[str, Any] | None:
@@ -1531,7 +1530,6 @@ def build_server(runtime: McpRuntime):
         available_only: bool = False,
         detail: Literal["summary", "full"] = "summary",
         include_managed_voices: bool = True,
-        refresh: bool = False,
         response_mode: Literal["standard", "structured"] = "standard",
     ) -> dict[str, Any]:
         """Inspect current TTS choices without refreshing service connections."""
@@ -1549,7 +1547,6 @@ def build_server(runtime: McpRuntime):
                 available_only=available_only,
                 detail=detail,
                 include_managed_voices=include_managed_voices,
-                refresh=refresh,
             ),
         )
         return _response(envelope, response_mode)
@@ -1962,7 +1959,7 @@ def build_server(runtime: McpRuntime):
     )
     register_prompts(server)
 
-    # MCP 2.2.0 derives a tool's schema from its flat Python signature and has
+    # The MCP library derives a tool's schema from its flat Python signature and has
     # no public hook for a cross-field constraint. Document the rules without
     # root conditionals that hosts turn into opaque intersection signatures.
     # Strict input validators still enforce every rule at runtime.

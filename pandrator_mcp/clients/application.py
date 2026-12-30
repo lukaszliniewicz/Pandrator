@@ -6,7 +6,6 @@ import hashlib
 import json
 import math
 import os
-import re
 import threading
 import time
 import unicodedata
@@ -29,7 +28,7 @@ from ..errors import (
 from ..network_policy import TargetMode, normalize_origin
 from ..refusals import OPAQUE_CONFLICT_CODES, envelope, safe_details
 from ..request_context import correlation_headers
-from ..schemas.common import IDEMPOTENCY_KEY_PATTERN
+from ..schemas.common import IDEMPOTENCY_KEY as _IDEMPOTENCY_KEY
 from ..targets import ResolvedTarget, TargetBinding
 from ..transport import PinnedAddressAdapter
 from .application_accounts import ApplicationAccountMethods
@@ -55,7 +54,6 @@ LocalBootstrap = Callable[
     str | None,
 ]
 
-_IDEMPOTENCY_KEY = re.compile(IDEMPOTENCY_KEY_PATTERN)
 
 
 def _credential_rejection_message(target: ResolvedTarget) -> str:

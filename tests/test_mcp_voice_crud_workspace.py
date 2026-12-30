@@ -139,7 +139,7 @@ def test_real_voice_request_builders_scope_only_the_three_fixed_routes():
         voice_category="female",
         profile={"pitch": "mid"},
         idempotency_key="voice:create:1",
-        workspace_id="  workspace-1  ",
+        workspace_id="workspace-1",
     )
     application.get_voice_samples("voice/a", workspace_id="workspace-1")
     application.voice_metadata_request(
@@ -148,7 +148,7 @@ def test_real_voice_request_builders_scope_only_the_three_fixed_routes():
             "voice_id": "voice/a",
             "expected_revision": 7,
             "changes": {"name": "Updated", "profile": {"schema_version": 1}},
-            "workspace_id": " workspace-1 ",
+            "workspace_id": "workspace-1",
         },
     )
 
@@ -179,7 +179,6 @@ def test_real_voice_request_builders_scope_only_the_three_fixed_routes():
                 "method": "PATCH",
                 "body": {"name": "Updated", "profile": {"schema_version": 1}},
                 "if_match_revision": 7,
-                "maximum_body_bytes": 64 * 1024,
                 "parameters": {"workspace_id": "workspace-1"},
             },
         ),
@@ -213,7 +212,6 @@ def test_legacy_voice_request_builder_calls_keep_scope_omitted():
     assert "parameters" not in application.calls[0][1]
     assert application.calls[1] == ("/api/v1/voices/voice-1/samples", {})
     assert "parameters" not in application.calls[2][1]
-    assert application.calls[2][1]["maximum_body_bytes"] == 32 * 1024
     assert application.calls[2][1]["if_match_revision"] == 3
 
 

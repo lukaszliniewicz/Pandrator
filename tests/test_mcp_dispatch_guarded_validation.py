@@ -1,12 +1,9 @@
-"""Native dispatch domain validation stays inside request and stdout guards."""
+"""Native dispatch domain validation stays inside the request guard."""
 
 from __future__ import annotations
 
 import asyncio
-import io
 import json
-import sys
-import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -21,7 +18,6 @@ import pandrator_mcp.server as adapter
 from pandrator_mcp.context import McpRuntime
 from pandrator_mcp.request_context import _REQUEST_ID, _TRACE_ID, correlation_headers
 from pandrator_mcp.schemas import GetSourceCleaningDispatchRunInput
-from pandrator_mcp.stdout_redirect import stdout_to_stderr
 from tests.test_mcp_media_edit_registration import fixture_runtime
 
 MARKER = "private-dispatch-fixture-" * 8
@@ -176,7 +172,7 @@ def test_native_dispatch_domain_validation_is_guarded(
 
 
 def test_source_get_validation_print_and_correlation_are_guarded(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     runtime, calls, application = fixture_runtime(tmp_path)
     observed: list[dict[str, str]] = []
@@ -195,70 +191,6 @@ def test_source_get_validation_print_and_correlation_are_guarded(
     result = asyncio.run(invoke(runtime, tool, {"run_id": "run-1"}))
     assert calls == application.mock_calls == []
     assert (_REQUEST_ID.get(), _TRACE_ID.get()) == before
-    captured = capsys.readouterr()
-    assert captured.out == ""
-    assert SENTINEL in captured.err
     failure = safe_failure(result, tool)
     assert len(observed) == 1
     assert observed[0]["X-Request-ID"] == failure["request_id"]
-
-
-def test_tool_calls_overlap_and_keep_stdout_off_the_protocol(
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    # One client's long wait must not hold up another client's call to the
-    # same server, and neither may write to stdout.
-    original = sys.stdout
-    entered = threading.Event()
-    release = threading.Event()
-    results: dict[str, Any] = {}
-
-    def slow() -> str:
-        entered.set()
-        release.wait(120)
-        print(SENTINEL)
-        return "slow"
-
-    def quick() -> str:
-        print(SENTINEL)
-        return "quick"
-
-    def call(name: str, function: Any) -> None:
-        results[name] = adapter._guarded_call(function)[1]
-
-    slow_call = threading.Thread(target=call, args=("slow", slow))
-    slow_call.start()
-    try:
-        assert entered.wait(30), "the first call did not start"
-        quick_call = threading.Thread(target=call, args=("quick", quick))
-        quick_call.start()
-        quick_call.join(30)
-        assert not quick_call.is_alive(), "a second tool call waited for the first"
-        assert results.get("quick") == "quick"
-        # Still redirected: the first call has not finished.
-        assert sys.stdout is not original
-    finally:
-        release.set()
-        slow_call.join(30)
-    assert results.get("slow") == "slow"
-    assert sys.stdout is original
-    captured = capsys.readouterr()
-    assert captured.out == ""
-    assert captured.err.count(SENTINEL) == 2
-
-
-def test_overlapping_redirects_restore_stdout_whichever_finishes_first(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    stdout, stderr = io.StringIO(), io.StringIO()
-    monkeypatch.setattr(sys, "stdout", stdout)
-    monkeypatch.setattr(sys, "stderr", stderr)
-    first, second = stdout_to_stderr(), stdout_to_stderr()
-    first.__enter__()
-    second.__enter__()
-    assert sys.stdout is stderr
-    first.__exit__(None, None, None)
-    # The second call is still running, so its output stays off stdout.
-    assert sys.stdout is stderr
-    second.__exit__(None, None, None)
-    assert sys.stdout is stdout

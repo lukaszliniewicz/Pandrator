@@ -43,7 +43,7 @@ from .generation import (
     update_generation_segments,
 )
 from .guidance import explain_system
-from .inventory import describe_parameters, list_artifacts, provider_status, voice_catalog
+from .inventory import describe_parameters, list_artifacts, provider_status
 from .manager import (
     control_runtime,
     execute_component_plan,
@@ -146,6 +146,7 @@ from .voice_lifecycle import (
     transcribe_voice_sample,
     update_catalog_voice_metadata,
     update_voice_collection,
+    voice_catalog,
     voice_catalog_capabilities,
 )
 from .voice_setup import (

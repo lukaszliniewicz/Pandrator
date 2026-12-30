@@ -8,6 +8,7 @@ from typing import Any, Literal
 from urllib.parse import quote
 
 from .application_project_sounds import ApplicationProjectSoundMethods
+from .application_requests import workspace_parameters as _workspace_parameters
 from .application_sound_validation import (
     _AUDIO_EXTENSIONS,
     MAX_AUDIO_IMPORT_BYTES,
@@ -23,9 +24,6 @@ from .application_sound_validation import (
 )
 from .application_sound_validation import (
     revision as _revision,
-)
-from .application_sound_validation import (
-    workspace_parameters as _workspace_parameters,
 )
 
 _SOUND_UPDATE_FIELDS = frozenset({"name", "tags", "archived", "preferred_variant_id"})
@@ -238,7 +236,6 @@ class ApplicationSoundMethods(ApplicationProjectSoundMethods):
             "method": "POST",
             "body": body,
             "idempotency_key": _idempotency_key(idempotency_key),
-            "maximum_body_bytes": 16 * 1024,
         }
         scope_parameters = _workspace_parameters(workspace_id)
         if scope_parameters:
@@ -279,7 +276,6 @@ class ApplicationSoundMethods(ApplicationProjectSoundMethods):
             "method": "PATCH",
             "body": body,
             "idempotency_key": _idempotency_key(idempotency_key),
-            "maximum_body_bytes": 16 * 1024,
         }
         scope_parameters = _workspace_parameters(workspace_id)
         if scope_parameters:

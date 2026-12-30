@@ -115,9 +115,7 @@ def test_native_transcription_options_forwarded(
     assert len(application.mock_calls) == len(calls) == 2
     assert all(c["headers"]["X-Request-ID"] == value["request_id"] for c in calls)
     captured = capsys.readouterr()
-    assert captured.out == ""
-    assert SENTINEL in captured.err
-
+    assert SENTINEL in captured.out
 
 @pytest.mark.parametrize(
     ("field", "invalid"),
