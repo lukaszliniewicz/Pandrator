@@ -7,10 +7,14 @@ from types import SimpleNamespace
 from typing import Any
 from urllib.parse import urlsplit
 
+from sqlalchemy import select
+
 from ..credentials.credentials import is_sensitive_field
 from ..db import models as m
+from ..jobs.agentic_runs import stable_payload_hash
 from ..providers.provider_settings import build_llm_settings
 from ..settings.settings_policy import RevisionConflict
+from .finished_units import FinishedUnits
 from .speech_plan_workspace import (
     preparation_guard,
     prepare_speech_plan,
@@ -86,6 +90,40 @@ def _model_runs_here(llm_settings: Any, model: str) -> bool:
     return details["provider_key"] == "ollama"
 
 
+def _request_shape(settings: dict[str, Any], llm_settings: Any, model: str) -> list[Any]:
+    """What shapes every request to the model, beside the unit itself."""
+    from pandrator.logic import llm_handler
+
+    from ..providers.tts_optimization import speech_optimization_mode
+    from .speech_planning import SPEECH_PROMPT_REVISION
+
+    details = llm_handler._resolve_model_request_details(model, llm_settings)
+    return [
+        SPEECH_PROMPT_REVISION,
+        details["model"],
+        details["request_overrides"].get("api_base"),
+        llm_handler._request_reasoning_effort(details["model_record"], llm_settings),
+        speech_optimization_mode(settings),
+        settings.get("speech_plan_min_retention"),
+    ]
+
+
+def _book_what_ended_jobs_spent(
+    handlers: Any, session_id: str, usage_settings: dict[str, Any], finished: FinishedUnits
+) -> None:
+    """A job that was ended from outside had no time to enter its costs."""
+    spent = finished.spent_by_job()
+    with handlers.database.snapshot_session() as session:
+        booked = set(
+            session.scalars(select(m.UsageEvent.job_id).where(m.UsageEvent.job_id.in_(spent)))
+        )
+    for job_id, usage in spent.items():
+        if job_id not in booked:
+            handlers.usage.record(
+                session_id, "tts_optimization", usage_settings, usage, job_id=job_id
+            )
+
+
 def enqueue_speech_preparation(
     services,
     session,
@@ -101,8 +139,6 @@ def enqueue_speech_preparation(
     resource_keys: list[str],
 ) -> dict[str, Any]:
     """Reserve one worker job inside the route's idempotent write transaction."""
-    from sqlalchemy import select
-
     from ..sources.source_management import assert_session_idle
 
     record = session.get(m.SessionRecord, session_id)
@@ -275,6 +311,13 @@ def run_speech_preparation(
                 "The language model changed while the job waited and now runs on this "
                 "computer. Prepare the speech plan again."
             )
+    shape = _request_shape(settings, llm_settings, model)
+    request_keys = [
+        stable_payload_hash([shape, text, language, voice, resolve_known(text, language)])
+        for text, language, voice in zip(texts, languages, voice_languages, strict=True)
+    ]
+    finished = FinishedUnits(handlers.files.session_dir(session_id), job_id, request_keys)
+    completed_units = finished.completed()
     plans: dict[int, dict[str, Any]] = {}
     captured_usage: dict[str, dict[str, Any]] = {}
 
@@ -286,6 +329,7 @@ def run_speech_preparation(
 
     def capture_usage(key: str, value: dict[str, Any]) -> None:
         captured_usage[key] = dict(value)
+        finished.add(value)
 
     prior_fallbacks = sum(
         1
@@ -294,12 +338,18 @@ def run_speech_preparation(
     )
     if prior_fallbacks:
         progress(0.04, replan_passages_message(prior_fallbacks))
-    progress(0.05, "Optimizing final speech units")
+    progress(
+        0.05,
+        f"Going on after {len(completed_units)} of {len(texts)} speech units"
+        if completed_units
+        else "Optimizing final speech units",
+    )
     usage_settings = {
         **settings,
         "tts_optimization_model": model,
         "llm_provider_configs": llm_settings.provider_configs,
     }
+    _book_what_ended_jobs_spent(handlers, session_id, usage_settings, finished)
     try:
         try:
             optimized, usage = optimize_texts(
@@ -313,6 +363,7 @@ def run_speech_preparation(
                 known_pronunciation_resolver=resolve_known if apply_reviewed else None,
                 languages=languages,
                 voice_languages=voice_languages,
+                completed_units=completed_units,
                 on_unit_completed=capture_usage,
             )
         except Exception as error:
@@ -397,6 +448,7 @@ def run_speech_preparation(
             prepared=prepared,
             owning_job_id=job_id,
         )
+    finished.forget()
     fallback_count = sum(
         1
         for plan in plans.values()

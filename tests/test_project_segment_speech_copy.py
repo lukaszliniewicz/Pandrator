@@ -403,10 +403,12 @@ def test_forged_segment_graph_fails_before_staging(design, monkeypatch):
                 with pytest.raises(ProjectCopyError) as caught:
                     publisher.publish_project_copy_rows(
                         session,
-                        invalid,
-                        cast(StagedProjectFiles, object()),
-                        copy_id=new_id(),
-                        created_by_user_id=c.f.users.alice_id,
+                        publisher.prepare_project_copy(
+                            invalid,
+                            cast(StagedProjectFiles, object()),
+                            copy_id=new_id(),
+                            created_by_user_id=c.f.users.alice_id,
+                        ),
                     )
                 assert caught.value.code == "copy_graph_invalid", defect
                 assert session.scalar(select(func.count()).select_from(m.Project)) == before
@@ -542,10 +544,12 @@ def test_current_recorded_segment_copy_and_recopy_keep_owned_audio_and_saved_cho
                 with pytest.raises(ProjectCopyError):
                     publisher.publish_project_copy_rows(
                         session,
-                        invalid,
-                        cast(StagedProjectFiles, object()),
-                        copy_id=new_id(),
-                        created_by_user_id=users.alice_id,
+                        publisher.prepare_project_copy(
+                            invalid,
+                            cast(StagedProjectFiles, object()),
+                            copy_id=new_id(),
+                            created_by_user_id=users.alice_id,
+                        ),
                     )
 
     # A second current copy consumes its own frozen recorded evidence, not runs.

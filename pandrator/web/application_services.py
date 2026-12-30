@@ -56,6 +56,7 @@ from .subtitles.subtitle_review import SubtitleReviewService
 from .subtitles.subtitle_review_mutations import SubtitleReviewMutationService
 from .transcription.quick_transcription import QuickTranscriptionService
 from .voices.pronunciations import PronunciationLibrary
+from .workflow.running_work import RunningWork
 from .workflow.workflow_handlers import WorkflowHandlers
 from .workflow.workflow_plans import WorkflowExecutionPlanService
 from .workflow.workflows import WorkflowService
@@ -107,6 +108,7 @@ class ApplicationServices:
     chunk_uploads: ChunkUploadService
     startup_maintenance: StartupMaintenance
     library_tasks: LibraryTasks
+    running_work: RunningWork
     subtitle_review: SubtitleReviewService
     subtitle_evidence: SubtitleEvidenceService
     dispatch: DispatchRunService
@@ -335,6 +337,7 @@ class ApplicationServices:
                 chunk_uploads=chunk_uploads,
                 startup_maintenance=startup_maintenance,
                 library_tasks=library_tasks,
+                running_work=RunningWork(database, jobs, generation, library_tasks),
                 subtitle_review=subtitle_review,
                 subtitle_evidence=subtitle_evidence,
                 dispatch=dispatch,

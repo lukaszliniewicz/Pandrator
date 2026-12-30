@@ -985,74 +985,105 @@ def _insert(session: Session, table: str, rows: list[dict[str, Any]]) -> None:
             session.execute(_TABLES[table].insert(), chunk)
 
 
-def publish_project_copy_rows(
-    session: Session,
+@dataclass(frozen=True, slots=True)
+class PreparedProjectCopy:
+    """The rows of a copy with their new identities, checked and ready to be written."""
+
+    rows: dict[str, list[dict[str, Any]]]
+    identities: dict[str, str]
+    by_id: dict[str, dict[str, dict[str, Any]]]
+    files: tuple[str, ...]
+    connections: list[dict[str, Any]]
+    source_id: str
+    source_project_id: str
+    workspace_id: str
+    name: str
+    fingerprint: str
+    created_by_user_id: str
+
+
+def prepare_project_copy(
     snapshot: ProjectCopySnapshot,
     staged: StagedProjectFiles,
     *,
     copy_id: str,
     created_by_user_id: str,
-) -> ProjectCopyResult:
-    """Insert a validated graph; the caller owns its immediate writer and result."""
-    if not _uuid(copy_id):
+) -> PreparedProjectCopy:
+    """Check the whole graph and give it new identities, without the database.
+
+    The snapshot does not change any more, so nobody has to wait for this: a large
+    project takes seconds, and the writer is free meanwhile.
+    """
+    if not _uuid(copy_id) or not _identifier(created_by_user_id):
         raise _invalid()
+    rows, by_id, all_ids = _decode(snapshot)
+    state = json.loads(snapshot.state_json)
+    _root, source_id = _references(
+        rows,
+        by_id,
+        snapshot,
+        allow_null_inputs=True,
+        allow_segment_references=True,
+        allow_saved_selections=True,
+    )
+    if (
+        type(snapshot.name) is not str
+        or not snapshot.name
+        or snapshot.name != snapshot.name.strip()
+        or len(snapshot.name) > 255
+    ):
+        raise _invalid()
+    identities = {
+        old_id: copy_identity(copy_id, table, old_id)
+        for table in _ID_TABLES
+        for old_id in by_id[table]
+    }
+    if len(set(identities.values())) != len(identities) or set(identities.values()) & all_ids:
+        raise _invalid()
+    proofs = _staging(snapshot, staged, by_id, copy_id)
+    prepared = _prepare(rows, identities, proofs, snapshot, source_id, created_by_user_id, copy_id)
+    connections = state["destination_connections"]
+    mapped_bindings = [
+        {
+            **binding,
+            "targets": [
+                {**target, "session_id": identities[target["session_id"]]}
+                for target in binding["targets"]
+            ],
+        }
+        for binding in connections
+    ]
+    mapped_state = {**state, "rows": prepared, "destination_connections": mapped_bindings}
+    validate_connection_state(mapped_state, prepared)
+    return PreparedProjectCopy(
+        prepared,
+        identities,
+        by_id,
+        tuple(file.relative_path for file in proofs.values()),
+        connections,
+        source_id,
+        snapshot.source_project_id,
+        snapshot.destination_workspace_id,
+        snapshot.name,
+        snapshot.fingerprint,
+        created_by_user_id,
+    )
+
+
+def publish_project_copy_rows(session: Session, copy: PreparedProjectCopy) -> ProjectCopyResult:
+    """Insert a prepared copy; the caller owns its immediate writer and result."""
     with session.no_autoflush:
-        rows, by_id, all_ids = _decode(snapshot)
-        state = json.loads(snapshot.state_json)
-        _root, source_id = _references(
-            rows,
-            by_id,
-            snapshot,
-            allow_null_inputs=True,
-            allow_segment_references=True,
-            allow_saved_selections=True,
-        )
-        bindings = state["destination_connections"]
-        validate_current_connections(session, snapshot.destination_workspace_id, bindings)
-        if (
-            type(snapshot.name) is not str
-            or not snapshot.name
-            or snapshot.name != snapshot.name.strip()
-            or len(snapshot.name) > 255
-        ):
+        prepared, identities, by_id = copy.rows, copy.identities, copy.by_id
+        source_id = copy.source_id
+        validate_current_connections(session, copy.workspace_id, copy.connections)
+        if session.scalar(select(m.User.id).where(m.User.id == copy.created_by_user_id)) is None:
             raise _invalid()
         if (
-            not _identifier(created_by_user_id)
-            or session.scalar(select(m.User.id).where(m.User.id == created_by_user_id)) is None
-        ):
-            raise _invalid()
-        if (
-            session.scalar(
-                select(m.Workspace.id).where(m.Workspace.id == snapshot.destination_workspace_id)
-            )
+            session.scalar(select(m.Workspace.id).where(m.Workspace.id == copy.workspace_id))
             is None
         ):
             raise _invalid()
-        identities = {
-            old_id: copy_identity(copy_id, table, old_id)
-            for table in _ID_TABLES
-            for old_id in by_id[table]
-        }
-        if len(set(identities.values())) != len(identities) or set(identities.values()) & all_ids:
-            raise _invalid()
-        proofs = _staging(snapshot, staged, by_id, copy_id)
-        prepared = _prepare(
-            rows, identities, proofs, snapshot, source_id, created_by_user_id, copy_id
-        )
-        mapped_bindings = [
-            {
-                **binding,
-                "targets": [
-                    {**target, "session_id": identities[target["session_id"]]}
-                    for target in binding["targets"]
-                ],
-            }
-            for binding in bindings
-        ]
-        mapped_state = {**state, "rows": prepared, "destination_connections": mapped_bindings}
-        validate_connection_state(mapped_state, prepared)
-        # Collision checks, JSON-reference validation and every proof check finish
-        # before the first INSERT. No partially prepared root can escape them.
+        # Every collision is found before the first INSERT.
         for table in _ID_TABLES:
             model = _MODELS[table]
             for chunk in _chunks(identities[old_id] for old_id in by_id[table]):
@@ -1068,7 +1099,7 @@ def publish_project_copy_rows(
                 is not None
             ):
                 raise _invalid()
-        for chunk in _chunks(file.relative_path for file in proofs.values()):
+        for chunk in _chunks(copy.files):
             if (
                 session.scalar(
                     select(m.Artifact.id).where(m.Artifact.relative_path.in_(chunk)).limit(1)
@@ -1083,7 +1114,7 @@ def publish_project_copy_rows(
         _insert(session, "sessions", children)
         session.execute(
             update(_TABLES["projects"])
-            .where(m.Project.id == identities[snapshot.source_project_id])
+            .where(m.Project.id == identities[copy.source_project_id])
             .values(source_session_id=identities[source_id])
         )
         _insert(session, "documents", prepared["documents"])
@@ -1203,10 +1234,10 @@ def publish_project_copy_rows(
             _insert(session, table, prepared[table])
         group = prepared["translation_projects"]
         return ProjectCopyResult(
-            identities[snapshot.source_project_id],
+            identities[copy.source_project_id],
             identities[source_id],
             group[0]["id"] if group else None,
-            snapshot.destination_workspace_id,
-            snapshot.name,
-            snapshot.fingerprint,
+            copy.workspace_id,
+            copy.name,
+            copy.fingerprint,
         )

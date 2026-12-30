@@ -426,9 +426,10 @@ def generate_sound(
         progress("generate", 0, 1)
     if before_io is not None:
         before_io()
+    limit = processing.generation_seconds(canonical_request["duration_seconds"], backend)
     processing._run_child(
         command,
-        dict(settings),
+        {"audio_cpp_timeout_seconds": limit, **settings},
         cancel_event,
         run_func,
         purpose="generation",

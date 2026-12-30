@@ -4,10 +4,13 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+from pandrator.web.jobs import job_heartbeat
 from pandrator.web.jobs.job_heartbeat import JobHeartbeat
 
 
-def test_a_late_report_of_a_slower_worker_does_not_take_the_progress_back() -> None:
+def test_a_late_report_of_a_slower_worker_does_not_take_the_progress_back(monkeypatch) -> None:
+    # All in one interval, however long the computer pauses between them.
+    monkeypatch.setattr(job_heartbeat, "time", SimpleNamespace(monotonic=lambda: 100.0))
     stored: list[tuple[float | None, str | None]] = []
 
     def heartbeat(*_args, progress=None, detail=None, **_more) -> bool:

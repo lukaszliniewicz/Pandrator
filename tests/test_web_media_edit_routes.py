@@ -1,5 +1,6 @@
 import tempfile
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from sqlalchemy import select
@@ -9,6 +10,17 @@ from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
 from pandrator.web.db.models import ApiIdempotency, Job, SessionSource, SourceAsset
 from pandrator.web.settings.settings_policy import stable_hash
+
+
+def active_revision(media_edit, **values):
+    """Let the project have an active revision without preparing a recording."""
+    revision = {"revision_number": 1, "reviewed": True, "cues": [], "keep_ranges_json": []}
+    revision.update(values)
+    return patch.object(
+        media_edit,
+        "_plan",
+        side_effect=lambda *_asked: (SimpleNamespace(id="plan"), SimpleNamespace(**revision)),
+    )
 
 
 class MediaEditProposalRouteTests(unittest.TestCase):
@@ -24,11 +36,7 @@ class MediaEditProposalRouteTests(unittest.TestCase):
             },
         )
         job_ids = []
-        with patch.object(
-            self.extension["media_edit"],
-            "state",
-            return_value={"plan": {"revision": 1, "reviewed": True}},
-        ):
+        with active_revision(self.extension["media_edit"]):
             for subtitles_only in (True, False):
                 response = self.client.post(
                     f"/api/v1/sessions/{self.session.id}/media-edit/render",
@@ -148,11 +156,7 @@ class MediaEditProposalRouteTests(unittest.TestCase):
         self.assertEqual("canceled", services.jobs.get(job.id).status)
 
     def test_model_override_is_job_local_and_hashed(self):
-        with patch.object(
-            self.extension["media_edit"],
-            "state",
-            return_value={"plan": {"revision": 1}},
-        ):
+        with active_revision(self.extension["media_edit"], reviewed=False):
             response = self.client.post(
                 f"/api/v1/sessions/{self.session.id}/media-edit/propose",
                 json={
@@ -315,11 +319,8 @@ class MediaEditProposalRouteTests(unittest.TestCase):
     def test_failed_detached_prepare_releases_reservation_for_same_key_retry(self):
         endpoint = f"/api/v1/sessions/{self.session.id}/media-edit/prepare"
         headers = {"X-CSRF-Token": self.csrf, "Idempotency-Key": "prepare-contract-retry"}
-        with (
-            patch.object(self.extension["media_edit"], "state", return_value={"plan": None}),
-            patch.object(
-                self.extension["media_edit"], "prepare", side_effect=ValueError("fixture rejected")
-            ),
+        with patch.object(
+            self.extension["media_edit"], "prepare", side_effect=ValueError("fixture rejected")
         ):
             failed = self.client.post(endpoint, json={}, headers=headers)
         self.assertEqual(422, failed.status_code, failed.get_json())
@@ -332,9 +333,10 @@ class MediaEditProposalRouteTests(unittest.TestCase):
                     )
                 )
             )
-        result = {"plan": {"plan_id": "fixture-plan", "revision": 1}}
+        plan = {"plan_id": "fixture-plan", "revision": 1, "revision_id": "fixture-revision"}
+        result = {"plan": plan}
         with (
-            patch.object(self.extension["media_edit"], "state", return_value={"plan": None}),
+            patch.object(self.extension["media_edit"], "state", return_value=result) as state,
             patch.object(self.extension["media_edit"], "prepare", return_value=result) as prepare,
         ):
             success = self.client.post(endpoint, json={}, headers=headers)
@@ -346,6 +348,7 @@ class MediaEditProposalRouteTests(unittest.TestCase):
         self.assertEqual(201, replay.status_code, replay.get_json())
         self.assertEqual("true", replay.headers["Idempotency-Replayed"])
         self.assertEqual(result, replay.get_json())
+        state.assert_called_once_with(self.session.id, "fixture-revision")
         prepare.assert_called_once_with(self.session.id, force=False, keep_cuts=True)
 
     def test_saving_changed_cuts_ends_the_review_that_a_render_needs(self):
@@ -382,18 +385,34 @@ class MediaEditProposalRouteTests(unittest.TestCase):
             response = self.client.put(
                 endpoint,
                 json={"keep_ranges": [{"start_ms": 3000, "end_ms": end_ms}], **review},
-                headers={"X-CSRF-Token": self.csrf, "If-Match": f'"{revision}"'},
+                headers={
+                    "X-CSRF-Token": self.csrf,
+                    "If-Match": f'"{revision}"',
+                    "Idempotency-Key": f"save-{revision}-{end_ms}",
+                },
             )
             self.assertEqual(200, response.status_code, response.get_json())
-            return response.get_json()["plan"]
+            plan = response.get_json()["plan"]
+            self.assertEqual(f'"{plan["revision"]}"', response.headers["ETag"])
+            return plan
 
         with patch.object(self.extension["media_edit"], "duration_probe", return_value=5000):
             prepared = self.client.post(
                 f"{endpoint}/prepare", json={}, headers={"X-CSRF-Token": self.csrf}
             )
         self.assertEqual(201, prepared.status_code, prepared.get_json())
-        reviewed = save(prepared.get_json()["plan"]["revision"], 5000, reviewed=True)
+        revision = prepared.get_json()["plan"]["revision"]
+        reviewed = save(revision, 5000, reviewed=True)
         self.assertTrue(reviewed["reviewed"])
+        with self.extension["database"].session() as db:
+            receipt = db.scalar(
+                select(ApiIdempotency).where(ApiIdempotency.operation_id == "updateMediaEdit")
+            )
+            self.assertEqual(
+                {"session_id": self.session.id, "answered_revision_id": reviewed["revision_id"]},
+                receipt.response_json,
+            )
+        self.assertEqual(reviewed, save(revision, 5000, reviewed=True))
         # A plain Save in the editor says nothing about a review.
         changed = save(reviewed["revision"], 4000)
         self.assertFalse(changed["reviewed"])

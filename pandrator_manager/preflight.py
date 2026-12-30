@@ -142,6 +142,21 @@ class HostPreflight:
         additional_disk_bytes: int = 0,
     ) -> tuple[PreflightCheck, ...]:
         checks: list[PreflightCheck] = []
+        if (
+            any(task.id == "pandrator:activate" for task in tasks)
+            and (self.context.layout.data / "restore" / "ready.json").is_file()
+        ):
+            # An update that fails puts back its copy of the present library.
+            checks.append(
+                PreflightCheck(
+                    code="library.restore_waiting",
+                    status="error",
+                    message=(
+                        "A restored library waits to take its place. "
+                        "Restart Pandrator first, then update it."
+                    ),
+                )
+            )
         detected_compute = detect_compute(self.context)
         mutating_components = {str(task.component_id) for task in tasks if task.component_id}
         estimated_disk = sum(task.estimated_disk_bytes for task in tasks) + max(

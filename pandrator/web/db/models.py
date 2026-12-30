@@ -26,7 +26,7 @@ from sqlalchemy import (
     select,
     text,
 )
-from sqlalchemy.orm import Mapped, column_property, mapped_column
+from sqlalchemy.orm import Mapped, column_property, mapped_column, object_session
 
 from ..accounts.actor_models import AuditActorRecord as AuditActorRecord
 from ..accounts.actor_models import JobActorRecord as JobActorRecord
@@ -1106,8 +1106,13 @@ class MediaEditPlanRevision(Base):
     keep_ranges_json: Mapped[list[dict[str, Any]]] = mapped_column(
         JSON, nullable=False, default=list
     )
+    # Up to 2 MB, and most readers of a revision want only its number: read when asked for.
     cues_json: Mapped[list[dict[str, Any]]] = mapped_column(
-        PackedJSON(whole=True), nullable=False, default=list
+        PackedJSON(whole=True), nullable=False, default=list, deferred=True
+    )
+    # The revision that holds the cues, if this one changed only the cuts. See ``cues``.
+    cues_revision_id: Mapped[str | None] = mapped_column(
+        ForeignKey("media_edit_plan_revisions.id"), index=True
     )
     evidence_json: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
     operation_json: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
@@ -1120,6 +1125,14 @@ class MediaEditPlanRevision(Base):
     __table_args__ = (
         UniqueConstraint("plan_id", "revision_number", name="uq_media_edit_plan_revision"),
     )
+
+    @property
+    def cues(self) -> list[dict[str, Any]]:
+        holder: MediaEditPlanRevision | None = self
+        if self.cues_revision_id is not None:
+            session = object_session(self)
+            holder = session.get(type(self), self.cues_revision_id) if session else None
+        return list(holder.cues_json or []) if holder is not None else []
 
 
 class GenerationRun(Base):

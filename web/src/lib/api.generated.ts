@@ -2165,6 +2165,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/running-work": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What is running, for the Manager */
+        get: operations["listRunningWork"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/running-work/continue": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Go on after all, when Pandrator was not ended */
+        post: operations["continueRunningWork"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/running-work/pause": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Take no new jobs and pause recordings, before Pandrator is ended */
+        post: operations["pauseRunningWork"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/rvc/convert": {
         parameters: {
             query?: never;
@@ -5248,6 +5299,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/translation-projects/{projectId}/exports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The ZIPs that were made of a project's exports */
+        get: operations["listTranslationProjectExports"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/translation-projects/{projectId}/exports/{artifactId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete such a ZIP; the exports in it stay */
+        delete: operations["deleteTranslationProjectExport"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/translation-projects/{projectId}/operations/preview": {
         parameters: {
             query?: never;
@@ -6109,7 +6194,7 @@ export interface components {
             api_version?: string;
             /**
              * Application Version
-             * @default 0.23.0
+             * @default 0.23.1
              */
             application_version?: string;
             /** Canonical Origin */
@@ -9203,6 +9288,13 @@ export interface components {
             schema_version: 1;
             truncated: boolean;
         };
+        /** PauseRunningWork */
+        PauseRunningWork: {
+            /** Goes On */
+            goes_on: boolean;
+            /** Hold Seconds */
+            hold_seconds: number;
+        };
         /** PdfCropInput */
         PdfCropInput: {
             /** Original Page */
@@ -9638,6 +9730,20 @@ export interface components {
         ProjectExportBundleRequest: {
             /** Expected Manifest Digest */
             expected_manifest_digest: string;
+        };
+        /** ProjectExportFile */
+        ProjectExportFile: {
+            /** Artifact Id */
+            artifact_id: string;
+            /** Created At */
+            created_at: string;
+            /** Size Bytes */
+            size_bytes: number;
+        };
+        /** ProjectExportFiles */
+        ProjectExportFiles: {
+            /** Items */
+            items: components["schemas"]["ProjectExportFile"][];
         };
         /** ProjectFolderCreateRequest */
         ProjectFolderCreateRequest: {
@@ -10531,6 +10637,26 @@ export interface components {
              * @enum {string}
              */
             via: "browser" | "token" | "link";
+        };
+        /** RunningWorkItem */
+        RunningWorkItem: {
+            /** Kind */
+            kind: string;
+            /** Label */
+            label: string;
+            /** Note */
+            note: string | null;
+            /** Pauses */
+            pauses: boolean;
+            /** Progress */
+            progress: number;
+            /** Project */
+            project: string | null;
+        };
+        /** RunningWorkList */
+        RunningWorkList: {
+            /** Items */
+            items: components["schemas"]["RunningWorkItem"][];
         };
         /** RuntimeTranscriptionSelection */
         RuntimeTranscriptionSelection: {
@@ -19775,6 +19901,91 @@ export interface operations {
                         state: "running" | "completed" | "unknown";
                     };
                 };
+            };
+        };
+    };
+    listRunningWork: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What a stop would interrupt */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunningWorkList"];
+                };
+            };
+            /** @description Only the Manager of this computer may ask */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    continueRunningWork: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What a stop would interrupt */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunningWorkList"];
+                };
+            };
+            /** @description Only the Manager of this computer may ask */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    pauseRunningWork: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PauseRunningWork"];
+            };
+        };
+        responses: {
+            /** @description What a stop would interrupt */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunningWorkList"];
+                };
+            };
+            /** @description Only the Manager of this computer may ask */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -29387,6 +29598,72 @@ export interface operations {
             };
             /** @description Invalid project request */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    listTranslationProjectExports: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The ZIPs of this project */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectExportFiles"];
+                };
+            };
+            /** @description Project or ZIP not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    deleteTranslationProjectExport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+                artifactId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The ZIPs of this project */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectExportFiles"];
+                };
+            };
+            /** @description Project or ZIP not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The ZIP is in use */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

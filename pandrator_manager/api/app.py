@@ -7,6 +7,7 @@ import html
 import logging
 import threading
 import time
+from contextlib import nullcontext
 from functools import partial, wraps
 from io import BytesIO
 from pathlib import Path
@@ -31,6 +32,7 @@ from werkzeug.middleware.proxy_fix import ProxyFix
 from .._version import __version__
 from ..application import ManagerApplication
 from ..application_runtime import ApplicationRuntime
+from ..application_work import WAIT_SECONDS, concerns_pandrator
 from ..auth import (
     ManagerAutomationRateLimiter,
     ManagerAutomationService,
@@ -177,6 +179,7 @@ def create_api(
         environment=application_environment,
         shutdown_event=api_shutdown,
     )
+    application.planner.running_work = application_runtime.work.items
     # Keys of requests to stop something that have no answer yet.
     arrived: set[str] = set()
     arrival_lock = threading.Lock()
@@ -1080,10 +1083,25 @@ def create_api(
     def application_start():
         return jsonify(application_runtime.start())
 
+    @api.get("/v1/application/work")
+    def application_work():
+        """What a stop would interrupt, so that a person can decide."""
+        return jsonify(items=application_runtime.work.items(), wait_seconds=WAIT_SECONDS)
+
+    @api.post("/v1/application/work/end-wait")
+    @partial(idempotent, lock=ending_lock)
+    def application_end_wait():
+        application_runtime.work.hurry()
+        return jsonify(status="ending")
+
+    def stop_without_waiting() -> None:
+        supervisor.request_stop(PANDRATOR_SERVICE_STOP_ORDER)
+        application_runtime.work.hurry()
+
     @api.post("/v1/application/stop")
     @partial(
         idempotent,
-        before=lambda: supervisor.request_stop(PANDRATOR_SERVICE_STOP_ORDER),
+        before=stop_without_waiting,
     )
     def application_stop():
         return jsonify(application_runtime.stop())
@@ -1340,6 +1358,18 @@ def create_api(
             )
         requested = list(dict.fromkeys(requested))
         selected = tuple(requested) or tuple(service.id for service in snapshot)
+        interrupts = action in {"stop", "restart"} and {
+            PANDRATOR_API_SERVICE,
+            *PANDRATOR_WORKER_SERVICES,
+        }.intersection(selected)
+        with (
+            application_runtime.work.paused(goes_on=action == "restart")
+            if interrupts
+            else nullcontext()
+        ):
+            return perform_runtime_action(action, selected)
+
+    def perform_runtime_action(action: str, selected: tuple[str, ...]):
         stopped: list[str] = []
         if action in {"start", "restart"} and {
             PANDRATOR_API_SERVICE,
@@ -1457,6 +1487,8 @@ def create_api(
 
     def end_requested_starts() -> None:
         selected = RuntimeRequest.model_validate(request.get_json(silent=True) or {}).service_ids
+        if concerns_pandrator(selected):
+            application_runtime.work.hurry()
         services = application.store.list_services()
         known = {
             *(service.id for service in services),

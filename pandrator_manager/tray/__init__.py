@@ -18,6 +18,7 @@ from typing import NotRequired, TypedDict, TypeVar
 
 import requests
 
+from ..application_work import in_words
 from ..client import ManagerClient, ManagerUnavailable
 from ..context import WorkspaceLayout
 from ..desktop import host_process_environment, notify_desktop, open_desktop_url
@@ -548,6 +549,18 @@ class TrayApplication:
         )
 
     def _stop_pandrator(self) -> None:
+        work = self._with_reconnect(lambda client: client.running_work())
+        lost = [in_words(item) for item in work if not item.get("pauses")]
+        if lost:
+            # A menu cannot ask, and this would have to be started again.
+            self.notify(
+                "Pandrator is busy",
+                f"{', '.join(lost)}. Stop it in the Manager if this may be broken off.",
+            )
+            self._open_recovery_now()
+            return
+        if work:
+            self.notify("Pandrator is stopping", "It ends after the present passage.")
         idempotency_key = str(uuid.uuid4())
         self._with_reconnect(
             lambda client: client.application(

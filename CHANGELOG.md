@@ -3,12 +3,12 @@
 What changed for people who use Pandrator. Every release has its own notes, with the downloads, on
 [GitHub Releases](https://github.com/lukaszliniewicz/Pandrator/releases); this page keeps the last versions.
 
-## [0.23.0](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.23.0)
+## [0.23.1](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.23.1)
 
 ### Updating
 
-- **Versions.** Pandrator 0.23.0 and MCP 0.9.17. Manager 0.9.43 is unchanged.
-- **The database** gets new indexes at the first start. 0.22 and older cannot open the data folder afterwards.
+- **Versions.** Pandrator 0.23.1 and Manager 0.9.44. MCP 0.9.17 is unchanged.
+- **The database** changes at the first start: large copies in it are stored compressed from then on. 0.23.0 and older cannot open the data folder afterwards.
 
 ### Backup
 
@@ -28,10 +28,21 @@ What changed for people who use Pandrator. Every release has its own notes, with
 - **A project with several languages** can be deleted completely: its source goes when the last language has gone.
 - If the trash empties itself, that now includes sources that are moved there from now on.
 - **A deleted voice** leaves nothing behind: its recordings, transcripts and the raw uploads go with it. What earlier versions left is removed too.
+- **Discarded sounds and music**, up to 100 MB each, are deleted within the hour. A sound that any version of a project's sounds uses stays.
+- **Assistants' plans** are deleted a month after they ran, and after a day if nobody confirmed them: each holds the whole work it describes, and 800 of them took 330 MB in one library. Sign-ins, visits through links and tokens that ended more than a month ago go too, as do the pieces of waveform the recording editor draws.
+- **Editing a recording** stored all captions again with every moved cut, about 2 MB for a two-hour recording. They are stored once now. Saving also answers in half the time, and holds everybody else up for less than a tenth of a second instead of a whole one.
+- **Old versions** go by themselves: every update left the whole version before it, 2 to 3 GB of Pandrator each time, and a speech model you removed gave its room back only when the engine was uninstalled. A removed model now frees its space at once; the previous Pandrator stays for a day. Old downloads, what interrupted installations left and endless logs go too.
 - **Transcriptions** no longer leave their working sound in the project, about 115 MB for each hour of recording and as much again with separated voices. What earlier versions left goes after a week.
 
 ### Work that was interrupted
 
+- **Stopping, restarting or updating Pandrator** no longer breaks off a narration. It pauses at the end of the passage that is being spoken, and goes on by itself after a restart or an update. After a stop you go on with it when you like. The Manager names the work in progress first, and says what would have to be started again, for example an export.
+- **Preparing a long speech plan** goes on after an interruption instead of starting, and costing, anew. Only passages whose text, voice notes, model or mode changed are planned again.
+- **A speech or sound model** of several gigabytes that Pandrator downloads goes on after a broken connection, a stop or a restart, instead of starting again. Whether the disk has room for it is said before the first byte.
+- **A long song on the processor** may take longer than an hour: it was ended after 60 minutes, and nothing could change that.
+- **Pandrator is not updated while a restored library waits** for the next start: restart it first.
+- **The ZIP of a project's languages** can be prepared again after a failure or a stop, without reloading the page. The project's Languages page lists its ZIPs with their size, to download or delete; nothing could delete them before. While a ZIP is made, the page no longer reads all exports again every few seconds.
+- **Copying a project to a workspace**: closing the window no longer loses sight of the copy, and opening it again shows how far it is. The list of jobs has a button that opens the finished copy. A large project is checked before anything is written, so other work waits less than half as long, and dubs with cloned voices no longer take longer and longer to check.
 - **A full disk no longer costs money**: an assistant's plan that had to wait for space translated and spoke everything again every minute. It now goes on with the stage it had reached, also after Pandrator was restarted in the middle.
 - **An export that waits for space** has published nothing yet, so trying again leaves no second copies of the captions.
 - The progress bar counts stages that were already done.
@@ -50,7 +61,12 @@ What changed for people who use Pandrator. Every release has its own notes, with
 
 - **Previews of long videos** finish: they are no longer stopped after half an hour, and a film of four hours fits into the largest file. A sound preview that failed names the reason, for example a full disk.
 
-## 0.23.0
+## [0.23.0](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.23.0)
+
+### Updating
+
+- **Versions.** Pandrator 0.23.0 and MCP 0.9.17. Manager 0.9.43 is unchanged.
+- **The database** gets new indexes at the first start. 0.22 and older cannot open the data folder afterwards.
 
 ### Long books and films
 

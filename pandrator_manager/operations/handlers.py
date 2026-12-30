@@ -26,6 +26,7 @@ from .release_tasks import ReleaseTasks
 from .service_tasks import ServiceTasks
 from .staging_tasks import ComponentStagingTasks, _going_on_progress
 from .task_files import _sha256_file
+from .tidy import remove, set_aside
 from .uninstall_tasks import UninstallTasks
 
 
@@ -354,3 +355,4 @@ class FilesystemTaskHandler(
                     roots=(execution.context.layout.backups,),
                 )
                 shutil.rmtree(backup)
+            remove(execution.context.layout, set_aside(execution.context.layout, execution.store))

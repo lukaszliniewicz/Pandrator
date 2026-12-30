@@ -182,6 +182,17 @@ def _close_generation_run(run: GenerationRun, job: Job) -> bool:
         # audio for a run that is still queued or running; fail that
         # orphan instead.
         status = "failed"
+    if (
+        status == "failed"
+        and job.error_code == "worker_lease_expired"
+        and run.pause_requested
+        and not run.cancel_requested
+    ):
+        # The program ended while it waited for the end of a passage. What was
+        # spoken is kept, and the recording can go on.
+        run.status = "paused"
+        run.updated_at = utcnow()
+        return True
     if job.kind in {"generation.run", "workflow.continue"} and str(job.status or "") == "failed":
         # The optional second pass runs inside the generation job after the
         # first pass finished. Losing that job (dead worker, expired lease)

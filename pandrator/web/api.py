@@ -60,6 +60,7 @@ def create_app(
         # Repair interrupted job/domain transitions once at startup. Normal API
         # reads stay lock-free; terminal transitions update only their owner.
         services.jobs.reconcile()
+        services.running_work.go_on(after_start=True)
         static_dir = static_directory()
         app = Flask(
             __name__,

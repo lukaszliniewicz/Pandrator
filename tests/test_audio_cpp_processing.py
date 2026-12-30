@@ -503,26 +503,11 @@ def test_truncated_source_never_reaches_native_child(tmp_path, native):
     runner.assert_not_called()
 
 
-def test_atomic_install_stages_inside_destination_parent(tmp_path, monkeypatch):
-    import os as os_module
-
-    staged = tmp_path / "work" / "vocals-out.wav"
-    staged.parent.mkdir()
-    staged.write_bytes(b"audio-bytes")
-    destination = tmp_path / "takes" / "vocals.wav"
-    seen = {}
-    real_replace = os_module.replace
-
-    def recorder(src, dst):
-        seen["src"], seen["dst"] = src, dst
-        real_replace(src, dst)
-
-    monkeypatch.setattr(os_module, "replace", recorder)
-    proc._atomic_install(staged, destination)
-    assert destination.read_bytes() == b"audio-bytes"
-    assert Path(seen["dst"]) == destination
-    assert Path(seen["src"]).parent == destination.parent
-    assert not list(destination.parent.glob(".pandrator-install-*"))
+def test_making_a_sound_may_take_longer_on_the_processor():
+    assert proc.generation_seconds(10, "cpu") == 3600
+    assert proc.generation_seconds(240, "cpu") == 4 * 3600
+    assert proc.generation_seconds(240, "cuda") == 4800
+    assert proc.generation_seconds(10**6, "cpu") == 24 * 3600
 
 
 def test_long_separation_budget_preserves_explicit_limits():

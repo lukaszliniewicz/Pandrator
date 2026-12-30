@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any, Literal, cast
 
 from sqlalchemy import select
+from sqlalchemy.orm import Session
 
 from pandrator.logic.dubbing.srt_utils import read_caption_text
 from pandrator.logic.dubbing.subtitle_finalization import subtitle_timing_words
@@ -32,7 +33,6 @@ from pandrator.logic.media_edit import (
     MediaCue,
     MediaWord,
     align_cues_to_words,
-    media_cue_word_coverage,
     media_word_coverage_summary,
     normalize_keep_ranges,
     parse_caption_text,
@@ -537,11 +537,19 @@ class MediaEditService:
             "duration_ms": revision.duration_ms,
             "instructions": revision.instructions,
             "keep_ranges": list(revision.keep_ranges_json or []),
-            "cues": list(revision.cues_json or []),
+            "cues": revision.cues,
             "evidence": dict(revision.evidence_json or {}),
             "operation": dict(revision.operation_json or {}),
             "reviewed": bool(revision.reviewed),
         }
+
+    @staticmethod
+    def _own_cue(cue: Mapping[str, Any]) -> dict[str, Any]:
+        """A copy that its reader may change; ``deepcopy`` took a fifth of the whole answer."""
+        copied = dict(cue)
+        if isinstance(words := copied.get("words"), list):
+            copied["words"] = [dict(word) if isinstance(word, dict) else word for word in words]
+        return copied
 
     @classmethod
     def _payload(
@@ -549,7 +557,7 @@ class MediaEditService:
         revision: MediaEditPlanRevision,
         artifacts_by_id: Mapping[str, Artifact | None],
     ) -> dict[str, Any]:
-        source_cues = list(revision.cues_json or [])
+        source_cues = revision.cues
         timing_diagnostics = diagnose_timed_cues(source_cues)
         coverage_cues: list[MediaCue] = []
         incomplete_ids: set[str] = set()
@@ -570,9 +578,7 @@ class MediaEditService:
                     )
                 continue
             coverage_cues.append(cue)
-            if media_cue_word_coverage(cue)["status"] != "complete":
-                incomplete_ids.add(cue.id)
-        coverage = media_word_coverage_summary(coverage_cues)
+        coverage = media_word_coverage_summary(coverage_cues, incomplete_ids)
         issues = (cast(list[dict[str, object]], coverage["issues"]) + invalid_details)[:20]
         issues_total = cast(int, coverage["issues_total"]) + invalid_count
         coverage.update(
@@ -586,7 +592,7 @@ class MediaEditService:
         )
         cues = [
             {
-                **deepcopy(dict(cue)),
+                **cls._own_cue(cue),
                 "timing_flags": list(timing_diagnostics.cue_flags.get(str(cue.get("id") or ""), []))
                 + (
                     ["incomplete_word_coverage"]
@@ -638,12 +644,110 @@ class MediaEditService:
             ),
         )
 
-    def _state_in_session(self, session, session_id: str) -> dict[str, Any]:
+    @staticmethod
+    def _plan(
+        session: Session, session_id: str
+    ) -> tuple[MediaEditPlan | None, MediaEditPlanRevision | None]:
+        """The plan of a media-edit project and its active revision."""
+
         record = session.get(SessionRecord, session_id)
         if record is None:
             raise KeyError("session")
         if record.workflow_kind != "media_edit":
             raise ValueError("Media-edit operations require a media_edit workflow session.")
+        plan = session.scalar(select(MediaEditPlan).where(MediaEditPlan.session_id == session_id))
+        active = (
+            session.get(MediaEditPlanRevision, plan.active_revision_id)
+            if plan and plan.active_revision_id
+            else None
+        )
+        return plan, active
+
+    def _expected(
+        self, session: Session, session_id: str, expected_revision: int
+    ) -> tuple[MediaEditPlan, MediaEditPlanRevision]:
+        """The same, when the active revision is the one that the caller knows."""
+
+        plan, active = self._plan(session, session_id)
+        if plan is None or active is None or active.revision_number != expected_revision:
+            raise MediaEditRevisionConflict(
+                expected_revision, active.revision_number if active else None
+            )
+        return plan, active
+
+    def active_revision(self, session_id: str) -> int | None:
+        with self.database.session() as session:
+            _plan, active = self._plan(session, session_id)
+            return active.revision_number if active is not None else None
+
+    def require_revision(
+        self, session: Session, session_id: str, revision: int
+    ) -> MediaEditPlanRevision:
+        return self._expected(session, session_id, revision)[1]
+
+    def _append(
+        self,
+        session: Session,
+        session_id: str,
+        plan: MediaEditPlan,
+        active: MediaEditPlanRevision,
+        **changes: Any,
+    ) -> MediaEditPlanRevision:
+        """Follow the active revision with one that has other cuts, and the same cues."""
+
+        snapshot = {**self._revision_snapshot(active), **changes}
+        return self._activate(
+            session,
+            session_id,
+            plan,
+            MediaEditPlanRevision(
+                plan_id=active.plan_id,
+                parent_revision_id=active.id,
+                revision_number=active.revision_number + 1,
+                source_media_artifact_id=active.source_media_artifact_id,
+                editorial_transcript_artifact_id=active.editorial_transcript_artifact_id,
+                timing_artifact_id=active.timing_artifact_id,
+                duration_ms=active.duration_ms,
+                instructions=snapshot["instructions"],
+                keep_ranges_json=snapshot["keep_ranges"],
+                cues_revision_id=active.cues_revision_id or active.id,
+                evidence_json=snapshot["evidence"],
+                operation_json=snapshot["operation"],
+                reviewed=snapshot["reviewed"],
+                content_hash=self._content_hash(snapshot),
+            ),
+        )
+
+    def _activate(
+        self,
+        session: Session,
+        session_id: str,
+        plan: MediaEditPlan,
+        revision: MediaEditPlanRevision,
+    ) -> MediaEditPlanRevision:
+        session.add(revision)
+        session.flush()
+        settle_renders(session, session_id, revision)
+        plan.active_revision_id = revision.id
+        self._supersede_open_dispatch_runs(session, session_id)
+        plan.updated_at = utcnow()
+        session.flush()
+        return revision
+
+    def state(self, session_id: str, revision_id: str | None = None) -> dict[str, Any]:
+        """The project's edit, or the answer to the change that made ``revision_id``."""
+
+        with self.database.session() as session:
+            return self._state_in_session(session, session_id, revision_id)
+
+    def _state_in_session(
+        self, session: Session, session_id: str, revision_id: str | None = None
+    ) -> dict[str, Any]:
+        plan, active = self._plan(session, session_id)
+        if revision_id is not None:
+            active = session.get(MediaEditPlanRevision, revision_id)
+            if plan is None or active is None or active.plan_id != plan.id:
+                raise KeyError("media-edit revision")
         primary = resolve_primary_source(session, session_id).artifact
         external = self._lookup_external_transcript(session, session_id)
         transcription = self._lookup_current_artifact(session, session_id, "transcription")
@@ -657,12 +761,6 @@ class MediaEditService:
                 session, primary.id, timing.id
             ):
                 timing = None
-        plan = session.scalar(select(MediaEditPlan).where(MediaEditPlan.session_id == session_id))
-        active = (
-            session.get(MediaEditPlanRevision, plan.active_revision_id)
-            if plan and plan.active_revision_id
-            else None
-        )
         artifact_ids: set[str] = set()
         if active is not None:
             artifact_ids.update(
@@ -702,7 +800,7 @@ class MediaEditService:
             plan_payload["ancestor_revision_ids"] = self._ancestor_revision_ids(session, active)
         return {
             "session_id": session_id,
-            "workflow_kind": record.workflow_kind,
+            "workflow_kind": "media_edit",
             "readiness": readiness,
             "plan": plan_payload,
             "rendered": self._rendered_payload(session, session_id, active),
@@ -759,10 +857,6 @@ class MediaEditService:
             ancestors.append(parent.id)
             current_id = parent.parent_revision_id
         return ancestors
-
-    def state(self, session_id: str) -> dict[str, Any]:
-        with self.database.session() as session:
-            return self._state_in_session(session, session_id)
 
     def _parse_editorial(
         self,
@@ -971,113 +1065,123 @@ class MediaEditService:
             evidence["source_frame_rate_varies"] = bool(
                 getattr(probe_info, "variable_frame_rate", False)
             )
+        with self.database.immediate_session() as session:
+            revision_id = self._store_prepared(
+                session,
+                session_id,
+                input_snapshot,
+                duration_ms,
+                cues,
+                evidence,
+                force=force,
+                keep_cuts=keep_cuts,
+            )
+        # The answer takes longer than the change, so nobody waits for it.
+        return self.state(session_id, revision_id)
+
+    def _store_prepared(
+        self,
+        session: Session,
+        session_id: str,
+        input_snapshot: _MediaEditInputSnapshot,
+        duration_ms: int,
+        cues: list[dict[str, Any]],
+        evidence: dict[str, Any],
+        *,
+        force: bool,
+        keep_cuts: bool,
+    ) -> str:
         keep_ranges = [{"id": "keep-000001", "start_ms": 0, "end_ms": duration_ms, "label": None}]
         instructions = ""
         operation = {"type": "prepare"}
-
-        with self.database.immediate_session() as session:
-            primary, editorial, timing = self._resolve_snapshot_artifacts(session, input_snapshot)
-            plan = session.scalar(
-                select(MediaEditPlan).where(MediaEditPlan.session_id == session_id)
-            )
-            active = (
-                session.get(MediaEditPlanRevision, plan.active_revision_id)
-                if plan and plan.active_revision_id
-                else None
-            )
-            active_media_hash = None
-            if active is not None:
-                active_media = session.get(Artifact, active.source_media_artifact_id)
-                active_media_hash = active_media.content_hash if active_media else None
-            same_recording = (
-                active is not None
-                and active_media_hash is not None
-                and active_media_hash == primary.content_hash
-                and active.duration_ms == duration_ms
-            )
-            if active is not None and not force:
-                active_artifacts = {
-                    artifact.id: artifact
-                    for artifact in session.scalars(
-                        select(Artifact).where(
-                            Artifact.id.in_(
-                                [
-                                    active.editorial_transcript_artifact_id,
-                                    active.timing_artifact_id,
-                                ]
-                            )
-                        )
-                    ).all()
-                }
-                active_editorial_hash = (
-                    active_artifacts[active.editorial_transcript_artifact_id].content_hash
-                    if active.editorial_transcript_artifact_id in active_artifacts
-                    else None
-                )
-                active_timing_hash = (
-                    active_artifacts[active.timing_artifact_id].content_hash
-                    if active.timing_artifact_id in active_artifacts
-                    else None
-                )
-                if (
-                    active.duration_ms == duration_ms
-                    and active_media_hash == primary.content_hash
-                    and active_editorial_hash == editorial.content_hash
-                    and (
-                        (active.timing_artifact_id is None and timing is None)
-                        or (
-                            active.timing_artifact_id is not None
-                            and timing is not None
-                            and active_timing_hash == timing.content_hash
+        primary, editorial, timing = self._resolve_snapshot_artifacts(session, input_snapshot)
+        plan, active = self._plan(session, session_id)
+        active_media_hash = None
+        if active is not None:
+            active_media = session.get(Artifact, active.source_media_artifact_id)
+            active_media_hash = active_media.content_hash if active_media else None
+        same_recording = (
+            active is not None
+            and active_media_hash is not None
+            and active_media_hash == primary.content_hash
+            and active.duration_ms == duration_ms
+        )
+        if active is not None and not force:
+            active_artifacts = {
+                artifact.id: artifact
+                for artifact in session.scalars(
+                    select(Artifact).where(
+                        Artifact.id.in_(
+                            [
+                                active.editorial_transcript_artifact_id,
+                                active.timing_artifact_id,
+                            ]
                         )
                     )
-                ):
-                    return self._state_in_session(session, session_id)
-            if active is not None:
-                instructions = active.instructions
-                if same_recording and keep_cuts:
-                    keep_ranges = deepcopy(list(active.keep_ranges_json or [])) or keep_ranges
-            if plan is None:
-                plan = MediaEditPlan(session_id=session_id)
-                session.add(plan)
-                session.flush()
-            revision_number = (active.revision_number + 1) if active else 1
-            revision_snapshot = {
-                "source_media_artifact_id": primary.id,
-                "editorial_transcript_artifact_id": editorial.id,
-                "timing_artifact_id": timing.id if timing else None,
-                "duration_ms": duration_ms,
-                "instructions": instructions,
-                "keep_ranges": keep_ranges,
-                "cues": cues,
-                "evidence": evidence,
-                "operation": operation,
-                "reviewed": False,
+                ).all()
             }
-            revision = MediaEditPlanRevision(
-                plan_id=plan.id,
-                parent_revision_id=active.id if active else None,
-                revision_number=revision_number,
-                source_media_artifact_id=primary.id,
-                editorial_transcript_artifact_id=editorial.id,
-                timing_artifact_id=timing.id if timing else None,
-                duration_ms=duration_ms,
-                instructions=instructions,
-                keep_ranges_json=keep_ranges,
-                cues_json=cues,
-                evidence_json=evidence,
-                operation_json=operation,
-                reviewed=False,
-                content_hash=self._content_hash(revision_snapshot),
+            active_editorial_hash = (
+                active_artifacts[active.editorial_transcript_artifact_id].content_hash
+                if active.editorial_transcript_artifact_id in active_artifacts
+                else None
             )
-            session.add(revision)
+            active_timing_hash = (
+                active_artifacts[active.timing_artifact_id].content_hash
+                if active.timing_artifact_id in active_artifacts
+                else None
+            )
+            if (
+                active.duration_ms == duration_ms
+                and active_media_hash == primary.content_hash
+                and active_editorial_hash == editorial.content_hash
+                and (
+                    (active.timing_artifact_id is None and timing is None)
+                    or (
+                        active.timing_artifact_id is not None
+                        and timing is not None
+                        and active_timing_hash == timing.content_hash
+                    )
+                )
+            ):
+                return active.id
+        if active is not None:
+            instructions = active.instructions
+            if same_recording and keep_cuts:
+                keep_ranges = deepcopy(list(active.keep_ranges_json or [])) or keep_ranges
+        if plan is None:
+            plan = MediaEditPlan(session_id=session_id)
+            session.add(plan)
             session.flush()
-            settle_renders(session, session_id, revision)
-            plan.active_revision_id = revision.id
-            self._supersede_open_dispatch_runs(session, session_id)
-            plan.updated_at = utcnow()
-            session.flush()
-            return self._state_in_session(session, session_id)
+        revision_number = (active.revision_number + 1) if active else 1
+        revision_snapshot = {
+            "source_media_artifact_id": primary.id,
+            "editorial_transcript_artifact_id": editorial.id,
+            "timing_artifact_id": timing.id if timing else None,
+            "duration_ms": duration_ms,
+            "instructions": instructions,
+            "keep_ranges": keep_ranges,
+            "cues": cues,
+            "evidence": evidence,
+            "operation": operation,
+            "reviewed": False,
+        }
+        revision = MediaEditPlanRevision(
+            plan_id=plan.id,
+            parent_revision_id=active.id if active else None,
+            revision_number=revision_number,
+            source_media_artifact_id=primary.id,
+            editorial_transcript_artifact_id=editorial.id,
+            timing_artifact_id=timing.id if timing else None,
+            duration_ms=duration_ms,
+            instructions=instructions,
+            keep_ranges_json=keep_ranges,
+            cues_json=cues,
+            evidence_json=evidence,
+            operation_json=operation,
+            reviewed=False,
+            content_hash=self._content_hash(revision_snapshot),
+        )
+        return self._activate(session, session_id, plan, revision).id
 
     def apply_proposal_in_session(
         self,
@@ -1090,7 +1194,7 @@ class MediaEditService:
         provenance: dict[str, Any] | None = None,
         proposal_instructions: str | None = None,
         reject_duplicate_pairs: bool = False,
-    ) -> dict[str, Any]:
+    ) -> MediaEditPlanRevision:
         """Create an unreviewed revision inside a caller-owned transaction.
 
         The active provider-backed proposal route keeps its historical
@@ -1100,25 +1204,10 @@ class MediaEditService:
 
         if not cuts and not allow_empty:
             raise ValueError("The proposal contains no usable cuts.")
-        record = session.get(SessionRecord, session_id)
-        if record is None:
-            raise KeyError("session")
-        if record.workflow_kind != "media_edit":
-            raise ValueError("Media-edit operations require a media_edit workflow session.")
-        plan = session.scalar(select(MediaEditPlan).where(MediaEditPlan.session_id == session_id))
-        active = (
-            session.get(MediaEditPlanRevision, plan.active_revision_id)
-            if plan and plan.active_revision_id
-            else None
-        )
-        if plan is None or active is None or active.revision_number != expected_revision:
-            raise MediaEditRevisionConflict(
-                expected_revision,
-                active.revision_number if active else None,
-            )
+        plan, active = self._expected(session, session_id, expected_revision)
 
         proposal = prepare_media_edit_proposal(
-            cues=[self._cue_from_payload(item) for item in active.cues_json or []],
+            cues=[self._cue_from_payload(item) for item in active.cues],
             duration_ms=active.duration_ms,
             previous_keep_ranges=active.keep_ranges_json or [],
             previous_instructions=active.instructions,
@@ -1128,42 +1217,17 @@ class MediaEditService:
             proposal_instructions=proposal_instructions,
             reject_duplicate_pairs=reject_duplicate_pairs,
         )
-        next_instructions = proposal.instructions
-        normalized_ranges = proposal.keep_ranges
-        evidence = proposal.evidence
-        operation = proposal.operation
-        snapshot = {
-            **self._revision_snapshot(active),
-            "instructions": next_instructions,
-            "keep_ranges": normalized_ranges,
-            "evidence": evidence,
-            "operation": operation,
-            "reviewed": False,
-        }
-        revision = MediaEditPlanRevision(
-            plan_id=active.plan_id,
-            parent_revision_id=active.id,
-            revision_number=active.revision_number + 1,
-            source_media_artifact_id=active.source_media_artifact_id,
-            editorial_transcript_artifact_id=active.editorial_transcript_artifact_id,
-            timing_artifact_id=active.timing_artifact_id,
-            duration_ms=active.duration_ms,
-            instructions=next_instructions,
-            keep_ranges_json=normalized_ranges,
-            cues_json=list(active.cues_json or []),
-            evidence_json=evidence,
-            operation_json=operation,
+        return self._append(
+            session,
+            session_id,
+            plan,
+            active,
+            instructions=proposal.instructions,
+            keep_ranges=proposal.keep_ranges,
+            evidence=proposal.evidence,
+            operation=proposal.operation,
             reviewed=False,
-            content_hash=self._content_hash(snapshot),
         )
-        session.add(revision)
-        session.flush()
-        settle_renders(session, session_id, revision)
-        plan.active_revision_id = revision.id
-        self._supersede_open_dispatch_runs(session, session_id)
-        plan.updated_at = utcnow()
-        session.flush()
-        return self._state_in_session(session, session_id)
 
     def update(
         self,
@@ -1175,23 +1239,7 @@ class MediaEditService:
         reviewed: bool | None = None,
     ) -> dict[str, Any]:
         with self.database.immediate_session() as session:
-            record = session.get(SessionRecord, session_id)
-            if record is None:
-                raise KeyError("session")
-            if record.workflow_kind != "media_edit":
-                raise ValueError("Media-edit operations require a media_edit workflow session.")
-            plan = session.scalar(
-                select(MediaEditPlan).where(MediaEditPlan.session_id == session_id)
-            )
-            active = (
-                session.get(MediaEditPlanRevision, plan.active_revision_id)
-                if plan and plan.active_revision_id
-                else None
-            )
-            if plan is None or active is None or active.revision_number != expected_revision:
-                raise MediaEditRevisionConflict(
-                    expected_revision, active.revision_number if active else None
-                )
+            plan, active = self._expected(session, session_id, expected_revision)
             normalized = normalize_keep_ranges(
                 [
                     self._keep_range_from_payload(item, index)
@@ -1212,57 +1260,26 @@ class MediaEditService:
                 if reviewed is None
                 else bool(reviewed)
             )
-            if (
-                normalized_ranges == list(active.keep_ranges_json or [])
-                and next_instructions == active.instructions
-                and next_reviewed == active.reviewed
-            ):
-                return self._state_in_session(session, session_id)
-            operation = {"type": "manual_update"}
-            snapshot = {
-                **self._revision_snapshot(active),
-                "instructions": next_instructions,
-                "keep_ranges": normalized_ranges,
-                "operation": operation,
-                "reviewed": next_reviewed,
-            }
-            revision = MediaEditPlanRevision(
-                plan_id=active.plan_id,
-                parent_revision_id=active.id,
-                revision_number=active.revision_number + 1,
-                source_media_artifact_id=active.source_media_artifact_id,
-                editorial_transcript_artifact_id=active.editorial_transcript_artifact_id,
-                timing_artifact_id=active.timing_artifact_id,
-                duration_ms=active.duration_ms,
-                instructions=next_instructions,
-                keep_ranges_json=normalized_ranges,
-                cues_json=list(active.cues_json or []),
-                evidence_json=dict(active.evidence_json or {}),
-                operation_json=operation,
-                reviewed=next_reviewed,
-                content_hash=self._content_hash(snapshot),
-            )
-            session.add(revision)
-            session.flush()
-            settle_renders(session, session_id, revision)
-            plan.active_revision_id = revision.id
-            self._supersede_open_dispatch_runs(session, session_id)
-            plan.updated_at = utcnow()
-            session.flush()
-            return self._state_in_session(session, session_id)
+            revision = active
+            if content_changed or next_reviewed != active.reviewed:
+                revision = self._append(
+                    session,
+                    session_id,
+                    plan,
+                    active,
+                    instructions=next_instructions,
+                    keep_ranges=normalized_ranges,
+                    operation={"type": "manual_update"},
+                    reviewed=next_reviewed,
+                )
+            revision_id = revision.id
+        return self.state(session_id, revision_id)
 
     def revision(
         self, session_id: str, revision_number: int | None = None
     ) -> dict[str, Any] | None:
         with self.database.session() as session:
-            record = session.get(SessionRecord, session_id)
-            if record is None:
-                raise KeyError("session")
-            if record.workflow_kind != "media_edit":
-                raise ValueError("Media-edit operations require a media_edit workflow session.")
-            plan = session.scalar(
-                select(MediaEditPlan).where(MediaEditPlan.session_id == session_id)
-            )
+            plan, _active = self._plan(session, session_id)
             if plan is None:
                 return None
             revision = (
@@ -1455,7 +1472,7 @@ class MediaEditService:
         window_start_ms = max(0, boundary_ms - context_ms)
         window_end_ms = min(int(revision.duration_ms), boundary_ms + context_ms)
         intersecting: list[MediaCue] = []
-        for item in revision.cues_json or []:
+        for item in revision.cues:
             if not isinstance(item, dict):
                 continue
             start_ms = cls._required_int(item, "start_ms")
@@ -1648,14 +1665,7 @@ class MediaEditService:
         ):
             raise ValueError("cue_limit must be between 1 and 100")
         with self.database.session() as session:
-            record = session.get(SessionRecord, session_id)
-            if record is None:
-                raise KeyError("session")
-            if record.workflow_kind != "media_edit":
-                raise ValueError("Media-edit operations require a media_edit workflow session.")
-            plan = session.scalar(
-                select(MediaEditPlan).where(MediaEditPlan.session_id == session_id)
-            )
+            plan, _active = self._plan(session, session_id)
             if plan is None:
                 raise ValueError("No media-edit revision is available for this session.")
             revision = (
@@ -1712,24 +1722,7 @@ class MediaEditService:
         ):
             raise ValueError("delta_ms must be a nonzero integer.")
         with self.database.immediate_session() as session:
-            record = session.get(SessionRecord, session_id)
-            if record is None:
-                raise KeyError("session")
-            if record.workflow_kind != "media_edit":
-                raise ValueError("Media-edit operations require a media_edit workflow session.")
-            plan = session.scalar(
-                select(MediaEditPlan).where(MediaEditPlan.session_id == session_id)
-            )
-            active = (
-                session.get(MediaEditPlanRevision, plan.active_revision_id)
-                if plan and plan.active_revision_id
-                else None
-            )
-            if plan is None or active is None or active.revision_number != expected_revision:
-                raise MediaEditRevisionConflict(
-                    expected_revision,
-                    active.revision_number if active else None,
-                )
+            plan, active = self._expected(session, session_id, expected_revision)
             cuts = self._cut_payloads(active)
             if (
                 not isinstance(cut_index, int)
@@ -1814,41 +1807,21 @@ class MediaEditService:
                 self._keep_range_payload(item)
                 for item in normalize_keep_ranges(adjusted_keep_ranges, duration_ms)
             ]
-            snapshot = {
-                **self._revision_snapshot(active),
-                "keep_ranges": normalized_ranges,
-                "operation": {
+            revision = self._append(
+                session,
+                session_id,
+                plan,
+                active,
+                keep_ranges=normalized_ranges,
+                operation={
                     "type": "boundary_refinement",
                     "cut_index": cut_index,
                     "edge": edge,
                     "from_ms": old_boundary,
                     "to_ms": target,
                 },
-                "reviewed": False,
-            }
-            revision = MediaEditPlanRevision(
-                plan_id=active.plan_id,
-                parent_revision_id=active.id,
-                revision_number=active.revision_number + 1,
-                source_media_artifact_id=active.source_media_artifact_id,
-                editorial_transcript_artifact_id=active.editorial_transcript_artifact_id,
-                timing_artifact_id=active.timing_artifact_id,
-                duration_ms=active.duration_ms,
-                instructions=active.instructions,
-                keep_ranges_json=normalized_ranges,
-                cues_json=list(active.cues_json or []),
-                evidence_json=dict(active.evidence_json or {}),
-                operation_json=snapshot["operation"],
                 reviewed=False,
-                content_hash=self._content_hash(snapshot),
             )
-            session.add(revision)
-            session.flush()
-            settle_renders(session, session_id, revision)
-            plan.active_revision_id = revision.id
-            self._supersede_open_dispatch_runs(session, session_id)
-            plan.updated_at = utcnow()
-            session.flush()
             refreshed = self._cut_payloads(revision)
             if len(refreshed) == len(cuts):
                 affected = refreshed[cut_index - 1]
@@ -1893,9 +1866,10 @@ class MediaEditService:
         if not cuts:
             raise ValueError("The proposal contains no usable cuts.")
         with self.database.immediate_session() as session:
-            return self.apply_proposal_in_session(
+            revision_id = self.apply_proposal_in_session(
                 session,
                 session_id=session_id,
                 expected_revision=expected_revision,
                 cuts=cuts,
-            )
+            ).id
+        return self.state(session_id, revision_id)

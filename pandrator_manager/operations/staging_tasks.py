@@ -43,6 +43,7 @@ from ..components.audiocpp_kokoro import (
 )
 from ..components.audiocpp_reuse import reuse_verified_package
 from ..components.audiocpp_server_options import (
+    keep_unreadable_settings,
     keep_user_settings,
     written_options,
     written_settings,
@@ -1074,6 +1075,7 @@ class ComponentStagingTasks(ComponentSourceTasks):
         own_settings = written_settings(config)
         if active_slot is not None:
             keep_user_settings(config, active_slot, execution.context.system)
+            keep_unreadable_settings(active_slot, target)
         _atomic_json(target / "server.json", config)
         execution.report_progress(1.0, "Finishing the installation")
         _atomic_json(

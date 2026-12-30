@@ -57,6 +57,7 @@ from .voices.voice_catalog_openapi import (
     extend_voice_lifecycle_paths,
     voice_catalog_paths,
 )
+from .workflow.running_work_routes import RUNNING_WORK_SCHEMAS, running_work_paths
 from .workflow.session_flow_routes import FLOW_SCHEMAS, session_flow_paths
 from .workflow.workflow_improvements_openapi import (
     WORKFLOW_IMPROVEMENT_SCHEMAS,
@@ -70,6 +71,7 @@ def build_openapi_document() -> dict:
         **PUBLIC_LINK_SCHEMAS,
         **LIBRARY_FILE_SCHEMAS,
         **LIBRARY_SCHEMAS,
+        **RUNNING_WORK_SCHEMAS,
         **PROJECT_SPACE_SCHEMAS,
         **ACCOUNT_SCHEMAS,
         **WORKSPACE_SCHEMAS,
@@ -4592,6 +4594,7 @@ def build_openapi_document() -> dict:
     paths.update(session_purge_paths())
     paths.update(library_file_paths())
     paths.update(library_paths())
+    paths.update(running_work_paths())
     paths.update(project_space_paths())
     paths.update(session_purge_job_paths())
     paths.update(comparison_export_paths())

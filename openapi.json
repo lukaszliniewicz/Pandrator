@@ -335,7 +335,7 @@
             "type": "string"
           },
           "application_version": {
-            "default": "0.23.0",
+            "default": "0.23.1",
             "title": "Application Version",
             "type": "string"
           },
@@ -8306,6 +8306,27 @@
         ],
         "type": "object"
       },
+      "PauseRunningWork": {
+        "additionalProperties": false,
+        "properties": {
+          "goes_on": {
+            "title": "Goes On",
+            "type": "boolean"
+          },
+          "hold_seconds": {
+            "exclusiveMinimum": 0,
+            "maximum": 3600,
+            "title": "Hold Seconds",
+            "type": "number"
+          }
+        },
+        "required": [
+          "hold_seconds",
+          "goes_on"
+        ],
+        "title": "PauseRunningWork",
+        "type": "object"
+      },
       "PdfCropInput": {
         "additionalProperties": false,
         "properties": {
@@ -9399,6 +9420,47 @@
           "expected_manifest_digest"
         ],
         "title": "ProjectExportBundleRequest",
+        "type": "object"
+      },
+      "ProjectExportFile": {
+        "additionalProperties": false,
+        "properties": {
+          "artifact_id": {
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "artifact_id",
+          "created_at",
+          "size_bytes"
+        ],
+        "title": "ProjectExportFile",
+        "type": "object"
+      },
+      "ProjectExportFiles": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ProjectExportFile"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "ProjectExportFiles",
         "type": "object"
       },
       "ProjectFolderCreateRequest": {
@@ -11872,6 +11934,76 @@
           "token_id"
         ],
         "title": "RevisionAttributionActor",
+        "type": "object"
+      },
+      "RunningWorkItem": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "pauses": {
+            "title": "Pauses",
+            "type": "boolean"
+          },
+          "progress": {
+            "title": "Progress",
+            "type": "number"
+          },
+          "project": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project"
+          }
+        },
+        "required": [
+          "kind",
+          "label",
+          "project",
+          "progress",
+          "pauses",
+          "note"
+        ],
+        "title": "RunningWorkItem",
+        "type": "object"
+      },
+      "RunningWorkList": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/RunningWorkItem"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "RunningWorkList",
         "type": "object"
       },
       "RuntimeTranscriptionSelection": {
@@ -28804,6 +28936,82 @@
         ]
       }
     },
+    "/api/v1/running-work": {
+      "get": {
+        "operationId": "listRunningWork",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunningWorkList"
+                }
+              }
+            },
+            "description": "What a stop would interrupt"
+          },
+          "401": {
+            "description": "Only the Manager of this computer may ask"
+          }
+        },
+        "security": [],
+        "summary": "What is running, for the Manager"
+      }
+    },
+    "/api/v1/running-work/continue": {
+      "post": {
+        "operationId": "continueRunningWork",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunningWorkList"
+                }
+              }
+            },
+            "description": "What a stop would interrupt"
+          },
+          "401": {
+            "description": "Only the Manager of this computer may ask"
+          }
+        },
+        "security": [],
+        "summary": "Go on after all, when Pandrator was not ended"
+      }
+    },
+    "/api/v1/running-work/pause": {
+      "post": {
+        "operationId": "pauseRunningWork",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PauseRunningWork"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunningWorkList"
+                }
+              }
+            },
+            "description": "What a stop would interrupt"
+          },
+          "401": {
+            "description": "Only the Manager of this computer may ask"
+          }
+        },
+        "security": [],
+        "summary": "Take no new jobs and pause recordings, before Pandrator is ended"
+      }
+    },
     "/api/v1/rvc/convert": {
       "post": {
         "operationId": "convertWithRvc",
@@ -44310,6 +44518,111 @@
             ]
           }
         ],
+        "x-required-scopes": [
+          "app.write"
+        ]
+      }
+    },
+    "/api/v1/translation-projects/{projectId}/exports": {
+      "get": {
+        "operationId": "listTranslationProjectExports",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "projectId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectExportFiles"
+                }
+              }
+            },
+            "description": "The ZIPs of this project"
+          },
+          "404": {
+            "description": "Project or ZIP not found"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerToken": []
+          },
+          {
+            "nativeOAuth": [
+              "app.read"
+            ]
+          }
+        ],
+        "summary": "The ZIPs that were made of a project's exports",
+        "x-required-scopes": [
+          "app.read"
+        ]
+      }
+    },
+    "/api/v1/translation-projects/{projectId}/exports/{artifactId}": {
+      "delete": {
+        "operationId": "deleteTranslationProjectExport",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "projectId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "artifactId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectExportFiles"
+                }
+              }
+            },
+            "description": "The ZIPs of this project"
+          },
+          "404": {
+            "description": "Project or ZIP not found"
+          },
+          "409": {
+            "description": "The ZIP is in use"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerToken": []
+          },
+          {
+            "nativeOAuth": [
+              "app.write"
+            ]
+          }
+        ],
+        "summary": "Delete such a ZIP; the exports in it stay",
         "x-required-scopes": [
           "app.write"
         ]

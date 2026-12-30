@@ -27,7 +27,7 @@ from ..db import models as m
 from ..plans.generation_audio_identity import IDENTITY_KEY
 from ..plans.pronunciation_marks import MARK_KEY as PRONUNCIATION_MARK_KEY
 from ..voices.pronunciations import CONTEXT_KEY as PRONUNCIATION_CONTEXT_KEY
-from .copy_speech import _artifact, _owned_artifact
+from .copy_speech import SpeechInputGraph, _owned_artifact
 
 TAKE_FIELDS = frozenset(
     {
@@ -658,7 +658,7 @@ def validate_audio_copy_graph(
     sessions = {row["id"]: row for row in rows.get("sessions", [])}
     projects = {row["id"]: row for row in rows.get("projects", [])}
     artifacts = {row["id"]: row for row in rows.get("artifacts", [])}
-    edges = rows.get("artifact_edges", [])
+    graph = SpeechInputGraph(artifacts, rows.get("artifact_edges", []))
     selected = set()
     evidence_keys = {}
     for take in takes:
@@ -719,7 +719,7 @@ def validate_audio_copy_graph(
         )
         evidence_keys.setdefault(artifact["id"], set()).add(segment["id"])
         for pin in recorded_input_pins(snapshot, allow_saved_selections=expanded):
-            pinned = _artifact(artifacts, pin["artifact_id"])
+            pinned = graph.artifact(pin["artifact_id"])
             _owned_artifact(
                 pinned,
                 pin["artifact_id"],
@@ -730,10 +730,7 @@ def validate_audio_copy_graph(
                 limit=JSON_LIMIT,
                 expected_hash=pin["content_hash"],
             )
-            parents = [edge for edge in edges if edge["child_artifact_id"] == pin["artifact_id"]]
-            if len(parents) != 1 or parents[0]["relation"] != "speech_reference":
-                raise _invalid()
-            audio = _artifact(artifacts, parents[0]["parent_artifact_id"])
+            audio = graph.artifact(graph.reference_audio(pin["artifact_id"]))
             _owned_artifact(
                 audio,
                 audio["id"],
@@ -746,8 +743,7 @@ def validate_audio_copy_graph(
             )
             if not any(
                 edge["parent_artifact_id"] == pin["artifact_id"]
-                and edge["child_artifact_id"] == artifact["id"]
-                for edge in edges
+                for edge in graph.made_from(artifact["id"])
             ):
                 raise _invalid()
     for artifact in artifacts.values():

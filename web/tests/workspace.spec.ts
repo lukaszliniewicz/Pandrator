@@ -2572,7 +2572,8 @@ test('voice recording can be previewed, normalized, saved, and played', async ({
   );
   const voiceName = uniqueName('Browser recorder');
   await signIn(page);
-  await page.getByRole('link', { name: 'Voices' }).click();
+  // The start page has a card about voices of its own, once it has loaded.
+  await page.getByRole('link', { name: 'Voices', exact: true }).click();
   await page
     .getByRole('button', { name: 'Add reference', exact: true })
     .click();

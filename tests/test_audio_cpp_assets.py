@@ -200,15 +200,17 @@ def test_ensure_downloads_verifies_and_reuses_cache(settings, monkeypatch, host_
 def test_partial_or_corrupt_download_leaves_no_file(settings, monkeypatch, host_model_acquisition):
     entry, payload = probe_spec(size=32)
     monkeypatch.setitem(MODELS, "probe", entry)
-    with pytest.raises(AudioAssetsError, match="[Ss]ize|SHA"):
+    monkeypatch.setattr("pandrator.logic.pinned_download._PAUSES_SECONDS", (0.0,))
+    with pytest.raises(AudioAssetsError, match="interrupted at 15 %.*What has arrived is kept"):
         ensure_model("probe", settings, opener=lambda *a, **k: FakeResponse(b"short"))
     assert not cache_path("probe", settings).exists()
-    assert not list(Path(settings["audio_cpp_cache_dir"]).rglob(".probe-download-*"))
     bad = dict(entry, sha256="0" * 64)
     monkeypatch.setitem(MODELS, "probe", bad)
     with pytest.raises(AudioAssetsError, match="SHA-256"):
         ensure_model("probe", settings, opener=lambda *a, **k: FakeResponse(payload))
     assert not cache_path("probe", settings).exists()
+    # What is wrong is not gone on with.
+    assert not list(Path(settings["audio_cpp_cache_dir"]).rglob("*.part"))
 
 
 def test_oversize_download_is_rejected(settings, monkeypatch, host_model_acquisition):

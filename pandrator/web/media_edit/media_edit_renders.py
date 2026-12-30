@@ -17,13 +17,17 @@ from ..settings.workflow_stages import matches_active_media_edit_revision
 _ROLES = ("media_edit_media", "media_edit_subtitles", "media_edit_word_timestamps")
 
 
+def _cues_of(revision: MediaEditPlanRevision) -> str:
+    return revision.cues_revision_id or revision.id
+
+
 def same_render(one: MediaEditPlanRevision, other: MediaEditPlanRevision) -> bool:
     """Whether both revisions give the same picture, sound and captions."""
 
     return (
         one.source_media_artifact_id == other.source_media_artifact_id
         and one.keep_ranges_json == other.keep_ranges_json
-        and one.cues_json == other.cues_json
+        and (_cues_of(one) == _cues_of(other) or one.cues == other.cues)
     )
 
 

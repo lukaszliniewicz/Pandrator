@@ -233,7 +233,7 @@ def test_the_source_of_several_languages_goes_when_the_last_language_has_gone(li
     assert not library.paths.managed_path(artifact.relative_path).exists()
 
 
-def test_the_trash_empties_itself_only_after_the_chosen_time(library, sources):  # noqa: F811
+def test_the_trash_empties_itself_only_after_the_chosen_time(library, sources, monkeypatch):  # noqa: F811
     def trashed():
         _artifact, asset_id, (link,) = sources.add(library.film)
         sources.detach(library.film, link)
@@ -253,6 +253,20 @@ def test_the_trash_empties_itself_only_after_the_chosen_time(library, sources): 
     assert sources.deletion.sweep() == 0
     assert sources.deletion.sweep(utcnow() + timedelta(days=8)) == 5000
     assert set(sources.rows(SourceAsset)) == {before_the_policy, restored}
+
+    # Restored and thrown away again while the sweep was on its way to it.
+    again, _date = trashed()
+    delete = sources.deletion.delete
+
+    def later(asset_id, revision=None, **options):
+        sources.service.set_state(asset_id, sources.revision(asset_id), "current")
+        sources.trash(asset_id)
+        return delete(asset_id, revision, **options)
+
+    monkeypatch.setattr(sources.deletion, "delete", later)
+    assert sources.deletion.sweep(utcnow() + timedelta(days=8)) == 0
+    monkeypatch.undo()
+    assert again in sources.rows(SourceAsset)
 
     due, _date = trashed()
     sources.purge.update_policy(1, None)

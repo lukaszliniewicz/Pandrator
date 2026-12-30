@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import errno
 import logging
-import os
 import secrets
 import shutil
 import signal
@@ -26,6 +25,7 @@ from ..context import CancellationSignal, CancellationToken, DirectStartSignal, 
 from ..control_files import detached_process_options
 from ..errors import CancellationRequested
 from ..failures import ServiceFailure, log_last_words
+from ..log_files import limit_log, rotate_log
 from ..models import (
     HealthResult,
     HealthState,
@@ -423,21 +423,6 @@ class ProcessSupervisor:
                     "by an unrecognized process."
                 )
 
-    @staticmethod
-    def _rotate_log(path: Path, *, maximum_bytes: int = 10 * 1024 * 1024) -> None:
-        try:
-            size = path.stat().st_size
-        except FileNotFoundError:
-            return
-        if size < maximum_bytes:
-            return
-        backup = path.with_suffix(path.suffix + ".1")
-        try:
-            backup.unlink()
-        except FileNotFoundError:
-            pass
-        os.replace(path, backup)
-
     def _service_snapshot(
         self,
         runtime: _RuntimeProcess,
@@ -749,7 +734,7 @@ class ProcessSupervisor:
             raise ServiceFailure(failure) from error
         self._update_server_options(spec)
         log_path.parent.mkdir(parents=True, exist_ok=True)
-        self._rotate_log(log_path)
+        rotate_log(log_path)
         log_handle = log_path.open("ab", buffering=0)
         if cancellation is not None:
             if cancellation.requested:
@@ -1473,6 +1458,7 @@ class ProcessSupervisor:
                         first_error = error
                 else:
                     self._check_retry_until.pop(service_id, None)
+                    limit_log(self._log_path(runtime.spec), runtime.log_handle)
             for service_id in list(self._check_retry_until):
                 if service_id not in self._runtime:
                     self._check_retry_until.pop(service_id, None)

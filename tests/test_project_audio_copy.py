@@ -1181,14 +1181,16 @@ def test_real_mixed_selected_copy_member_assembly_and_partial_recast(
         with pytest.raises(ProjectCopyError):
             copy_publication.publish_project_copy_rows(
                 session,
-                replace(
-                    snapshot,
-                    state_json=encoded,
-                    fingerprint=hashlib.sha256(encoded.encode()).hexdigest(),
+                copy_publication.prepare_project_copy(
+                    replace(
+                        snapshot,
+                        state_json=encoded,
+                        fingerprint=hashlib.sha256(encoded.encode()).hexdigest(),
+                    ),
+                    cast(Any, object()),
+                    copy_id=new_id(),
+                    created_by_user_id=users.alice_id,
                 ),
-                cast(Any, object()),
-                copy_id=new_id(),
-                created_by_user_id=users.alice_id,
             )
         assert session.scalar(select(func.count()).select_from(m.Project)) == before_count
     with f.case.database.immediate_session() as session:

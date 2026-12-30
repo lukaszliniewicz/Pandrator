@@ -289,7 +289,7 @@ def test_the_words_of_a_film_are_sorted_once_and_not_for_every_turn(monkeypatch)
             "end_ms": index * 4000 + 1900,
             "text": text,
             "speaker": f"Speaker {number % 3}",
-            "source_turn_id": f"turn-{number}",
+            "turn_id": f"turn-{number}",
         }
         for number in range(40)
         for index, text in ((number * 2, "The tide comes in"), (number * 2 + 1, "and goes out."))

@@ -349,6 +349,11 @@ def test_stop_tray_succeeds_when_waiting_for_its_starter_fails(tmp_path):
         stderr=subprocess.DEVNULL,
     )
     try:
+        deadline = time.monotonic() + 30
+        while "tray" not in psutil.Process(process.pid).cmdline():
+            # The system knows a new program a moment before its command line.
+            assert time.monotonic() < deadline
+            time.sleep(0.01)
         (layout.state / "tray.pid").write_text(
             json.dumps(
                 {
@@ -518,6 +523,9 @@ def test_stop_reaches_a_pending_start_and_two_stops_stay_one(tmp_path):
             self.stop_release = threading.Event()
             self.stop_calls = 0
 
+        def running_work(self):
+            return []
+
         def application(self, action=None, *, idempotency_key=None):
             if action is None:
                 return {"installed": True}
@@ -544,6 +552,27 @@ def test_stop_reaches_a_pending_start_and_two_stops_stay_one(tmp_path):
     while application._busy and time.monotonic() < deadline:
         time.sleep(0.01)
     assert not application._busy
+
+
+@pytest.mark.parametrize("pauses", [True, False])
+def test_the_tray_does_not_break_off_work_without_a_question(tmp_path, pauses):
+    work = {"label": "Export", "project": "Film", "progress": 0.5, "pauses": pauses}
+    client = mock.Mock(layout=WorkspaceLayout.from_value(tmp_path / "workspace"))
+    client.running_work.return_value = [work]
+    application = tray.TrayApplication(client)
+    with (
+        mock.patch.object(application, "notify") as notify,
+        mock.patch.object(application, "_open_recovery_now") as open_manager,
+    ):
+        application._stop_pandrator()
+    if pauses:
+        client.application.assert_called_once()
+        open_manager.assert_not_called()
+        assert "after the present passage" in notify.call_args_list[0].args[1]
+    else:
+        client.application.assert_not_called()
+        open_manager.assert_called_once_with()
+        assert "Export of “Film” (50 %)" in notify.call_args_list[0].args[1]
 
 
 def test_a_thread_that_cannot_start_does_not_leave_the_tray_busy(tmp_path):

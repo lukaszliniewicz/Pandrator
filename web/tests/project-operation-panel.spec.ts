@@ -198,6 +198,128 @@ test('a tab keeps its latest export through a restart and forgets a deleted one'
   await expect.poll(remembered).toEqual([]);
 });
 
+test('a ZIP is prepared again after a failure and a stop, and can be deleted', async ({
+  page
+}) => {
+  const { session, branch } = await openLanguages(page);
+  const child = {
+    branch_id: branch.id,
+    session_id: branch.session_id,
+    target_language: 'de',
+    state: 'completed',
+    eligible: false
+  };
+  const operation = {
+    id: 'operation-zip',
+    project_id: 'project-1',
+    action: 'export',
+    export_kind: 'subtitles',
+    status: 'completed',
+    preview_digest: 'b'.repeat(64),
+    expired: false,
+    expires_at: '2026-12-14T09:30:00+00:00',
+    child_job_count: 1,
+    eligible_count: 0,
+    children: [child]
+  };
+  const api = '**/api/v1';
+  const digest = 'c'.repeat(64);
+  await page.route(
+    `${api}/translation-projects/project-1/operations/preview`,
+    (route) => route.fulfill({ status: 201, json: operation })
+  );
+  const operationUrl = `${api}/translation-project-operations/${operation.id}`;
+  await page.route(`${operationUrl}/exports/manifest`, (route) =>
+    route.fulfill({
+      json: {
+        manifest_digest: digest,
+        manifest: { complete: true, manifest_digest: digest, languages: [] }
+      }
+    })
+  );
+  const zip = {
+    artifact_id: 'zip-1',
+    created_at: '2026-12-30T12:00:00+00:00',
+    size_bytes: 3 * 1024 ** 2
+  };
+  let zips: (typeof zip)[] = [];
+  let job = { id: 'job-0', status: 'queued', error_message: '' };
+  const asked: string[] = [];
+  await page.route(`${operationUrl}/exports/bundle`, async (route) => {
+    asked.push(route.request().headers()['idempotency-key']);
+    if (job.status === 'succeeded') {
+      zips = [zip];
+      return route.fulfill({
+        json: {
+          status: 'ready',
+          job_id: job.id,
+          manifest_digest: digest,
+          artifact_id: zip.artifact_id,
+          content_url: '/api/v1/artifacts/zip-1/content'
+        }
+      });
+    }
+    job = { id: `job-${asked.length}`, status: 'queued', error_message: '' };
+    await route.fulfill({
+      status: 202,
+      json: { status: 'queued', job_id: job.id, manifest_digest: digest }
+    });
+  });
+  await page.route(`${api}/jobs/job-*`, (route) =>
+    route.fulfill({ json: job })
+  );
+  await page.route(`${api}/jobs/job-*/cancel`, (route) => {
+    job.status = 'canceled';
+    return route.fulfill({ json: job });
+  });
+  await page.route(
+    `${api}/translation-projects/project-1/exports**`,
+    (route) => {
+      if (route.request().method() === 'DELETE') zips = [];
+      return route.fulfill({ json: { items: zips } });
+    }
+  );
+  await page.route(
+    `${api}/translation-projects/project-1/exports/zip-1`,
+    (route) => {
+      zips = [];
+      return route.fulfill({ json: { items: zips } });
+    }
+  );
+
+  await page.goto(`/sessions/${session.id}/languages`);
+  await page.getByLabel('Select German').check();
+  await page.getByRole('button', { name: 'Export selected' }).click();
+  await page.getByRole('button', { name: 'Refresh export manifest' }).click();
+  const prepare = page.getByRole('button', { name: 'Prepare ZIP' });
+  await prepare.click();
+  await expect(prepare).toBeDisabled();
+  job.status = 'failed';
+  job.error_message = 'The disk is full.';
+  await expect(
+    page.getByText('The ZIP could not be made. The disk is full.')
+  ).toBeVisible();
+
+  await prepare.click();
+  await page.getByRole('button', { name: 'Cancel ZIP preparation' }).click();
+  await expect(prepare).toBeEnabled();
+
+  await prepare.click();
+  await expect(prepare).toBeDisabled();
+  job.status = 'succeeded';
+  await expect(page.getByRole('link', { name: 'Download ZIP' })).toBeVisible();
+  // One question for each press, and one more when it was ready: the rest went to the job.
+  expect(asked).toHaveLength(4);
+  expect(new Set(asked).size).toBe(4);
+
+  await expect(page.getByText('3.0 MB')).toBeVisible();
+  page.once('dialog', (dialog) => dialog.accept());
+  await page.getByRole('button', { name: /^Delete the ZIP of/ }).click();
+  await expect(page.getByText('ZIPs of this project')).toHaveCount(0);
+  await expect(page.getByRole('link', { name: 'Download ZIP' })).toHaveCount(0);
+  await expect(prepare).toBeEnabled();
+});
+
 test('speech for a language is generated where it is missing, or again as asked', async ({
   page
 }) => {

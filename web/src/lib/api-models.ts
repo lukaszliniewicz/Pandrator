@@ -305,6 +305,7 @@ export type ProjectExportBundle = {
   status: string;
   job_id: string;
   manifest_digest: string;
+  artifact_id?: string;
   content_url?: string;
   manifest_content_url?: string;
 };

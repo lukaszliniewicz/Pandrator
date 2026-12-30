@@ -34,6 +34,7 @@ from .launcher_runtime import (
     installed_launcher,
     runtime_command,
 )
+from .log_files import rotate_log
 from .models import (
     TERMINAL_OPERATION_STATES,
     ConnectionDescriptor,
@@ -398,6 +399,7 @@ class ManagerClient:
         else:
             layout.logs.mkdir(parents=True, exist_ok=True)
             log_path = layout.logs / "manager-launch.log"
+        rotate_log(log_path)
         log = log_path.open("ab", buffering=0)
         pending = manager_pending
         stable = installed_launcher(layout)
@@ -592,6 +594,15 @@ class ManagerClient:
             idempotency_key=idempotency_key or str(uuid.uuid4()),
             timeout=10 * 60,
         ).json()
+
+    def running_work(self) -> list[dict]:
+        """What a stop of Pandrator would interrupt; nothing when it cannot be asked."""
+
+        try:
+            items = self.request("GET", "/v1/application/work").json()["items"]
+        except (ManagerApiError, requests.RequestException, KeyError, ValueError):
+            return []
+        return [item for item in items if isinstance(item, dict) and item.get("label")]
 
     def launch(self, *, idempotency_key: str | None = None) -> str:
         """Start Pandrator if needed, wait until it answers, and say where it is."""

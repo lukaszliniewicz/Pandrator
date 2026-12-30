@@ -1,27 +1,34 @@
 """Final-unit preparation must leave the selected plan intact until commit."""
 
 import io
+import os
 import tempfile
+import time
 import unittest
 import uuid
 from threading import Event
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 
+from pandrator.logic.llm_handler import ChatCompletionResult
 from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
 from pandrator.web.cast import plan_blocks
 from pandrator.web.db import models as m
+from pandrator.web.plans.finished_units import forget_old_units
 from pandrator.web.plans.speech_plan_preparation import run_speech_preparation
+from pandrator.web.plans.speech_planning import SPEECH_PROMPT_REVISION
 from pandrator.web.providers.tts_optimization import OptimizationUsage
 from pandrator.web.settings.settings_policy import RevisionConflict
 from tests.support.run_wording import optimize_in_run
 
 SRT = (
     "1\n00:00:01,000 --> 00:00:03,000\nHello, world.\n\n"
-    "2\n00:00:04,000 --> 00:00:06,000\nA second complete thought.\n"
+    "2\n00:00:04,000 --> 00:00:06,000\nA second complete thought.\n\n"
+    "3\n00:00:09,000 --> 00:00:11,000\nThe third one stands alone.\n\n"
+    "4\n00:00:15,000 --> 00:00:17,000\nNow it ends with a fourth.\n"
 )
 
 
@@ -267,6 +274,8 @@ class SpeechPlanPreparationTests(unittest.TestCase):
             kwargs["on_unit_completed"](
                 "unit-1",
                 {
+                    "items": [{"index": 0, "text": "Spoken."}],
+                    "plan": {},
                     "cost": 0.02,
                     "response_count": 1,
                     "usage": {"prompt_tokens": 7},
@@ -307,8 +316,164 @@ class SpeechPlanPreparationTests(unittest.TestCase):
             {},
         )
 
+    def _run(self, payload, reply, cancelled=None):
+        """The real optimiser with a model that answers from ``reply``."""
+        texts = []
+        payload["settings"].update(llm_tts_batch_size=1, llm_concurrent_calls=1)
+
+        def plan(text, **kwargs):
+            texts.append(text)
+            said = reply(text)
+            response = ChatCompletionResult(
+                model="fake/model",
+                usage={"prompt_tokens": 5, "completion_tokens": 2, "provider_response_count": 1},
+                cost=0.01,
+                cost_source="fixture",
+            )
+            return SimpleNamespace(
+                text=said,
+                plan={"prompt_revision": SPEECH_PROMPT_REVISION, "status": "planned"},
+                responses=[response],
+            )
+
+        with (
+            patch(
+                "pandrator.web.plans.speech_plan_preparation.build_llm_settings",
+                side_effect=self._model,
+            ),
+            patch("pandrator.web.plans.speech_planning.plan_speech_text", side_effect=plan),
+        ):
+            try:
+                result = run_speech_preparation(
+                    self.services.workflow_handlers,
+                    payload,
+                    lambda *_: None,
+                    cancelled or Event(),
+                )
+            except (InterruptedError, RevisionConflict, RuntimeError):
+                result = None
+        with self.services.database.session() as session:
+            session.get(m.Job, payload["job_id"]).status = "succeeded" if result else "failed"
+        return texts, result
+
+    def _spent(self):
+        with self.services.database.session() as session:
+            return round(
+                session.scalar(
+                    select(func.sum(m.UsageEvent.cost_usd)).where(
+                        m.UsageEvent.session_id == self.sid
+                    )
+                )
+                or 0.0,
+                4,
+            )
+
+    def _kept(self):
+        with self.services.database.session() as session:
+            key = session.get(m.SessionRecord, self.sid).storage_key
+        return self.services.paths.sessions / key / "speech-preparation.jsonl"
+
+    def test_an_interrupted_preparation_goes_on_where_it_stopped(self):
+        self._prepare()
+        cancelled = Event()
+
+        def stop_after_two(text):
+            stop_after_two.count += 1
+            if stop_after_two.count == 2:
+                cancelled.set()
+            return f"First: {text}"
+
+        stop_after_two.count = 0
+        first, result = self._run(self._queue(), stop_after_two, cancelled)
+        self.assertIsNone(result)
+        self.assertEqual(2, len(first))
+        self.assertEqual(0.02, self._spent())
+
+        second, result = self._run(self._queue(), lambda text: f"Second: {text}")
+        self.assertTrue(second)
+        self.assertFalse(set(first) & set(second))
+        self.assertEqual(round(0.01 * len(first + second), 4), self._spent())
+        with self.services.database.session() as session:
+            spoken = list(
+                session.scalars(
+                    select(m.GenerationSegment.optimized_text)
+                    .where(m.GenerationSegment.plan_revision_id == result["selected_revision_id"])
+                    .order_by(m.GenerationSegment.ordinal)
+                )
+            )
+        self.assertEqual(
+            [f"First: {text}" for text in first] + [f"Second: {text}" for text in second], spoken
+        )
+
+        # The plan is there, so whoever prepares it again wants new wording.
+        self.assertFalse(self._kept().exists())
+        third, _result = self._run(self._queue(), lambda text: f"Third: {text}")
+        self.assertEqual(first + second, third)
+
+    def test_what_shapes_the_request_asks_again(self):
+        self._prepare()
+        everything = []
+
+        def fail_at_the_end(text):
+            everything.append(text)
+            return text
+
+        with patch(
+            "pandrator.web.plans.speech_plan_preparation.prepare_speech_plan",
+            side_effect=RevisionConflict("A setting changed meanwhile."),
+        ):
+            self._run(self._queue(), fail_at_the_end)
+        self.assertGreater(len(everything), 2)
+
+        payload = self._queue()
+        payload["settings"]["speech_optimization_mode"] = "flexible"
+        with patch(
+            "pandrator.web.plans.speech_plan_preparation.prepare_speech_plan",
+            side_effect=RevisionConflict("A setting changed meanwhile."),
+        ):
+            again, _result = self._run(payload, lambda text: text)
+        self.assertEqual(everything, again)
+
+        nothing, result = self._run(self._queue(), lambda text: text)
+        self.assertEqual([], nothing)
+        self.assertIsNotNone(result)
+        self.assertEqual(round(0.02 * len(everything), 4), self._spent())
+
+    def test_a_job_that_was_killed_is_paid_for_in_the_books(self):
+        self._prepare()
+        killed = self._queue()
+
+        def two_units(text):
+            if text != texts[0]:
+                raise RuntimeError("The computer lost its power.")
+            return "Spoken."
+
+        texts = ["Hello, world."]
+        with patch.object(type(self.services.workflow_handlers.usage), "record"):
+            asked, _result = self._run(killed, two_units)
+        self.assertEqual(0.0, self._spent())
+        with self._kept().open("a", encoding="utf-8") as file:
+            file.write('{"request": "the last line was not finis')
+
+        rest, _result = self._run(self._queue(), lambda text: text)
+        self.assertNotIn(texts[0], rest)
+        self.assertEqual(round(0.01 * (1 + len(rest)), 4), self._spent())
+        with self.services.database.session() as session:
+            booked = session.scalar(
+                select(m.UsageEvent.cost_usd).where(m.UsageEvent.job_id == killed["job_id"])
+            )
+        self.assertAlmostEqual(0.01, booked)
+
+    def test_what_nobody_goes_on_with_is_forgotten_after_a_month(self):
+        self._kept().parent.mkdir(parents=True, exist_ok=True)
+        for days, forgotten in ((29, 0), (31, 1)):
+            self._kept().write_text("{}", encoding="utf-8")
+            os.utime(self._kept(), (time.time() - days * 86400,) * 2)
+            self.assertEqual(forgotten, forget_old_units(self.services.paths))
+            self.assertEqual(not forgotten, self._kept().exists())
+
     def test_failed_optimizer_records_spent_usage_before_raising(self):
-        from pandrator.logic.llm_handler import ChatCompletionResult, LLMRequestError
+        from pandrator.logic.llm_handler import LLMRequestError
 
         initial = self._prepare().get_json()
         payload = self._queue()

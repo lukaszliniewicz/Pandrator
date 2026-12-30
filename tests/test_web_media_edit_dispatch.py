@@ -430,14 +430,12 @@ class MediaEditDispatchServiceTests(unittest.TestCase):
             ).read_bytes()
             for item in (rendered, derived)
         }
-        original_state = media_edit._state_in_session
+        activate = media_edit._activate
         observed = {}
 
-        def violate_revision_uniqueness(session, session_id):
-            state = original_state(session, session_id)
-            self.assertEqual(2, state["plan"]["revision"])
-            revision = session.get(MediaEditPlanRevision, state["plan"]["revision_id"])
-            assert revision is not None
+        def violate_revision_uniqueness(session, *asked):
+            revision = activate(session, *asked)
+            self.assertEqual(2, revision.revision_number)
             observed["attempt_id"] = revision.id
             for artifact_id in (rendered.id, derived.id):
                 artifact = session.get(Artifact, artifact_id)
@@ -454,7 +452,7 @@ class MediaEditDispatchServiceTests(unittest.TestCase):
                     duration_ms=revision.duration_ms,
                     instructions=revision.instructions,
                     keep_ranges_json=list(revision.keep_ranges_json),
-                    cues_json=list(revision.cues_json),
+                    cues_json=revision.cues,
                     evidence_json=dict(revision.evidence_json),
                     operation_json=dict(revision.operation_json),
                     reviewed=revision.reviewed,
@@ -470,7 +468,7 @@ class MediaEditDispatchServiceTests(unittest.TestCase):
 
         result = {"kind": "media_edit", "cuts": []}
         with (
-            patch.object(media_edit, "_state_in_session", side_effect=violate_revision_uniqueness),
+            patch.object(media_edit, "_activate", side_effect=violate_revision_uniqueness),
             self.fixture.database.immediate_session() as session,
         ):
             accepted, status = dispatch.submit_in_session(
@@ -641,13 +639,13 @@ class MediaEditDispatchRouteTests(unittest.TestCase):
             self.assertEqual(200, response.status_code)
             claim = response.get_json()
             before = _materialization_snapshot(fixture)
-            original_state = media_edit._state_in_session
+            activate = media_edit._activate
             observed = {}
 
-            def reject_after_adoption(session, session_id):
-                state = original_state(session, session_id)
-                self.assertEqual(2, state["plan"]["revision"])
-                observed["attempt_id"] = state["plan"]["revision_id"]
+            def reject_after_adoption(session, *asked):
+                revision = activate(session, *asked)
+                self.assertEqual(2, revision.revision_number)
+                observed["attempt_id"] = revision.id
                 for artifact_id in (rendered.id, derived.id):
                     artifact = session.get(Artifact, artifact_id)
                     assert artifact is not None
@@ -660,7 +658,7 @@ class MediaEditDispatchRouteTests(unittest.TestCase):
                 "lease_token": claim["lease_token"],
                 "result": {"kind": "media_edit", "cuts": []},
             }
-            with patch.object(media_edit, "_state_in_session", side_effect=reject_after_adoption):
+            with patch.object(media_edit, "_activate", side_effect=reject_after_adoption):
                 rejection = http.post(path, json=payload, headers=headers)
             self.assertEqual(422, rejection.status_code)
             error = rejection.get_json()["error"]
