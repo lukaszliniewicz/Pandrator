@@ -115,6 +115,7 @@ from .voices.voice_routes import register_voice_routes
 from .workflow.agent_run_routes import register_agent_run_routes
 from .workflow.outcome_plan_routes import register_outcome_plan_routes
 from .workflow.rerun_audio_impact import stage_audio_impact
+from .workflow.running_work_routes import register_running_work_routes
 from .workflow.session_flow_routes import register_session_flow_routes
 from .workflow.workflow_improvements_routes import register_workflow_improvements_routes
 from .workflow.workflow_plan_routes import register_workflow_plan_routes
@@ -280,6 +281,7 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
     register_session_purge_routes(app, context)
     register_library_file_routes(app, context)
     register_library_routes(app, context)
+    register_running_work_routes(app, context)
 
     register_session_purge_job_routes(app, context)
     register_comparison_export_routes(app, context)

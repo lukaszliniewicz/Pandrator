@@ -167,7 +167,7 @@ class MediaEditDispatchRunService:
     @staticmethod
     def _cue_evidence(revision: MediaEditPlanRevision) -> list[dict[str, Any]]:
         cues: list[dict[str, Any]] = []
-        for raw in revision.cues_json or []:
+        for raw in revision.cues:
             if not isinstance(raw, dict):
                 continue
             start_ms = int(raw.get("start_ms") or 0)
@@ -224,7 +224,7 @@ class MediaEditDispatchRunService:
         if isinstance(counts, dict):
             evidence["alignment_counts"] = dict(counts)
         evidence["warnings"] = list(source.get("warnings") or [])
-        timing_summary = diagnose_timed_cues(revision.cues_json or []).summary
+        timing_summary = diagnose_timed_cues(revision.cues).summary
         evidence["timing_diagnostics"] = {
             key: value for key, value in timing_summary.items() if key != "issues"
         }
@@ -570,7 +570,7 @@ class MediaEditDispatchRunService:
             batch.normalized_output_json or {"kind": "media_edit", "cuts": []}
         )
         try:
-            state = self.media_edit.apply_proposal_in_session(
+            revision = self.media_edit.apply_proposal_in_session(
                 session,
                 session_id=run.session_id,
                 expected_revision=run.source_revision_number,
@@ -587,14 +587,7 @@ class MediaEditDispatchRunService:
                 409,
                 details={"batch_accepted": True},
             ) from error
-        new_revision = (state.get("plan") or {}).get("revision_id")
-        if not new_revision:
-            raise DispatchError(
-                "materialization_failed",
-                "The media-edit revision was not created.",
-                409,
-            )
-        run.result_revision_id = str(new_revision)
+        run.result_revision_id = revision.id
         run.status = "completed"
         run.error_code = None
         run.error_message = None

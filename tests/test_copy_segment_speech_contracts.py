@@ -17,6 +17,7 @@ from pandrator.web.cast.project_speech_references import (
 from pandrator.web.cast.speech_input_contracts import SpeechInputOwner
 from pandrator.web.plans.speech_plan_context import SIGNATURE_FIELDS
 from pandrator.web.project_copy.copy_speech import (
+    SpeechInputGraph,
     freeze_segment_reference,
     remap_segment_reference,
     segment_copy_references,
@@ -402,7 +403,8 @@ def test_segment_reference_requires_canonical_saved_metadata_and_complete_identi
             rows["session_settings"][0]["value_json"],
             binding=VoiceBinding.model_validate(reference["selector_json"]),
             owner=SpeechInputOwner(_WORKSPACE_ID, _PROJECT_ID, _SESSION_ID),
-            artifacts={row["id"]: row for row in rows["artifacts"]},
-            edges=rows["artifact_edges"],
+            graph=SpeechInputGraph(
+                {row["id"]: row for row in rows["artifacts"]}, rows["artifact_edges"]
+            ),
             allow_null_inputs=True,
         )

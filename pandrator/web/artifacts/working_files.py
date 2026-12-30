@@ -25,6 +25,8 @@ logger = logging.getLogger(__name__)
 
 SOUNDTRACK = "soundtrack_master"
 PREVIEWS = ("source_video_preview", "source_audio_preview", "mix_preview")
+# Made for one look at the page: a minute of a waveform, or some seconds of a mix.
+_PASSING = ("waveform_peaks_window", "mix_preview")
 _SOUNDTRACK_DAYS = 7
 _ACTIVE = ("queued", "running", "cancel_requested")
 
@@ -62,6 +64,7 @@ def remove_working_files(
     paths: DataPaths,
     *conditions: Any,
     roles: Collection[str] = (SOUNDTRACK, *PREVIEWS),
+    keep_record: bool = True,
     stop: threading.Event | None = None,
 ) -> int:
     """Remove such files where no job can be reading them. Returns the bytes that became free."""
@@ -97,6 +100,9 @@ def remove_working_files(
                 logger.info("Kept %s for now: %s", file.name, error)
                 continue
             freed += size
+            if not keep_record:
+                session.delete(artifact)
+                continue
             artifact.state = "deleted"
             artifact.updated_at = utcnow()
             artifact.metadata_json = {
@@ -142,11 +148,20 @@ def remove_earlier_soundtracks(database: Database, paths: DataPaths, latest: Art
 def remove_unused_working_files(
     database: Database, paths: DataPaths, days: int, stop: threading.Event | None = None
 ) -> int:
-    """The daily pass: soundtracks after a week, previews of projects nobody changed for longer."""
+    """The daily pass: soundtracks after a week, previews of projects nobody changed for longer,
+    and after a day what was made for one look."""
     since_soundtrack = utcnow() - timedelta(days=_SOUNDTRACK_DAYS)
     untouched_since: datetime = utcnow() - timedelta(days=days)
     freed = remove_working_files(
         database, paths, Artifact.created_at < since_soundtrack, roles=(SOUNDTRACK,), stop=stop
+    )
+    freed += remove_working_files(
+        database,
+        paths,
+        Artifact.created_at < utcnow() - timedelta(days=1),
+        roles=_PASSING,
+        keep_record=False,
+        stop=stop,
     )
     freed += remove_working_files(
         database,

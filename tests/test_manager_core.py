@@ -1566,6 +1566,37 @@ class RegistryAndPlanningTests(unittest.TestCase):
             set(start.dependencies),
         )
 
+    def test_a_plan_says_what_an_update_of_pandrator_interrupts(self):
+        with tempfile.TemporaryDirectory() as directory:
+            application = create_application(directory)
+            work = {"label": "Export", "project": "Film", "progress": 0.5, "pauses": False}
+            application.planner.running_work = lambda: [work]
+
+            def warnings(component: str) -> str:
+                plan = application.plan(
+                    kind=OperationKind.INSTALL, desired={component: DesiredComponentState()}
+                )
+                return " ".join(plan.warnings)
+
+            self.assertIn("Export of “Film” (50 %)", warnings("pandrator"))
+            self.assertNotIn("Film", warnings("kokoro"))
+
+    def test_pandrator_is_not_updated_while_a_restored_library_waits(self):
+        with tempfile.TemporaryDirectory() as directory:
+            application = create_application(directory)
+            waiting = application.context.layout.data / "restore" / "ready.json"
+            waiting.parent.mkdir(parents=True)
+            waiting.write_text("{}", encoding="utf-8")
+
+            def plan(component: str):
+                return application.plan(
+                    kind=OperationKind.INSTALL, desired={component: DesiredComponentState()}
+                )
+
+            with self.assertRaisesRegex(ManagerError, "Restart Pandrator first, then update it"):
+                plan("pandrator")
+            self.assertTrue(plan("kokoro").tasks)
+
     def test_pandrator_start_is_planned_when_only_another_component_changes(self):
         with tempfile.TemporaryDirectory() as directory:
             layout = WorkspaceLayout.from_value(directory)

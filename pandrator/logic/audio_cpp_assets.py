@@ -30,11 +30,11 @@ from collections.abc import Callable
 from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
-from urllib.request import Request, urlopen
+from urllib.request import urlopen
 
 from pandrator.runtime.file_locks import file_lock
 
-from . import audio_cpp_cli
+from . import audio_cpp_cli, pinned_download
 from .cancellable_process import ProcessCancelled
 from .model_acquisition import require_model_acquisition
 
@@ -45,7 +45,6 @@ HF_REVISION = "406756ee8e3b16e902ce40112986c1010775f888"
 HTDEMUCS_REVISION = "351dbab8d8534675ee29440bb402e348b09e55e2"
 DFN2_GIT_BLOB = "d2a4fe4e5dbb1a51f9ec41162460ce82ca4667a6"
 _RESERVED_DISK_BYTES = 64 * 1024 * 1024
-_USER_AGENT = "Pandrator-AudioCpp-Assets"
 
 ProgressCallback = Callable[[str, int, int], None]
 
@@ -264,16 +263,27 @@ def _cache_key(path: Path) -> tuple[str, int, int, int] | None:
     )
 
 
-def _hash_file(path: Path, event: threading.Event | None) -> str:
+def _hash_file(
+    path: Path, event: threading.Event | None, progress: ProgressCallback | None = None
+) -> str:
     digest = hashlib.sha256()
+    done, total = 0, path.stat().st_size
     with path.open("rb") as source:
         while chunk := source.read(1024 * 1024):
             check_cancelled(event)
             digest.update(chunk)
+            done += len(chunk)
+            if progress is not None:
+                progress("verify", done, total)
     return digest.hexdigest()
 
 
-def _verified_cached(path: Path, spec: dict, event: threading.Event | None) -> bool:
+def _verified_cached(
+    path: Path,
+    spec: dict,
+    event: threading.Event | None,
+    progress: ProgressCallback | None = None,
+) -> bool:
     """Fast path: exact size, plus memoized or freshly computed digest."""
     try:
         if path.is_symlink() or not path.is_file() or path.stat().st_size != spec["size_bytes"]:
@@ -286,7 +296,7 @@ def _verified_cached(path: Path, spec: dict, event: threading.Event | None) -> b
     if key is not None and key in _VERIFIED:
         return True
     try:
-        if _hash_file(path, event) != spec["sha256"]:
+        if _hash_file(path, event, progress) != spec["sha256"]:
             return False
     except OSError:
         return False
@@ -399,6 +409,39 @@ def _copy_verified_source(
             temporary.unlink(missing_ok=True)
 
 
+def missing_bytes(destination: Path, spec: dict) -> int:
+    """What a download of this file still needs on the disk."""
+    try:
+        if destination.stat().st_size == spec["size_bytes"]:
+            return 0
+    except OSError:
+        pass
+    try:
+        part = pinned_download.unfinished_path(destination, spec["sha256"])
+        return max(0, spec["size_bytes"] - part.stat().st_size)
+    except OSError:
+        return spec["size_bytes"]
+
+
+def require_free_space(folder: Path, needed: int, label: str) -> None:
+    try:
+        free = shutil.disk_usage(folder).free
+    except OSError as error:
+        raise AudioAssetsError(f"Could not check free space for {label}: {error}") from error
+    if free < needed + _RESERVED_DISK_BYTES:
+        raise AudioAssetsError(
+            f"Not enough free space for {label}: {needed / 1e9:.1f} GB are still to come, "
+            f"and {free / 1e9:.1f} GB are free."
+        )
+
+
+def remove_unfinished_downloads() -> int:
+    """The daily pass, only in an installation: elsewhere the cache is shared."""
+    if not os.environ.get("PANDRATOR_WORKSPACE"):
+        return 0
+    return pinned_download.remove_old_remains(cache_root({}))
+
+
 def _ensure_trusted_file_locked(
     spec: dict,
     destination: Path,
@@ -412,7 +455,7 @@ def _ensure_trusted_file_locked(
     _validate_trusted_file_spec(spec)
     check_cancelled(cancel_event)
     destination.parent.mkdir(parents=True, exist_ok=True)
-    if _verified_cached(destination, spec, cancel_event):
+    if _verified_cached(destination, spec, cancel_event, progress):
         return destination.resolve()
     if manager_source is not None and _copy_verified_source(
         Path(manager_source), destination, spec, cancel_event, progress
@@ -423,79 +466,39 @@ def _ensure_trusted_file_locked(
 
     require_model_acquisition()
 
+    label = str(spec.get("label", spec.get("id", "the model file")))
+    require_free_space(destination.parent, missing_bytes(destination, spec), label)
     try:
-        free = shutil.disk_usage(destination.parent).free
-    except OSError as error:
-        raise AudioAssetsError(
-            f"Could not check free space for {spec.get('label', 'the model file')}: {error}"
-        ) from error
-    if free < spec["size_bytes"] + _RESERVED_DISK_BYTES:
-        raise AudioAssetsError(
-            f"Not enough free space for {spec.get('label', 'the model file')} "
-            f"({spec['size_bytes']} bytes)."
+        pinned_download.remove_other_remains(
+            destination, str(spec.get("id", "model")), spec["sha256"]
         )
-
-    temporary: Path | None = None
-    try:
-        logger.info(
-            "Downloading the pinned %s (%s bytes).",
-            spec.get("label", spec.get("id", "model file")),
-            spec["size_bytes"],
+        logger.info("Downloading the pinned %s (%s bytes).", label, spec["size_bytes"])
+        part = pinned_download.download(
+            spec["url"],
+            destination,
+            label=label,
+            size_bytes=spec["size_bytes"],
+            sha256=spec["sha256"],
+            opener=opener,
+            check_cancelled=lambda: check_cancelled(cancel_event),
+            cancel_event=cancel_event,
+            report=(
+                (lambda size: progress("download", size, spec["size_bytes"]))
+                if progress is not None
+                else (lambda _size: None)
+            ),
         )
-        request = Request(spec["url"], headers={"User-Agent": _USER_AGENT})
-        with (
-            opener(request, timeout=30) as response,
-            tempfile.NamedTemporaryFile(
-                dir=destination.parent,
-                prefix=f".{spec.get('id', 'model')}-download-",
-                delete=False,
-            ) as output,
-        ):
-            temporary = Path(output.name)
-            digest = hashlib.sha256()
-            size = 0
-            if progress is not None:
-                progress("download", 0, spec["size_bytes"])
-            while True:
-                check_cancelled(cancel_event)
-                chunk = response.read(1024 * 1024)
-                if not chunk:
-                    break
-                size += len(chunk)
-                if size > spec["size_bytes"]:
-                    raise AudioAssetsError("Pinned model download exceeded its expected size.")
-                digest.update(chunk)
-                output.write(chunk)
-                if progress is not None:
-                    progress("download", size, spec["size_bytes"])
-            if size != spec["size_bytes"]:
-                raise AudioAssetsError(
-                    "Pinned model download failed its expected size check "
-                    f"(got {size}, expected {spec['size_bytes']})."
-                )
-            if digest.hexdigest() != spec["sha256"]:
-                raise AudioAssetsError("Pinned model download failed its SHA-256 check.")
-            output.flush()
-            os.fsync(output.fileno())
-        check_cancelled(cancel_event)
-        if progress is not None:
-            progress("verify", spec["size_bytes"], spec["size_bytes"])
-        os.replace(temporary, destination)
-        temporary = None
+        if _hash_file(part, cancel_event, progress) != spec["sha256"]:
+            part.unlink()
+            raise AudioAssetsError(f"The download of {label} failed its SHA-256 check.")
+        os.replace(part, destination)
         key = _cache_key(destination)
         if key is not None:
             _VERIFIED.add(key)
-    except ProcessCancelled:
-        raise
-    except AudioAssetsError:
-        raise
+    except pinned_download.PinnedDownloadError as error:
+        raise AudioAssetsError(str(error)) from error
     except OSError as error:
-        raise AudioAssetsError(
-            f"Could not cache {spec.get('label', spec.get('id', 'model file'))}: {error}"
-        ) from error
-    finally:
-        if temporary is not None:
-            temporary.unlink(missing_ok=True)
+        raise AudioAssetsError(f"Could not cache {label}: {error}") from error
     return destination.resolve()
 
 

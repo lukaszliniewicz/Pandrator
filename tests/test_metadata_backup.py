@@ -200,7 +200,7 @@ def test_the_newer_library_message_names_the_newest_copy(tmp_path: Path) -> None
     newer = _backup_with_revision(
         paths,
         "pre-web-20260202T000000000000Z",
-        "0103_artifact_sizes",
+        "0104_shared_cues",
     )
 
     with pytest.raises(LibraryUpgradeRefusal) as raised:
@@ -231,7 +231,7 @@ def test_the_newer_library_message_names_a_copy_this_release_can_open(
     known = _backup_with_revision(
         paths,
         "pre-web-20260202T000000000000Z",
-        "0103_artifact_sizes",
+        "0104_shared_cues",
     )
     _backup_with_revision(
         paths,
@@ -241,7 +241,7 @@ def test_the_newer_library_message_names_a_copy_this_release_can_open(
     _backup_with_revision(
         paths,
         "pre-web-utc-renamed-by-a-person",
-        "0103_artifact_sizes",
+        "0104_shared_cues",
     )
 
     with pytest.raises(LibraryUpgradeRefusal) as raised:

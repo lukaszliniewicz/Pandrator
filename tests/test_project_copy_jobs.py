@@ -608,16 +608,17 @@ def test_real_worker_continues_after_logout_or_token_expiry(job_case, transport)
         "lease",
     ],
 )
-def test_actual_worker_rechecks_authority_and_lease_after_real_staging(
+def test_actual_worker_rechecks_authority_and_lease_after_checking_the_copy(
     job_case, monkeypatch, change
 ):
     case = job_case
     principal = _token(case, client=change == "client")
     admitted, _ = _admit(case, principal=principal)
-    actual_stage = domain.stage_project_files
+    actual_prepare = domain.prepare_project_copy
 
-    def revoke_after_stage(*args, **kwargs):
-        staged = actual_stage(*args, **kwargs)
+    def revoke_after_check(*args, **kwargs):
+        # The last moment before the copy is written. Others can write until then.
+        prepared = actual_prepare(*args, **kwargs)
         with case.database.immediate_session() as session:
             if change == "reset":
                 session.get(UserCredential, principal.user_id).auth_revision += 1
@@ -641,9 +642,9 @@ def test_actual_worker_rechecks_authority_and_lease_after_real_staging(
                     case.source_workspace if change == "source_membership" else case.destination
                 )
                 session.delete(session.get(m.WorkspaceMembership, (workspace, principal.user_id)))
-        return staged
+        return prepared
 
-    monkeypatch.setattr(domain, "stage_project_files", revoke_after_stage)
+    monkeypatch.setattr(domain, "prepare_project_copy", revoke_after_check)
 
     def handler(payload, progress, cancel):
         def observed(value, detail):

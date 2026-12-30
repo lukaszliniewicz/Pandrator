@@ -78,12 +78,30 @@ installation, or another durable operation. Reopen Pandrator or Manager and
 inspect the active work. Starting the same expensive action again can create a
 second job rather than “wake up” the first one.
 
+Before the Manager stops, restarts or updates Pandrator, it names the work in
+progress. A narration pauses at the end of the passage that is being spoken, for
+which the Manager waits up to two minutes; **Don't wait** on its page ends the
+wait. After a restart or an update the narration goes on by itself, after a stop
+you go on with it from its page. If it was one stage of several, start the later
+stages again when it is finished. Other work, for example an export or a
+transcription, is broken off and has to be started again, so wait for it if you
+can.
+
 Use cancellation only when the operation reports it is cancellable. A process
 or service can require a short cleanup phase after cancellation.
 
 Stopping Manager waits for work it is currently executing, including operation
 cleanup, before releasing the workspace. Request cancellation first if you want
 to stop an operation that supports it.
+
+## What an update leaves behind
+
+The version before the last update stays on the disk for a day. Then the Manager
+removes it when it starts or after its next operation, together with replaced
+versions of the speech engines, what interrupted installations left, and
+downloads of earlier versions. A speech model you remove frees its space at once.
+A version that some program still runs from waits until that program has ended.
+Your projects, voices and settings are in the data folder, not in a version.
 
 ## Check the installation and the library
 

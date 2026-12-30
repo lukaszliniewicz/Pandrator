@@ -4,6 +4,7 @@ import json
 import os
 import re
 import sqlite3
+import sys
 import threading
 import time
 from contextlib import closing
@@ -221,6 +222,48 @@ def test_a_damaged_backup_touches_nothing(library, target, fault):
 
     assert waiting_restore(library.paths) is None and not put_in_place(library.paths)
     assert not (library.paths.root / "restore").exists() and library.there(file)
+
+
+@pytest.mark.parametrize("name", ["../mine.txt", "sessions/../../mine.txt", "{folder}/mine.txt"])
+@pytest.mark.parametrize("part", ["files", "remove"])
+@pytest.mark.parametrize("which", ["pandrator-library.json", "next.json"])
+def test_a_list_names_only_files_of_a_library(library, target, which, part, name):
+    library.file("upload", 700)
+    save(library, target)
+    mine = target.parent / "mine.txt"
+    mine.write_text("mine")
+    listed = json.loads((target / "pandrator-library.json").read_text())
+    name = name.format(folder=target.parent.as_posix())
+    if part == "files":
+        listed["files"][name] = [4, 0, "0" * 64]
+    else:
+        listed["remove"] = [name]
+    (target / (backup_module._NEXT if which == "next.json" else which)).write_text(
+        json.dumps(listed)
+    )
+
+    with pytest.raises(LibraryCopyError, match="cannot be read"):
+        prepare_restore(library.paths, str(target))
+
+    assert mine.read_text() == "mine"
+    assert not (library.paths.root / "restore").exists()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Links need a permission there.")
+def test_a_link_in_a_backup_does_not_lead_out_of_it(library, target):
+    save(library, target)
+    elsewhere = target.parent / "elsewhere"
+    elsewhere.mkdir()
+    (elsewhere / "mine.txt").write_text("mine")
+    (target / "library" / "sounds").symlink_to(elsewhere)
+    listed = json.loads((target / "pandrator-library.json").read_text())
+    listed["remove"] = ["sounds/mine.txt"]
+    (target / backup_module._NEXT).write_text(json.dumps(listed))
+
+    with pytest.raises(LibraryCopyError, match="leads out"):
+        look_at_backup(str(target))
+
+    assert (elsewhere / "mine.txt").read_text() == "mine"
 
 
 def test_a_backup_of_a_newer_version_is_refused(library, target):

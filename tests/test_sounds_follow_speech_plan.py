@@ -383,7 +383,7 @@ def test_only_the_helper_selects_a_speech_plan_revision():
 
     allowed = {
         # Recording edits keep their own plan and its revisions.
-        ("media_edit.py", "plan"): 4,
+        ("media_edit.py", "plan"): 1,
         # A fork copies the rows of a project, sound plan included.
         ("session_forks.py", "copied_plan"): 1,
         # The helper is the one place that may select a speech plan revision.

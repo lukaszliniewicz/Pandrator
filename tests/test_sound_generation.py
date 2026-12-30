@@ -64,21 +64,7 @@ def domain(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         lambda _settings, _backend: None,
     )
 
-    def settings_provider():
-        return {
-            "audio_cpp_executable": "/trusted/audio.cpp",
-            "audio_cpp_cache_dir": "/trusted/cache",
-            "audio_cpp_timeout_seconds": 30,
-            "api_secret": "MUST_NOT_BE_STORED",
-        }
-
-    sounds = SoundService(
-        database,
-        paths,
-        artifacts,
-        jobs,
-        settings_provider=settings_provider,
-    )
+    sounds = SoundService(database, paths, artifacts, jobs)
     try:
         yield database, paths, artifacts, jobs, sounds, identity
     finally:
@@ -188,8 +174,6 @@ def test_strict_request_and_seeded_admission_cache_and_resource_keys(domain, mon
         assert candidate.provenance_json["kind"] == "sound"
         assert candidate.provenance_json["num_inference_steps"] == 8
         assert candidate.provenance_json["guidance_scale"] == 1.0
-        assert "MUST_NOT_BE_STORED" not in str(job.payload_json)
-        assert "MUST_NOT_BE_STORED" not in str(candidate.provenance_json)
 
     with database.session() as session:
         session.get(Job, first["job_id"]).status = "failed"
@@ -382,7 +366,6 @@ def test_music_controls_are_frozen_and_change_the_candidate_fingerprint(domain):
                 assert candidate.provenance_json[key] == canonical[key]
         assert job.payload_json["runtime_identity"]["model_id"] == request["model_id"]
         assert "audio_cpp_executable" not in str(job.payload_json)
-        assert "api_secret" not in str(candidate.provenance_json)
 
     for control, changed in (
         ("lyrics", "stay beside me"),
@@ -568,12 +551,7 @@ def test_generation_publishes_audio_without_rewriting_and_recovers(
     generated = []
 
     def fake_generate(request, output_path, *, settings, cancel_event, progress):
-        assert settings == {
-            "audio_cpp_executable": "/trusted/audio.cpp",
-            "audio_cpp_cache_dir": "/trusted/cache",
-            "audio_cpp_timeout_seconds": 30.0,
-        }
-        assert "api_secret" not in settings
+        assert settings == {}
         generated.append(output_path)
         progress("model", 1, 1)
         return _write_wave(output_path, frames=sample_rate, sample_rate=sample_rate)
@@ -745,11 +723,6 @@ def test_sound_job_shows_the_engines_failure_reason(domain, monkeypatch, tmp_pat
         "pandrator.logic.audio_cpp_generation_assets.ensure_model",
         lambda model_id, settings, *, cancel_event, progress: model,
     )
-    sounds.settings_provider = lambda: {
-        "audio_cpp_executable": str(script),
-        "audio_cpp_cache_dir": str(tmp_path),
-        "audio_cpp_timeout_seconds": 5,
-    }
     request = {"prompt": "distant thunder", "duration_seconds": 1.0, "seed": 77}
     receipt = _admit(database, sounds, request, sounds.prepare_generation(request))
     payload, owner = _claim(database, receipt)

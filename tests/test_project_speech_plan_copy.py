@@ -1290,10 +1290,12 @@ def test_normal_prepared_routing_is_omitted_and_destination_route_remains_author
         ):
             publisher.publish_project_copy_rows(
                 session,
-                bad,
-                cast(Any, object()),
-                copy_id=new_id(),
-                created_by_user_id=users.alice_id,
+                publisher.prepare_project_copy(
+                    bad,
+                    cast(Any, object()),
+                    copy_id=new_id(),
+                    created_by_user_id=users.alice_id,
+                ),
             )
         assert invalid.value.code == "copy_graph_invalid"
     source_files = {

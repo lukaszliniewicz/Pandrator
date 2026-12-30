@@ -21,6 +21,8 @@ def build_openapi(*, session_cookie: str) -> dict:
         "/v1/legacy/import": ("post", "importLegacyWorkspace"),
         "/v1/services": ("get", "listManagedServices"),
         "/v1/application": ("get", "getManagedApplication"),
+        "/v1/application/work": ("get", "listManagedApplicationWork"),
+        "/v1/application/work/end-wait": ("post", "endManagedApplicationWait"),
         "/v1/application/start": ("post", "startManagedApplication"),
         "/v1/application/stop": ("post", "stopManagedApplication"),
         "/v1/application/restart": ("post", "restartManagedApplication"),

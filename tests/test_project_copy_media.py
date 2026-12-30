@@ -176,6 +176,9 @@ def test_active_edit_copies_independently_and_omits_unpinned_history(publication
         )
         source_revision = session.get(m.MediaEditPlanRevision, source_plan.active_revision_id)
         source_payload = {key: getattr(source_revision, key) for key in REVISION_FIELDS}
+        # The changed cuts share the captions of the preparation; the copy holds its own.
+        assert source_revision.cues_json == [] and source_revision.cues
+        source_payload["cues_json"] = source_revision.cues
         assert (
             revision_hash(source_payload)
             == MediaEditService._content_hash(MediaEditService._revision_snapshot(source_revision))
@@ -190,7 +193,7 @@ def test_active_edit_copies_independently_and_omits_unpinned_history(publication
                 source_revision.revision_number,
                 source_revision.content_hash,
                 json.loads(json.dumps(source_revision.keep_ranges_json)),
-                json.loads(json.dumps(source_revision.cues_json)),
+                json.loads(json.dumps(source_revision.cues)),
                 json.loads(json.dumps(source_revision.evidence_json)),
                 json.loads(json.dumps(source_revision.operation_json)),
                 source_revision.instructions,
@@ -310,7 +313,7 @@ def test_active_edit_copies_independently_and_omits_unpinned_history(publication
             source_revision.revision_number,
             source_revision.content_hash,
             source_revision.keep_ranges_json,
-            source_revision.cues_json,
+            source_revision.cues,
             source_revision.evidence_json,
             source_revision.operation_json,
             source_revision.instructions,

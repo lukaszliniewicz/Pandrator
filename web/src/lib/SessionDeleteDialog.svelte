@@ -184,8 +184,8 @@
       >
         Completed project exports retain a copy of this language's output:
         {preview.retained_project_exports?.bundle_count ?? 0} ZIP bundle(s) and
-        {preview.retained_project_exports?.manifest_count ?? 0} manifest(s). Delete
-        those exports separately if you also want to remove these copies.
+        {preview.retained_project_exports?.manifest_count ?? 0} manifest(s). You can
+        delete them on the Languages page of the project.
       </p>{/if}
     {#if preview.blockers.length}<ul
         class="mt-4 list-disc space-y-2 pl-5 text-sm text-[var(--warning)]"

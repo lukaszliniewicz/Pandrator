@@ -209,21 +209,22 @@ def _empty_old_preview_jobs(database: Database, cutoff: Any) -> int:
     )
 
 
-def _preview_in_use(session: Session, preview: Artifact) -> bool:
-    """Whether anything but its own receipts names a voice preview: a row, a file or metadata."""
+def artifact_in_use(session: Session, artifact: Artifact, *, besides: Any = None) -> bool:
+    """Whether anything but its own receipts names a file: a row, another file or metadata."""
     not_a_use = {
-        # What the preview was made from, and what it cost.
+        # What it was made from, and what it cost.
         ArtifactEdge.__table__.c.child_artifact_id,
         UsageEvent.__table__.c.artifact_id,
+        besides,
     }
     for table in Base.metadata.tables.values():
         for key in table.foreign_keys:
             column = key.parent
             if key.column.table is not Artifact.__table__ or column in not_a_use:
                 continue
-            if session.scalar(select(column).where(column == preview.id).limit(1)) is not None:
+            if session.scalar(select(column).where(column == artifact.id).limit(1)) is not None:
                 return True
-    file_name = PurePosixPath(preview.relative_path).name
+    file_name = PurePosixPath(artifact.relative_path).name
     for document, *only in (
         (Voice.metadata_json,),
         (AppSetting.value_json,),
@@ -231,11 +232,11 @@ def _preview_in_use(session: Session, preview: Artifact) -> bool:
         (SessionSetting.value_json,),
         (SourceRecord.external_path,),
         (Job.payload_json, Job.status.not_in(_ENDED_JOB)),
-        (Artifact.metadata_json, Artifact.id != preview.id),
+        (Artifact.metadata_json, Artifact.id != artifact.id),
     ):
         content = type_coerce(document, Text)
         named = select(literal(1)).where(
-            or_(content.contains(preview.id), content.contains(file_name, autoescape=True)), *only
+            or_(content.contains(artifact.id), content.contains(file_name, autoescape=True)), *only
         )
         if session.scalar(named.limit(1)) is not None:
             return True
@@ -258,11 +259,11 @@ def _remove_old_previews(database: Database, paths: DataPaths, cutoff: Any) -> i
             if not previews:
                 return removed
             after = previews[-1].id
-            unused = [preview.id for preview in previews if not _preview_in_use(session, preview)]
+            unused = [preview.id for preview in previews if not artifact_in_use(session, preview)]
         for identifier in unused:
             with database.immediate_session() as session:
                 preview = session.scalar(old.where(Artifact.id == identifier))
-                if preview is None or _preview_in_use(session, preview):
+                if preview is None or artifact_in_use(session, preview):
                     continue
                 try:
                     path = paths.managed_path(preview.relative_path)

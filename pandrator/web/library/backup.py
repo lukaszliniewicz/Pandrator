@@ -181,17 +181,28 @@ def finish_interrupted(folder: Path) -> None:
     if contents is None:
         return
     incoming, copy = folder / _INCOMING, folder / COPY
+    top = copy.resolve()
+    looked_at: set[Path] = set()
+
+    def in_the_copy(path: Path) -> Path:
+        """The path, unless a link among its folders leads out of the backup."""
+        if path.parent not in looked_at:
+            if not path.parent.resolve().is_relative_to(top):
+                raise LibraryCopyError(f"A link in this backup leads out of it: {path.parent}")
+            looked_at.add(path.parent)
+        return extended(path)
+
     if incoming.is_dir():
         for directory, _names, files in os.walk(incoming):
             for name in files:
                 source = Path(directory, name)
-                target = extended(copy / source.relative_to(incoming))
+                target = in_the_copy(copy / source.relative_to(incoming))
                 target.parent.mkdir(parents=True, exist_ok=True)
                 os.replace(extended(source), target)
     gone, contents.remove = contents.remove, []
     contents.write(folder / LIST)
     for name in gone:
-        path = extended(copy / name)
+        path = in_the_copy(copy / name)
         path.unlink(missing_ok=True)
         _remove_empty(path.parent, copy)
     shutil.rmtree(incoming, ignore_errors=True)

@@ -16,6 +16,7 @@
   import type { JobLogRecord as JobLog, JobRecord } from './api-models';
   import { appState } from './app-state.svelte';
   import { generationApi, jobApi } from './domain-api';
+  import { projectCopyApi } from './project-copy-api';
   import { jobProgressDetail } from './job-progress';
   import { isStorageWait } from './job-status';
   import GenerationStartDialog from './GenerationStartDialog.svelte';
@@ -42,6 +43,22 @@
   } | null>(null);
   let recoveryController: AbortController | undefined;
   onMount(() => () => recoveryController?.abort());
+  let opening = $state('');
+  async function openCopy(job: JobRecord) {
+    opening = job.id;
+    errors[job.id] = '';
+    try {
+      const { result } = await projectCopyApi.get(job.id);
+      if (result)
+        await goto(
+          `/sessions/${encodeURIComponent(result.source_session_id)}?workspace=${encodeURIComponent(result.workspace_id)}`
+        );
+    } catch (caught) {
+      errors[job.id] = errorMessage(caught);
+    } finally {
+      opening = '';
+    }
+  }
   const projects = $derived(
     new Map(appState.sessions.map((item) => [item.id, item]))
   );
@@ -380,6 +397,14 @@
               class="btn btn-sm btn-secondary"
               ><FileText size={14} /> Logs</button
             >
+            {#if job.kind === 'project.copy.current' && job.status === 'succeeded'}
+              <button
+                onclick={() => openCopy(job)}
+                disabled={Boolean(opening)}
+                class="btn btn-sm btn-secondary"
+                >{opening === job.id ? 'Opening…' : 'Open copy'}</button
+              >
+            {/if}
             {#if continuation}
               <button
                 onclick={() => openContinuation(job)}

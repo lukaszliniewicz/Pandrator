@@ -90,7 +90,10 @@ def generation_case(design, monkeypatch, request):
         source["id"],
         source_revision_id=None,
         settings={},
-        segments=[{"text": "A shared narration sentence.", "language": "en"}],
+        segments=[
+            {"text": text, "language": "en"}
+            for text in options.get("texts", ["A shared narration sentence."])
+        ],
     )
     extension = f.case.app.extensions["pandrator"]
     handlers = extension["workflow_handlers"]

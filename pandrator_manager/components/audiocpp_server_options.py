@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import shutil
 import tempfile
 from pathlib import Path
 from typing import Any
@@ -134,6 +135,15 @@ def keep_user_settings(config: dict[str, Any], slot: Path, system: str) -> None:
             }
             if own:
                 entry[section] = {**entry.get(section, {}), **own}
+
+
+def keep_unreadable_settings(slot: Path, target: Path) -> None:
+    """A file with a comma too few says nothing to a program, but something to its owner."""
+    old = slot / "server.json"
+    if old.is_file() and not _read_object(old):
+        kept = target / "server.json.unreadable"
+        shutil.copyfile(old, kept)
+        logging.warning("%s could not be read, so %s was written anew", kept, "server.json")
 
 
 def sync_server_options(slot: Path, system: str) -> list[str]:

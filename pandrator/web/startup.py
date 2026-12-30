@@ -12,9 +12,11 @@ from typing import Any
 
 from sqlalchemy import select, update
 
+from pandrator.logic.audio_cpp_assets import remove_unfinished_downloads
 from pandrator.runtime import DataPaths
 
 from .accounts.automation_enrollment import AutomationEnrollmentService
+from .accounts.ended_access import forget_ended_access
 from .artifacts.artifacts import ArtifactService
 from .artifacts.uploads import ChunkUploadService
 from .artifacts.working_files import remove_unused_working_files
@@ -23,12 +25,15 @@ from .db.maintenance import apply_retention, forget_deleted_text, remove_abandon
 from .db.maintenance_threads import MaintenanceThread
 from .db.models import AppSetting, Artifact, DispatchBatch, DispatchRun, utcnow
 from .db.packing import pack_old_rows
+from .plans.finished_units import forget_old_units
 from .repair.rejected_attempts import clear_rejected_attempts
 from .sessions.session_purge import SessionPurgeService
 from .sessions.source_deletion import SourceDeletion
+from .sounds.discarded_sounds import remove_discarded_sounds
 from .sources.source_management import cleanup_reset_files
 from .transcription.working_sound import remove_old_working_sound
 from .voices.voice_library import remove_files_without_a_voice, remove_uploaded_recordings
+from .workflow.old_plans import forget_old_plans
 
 _HOUR = 3600.0
 # Long enough to try a recording again that could not be prepared.
@@ -90,12 +95,15 @@ class StartupMaintenance:
         self._step(result, "deleted_projects", SessionPurgeService(*library).sweep)
         self._step(result, "deleted_sources", SourceDeletion(ArtifactService(*library)).sweep)
         self._step(result, "deleted_text", forget_deleted_text, *library, self._retention_days())
+        self._step(result, "discarded_sounds", remove_discarded_sounds, *library)
 
     def _daily(self, result: dict[str, Any]) -> None:
         library = self.database, self.paths
         self._step(result, "retention", apply_retention, *library, self._retention_days())
         self._step(result, "source_reset_cleanup", self._remove_reset_sources)
         self._step(result, "expired_enrollments", self.enrollment.cleanup)
+        self._step(result, "ended_access", forget_ended_access, self.database)
+        self._step(result, "old_plans", forget_old_plans, self.database, self._retention_days())
         self._step(result, "abandoned_work", remove_abandoned_work, *library)
         self._step(result, "transcription_sound", remove_old_working_sound, *library)
         self._step(
@@ -106,6 +114,8 @@ class StartupMaintenance:
             self._retention_days(),
             self._stop,
         )
+        self._step(result, "unfinished_speech_plans", forget_old_units, self.paths)
+        self._step(result, "unfinished_downloads", remove_unfinished_downloads)
         self._step(result, "deleted_voices", remove_files_without_a_voice, *library)
         self._step(
             result,

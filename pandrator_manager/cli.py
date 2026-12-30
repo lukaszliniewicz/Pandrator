@@ -18,6 +18,7 @@ from typing import Any
 import requests
 from pydantic import ValidationError
 
+from .application_work import concerns_pandrator, in_words
 from .audio_cpp_inventory import CATALOGUE_ONLY_PACKAGES
 from .autostart import autostart_adapter
 from .cli_plan import describe_plan
@@ -563,6 +564,28 @@ def _render(payload: Any, *, as_json: bool) -> None:
             )
         return
     print(json.dumps(payload, ensure_ascii=False, sort_keys=True, indent=2))
+
+
+def _may_interrupt(client: ManagerClient, args: argparse.Namespace) -> bool:
+    """Ask a person at the terminal before work is broken off; a script is not asked."""
+    if (
+        args.runtime_action == "start"
+        or not (sys.stdin.isatty() and sys.stderr.isatty())
+        or not concerns_pandrator(args.services)
+    ):
+        return True
+    work = client.running_work()
+    lost = [in_words(item) for item in work if not item.get("pauses")]
+    if work and not lost:
+        print("Pandrator ends after the present passage.", file=sys.stderr)
+    if not lost:
+        return True
+    print(
+        f"Pandrator is busy: {', '.join(lost)}. This would have to be started again.",
+        file=sys.stderr,
+    )
+    print("Go on? [y/N] ", end="", file=sys.stderr, flush=True)
+    return sys.stdin.readline().strip().casefold() in {"y", "yes"}
 
 
 def _wait_for_operation(
@@ -1233,6 +1256,9 @@ def main(argv: list[str] | None = None) -> int:
                 )
                 payload = _wait_for_operation(client, operation) if args.wait else operation
         elif hasattr(args, "runtime_action"):
+            if not _may_interrupt(client, args):
+                print("Nothing was stopped.", file=sys.stderr)
+                return 1
             payload = client.runtime(
                 args.runtime_action,
                 tuple(args.services),

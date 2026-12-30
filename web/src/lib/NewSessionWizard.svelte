@@ -638,13 +638,13 @@
 />
 
 <div
-  class="fixed inset-0 z-50 grid place-items-center bg-black/40 p-4 backdrop-blur-sm"
+  class="fixed inset-0 z-50 grid items-start justify-items-center bg-black/40 p-4 pt-[max(1rem,5vh)] backdrop-blur-sm"
   role="presentation"
 >
   <!-- svelte-ignore a11y_no_noninteractive_element_to_interactive_role -->
   <section
     use:modalFocus={{ onclose: close }}
-    class="surface max-h-[94vh] w-full max-w-4xl overflow-y-auto rounded-[2rem] p-6 sm:p-9"
+    class="surface max-h-[90vh] w-full max-w-4xl overflow-y-auto rounded-[2rem] p-6 sm:p-9"
     role="dialog"
     aria-modal="true"
     aria-labelledby="wizard-title"

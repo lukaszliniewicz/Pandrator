@@ -16,6 +16,7 @@ from pathlib import Path
 
 import requests
 
+from ..application_work import ApplicationWork, saved_secret
 from ..components.audiocpp_first_sentence import (
     has_ready_voice,
     speech_check_language,
@@ -873,6 +874,13 @@ class ServiceTasks(ComponentSourceTasks):
                 )
             require_application_specs_match(execution.supervisor, journal)
             try:
+                ApplicationWork(
+                    execution.supervisor, saved_secret(execution.context.layout.credential)
+                ).pause(
+                    goes_on=True,
+                    report=lambda detail: execution.report_progress(None, detail),
+                    cancellation=execution.cancellation,
+                )
                 for service_id in PANDRATOR_SERVICE_STOP_ORDER:
                     if execution.supervisor.spec(service_id) is not None:
                         execution.supervisor.stop(service_id)

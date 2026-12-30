@@ -578,6 +578,7 @@ NOT_ABOUT_A_PROJECT = {
     "/auth/": "the caller's own tokens and clients",
     "/credentials/": "provider keys of a workspace",
     "/defaults/": "the defaults of the program",
+    "/library-copies/": "only administrators",
     "/link-submissions/": "only those who manage the link's project, checked with the submission",
     "/manager/": "only administrators",
     "/project-copies/": "only the account that asked for the copy",

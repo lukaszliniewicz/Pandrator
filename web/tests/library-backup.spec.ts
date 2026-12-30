@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { expect, test } from '@playwright/test';
@@ -6,7 +6,10 @@ import { expect, test } from '@playwright/test';
 test('an administrator backs up the library and prepares a restore', async ({
   page
 }) => {
-  const folder = mkdtempSync(path.join(tmpdir(), 'pandrator-backup-'));
+  // Windows may give a short name such as RUNNER~1, and the page shows the full one.
+  const folder = realpathSync.native(
+    mkdtempSync(path.join(tmpdir(), 'pandrator-backup-'))
+  );
   try {
     await page.goto('/');
     await page.getByLabel('Owner password').fill('pandrator-e2e');

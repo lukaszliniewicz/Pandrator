@@ -109,6 +109,14 @@ def ensure_model(
     total = spec.download_bytes
     completed = 0
     with assets.asset_package_lock(package, model_id, cancel_event):
+        # Said before the first gigabyte, not when the disk is full.
+        to_come = sum(
+            assets.missing_bytes(file_path(model_id, item.path, settings), _file_spec(spec, item))
+            for item in spec.files
+            if _manager_source(spec, item.path) is None
+        )
+        if to_come:
+            assets.require_free_space(package.parent, to_come, spec.label)
         for item in spec.files:
             assets.check_cancelled(cancel_event)
             destination = file_path(model_id, item.path, settings)

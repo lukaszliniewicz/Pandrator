@@ -15,6 +15,7 @@ from typing import Iterable
 import requests
 
 from .application import ManagerApplication
+from .application_work import ApplicationWork
 from .context import DirectStartSignal
 from .control_files import is_loopback
 from .errors import CancellationRequested, ManagerError
@@ -98,6 +99,7 @@ class ApplicationRuntime:
         self.exposure = exposure or EndpointExposure(port=8097)
         self.environment = environment
         self.shutdown_event = shutdown_event if shutdown_event is not None else threading.Event()
+        self.work = ApplicationWork(supervisor, client_secret)
 
     @contextmanager
     def lifecycle(self, action: str):
@@ -290,6 +292,7 @@ class ApplicationRuntime:
             self.supervisor.spec(service_id) == current.get(service_id) for service_id in running
         ):
             return []
+        self.work.pause(goes_on=True)
         for service_id in PANDRATOR_SERVICE_STOP_ORDER:
             if service_id not in running:
                 continue
@@ -386,20 +389,24 @@ class ApplicationRuntime:
                 self.environment.pop("PANDRATOR_OWNER_PASSWORD", None)
             return self.snapshot()
 
-    def stop(self) -> dict:
+    def _stop_services(self) -> None:
+        failures: list[str] = []
+        for service_id in PANDRATOR_SERVICE_STOP_ORDER:
+            if self.supervisor.spec(service_id) is None:
+                continue
+            try:
+                self.supervisor.stop(service_id)
+            except Exception as error:
+                failures.append(f"{service_id}: {error}")
+        if failures:
+            raise RuntimeError("; ".join(failures))
+
+    def stop(self, *, starts_again: bool = False) -> dict:
         with self.lifecycle("stop"):
             self.emit_application_event("application.action_requested", "stop")
             try:
-                failures: list[str] = []
-                for service_id in PANDRATOR_SERVICE_STOP_ORDER:
-                    if self.supervisor.spec(service_id) is None:
-                        continue
-                    try:
-                        self.supervisor.stop(service_id)
-                    except Exception as error:
-                        failures.append(f"{service_id}: {error}")
-                if failures:
-                    raise RuntimeError("; ".join(failures))
+                with self.work.paused(goes_on=starts_again):
+                    self._stop_services()
             except Exception as error:
                 self.emit_application_event(
                     "application.action_failed",
@@ -419,19 +426,12 @@ class ApplicationRuntime:
             self.emit_application_event("application.action_requested", "restart")
             try:
                 self.ensure_application_installed()
-                failures: list[str] = []
-                for service_id in PANDRATOR_SERVICE_STOP_ORDER:
-                    if self.supervisor.spec(service_id) is not None:
-                        try:
-                            self.supervisor.stop(service_id)
-                        except Exception as error:
-                            failures.append(f"{service_id}: {error}")
-                if failures:
-                    raise RuntimeError("; ".join(failures))
-                self.refresh_specs()
-                for service_id in PANDRATOR_WORKER_SERVICES:
-                    if self.supervisor.spec(service_id) is not None:
-                        self.start_directly(service_id)
+                with self.work.paused(goes_on=True):
+                    self._stop_services()
+                    self.refresh_specs()
+                    for service_id in PANDRATOR_WORKER_SERVICES:
+                        if self.supervisor.spec(service_id) is not None:
+                            self.start_directly(service_id)
             except Exception as error:
                 self.emit_application_event(
                     "application.action_failed",
@@ -697,7 +697,7 @@ class ApplicationRuntime:
                 http_status=409,
             )
         if was_running:
-            self.stop()
+            self.stop(starts_again=True)
         previous = self.exposure
         self.exposure = exposure
         try:
@@ -720,7 +720,7 @@ class ApplicationRuntime:
         except Exception as original:
             if was_running:
                 try:
-                    self.stop()
+                    self.stop(starts_again=True)
                 except Exception as error:
                     logging.exception("Could not stop Pandrator after a failed network change")
                     if PANDRATOR_API_SERVICE in self.running_application_services():

@@ -168,18 +168,21 @@ class SourceDeletion:
             if trash_days(session) is None:
                 return 0
             due = [
-                asset_id
-                for asset_id, after in session.execute(
+                (asset_id, revision)
+                for asset_id, revision, after in session.execute(
                     select(
-                        SourceAsset.id, SourceAsset.metadata_json["purge_after"].as_string()
+                        SourceAsset.id,
+                        SourceAsset.revision,
+                        SourceAsset.metadata_json["purge_after"].as_string(),
                     ).where(SourceAsset.state == "trashed")
                 )
                 if after and datetime.fromisoformat(after) <= now
             ]
         freed = 0
-        for asset_id in due:
+        for asset_id, revision in due:
             try:
-                freed += self.delete(asset_id)["freed_bytes"]
+                # Restored and thrown away again meanwhile, it has all its time once more.
+                freed += self.delete(asset_id, revision)["freed_bytes"]
             except (KeyError, ValueError, OSError) as error:
                 logger.info("Kept a source in the trash: %s", error)
         return freed

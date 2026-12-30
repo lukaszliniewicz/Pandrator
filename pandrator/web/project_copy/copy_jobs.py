@@ -72,6 +72,7 @@ from .copy_connections import (
 from .copy_files import StagedProjectFiles, cleanup_staged_project_files, stage_project_files
 from .copy_publication import (
     copy_identity,
+    prepare_project_copy,
     publish_project_copy_rows,
     validate_project_copy_snapshot,
 )
@@ -942,17 +943,16 @@ class ProjectCopyWorker:
                 ),
             )
             progress(0.95, "Publishing project copy")
+            prepared = prepare_project_copy(
+                snapshot, staged, copy_id=payload["copy_id"], created_by_user_id=actor.user_id
+            )
             with self.database.immediate_session() as session:
                 try:
                     actor = self._fence(session, payload, cancel_event)
+                    if actor.user_id != prepared.created_by_user_id:
+                        raise AccessDenied()
                     _file_headers(session, actor, snapshot, interactive=False)
-                    result = publish_project_copy_rows(
-                        session,
-                        snapshot,
-                        staged,
-                        copy_id=payload["copy_id"],
-                        created_by_user_id=actor.user_id,
-                    )
+                    result = publish_project_copy_rows(session, prepared)
                     self.audit.record_command_in_session(
                         session,
                         AccessContext(actor),

@@ -118,6 +118,10 @@ class LibraryTasks:
             self._stop.set()
         return self._thread is None or self._thread.finish(timeout=timeout)
 
+    def running(self) -> dict[str, Any] | None:
+        with self._lock:
+            return dict(self._running) if self._running else None
+
     def state(self) -> dict[str, Any]:
         with self._lock:
             running, error = dict(self._running) if self._running else None, self._error

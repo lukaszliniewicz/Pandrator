@@ -11,7 +11,7 @@ import threading
 from collections.abc import Callable, Iterator
 from contextlib import suppress
 from dataclasses import asdict, dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePath
 from typing import NamedTuple
 
 from pandrator.runtime import DataPaths
@@ -115,11 +115,25 @@ def read_contents(path: Path) -> Contents | None:
                 "This backup was made by a newer Pandrator. Update Pandrator, then try again."
             )
         files = {name: Entry(*entry) for name, entry in stored.pop("files").items()}
-        return Contents(files=files, **stored)
+        contents = Contents(files=files, **stored)
+        if not all(map(_belongs_to_a_library, (*contents.files, *contents.remove))):
+            raise ValueError("The list names something that no library has.")
+        return contents
     except FileNotFoundError:
         return None
     except (ValueError, KeyError, TypeError, AttributeError) as error:
         raise LibraryCopyError(f"The list of this backup, {path}, cannot be read.") from error
+
+
+def _belongs_to_a_library(name: str) -> bool:
+    """Whether this is a name that a backup writes: a file below one of the library's folders."""
+    path = PurePath(name)
+    return (
+        not path.is_absolute()
+        and not path.drive
+        and ".." not in path.parts
+        and path.parts[:1] in {(top,) for top in (DATABASE, *FOLDERS, *FILES, *KEYS)}
+    )
 
 
 def extended(path: Path) -> Path:

@@ -32,7 +32,8 @@ and runtime version/hash. Originals remain immutable; playback trim, gain and
 fades belong to the cue and produce derived mixes.
 
 Saved sounds and unsaved candidates are global, with no project ownership.
-Discard applies to an unsaved candidate; saved sounds can be archived.
+Discard applies to an unsaved candidate, whose file is deleted within the hour;
+saved sounds can be archived.
 References from project histories protect pinned variants from deletion.
 
 ## Adding a sound to a project
