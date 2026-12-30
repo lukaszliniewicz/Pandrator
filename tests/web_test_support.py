@@ -21,6 +21,9 @@ from pandrator.web.accounts.commands import (
 )
 from pandrator.web.db import models as m
 from pandrator.web.db.database import upgrade_database
+from pandrator.web.exports.output_assembly import OutputAssemblyService
+from pandrator.web.generation.generation_service import GenerationService
+from pandrator.web.repair.repair_admission import TimingRepairService
 from pandrator.web.subtitles.subtitle_review import (
     SubtitleReviewService as _BaseSubtitleReviewService,
 )
@@ -421,4 +424,18 @@ def kept_speech_plan(messages):
             "discoveries": [],
             "prosody": [],
         }
+    )
+
+
+def assemblies_of(generation: GenerationService) -> OutputAssemblyService:
+    """The orders for finished audio beside a generation service made by hand."""
+    return OutputAssemblyService(
+        generation.database, generation.jobs, generation.settings, generation.artifacts
+    )
+
+
+def timing_repairs_of(generation: GenerationService) -> TimingRepairService:
+    """The orders for timing repairs beside a generation service made by hand."""
+    return TimingRepairService(
+        generation.database, generation.jobs, generation.settings, generation.artifacts
     )

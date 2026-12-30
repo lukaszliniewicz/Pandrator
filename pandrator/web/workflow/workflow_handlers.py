@@ -65,6 +65,7 @@ from ..exports.workflow_output_assembly import (
     assemble_generation_output as _assemble_generation_output,
 )
 from ..generation.audio_verification import add_run_rms_warning, run_rms_outliers, verify_audio
+from ..generation.generation_run_inputs import GenerationExecutionContext
 from ..generation.workflow_audio_preview import AudioPreviewContext
 from ..generation.workflow_audio_preview import (
     generate_audio_preview as _generate_audio_preview_impl,
@@ -89,7 +90,6 @@ from ..generation.workflow_generation_binding import (
 from ..generation.workflow_generation_binding import (
     subtitle_speaker_map as _binding_subtitle_speaker_map,
 )
-from ..generation.workflow_generation_execution import GenerationExecutionContext
 from ..generation.workflow_generation_execution import run_generation as _execution_run_generation
 from ..generation.workflow_generation_finalization import finalize_run_audio_verification
 from ..generation.workflow_generation_start import (
@@ -3457,7 +3457,7 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
         """
 
         from ..access.assembly_execution_policy import require_export_assembly_job
-        from ..generation.workspace import (
+        from ..exports.output_assembly import (
             find_current_recordings_assembly,
             find_matching_output_assembly,
         )

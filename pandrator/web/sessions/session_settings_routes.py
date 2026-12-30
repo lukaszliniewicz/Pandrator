@@ -345,7 +345,7 @@ def register_session_settings_routes(
         # equals an assembly settings_hash.
         assembly_digest = None
         try:
-            from ..generation.workspace import output_assembly_settings_hash
+            from ..exports.output_assembly import output_assembly_settings_hash
 
             if sections is None or {"audio", "output"}.issubset(set(sections)):
                 with database.snapshot_session() as session:

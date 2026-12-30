@@ -405,7 +405,7 @@ class FailureReceiptTests(unittest.TestCase):
         )
 
     def test_the_silent_passage_that_ends_a_run_is_counted_once(self):
-        from pandrator.web.generation import workflow_generation_execution as execution
+        from pandrator.web.generation import segment_renderer as execution
 
         session_id, _revision, ids = self._create_case(texts=["One", "Two", "Three", "Four"])
         started = self.generation.start(session_id, run_override=self._override(max_attempts=1))

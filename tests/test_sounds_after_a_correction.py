@@ -138,9 +138,7 @@ class Book:
 
     def assemble(self, output_format: str = "wav"):
         self.output = {"output": {"format": output_format}}
-        queued = self.services["generation"].create_assembly(
-            self.session_id, run_override=self.output
-        )
+        queued = self.services["assemblies"].create(self.session_id, run_override=self.output)
         result = self.handlers.assemble_generation_output(
             {"output_assembly_id": queued["id"]}, lambda *_args: None, threading.Event()
         )

@@ -31,6 +31,7 @@ from pandrator.web.generation.workflow_generation_finalization import finalize_g
 from pandrator.web.jobs.jobs import Worker
 from pandrator.web.plans.generation_edit_audio import capture_selection_guards
 from pandrator.web.projects.artifact_identity import resolve_artifact_ownership
+from tests.web_test_support import assemblies_of
 
 
 @pytest.fixture
@@ -914,7 +915,7 @@ def test_standalone_partial_run_pins_guarded_audio_through_later_selection(case)
     assert untouched_item["active_take_id"] == later_take_id
     assert untouched_item["history_take_id"] == frozen_ids[untouched_id]
 
-    queued = generation.create_assembly(
+    queued = assemblies_of(generation).create(
         case.session_id,
         generation_run_id=partial["id"],
         run_override={"output": {"format": "wav"}},
@@ -938,7 +939,7 @@ def _assemble(case, run_id):
     """Assemble one run through the real queue and handler; return its manifest."""
     generation = case.app.extensions["pandrator"]["generation"]
     handlers = case.app.extensions["pandrator"]["workflow_handlers"]
-    queued = generation.create_assembly(
+    queued = assemblies_of(generation).create(
         case.session_id,
         generation_run_id=run_id,
         run_override={"output": {"format": "wav"}},
@@ -1065,7 +1066,7 @@ def test_a_failed_writers_block_still_makes_the_pair_partial(case):
     generation = case.app.extensions["pandrator"]["generation"]
     for run in (first, second):
         with pytest.raises(ValueError, match="Only a completed generation run can be assembled"):
-            generation.create_assembly(
+            assemblies_of(generation).create(
                 case.session_id,
                 generation_run_id=run["id"],
                 run_override={"output": {"format": "wav"}},

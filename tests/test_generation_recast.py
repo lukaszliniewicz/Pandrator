@@ -536,7 +536,7 @@ def test_unknown_baseline_is_not_automatically_selected_and_partial_force_blocks
 
 def test_terminal_generation_jobs_do_not_block_recast(recast_case):
     from pandrator.web.generation.generation_recast import collect_recast_job_guard
-    from pandrator.web.jobs.jobs import JobQueue
+    from pandrator.web.jobs.job_reconciliation import GENERATION_JOB_TERMINAL_STATUS
 
     case = recast_case
     executor_id = record(case)
@@ -554,7 +554,7 @@ def test_terminal_generation_jobs_do_not_block_recast(recast_case):
         session.add(job)
         session.flush()
         run.job_id = job.id
-        for status in JobQueue.GENERATION_JOB_TERMINAL_STATUS:
+        for status in GENERATION_JOB_TERMINAL_STATUS:
             job.status = status
             session.flush()
             assert collect_recast_job_guard(session, case["session_id"], case["revision_id"]) == []

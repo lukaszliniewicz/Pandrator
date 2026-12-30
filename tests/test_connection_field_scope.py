@@ -745,7 +745,7 @@ def _inline_requests(f):
             prefix + "/output-assemblies",
             {"run_override": {"output": {"external_server_url": "https://x.invalid"}}},
             "output.external_server_url",
-            (f.services.generation, "create_assembly"),
+            (f.services.assemblies, "create"),
         ),
         (
             "agent_run",

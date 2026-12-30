@@ -56,8 +56,8 @@ from ..db.models import (
     Segment,
 )
 from ..generation.generation_run_selection import resolve_generation_run_take_ids
+from ..generation.generation_service import GenerationService
 from ..generation.generation_start_preparation import snapshot_guard
-from ..generation.workspace import GenerationService
 from ..plans.generation_audio_identity import plan_audio_identities
 from ..plans.speech_plan_context import plan_signature
 from ..plans.speech_plan_workspace import freeze_speech_snapshot

@@ -503,7 +503,7 @@ def test_preparing_again_keeps_removed_chapter_and_corrected_text_in_the_m4b(cas
         current["revision"],
         {"format": "m4b", "bitrate": "128k", "title": "Prepared again"},
     )
-    queued = case["services"]["generation"].create_assembly(case["session_id"])
+    queued = case["services"]["assemblies"].create(case["session_id"])
     result = case["services"]["workflow_handlers"].assemble_generation_output(
         {"output_assembly_id": queued["id"]}, lambda *_args: None, threading.Event()
     )

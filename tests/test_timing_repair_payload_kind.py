@@ -9,7 +9,7 @@ from unittest import mock
 
 from pandrator.web.generation.generation_history_reads import GenerationHistoryReader
 from pandrator.web.generation.generation_run_history import GenerationRunHistory
-from pandrator.web.generation.workspace import GenerationService
+from pandrator.web.generation.generation_service import GenerationService
 from pandrator.web.jobs.usage import usage_summary
 
 

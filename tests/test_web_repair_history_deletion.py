@@ -12,7 +12,7 @@ from pandrator.web.db.models import (
     Job,
     UsageEvent,
 )
-from pandrator.web.generation.workspace import GenerationService
+from pandrator.web.generation.generation_service import GenerationService
 from pandrator.web.ownership.job_identity import job_creation_ownership
 from pandrator.web.ownership.usage_identity import bind_usage_ownership
 from pandrator.web.settings.workspace_settings import WorkspaceSettingsService

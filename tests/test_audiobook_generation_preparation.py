@@ -28,7 +28,7 @@ from pandrator.web.generation.audiobook_generation_preparation import (
     prepare_audiobook_generation,
 )
 from pandrator.web.generation.audiobook_setup import preview_audiobook_segmentation
-from pandrator.web.generation.workspace import GenerationService
+from pandrator.web.generation.generation_service import GenerationService
 from pandrator.web.jobs.jobs import JobQueue
 from pandrator.web.plans.generation_audio_identity import IDENTITY_KEY, AudioIdentityContext
 from pandrator.web.plans.speech_plan_context import plan_signature
@@ -911,7 +911,7 @@ def test_plan_bound_sound_placements_are_preserved(case):
 
 
 def test_a_mark_alone_does_not_count_as_a_review_of_the_plan(case):
-    from pandrator.web.generation.workspace import GenerationService
+    from pandrator.web.generation.generation_service import GenerationService
     from pandrator.web.plans.speech_plan_state import plan_has_edits
 
     generation = GenerationService(case.database, case.jobs, case.services.workspace_settings)

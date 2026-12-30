@@ -26,7 +26,7 @@ from pandrator.web.db.models import (
     generation_run_takes_table,
 )
 from pandrator.web.generation.generation_review import revision_history
-from pandrator.web.generation.workspace import GenerationService
+from pandrator.web.generation.generation_service import GenerationService
 from pandrator.web.ownership.job_identity import job_creation_ownership
 from pandrator.web.projects.models import Project
 from pandrator.web.repair.voiceover_repair import (
@@ -41,6 +41,7 @@ from tests.web_test_support import (
     place_test_sounds,
     placed_test_sounds,
     prepare_web_test_data_root,
+    timing_repairs_of,
 )
 
 
@@ -510,7 +511,7 @@ class VoiceoverRepairTests(unittest.TestCase):
             enabled=False, groups=groups, record=record, **(plan_options or {})
         )
         self.generate(run_id=run_id, synth=synth() if synth else None)
-        self.repair_service().request_timing_repair(run_id)
+        timing_repairs_of(self.repair_service()).request(run_id)
         job, result = self.run_queued_repair_job(synth=synth() if synth else None)
         self.complete_repair_job(job, result)
         return record, run_id, result
@@ -521,7 +522,7 @@ class VoiceoverRepairTests(unittest.TestCase):
         self.plan(enabled=False, groups=groups, **(plan_options or {}))
         self.generate(synth=synth() if synth else None)
         event = threading.Event()
-        self.repair_service().request_timing_repair(self.run_id)
+        timing_repairs_of(self.repair_service()).request(self.run_id)
         with self.stop_after_next_acceptance(event):
             job, result = self.run_queued_repair_job(event=event, synth=synth() if synth else None)
         self.fail_as_lost_lease(job)
@@ -1130,10 +1131,10 @@ class VoiceoverRepairTests(unittest.TestCase):
         service = GenerationService(
             self.database, self.handlers.jobs, WorkspaceSettingsService(self.database)
         )
-        retry = service.request_timing_repair(self.run_id)
+        retry = timing_repairs_of(service).request(self.run_id)
         self.assertFalse(retry["reused_job"])
         self.assertNotEqual(job.id, retry["job_id"])
-        repeat = service.request_timing_repair(self.run_id)
+        repeat = timing_repairs_of(service).request(self.run_id)
         self.assertTrue(repeat["reused_job"])
         self.assertEqual(retry["job_id"], repeat["job_id"])
 
@@ -1192,9 +1193,9 @@ class VoiceoverRepairTests(unittest.TestCase):
         service = self.repair_service()
         # The pass stopped after an acceptance, so it is picked up rather than
         # refused: the root and its active child name the same pass and job.
-        continued = service.request_timing_repair(self.run_id)
+        continued = timing_repairs_of(service).request(self.run_id)
         self.assertFalse(continued["reused_job"])
-        repeated = service.request_timing_repair(applied_run)
+        repeated = timing_repairs_of(service).request(applied_run)
         self.assertTrue(repeated["reused_job"])
         self.assertEqual(continued["job_id"], repeated["job_id"])
         with self.database.session() as session:
@@ -1219,7 +1220,7 @@ class VoiceoverRepairTests(unittest.TestCase):
         self.assertFalse(stopped["repair_completed"])
 
         service = self.repair_service()
-        continued = service.request_timing_repair(self.run_id)
+        continued = timing_repairs_of(service).request(self.run_id)
         self.assertFalse(continued["reused_job"])
         self.assertNotEqual(job.id, continued["job_id"])
         second_job, continued_result = self.run_queued_repair_job()
@@ -1314,7 +1315,7 @@ class VoiceoverRepairTests(unittest.TestCase):
         job, stopped = self.interrupted_explicit_pass(**options)
         self.assertEqual(1, stopped["repaired_blocks"])
         self.assertFalse(stopped["repair_completed"])
-        self.repair_service().request_timing_repair(self.run_id)
+        timing_repairs_of(self.repair_service()).request(self.run_id)
         second_job, continued_result = self.run_queued_repair_job(
             synth=self.overrunning_split_synth()
         )
@@ -1342,7 +1343,7 @@ class VoiceoverRepairTests(unittest.TestCase):
         active_child = stopped["repaired_generation_run_id"]
         self.assertNotEqual(self.run_id, active_child)
 
-        continued = self.repair_service().request_timing_repair(active_child)
+        continued = timing_repairs_of(self.repair_service()).request(active_child)
         self.assertFalse(continued["reused_job"])
         second_job, continued_result = self.run_queued_repair_job()
         self.complete_repair_job(second_job, continued_result)
@@ -1363,7 +1364,7 @@ class VoiceoverRepairTests(unittest.TestCase):
         self.interrupted_explicit_pass()
         self.assertEqual(1, len(self.pass_revisions()))
 
-        continued = self.repair_service().request_timing_repair(self.run_id)
+        continued = timing_repairs_of(self.repair_service()).request(self.run_id)
         self.assertFalse(continued["reused_job"])
         second_job, continued_result = self.run_queued_repair_job()
 
@@ -1392,7 +1393,7 @@ class VoiceoverRepairTests(unittest.TestCase):
         workflow_job_id = self.give_root_a_workflow_job()
         self.generate()
 
-        requested = self.repair_service().request_timing_repair(self.run_id)
+        requested = timing_repairs_of(self.repair_service()).request(self.run_id)
         self.assertFalse(requested["reused_job"])
         job, result = self.run_queued_repair_job()
         self.complete_repair_job(job, result)
@@ -1431,7 +1432,7 @@ class VoiceoverRepairTests(unittest.TestCase):
         workflow_job_id = self.give_root_a_workflow_job()
         self.generate()
         service = self.repair_service()
-        created = service.request_timing_repair(self.run_id)
+        created = timing_repairs_of(service).request(self.run_id)
         child_id = self.stage_repair_child(created["job_id"])
 
         paused = service.request_pause(child_id)
@@ -1451,7 +1452,7 @@ class VoiceoverRepairTests(unittest.TestCase):
         workflow_job_id = self.give_root_a_workflow_job()
         self.generate()
         service = self.repair_service()
-        created = service.request_timing_repair(self.run_id)
+        created = timing_repairs_of(service).request(self.run_id)
         child_id = self.stage_repair_child(created["job_id"])
 
         canceled = service.cancel(child_id)
@@ -1482,14 +1483,14 @@ class VoiceoverRepairTests(unittest.TestCase):
 
         self.generate(synth)
         event = threading.Event()
-        self.repair_service().request_timing_repair(self.run_id)
+        timing_repairs_of(self.repair_service()).request(self.run_id)
         with self.stop_after_next_acceptance(event):
             job, stopped = self.run_queued_repair_job(event=event, synth=synth)
         self.assertEqual(1, stopped["repaired_blocks"])
         self.assertFalse(stopped["repair_completed"])
         self.fail_as_lost_lease(job)
 
-        queued = self.repair_service().request_timing_repair(self.run_id)
+        queued = timing_repairs_of(self.repair_service()).request(self.run_id)
         self.assertFalse(queued["reused_job"])
         second_job, continued = self.run_queued_repair_job(synth=synth)
         self.complete_repair_job(second_job, continued)
@@ -1510,9 +1511,9 @@ class VoiceoverRepairTests(unittest.TestCase):
         self.assertTrue(result["repair_completed"])
         service = self.repair_service()
         with self.assertRaisesRegex(ValueError, "active speech plan"):
-            service.request_timing_repair(run_id)
+            timing_repairs_of(service).request(run_id)
         with self.assertRaisesRegex(ValueError, "at most once"):
-            service.request_timing_repair(result["repaired_generation_run_id"])
+            timing_repairs_of(service).request(result["repaired_generation_run_id"])
         with self.database.session() as session:
             self.assertEqual(
                 1,
@@ -1538,7 +1539,7 @@ class VoiceoverRepairTests(unittest.TestCase):
             event.set()
             return Sine(440).to_audio_segment(duration=1000)
 
-        self.repair_service().request_timing_repair(self.run_id)
+        timing_repairs_of(self.repair_service()).request(self.run_id)
         job, stopped = self.run_queued_repair_job(event=event, synth=stop_before_acceptance)
         self.assertEqual(0, stopped["repaired_blocks"])
         self.assertEqual(self.revision_id, self.active())
@@ -1546,7 +1547,7 @@ class VoiceoverRepairTests(unittest.TestCase):
 
         # Nothing was accepted, so the active plan never moved and the ordinary
         # pass runs again from the start.
-        retried = self.repair_service().request_timing_repair(self.run_id)
+        retried = timing_repairs_of(self.repair_service()).request(self.run_id)
         self.assertFalse(retried["reused_job"])
         second_job, result = self.run_queued_repair_job()
         self.complete_repair_job(second_job, result)
@@ -1656,7 +1657,7 @@ class VoiceoverRepairTests(unittest.TestCase):
             self.assertEqual(self.segment_ids[0], continuation.resume_after_source_id)
 
         service = self.repair_service()
-        continued = service.request_timing_repair(self.run_id)
+        continued = timing_repairs_of(service).request(self.run_id)
         self.assertFalse(continued["reused_job"])
         second_job, result = self.run_queued_repair_job()
         self.complete_repair_job(second_job, result)
@@ -1712,7 +1713,7 @@ class VoiceoverRepairTests(unittest.TestCase):
         self.assertEqual(other_revision, self.active())
 
         with self.assertRaisesRegex(ValueError, "active speech plan"):
-            self.repair_service().request_timing_repair(self.run_id)
+            timing_repairs_of(self.repair_service()).request(self.run_id)
 
         # A job queued before the edit still skips: the active revision is
         # outside the pass's chain.
@@ -1741,12 +1742,12 @@ class VoiceoverRepairTests(unittest.TestCase):
         with self.assertRaisesRegex(
             ValueError, "This voiceover is paused. Resume it to continue its timing repair."
         ):
-            self.repair_service().request_timing_repair(self.run_id)
+            timing_repairs_of(self.repair_service()).request(self.run_id)
 
     def test_preview_of_an_interrupted_pass_quotes_the_remaining_blocks(self):
         self.interrupted_explicit_pass()
         service = self.repair_service()
-        created = service.request_timing_repair(self.run_id, preview=True)
+        created = timing_repairs_of(service).request(self.run_id, preview=True)
         self.assertFalse(created["reused_job"])
         job = self.handlers.jobs.claim(
             "repair-preview-worker",
@@ -2576,7 +2577,7 @@ class VoiceoverRepairTests(unittest.TestCase):
         service = GenerationService(
             self.database, self.handlers.jobs, WorkspaceSettingsService(self.database)
         )
-        queued = service.request_timing_repair(self.run_id)
+        queued = timing_repairs_of(service).request(self.run_id)
         listed = next(
             item
             for item in GenerationHistoryReader(self.database).list_runs(self.record.id)
@@ -2629,8 +2630,8 @@ class VoiceoverRepairTests(unittest.TestCase):
         service = GenerationService(
             self.database, self.handlers.jobs, WorkspaceSettingsService(self.database)
         )
-        first = service.request_timing_repair(self.run_id)
-        repeat = service.request_timing_repair(self.run_id)
+        first = timing_repairs_of(service).request(self.run_id)
+        repeat = timing_repairs_of(service).request(self.run_id)
         self.assertFalse(first["reused_job"])
         self.assertTrue(repeat["reused_job"])
         self.assertEqual(first["job_id"], repeat["job_id"])
@@ -2915,7 +2916,7 @@ class VoiceoverRepairTests(unittest.TestCase):
             {"speech_block_early_repair_min_shortfall_ms": 1200},
         )
         service = GenerationService(self.database, self.handlers.jobs, settings)
-        queued = service.request_timing_repair(self.run_id)
+        queued = timing_repairs_of(service).request(self.run_id)
         with self.database.session() as session:
             job = session.get(Job, queued["job_id"])
             self.assertEqual(1200, job.payload_json["repair_thresholds"]["min_shortfall_ms"])
@@ -3055,7 +3056,7 @@ class VoiceoverRepairTests(unittest.TestCase):
         service = GenerationService(
             self.database, self.handlers.jobs, WorkspaceSettingsService(self.database)
         )
-        queued = service.request_timing_repair(self.run_id)
+        queued = timing_repairs_of(service).request(self.run_id)
         result, repair_calls = self.run_repair_job(queued["job_id"])
         self.assertEqual(0, repair_calls)
         self.assertEqual(0, result["repaired_blocks"])

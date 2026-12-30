@@ -31,13 +31,14 @@ from pandrator.web.db.models import (
     generation_run_takes_table,
     utcnow,
 )
+from pandrator.web.exports.output_assembly import expected_output_assembly_snapshot
 from pandrator.web.generation.generation_operations import get_generation_run_coverage
 from pandrator.web.generation.generation_run_selection import resolve_generation_run_take_ids
-from pandrator.web.generation.workspace import expected_output_assembly_snapshot
 from pandrator.web.plans.generation_audio_identity import IDENTITY_KEY
 from pandrator.web.providers.tts_providers import TtsCapabilities
 from pandrator.web.sessions.session_purge import SessionPurgeService
 from pandrator.web.settings.settings_policy import RevisionConflict, stable_hash
+from tests.web_test_support import assemblies_of
 
 
 class GenerationMissingOnlyTests(unittest.TestCase):
@@ -1462,7 +1463,7 @@ class GenerationMissingOnlyTests(unittest.TestCase):
 
     def _assembled_pauses(self, session_id, run_id):
         """Assemble the run and return the pause the output put after each block."""
-        queued = self.generation.create_assembly(
+        queued = assemblies_of(self.generation).create(
             session_id, generation_run_id=run_id, run_override={"output": {"format": "wav"}}
         )
         result = self.handlers.assemble_generation_output(
@@ -1495,7 +1496,7 @@ class GenerationMissingOnlyTests(unittest.TestCase):
 
     def test_an_assembly_of_each_run_stays_fresh_against_that_run(self):
         """A later run's pause map is its own; neither assembly holds keys."""
-        from pandrator.web.generation.workspace import find_matching_output_assembly
+        from pandrator.web.exports.output_assembly import find_matching_output_assembly
 
         session_id, ids = self._repaused_case()
         # Nothing is rendered yet, so the missing-only run names every block.
@@ -1562,7 +1563,7 @@ class GenerationMissingOnlyTests(unittest.TestCase):
 
     def _assembled(self, session_id, run_id):
         """Assemble the run and return its assembly row and take silences."""
-        queued = self.generation.create_assembly(
+        queued = assemblies_of(self.generation).create(
             session_id,
             generation_run_id=run_id,
             run_override={"output": {"format": "wav"}},

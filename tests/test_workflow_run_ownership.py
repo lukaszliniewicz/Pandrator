@@ -14,8 +14,8 @@ from pandrator.web.db.models import (
     Job,
     utcnow,
 )
+from pandrator.web.generation.generation_service import GenerationService
 from pandrator.web.generation.workflow_generation_finalization import _record_first_pass_status
-from pandrator.web.generation.workspace import GenerationService
 from pandrator.web.jobs.jobs import JobQueue, Worker
 from pandrator.web.sessions.session_purge import SessionPurgeService
 from pandrator.web.sessions.sessions import SessionService

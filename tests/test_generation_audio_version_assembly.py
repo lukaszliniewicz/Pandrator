@@ -18,17 +18,18 @@ from pandrator.web.db.models import (
     OutputAssembly,
 )
 from pandrator.web.exports.export_inputs import resolve_export_inputs
+from pandrator.web.exports.output_assembly import find_matching_output_assembly
 from pandrator.web.generation.generation_audio_versions import (
     audio_version_take_ids,
     initialize_audio_version,
     record_audio_version_take,
 )
-from pandrator.web.generation.workspace import find_matching_output_assembly
 from pandrator.web.ownership.job_identity import job_creation_ownership
 from pandrator.web.projects.artifact_identity import resolve_artifact_ownership
 from pandrator.web.sessions.sessions import SessionService
 from pandrator.web.settings.settings_policy import RevisionConflict
 from pandrator.web.workflow.workflow_handlers import WorkflowHandlers
+from tests.web_test_support import assemblies_of
 
 
 @pytest.fixture
@@ -120,7 +121,7 @@ def finish(rig, status="partial", generated=True):
 
 
 def queue(rig, side="after"):
-    return rig.generation.create_assembly(
+    return assemblies_of(rig.generation).create(
         rig.record.id,
         generation_run_id=rig.run_id,
         audio_version_side=side,
@@ -279,23 +280,23 @@ def test_invalid_side_and_legacy_before_reject(rig):
     with pytest.raises(ValueError, match="before or after"):
         queue(rig, "bogus")
     with pytest.raises(ValueError, match="only for a recast"):
-        rig.generation.create_assembly(
+        assemblies_of(rig.generation).create(
             rig.record.id, generation_run_id=rig.root_id, audio_version_side="before"
         )
     with pytest.raises(ValueError, match="only for a recast"):
-        rig.generation.prepare_assembly(rig.record.id, audio_version_side="before")
+        assemblies_of(rig.generation).prepare(rig.record.id, audio_version_side="before")
 
 
 def test_preview_map_drift_rejects_before_enqueue(rig):
     finish(rig)
-    prepared = rig.generation.prepare_assembly(rig.record.id, generation_run_id=rig.run_id)
+    prepared = assemblies_of(rig.generation).prepare(rig.record.id, generation_run_id=rig.run_id)
     with rig.database.session() as session:
         run = session.get(GenerationRun, rig.run_id)
         value = deepcopy(run.audio_version_json)
         value["after_take_ids"] = dict(rig.before)
         run.audio_version_json = value
     with rig.database.immediate_session() as session, pytest.raises(RevisionConflict):
-        rig.generation.create_assembly_in_session(
+        assemblies_of(rig.generation).create_in_session(
             session, rig.record.id, generation_run_id=rig.run_id, prepared=prepared
         )
     with rig.database.session() as session:
@@ -423,7 +424,7 @@ def test_inline_export_variant_carries_exact_side_and_partial_baseline(rig, side
         run.audio_version_json = manifest
         plan_blocks.block_by_id(session, rig.segment_ids[1]).status = "failed"
     after = finish(rig, "partial")
-    prepared = rig.generation.prepare_assembly(
+    prepared = assemblies_of(rig.generation).prepare(
         rig.record.id,
         generation_run_id=rig.run_id,
         audio_version_side=side,
@@ -455,7 +456,7 @@ def test_inline_export_variant_carries_exact_side_and_partial_baseline(rig, side
 
 def test_inline_before_live_and_after_export_rejects_live_run_or_job(rig):
     handlers = WorkflowHandlers(rig.database, rig.paths)
-    snapshot = rig.generation.prepare_assembly(
+    snapshot = assemblies_of(rig.generation).prepare(
         rig.record.id,
         generation_run_id=rig.run_id,
         audio_version_side="before",

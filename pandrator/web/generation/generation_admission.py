@@ -28,8 +28,8 @@ from ..ownership.settings_identity import settings_workspace_id
 from ..settings.project_settings_policy import validate_project_speech_preferences
 from ..settings.settings_policy import stable_hash
 from ..settings.workspace_settings import WorkspaceSettingsService
+from .generation_service import GenerationService, _settings_source_mode
 from .generation_start_preparation import snapshot_guard
-from .workspace import GenerationService, _settings_source_mode
 
 STALE_INPUTS_MESSAGE = (
     "Generation inputs changed after admission. Refresh the preview before generating."

@@ -9,22 +9,18 @@ import random
 import threading
 import time
 import traceback
-from collections import deque
 from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from contextlib import ExitStack, contextmanager, nullcontext
-from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from typing import Any, ClassVar, TypeGuard, TypeVar
 
 from flask import g, has_request_context
 from sqlalchemy import and_, case, delete, false, func, or_, select, update
-from sqlalchemy.orm import Session, aliased, load_only
+from sqlalchemy.orm import Session, aliased
 from sqlalchemy.sql.elements import ColumnElement
 
-from pandrator.logic.dubbing.repair_markers import EARLY_REPAIR_MARKER_KEY
 from pandrator.logic.job_failures import explain_job_failure
 from pandrator.logic.tts_service_identity import normalize_service_id
-from pandrator.runtime.service_logging import configure_service_logging
 from pandrator.runtime.windows_paths import explain_long_path_error
 
 from ..access.contracts import AccessDenied
@@ -48,12 +44,10 @@ from ..db.models import (
     Job,
     JobActorRecord,
     JobEvent,
-    OutputAssembly,
     QuickTranscription,
     ResourceClaim,
     SessionPurge,
     SessionRecord,
-    SourceCleaningDispatchRun,
     utcnow,
 )
 from ..db.storage_admission import StoragePressure
@@ -71,6 +65,13 @@ from .job_lease_fence import (
     job_lease_owned_filter,
     owns_job_lease,
 )
+from .job_log_capture import JobLogHandler, capture_job_logs
+from .job_reconciliation import (
+    AGENT_RUN_ACTIVE_STATUSES,
+    PausedRunReleases,
+    close_job_records,
+    repair_records,
+)
 from .model_maintenance import ensure_app_job_allowed
 from .output_storage import storage_effect_scope, storage_wait_detail
 from .process_guard import WorkerLiveness, worker_is_alive, worker_liveness_dir
@@ -79,7 +80,6 @@ from .review_holds import (
     ReviewHoldActive,
     require_job_allowed_under_review_holds,
 )
-from .training_state import reconcile_training_runs_in_session
 
 _ATOMIC_COMPLETION_JOB_KINDS = frozenset({PROJECT_COPY_JOB_KIND, "subtitle.evidence"})
 
@@ -112,21 +112,6 @@ DATABASE_BUSY_MESSAGE = (
     "The database stayed busy for too long, so this job had to stop. "
     "What it had already saved is kept. Run it again to continue."
 )
-# The job kinds that may own a generation run. The repair at start and the
-# reaper both read this one set.
-GENERATION_RUN_OWNER_JOB_KINDS = frozenset(
-    {
-        "generation.run",
-        "workflow.continue",
-        "outputs.refresh",
-        "generation.repair-existing",
-    }
-)
-# A paused parent whose release failed after its replacement ended is tried
-# again from the reaper's pass, first after this many seconds, then at twice
-# the interval after each failed round, up to the maximum.
-UNRELEASED_RESUME_RETRY_SECONDS = 5.0
-UNRELEASED_RESUME_RETRY_MAX_SECONDS = 300.0
 _UNSET: Any = object()
 
 
@@ -231,28 +216,6 @@ class JobQueue:
         "document_id",
         "model_id",
     )
-    GENERATION_ACTIVE_STATUSES = frozenset(
-        {
-            "queued",
-            "running",
-            "pausing",
-            "pause_requested",
-            "cancel_requested",
-        }
-    )
-    GENERATION_JOB_TERMINAL_STATUS: ClassVar[dict[str, str]] = {
-        "succeeded": "completed",
-        "failed": "failed",
-        "canceled": "canceled",
-        "interrupted": "canceled",
-    }
-    AGENT_RUN_ACTIVE_STATUSES = frozenset({"queued", "running", "retrying"})
-    AGENT_JOB_TERMINAL_STATUS: ClassVar[dict[str, str]] = {
-        "succeeded": "failed",
-        "failed": "failed",
-        "canceled": "interrupted",
-        "interrupted": "interrupted",
-    }
 
     def __init__(
         self,
@@ -261,20 +224,15 @@ class JobQueue:
     ):
         self.database = database
         self.secret_redactor = secret_redactor or SecretRedactor(database)
-        # Replacements whose paused parent could not be released, tried again
-        # by ``_retry_unreleased_resumes``; a restart's ``reconcile`` finds
-        # any this process did not get to.
-        self._unreleased_resumes: set[str] = set()
-        self._unreleased_retry_at = 0.0
-        self._unreleased_retry_seconds = UNRELEASED_RESUME_RETRY_SECONDS
-        self._unreleased_lock = threading.Lock()
+        self.paused_runs = PausedRunReleases(
+            database, self, lambda session, job_id: self._event(session, job_id, "job.progress")
+        )
         # job id -> ((owner, generation, expiry), monotonic time that lease was
         # first seen passed by this reaper). Ownership and the generation are
         # the fences; the grace only decides when a silent live worker is taken
         # over.
         self._passed_lease_grace: dict[str, tuple[tuple[str, int, datetime], float]] = {}
         self._passed_lease_lock = threading.Lock()
-        self._unreleased_scan_at = time.monotonic()
 
     def redact_diagnostic(self, value: Any) -> Any:
         """Remove credential-shaped fields and known secret values from diagnostics."""
@@ -490,87 +448,7 @@ class JobQueue:
             "job.failed",
             {"code": "review_hold_active", "message": message, "holds": safe_holds},
         )
-        resumes.extend(self._reconcile_job_terminal_records_locked(session, job))
-
-    def _reconcile_job_terminal_records_locked(self, session: Session, job: Job) -> list[str]:
-        """Reconcile every linked domain record owned by one terminal job.
-
-        Never release a paused parent in this transaction: a release that is
-        refused by a review hold would roll back the terminal transition and
-        poison the queue. The baton stays on the finished run until the
-        worker's next claim releases it from the database.
-        """
-
-        resumes = self._reconcile_generation_run_for_job_locked(session, job)
-        self._reconcile_output_assemblies_for_jobs_locked(session, [job.id])
-        self._reconcile_source_cleaning_runs_for_jobs_locked(session, [job.id])
-        self._reconcile_agent_runs_for_jobs_locked(session, [job.id])
-        reconcile_training_runs_in_session(session, [job.id])
-        return resumes
-
-    def _reconcile_output_assemblies_for_jobs_locked(
-        self, session: Session, job_ids: list[str]
-    ) -> None:
-        if not job_ids:
-            return
-        pairs = session.execute(
-            select(OutputAssembly, Job)
-            .join(Job, OutputAssembly.job_id == Job.id)
-            .where(
-                OutputAssembly.job_id.in_(job_ids),
-                OutputAssembly.status.in_(("queued", "running", "cancel_requested")),
-            )
-        ).all()
-        for assembly, job in pairs:
-            if job.status == "failed":
-                assembly.status = "failed"
-                assembly.error_message = job.error_message
-            elif job.status in {"canceled", "interrupted"}:
-                assembly.status = "canceled"
-                assembly.error_message = None
-            else:
-                continue
-            assembly.updated_at = utcnow()
-
-    def _reconcile_source_cleaning_runs_for_jobs_locked(
-        self, session: Session, job_ids: list[str]
-    ) -> None:
-        if not job_ids:
-            return
-        pairs = session.execute(
-            select(SourceCleaningDispatchRun, Job)
-            .options(
-                load_only(
-                    SourceCleaningDispatchRun.id,
-                    SourceCleaningDispatchRun.job_id,
-                    SourceCleaningDispatchRun.status,
-                    SourceCleaningDispatchRun.error_code,
-                    SourceCleaningDispatchRun.error_message,
-                    SourceCleaningDispatchRun.updated_at,
-                )
-            )
-            .join(Job, SourceCleaningDispatchRun.job_id == Job.id)
-            .where(
-                SourceCleaningDispatchRun.job_id.in_(job_ids),
-                SourceCleaningDispatchRun.status.in_(("preparing", "retrying")),
-            )
-        ).all()
-        for run, job in pairs:
-            if job.status == "failed":
-                run.status = "failed"
-                run.error_code = job.error_code or "preparation_failed"
-                run.error_message = (job.error_message or "Source-cleaning preparation failed.")[
-                    :2000
-                ]
-            elif job.status in {"canceled", "interrupted"}:
-                run.status = "cancelled"
-                run.error_code = job.error_code or "preparation_cancelled"
-                run.error_message = (
-                    job.error_message or "Source-cleaning preparation was cancelled."
-                )[:2000]
-            else:
-                continue
-            run.updated_at = utcnow()
+        resumes.extend(close_job_records(session, [job.id]))
 
     def _reconcile_stale_locked(
         self,
@@ -580,7 +458,7 @@ class JobQueue:
         """Close jobs whose worker lease vanished instead of leaving them running forever.
 
         Returns the reaped replacement runs that still hold a paused parent's
-        baton. The caller releases them with ``_resume_released_runs`` once
+        baton. The caller releases them with ``paused_runs`` once
         this transaction has committed, so a parent that cannot be requeued
         does not undo the whole pass.
         """
@@ -635,15 +513,7 @@ class JobQueue:
             for job_id in terminal_job_ids:
                 self._clear_passed_lease_grace(job_id)
             session.execute(delete(ResourceClaim).where(ResourceClaim.job_id.in_(terminal_job_ids)))
-            self._reconcile_generation_runs_for_jobs_locked(
-                session,
-                terminal_job_ids,
-                resumes,
-            )
-            self._reconcile_output_assemblies_for_jobs_locked(session, terminal_job_ids)
-            self._reconcile_source_cleaning_runs_for_jobs_locked(session, terminal_job_ids)
-            self._reconcile_agent_runs_for_jobs_locked(session, terminal_job_ids)
-            reconcile_training_runs_in_session(session, terminal_job_ids)
+            resumes.extend(close_job_records(session, terminal_job_ids))
         return resumes
 
     def _end_lease_locked(self, session: Session, job: Job, ended_at, now) -> None:
@@ -710,378 +580,19 @@ class JobQueue:
                 ):
                     self._end_lease_locked(session, job, now, now)
 
-    def _resume_released_runs(self, run_ids: Sequence[str]) -> None:
-        """Release the paused parents of reaped replacements, one write each.
-
-        Each replacement keeps its baton until its own release commits. A
-        release that fails (a review hold, a trashed session, an update in
-        progress, a busy writer) leaves the parent paused and the baton set;
-        ``_retry_unreleased_resumes`` tries it again while this process runs,
-        and a restart's ``reconcile`` after that.
-        """
-        if not run_ids:
-            return
-        from .generation_scheduling import interrupted_run_id, release_interrupted_run
-
-        failed = False
-        for run_id in run_ids:
-            try:
-                with self.database.immediate_session() as session:
-                    child = session.get(GenerationRun, run_id)
-                    if (
-                        child is not None
-                        and child.resume_source_on_completion
-                        and child.status not in self.GENERATION_ACTIVE_STATUSES
-                    ):
-                        source_id = interrupted_run_id(child)
-                        source = session.get(GenerationRun, source_id) if source_id else None
-                        was_pausing = source is not None and source.status == "pausing"
-                        release_interrupted_run(session, self, child)
-                        if (
-                            was_pausing
-                            and source is not None
-                            and source.status != "pausing"
-                            and source.job_id
-                        ):
-                            # The child's terminal event committed earlier, so
-                            # nothing else tells a view the parent runs again.
-                            self._event(session, source.job_id, "job.progress")
-            except Exception:
-                failed = True
-                with self._unreleased_lock:
-                    first = run_id not in self._unreleased_resumes
-                    self._unreleased_resumes.add(run_id)
-                logger.log(
-                    logging.WARNING if first else logging.DEBUG,
-                    "Could not release the paused parent of generation run %s; "
-                    "it stays paused and is tried again.",
-                    run_id,
-                    exc_info=True,
-                )
-            else:
-                with self._unreleased_lock:
-                    self._unreleased_resumes.discard(run_id)
-        with self._unreleased_lock:
-            if failed:
-                self._unreleased_retry_at = time.monotonic() + self._unreleased_retry_seconds
-                self._unreleased_retry_seconds = min(
-                    self._unreleased_retry_seconds * 2,
-                    UNRELEASED_RESUME_RETRY_MAX_SECONDS,
-                )
-            elif not self._unreleased_resumes:
-                self._unreleased_retry_seconds = UNRELEASED_RESUME_RETRY_SECONDS
-
-    def _collect_unreleased_resumes(self) -> None:
-        """Release paused parents of finished replacements found in the database.
-
-        No queue transition releases a parent inside its own transaction: a
-        hold or a busy writer would otherwise roll back the terminal job and
-        block the queue. This runs on the worker's claim, so it also covers a
-        cancellation from the API process and a release that failed after a
-        regeneration.
-        """
-
-        with self.database.session() as session:
-            ids = list(
-                session.scalars(
-                    select(GenerationRun.id).where(
-                        GenerationRun.resume_source_on_completion.is_(True),
-                        GenerationRun.status.not_in(self.GENERATION_ACTIVE_STATUSES),
-                    )
-                )
-            )
-        with self._unreleased_lock:
-            self._unreleased_resumes.update(ids)
-        self._retry_unreleased_resumes()
-
-    def _retry_unreleased_resumes(self) -> None:
-        """Try again the parent releases that failed in this process, when due."""
-        with self._unreleased_lock:
-            if not self._unreleased_resumes or time.monotonic() < self._unreleased_retry_at:
-                return
-            due = sorted(self._unreleased_resumes)
-        self._resume_released_runs(due)
-
-    @staticmethod
-    def _is_generation_owner(run: GenerationRun, job: Job) -> bool:
-        if job.kind not in GENERATION_RUN_OWNER_JOB_KINDS:
-            return False
-        payload = job.payload_json if isinstance(job.payload_json, dict) else {}
-        root_id = str(payload.get("generation_run_id") or "")
-        if job.kind == "generation.run":
-            return bool(job.session_id == run.session_id and root_id == run.id)
-        if job.kind in {"outputs.refresh", "workflow.continue"}:
-            return bool(job.session_id == run.session_id and run.job_id == job.id)
-        if job.kind == "generation.repair-existing":
-            snapshot = (
-                run.settings_snapshot_json if isinstance(run.settings_snapshot_json, dict) else {}
-            )
-            return bool(
-                job.session_id == run.session_id
-                and run.job_id == job.id
-                and root_id
-                and run.id != root_id
-                and run.source_generation_run_id is not None
-                and snapshot.get(EARLY_REPAIR_MARKER_KEY) == root_id
-            )
-        return False
-
-    def _apply_generation_job_status(
-        self,
-        run: GenerationRun,
-        job: Job,
-    ) -> bool:
-        """Project one safely linked terminal job onto its generation run."""
-
-        status = self.GENERATION_JOB_TERMINAL_STATUS.get(str(job.status or ""))
-        if status is None or not self._is_generation_owner(run, job):
-            return False
-        if (
-            job.kind in {"generation.repair-existing", "workflow.continue"}
-            and status == "completed"
-        ):
-            # A successful repair worker or workflow finalizes each run it
-            # owns itself. A terminal queue success cannot fabricate missing
-            # audio for a run that is still queued or running; fail that
-            # orphan instead.
-            status = "failed"
-        if (
-            job.kind in {"generation.run", "workflow.continue"}
-            and str(job.status or "") == "failed"
-        ):
-            # The optional second pass runs inside the generation job after the
-            # first pass finished. Losing that job (dead worker, expired lease)
-            # says nothing about the finished audio, so the first pass's own
-            # status stands instead of a failure. A cancellation stays one.
-            # A run the second pass staged under the same job earned nothing yet.
-            result = job.result_json if isinstance(job.result_json, dict) else {}
-            first_pass = result.get("first_pass_status")
-            if (
-                isinstance(first_pass, str)
-                and first_pass
-                and (job.kind == "generation.run" or result.get("first_pass_run_id") == run.id)
-            ):
-                status = first_pass
-        run.status = status
-        run.cancel_requested = False
-        run.pause_requested = False
-        run.updated_at = utcnow()
-        return True
-
-    def _reconcile_generation_run_for_job_locked(
-        self,
-        session: Session,
-        job: Job,
-    ) -> list[str]:
-        """Reconcile only the domain record owned by a normal job transition."""
-
-        resumes: list[str] = []
-        if job.kind == "generation.repair-existing":
-            # A post-run repair job owns the children it staged, not the
-            # completed root named in its payload. Close every unfinished
-            # child so a failure or cancellation cannot leave one queued.
-            children = session.scalars(
-                select(GenerationRun).where(
-                    GenerationRun.job_id == job.id,
-                    GenerationRun.status.in_(self.GENERATION_ACTIVE_STATUSES),
-                )
-            ).all()
-            for child in children:
-                self._apply_generation_job_status(child, job)
-            return resumes
-        if job.kind in {"outputs.refresh", "workflow.continue"}:
-            runs = session.scalars(
-                select(GenerationRun).where(
-                    GenerationRun.job_id == job.id,
-                    GenerationRun.status.in_(self.GENERATION_ACTIVE_STATUSES),
-                )
-            ).all()
-            for run in runs:
-                self._apply_generation_job_status(run, job)
-            return resumes
-        if job.kind != "generation.run":
-            return resumes
-        run_id = str(
-            (job.payload_json or {}).get("generation_run_id")
-            if isinstance(job.payload_json, dict)
-            else ""
-        )
-        if not run_id:
-            return resumes
-        run = session.scalar(
-            select(GenerationRun).where(
-                GenerationRun.id == run_id,
-                GenerationRun.job_id == job.id,
-                GenerationRun.status.in_(self.GENERATION_ACTIVE_STATUSES),
-            )
-        )
-        if run is not None:
-            self._reconcile_generation_job_locked(session, run, job, resumes)
-        return resumes
-
-    def _reconcile_generation_job_locked(
-        self,
-        session: Session,
-        run: GenerationRun,
-        job: Job,
-        resumes: list[str],
-    ) -> bool:
-        """Project one terminal job onto its run; leave any parent release for later.
-
-        The normal terminal path and the reaper share this, so a replacement
-        whose worker died hands its paused parent back as a failure of the
-        replacement does. Its id is appended to ``resumes`` and its baton stays
-        set until the worker's claim releases the parent in its own transaction.
-        """
-
-        transitioned = self._apply_generation_job_status(run, job)
-        if transitioned and job.kind == "generation.run" and run.resume_source_on_completion:
-            resumes.append(run.id)
-        return transitioned
-
-    def _reconcile_generation_runs_for_jobs_locked(
-        self,
-        session: Session,
-        job_ids: list[str],
-        resumes: list[str],
-    ) -> None:
-        """Bulk-project a small set of terminal job transitions.
-
-        Replacements whose paused parent must be released are appended to
-        ``resumes`` for the caller to release after commit.
-        """
-
-        if not job_ids:
-            return
-        pairs = session.execute(
-            select(GenerationRun, Job)
-            .join(Job, GenerationRun.job_id == Job.id)
-            .where(
-                GenerationRun.job_id.in_(job_ids),
-                GenerationRun.status.in_(self.GENERATION_ACTIVE_STATUSES),
-            )
-        ).all()
-        for run, job in pairs:
-            self._reconcile_generation_job_locked(session, run, job, resumes)
-
-    def _repair_generation_runs_locked(self, session: Session) -> None:
-        """One startup repair for terminal jobs and every broken job link.
-
-        Normal reads remain lock-free.  The outer join intentionally detects
-        both NULL job IDs and dangling non-NULL IDs left by old databases or a
-        partially restored backup.
-        """
-
-        pairs = session.execute(
-            select(GenerationRun, Job)
-            .outerjoin(Job, GenerationRun.job_id == Job.id)
-            .where(GenerationRun.status.in_(self.GENERATION_ACTIVE_STATUSES))
-        ).all()
-        repaired_at = utcnow()
-        for run, job in pairs:
-            if job is None:
-                run.status = "canceled" if run.status == "cancel_requested" else "failed"
-                run.cancel_requested = False
-                run.pause_requested = False
-                run.updated_at = repaired_at
-                continue
-            if self._apply_generation_job_status(run, job):
-                continue
-            if not self._is_generation_owner(run, job):
-                # A non-generation job (or a mismatched session/payload) can
-                # never drive this run. Keeping it active would strand the UI.
-                run.status = "failed"
-                run.cancel_requested = False
-                run.pause_requested = False
-                run.updated_at = repaired_at
-
-    @staticmethod
-    def _is_agent_run_owner(run: AgentRun, job: Job) -> bool:
-        return bool(
-            run.job_id == job.id and (job.session_id is None or job.session_id == run.session_id)
-        )
-
-    def _apply_agent_job_status(self, run: AgentRun, job: Job) -> bool:
-        """Project a terminal job onto an unfinished durable agent run."""
-
-        status = self.AGENT_JOB_TERMINAL_STATUS.get(str(job.status or ""))
-        if status is None or not self._is_agent_run_owner(run, job):
-            return False
-        run.status = status
-        if status == "failed" and not run.error_message:
-            run.error_message = (
-                job.error_message or "The job ended before the agentic operation was finalized."
-            )
-        run.updated_at = utcnow()
-        return True
-
-    def _reconcile_agent_runs_for_jobs_locked(
-        self,
-        session: Session,
-        job_ids: list[str],
-    ) -> None:
-        if not job_ids:
-            return
-        pairs = session.execute(
-            select(AgentRun, Job)
-            .join(Job, AgentRun.job_id == Job.id)
-            .where(
-                AgentRun.job_id.in_(job_ids),
-                AgentRun.status.in_(self.AGENT_RUN_ACTIVE_STATUSES),
-            )
-        ).all()
-        for run, job in pairs:
-            self._apply_agent_job_status(run, job)
-
-    def _repair_agent_runs_locked(self, session: Session) -> None:
-        """Make interrupted checkpoints resumable after a process crash."""
-
-        pairs = session.execute(
-            select(AgentRun, Job)
-            .outerjoin(Job, AgentRun.job_id == Job.id)
-            .where(AgentRun.status.in_(self.AGENT_RUN_ACTIVE_STATUSES))
-        ).all()
-        repaired_at = utcnow()
-        for run, job in pairs:
-            if job is None:
-                run.status = "interrupted"
-                run.error_message = (
-                    run.error_message
-                    or "The owning job disappeared before this operation completed."
-                )
-                run.updated_at = repaired_at
-                continue
-            if self._apply_agent_job_status(run, job):
-                continue
-            if not self._is_agent_run_owner(run, job):
-                run.status = "failed"
-                run.error_message = (
-                    run.error_message or "The operation was linked to a job from another session."
-                )
-                run.updated_at = repaired_at
-
     def reconcile(self) -> None:
         """Run the serialized startup repair once before serving requests."""
 
-        self._unreleased_scan_at = time.monotonic()
+        self.paused_runs.at_start()
         with self.database.immediate_session() as session:
             resumes = self._reconcile_stale_locked(session)
-            self._repair_generation_runs_locked(session)
-            self._repair_agent_runs_locked(session)
-            reconcile_training_runs_in_session(session)
+            repair_records(session)
             # A release that failed after an earlier reaper pass left its
             # baton on a finished replacement: try it again.
             resumes.extend(
-                run_id
-                for run_id in session.scalars(
-                    select(GenerationRun.id).where(
-                        GenerationRun.resume_source_on_completion.is_(True),
-                        GenerationRun.status.not_in(self.GENERATION_ACTIVE_STATUSES),
-                    )
-                )
-                if run_id not in resumes
+                run_id for run_id in self.paused_runs.in_database(session) if run_id not in resumes
             )
-        self._resume_released_runs(resumes)
+        self.paused_runs.release(resumes)
 
     def _reconcile_stale(self) -> None:
         """Serialize the uncommon stale-job transition without locking normal reads.
@@ -1089,7 +600,7 @@ class JobQueue:
         A read that finds the writer busy goes on without it: the next one, or
         the worker's own claim, ends the stale job.
         """
-        self._retry_unreleased_resumes()
+        self.paused_runs.retry()
         now = utcnow()
         with self.database.session() as session:
             # The liveness filter runs in this read, before any writer is
@@ -1106,7 +617,7 @@ class JobQueue:
             if not is_sqlite_busy(error):
                 raise
             return
-        self._resume_released_runs(resumes)
+        self.paused_runs.release(resumes)
 
     def enqueue(
         self,
@@ -1721,15 +1232,7 @@ class JobQueue:
         Without ``kinds`` quick jobs go first; with them, the oldest.
         """
         kind_filter = frozenset(kinds) if kinds is not None else None
-        # A worker's own polls release paused parents left by finished
-        # replacements (including API-process cancellations). Throttle the
-        # database look so an ordinary empty claim does not add a read on
-        # every poll; reconcile() at startup checks immediately.
-        if time.monotonic() - self._unreleased_scan_at >= 2.0:
-            self._unreleased_scan_at = time.monotonic()
-            self._collect_unreleased_resumes()
-        else:
-            self._retry_unreleased_resumes()
+        self.paused_runs.at_claim()
         now = utcnow()
         with self.database.session() as session:
             # One read answers whether there is anything to do at all: queued
@@ -1772,7 +1275,7 @@ class JobQueue:
         resumes: list[str] = []
         with self.database.immediate_session() as session:
             job = self._claim_locked(session, worker_id, lease_seconds, kind_filter, resumes)
-        self._resume_released_runs(resumes)
+        self.paused_runs.release(resumes)
         return job
 
     def _claim_locked(
@@ -1954,7 +1457,7 @@ class JobQueue:
             event_type = "job.cancel_ignored"
         job.updated_at = utcnow()
         self._event(session, job.id, event_type)
-        self._reconcile_job_terminal_records_locked(session, job)
+        close_job_records(session, [job.id])
         if job.kind == "generation.admit" and isinstance(job.result_json, dict):
             marker = job.result_json
             run_id = str(marker.get("generation_run_id") or "")
@@ -2058,7 +1561,7 @@ class JobQueue:
             if job.kind == PROJECT_COPY_JOB_KIND
             else job.result_json,
         )
-        self._reconcile_job_terminal_records_locked(session, job)
+        close_job_records(session, [job.id])
 
     def _finish_owned_cancellation_locked(self, session: Session, job: Job) -> None:
         """Seal an owned cancellation in the same writer transaction as its check."""
@@ -2072,7 +1575,7 @@ class JobQueue:
         job.finished_at = now
         job.updated_at = now
         self._event(session, job.id, "job.canceled")
-        self._reconcile_job_terminal_records_locked(session, job)
+        close_job_records(session, [job.id])
 
     def fail(
         self,
@@ -2136,7 +1639,7 @@ class JobQueue:
                 },
             )
             if not retry:
-                self._reconcile_job_terminal_records_locked(session, job)
+                close_job_records(session, [job.id])
             else:
                 # Handlers persist their own failure before the queue schedules
                 # another attempt. Keep the run non-resumable while that retry
@@ -2146,9 +1649,7 @@ class JobQueue:
                     update(AgentRun)
                     .where(
                         AgentRun.job_id == job.id,
-                        AgentRun.status.in_(
-                            (*self.AGENT_RUN_ACTIVE_STATUSES, "failed", "interrupted")
-                        ),
+                        AgentRun.status.in_((*AGENT_RUN_ACTIVE_STATUSES, "failed", "interrupted")),
                     )
                     .values(status="retrying", updated_at=utcnow())
                 )
@@ -2188,224 +1689,6 @@ class JobQueue:
             for event in events:
                 session.expunge(event)
             return events
-
-
-_JOB_LOG_CAPTURE_LOCK = threading.Lock()
-_job_log_capture_count = 0
-_job_log_previous_level = logging.NOTSET
-_job_log_managed_level = False
-
-
-@contextmanager
-def _capture_job_logs(handler: logging.Handler) -> Iterator[None]:
-    """Share root INFO admission and restore it only after the last capture."""
-    global _job_log_capture_count, _job_log_previous_level, _job_log_managed_level
-    root = logging.getLogger()
-    with _JOB_LOG_CAPTURE_LOCK:
-        if _job_log_capture_count == 0:
-            _job_log_previous_level = root.level
-            configure_service_logging(min(root.level, logging.INFO))
-            _job_log_managed_level = _job_log_previous_level > logging.INFO
-            if _job_log_managed_level:
-                root.setLevel(logging.INFO)
-        _job_log_capture_count += 1
-        root.addHandler(handler)
-    try:
-        yield
-    finally:
-        with _JOB_LOG_CAPTURE_LOCK:
-            root.removeHandler(handler)
-            _job_log_capture_count -= 1
-            if _job_log_capture_count == 0:
-                # Respect an external level change made during capture.
-                if _job_log_managed_level and root.level == logging.INFO:
-                    root.setLevel(_job_log_previous_level)
-                _job_log_managed_level = False
-
-
-@dataclass(frozen=True, slots=True)
-class _PendingJobLog:
-    level: str
-    message: str
-    logger: str
-    trace: str
-    emitted_at: str
-
-
-class _JobLogHandler(logging.Handler):
-    """Buffer only this handler thread's logs; emitting never writes to SQLite.
-
-    Child-thread diagnostics require explicit attribution in their own logging
-    port. Thread attribution is deliberately not inherited from a parent worker.
-    """
-
-    MAX_RECORDS = 256
-    MAX_TEXT_BYTES = 8192
-
-    def __init__(
-        self,
-        queue: JobQueue,
-        job_id: str,
-        worker_id: str,
-        lease_generation: int,
-    ):
-        super().__init__(level=logging.INFO)
-        self.queue = queue
-        self.job_id = job_id
-        self.worker_id = worker_id
-        self.lease_generation = lease_generation
-        self.owner_thread_id = threading.get_ident()
-        self._pending: deque[_PendingJobLog] = deque()
-        self._pending_lock = threading.Lock()
-        self._flush_lock = threading.Lock()
-        self._dropped = 0
-        self._dropped_at = ""
-        self._persistence_errors = 0
-        self._last_error_type = ""
-
-    def _bounded_text(self, value: object) -> str:
-        safe = self.queue.secret_redactor.redact(value)
-        return safe.encode("utf-8")[: self.MAX_TEXT_BYTES].decode("utf-8", errors="ignore")
-
-    def emit(self, record: logging.LogRecord) -> None:
-        if record.thread != self.owner_thread_id:
-            return
-        try:
-            trace = logging.Formatter().formatException(record.exc_info) if record.exc_info else ""
-            pending = _PendingJobLog(
-                self._bounded_text(record.levelname),
-                self._bounded_text(record.getMessage()),
-                self._bounded_text(record.name),
-                self._bounded_text(trace),
-                datetime.fromtimestamp(record.created, timezone.utc).isoformat(),
-            )
-            with self._pending_lock:
-                if len(self._pending) < self.MAX_RECORDS:
-                    self._pending.append(pending)
-                else:
-                    self._dropped += 1
-                    self._dropped_at = self._dropped_at or pending.emitted_at
-        except Exception as error:
-            # Never retain unsanitized text or invoke logging/handleError here.
-            # The loss remains observable through the next durable summary.
-            with self._pending_lock:
-                self._dropped += 1
-                self._dropped_at = self._dropped_at or utcnow().isoformat()
-                self._persistence_errors += 1
-                self._last_error_type = type(error).__name__[:100]
-
-    def flush_pending(self, max_records: int = 20, *, deadline: float | None = None) -> int:
-        """Persist one fenced batch; retain it on failure.
-
-        Monitor flushing (no deadline) never waits, neither on another flusher
-        nor on the SQLite writer: a busy writer only defers its batch. Terminal
-        draining waits for both within its existing deadline. The fence after
-        it waits for the same writer anyway, and a drain that gave up at the
-        first busy writer lost the job's last logs whenever another write
-        overlapped it, the job's own heartbeat included.
-        """
-        if max_records <= 0:
-            return 0
-        wait = max(0.0, deadline - time.monotonic()) if deadline is not None else 0.0
-        if not self._flush_lock.acquire(timeout=wait):
-            return 0
-        try:
-            if deadline is not None and time.monotonic() >= deadline:
-                return 0
-            limit = min(int(max_records), 20)
-            with self._pending_lock:
-                dropped, errors = self._dropped, self._persistence_errors
-                batch: list[_PendingJobLog] = []
-                if dropped:
-                    batch.append(
-                        _PendingJobLog(
-                            "WARNING",
-                            f"Job log capture dropped {dropped} record(s).",
-                            __name__,
-                            "",
-                            self._dropped_at,
-                        )
-                    )
-                if errors and len(batch) < limit:
-                    batch.append(
-                        _PendingJobLog(
-                            "WARNING",
-                            f"Job log capture recovered after {errors} error(s) ({self._last_error_type}).",
-                            __name__,
-                            "",
-                            utcnow().isoformat(),
-                        )
-                    )
-                else:
-                    errors = 0
-                records = list(self._pending)[: max(0, limit - len(batch))]
-                batch.extend(records)
-            if not batch:
-                return 0
-            # Taken after the lock wait, which may have used part of the budget.
-            busy_timeout_ms = (
-                0 if deadline is None else max(0, int((deadline - time.monotonic()) * 1000))
-            )
-            try:
-                with self.queue.database.immediate_session(
-                    busy_timeout_ms=busy_timeout_ms
-                ) as session:
-                    job = session.get(Job, self.job_id)
-                    if (
-                        job is None
-                        or job.lease_owner != self.worker_id
-                        or job.lease_generation != self.lease_generation
-                    ):
-                        return 0
-                    common: dict[str, Any] | None = None
-                    log_fields = {"level", "message", "logger", "trace", "emitted_at"}
-                    for pending in batch:
-                        payload = {
-                            "level": pending.level,
-                            "message": pending.message,
-                            "logger": pending.logger,
-                            "emitted_at": pending.emitted_at,
-                            **({"trace": pending.trace} if pending.trace else {}),
-                        }
-                        if common is None:
-                            event = self.queue._event(session, self.job_id, "job.log", payload)
-                            # Job context is invariant within this fenced writer.
-                            # Redact it once per batch; keep each record's fields
-                            # independently redacted against current credentials.
-                            common = {
-                                key: value
-                                for key, value in event.payload_json.items()
-                                if key not in log_fields
-                            }
-                        else:
-                            session.add(
-                                JobEvent(
-                                    job_id=self.job_id,
-                                    event_type="job.log",
-                                    payload_json={
-                                        **common,
-                                        **self.queue.redact_diagnostic(payload),
-                                    },
-                                )
-                            )
-            except Exception as error:
-                if not is_sqlite_busy(error):
-                    # Bound the diagnostic and report recovery durably; never
-                    # recursively log a storage failure or fail the job for it.
-                    with self._pending_lock:
-                        self._persistence_errors += 1
-                        self._last_error_type = type(error).__name__[:100]
-                return 0
-            with self._pending_lock:
-                for _ in records:
-                    self._pending.popleft()
-                self._dropped -= dropped
-                self._persistence_errors -= errors
-                if not self._dropped:
-                    self._dropped_at = ""
-            return len(batch)
-        finally:
-            self._flush_lock.release()
 
 
 class Worker:
@@ -2591,7 +1874,7 @@ class Worker:
         cancel_event = threading.Event()
         lease_lost_event = threading.Event()
         monitor_stop = threading.Event()
-        log_handler = _JobLogHandler(
+        log_handler = JobLogHandler(
             self.queue,
             job.id,
             self.worker_id,
@@ -2602,7 +1885,7 @@ class Worker:
             # must not copy those diagnostics into durable job logs.
             log_handler.addFilter(lambda _record: False)
         log_capture = ExitStack()
-        log_capture.enter_context(_capture_job_logs(log_handler))
+        log_capture.enter_context(capture_job_logs(log_handler))
 
         def flush_terminal_logs() -> None:
             # A bounded drain outside the handler's writer, before terminal

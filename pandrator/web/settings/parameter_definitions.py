@@ -1,7 +1,7 @@
 """Explanations for the stable, user-facing workflow settings.
 
 The registry is deliberately separate from the settings persistence layer.  It
-describes the concise web names in :mod:`pandrator.web.generation.workspace` and never
+describes the concise web names in :mod:`pandrator.web.generation.generation_service` and never
 contains runtime aliases or provider credentials.
 """
 

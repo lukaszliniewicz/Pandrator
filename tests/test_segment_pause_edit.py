@@ -636,7 +636,7 @@ def test_mixed_batch_without_an_edit_copy_follows_both_blocks_in_one_plan_judgem
     assert all(before["fits"].values())
     moved: list[str] = []
     monkeypatch.setattr(
-        "pandrator.web.generation.workspace.unplace_edited_words",
+        "pandrator.web.generation.generation_segment_edits.unplace_edited_words",
         lambda _session, _session_id, _revision_id, ids: moved.extend(ids),
     )
     outcome = _batch(

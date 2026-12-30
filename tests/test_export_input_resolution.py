@@ -29,8 +29,8 @@ from pandrator.web.db.models import (
     OutputAssembly,
     generation_revision_blocks_table,
 )
+from pandrator.web.generation.generation_service import GenerationService
 from pandrator.web.generation.workflow_generation_finalization import finalize_generation_run
-from pandrator.web.generation.workspace import GenerationService
 from pandrator.web.sessions.sessions import SessionService
 from pandrator.web.settings.output_settings_snapshot import build_output_settings_snapshot
 from pandrator.web.settings.settings_policy import stable_hash

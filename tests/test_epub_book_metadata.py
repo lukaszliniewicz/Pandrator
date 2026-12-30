@@ -20,10 +20,11 @@ from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
 from pandrator.web.artifacts.artifacts import ArtifactService
 from pandrator.web.db.models import Artifact, ArtifactEdge, GenerationSegment
-from pandrator.web.generation.workspace import GenerationService
+from pandrator.web.generation.generation_service import GenerationService
 from pandrator.web.jobs.jobs import JobQueue
 from pandrator.web.settings.workspace_settings import WorkspaceSettingsService
 from pandrator.web.workflow.workflow_handlers import WorkflowHandlers
+from tests.web_test_support import assemblies_of
 
 
 def _cover_bytes(*, palette: bool = False, kind: str = "") -> bytes:
@@ -389,7 +390,7 @@ class TestEpubBookMetadata:
                     )
                 )
 
-        queued = generation.create_assembly(
+        queued = assemblies_of(generation).create(
             session_id, run_override={"output": {"format": "m4b", "bitrate": "128k"}}
         )
         result = WorkflowHandlers(self.db, self.paths).assemble_generation_output(
@@ -626,7 +627,7 @@ class TestEpubBookMetadata:
                         is_active=True,
                     )
                 )
-        queued = generation.create_assembly(
+        queued = assemblies_of(generation).create(
             session_id, run_override={"output": {"format": "m4b", "bitrate": "128k"}}
         )
         result = WorkflowHandlers(self.db, self.paths).assemble_generation_output(

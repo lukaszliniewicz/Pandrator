@@ -14,14 +14,14 @@ from pandrator.web.cast import plan_blocks
 from pandrator.web.cast.assembly_silences import render_part_silences
 from pandrator.web.cast.generation_controls import save_generation_controls
 from pandrator.web.db import models as m
-from pandrator.web.generation.generation_review import PROJECTABLE_SEGMENT_FIELDS
-from pandrator.web.generation.workspace import (
+from pandrator.web.exports.output_assembly import (
     OUTPUT_ASSEMBLY_ALGORITHM_VERSION,
     expected_output_assembly_snapshot,
     find_matching_output_assembly,
     output_assembly_matches,
     output_assembly_settings_hash,
 )
+from pandrator.web.generation.generation_review import PROJECTABLE_SEGMENT_FIELDS
 from pandrator.web.plans import performance_entries, speech_boundaries
 from pandrator.web.plans.speech_boundaries import (
     BoundaryBlock,
@@ -634,7 +634,7 @@ def _complete_with_takes(case, run_id: str) -> None:
 
 def _assemble(case, run_id: str) -> tuple[str, list[int]]:
     services = case["services"]
-    queued = services["generation"].create_assembly(case["session_id"], generation_run_id=run_id)
+    queued = services["assemblies"].create(case["session_id"], generation_run_id=run_id)
     services["workflow_handlers"].assemble_generation_output(
         {"output_assembly_id": queued["id"]}, lambda *_args: None, threading.Event()
     )
@@ -1097,7 +1097,7 @@ def _count_freezes(monkeypatch) -> dict[str, list[str]]:
 
 
 def _assembled(book) -> list[int]:
-    queued = book["services"]["generation"].create_assembly(book["session_id"])
+    queued = book["services"]["assemblies"].create(book["session_id"])
     with book["services"]["database"].session() as session:
         record = session.get(m.OutputAssembly, queued["id"])
         boundaries = record.settings_json["resolved"]["speech_boundaries"]
@@ -1204,7 +1204,7 @@ def test_no_run_cast_refusal_keeps_the_playlist_and_stops_the_assembly(case, cap
     with book["services"]["database"].session() as session:
         before = session.scalar(select(func.count()).select_from(m.OutputAssembly))
     with pytest.raises(ValueError, match="assigned to xtts"):
-        book["services"]["generation"].create_assembly(book["session_id"])
+        book["services"]["assemblies"].create(book["session_id"])
     with book["services"]["database"].session() as session:
         assert session.scalar(select(func.count()).select_from(m.OutputAssembly)) == before
 
@@ -1246,7 +1246,7 @@ def test_no_run_playlist_falls_back_on_any_cast_refusal(case, monkeypatch, caplo
     ]
     assert len(warnings) == 1 and book["revision_id"] in warnings[0].getMessage()
     with pytest.raises(refusal):
-        book["services"]["generation"].create_assembly(book["session_id"])
+        book["services"]["assemblies"].create(book["session_id"])
 
 
 def test_a_block_whose_voices_cannot_be_rendered_gets_no_minimum(case):
@@ -1304,7 +1304,7 @@ def test_a_legacy_run_still_refuses_markup_that_no_longer_fits_its_block(case):
     assert "speaker" not in str(refused.value).lower()
     run_id = _add_run(book, legacy, sequence_number=915)
     with pytest.raises(ValueError):
-        book["services"]["generation"].create_assembly(book["session_id"], generation_run_id=run_id)
+        book["services"]["assemblies"].create(book["session_id"], generation_run_id=run_id)
 
 
 def test_column_read_and_row_read_give_the_same_blocks(case):

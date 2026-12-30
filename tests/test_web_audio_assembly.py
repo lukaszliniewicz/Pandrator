@@ -36,18 +36,18 @@ from pandrator.web.db.models import (
     Segment,
     SessionRecord,
 )
-from pandrator.web.generation.workspace import (
+from pandrator.web.exports.output_assembly import (
     OUTPUT_ASSEMBLY_ALGORITHM_VERSION,
-    GenerationService,
     find_matching_output_assembly,
     output_assembly_settings_hash,
 )
+from pandrator.web.generation.generation_service import GenerationService
 from pandrator.web.jobs.jobs import JobQueue
 from pandrator.web.sessions.sessions import SessionService
 from pandrator.web.settings.settings_policy import RevisionConflict, stable_hash
 from pandrator.web.settings.workspace_settings import WorkspaceSettingsService
 from pandrator.web.workflow.workflow_handlers import WorkflowHandlers
-from tests.web_test_support import prepare_web_test_data_root
+from tests.web_test_support import assemblies_of, prepare_web_test_data_root
 
 
 def _encode_audio(audio, destination: Path, output_format: str, bitrate: str = "128k") -> None:
@@ -321,7 +321,7 @@ class DurableOutputAssemblyTests(unittest.TestCase):
             }
             row.silence_after_ms = 700
         # The first block is a chapter marker; this test is about the markup, not the title pause.
-        queued = self.generation.create_assembly(
+        queued = assemblies_of(self.generation).create(
             self.record.id,
             run_override={"output": {"format": "wav"}, "audio": {"chapter_title_silence_ms": 0}},
         )
@@ -364,7 +364,7 @@ class DurableOutputAssemblyTests(unittest.TestCase):
             for take in session.scalars(select(AudioTake)):
                 take.generation_run_id = run_id
         # The first block is a chapter marker; this test is about the boundary, not the title pause.
-        prepared = self.generation.prepare_assembly(
+        prepared = assemblies_of(self.generation).prepare(
             self.record.id,
             run_override={"output": {"format": "wav"}, "audio": {"chapter_title_silence_ms": 0}},
         )
@@ -440,7 +440,7 @@ class DurableOutputAssemblyTests(unittest.TestCase):
         return segment_ids
 
     def _assemble_wav(self, audio=None):
-        queued = self.generation.create_assembly(
+        queued = assemblies_of(self.generation).create(
             self.record.id,
             run_override={"output": {"format": "wav"}, **({"audio": audio} if audio else {})},
         )
@@ -454,7 +454,7 @@ class DurableOutputAssemblyTests(unittest.TestCase):
 
     def test_the_file_is_named_as_the_project_was_when_it_was_queued(self):
         self._plan_with_takes()
-        queued = self.generation.create_assembly(
+        queued = assemblies_of(self.generation).create(
             self.record.id, run_override={"output": {"format": "wav"}}
         )
         with self.database.session() as session:
@@ -526,7 +526,7 @@ class DurableOutputAssemblyTests(unittest.TestCase):
                     ]
                 }
         for pause in (100, 300):
-            queued = self.generation.create_assembly(
+            queued = assemblies_of(self.generation).create(
                 self.record.id,
                 run_override={
                     "audio": {"in_segment_voice_change_silence_ms": pause},
@@ -555,7 +555,7 @@ class DurableOutputAssemblyTests(unittest.TestCase):
 
     def test_sequential_manifest_frames_follow_actual_selected_take_order(self):
         segment_ids = self._plan_with_takes(frame_counts=(51, 109))
-        queued = self.generation.create_assembly(
+        queued = assemblies_of(self.generation).create(
             self.record.id, run_override={"output": {"format": "wav"}}
         )
         with self.database.session() as session:
@@ -831,7 +831,7 @@ class DurableOutputAssemblyTests(unittest.TestCase):
         # Reassemble the already completed run using the current session toggle.
         for revision, enabled in enumerate((True, False)):
             self.settings.update(self.record.id, "audio", revision, {key: enabled})
-            queued = self.generation.create_assembly(
+            queued = assemblies_of(self.generation).create(
                 self.record.id, generation_run_id=run_id, run_override={"output": {"format": "wav"}}
             )
             result = WorkflowHandlers(self.database, self.paths).assemble_generation_output(
@@ -994,7 +994,7 @@ class DurableOutputAssemblyTests(unittest.TestCase):
                 **(artifact.metadata_json or {}),
                 PROVENANCE_KEY: {"version": 1, "segments": {segment.id: snapshot}},
             }
-        queued = self.generation.create_assembly(
+        queued = assemblies_of(self.generation).create(
             self.record.id,
             run_override={
                 "audio": {"trailing_breath_removal_enabled": True},
@@ -1048,7 +1048,7 @@ class DurableOutputAssemblyTests(unittest.TestCase):
                     "fade_enabled": False,
                 },
             )
-            queued = self.generation.create_assembly(
+            queued = assemblies_of(self.generation).create(
                 self.record.id, generation_run_id=run_id, run_override={"output": {"format": "wav"}}
             )
             result = WorkflowHandlers(self.database, self.paths).assemble_generation_output(
@@ -1149,7 +1149,7 @@ class DurableOutputAssemblyTests(unittest.TestCase):
                     source.metadata_json = {"synthesized_text": prepared.input}
                 else:
                     source.metadata_json = {"render_parts": parts}
-            queued = self.generation.create_assembly(
+            queued = assemblies_of(self.generation).create(
                 self.record.id,
                 generation_run_id=run_id,
                 run_override={
@@ -1337,7 +1337,7 @@ class DurableOutputAssemblyTests(unittest.TestCase):
             current["revision"],
             {"format": "m4b", "bitrate": "128k", "title": "Chaptered book"},
         )
-        queued = self.generation.create_assembly(self.record.id)
+        queued = assemblies_of(self.generation).create(self.record.id)
         result = WorkflowHandlers(self.database, self.paths).assemble_generation_output(
             {"output_assembly_id": queued["id"]},
             lambda *_args: None,
@@ -1367,7 +1367,7 @@ class DurableOutputAssemblyTests(unittest.TestCase):
 
     def test_selected_takes_are_assembled_and_upstream_edits_mark_output_stale(self):
         segment_ids = self._plan_with_takes()
-        queued = self.generation.create_assembly(
+        queued = assemblies_of(self.generation).create(
             self.record.id, run_override={"output": {"format": "wav"}}
         )
         result = WorkflowHandlers(self.database, self.paths).assemble_generation_output(
@@ -1376,7 +1376,7 @@ class DurableOutputAssemblyTests(unittest.TestCase):
             threading.Event(),
         )
         self.assertEqual(420, result["duration_ms"])
-        latest = self.generation.latest_assembly(self.record.id)
+        latest = assemblies_of(self.generation).latest(self.record.id)
         self.assertEqual("completed", latest["status"])
         artifact, path = ArtifactService(self.database, self.paths).resolve(latest["artifact_id"])
         self.assertEqual(420, len(AudioSegment.from_file(path)))
@@ -1398,19 +1398,19 @@ class DurableOutputAssemblyTests(unittest.TestCase):
             segment = plan_blocks.block_by_id(session, segment_ids[0])
             revision = segment.revision
         self.generation.update_segment(segment_ids[0], revision, {"silence_after_ms": 250})
-        self.assertEqual("stale", self.generation.latest_assembly(self.record.id)["status"])
+        self.assertEqual("stale", assemblies_of(self.generation).latest(self.record.id)["status"])
         with self.database.session() as session:
             self.assertEqual("stale", session.get(Artifact, artifact.id).state)
 
     def test_optimized_text_edit_marks_assembly_stale(self):
         segment_ids = self._plan_with_takes()
-        queued = self.generation.create_assembly(self.record.id)
+        queued = assemblies_of(self.generation).create(self.record.id)
         WorkflowHandlers(self.database, self.paths).assemble_generation_output(
             {"output_assembly_id": queued["id"]},
             lambda *_args: None,
             threading.Event(),
         )
-        latest = self.generation.latest_assembly(self.record.id)
+        latest = assemblies_of(self.generation).latest(self.record.id)
         self.assertEqual("completed", latest["status"])
         artifact, _path = ArtifactService(self.database, self.paths).resolve(latest["artifact_id"])
 
@@ -1421,13 +1421,13 @@ class DurableOutputAssemblyTests(unittest.TestCase):
             segment_ids[0], revision, {"optimized_text": "Different words"}
         )
 
-        self.assertEqual("stale", self.generation.latest_assembly(self.record.id)["status"])
+        self.assertEqual("stale", assemblies_of(self.generation).latest(self.record.id)["status"])
         with self.database.session() as session:
             self.assertEqual("stale", session.get(Artifact, artifact.id).state)
 
     def test_assembly_payload_exposes_durable_job_progress_detail(self):
         self._plan_with_takes()
-        queued = self.generation.create_assembly(self.record.id)
+        queued = assemblies_of(self.generation).create(self.record.id)
         job = self.jobs.claim("assembly-progress-worker")
         self.assertEqual(queued["job_id"], job.id)
         self.jobs.heartbeat(
@@ -1438,7 +1438,7 @@ class DurableOutputAssemblyTests(unittest.TestCase):
             detail="Loaded 1 of 2 audio segments",
         )
 
-        latest = self.generation.latest_assembly(self.record.id)
+        latest = assemblies_of(self.generation).latest(self.record.id)
 
         self.assertEqual(0.42, latest["progress"])
         self.assertEqual("Loaded 1 of 2 audio segments", latest["progress_detail"])
@@ -1549,7 +1549,7 @@ class DurableOutputAssemblyTests(unittest.TestCase):
                     )
                 )
 
-        queued = self.generation.create_assembly(self.record.id)
+        queued = assemblies_of(self.generation).create(self.record.id)
         with mock.patch("pandrator.logic.media.audio_assembly.check_wav_output_limit") as wav_limit:
             result = WorkflowHandlers(self.database, self.paths).assemble_generation_output(
                 {"output_assembly_id": queued["id"]}, lambda *_args: None, threading.Event()
@@ -1671,7 +1671,7 @@ class DurableOutputAssemblyTests(unittest.TestCase):
                     )
                 )
 
-        queued = self.generation.create_assembly(self.record.id)
+        queued = assemblies_of(self.generation).create(self.record.id)
         result = WorkflowHandlers(self.database, self.paths).assemble_generation_output(
             {"output_assembly_id": queued["id"]},
             lambda *_args: None,
@@ -1788,7 +1788,7 @@ class DurableOutputAssemblyTests(unittest.TestCase):
                     )
                 )
 
-        queued = self.generation.create_assembly(self.record.id)
+        queued = assemblies_of(self.generation).create(self.record.id)
         result = WorkflowHandlers(self.database, self.paths).assemble_generation_output(
             {"output_assembly_id": queued["id"]},
             lambda *_args: None,
@@ -1927,7 +1927,7 @@ class DurableOutputAssemblyTests(unittest.TestCase):
                     )
                 )
 
-        queued = self.generation.create_assembly(self.record.id)
+        queued = assemblies_of(self.generation).create(self.record.id)
         result = WorkflowHandlers(self.database, self.paths).assemble_generation_output(
             {"output_assembly_id": queued["id"]},
             lambda *_args: None,
@@ -2026,7 +2026,9 @@ class DurableOutputAssemblyTests(unittest.TestCase):
             },
         )
 
-        queued = self.generation.create_assembly(self.record.id, generation_run_id=second_run_id)
+        queued = assemblies_of(self.generation).create(
+            self.record.id, generation_run_id=second_run_id
+        )
         result = WorkflowHandlers(self.database, self.paths).assemble_generation_output(
             {"output_assembly_id": queued["id"]}, lambda *_args: None, threading.Event()
         )
@@ -2120,7 +2122,7 @@ class DurableOutputAssemblyTests(unittest.TestCase):
             },
         )
 
-        queued = self.generation.create_assembly(self.record.id, generation_run_id=run_id)
+        queued = assemblies_of(self.generation).create(self.record.id, generation_run_id=run_id)
         result = WorkflowHandlers(self.database, self.paths).assemble_generation_output(
             {"output_assembly_id": queued["id"]}, lambda *_args: None, threading.Event()
         )
@@ -2189,7 +2191,7 @@ class DurableOutputAssemblyTests(unittest.TestCase):
                 )
             )
 
-        first_assembly = self.generation.create_assembly(
+        first_assembly = assemblies_of(self.generation).create(
             self.record.id, generation_run_id=first_run_id
         )
         first_result = WorkflowHandlers(self.database, self.paths).assemble_generation_output(
@@ -2197,7 +2199,7 @@ class DurableOutputAssemblyTests(unittest.TestCase):
             lambda *_args: None,
             threading.Event(),
         )
-        second_assembly = self.generation.create_assembly(
+        second_assembly = assemblies_of(self.generation).create(
             self.record.id, generation_run_id=second_run_id
         )
         second_result = WorkflowHandlers(self.database, self.paths).assemble_generation_output(
@@ -2211,7 +2213,7 @@ class DurableOutputAssemblyTests(unittest.TestCase):
 
     def test_chapter_edit_stales_only_the_assembly_and_preserves_the_audio_take(self):
         segment_ids = self._plan_with_takes()
-        queued = self.generation.create_assembly(self.record.id)
+        queued = assemblies_of(self.generation).create(self.record.id)
         WorkflowHandlers(self.database, self.paths).assemble_generation_output(
             {"output_assembly_id": queued["id"]},
             lambda *_args: None,
@@ -2230,7 +2232,7 @@ class DurableOutputAssemblyTests(unittest.TestCase):
         )
 
         self.assertEqual("completed", updated["status"])
-        self.assertEqual("stale", self.generation.latest_assembly(self.record.id)["status"])
+        self.assertEqual("stale", assemblies_of(self.generation).latest(self.record.id)["status"])
         with self.database.session() as session:
             self.assertEqual("completed", session.get(AudioTake, take_id).status)
 
@@ -2241,7 +2243,7 @@ class DurableOutputAssemblyTests(unittest.TestCase):
                 select(AudioTake).where(AudioTake.generation_segment_id == segment_ids[0])
             )
             take.status = "stale"
-        queued = self.generation.create_assembly(self.record.id)
+        queued = assemblies_of(self.generation).create(self.record.id)
         with self.assertRaisesRegex(ValueError, "no current completed audio take"):
             WorkflowHandlers(self.database, self.paths).assemble_generation_output(
                 {"output_assembly_id": queued["id"]},
@@ -2279,7 +2281,7 @@ class DurableOutputAssemblyTests(unittest.TestCase):
                 "cover_artifact_id": cover.id,
             },
         )
-        queued = self.generation.create_assembly(self.record.id)
+        queued = assemblies_of(self.generation).create(self.record.id)
         result = WorkflowHandlers(self.database, self.paths).assemble_generation_output(
             {"output_assembly_id": queued["id"]},
             lambda *_args: None,
@@ -2323,7 +2325,7 @@ class DurableOutputAssemblyTests(unittest.TestCase):
             },
         )
 
-        queued = self.generation.create_assembly(self.record.id)
+        queued = assemblies_of(self.generation).create(self.record.id)
         result = WorkflowHandlers(self.database, self.paths).assemble_generation_output(
             {"output_assembly_id": queued["id"]},
             lambda *_args: None,
@@ -2341,7 +2343,7 @@ class DurableOutputAssemblyTests(unittest.TestCase):
 
     def test_cancellation_is_persisted_on_the_assembly(self):
         self._plan_with_takes()
-        queued = self.generation.create_assembly(self.record.id)
+        queued = assemblies_of(self.generation).create(self.record.id)
         canceled = threading.Event()
         canceled.set()
         result = WorkflowHandlers(self.database, self.paths).assemble_generation_output(
@@ -2355,7 +2357,7 @@ class DurableOutputAssemblyTests(unittest.TestCase):
 
     def test_current_selection_assembly_refuses_to_start_after_plan_change(self):
         self._plan_with_takes()
-        queued = self.generation.create_assembly(self.record.id)
+        queued = assemblies_of(self.generation).create(self.record.id)
         self.generation.create_plan(
             self.record.id,
             source_revision_id=None,
@@ -2376,7 +2378,7 @@ class DurableOutputAssemblyTests(unittest.TestCase):
 
     def test_assembly_canceled_before_registration_removes_rendered_output(self):
         self._plan_with_takes()
-        queued = self.generation.create_assembly(self.record.id)
+        queued = assemblies_of(self.generation).create(self.record.id)
         canceled = threading.Event()
         reported = []
 
@@ -2417,7 +2419,7 @@ class DurableOutputAssemblyTests(unittest.TestCase):
 
     def _assert_assembly_invalidated_after_registration(self, invalidation):
         self._plan_with_takes()
-        queued = self.generation.create_assembly(self.record.id)
+        queued = assemblies_of(self.generation).create(self.record.id)
         canceled = threading.Event()
         handlers = WorkflowHandlers(self.database, self.paths)
         register = handlers.artifacts.register_in_session

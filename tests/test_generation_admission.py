@@ -27,7 +27,7 @@ from pandrator.web.generation.generation_admission import (
     GenerationAdmissionStaleInputs,
     run_generation_admission,
 )
-from pandrator.web.generation.workspace import GenerationService
+from pandrator.web.generation.generation_service import GenerationService
 from pandrator.web.jobs.jobs import JobQueue, Worker
 from pandrator.web.ownership.job_identity import job_creation_ownership
 

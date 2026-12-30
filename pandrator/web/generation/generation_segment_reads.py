@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping
-from typing import Any
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import func, select
 from sqlalchemy import text as sql_text
-from sqlalchemy.orm import load_only
+from sqlalchemy.orm import Session, load_only
 from sqlalchemy.sql.elements import ColumnElement, TextClause
 
 from ..access.contracts import ProjectAction
@@ -28,6 +29,9 @@ from ..db.models import (
 from ..settings.workspace_settings import WorkspaceSettingsService
 from .generation_review_list import REVIEW_PAGE_LIMIT, review_blocks
 from .generation_run_selection import resolve_generation_run_take_ids
+
+if TYPE_CHECKING:
+    from ..cast.project_segment_speech import SegmentSpeechReferenceIndex
 
 
 def _speaks_current_words(artifact: Any, block: Any, *, stale: bool) -> bool:
@@ -113,8 +117,38 @@ def _take_payload(
     }
 
 
+@dataclass(slots=True)
+class _PageTakes:
+    """The recordings of the passages on one page."""
+
+    # The recording that each passage plays in the chosen run, None for the project as it is.
+    pinned: Mapping[str, str] | None = None
+    by_segment: dict[str, list[AudioTake]] = field(default_factory=dict)
+    artifacts: dict[str, Artifact] = field(default_factory=dict)
+    # What is said of recordings that were counted, not loaded.
+    stats: dict[str, dict[str, Any]] = field(default_factory=dict)
+
+    def of(self, segment_id: str) -> list[AudioTake]:
+        return self.by_segment.get(segment_id, [])
+
+    def played(self, segment_id: str) -> tuple[AudioTake | None, Artifact | None]:
+        for take in self.of(segment_id):
+            if take.is_active if self.pinned is None else take.id == self.pinned.get(segment_id):
+                return take, self.artifacts.get(take.artifact_id) if take.artifact_id else None
+        return None, None
+
+
+# Marks of a doubtful boundary, set when the text was divided into passages.
+_RISK_FLAG_COUNT = func.coalesce(
+    func.json_array_length(
+        func.json_extract(GenerationSegment.speech_block_provenance_json, "$.risk_flags")
+    ),
+    0,
+)
+
+
 class GenerationSegmentReader:
-    """Inspect segment pages using request-scoped database and settings inputs."""
+    """Read generation segments and retain validated run-specific take semantics."""
 
     def __init__(self, database: Database, settings: WorkspaceSettingsService):
         self.database = database
@@ -148,13 +182,22 @@ class GenerationSegmentReader:
         operation: str = "summary",
         doubtful_only: bool = False,
     ) -> dict[str, Any]:
-        from .generation_review import project_segments, source_reference_values
-        from .generation_search import literal_matches
+        from .generation_audio_versions import audio_version_take_ids
+        from .generation_review import project_segments
 
-        if take_history not in {"selected", "full"}:
-            raise ValueError("take_history must be 'selected' or 'full'.")
-        if operation not in {"summary", "full"}:
-            raise ValueError("operation must be 'summary' or 'full'.")
+        for allowed, value, message in (
+            ({"selected", "full"}, take_history, "take_history must be 'selected' or 'full'."),
+            ({"summary", "full"}, operation, "operation must be 'summary' or 'full'."),
+            ({None, "issues"}, verification, "verification must be 'issues' when supplied."),
+            ({"text", "spoken"}, text_field, "text_field must be 'text' or 'spoken'."),
+            (
+                {"before", "after"},
+                audio_version_side,
+                "Audio version side must be before or after.",
+            ),
+        ):
+            if value not in allowed:
+                raise ValueError(message)
         project_segments({"items": []}, view=view, fields=fields)
         if doubtful_only and view != "review":
             raise ValueError("doubtful_only needs view=review.")
@@ -163,43 +206,38 @@ class GenerationSegmentReader:
                 raise ValueError("segment_ids must contain 1–100 unique identifiers.")
             if around_ordinal is not None or source_cue_id is not None:
                 raise ValueError("Choose explicit segment IDs or contextual inspection.")
-        requested_plan_revision_id = plan_revision_id
-        audio_snapshot, _ = self.settings.resolve(session_id, sections=["tts", "audio", "text"])
-        # The words depend on these too, the audio identity does not.
-        text_settings = audio_snapshot.pop("text", {})
-        project_assembly_pause = (fields is None and view == "full") or (
-            fields is not None and "assembly_silence_after_ms" in fields
-        )
         if radius < 0 or radius > 25:
             raise ValueError("Inspection radius must be between 0 and 25 blocks.")
         if around_ordinal is not None and source_cue_id is not None:
             raise ValueError(
                 "Choose either a block ordinal or a source cue for contextual inspection."
             )
-        limit = max(1, min(int(limit), REVIEW_PAGE_LIMIT if view == "review" else 250))
-        if verification not in {None, "issues"}:
-            raise ValueError("verification must be 'issues' when supplied.")
+        if around_ordinal is not None and around_ordinal < 0:
+            raise ValueError("Block ordinals cannot be negative.")
         if q is not None and len(q) > 4000:
             raise ValueError("Search query must be at most 4000 characters.")
-        if text_field not in {"text", "spoken"}:
-            raise ValueError("text_field must be 'text' or 'spoken'.")
+        limit = max(1, min(int(limit), REVIEW_PAGE_LIMIT if view == "review" else 250))
+        asked = set(fields or ())
+
+        def wants(*names: str, views: tuple[str, ...] = ("full",)) -> bool:
+            """Whether the answer carries one of these fields; the others are not worked out."""
+            return view in views if fields is None else not asked.isdisjoint(names)
+
+        audio_snapshot, _ = self.settings.resolve(session_id, sections=["tts", "audio", "text"])
+        # The words depend on these too, the audio identity does not.
+        text_settings = audio_snapshot.pop("text", {})
         with self.database.session() as session:
             require_current_session_access(session, session_id, ProjectAction.READ)
             session_record = session.get(SessionRecord, session_id)
             if session_record is None:
                 raise KeyError(session_id)
             selected_run = None
+            pinned = None
             if generation_run_id:
                 selected_run = session.get(GenerationRun, generation_run_id)
                 if selected_run is None or selected_run.session_id != session_id:
                     raise KeyError(generation_run_id)
-            from .generation_audio_versions import audio_version_take_ids
-
-            if audio_version_side not in {"before", "after"}:
-                raise ValueError("Audio version side must be before or after.")
-            pinned = (
-                audio_version_take_ids(selected_run, audio_version_side) if selected_run else None
-            )
+                pinned = audio_version_take_ids(selected_run, audio_version_side)
             if audio_version_side == "before" and pinned is None:
                 raise ValueError("A before view requires a recast audio version.")
             plan = session.scalar(
@@ -218,131 +256,51 @@ class GenerationSegmentReader:
                     "operation_json_omitted": [],
                     "speech_block_settings": {},
                 }
-            plan_revision_id = requested_plan_revision_id or plan.active_revision_id
-            if selected_run is not None:
-                if (
-                    requested_plan_revision_id
-                    and selected_run.plan_revision_id != requested_plan_revision_id
-                ):
-                    raise ValueError(
-                        "The selected run does not use the requested speech-plan revision."
-                    )
+            if selected_run is None:
+                plan_revision_id = plan_revision_id or plan.active_revision_id
+            elif plan_revision_id and selected_run.plan_revision_id != plan_revision_id:
+                raise ValueError(
+                    "The selected run does not use the requested speech-plan revision."
+                )
+            else:
                 plan_revision_id = selected_run.plan_revision_id
             plan_revision = session.get(GenerationPlanRevision, plan_revision_id)
             if plan_revision is None or plan_revision.plan_id != plan.id:
                 raise KeyError(plan_revision_id)
-            revision_settings = (
-                dict(plan_revision.settings_json or {}) if plan_revision is not None else {}
-            )
             speech_block_settings = {
                 key: value
-                for key, value in revision_settings.items()
+                for key, value in dict(plan_revision.settings_json or {}).items()
                 if str(key).startswith("speech_block_")
             }
-            filters: list[ColumnElement[bool] | TextClause] = [
-                GenerationSegment.plan_revision_id == plan_revision_id
-            ]
-            if segment_ids is not None:
-                found_ids = set(
-                    session.scalars(
-                        select(GenerationSegment.id).where(
-                            GenerationSegment.plan_revision_id == plan_revision_id,
-                            GenerationSegment.id.in_(segment_ids),
-                        )
-                    )
+
+            # Which passages match, and which of them are asked for.
+            found = (
+                _search(
+                    session,
+                    plan_revision_id,
+                    q,
+                    spoken=text_field == "spoken",
+                    match_case=match_case,
+                    whole_word=whole_word,
                 )
-                if found_ids != set(segment_ids):
-                    raise ValueError(
-                        "Some segment IDs do not belong to the selected speech revision."
-                    )
-                filters.append(GenerationSegment.id.in_(segment_ids))
-            search_matches_by_id: dict[str, list[dict[str, int]]] = {}
-            if q:
-                searchable_rows = session.execute(
-                    select(
-                        GenerationSegment.id,
-                        GenerationSegment.text,
-                        GenerationSegment.optimized_text,
-                    ).where(GenerationSegment.plan_revision_id == plan_revision_id)
-                ).all()
-                matched_ids = []
-                for row in searchable_rows:
-                    matches = literal_matches(
-                        (
-                            row.optimized_text
-                            if text_field == "spoken" and row.optimized_text
-                            else row.text
-                        )
-                        or "",
-                        q,
-                        match_case=match_case,
-                        whole_word=whole_word,
-                    )
-                    if matches:
-                        matched_ids.append(row.id)
-                        search_matches_by_id[row.id] = matches
-                filters.append(
-                    sql_text(
-                        "generation_segments.id IN (SELECT value FROM json_each(:matched_ids_json))"
-                    ).bindparams(matched_ids_json=json.dumps(matched_ids))
-                )
-            if status:
-                filters.append(GenerationSegment.status == status)
-            if marked is not None:
-                filters.append(GenerationSegment.marked.is_(marked))
-            risk_flags_count = func.coalesce(
-                func.json_array_length(
-                    func.json_extract(
-                        GenerationSegment.speech_block_provenance_json,
-                        "$.risk_flags",
-                    )
-                ),
-                0,
+                if q
+                else None
             )
-            if boundary_flags is not None:
-                filters.append(GenerationSegment.removed.is_(False))
-                if boundary_flags:
-                    filters.append(risk_flags_count > 0)
-                else:
-                    filters.append(risk_flags_count == 0)
-            if verification == "issues":
-                verification_status = Artifact.metadata_json["audio_verification"][
-                    "status"
-                ].as_string()
-                filters.append(
-                    select(AudioTake.id)
-                    .join(Artifact, Artifact.id == AudioTake.artifact_id)
-                    .where(
-                        AudioTake.generation_segment_id == GenerationSegment.id,
-                        AudioTake.is_active.is_(True),
-                        verification_status.in_(("warning", "failed")),
-                    )
-                    .exists()
-                )
+            filters = _conditions(
+                session,
+                plan_revision_id,
+                segment_ids=segment_ids,
+                found=found,
+                status=status,
+                marked=marked,
+                boundary_flags=boundary_flags,
+                with_issues=verification == "issues",
+            )
             if around_ordinal is not None:
-                if around_ordinal < 0:
-                    raise ValueError("Block ordinals cannot be negative.")
-                cursor = max(0, around_ordinal - radius)
-                end_ordinal = around_ordinal + radius
+                cursor, end_ordinal = max(0, around_ordinal - radius), around_ordinal + radius
             if source_cue_id is not None:
-                evidence_rows = session.execute(
-                    select(
-                        GenerationSegment.ordinal,
-                        GenerationSegment.source_segment_ids_json,
-                        GenerationSegment.speech_block_provenance_json,
-                    ).where(GenerationSegment.plan_revision_id == plan_revision_id)
-                )
-                matching = [
-                    ordinal
-                    for ordinal, source_ids, provenance in evidence_rows
-                    if str(source_cue_id) in source_reference_values(provenance, source_ids)
-                ]
-                if not matching:
-                    raise ValueError(
-                        "No speech blocks reference the requested source cue in this revision."
-                    )
-                cursor = max(0, min(matching) - radius)
-                end_ordinal = max(matching) + radius
+                first, last = _span_of_cue(session, plan_revision_id, source_cue_id)
+                cursor, end_ordinal = max(0, first - radius), last + radius
             page_filters = [*filters, GenerationSegment.ordinal >= max(0, cursor)]
             if end_ordinal is not None:
                 if end_ordinal < max(0, cursor):
@@ -373,469 +331,84 @@ class GenerationSegmentReader:
             )
             has_more = len(rows) > limit
             rows = rows[:limit]
-            assembly_pauses: dict[str, int] = {}
-            run_settings_snapshot = (
-                selected_run.settings_snapshot_json
-                if selected_run is not None
-                and isinstance(selected_run.settings_snapshot_json, Mapping)
-                else {}
-            )
-            take_audio_settings = (
-                run_settings_snapshot.get("audio")
-                if selected_run is not None
-                else audio_snapshot.get("audio")
-            )
-            if not isinstance(take_audio_settings, Mapping):
-                take_audio_settings = None
-            if project_assembly_pause:
-                if session_record.workflow_kind != "audiobook":
-                    assembly_pauses = {row.id: 0 for row in rows}
-                elif rows:
-                    boundary_rows = [row for row in rows if not row.removed]
-                    audio_settings_now = audio_snapshot.get("audio") or {}
-                    if (
-                        boundary_rows
-                        and int(audio_settings_now.get("voice_change_silence_ms") or 0) > 0
-                    ):
-                        # The voice-change minimum needs each row's next block.
-                        next_ordinals = [
-                            select(func.min(GenerationSegment.ordinal))
-                            .where(
-                                GenerationSegment.plan_revision_id == plan_revision_id,
-                                GenerationSegment.removed.is_(False),
-                                GenerationSegment.ordinal > row.ordinal,
-                            )
-                            .scalar_subquery()
-                            for row in boundary_rows
-                        ]
-                        successors = session.scalars(
-                            select(GenerationSegment)
-                            .where(
-                                GenerationSegment.plan_revision_id == plan_revision_id,
-                                GenerationSegment.removed.is_(False),
-                                GenerationSegment.ordinal.in_(next_ordinals),
-                            )
-                            .order_by(GenerationSegment.ordinal)
-                            .limit(len(boundary_rows))
-                        ).all()
-                        boundary_rows = sorted(
-                            {row.id: row for row in (*boundary_rows, *successors)}.values(),
-                            key=lambda row: row.ordinal,
-                        )
-                    from ..plans.speech_boundaries import (
-                        assembly_pause,
-                        freeze_current_boundaries,
-                        resolve_run_boundaries,
-                    )
 
-                    if not boundary_rows:
-                        boundaries: dict[str, dict[str, Any]] = {}
-                    elif selected_run is not None:
-                        # The run's boundary facts with the current pause
-                        # settings: what assembling this run now gives.
-                        boundaries = resolve_run_boundaries(
-                            session,
-                            plan_revision_id,
-                            run_settings_snapshot,
-                            audio_settings_now,
-                            segments=boundary_rows,
-                            run_id=selected_run.id,
-                        )
-                    else:
-                        # Use the same resolved provider/project settings as
-                        # the audio identity below, without a second read.
-                        boundaries = freeze_current_boundaries(
-                            session,
-                            plan_revision_id,
-                            audio_settings_now,
-                            audio_snapshot.get("tts") or {},
-                            segments=boundary_rows,
-                            cast_refusal="warn",
-                        )
-                    boundary_snapshot = {"speech_boundaries": boundaries}
-                    assembly_pauses = {
-                        row.id: (
-                            0
-                            if row.node_kind == "subtitle_cue"
-                            else assembly_pause(row, boundary_snapshot)
-                        )
-                        for row in rows
-                    }
-            takes_by_segment: dict[str, list[AudioTake]] = {}
-            artifacts_by_id: dict[str, Artifact] = {}
-            take_stats_by_segment: dict[str, dict[str, Any]] = {}
-            if rows and selected_run is not None and pinned is None:
-                # Match assembly's chronological cutoff, not whichever newer
-                # take happens to be active while reviewing an earlier run.
-                pinned = resolve_generation_run_take_ids(
-                    session,
-                    selected_run,
-                    segment_ids=[row.id for row in rows],
+            # What the page says about each of them.
+            is_audiobook = session_record.workflow_kind == "audiobook"
+            run_settings: Mapping[str, Any] = {}
+            if selected_run is not None:
+                if isinstance(selected_run.settings_snapshot_json, Mapping):
+                    run_settings = selected_run.settings_snapshot_json
+                if rows and pinned is None:
+                    # Match assembly's chronological cutoff, not whichever newer
+                    # take happens to be active while reviewing an earlier run.
+                    pinned = resolve_generation_run_take_ids(
+                        session, selected_run, segment_ids=[row.id for row in rows]
+                    )
+            pauses = None
+            if wants("assembly_silence_after_ms"):
+                pauses = (
+                    _assembly_pauses(
+                        session, plan_revision_id, rows, selected_run, run_settings, audio_snapshot
+                    )
+                    if is_audiobook
+                    else {}
                 )
-            if rows:
-                page_segment_ids = [item.id for item in rows]
-                if take_history == "full":
-                    takes = list(
-                        session.scalars(
-                            select(AudioTake)
-                            .where(AudioTake.generation_segment_id.in_(page_segment_ids))
-                            .order_by(AudioTake.created_at.desc())
-                        ).all()
-                    )
-                    for take in takes:
-                        takes_by_segment.setdefault(take.generation_segment_id, []).append(take)
-                    artifact_ids = [take.artifact_id for take in takes if take.artifact_id]
-                else:
-                    take_metadata_by_segment: dict[str, list[Any]] = {}
-                    metadata_rows = session.execute(
-                        select(
-                            AudioTake.id,
-                            AudioTake.generation_segment_id,
-                            AudioTake.is_active,
-                            AudioTake.status,
-                            AudioTake.artifact_id,
-                        )
-                        .where(AudioTake.generation_segment_id.in_(page_segment_ids))
-                        .order_by(AudioTake.created_at.desc())
-                    )
-                    for metadata in metadata_rows:
-                        take_metadata_by_segment.setdefault(
-                            metadata.generation_segment_id, []
-                        ).append(metadata)
+            takes = _page_takes(session, rows, pinned, every_take=take_history == "full")
 
-                    selected_take_ids: set[str] = set()
-                    for row in rows:
-                        metadata = take_metadata_by_segment.get(row.id, [])
-                        selected_take_id = (
-                            pinned.get(row.id)
-                            if pinned is not None
-                            else next(
-                                (take.id for take in metadata if take.is_active),
-                                None,
-                            )
-                        )
-                        if selected_take_id is not None and any(
-                            take.id == selected_take_id for take in metadata
-                        ):
-                            selected_take_ids.add(selected_take_id)
-
-                        active_usable = next(
-                            (
-                                take
-                                for take in metadata
-                                if take.is_active
-                                and take.status == "completed"
-                                and take.artifact_id
-                            ),
-                            None,
-                        )
-                        take_stats_by_segment[row.id] = {
-                            "take_count": len(metadata),
-                            "take_history_loaded": len(metadata) == 0,
-                            "active_take_id": active_usable.id
-                            if active_usable is not None
-                            else None,
-                            "has_usable_take": bool(
-                                active_usable is not None and row.status == "completed"
-                            ),
-                        }
-
-                    if selected_take_ids:
-                        takes = list(
-                            session.scalars(
-                                select(AudioTake).where(AudioTake.id.in_(selected_take_ids))
-                            ).all()
-                        )
-                        for take in takes:
-                            takes_by_segment.setdefault(take.generation_segment_id, []).append(take)
-                        for row in rows:
-                            stats = take_stats_by_segment[row.id]
-                            stats["take_history_loaded"] = (
-                                len(takes_by_segment.get(row.id, [])) == stats["take_count"]
-                            )
-                    artifact_ids = [
-                        take.artifact_id
-                        for takes in takes_by_segment.values()
-                        for take in takes
-                        if take.artifact_id
-                    ]
-                if artifact_ids:
-                    artifact_query = select(Artifact).where(Artifact.id.in_(artifact_ids))
-                    if take_history == "selected":
-                        artifact_query = artifact_query.options(
-                            load_only(
-                                Artifact.id,
-                                Artifact.state,
-                                Artifact.metadata_json,
-                                Artifact.content_hash,
-                            )
-                        )
-                    artifacts_by_id = {
-                        artifact.id: artifact for artifact in session.scalars(artifact_query).all()
-                    }
-            from ..plans.speech_annotation_view import annotation_view_by_segment
-            from ..subtitles.passage_markers import describe_passages
-
-            annotation_view = (
-                annotation_view_by_segment(session, plan_revision_id, rows, selected_run)
-                if view == "full" and fields is None
-                else {}
-            )
-
-            from ..cast.project_segment_speech import (
-                SegmentSpeechReferenceIndex,
-                retained_voice_projection,
-                uses_segment_speech_references,
-            )
+            from ..cast.project_segment_speech import SegmentSpeechReferenceIndex
             from ..plans.generation_audio_identity import reuse_identity_basis
-            from ..plans.generation_performance_snapshot import performance_runtime_settings
+            from ..plans.speech_annotation_view import annotation_view_by_segment
+            from .generation_failure_reads import standing_failures_for_segments
 
             # One basis helper keeps these rows and the revision review counters
             # comparing against the same settings for the same request.
-            identity_snapshot, _reuse_basis = reuse_identity_basis(selected_run, audio_snapshot)
-            segment_reference_index = SegmentSpeechReferenceIndex(session)
-            project_saved_voice = (view == "full" and fields is None) or (
-                fields is not None and "retained_voice" in fields
+            identity_snapshot, _basis = reuse_identity_basis(selected_run, audio_snapshot)
+            references = SegmentSpeechReferenceIndex(session)
+            describe = _PassageView(
+                takes=takes,
+                pauses=pauses,
+                annotations=(
+                    annotation_view_by_segment(session, plan_revision_id, rows, selected_run)
+                    if view == "full" and fields is None
+                    else {}
+                ),
+                voices=(
+                    _saved_voices(
+                        session, session_id, plan_revision_id, rows, references, identity_snapshot
+                    )
+                    if wants("retained_voice")
+                    else {}
+                ),
+                failures=standing_failures_for_segments(
+                    session,
+                    session_id,
+                    [row.id for row in rows],
+                    plan_revision_id=plan_revision_id,
+                ),
+                with_structure=wants("passage_structure"),
+                is_audiobook=is_audiobook,
+                audio_settings=(run_settings if selected_run is not None else audio_snapshot).get(
+                    "audio"
+                ),
             )
-            saved_voices = (
-                segment_reference_index.for_revision(session_id, plan_revision_id)
-                if project_saved_voice
-                and uses_segment_speech_references(performance_runtime_settings(identity_snapshot))
-                else {}
-            )
-            if (
-                project_saved_voice
-                and any(row.removed for row in rows)
-                and uses_segment_speech_references(performance_runtime_settings(identity_snapshot))
-            ):
-                from ..cast.generation_rendering import _canonical_segment_slot
-                from ..cast.project_speech_references import list_project_speech_references
-
-                removed_slots = [
-                    slot
-                    for row in rows
-                    if row.removed and (slot := _canonical_segment_slot(row.id)) is not None
-                ]
-                saved_voices.update(
-                    {
-                        value.slot_key: value
-                        for value in list_project_speech_references(
-                            session,
-                            session_id,
-                            slot_keys=removed_slots,
-                            authorization_guard=lambda current: require_current_session_access(
-                                current, session_id
-                            ),
-                        )
-                    }
-                )
-
-            from .generation_failure_reads import standing_failures_for_segments
-
-            failures = standing_failures_for_segments(
-                session,
-                session_id,
-                [item.id for item in rows],
-                plan_revision_id=plan_revision_id or (rows[0].plan_revision_id if rows else None),
-            )
-            items = [
-                {
-                    "id": item.id,
-                    "ordinal": item.ordinal,
-                    "node_kind": item.node_kind,
-                    "merge_blocked_reason": (
-                        HEADING_MERGE_REASON if item.node_kind in HEADING_NODE_KINDS else None
-                    ),
-                    "paragraph_break_after": item.paragraph_break_after,
-                    "speaker": item.speaker,
-                    "text": item.text,
-                    "source_segment_ids": list(item.source_segment_ids_json or []),
-                    "speech_block_provenance": dict(item.speech_block_provenance_json or {}),
-                    **(
-                        {"passage_structure": describe_passages(item)}
-                        if (view == "full" and fields is None)
-                        or (fields and "passage_structure" in fields)
-                        else {}
-                    ),
-                    "alignment_group": item.alignment_group,
-                    "optimized_text": item.optimized_text,
-                    "speech_plan": dict(item.speech_plan_json or {}),
-                    **annotation_view.get(item.id, {}),
-                    "optimization_status": item.optimization_status,
-                    "optimization_reviewed": item.optimization_reviewed,
-                    "optimization_model": item.optimization_model,
-                    "voice_id": item.voice_id,
-                    "voice": item.voice,
-                    **(
-                        {
-                            "retained_voice": retained_voice_projection(
-                                saved_voices[f"segment:{item.id}"]
-                            )
-                        }
-                        if f"segment:{item.id}" in saved_voices
-                        else {}
-                    ),
-                    "language": item.language,
-                    "silence_after_ms": item.silence_after_ms,
-                    **(
-                        {"assembly_silence_after_ms": assembly_pauses.get(item.id, 0)}
-                        if project_assembly_pause
-                        else {}
-                    ),
-                    "marked": item.marked,
-                    "removed": item.removed,
-                    "status": item.status,
-                    "failure": failures.get(item.id),
-                    "revision": item.revision,
-                    **({"history_take_id": pinned.get(item.id)} if pinned is not None else {}),
-                    "takes": [
-                        _take_payload(
-                            take,
-                            artifacts_by_id.get(take.artifact_id) if take.artifact_id else None,
-                            audio_settings=take_audio_settings,
-                            allow_assembly_silences=(
-                                session_record.workflow_kind == "audiobook"
-                                and item.node_kind != "subtitle_cue"
-                            ),
-                            is_current=_speaks_current_words(
-                                artifacts_by_id.get(str(take.artifact_id or "")),
-                                item,
-                                stale=take.is_active and item.status == "stale",
-                            ),
-                        )
-                        for take in takes_by_segment.get(item.id, [])
-                    ],
-                    **take_stats_by_segment.get(item.id, {}),
-                }
-                for item in rows
-            ]
+            items = [describe(row) for row in rows]
             if q is not None:
                 for item in items:
-                    item["search_matches"] = search_matches_by_id.get(item["id"], [])
-            from ..plans.generation_audio_identity import (
-                AudioIdentityContext,
-                frozen_by_run,
-                take_reuse_reason,
-            )
-            from ..plans.pronunciation_marks import PronunciationMarks
-
-            # Only a response that carries a reuse field pays for the identity
-            # pass; project_segments drops the fields otherwise. The pass freezes
-            # the cast for this page's segments, not the whole plan.
-            needs_reuse = (fields is None and view in {"full", "compact"}) or (
-                fields is not None
-                and bool({"audio_reuse_reason", "has_reusable_take"} & set(fields))
-            )
-
-            # A run speaks for the blocks it froze. A block it did not freeze
-            # is judged under the run's settings with the cast and the speaker
-            # plan as they are now, by a context of its own, as a stale-only
-            # start from the run's saved settings judges it.
-            run_scope = frozen_block_scope(identity_snapshot) if selected_run is not None else None
-            inside: list[str] = []
-            outside: list[str] = []
-            for row in rows:
-                if frozen_by_run(identity_snapshot, run_scope, row):
-                    inside.append(row.id)
-                else:
-                    outside.append(row.id)
-            audio_identity = (
-                AudioIdentityContext(
+                    item["search_matches"] = (found or {}).get(item["id"], [])
+            if rows and wants("audio_reuse_reason", "has_reusable_take", views=("full", "compact")):
+                reasons = _reuse_reasons(
                     session,
+                    plan_revision_id,
+                    rows,
+                    takes,
+                    references,
                     identity_snapshot,
-                    _segment_references=segment_reference_index,
-                    _cast_segment_ids=inside,
+                    text_settings,
+                    of_run=selected_run is not None,
                 )
-                if needs_reuse and inside
-                else None
-            )
-            live_identity = (
-                AudioIdentityContext(
-                    session,
-                    settings_beyond_scope(identity_snapshot),
-                    _segment_references=segment_reference_index,
-                    _cast_segment_ids=outside,
-                )
-                if needs_reuse and outside
-                else None
-            )
-            outside_ids = set(outside)
-            pronunciations = live_pronunciations = None
-            if needs_reuse:
-                if selected_run is None:
-                    pronunciations = live_pronunciations = PronunciationMarks(
-                        session,
-                        plan_revision_id,
-                        {**identity_snapshot, "text": text_settings},
-                    )
-                else:
-                    pronunciations = PronunciationMarks(
-                        session, plan_revision_id, identity_snapshot
-                    )
-                    live_pronunciations = PronunciationMarks(
-                        session, plan_revision_id, settings_beyond_scope(identity_snapshot)
-                    )
-
-            reuse_inputs: list[tuple[GenerationSegment, dict[str, Any], Any, Any]] = []
-            for row, item in zip(rows, items, strict=True):
-                active_take = (
-                    next(
-                        (
-                            take
-                            for take in takes_by_segment.get(row.id, [])
-                            if take.id == pinned.get(row.id)
-                        ),
-                        None,
-                    )
-                    if pinned is not None
-                    else next(
-                        (take for take in takes_by_segment.get(row.id, []) if take.is_active), None
-                    )
-                )
-                artifact = (
-                    artifacts_by_id.get(active_take.artifact_id)
-                    if active_take and active_take.artifact_id
-                    else None
-                )
-                item["effective_take"] = (
-                    {
-                        "id": active_take.id,
-                        "generation_run_id": active_take.generation_run_id,
-                        "artifact_id": active_take.artifact_id,
-                        "content_hash": artifact.content_hash,
-                        "duration_ms": active_take.duration_ms,
-                        "status": active_take.status,
-                    }
-                    if active_take
-                    and artifact
-                    and artifact.state != "deleted"
-                    and active_take.status in {"completed", "stale"}
-                    else None
-                )
-                reuse_inputs.append((row, item, active_take, artifact))
-            if audio_identity is not None or live_identity is not None:
-                # A removed row has no frozen cast entry, so its identity fails;
-                # the context keeps a failure after the freeze with its own row.
-                # Removed rows are worked out last all the same.
-                for row, item, active_take, artifact in sorted(
-                    reuse_inputs,
-                    key=lambda inputs: bool(inputs[0].removed),
-                ):
-                    context = (
-                        live_identity
-                        if live_identity is not None and row.id in outside_ids
-                        else audio_identity
-                    )
-                    assert context is not None
-                    reason = take_reuse_reason(
-                        row,
-                        active_take,
-                        artifact,
-                        context.for_segment(row),
-                        live_pronunciations if row.id in outside_ids else pronunciations,
-                    )
-                    item["audio_reuse_reason"] = reason
-                    item["has_reusable_take"] = reason == "reusable"
+                for item in items:
+                    item["audio_reuse_reason"] = reasons[item["id"]]
+                    item["has_reusable_take"] = reasons[item["id"]] == "reusable"
             total = int(
                 session.scalar(select(func.count()).select_from(GenerationSegment).where(*filters))
                 or 0
@@ -847,14 +420,13 @@ class GenerationSegmentReader:
                     .where(
                         GenerationSegment.plan_revision_id == plan_revision_id,
                         GenerationSegment.removed.is_(False),
-                        risk_flags_count > 0,
+                        _RISK_FLAG_COUNT > 0,
                     )
                 )
                 or 0
             )
             operation_json, operation_json_omitted = summarize_operation(
-                plan_revision.operation_json if plan_revision is not None else None,
-                full=operation == "full",
+                plan_revision.operation_json, full=operation == "full"
             )
             return project_segments(
                 {
@@ -865,12 +437,8 @@ class GenerationSegmentReader:
                     "plan_revision_id": plan_revision_id,
                     "active_plan_revision_id": plan.active_revision_id,
                     "is_active_revision": plan_revision_id == plan.active_revision_id,
-                    "plan_revision_number": (
-                        plan_revision.revision_number if plan_revision is not None else None
-                    ),
-                    "parent_revision_id": (
-                        plan_revision.parent_revision_id if plan_revision is not None else None
-                    ),
+                    "plan_revision_number": plan_revision.revision_number,
+                    "parent_revision_id": plan_revision.parent_revision_id,
                     "operation_json": operation_json,
                     "operation_json_omitted": operation_json_omitted,
                     "speech_block_settings": speech_block_settings,
@@ -945,6 +513,429 @@ class GenerationSegmentReader:
 
 
 OPERATION_SUMMARY_VALUE_BYTES = 4096
+
+
+def _search(
+    session: Session,
+    plan_revision_id: str,
+    q: str,
+    *,
+    spoken: bool,
+    match_case: bool,
+    whole_word: bool,
+) -> dict[str, list[dict[str, int]]]:
+    """Where the words occur, for each passage that has them."""
+
+    from .generation_search import literal_matches
+
+    found: dict[str, list[dict[str, int]]] = {}
+    for row in session.execute(
+        select(
+            GenerationSegment.id, GenerationSegment.text, GenerationSegment.optimized_text
+        ).where(GenerationSegment.plan_revision_id == plan_revision_id)
+    ).all():
+        text = (row.optimized_text if spoken and row.optimized_text else row.text) or ""
+        matches = literal_matches(text, q, match_case=match_case, whole_word=whole_word)
+        if matches:
+            found[row.id] = matches
+    return found
+
+
+def _conditions(
+    session: Session,
+    plan_revision_id: str,
+    *,
+    segment_ids: list[str] | None,
+    found: dict[str, list[dict[str, int]]] | None,
+    status: str | None,
+    marked: bool | None,
+    boundary_flags: bool | None,
+    with_issues: bool,
+) -> list[ColumnElement[bool] | TextClause]:
+    """Which passages of the plan match what was asked."""
+
+    filters: list[ColumnElement[bool] | TextClause] = [
+        GenerationSegment.plan_revision_id == plan_revision_id
+    ]
+    if segment_ids is not None:
+        known = set(
+            session.scalars(
+                select(GenerationSegment.id).where(
+                    GenerationSegment.plan_revision_id == plan_revision_id,
+                    GenerationSegment.id.in_(segment_ids),
+                )
+            )
+        )
+        if known != set(segment_ids):
+            raise ValueError("Some segment IDs do not belong to the selected speech revision.")
+        filters.append(GenerationSegment.id.in_(segment_ids))
+    if found is not None:
+        filters.append(
+            sql_text(
+                "generation_segments.id IN (SELECT value FROM json_each(:matched_ids_json))"
+            ).bindparams(matched_ids_json=json.dumps(list(found)))
+        )
+    if status:
+        filters.append(GenerationSegment.status == status)
+    if marked is not None:
+        filters.append(GenerationSegment.marked.is_(marked))
+    if boundary_flags is not None:
+        filters.append(GenerationSegment.removed.is_(False))
+        filters.append(_RISK_FLAG_COUNT > 0 if boundary_flags else _RISK_FLAG_COUNT == 0)
+    if with_issues:
+        verification_status = Artifact.metadata_json["audio_verification"]["status"].as_string()
+        filters.append(
+            select(AudioTake.id)
+            .join(Artifact, Artifact.id == AudioTake.artifact_id)
+            .where(
+                AudioTake.generation_segment_id == GenerationSegment.id,
+                AudioTake.is_active.is_(True),
+                verification_status.in_(("warning", "failed")),
+            )
+            .exists()
+        )
+    return filters
+
+
+def _span_of_cue(session: Session, plan_revision_id: str, source_cue_id: str) -> tuple[int, int]:
+    """The first and the last passage that a cue of the source went into."""
+
+    from .generation_review import source_reference_values
+
+    ordinals = [
+        ordinal
+        for ordinal, source_ids, provenance in session.execute(
+            select(
+                GenerationSegment.ordinal,
+                GenerationSegment.source_segment_ids_json,
+                GenerationSegment.speech_block_provenance_json,
+            ).where(GenerationSegment.plan_revision_id == plan_revision_id)
+        )
+        if str(source_cue_id) in source_reference_values(provenance, source_ids)
+    ]
+    if not ordinals:
+        raise ValueError("No speech blocks reference the requested source cue in this revision.")
+    return min(ordinals), max(ordinals)
+
+
+def _assembly_pauses(
+    session: Session,
+    plan_revision_id: str,
+    rows: list[GenerationSegment],
+    selected_run: GenerationRun | None,
+    run_settings: Mapping[str, Any],
+    audio_snapshot: dict[str, Any],
+) -> dict[str, int]:
+    """The pause after each passage in the finished audiobook."""
+
+    from ..plans.speech_boundaries import (
+        assembly_pause,
+        freeze_current_boundaries,
+        resolve_run_boundaries,
+    )
+
+    audio_settings = audio_snapshot.get("audio") or {}
+    spoken = [row for row in rows if not row.removed]
+    if spoken and int(audio_settings.get("voice_change_silence_ms") or 0) > 0:
+        # The voice-change minimum needs each row's next block.
+        in_plan = (
+            GenerationSegment.plan_revision_id == plan_revision_id,
+            GenerationSegment.removed.is_(False),
+        )
+        next_ordinals = [
+            select(func.min(GenerationSegment.ordinal))
+            .where(*in_plan, GenerationSegment.ordinal > row.ordinal)
+            .scalar_subquery()
+            for row in spoken
+        ]
+        successors = session.scalars(
+            select(GenerationSegment)
+            .where(*in_plan, GenerationSegment.ordinal.in_(next_ordinals))
+            .order_by(GenerationSegment.ordinal)
+            .limit(len(spoken))
+        ).all()
+        spoken = sorted(
+            {row.id: row for row in (*spoken, *successors)}.values(), key=lambda row: row.ordinal
+        )
+    boundaries: dict[str, dict[str, Any]] = {}
+    if spoken and selected_run is not None:
+        # The run's boundary facts with the current pause settings: what
+        # assembling this run now gives.
+        boundaries = resolve_run_boundaries(
+            session,
+            plan_revision_id,
+            run_settings,
+            audio_settings,
+            segments=spoken,
+            run_id=selected_run.id,
+        )
+    elif spoken:
+        # Use the same resolved provider/project settings as the audio
+        # identity, without a second read.
+        boundaries = freeze_current_boundaries(
+            session,
+            plan_revision_id,
+            audio_settings,
+            audio_snapshot.get("tts") or {},
+            segments=spoken,
+            cast_refusal="warn",
+        )
+    snapshot = {"speech_boundaries": boundaries}
+    return {
+        row.id: 0 if row.node_kind == "subtitle_cue" else assembly_pause(row, snapshot)
+        for row in rows
+    }
+
+
+def _page_takes(
+    session: Session,
+    rows: list[GenerationSegment],
+    pinned: Mapping[str, str] | None,
+    *,
+    every_take: bool,
+) -> _PageTakes:
+    """The recordings of a page: all of them, or the played ones with a count."""
+
+    page = _PageTakes(pinned=pinned)
+    if not rows:
+        return page
+    of_page = AudioTake.generation_segment_id.in_([row.id for row in rows])
+    if every_take:
+        wanted = select(AudioTake).where(of_page).order_by(AudioTake.created_at.desc())
+    else:
+        known: dict[str, list[Any]] = {}
+        for take in session.execute(
+            select(
+                AudioTake.id,
+                AudioTake.generation_segment_id,
+                AudioTake.is_active,
+                AudioTake.status,
+                AudioTake.artifact_id,
+            )
+            .where(of_page)
+            .order_by(AudioTake.created_at.desc())
+        ):
+            known.setdefault(take.generation_segment_id, []).append(take)
+        played: set[str] = set()
+        for row in rows:
+            takes = known.get(row.id, [])
+            active = [take for take in takes if take.is_active]
+            chosen = pinned.get(row.id) if pinned is not None else active[0].id if active else None
+            loaded = chosen is not None and any(take.id == chosen for take in takes)
+            if chosen is not None and loaded:
+                played.add(chosen)
+            usable = next(
+                (take for take in active if take.status == "completed" and take.artifact_id), None
+            )
+            page.stats[row.id] = {
+                "take_count": len(takes),
+                "take_history_loaded": len(takes) == int(loaded),
+                "active_take_id": usable.id if usable is not None else None,
+                "has_usable_take": usable is not None and row.status == "completed",
+            }
+        if not played:
+            return page
+        wanted = select(AudioTake).where(AudioTake.id.in_(played))
+    artifact_ids = []
+    for take in session.scalars(wanted):
+        page.by_segment.setdefault(take.generation_segment_id, []).append(take)
+        if take.artifact_id:
+            artifact_ids.append(take.artifact_id)
+    if artifact_ids:
+        artifacts = select(Artifact).where(Artifact.id.in_(artifact_ids))
+        if not every_take:
+            artifacts = artifacts.options(
+                load_only(
+                    Artifact.id, Artifact.state, Artifact.metadata_json, Artifact.content_hash
+                )
+            )
+        page.artifacts = {artifact.id: artifact for artifact in session.scalars(artifacts)}
+    return page
+
+
+def _saved_voices(
+    session: Session,
+    session_id: str,
+    plan_revision_id: str,
+    rows: list[GenerationSegment],
+    references: SegmentSpeechReferenceIndex,
+    identity_snapshot: dict[str, Any],
+) -> dict[str, Any]:
+    """The voices kept for single passages, by their slot."""
+
+    from ..cast.generation_rendering import _canonical_segment_slot
+    from ..cast.project_segment_speech import uses_segment_speech_references
+    from ..cast.project_speech_references import list_project_speech_references
+    from ..plans.generation_performance_snapshot import performance_runtime_settings
+
+    if not uses_segment_speech_references(performance_runtime_settings(identity_snapshot)):
+        return {}
+    # Added to what the index remembers: the check for reuse reads the same index, and
+    # a removed passage is judged with its own voice too.
+    voices = references.for_revision(session_id, plan_revision_id)
+    removed = [
+        slot
+        for row in rows
+        if row.removed and (slot := _canonical_segment_slot(row.id)) is not None
+    ]
+    if any(row.removed for row in rows):
+        for value in list_project_speech_references(
+            session,
+            session_id,
+            slot_keys=removed,
+            authorization_guard=lambda current: require_current_session_access(current, session_id),
+        ):
+            voices[value.slot_key] = value
+    return voices
+
+
+@dataclass(frozen=True, slots=True)
+class _PassageView:
+    """What the page says about a passage, from what was read for all of them."""
+
+    takes: _PageTakes
+    # None where the answer has no pauses.
+    pauses: dict[str, int] | None
+    annotations: dict[str, dict[str, Any]]
+    voices: dict[str, Any]
+    failures: dict[str, Any]
+    with_structure: bool
+    is_audiobook: bool
+    audio_settings: Any
+
+    def __call__(self, row: GenerationSegment) -> dict[str, Any]:
+        from ..cast.project_segment_speech import retained_voice_projection
+        from ..subtitles.passage_markers import describe_passages
+
+        item: dict[str, Any] = {
+            "id": row.id,
+            "ordinal": row.ordinal,
+            "node_kind": row.node_kind,
+            "merge_blocked_reason": (
+                HEADING_MERGE_REASON if row.node_kind in HEADING_NODE_KINDS else None
+            ),
+            "paragraph_break_after": row.paragraph_break_after,
+            "speaker": row.speaker,
+            "text": row.text,
+            "source_segment_ids": list(row.source_segment_ids_json or []),
+            "speech_block_provenance": dict(row.speech_block_provenance_json or {}),
+            "alignment_group": row.alignment_group,
+            "optimized_text": row.optimized_text,
+            "speech_plan": dict(row.speech_plan_json or {}),
+            **self.annotations.get(row.id, {}),
+            "optimization_status": row.optimization_status,
+            "optimization_reviewed": row.optimization_reviewed,
+            "optimization_model": row.optimization_model,
+            "voice_id": row.voice_id,
+            "voice": row.voice,
+            "language": row.language,
+            "silence_after_ms": row.silence_after_ms,
+            "marked": row.marked,
+            "removed": row.removed,
+            "status": row.status,
+            "failure": self.failures.get(row.id),
+            "revision": row.revision,
+            "takes": [self._take(row, take) for take in self.takes.of(row.id)],
+            **self.takes.stats.get(row.id, {}),
+            "effective_take": self._effective_take(row.id),
+        }
+        if self.with_structure:
+            item["passage_structure"] = describe_passages(row)
+        if self.pauses is not None:
+            item["assembly_silence_after_ms"] = self.pauses.get(row.id, 0)
+        if f"segment:{row.id}" in self.voices:
+            item["retained_voice"] = retained_voice_projection(self.voices[f"segment:{row.id}"])
+        if self.takes.pinned is not None:
+            item["history_take_id"] = self.takes.pinned.get(row.id)
+        return item
+
+    def _take(self, row: GenerationSegment, take: AudioTake) -> dict[str, Any]:
+        artifact = self.takes.artifacts.get(str(take.artifact_id or ""))
+        return _take_payload(
+            take,
+            artifact,
+            audio_settings=self.audio_settings
+            if isinstance(self.audio_settings, Mapping)
+            else None,
+            allow_assembly_silences=self.is_audiobook and row.node_kind != "subtitle_cue",
+            is_current=_speaks_current_words(
+                artifact, row, stale=take.is_active and row.status == "stale"
+            ),
+        )
+
+    def _effective_take(self, segment_id: str) -> dict[str, Any] | None:
+        """The recording that plays, where there is one to play."""
+
+        take, artifact = self.takes.played(segment_id)
+        if (
+            take is None
+            or artifact is None
+            or artifact.state == "deleted"
+            or take.status not in {"completed", "stale"}
+        ):
+            return None
+        return {
+            "id": take.id,
+            "generation_run_id": take.generation_run_id,
+            "artifact_id": take.artifact_id,
+            "content_hash": artifact.content_hash,
+            "duration_ms": take.duration_ms,
+            "status": take.status,
+        }
+
+
+def _reuse_reasons(
+    session: Session,
+    plan_revision_id: str,
+    rows: list[GenerationSegment],
+    takes: _PageTakes,
+    references: SegmentSpeechReferenceIndex,
+    identity_snapshot: dict[str, Any],
+    text_settings: dict[str, Any],
+    *,
+    of_run: bool,
+) -> dict[str, str]:
+    """Why each passage needs a new recording, or "reusable".
+
+    The pass freezes the cast for these passages, not for the whole plan. A run speaks
+    for the blocks it froze. A block it did not freeze is judged under the run's settings
+    with the cast and the speaker plan as they are now, by a context of its own, as a
+    stale-only start from the run's saved settings judges it.
+    """
+
+    from ..plans.generation_audio_identity import (
+        AudioIdentityContext,
+        frozen_by_run,
+        take_reuse_reason,
+    )
+    from ..plans.pronunciation_marks import PronunciationMarks
+
+    scope = frozen_block_scope(identity_snapshot) if of_run else None
+    groups: dict[bool, list[GenerationSegment]] = {}
+    # A removed row has no frozen cast entry, so its identity fails; the context keeps a
+    # failure after the freeze with its own row. Removed rows are worked out last all the same.
+    for row in sorted(rows, key=lambda row: bool(row.removed)):
+        groups.setdefault(frozen_by_run(identity_snapshot, scope, row), []).append(row)
+    reasons: dict[str, str] = {}
+    for frozen, group in groups.items():
+        snapshot = identity_snapshot if frozen else settings_beyond_scope(identity_snapshot)
+        identities = AudioIdentityContext(
+            session,
+            snapshot,
+            _segment_references=references,
+            _cast_segment_ids=[row.id for row in group],
+        )
+        marks = PronunciationMarks(
+            session,
+            plan_revision_id,
+            snapshot if of_run else {**identity_snapshot, "text": text_settings},
+        )
+        for row in group:
+            take, artifact = takes.played(row.id)
+            reasons[row.id] = take_reuse_reason(
+                row, take, artifact, identities.for_segment(row), marks
+            )
+    return reasons
 
 
 def summarize_operation(operation: Any, *, full: bool) -> tuple[dict[str, Any], list[str]]:

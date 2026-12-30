@@ -297,9 +297,7 @@ class BackendArchitectureTests(unittest.TestCase):
     def test_execution_generation_facade_recaptures_all_ports_and_forwards_identity(self):
         from dataclasses import FrozenInstanceError, fields
 
-        from pandrator.web.generation.workflow_generation_execution import (
-            GenerationExecutionContext,
-        )
+        from pandrator.web.generation.generation_run_inputs import GenerationExecutionContext
         from pandrator.web.workflow import workflow_handlers
 
         handlers = self.app.extensions["pandrator"]["workflow_handlers"]

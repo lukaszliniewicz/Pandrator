@@ -353,12 +353,12 @@ def test_audiobook_assembly_respects_frozen_disabled_sound_setting(
     with g.f.case.database.snapshot_session() as session:
         generation_run = session.get_one(m.GenerationRun, g.marker["generation_run_id"])
         assert generation_run.status == "completed", generation_run.status
-    prepared_disabled = g.f.services.generation.prepare_assembly(
+    prepared_disabled = g.f.services.assemblies.prepare(
         g.source["id"],
         generation_run_id=g.marker["generation_run_id"],
         run_override={"output": {"format": "wav", "include_sounds": False}},
     )
-    prepared_enabled = g.f.services.generation.prepare_assembly(
+    prepared_enabled = g.f.services.assemblies.prepare(
         g.source["id"],
         generation_run_id=g.marker["generation_run_id"],
         run_override={"output": {"format": "wav", "include_sounds": True}},

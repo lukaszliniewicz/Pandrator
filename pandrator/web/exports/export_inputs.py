@@ -189,7 +189,7 @@ def resolve_export_inputs(context: OutputWorkflowContext, payload: dict[str, Any
             if generation_run.status != "completed" and generation_run.audio_version_json is None:
                 raise ValueError("Only a completed generation run can be exported.")
             if isinstance(resolved_settings_snapshot, dict) or pinned_assembly_artifact_id:
-                from ..generation.workspace import find_matching_output_assembly
+                from ..exports.output_assembly import find_matching_output_assembly
 
                 selected_assembly, _expected_snapshot, _expected_hash = (
                     find_matching_output_assembly(
