@@ -45,6 +45,7 @@ from .generation_controls import (
     get_generation_controls,
     merge_character_proposals,
 )
+from .guest_choices import require_guest_markup
 from .models import (
     Artifact,
     Document,
@@ -336,18 +337,15 @@ class SpeechOptimizationDispatchRunService:
         eligible_roles = _SOURCE_ROLES_BY_WORKFLOW[workflow_kind]
         if source_artifact_id:
             artifact = session.get(Artifact, source_artifact_id)
-            if artifact is None:
-                raise DispatchError("not_found", "Source artifact not found.", 404)
-            if artifact.session_id != session_id and not self._is_attached_source(
-                session,
-                session_id=session_id,
-                artifact_id=artifact.id,
-            ):
-                raise DispatchError(
-                    "source_session_mismatch",
-                    "Source artifact does not belong to or remain attached to this project.",
-                    409,
+            if artifact is None or (
+                artifact.session_id != session_id
+                and not self._is_attached_source(
+                    session,
+                    session_id=session_id,
+                    artifact_id=artifact.id,
                 )
+            ):
+                raise DispatchError("not_found", "Source artifact not found.", 404)
             if artifact.role not in eligible_roles:
                 raise DispatchError(
                     "ineligible_source",
@@ -1649,6 +1647,14 @@ class SpeechOptimizationDispatchRunService:
                 str(error),
                 422,
             ) from error
+        sources = {
+            int(item["unit_id"]): item.get("speech_xml")
+            for item in (batch.input_json or {}).get("units") or []
+        }
+        require_guest_markup(
+            self.database, session, run.session_id,
+            *((item.get("speech_xml"), sources.get(item["unit_id"])) for item in normalized),
+        )
         batch.status = "completed"
         batch.normalized_output_json = normalized
         batch.output_hash = raw_hash

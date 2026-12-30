@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import shutil
 import subprocess
 import tempfile
@@ -10,6 +9,7 @@ import threading
 import unittest
 from pathlib import Path
 
+from pandrator.logic.ffprobe_answer import read_ffprobe_json
 from pandrator.web.video_tail_fast import (
     _eligible_info,
     _level_name,
@@ -202,7 +202,7 @@ class FastTailIntegrationTests(unittest.TestCase):
             text=True,
             timeout=60,
         )
-        return json.loads(result.stdout)["streams"][0]
+        return read_ffprobe_json(result.stdout)["streams"][0]
 
     def _framemd5(self, path: Path) -> list[list[str]]:
         result = subprocess.run(

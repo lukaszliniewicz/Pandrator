@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import shutil
 import subprocess
 import tempfile
@@ -15,6 +14,7 @@ from pandrator.logic.dubbing.video_muxing import (
     build_replace_video_audio_command,
     build_video_transcode_command,
 )
+from pandrator.logic.ffprobe_answer import read_ffprobe_json
 
 
 class AudioLanguageMetadataTests(unittest.TestCase):
@@ -74,7 +74,7 @@ class AudioLanguageIntegrationTests(unittest.TestCase):
             ],
             check=True, capture_output=True, text=True, timeout=60,
         )
-        return json.loads(probe.stdout)["streams"][0].get("tags", {})
+        return read_ffprobe_json(probe.stdout)["streams"][0].get("tags", {})
 
     def test_tags_survive_subtitle_remux_and_transcode(self):
         video = self.root / "source.mp4"

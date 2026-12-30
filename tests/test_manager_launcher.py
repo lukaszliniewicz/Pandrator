@@ -333,7 +333,12 @@ class StableLauncherTests(unittest.TestCase):
                 self.assertIsNone(refresh_stable_launcher(self.layout, source=newer))
                 self.assertEqual(first, installed_launcher(self.layout, strict=True))
                 helper.communicate(b"\n", timeout=30)
-                self.assertIsNotNone(refresh_stable_launcher(self.layout, source=newer))
+                # Windows may list a process for a moment after its end.
+                for _attempt in range(100):
+                    if refreshed := refresh_stable_launcher(self.layout, source=newer):
+                        break
+                    time.sleep(0.1)
+                self.assertIsNotNone(refreshed)
         finally:
             helper.kill()
             helper.communicate()

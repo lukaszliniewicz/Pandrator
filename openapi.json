@@ -335,7 +335,7 @@
             "type": "string"
           },
           "application_version": {
-            "default": "0.22.2",
+            "default": "0.22.3",
             "title": "Application Version",
             "type": "string"
           },

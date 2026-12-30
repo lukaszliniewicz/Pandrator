@@ -15,7 +15,11 @@ from pydub import AudioSegment
 from pandrator.logic import tts_handler
 from pandrator.runtime import DataPaths
 from pandrator.web import generation_audio_identity, plan_blocks
-from pandrator.web.accounts.execution_actor import HostActor, execution_actor_scope
+from pandrator.web.accounts.execution_actor import (
+    HostActor,
+    UserActor,
+    execution_actor_scope,
+)
 from pandrator.web.accounts.identity import initial_personal_workspace
 from pandrator.web.accounts.models import Workspace
 from pandrator.web.artifacts import ArtifactService
@@ -323,6 +327,34 @@ def test_qwen_remote_and_cache_cannot_authorize_known_foreign_alias(case, monkey
     )
     catalogue.assert_called_once()
     publish.assert_not_called()
+
+
+def test_a_guest_reads_the_same_of_every_qwen_voice_that_is_not_there(case, monkeypatch):
+    with case.database.session() as session:
+        voice = session.get(Voice, case.voices[1])
+        voice.metadata_json = {"providers": {"kobold_qwen": {"voice_id": "foreign-only"}}}
+    monkeypatch.setattr(tts_handler, "get_kobold_qwen_voice_catalog", Mock(return_value=[]))
+    guest = UserActor(
+        user_id="owner",
+        auth_revision=1,
+        subject="project-link:guest",
+        principal_kind="project_link",
+        scopes=frozenset({"app.read", "app.write"}),
+        browser_session_id="guest-session",
+    )
+    answers = set()
+    # In the library, in that of another workspace, and in none.
+    for name in ("shared", "foreign-only", "nobody"):
+        with execution_actor_scope(guest), pytest.raises(ValueError) as refused:
+            case.handlers._ensure_qwen_cloned_voice(
+                _qwen_settings(name),
+                base_url="fake://qwen",
+                verified=set(),
+                workspace_id=case.owners[0],
+            )
+        answers.add(str(refused.value))
+    [answer] = answers
+    assert answer.startswith("This link works with the voices chosen for this project")
 
 
 @execution_actor_scope(HostActor("pandrator-cli"))

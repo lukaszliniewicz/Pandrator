@@ -8,10 +8,12 @@ from flask import jsonify, request
 from sqlalchemy import select
 
 from . import models as m
+from . import performance_entries, plan_blocks
 from . import performance_plans as plans
-from . import plan_blocks
 from .access.contracts import ProjectAction
 from .access.session_policy import require_session_access
+from .guest_choices import require_guest_markup
+from .guest_run_choices import require_guest_run_choices
 from .idempotency import IdempotencyConflict, IdempotencyInProgress
 from .performance_read_projections import (
     PERFORMANCE_PLAN_VIEWS,
@@ -26,9 +28,11 @@ from .performance_schemas import (
     PerformanceRenewRequest,
     PerformanceSubmitRequest,
 )
+from .project_choices import guest_is_asking
 from .request_errors import error_message, not_found_response
 from .settings_policy import RevisionConflict, adapt_runtime_settings
 from .source_management import ACTIVE_JOB
+from .speech_annotation_records import record_markup
 
 
 def register_performance_routes(app, context) -> None:
@@ -153,6 +157,24 @@ def register_performance_routes(app, context) -> None:
         ) as error:
             return failure(error)
 
+    def require_kept_voices(session, plan, items):
+        if not guest_is_asking():
+            return
+        blocks = [item["segment_id"] for item in items]
+        units = plans._unit_map(session, plan, blocks)
+        records = performance_entries.annotations(session, plan, blocks)
+        require_guest_markup(
+            services.database, session, plan.session_id,
+            *(
+                (
+                    item.get("speech_xml"),
+                    units.get(item["segment_id"], {}).get("speech_xml"),
+                    record_markup(records.get(item["segment_id"])),
+                )
+                for item in items
+            ),
+        )
+
     def enqueue(session, plan):
         plans._assert_current(session, plan, editable=True)
         existing = session.get(m.Job, plan.job_id) if plan.job_id else None
@@ -253,6 +275,12 @@ def register_performance_routes(app, context) -> None:
 
         def operation(session, _plan, body):
             payload = PerformancePlanCreateRequest.model_validate(body)
+            if payload.model_name:
+                require_guest_run_choices(
+                    services.database,
+                    session_id,
+                    {"text": {"tts_optimization_model": payload.model_name}},
+                )
             plan = plans.create_plan(
                 session, session_id, payload, settings(session, session_id)
             )
@@ -297,14 +325,15 @@ def register_performance_routes(app, context) -> None:
     @app.patch(base + "/<plan_id>", endpoint="edit_performance_plan")
     @guards.require_scope("app.write")
     def edit(session_id, plan_id):
+        def operation(session, plan, body):
+            require_kept_voices(session, plan, body["items"])
+            return plans.edit_annotations(session, plan, **body), 200
+
         return write(
             session_id,
             "editPerformancePlan",
             PerformanceEditRequest,
-            lambda session, plan, body: (
-                plans.edit_annotations(session, plan, **body),
-                200,
-            ),
+            operation,
             plan_id=plan_id,
         )
 
@@ -357,11 +386,23 @@ def register_performance_routes(app, context) -> None:
             payload = PerformancePreviewRequest.model_validate(
                 request.get_json(silent=True) or {}
             )
+            choices = {"service": payload.service, "model": payload.model}
+            require_guest_run_choices(
+                services.database,
+                session_id,
+                {"tts": {key: value for key, value in choices.items() if value is not None}},
+            )
             with services.database.session() as session:
                 project_access = require_session_access(
                     session, guards.access_context(), session_id, ProjectAction.READ
                 )
                 plan = plans.get_plan(session, session_id, plan_id)
+                if payload.speech_xml is not None:
+                    require_kept_voices(
+                        session,
+                        plan,
+                        [{"segment_id": payload.segment_id, "speech_xml": payload.speech_xml}],
+                    )
                 runtime = settings(session, session_id)
                 if payload.service is not None:
                     from pandrator.logic.tts_provider_switch import (
@@ -480,17 +521,18 @@ def register_performance_routes(app, context) -> None:
     )
     @guards.require_scope("app.run")
     def submit(session_id, plan_id, batch_id):
+        def operation(session, plan, body):
+            require_kept_voices(session, plan, body["items"])
+            return plans.submit_batch(
+                session, plan, batch_id, body["lease_token"], body["items"],
+                character_proposals=body["character_proposals"],
+            ), 200
+
         return write(
             session_id,
             "submitPerformanceBatch",
             PerformanceSubmitRequest,
-            lambda session, plan, body: (
-                plans.submit_batch(
-                    session, plan, batch_id, body["lease_token"], body["items"],
-                    character_proposals=body["character_proposals"],
-                ),
-                200,
-            ),
+            operation,
             plan_id=plan_id,
             batch_id=batch_id,
         )

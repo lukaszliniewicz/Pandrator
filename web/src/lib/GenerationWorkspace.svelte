@@ -1,5 +1,6 @@
 <script lang="ts">
   import { projectLinkUrl } from './project-link-context';
+  import OwnerChoice from './OwnerChoice.svelte';
   import GenerationRunHistory from './GenerationRunHistory.svelte';
   import GenerationAudioVersionHistory from './GenerationAudioVersionHistory.svelte';
   import GenerationAlternateDialog, {
@@ -4564,14 +4565,16 @@
         <button class="action" onclick={() => (showRvc = false)}>Close</button>
       </header>
       <div class="mt-5 grid gap-4 sm:grid-cols-2">
-        <label class="text-sm font-semibold"
-          >Model
-          <select bind:value={rvcModel} class="input mt-1 w-full"
-            ><option value="">Choose a model</option
-            >{#each rvcModels as item}<option value={item}>{item}</option
-              >{/each}</select
-          >
-        </label>
+        <OwnerChoice
+          ><label class="text-sm font-semibold"
+            >Model
+            <select bind:value={rvcModel} class="input mt-1 w-full"
+              ><option value="">Choose a model</option
+              >{#each rvcModels as item}<option value={item}>{item}</option
+                >{/each}</select
+            >
+          </label></OwnerChoice
+        >
         <label class="text-sm font-semibold"
           >Pitch
           <input

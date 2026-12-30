@@ -8,6 +8,7 @@ from .access.contracts import ProjectAction
 from .access.generation_resource_policy import require_generation_resource_access
 from .credentials import redact_inline_secrets
 from .domain_blueprints import DomainBlueprints
+from .guest_run_choices import require_guest_run_choices
 from .http_idempotency import MutationIdempotency
 from .http_session_access import require_session_action
 from .idempotency import IdempotencyConflict, IdempotencyInProgress
@@ -318,6 +319,7 @@ def register_session_settings_routes(
         overrides = body.get("overrides") if isinstance(body.get("overrides"), dict) else {}
         if rejected := inline_credential_error(overrides):
             return rejected
+        require_guest_run_choices(database, session_id, overrides)
         try:
             value, digest = workspace_settings.resolve(
                 session_id, sections=sections, run_override=overrides

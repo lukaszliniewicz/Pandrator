@@ -1,4 +1,5 @@
 <script lang="ts">
+  import OwnerChoice from '$lib/OwnerChoice.svelte';
   import AssistantEditTask from '$lib/AssistantEditTask.svelte';
   import { projectLinkUrl } from '$lib/project-link-context';
   import WorkspacePane from '$lib/WorkspacePane.svelte';
@@ -1898,20 +1899,24 @@
                 : 'Your assistant reads the text of the recording and proposes cuts with a reason for each. They appear in the list when it is done, unless you have changed the cuts by then. You can leave this page.'}
             </p>
           </div>{:else}<div class="grid gap-3">
-            <label class="text-sm font-semibold"
-              >LLM model<select
-                bind:value={proposalModel}
-                disabled={proposalModelsLoading || !proposalModels.length}
-                class="input mt-2 w-full"
-                >{#if proposalModelsLoading}<option value="default"
-                    >Loading configured models…</option
-                  >{:else if !proposalModels.length}<option value="default"
-                    >No active models configured</option
-                  >{:else}{#each proposalModels as item}<option
-                      value={item.value}
-                      >{item.label}{item.isDefault ? ' · default' : ''}</option
-                    >{/each}{/if}</select
-              ></label
+            <OwnerChoice
+              ><label class="text-sm font-semibold"
+                >LLM model<select
+                  bind:value={proposalModel}
+                  disabled={proposalModelsLoading || !proposalModels.length}
+                  class="input mt-2 w-full"
+                  >{#if proposalModelsLoading}<option value="default"
+                      >Loading configured models…</option
+                    >{:else if !proposalModels.length}<option value="default"
+                      >No active models configured</option
+                    >{:else}{#each proposalModels as item}<option
+                        value={item.value}
+                        >{item.label}{item.isDefault
+                          ? ' · default'
+                          : ''}</option
+                      >{/each}{/if}</select
+                ></label
+              ></OwnerChoice
             >
             {#if proposalModelsError}<p
                 role="alert"

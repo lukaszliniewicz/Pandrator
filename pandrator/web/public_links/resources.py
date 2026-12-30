@@ -6,13 +6,15 @@ from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import select
 
-from pandrator.logic.tts_service_identity import normalize_service_id
+from pandrator.logic.dubbing.stt_provider_profiles import get_stt_provider_profile
+from pandrator.logic.tts_service_identity import normalize_service_id, service_display_name
 
 from ..access.contracts import AccessContext
 from ..access.session_policy import require_session_access
 from ..accounts.actor_authorization import require_actor_in_session
 from ..credential_identity import credential_namespace
 from ..models import SessionRecord
+from ..project_choices import builtin_voices
 from ..stt_providers import stt_catalogue_settings_in_session, stt_catalogue_snapshot
 from ..tts_catalogue_projection import TtsCatalogueServiceNotFoundError
 from .contracts import LINK_SCOPES, ProjectLinkContext, PublicLinkError
@@ -63,6 +65,16 @@ def _warning(code: str, service_id: str, model_id: str = "") -> dict[str, str]:
     return {"code": code, "service_id": service_id, "model_id": model_id}
 
 
+def _named_row(kind: str, service_id: str) -> dict[str, Any]:
+    """The project's service by its name alone, where the workspace has no record of it.
+
+    A guest cannot choose another one, and an empty field would say nothing.
+    """
+    profile = get_stt_provider_profile(service_id) if kind == "stt" else None
+    name = _string((profile or {}).get("name")) or service_display_name(service_id)
+    return {"id": service_id, "name": name, "available": None}
+
+
 def _project_row(source: dict[str, Any], model_id: str) -> tuple[dict[str, Any], bool]:
     """Copy a closed DTO, including closed per-model records, without generic deepcopy."""
     row: dict[str, Any] = {key: value for key in _ROW_TEXT if type(value := source.get(key)) is str}
@@ -86,7 +98,7 @@ def _project_row(source: dict[str, Any], model_id: str) -> tuple[dict[str, Any],
     known.update(_string(item.get("id")) for item in records)
     known.update(_string(source.get(key)) for key in ("model", "default_model"))
     known.discard("")
-    row["models"] = [model_id] if model_id and model_id in known else []
+    row["models"] = [model_id] if model_id else []
     row["model_catalog"] = []
     for model in records:
         if not model_id or _string(model.get("id")) != model_id:
@@ -114,7 +126,7 @@ def project_link_catalogue(
     session_id: str,
     kind: str,
 ) -> dict[str, Any]:
-    """Read only the current project's selected service/model, never a voice library."""
+    """Read only the project's own service, model and its built-in voices, never a library."""
     if (
         type(context) is not ProjectLinkContext
         or context.actor.principal_kind != "project_link"
@@ -171,6 +183,7 @@ def project_link_catalogue(
             return result
         if not service_id:
             return result
+        payload: dict[str, Any] = {}
         if kind == "tts":
             captured = services.tts_catalogue._settings(
                 db_session=session, workspace_id=access.workspace_id
@@ -189,8 +202,7 @@ def project_link_catalogue(
                     allow_host_adc=allow_host_adc,
                 )
             except TtsCatalogueServiceNotFoundError:
-                result["warnings"].append(_warning("configured_service_unavailable", service_id))
-                return result
+                pass
         else:
             captured_stt = stt_catalogue_settings_in_session(
                 session, workspace_id=access.workspace_id
@@ -212,16 +224,20 @@ def project_link_catalogue(
             ),
             None,
         )
+        listed = source is not None
         if source is None:
             result["warnings"].append(_warning("configured_service_unavailable", service_id))
-            return result
+            source = _named_row(kind, service_id)
         model_id = _string(effective.get("model"))
         if not model_id:
             model_id = _string(source.get("model")) if kind == "stt" else ""
             model_id = model_id or _string(source.get("default_model"))
         row, missing_model = _project_row(source, model_id)
+        if kind == "tts" and (voices := builtin_voices({**effective, "model": model_id})):
+            # The same ones that a guest may choose (``project_choices``).
+            row["voice_catalogues"] = {model_id: sorted(voices)}
         result["services"] = [row]
-        if missing_model:
+        if missing_model and listed:
             result["warnings"].append(
                 _warning("configured_model_unavailable", service_id, model_id)
             )

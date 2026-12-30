@@ -96,6 +96,11 @@
       selectedRoutes = selectedRoutes.filter((id) =>
         routeOptions.some((route) => route.id === id && route.available)
       );
+      // A guest has only the engine that the owner chose.
+      if (!selectedRoutes.length && routeOptions.length === 1)
+        selectedRoutes = routeOptions
+          .filter((route) => route.available)
+          .map((route) => route.id);
     } catch (caught) {
       if (!panelActive || sessionId !== targetSession) return;
       selectedRoutes = [];

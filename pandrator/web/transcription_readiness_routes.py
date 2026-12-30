@@ -19,6 +19,7 @@ from pandrator.logic.dubbing.transcription_readiness import (
 
 from .access.contracts import AccessDenied, ProjectAction, WorkspaceNotFound
 from .domain_blueprints import DomainBlueprints
+from .guest_run_choices import require_guest_run_choices
 from .http_session_access import require_session_action
 from .readiness import THIS_COMPUTER, assess_transcription
 from .route_context import RouteContext
@@ -320,6 +321,7 @@ def register_transcription_readiness_routes(
                 "stt", dict(stored_result.get("effective") or {})
             )
             overrides = _validate_overrides(supplied, stored)
+            require_guest_run_choices(database, session_id, {"stt": overrides})
         except KeyError:
             return error_response("not_found", "Project not found.", 404)
         except (ReadinessRequestError, ValueError) as error:

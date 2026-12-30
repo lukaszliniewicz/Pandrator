@@ -27,9 +27,11 @@ from .generation_cast_runtime import (
 )
 from .idempotency import IdempotencyService
 from .models import ApiIdempotency
+from .project_choices import acts_for_guest
 from .project_speech_reference_capture import (
     ProjectSpeechReferenceCapture,
     capture_project_speech_reference,
+    kept_twin,
     prepare_project_speech_reference,
     publish_project_speech_reference,
 )
@@ -157,6 +159,8 @@ def bind_project_tts_reference(
             session, owner, selector, selected, stored.binding, stored.pin, _proofs=proofs
         ):
             stored, replaced = None, True
+        if stored is None and acts_for_guest():
+            stored = kept_twin(session, session_id, selector, "audio_cpp", selected["model"], guard)
         if stored is None:
             fresh = _missing_selection(session, selector, selected) if _missing_selection else None
             if fresh is not None:
@@ -299,7 +303,16 @@ def write_project_tts_settings(
                 return ProjectTtsSettingsWrite(body, status, True)
         mutate = workspace_settings.patch if patch else workspace_settings.update
         result = mutate(session_id, "tts", expected_revision, value, db_session=session)
-        if capture is not None:
+        previous = get_project_speech_reference(
+            session, session_id, "tts", authorization_guard=guard
+        )
+        needs_no_files = capture is None or (
+            capture.core_capture is not None and not capture.core_capture.requires_files
+        )
+        if needs_no_files and acts_for_guest() and previous is not None and previous.pin:
+            # A guest cannot fetch the voice again, so the project's copy stays for the way back.
+            pass
+        elif capture is not None:
             current, _digest = workspace_settings.resolve_in_session(session, session_id, ["tts"])
             selection = _retained_selection(current["tts"])
             if selection is None:
@@ -310,15 +323,11 @@ def write_project_tts_settings(
                 session, paths, capture, prepared, settings=selection[1],
                 authorization_guard=guard, source_authorization_guard=source_guard,
             )
-        else:
-            previous = get_project_speech_reference(
-                session, session_id, "tts", authorization_guard=guard
+        elif previous is not None:
+            clear_project_speech_reference(
+                session, session_id, "tts", expected_revision=previous.revision,
+                authorization_guard=guard,
             )
-            if previous is not None:
-                clear_project_speech_reference(
-                    session, session_id, "tts", expected_revision=previous.revision,
-                    authorization_guard=guard,
-                )
         if reservation is not None:
             assert idempotency is not None
             idempotency.complete(

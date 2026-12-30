@@ -507,7 +507,10 @@ test('the workflow dialog saves again after half a save and after somebody else 
   }).toPass();
 
   // The workflow is stored, the length of the passages is not.
-  await dialog.getByRole('checkbox', { name: 'Create RVC variants' }).uncheck();
+  const optimize = dialog.getByRole('checkbox', {
+    name: 'Optimize text for speech'
+  });
+  await optimize.check();
   await dialog
     .getByRole('combobox', { name: /Length policy/ })
     .selectOption('manual');
@@ -537,17 +540,18 @@ test('the workflow dialog saves again after half a save and after somebody else 
 
   // A voiceover becomes subtitles elsewhere: nothing for speech stays on unseen.
   await open.click();
-  await dialog.getByRole('checkbox', { name: 'Create RVC variants' }).check();
+  await expect(optimize).toBeChecked();
   await change((next) => {
     next.workflow_kind = 'subtitles';
     next.transformations.generate_audio = false;
   });
   await save.click();
-  // Beside the notice that there is no RVC on this computer.
   await expect(
     dialog.getByRole('alert').filter({ hasText: 'changed elsewhere' })
   ).toBeVisible();
   await save.click();
   await expect(dialog).toHaveCount(0);
-  expect((await outcome()).value.transformations.rvc).toBe(false);
+  const { transformations } = (await outcome()).value;
+  expect(transformations.llm_tts_optimization).toBe(false);
+  expect(transformations.llm_tts_document_optimization).toBe(false);
 });

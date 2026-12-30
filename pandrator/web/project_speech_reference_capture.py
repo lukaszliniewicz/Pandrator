@@ -18,10 +18,12 @@ from .accounts.models import Workspace
 from .database import Database
 from .generation_cast_runtime import resolve_binding, saved_reference_gained_transcript
 from .models import SessionRecord
+from .project_choices import acts_for_guest, builtin_voices
 from .project_speech_references import (
     StoredProjectSpeechReference,
     _require_segment_headers,
     get_project_speech_reference,
+    list_project_speech_references,
     normalize_speech_reference_slot,
     put_project_speech_reference,
     speech_reference_selector,
@@ -64,6 +66,8 @@ class ProjectSpeechReferenceCapture:
     binding_json: str
     core_capture: SpeechInputCapture | None = field(default=None, repr=False)
     reusable_json: str | None = None
+    # Another saved choice of this project that has the same recording.
+    twin_json: str | None = None
 
     @property
     def selector(self) -> dict[str, Any]:
@@ -183,6 +187,29 @@ def capture_speech_selection(
     }
 
 
+def kept_twin(
+    session: Session,
+    session_id: str,
+    selector: dict[str, Any],
+    adapter: str,
+    model: str,
+    authorization_guard: Callable[[Session], None],
+) -> StoredProjectSpeechReference | None:
+    """The project's own copy of a voice, kept for another place it speaks in."""
+    for row in list_project_speech_references(
+        session, session_id, authorization_guard=authorization_guard
+    ):
+        if row.pin is None or (row.binding["adapter"], row.binding["model"]) != (adapter, model):
+            continue
+        if (
+            row.selector["voice_id"] == selector["voice_id"]
+            if selector["voice_id"]
+            else selector["voice"] in (row.selector["voice"], row.binding["voice"])
+        ):
+            return row
+    return None
+
+
 def capture_project_speech_reference(
     session: Session,
     paths: DataPaths,
@@ -229,18 +256,35 @@ def capture_project_speech_reference(
             paths=paths, source_authorization_guard=source_authorization_guard, _proofs=_proofs,
         )
     )
+    twin = None
     if reusable:
         assert stored is not None
         if stored.pin is not None:
             check_speech_input(session, stored.pin, owner=owner)
         core = None
         binding = stored.binding
+    elif acts_for_guest() and (
+        twin := kept_twin(
+            session, session_id, strict_selector, adapter, model, authorization_guard
+        )
+    ):
+        # The library stays with its owner; the project has the recording.
+        check_speech_input(session, twin.pin, owner=owner)
+        core = None
+        binding = twin.binding
     else:
-        _guard(session, source_authorization_guard)
+        # A voice built into the model is not in the library, which a guest may not read.
+        built_in = acts_for_guest() and strict_selector["voice"] in builtin_voices(
+            selected_settings
+        )
+        if not built_in:
+            _guard(session, source_authorization_guard)
         with session.no_autoflush:
             core, binding = capture_speech_selection(
                 session, paths, owner, strict_selector, selected_settings
             )
+        if built_in and core.requires_files:
+            _guard(session, source_authorization_guard)
         if (
             stored is not None
             and stored.pin is not None
@@ -262,6 +306,7 @@ def capture_project_speech_reference(
         binding_json=canonical_json(binding),
         core_capture=core,
         reusable_json=_stored_json(stored) if reusable and stored is not None else None,
+        twin_json=_stored_json(twin) if twin is not None else None,
     )
 
 
@@ -355,10 +400,35 @@ def publish_project_speech_reference(
             expected_revision=publication_revision,
             authorization_guard=authorization_guard,
         )
+    if capture.twin_json is not None:
+        twin = next(
+            (
+                row
+                for row in list_project_speech_references(
+                    session, session_id, authorization_guard=authorization_guard
+                )
+                if _stored_json(row) == capture.twin_json
+            ),
+            None,
+        )
+        if twin is None or prepared is not None:
+            raise RevisionConflict("The project's copy of the voice changed before publication.")
+        check_speech_input(session, twin.pin, owner=capture.owner)
+        return put_project_speech_reference(
+            session,
+            session_id,
+            publication_slot,
+            selector=capture.selector,
+            binding=capture.binding,
+            pin=twin.pin,
+            expected_revision=publication_revision,
+            authorization_guard=authorization_guard,
+        )
     core = capture.core_capture
     if core is None:
         raise SpeechInputError("New speech reference capture is missing.")
-    _guard(session, source_authorization_guard)
+    if core.requires_files or not acts_for_guest():
+        _guard(session, source_authorization_guard)
     if core.requires_files:
         if prepared is None:
             raise SpeechInputError("Selected speech reference requires prepared files.")

@@ -1,4 +1,3 @@
-import json
 import shutil
 import subprocess
 import tempfile
@@ -8,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from pandrator.logic.dubbing.video_muxing import build_removal_only_video_command
+from pandrator.logic.ffprobe_answer import read_ffprobe_json
 
 
 def test_removal_builder_with_audio_uses_exact_trim_concat_and_aac():
@@ -126,7 +126,7 @@ def test_removal_command_renders_exact_duration_with_audio_and_scaling():
             capture_output=True,
             text=True,
         )
-        metadata = json.loads(probe.stdout)
+        metadata = read_ffprobe_json(probe.stdout)
 
         assert float(metadata["format"]["duration"]) == pytest.approx(2.0, abs=0.08)
         assert {stream["codec_type"] for stream in metadata["streams"]} == {
@@ -305,7 +305,7 @@ def test_converted_voiceover_exports_cut_footage_and_retimed_subtitles(tmp_path)
             # Duration alone can miss an export that truncates the original
             # footage to the speech length. Every decoded frame must match.
             assert video_hash(output_path) == expected_frames, audio_mode
-            probe = json.loads(
+            probe = read_ffprobe_json(
                 run(
                     "ffprobe",
                     "-v",

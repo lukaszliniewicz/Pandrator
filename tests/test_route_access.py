@@ -527,6 +527,8 @@ def test_those_who_work_on_the_project_are_let_through(
 
 
 def _open_to_links(rule: str, method: str) -> bool:
+    if (rule, method) == (SESSION_PREFIX, "DELETE"):
+        return False  # The project itself: the link would end with it.
     if rule.startswith(SESSION_PREFIX):
         return method in _SESSION_RULES.get(rule.removeprefix(SESSION_PREFIX), ())
     return method in ITEM_RULES[rule.removeprefix(PREFIX)][1]

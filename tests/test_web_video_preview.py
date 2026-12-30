@@ -13,6 +13,7 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy import select
 
+from pandrator.logic.ffprobe_answer import read_ffprobe_json
 from pandrator.web import video_previews
 from pandrator.web.api import create_app
 from pandrator.web.auth import BootstrapTokenStore
@@ -169,7 +170,7 @@ def test_real_codec_conversion_source_integrity_lineage_and_ready_cache(harness,
     assert content.status_code == 200 and content.mimetype == "video/mp4"
     metadata = subprocess.run([shutil.which("ffprobe"), "-v", "error", "-show_format", "-show_streams",
                                "-of", "json", str(output)], capture_output=True, text=True, check=True, timeout=10)
-    payload = json.loads(metadata.stdout)
+    payload = read_ffprobe_json(metadata.stdout)
     assert "title" not in (payload["format"].get("tags") or {})
     assert {stream["codec_type"] for stream in payload["streams"]} <= {"video", "audio"}
     assert output.read_bytes().index(b"moov") < output.read_bytes().index(b"mdat")

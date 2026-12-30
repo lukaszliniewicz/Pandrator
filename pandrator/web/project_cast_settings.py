@@ -26,6 +26,7 @@ from .generation_controls import (
     prepare_generation_controls_update,
     save_generation_controls,
 )
+from .guest_choices import require_guest_cast
 from .idempotency import IdempotencyService
 from .models import ApiIdempotency, KnowledgeLedger
 from .project_speech_reference_capture import (
@@ -293,6 +294,8 @@ def write_project_cast_settings(
             previous = replay(session)
             if previous is not None:
                 return previous
+            if cast is not None:
+                require_guest_cast(database, session, session_id, cast)
             candidate = prepare_generation_controls_update(
                 session,
                 session_id,

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { modalFocus } from './modal-focus';
   import { LoaderCircle, RotateCcw, Save, X } from '@lucide/svelte';
+  import OwnerChoice from './OwnerChoice.svelte';
   import ParameterLabel from './ParameterLabel.svelte';
   import EpubNarrationSettings from './EpubNarrationSettings.svelte';
   import NarrationPackingSettings from './NarrationPackingSettings.svelte';
@@ -2088,16 +2089,17 @@
           disabled={settingsLoading || settingsSaving}
           class="mt-6 grid min-w-0 gap-5"
         >
-          {#if settingsStage.key === 'correct' || (settingsStage.key === 'translate' && draft.backend === 'llm') || ['optimize_tts', 'clean_source'].includes(settingsStage.key)}<label
-              class="text-sm font-semibold"
-              >LLM model<select
-                bind:value={draft.model}
-                class="input mt-2 w-full"
-                ><option value="default">Application default</option
-                >{#each llmModels as item}<option value={item.value}
-                    >{item.label}{item.isDefault ? ' · default' : ''}</option
-                  >{/each}</select
-              ></label
+          {#if settingsStage.key === 'correct' || (settingsStage.key === 'translate' && draft.backend === 'llm') || ['optimize_tts', 'clean_source'].includes(settingsStage.key)}<OwnerChoice
+              ><label class="text-sm font-semibold"
+                >LLM model<select
+                  bind:value={draft.model}
+                  class="input mt-2 w-full"
+                  ><option value="default">Application default</option
+                  >{#each llmModels as item}<option value={item.value}
+                      >{item.label}{item.isDefault ? ' · default' : ''}</option
+                    >{/each}</select
+                ></label
+              ></OwnerChoice
             >{/if}
           {#if settingsStage.key === 'correct' || (settingsStage.key === 'translate' && draft.backend === 'llm')}
             <div
@@ -2282,18 +2284,20 @@
               </label>
               {#if draft.webResearchEnabled}
                 <div class="mt-4 grid gap-4">
-                  <label class="text-xs font-semibold">
-                    Researcher model
-                    <select
-                      bind:value={draft.webResearchModel}
-                      class="input mt-1 w-full"
-                    >
-                      <option value="">Use the task model</option>
-                      {#each llmModels as item}
-                        <option value={item.value}>{item.label}</option>
-                      {/each}
-                    </select>
-                  </label>
+                  <OwnerChoice
+                    ><label class="text-xs font-semibold">
+                      Researcher model
+                      <select
+                        bind:value={draft.webResearchModel}
+                        class="input mt-1 w-full"
+                      >
+                        <option value="">Use the task model</option>
+                        {#each llmModels as item}
+                          <option value={item.value}>{item.label}</option>
+                        {/each}
+                      </select>
+                    </label></OwnerChoice
+                  >
                   <label class="text-xs font-semibold">
                     Research mode
                     <select
@@ -2376,15 +2380,16 @@
                 Pandrator.</span
               ></label
             >{/if}
-          {#if settingsStage.key === 'translate'}<label
-              class="text-sm font-semibold"
-              >Translation backend<select
-                bind:value={draft.backend}
-                class="input mt-2 w-full"
-                ><option value="llm">LLM</option><option value="deepl"
-                  >DeepL</option
-                ></select
-              ></label
+          {#if settingsStage.key === 'translate'}<OwnerChoice
+              ><label class="text-sm font-semibold"
+                >Translation backend<select
+                  bind:value={draft.backend}
+                  class="input mt-2 w-full"
+                  ><option value="llm">LLM</option><option value="deepl"
+                    >DeepL</option
+                  ></select
+                ></label
+              ></OwnerChoice
             ><label class="text-sm font-semibold"
               >Target language<select
                 bind:value={draft.targetLanguage}
