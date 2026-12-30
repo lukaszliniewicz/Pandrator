@@ -11,16 +11,17 @@ import pytest
 from sqlalchemy import event, func, select, text
 from sqlalchemy.orm import Session
 
-from pandrator.web import generation_topology, plan_blocks, speech_inputs
-from pandrator.web import models as m
-from pandrator.web.project_speech_references import (
+from pandrator.web.cast import plan_blocks, speech_inputs
+from pandrator.web.cast.project_speech_references import (
     get_project_speech_reference,
     put_project_speech_reference,
     speech_reference_selector,
 )
+from pandrator.web.cast.speech_input_contracts import SpeechInputError, SpeechInputOwner
+from pandrator.web.db import models as m
+from pandrator.web.plans import generation_topology
 from pandrator.web.projects.artifact_identity import resolve_artifact_ownership
 from pandrator.web.projects.speech_reference_models import ProjectSpeechReference
-from pandrator.web.speech_input_contracts import SpeechInputError, SpeechInputOwner
 from tests.test_performance_plans import case as case
 
 _MISMATCH = (

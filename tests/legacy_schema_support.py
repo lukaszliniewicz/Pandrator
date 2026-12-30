@@ -27,7 +27,7 @@ from typing import Any
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from pandrator.web.models import new_id, utcnow
+from pandrator.web.db.models import new_id, utcnow
 
 # Additive, nullable or defaulted columns that arrived after the pinned
 # revisions used for read-only legacy-corruption tests. They carry no ownership

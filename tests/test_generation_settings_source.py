@@ -10,11 +10,11 @@ from types import SimpleNamespace
 from pydantic import ValidationError
 from sqlalchemy import func, select
 
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.job_execution import current_job_lease
-from pandrator.web.models import GenerationPlan, GenerationPlanRevision, GenerationRun, Job
-from pandrator.web.settings_policy import stable_hash
+from pandrator.web.db.job_execution import current_job_lease
+from pandrator.web.db.models import GenerationPlan, GenerationPlanRevision, GenerationRun, Job
+from pandrator.web.settings.settings_policy import stable_hash
 from pandrator_mcp.schemas.generation import (
     GenerateSpeechPlanInput,
     RegenerateSegmentsInput,
@@ -550,7 +550,7 @@ class GenerationSettingsSourceTests(unittest.TestCase):
             )
 
     def test_settings_source_walk_reaches_sixty_revisions_old_and_stops_on_a_cycle(self):
-        from pandrator.web.workspace import _settings_source_revision_ids
+        from pandrator.web.generation.workspace import _settings_source_revision_ids
 
         ids = [self.revision_id]
         with self.database.immediate_session() as session:

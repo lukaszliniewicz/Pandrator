@@ -16,16 +16,12 @@ import numpy as np
 import pytest
 from sqlalchemy import event, select
 
+from pandrator.logic.media.media_process import MediaProcessCancelled, MediaProcessResult
 from pandrator.runtime import DataPaths
-from pandrator.web import jobs as jobs_module
-from pandrator.web import sound_mix_manifest
-from pandrator.web.artifacts import ArtifactService, sha256_file
-from pandrator.web.database import Database, upgrade_database
-from pandrator.web.job_execution import current_job_lease
-from pandrator.web.job_identity import job_creation_ownership
-from pandrator.web.jobs import JobQueue
-from pandrator.web.media_process import MediaProcessCancelled, MediaProcessResult
-from pandrator.web.models import (
+from pandrator.web.artifacts.artifacts import ArtifactService, sha256_file
+from pandrator.web.db.database import Database, upgrade_database
+from pandrator.web.db.job_execution import current_job_lease
+from pandrator.web.db.models import (
     Artifact,
     ArtifactEdge,
     AudioTake,
@@ -38,12 +34,16 @@ from pandrator.web.models import (
     SoundVariant,
     utcnow,
 )
+from pandrator.web.jobs import jobs as jobs_module
+from pandrator.web.jobs.jobs import JobQueue
+from pandrator.web.jobs.workflow_output_context import OutputWorkflowContext
+from pandrator.web.ownership.job_identity import job_creation_ownership
 from pandrator.web.projects.identity import create_session_project
-from pandrator.web.sound_mix_service import SoundMixService
-from pandrator.web.sound_mix_state import invalidate_sound_mixes
-from pandrator.web.sound_project_models import ProjectSoundCue
-from pandrator.web.sound_workflow_outputs import finish_sound_assembly
-from pandrator.web.workflow_output_context import OutputWorkflowContext
+from pandrator.web.sounds import sound_mix_manifest
+from pandrator.web.sounds.sound_mix_service import SoundMixService
+from pandrator.web.sounds.sound_mix_state import invalidate_sound_mixes
+from pandrator.web.sounds.sound_project_models import ProjectSoundCue
+from pandrator.web.sounds.sound_workflow_outputs import finish_sound_assembly
 
 
 def _write_pcm(path: Path, frames: int, value: int = 100) -> None:
@@ -355,15 +355,15 @@ def test_admission_reuses_job_and_status_uses_at_most_three_selects(
             statements.append(statement)
 
     monkeypatch.setattr(
-        "pandrator.web.sound_mix_admission.sha256_file",
+        "pandrator.web.sounds.sound_mix_admission.sha256_file",
         lambda _path: pytest.fail("status must not hash artifacts"),
     )
     monkeypatch.setattr(
-        "pandrator.web.sound_mix_manifest.preferred_pcm_format",
+        "pandrator.web.sounds.sound_mix_manifest.preferred_pcm_format",
         lambda *_args, **_kwargs: pytest.fail("status must not probe audio"),
     )
     monkeypatch.setattr(
-        "pandrator.web.sound_mix_manifest.run_media_process",
+        "pandrator.web.sounds.sound_mix_manifest.run_media_process",
         lambda *_args, **_kwargs: pytest.fail("status must not decode audio"),
     )
     event.listen(domain.database.engine, "before_cursor_execute", count_select)

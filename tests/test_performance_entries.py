@@ -14,17 +14,18 @@ from alembic import command
 from alembic.config import Config
 from sqlalchemy import func, select, text
 
-from pandrator.web import models as m
-from pandrator.web import performance_entries, plan_blocks, speech_plan_context, speech_plan_preview
-from pandrator.web import performance_plans as plans
-from pandrator.web.database import Database, sqlite_url, upgrade_database
-from pandrator.web.session_purge import SessionPurgeService
-from pandrator.web.sessions import SessionService
-from pandrator.web.speech_plan_context import semantic_context_window
-from pandrator.web.speech_selection import (
+from pandrator.web.cast import plan_blocks
+from pandrator.web.db import models as m
+from pandrator.web.db.database import Database, sqlite_url, upgrade_database
+from pandrator.web.plans import performance_entries, speech_plan_context, speech_plan_preview
+from pandrator.web.plans import performance_plans as plans
+from pandrator.web.plans.speech_plan_context import semantic_context_window
+from pandrator.web.plans.speech_selection import (
     get_speech_selection_context,
     preview_speech_selection,
 )
+from pandrator.web.sessions.session_purge import SessionPurgeService
+from pandrator.web.sessions.sessions import SessionService
 from tests.test_performance_plans import adopt, create, edit, get
 from tests.test_performance_plans import case as case  # noqa: F401
 from tests.web_test_support import prepare_web_test_data_root

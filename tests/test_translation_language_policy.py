@@ -8,9 +8,9 @@ import pytest
 from sqlalchemy import func, select
 
 from pandrator.logic.dubbing.languages import translation_language_conflict
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.models import (
+from pandrator.web.db.models import (
     Job,
     SessionRecord,
     WorkflowExecutionPlan,

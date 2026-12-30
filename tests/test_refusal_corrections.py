@@ -427,7 +427,7 @@ def test_dubbing_merges_partial_usage_from_failed_sibling_workers(stage):
 
 
 def test_passage_wording_uses_plain_grammatical_singular_and_plural():
-    from pandrator.web.tts_optimization import (
+    from pandrator.web.providers.tts_optimization import (
         own_words_message,
         replan_passages_message,
     )

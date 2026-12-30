@@ -10,7 +10,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import mock
 
-from pandrator.web import soundtrack_export, video_tail_fast
+from pandrator.web.exports import soundtrack_export, video_tail_fast
 from tests.fake_programs import fake_program
 
 ROOT = Path(__file__).resolve().parents[1]

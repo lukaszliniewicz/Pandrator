@@ -4,9 +4,9 @@ import threading
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from pandrator.web import models as m
-from pandrator.web import performance_plans as plans
-from pandrator.web.generation_controls import get_generation_controls
+from pandrator.web.cast.generation_controls import get_generation_controls
+from pandrator.web.db import models as m
+from pandrator.web.plans import performance_plans as plans
 from tests.test_performance_plans import _llm_response
 from tests.test_performance_plans import case as performance_case
 
@@ -221,7 +221,7 @@ def test_default_llm_model_is_frozen_before_batches_and_on_resume(case):
         return _llm_response(**kwargs)
 
     with (
-        patch("pandrator.web.provider_settings.build_llm_settings", side_effect=resolve),
+        patch("pandrator.web.providers.provider_settings.build_llm_settings", side_effect=resolve),
         patch("pandrator.logic.llm_handler.chat_completion_with_metadata", side_effect=interrupted),
     ):
         try:
@@ -239,7 +239,7 @@ def test_default_llm_model_is_frozen_before_batches_and_on_resume(case):
         saved = session.get(m.PerformancePlan, plan["id"])
         assert saved.settings_json["effective_model_name"] == "local/resolved"
     with (
-        patch("pandrator.web.provider_settings.build_llm_settings", side_effect=resolve),
+        patch("pandrator.web.providers.provider_settings.build_llm_settings", side_effect=resolve),
         patch(
             "pandrator.logic.llm_handler.chat_completion_with_metadata", side_effect=_llm_response
         ),

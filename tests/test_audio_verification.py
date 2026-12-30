@@ -3,7 +3,7 @@ import unittest
 from pydub import AudioSegment
 from pydub.generators import Sine
 
-from pandrator.web.audio_verification import (
+from pandrator.web.generation.audio_verification import (
     add_run_rms_warning,
     analyze_audio,
     run_rms_outliers,

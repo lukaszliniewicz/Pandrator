@@ -12,10 +12,8 @@ from pathlib import Path
 import pytest
 from sqlalchemy import select
 
-from pandrator.web import artifacts, fork_file_preparation, session_forks, translation_projects
-from pandrator.web.fork_file_preparation import _PreparedForkFiles
-from pandrator.web.jobs import JobQueue
-from pandrator.web.models import (
+from pandrator.web.artifacts import artifacts
+from pandrator.web.db.models import (
     ApiIdempotency,
     Artifact,
     Document,
@@ -28,6 +26,10 @@ from pandrator.web.models import (
     TranslationProject,
     TranslationProjectBranch,
 )
+from pandrator.web.jobs.jobs import JobQueue
+from pandrator.web.languages import translation_projects
+from pandrator.web.sessions import fork_file_preparation, session_forks
+from pandrator.web.sessions.fork_file_preparation import _PreparedForkFiles
 from tests import test_session_fork_assets as asset_cases
 from tests import test_translation_projects as project_cases
 from tests import test_web_session_forks as fork_cases
@@ -778,7 +780,7 @@ def test_links_reporting_their_own_inode_are_hash_verified(simple_case, monkeypa
 
 
 def test_subtitle_review_witness_ignores_new_links(tmp_path):
-    from pandrator.web.subtitle_review import _stat_witness
+    from pandrator.web.subtitles.subtitle_review import _stat_witness
 
     source = tmp_path / "checkpoint.srt"
     source.write_text("1\n00:00:00,000 --> 00:00:01,000\nHello.\n", encoding="utf-8")

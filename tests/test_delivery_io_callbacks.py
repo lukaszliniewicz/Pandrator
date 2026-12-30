@@ -11,7 +11,7 @@ from unittest.mock import Mock
 import pytest
 
 from pandrator.logic import book_video
-from pandrator.web import soundtrack_export
+from pandrator.web.exports import soundtrack_export
 
 
 @pytest.mark.parametrize("deny_at", [1, 3, 5])

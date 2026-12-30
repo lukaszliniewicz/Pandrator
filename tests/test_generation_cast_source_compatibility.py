@@ -10,29 +10,29 @@ from unittest.mock import patch
 import pytest
 from sqlalchemy import event, select
 
-from pandrator.web import generation_voice_references as references
-from pandrator.web import models as m
-from pandrator.web import plan_blocks
-from pandrator.web.generation_audio_identity import (
-    IDENTITY_KEY,
-    AudioIdentityContext,
-    plan_audio_identities,
-    source_cast_reference_hashes,
-    take_reuse_reason,
-)
-from pandrator.web.generation_cast_runtime import segment_render_parts
-from pandrator.web.generation_controls import save_generation_controls
-from pandrator.web.generation_performance_snapshot import performance_runtime_settings
-from pandrator.web.jobs import Worker
-from pandrator.web.settings_policy import stable_hash
-from pandrator.web.speech_input_contracts import (
+from pandrator.web.cast import generation_voice_references as references
+from pandrator.web.cast import plan_blocks
+from pandrator.web.cast.generation_cast_runtime import segment_render_parts
+from pandrator.web.cast.generation_controls import save_generation_controls
+from pandrator.web.cast.speech_input_contracts import (
     JSON_LIMIT,
     PROJECT_SPEECH_BINDING_KEY,
     PROJECT_SPEECH_INPUT_KEY,
     PROJECT_SPEECH_SOURCE_KEY,
     validate_speech_source_reference,
 )
-from pandrator.web.voice_library import resolve_audio_cpp_voice_reference
+from pandrator.web.db import models as m
+from pandrator.web.jobs.jobs import Worker
+from pandrator.web.plans.generation_audio_identity import (
+    IDENTITY_KEY,
+    AudioIdentityContext,
+    plan_audio_identities,
+    source_cast_reference_hashes,
+    take_reuse_reason,
+)
+from pandrator.web.plans.generation_performance_snapshot import performance_runtime_settings
+from pandrator.web.settings.settings_policy import stable_hash
+from pandrator.web.voices.voice_library import resolve_audio_cpp_voice_reference
 from tests.test_cast_retention_integration import native_transport
 from tests.test_evidence_access_routes import body
 from tests.test_generation_audible_speech_preparation import (
@@ -471,7 +471,9 @@ def test_live_metadata_resolver_is_cached_selection_guarded_and_never_hashes_mis
         assert kwargs["strict_selection"] is True and kwargs["_metadata_only"] is True
         return original(*args, **kwargs)
 
-    monkeypatch.setattr("pandrator.web.voice_library.resolve_audio_cpp_voice_reference", resolve)
+    monkeypatch.setattr(
+        "pandrator.web.voices.voice_library.resolve_audio_cpp_voice_reference", resolve
+    )
     with p.r.f.case.database.snapshot_session() as session:
         context = AudioIdentityContext(session, snapshot)
         segment = plan_blocks.block_by_id(session, identifier)
@@ -557,7 +559,7 @@ def test_project_only_current_metadata_has_no_trusted_material_alternate(run_pro
     )
     assert principal is not None
     monkeypatch.setattr(
-        "pandrator.web.voice_library.resolve_audio_cpp_voice_reference",
+        "pandrator.web.voices.voice_library.resolve_audio_cpp_voice_reference",
         lambda *_a, **_k: pytest.fail("project-only metadata reached protected resolver"),
     )
     statements = []
@@ -722,11 +724,13 @@ def test_missing_live_material_suppresses_mixed_alternate_without_database(monke
         context, "_memoized_material_settings", lambda values: {"voice": values["voice"]}
     )
     monkeypatch.setattr(
-        "pandrator.web.speech_inputs.speech_input_adapter", lambda _values: ("audio_cpp", set())
+        "pandrator.web.cast.speech_inputs.speech_input_adapter",
+        lambda _values: ("audio_cpp", set()),
     )
     read_guard = MagicMock()
     monkeypatch.setattr(
-        "pandrator.web.generation_audio_identity.require_current_voice_library_read", read_guard
+        "pandrator.web.plans.generation_audio_identity.require_current_voice_library_read",
+        read_guard,
     )
     sample = m.VoiceSample(id="sample", transcript="Reviewed material.", transcript_reviewed=True)
     artifact = m.Artifact(id="artifact")
@@ -736,13 +740,15 @@ def test_missing_live_material_suppresses_mixed_alternate_without_database(monke
             resolved if values["voice"] == "available" else None
         )
     )
-    monkeypatch.setattr("pandrator.web.voice_library.resolve_audio_cpp_voice_reference", resolver)
     monkeypatch.setattr(
-        "pandrator.web.generation_performance_snapshot.segment_performance_settings",
+        "pandrator.web.voices.voice_library.resolve_audio_cpp_voice_reference", resolver
+    )
+    monkeypatch.setattr(
+        "pandrator.web.plans.generation_performance_snapshot.segment_performance_settings",
         lambda values, *_a, **_k: values,
     )
     monkeypatch.setattr(
-        "pandrator.web.generation_cast_runtime.segment_render_parts",
+        "pandrator.web.cast.generation_cast_runtime.segment_render_parts",
         lambda *_a, **_k: [
             {"text": "First.", "start": 0, "end": 6, "settings": available},
             {"text": "Second.", "start": 6, "end": 13, "settings": missing},
@@ -860,7 +866,7 @@ def test_a_run_that_froze_some_blocks_is_read_as_the_live_plan_for_the_rest(
     assert set(reasons(second["id"]).values()) == {"reusable"}
 
     # A cast change moves the blocks of that character in both views alike.
-    from pandrator.web.generation_controls import (
+    from pandrator.web.cast.generation_controls import (
         get_generation_controls,
     )
     from tests.test_generation_audible_speech_preparation import second_reference
@@ -964,8 +970,8 @@ def test_the_list_and_a_stale_only_start_name_the_same_blocks_of_a_partial_run(
     settings answer the same blocks as each other, and the same as without a
     run for the blocks the run did not freeze.
     """
-    from pandrator.web.generation_controls import get_generation_controls
-    from pandrator.web.generation_controls import save_generation_controls as save_controls
+    from pandrator.web.cast.generation_controls import get_generation_controls
+    from pandrator.web.cast.generation_controls import save_generation_controls as save_controls
     from tests.test_generation_audible_speech_preparation import second_reference
 
     g, p = run_project, run_project.p

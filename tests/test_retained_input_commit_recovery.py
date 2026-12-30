@@ -5,9 +5,9 @@ from contextlib import contextmanager
 import pytest
 from sqlalchemy import select
 
-from pandrator.web import models as m
-from pandrator.web import speech_inputs
-from pandrator.web.speech_input_contracts import SpeechInputOwner
+from pandrator.web.cast import speech_inputs
+from pandrator.web.cast.speech_input_contracts import SpeechInputOwner
+from pandrator.web.db import models as m
 from tests.test_evidence_access_routes import body
 from tests.test_retained_preview_workspace import case as case  # noqa: F401
 from tests.test_retained_preview_workspace import design as design  # noqa: F401

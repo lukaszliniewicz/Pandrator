@@ -7,10 +7,10 @@ from sqlalchemy import event, insert, select
 
 from pandrator.logic.language_capabilities import canonical_language_tag
 from pandrator.logic.model_catalogue import catalogue_page
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.accounts.identity import initial_personal_workspace
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.models import (
+from pandrator.web.db.models import (
     Artifact,
     AudioTake,
     GenerationPlan,

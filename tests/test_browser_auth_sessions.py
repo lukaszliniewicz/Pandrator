@@ -28,9 +28,9 @@ from pandrator.web.accounts.resource_grant_models import (
     BrowserAuthProjectGrant,
     BrowserAuthWorkspaceGrant,
 )
-from pandrator.web.database import Database
-from pandrator.web.model_base import Base
-from pandrator.web.models import AutomationClient
+from pandrator.web.db.database import Database
+from pandrator.web.db.model_base import Base
+from pandrator.web.db.models import AutomationClient
 from pandrator.web.projects.models import Project
 
 

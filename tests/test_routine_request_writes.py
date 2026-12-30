@@ -17,16 +17,16 @@ import pytest
 from sqlalchemy import event, func, select, update
 
 from pandrator.web.accounts.actor_models import AuditActorRecord
+from pandrator.web.accounts.audit import _EVENT_FIELDS, AuditService, _PendingAudit
+from pandrator.web.accounts.auth import API_TOKEN_ACTIVITY_INTERVAL, AuthService, Principal
 from pandrator.web.accounts.auth_contracts import ALL_SCOPES
-from pandrator.web.audit import _EVENT_FIELDS, AuditService, _PendingAudit
-from pandrator.web.auth import API_TOKEN_ACTIVITY_INTERVAL, AuthService, Principal
-from pandrator.web.models import ApiToken, AuditEvent, AutomationClient
+from pandrator.web.db.models import ApiToken, AuditEvent, AutomationClient
 from tests.test_actor_attribution_integration import ActorCase, api_principal, case
 
 __all__ = ["case"]
 
 _BASE = datetime.now(UTC).replace(microsecond=0)
-_AUTH_CLOCK = "pandrator.web.auth.utcnow"
+_AUTH_CLOCK = "pandrator.web.accounts.auth.utcnow"
 
 
 @contextmanager
@@ -222,7 +222,7 @@ def test_busy_writer_during_a_due_touch_still_authenticates(
     case: ActorCase, caplog: pytest.LogCaptureFixture
 ) -> None:
     token, raw = case.auth.create_api_token("busy touch")
-    caplog.set_level(logging.DEBUG, logger="pandrator.web.auth")
+    caplog.set_level(logging.DEBUG, logger="pandrator.web.accounts.auth")
     with closing(sqlite3.connect(case.database.path)) as writer:
         writer.execute("BEGIN IMMEDIATE")
         try:
@@ -470,7 +470,7 @@ def _record(case: ActorCase, principal: Principal, request_id: str) -> None:
 @pytest.fixture
 def patient(monkeypatch: pytest.MonkeyPatch) -> None:
     """A slow machine may need longer than a request waits to start all threads."""
-    monkeypatch.setattr("pandrator.web.audit.AUDIT_WRITE_TIMEOUT_MS", 30_000)
+    monkeypatch.setattr("pandrator.web.accounts.audit.AUDIT_WRITE_TIMEOUT_MS", 30_000)
 
 
 def _batch_together(audit: AuditService, total: int) -> list[list[str]]:
@@ -562,7 +562,7 @@ def test_held_writer_spools_every_event_of_the_batch(
     principal, _raw = api_principal(case)
     count = 5
     batches = _batch_together(case.audit, count)
-    caplog.set_level(logging.WARNING, logger="pandrator.web.audit")
+    caplog.set_level(logging.WARNING, logger="pandrator.web.accounts.audit")
     with closing(sqlite3.connect(case.database.path)) as writer:
         writer.execute("BEGIN IMMEDIATE")
         try:
@@ -703,7 +703,7 @@ def test_batch_size_is_bounded_and_leadership_is_released(case: ActorCase) -> No
     principal, _raw = api_principal(case)
     count = 7
     batches = _batch_together(case.audit, count)
-    with patch("pandrator.web.audit.AUDIT_BATCH_LIMIT", 2):
+    with patch("pandrator.web.accounts.audit.AUDIT_BATCH_LIMIT", 2):
         _run_threads(count, lambda index: _record(case, principal, f"limit-{index}"))
         _record(case, principal, "limit-after")
     sizes = [len(batch) for batch in batches]

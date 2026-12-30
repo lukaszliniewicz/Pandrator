@@ -9,9 +9,9 @@ import pytest
 
 from pandrator.logic.tts_provider_switch import normalize_tts_voice_aliases
 from pandrator.web.accounts.identity import initial_personal_workspace
-from pandrator.web.models import SessionSetting, WorkspaceSetting
-from pandrator.web.settings_policy import adapt_runtime_settings
-from pandrator.web.workflow_handlers import (
+from pandrator.web.db.models import SessionSetting, WorkspaceSetting
+from pandrator.web.settings.settings_policy import adapt_runtime_settings
+from pandrator.web.workflow.workflow_handlers import (
     _apply_segment_tts_overrides,
     _apply_selected_segment_tts_override,
 )

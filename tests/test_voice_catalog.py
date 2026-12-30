@@ -3,9 +3,9 @@ from unittest.mock import patch
 
 import pytest
 
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.voice_catalog import (
+from pandrator.web.voices.voice_catalog import (
     VoiceCatalogQuery,
     catalog_entries,
     model_modes,
@@ -329,7 +329,7 @@ def test_preset_names_and_voice_specific_languages_reach_catalog_search():
 
 
 def test_language_default_resolves_for_generation_without_changing_saved_voice(catalog_client):
-    from pandrator.web.workspace_settings import WorkspaceSettingsService
+    from pandrator.web.settings.workspace_settings import WorkspaceSettingsService
 
     client, headers, app = catalog_client
     session_id = client.post(
@@ -372,7 +372,7 @@ def test_profile_roundtrip_preserves_provider_registration(catalog_client):
         },
         headers=headers,
     ).get_json()
-    from pandrator.web.models import Voice
+    from pandrator.web.db.models import Voice
 
     with app.extensions["pandrator"]["database"].session() as session:
         row = session.get(Voice, voice["id"])
@@ -468,7 +468,7 @@ def test_shared_query_and_collection_mutations_are_revisioned(catalog_client):
     assert replay.status_code == 200
     assert replay.headers["Idempotency-Replayed"] == "true"
     with patch(
-        "pandrator.web.tts_providers.TtsCatalogueService.snapshot",
+        "pandrator.web.providers.tts_providers.TtsCatalogueService.snapshot",
         return_value=({"services": []}, 1),
     ):
         result = client.get(
@@ -494,7 +494,7 @@ def test_provider_metadata_survives_catalog_refresh(catalog_client):
         "voice": "stable-id",
     }
     with patch(
-        "pandrator.web.tts_providers.TtsCatalogueService.snapshot",
+        "pandrator.web.providers.tts_providers.TtsCatalogueService.snapshot",
         return_value=({"services": [service]}, 1),
     ):
         saved = client.patch(

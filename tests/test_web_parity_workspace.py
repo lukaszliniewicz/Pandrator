@@ -9,12 +9,12 @@ from unittest.mock import patch
 from sqlalchemy import select
 
 from pandrator.logic import tts_handler
-from pandrator.web import plan_blocks
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.accounts.identity import initial_personal_workspace
 from pandrator.web.api import create_app
-from pandrator.web.artifacts import ArtifactService
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.models import (
+from pandrator.web.artifacts.artifacts import ArtifactService
+from pandrator.web.cast import plan_blocks
+from pandrator.web.db.models import (
     Artifact,
     ArtifactEdge,
     AudioTake,
@@ -32,15 +32,15 @@ from pandrator.web.models import (
     WorkspaceSetting,
     utcnow,
 )
+from pandrator.web.ownership.usage_identity import bind_usage_ownership
 from pandrator.web.projects.artifact_identity import resolve_artifact_ownership
-from pandrator.web.settings_policy import (
+from pandrator.web.providers.tts_providers import KoboldQwenAdapter, TtsBatchItem
+from pandrator.web.settings.settings_policy import (
     BUILTIN_DEFAULTS,
     RUNTIME_SETTING_ALIASES,
     adapt_runtime_settings,
 )
-from pandrator.web.tts_providers import KoboldQwenAdapter, TtsBatchItem
-from pandrator.web.usage_identity import bind_usage_ownership
-from pandrator.web.workspace_settings import WorkspaceSettingsService
+from pandrator.web.settings.workspace_settings import WorkspaceSettingsService
 from tests.web_test_support import prepare_web_test_data_root
 
 

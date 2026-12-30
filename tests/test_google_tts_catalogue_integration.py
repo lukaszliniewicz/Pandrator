@@ -15,13 +15,13 @@ from google.auth.compute_engine import _metadata
 from google.auth.exceptions import DefaultCredentialsError
 
 from pandrator.logic import google_tts_catalogue_http, tts_handler
-from pandrator.web import tts_providers
 from pandrator.web.accounts.identity import initial_personal_workspace
-from pandrator.web.database import Database
-from pandrator.web.models import WorkspaceSetting
-from pandrator.web.tts_catalogue_service import TtsCatalogueService
-from pandrator.web.tts_provider_contracts import TtsHealth
-from pandrator.web.tts_providers import GoogleTtsAdapter, TtsProviderRegistry
+from pandrator.web.db.database import Database
+from pandrator.web.db.models import WorkspaceSetting
+from pandrator.web.providers import tts_providers
+from pandrator.web.providers.tts_catalogue_service import TtsCatalogueService
+from pandrator.web.providers.tts_provider_contracts import TtsHealth
+from pandrator.web.providers.tts_providers import GoogleTtsAdapter, TtsProviderRegistry
 from tests.web_test_support import prepare_web_test_data_root
 
 MODELS = ("gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts")
@@ -477,7 +477,7 @@ def test_vertex_adc_credentials_are_decorated_without_refreshing(
         "vertex_project": configured_project,
     }
 
-    from pandrator.web.credentials import ResolvedCredential
+    from pandrator.web.credentials.credentials import ResolvedCredential
 
     catalogue._decorate_credentials(
         service, resolved_credential=ResolvedCredential(value="", source="none")

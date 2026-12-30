@@ -12,10 +12,10 @@ from pydub import AudioSegment
 from pandrator.logic import tts_handler
 from pandrator.logic.retry_utils import wait_for_retry
 from pandrator.logic.tts_retry import TtsRetryGate
-from pandrator.web import plan_blocks
-from pandrator.web.jobs import Worker
-from pandrator.web.models import GenerationRun, Job
-from pandrator.web.tts_providers import TtsCapabilities
+from pandrator.web.cast import plan_blocks
+from pandrator.web.db.models import GenerationRun, Job
+from pandrator.web.jobs.jobs import Worker
+from pandrator.web.providers.tts_providers import TtsCapabilities
 from tests import test_generation_missing_only as missing_only
 
 
@@ -405,7 +405,7 @@ class FailureReceiptTests(unittest.TestCase):
         )
 
     def test_the_silent_passage_that_ends_a_run_is_counted_once(self):
-        from pandrator.web import workflow_generation_execution as execution
+        from pandrator.web.generation import workflow_generation_execution as execution
 
         session_id, _revision, ids = self._create_case(texts=["One", "Two", "Three", "Four"])
         started = self.generation.start(session_id, run_override=self._override(max_attempts=1))

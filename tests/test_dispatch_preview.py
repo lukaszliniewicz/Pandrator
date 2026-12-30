@@ -4,10 +4,10 @@ import unittest
 
 from sqlalchemy import select
 
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.dispatch_preview import get_dispatch_preview
-from pandrator.web.models import DispatchBatch
+from pandrator.web.db.models import DispatchBatch
+from pandrator.web.dispatch.dispatch_preview import get_dispatch_preview
 from tests.web_test_support import prepare_web_test_data_root
 
 

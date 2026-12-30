@@ -9,10 +9,10 @@ from unittest.mock import patch
 
 from sqlalchemy import select
 
-from pandrator.web.artifact_selection import choose_artifact
-from pandrator.web.database import Database
-from pandrator.web.models import ApiIdempotency, Artifact, DispatchBatch, DispatchRun, utcnow
-from pandrator.web.session_purge import SessionPurgeService
+from pandrator.web.artifacts.artifact_selection import choose_artifact
+from pandrator.web.db.database import Database
+from pandrator.web.db.models import ApiIdempotency, Artifact, DispatchBatch, DispatchRun, utcnow
+from pandrator.web.sessions.session_purge import SessionPurgeService
 from tests import test_web_dispatch as dispatch_support
 
 
@@ -294,7 +294,7 @@ class DispatchShortTransactionTests(unittest.TestCase):
     def test_lost_text_is_refused_and_the_batch_stays_open(self):
         _, _, run, claim, body = self._case()
         with patch(
-            "pandrator.web.dispatch.project_subtitle_display",
+            "pandrator.web.dispatch.dispatch.project_subtitle_display",
             side_effect=lambda rows, *_args, **_timing: [
                 {**rows[0], "text": "Lost accepted text."}
             ],

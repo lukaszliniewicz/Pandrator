@@ -388,7 +388,7 @@ class OrchestrationToolTests(unittest.TestCase):
     def test_the_export_rule_matches_the_application(self):
         from itertools import product
 
-        from pandrator.web.export_contract import export_uses_generated_audio
+        from pandrator.web.subtitles.export_contract import export_uses_generated_audio
         from pandrator_mcp.tools.workflow import _export_uses_generated_audio
 
         for workflow_kind, export_mode, audio_mode, run_id in product(

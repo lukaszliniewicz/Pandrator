@@ -18,7 +18,7 @@ from pydantic import ValidationError
 from pandrator.logic.cancellable_process import ProcessCancelled
 from pandrator.logic.dubbing import crispasr, crispasr_qwen_assets, qwen_asr, transcription
 from pandrator.logic.dubbing.qwen_asr import QwenASRError
-from pandrator.web.quick_transcription_schemas import (
+from pandrator.web.transcription.quick_transcription_schemas import (
     TranscriptionCreate,
     TranscriptionSnapshot,
 )

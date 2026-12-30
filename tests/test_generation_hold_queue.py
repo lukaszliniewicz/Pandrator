@@ -10,14 +10,14 @@ from unittest.mock import patch
 import pytest
 from sqlalchemy import select, text
 
-from pandrator.web import models as m
-from pandrator.web.database import Database
-from pandrator.web.generation_scheduling import regeneration_baton_descendants
-from pandrator.web.jobs import WORKER_LEASE_SECONDS, JobQueue, Worker
-from pandrator.web.models import GenerationRun, Job, SessionRecord, utcnow
+from pandrator.web.db import models as m
+from pandrator.web.db.database import Database
+from pandrator.web.db.models import GenerationRun, Job, SessionRecord, utcnow
+from pandrator.web.jobs.generation_scheduling import regeneration_baton_descendants
+from pandrator.web.jobs.jobs import WORKER_LEASE_SECONDS, JobQueue, Worker
+from pandrator.web.jobs.review_holds import create_hold, release_hold
 from pandrator.web.projects.models import Project
-from pandrator.web.review_holds import create_hold, release_hold
-from pandrator.web.sessions import SessionService
+from pandrator.web.sessions.sessions import SessionService
 from tests.web_test_support import prepare_web_test_data_root
 
 
@@ -206,7 +206,7 @@ def test_held_replacement_does_not_poison_the_queue(held_replacement):
             attribution={},
         )
     real_monotonic = time.monotonic
-    with patch("pandrator.web.jobs.time.monotonic", lambda: real_monotonic() + 3600):
+    with patch("pandrator.web.jobs.jobs.time.monotonic", lambda: real_monotonic() + 3600):
         assert worker.run_once()
     with database.session() as session:
         child = session.get(GenerationRun, case["child"])

@@ -12,12 +12,13 @@ import pytest
 
 from pandrator.logic.speech_markup import parse_speech_markup
 from pandrator.logic.speech_performance import content_hash, validate_annotation
-from pandrator.web.generation_cast_runtime import remap_markup
-from pandrator.web.generation_control_schemas import VoiceBinding
-from pandrator.web.performance_validity import STRUCTURE_FIELDS
-from pandrator.web.project_speech_references import speech_reference_selector_hash
-from pandrator.web.projects import copy_performance as codec
-from pandrator.web.projects.copy_performance import (
+from pandrator.web.cast.generation_cast_runtime import remap_markup
+from pandrator.web.cast.generation_control_schemas import VoiceBinding
+from pandrator.web.cast.project_speech_references import speech_reference_selector_hash
+from pandrator.web.cast.speech_annotation_records import normalized_record
+from pandrator.web.plans.performance_validity import STRUCTURE_FIELDS
+from pandrator.web.project_copy import copy_performance as codec
+from pandrator.web.project_copy.copy_performance import (
     MAX_PERFORMANCE_PLANS,
     MAX_PERFORMANCE_UNITS,
     PERFORMANCE_FAMILIES,
@@ -26,10 +27,9 @@ from pandrator.web.projects.copy_performance import (
     remap_performance_plan_rows,
     validate_performance_copy_graph,
 )
-from pandrator.web.projects.copy_speech import remap_segment_reference, segment_copy_references
-from pandrator.web.projects.copy_speech_plan import speech_plan_signature
-from pandrator.web.settings_policy import stable_hash
-from pandrator.web.speech_annotation_records import normalized_record
+from pandrator.web.project_copy.copy_speech import remap_segment_reference, segment_copy_references
+from pandrator.web.project_copy.copy_speech_plan import speech_plan_signature
+from pandrator.web.settings.settings_policy import stable_hash
 
 
 class Discarded:

@@ -12,12 +12,12 @@ from unittest import mock
 import pytest
 from sqlalchemy import select
 
-from pandrator.web.artifacts import ArtifactService
-from pandrator.web.database import Database
-from pandrator.web.jobs import Worker
-from pandrator.web.models import Artifact, ArtifactEdge, SessionStageSelection, utcnow
-from pandrator.web.sessions import SessionService
-from pandrator.web.workflow_handlers import WorkflowHandlers
+from pandrator.web.artifacts.artifacts import ArtifactService
+from pandrator.web.db.database import Database
+from pandrator.web.db.models import Artifact, ArtifactEdge, SessionStageSelection, utcnow
+from pandrator.web.jobs.jobs import Worker
+from pandrator.web.sessions.sessions import SessionService
+from pandrator.web.workflow.workflow_handlers import WorkflowHandlers
 from tests.web_test_support import prepare_web_test_data_root
 
 
@@ -79,17 +79,19 @@ class VideoExportCleanupTests(unittest.TestCase):
         )
         self.enterContext(
             mock.patch(
-                "pandrator.web.capabilities.ffmpeg_video_encoder_ids", return_value={"libx264"}
+                "pandrator.web.providers.capabilities.ffmpeg_video_encoder_ids",
+                return_value={"libx264"},
             )
         )
         self.enterContext(
             mock.patch(
-                "pandrator.web.soundtrack_export.probe_soundtrack_media", side_effect=self.probe
+                "pandrator.web.exports.soundtrack_export.probe_soundtrack_media",
+                side_effect=self.probe,
             )
         )
         self.enterContext(
             mock.patch(
-                "pandrator.web.export_video_commands.run_cancellable",
+                "pandrator.web.exports.export_video_commands.run_cancellable",
                 side_effect=self.run_media_command,
             )
         )
@@ -97,7 +99,9 @@ class VideoExportCleanupTests(unittest.TestCase):
         # fast stream-copy helper to report unsupported and exercise the
         # full tpad preparation encode (3 commands: tail, audio, render).
         self.enterContext(
-            mock.patch("pandrator.web.export_video._attempt_fast_video_tail", return_value=False)
+            mock.patch(
+                "pandrator.web.exports.export_video._attempt_fast_video_tail", return_value=False
+            )
         )
 
     def probe(self, path, **_kwargs):
@@ -211,7 +215,7 @@ class VideoExportCleanupTests(unittest.TestCase):
     def test_interrupted_mixed_soundtrack_removes_completed_tail(self):
         self.settings["audio_mode"] = "mixed"
         with mock.patch(
-            "pandrator.web.soundtrack_export.ensure_soundtrack_master",
+            "pandrator.web.exports.soundtrack_export.ensure_soundtrack_master",
             side_effect=InterruptedError("Soundtrack export cancelled."),
         ):
             with self.assertRaises(InterruptedError):
@@ -337,8 +341,8 @@ class VideoExportCleanupTests(unittest.TestCase):
         self.assertIsNone(exported.metadata_json.get("source_translation_artifact_id"))
 
     def test_dub_video_lineage_is_null_without_an_audio_translation_lineage(self):
-        from pandrator.web import models as m
-        from pandrator.web.translation_branch_outputs import list_branch_outputs
+        from pandrator.web.db import models as m
+        from pandrator.web.languages.translation_branch_outputs import list_branch_outputs
 
         path = self.session_dir / "translated.srt"
         path.write_text("1\n00:00:00,000 --> 00:00:00,800\nHallo.\n", encoding="utf-8")
@@ -458,7 +462,9 @@ def lease_reclaimer(queue):
     def reclaim(worker_id):
         with (
             clock_lock,
-            mock.patch("pandrator.web.jobs.utcnow", return_value=utcnow() + timedelta(minutes=2)),
+            mock.patch(
+                "pandrator.web.jobs.jobs.utcnow", return_value=utcnow() + timedelta(minutes=2)
+            ),
         ):
             return queue.claim(worker_id)
 
@@ -683,7 +689,7 @@ def test_stale_video_attempt_cannot_overwrite_new_owner_output(video_publication
 
     with (
         lease_reclaimer(queue) as reclaim,
-        mock.patch("pandrator.web.export_video_commands.run_cancellable", render),
+        mock.patch("pandrator.web.exports.export_video_commands.run_cancellable", render),
     ):
         assert worker.run_once()
     artifact_id, path, content_hash = winner[0]

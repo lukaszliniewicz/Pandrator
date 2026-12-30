@@ -15,10 +15,10 @@ from pandrator.logic.dubbing.video_muxing import (
     build_video_transcode_command,
     build_web_optimized_remux_command,
 )
-from pandrator.web.artifacts import ArtifactService
-from pandrator.web.database import Database
-from pandrator.web.sessions import SessionService
-from pandrator.web.workflow_handlers import WorkflowHandlers
+from pandrator.web.artifacts.artifacts import ArtifactService
+from pandrator.web.db.database import Database
+from pandrator.web.sessions.sessions import SessionService
+from pandrator.web.workflow.workflow_handlers import WorkflowHandlers
 from tests.web_test_support import prepare_web_test_data_root
 
 
@@ -129,23 +129,26 @@ class SinglePassTailExportTests(unittest.TestCase):
         )
         self.enterContext(
             mock.patch(
-                "pandrator.web.capabilities.ffmpeg_video_encoder_ids", return_value={"libx264"}
+                "pandrator.web.providers.capabilities.ffmpeg_video_encoder_ids",
+                return_value={"libx264"},
             )
         )
         self.enterContext(
             mock.patch(
-                "pandrator.web.soundtrack_export.probe_soundtrack_media", side_effect=self.probe
+                "pandrator.web.exports.soundtrack_export.probe_soundtrack_media",
+                side_effect=self.probe,
             )
         )
         self.enterContext(
             mock.patch(
-                "pandrator.web.export_video_commands.run_cancellable",
+                "pandrator.web.exports.export_video_commands.run_cancellable",
                 side_effect=self.run_media_command,
             )
         )
         self.fast_mock = self.enterContext(
             mock.patch(
-                "pandrator.web.export_video._attempt_fast_video_tail", side_effect=self.fake_fast
+                "pandrator.web.exports.export_video._attempt_fast_video_tail",
+                side_effect=self.fake_fast,
             )
         )
         self.fast_result: bool | BaseException = False
@@ -188,7 +191,7 @@ class SinglePassTailExportTests(unittest.TestCase):
     def exported_metadata(self, result):
         _record, path = self.artifacts.resolve(result["artifact_ids"][0])
 
-        from pandrator.web.models import Artifact
+        from pandrator.web.db.models import Artifact
 
         with self.database.session() as session:
             artifact = session.get(Artifact, result["artifact_ids"][0])
@@ -312,14 +315,15 @@ class SinglePassTailExportTests(unittest.TestCase):
                 return_value="ffmpeg",
             ),
             mock.patch(
-                "pandrator.web.capabilities.ffmpeg_video_encoder_ids", return_value={"libx264"}
+                "pandrator.web.providers.capabilities.ffmpeg_video_encoder_ids",
+                return_value={"libx264"},
             ),
             mock.patch(
-                "pandrator.web.export_video_commands.run_cancellable",
+                "pandrator.web.exports.export_video_commands.run_cancellable",
                 side_effect=lambda cmd, **_: self.commands.append(list(cmd)),
             ),
         ):
-            from pandrator.web.export_video_commands import (
+            from pandrator.web.exports.export_video_commands import (
                 VideoEncodingOptions,
                 render_burned_subtitle_video,
             )
@@ -342,7 +346,7 @@ class SinglePassTailExportTests(unittest.TestCase):
         self.assertLess(vf.index("tpad="), vf.index("subtitles="))
 
     def test_soft_transcode_extends_in_single_pass(self):
-        from pandrator.web.export_video_commands import (
+        from pandrator.web.exports.export_video_commands import (
             VideoEncodingOptions,
             render_soft_subtitle_video,
         )
@@ -352,10 +356,11 @@ class SinglePassTailExportTests(unittest.TestCase):
         )
         with (
             mock.patch(
-                "pandrator.web.capabilities.ffmpeg_video_encoder_ids", return_value={"libx264"}
+                "pandrator.web.providers.capabilities.ffmpeg_video_encoder_ids",
+                return_value={"libx264"},
             ),
             mock.patch(
-                "pandrator.web.export_video_commands.run_cancellable",
+                "pandrator.web.exports.export_video_commands.run_cancellable",
                 side_effect=lambda cmd, **_: self.commands.append(list(cmd)),
             ),
         ):
@@ -372,7 +377,7 @@ class SinglePassTailExportTests(unittest.TestCase):
         self.assertTrue(_tpad_in(self.commands[-1]))
 
     def test_fallback_remux_transcode_does_not_double_extend(self):
-        from pandrator.web.export_video_commands import (
+        from pandrator.web.exports.export_video_commands import (
             VideoEncodingOptions,
             render_soft_subtitle_video,
             render_web_video,
@@ -389,10 +394,12 @@ class SinglePassTailExportTests(unittest.TestCase):
 
         with (
             mock.patch(
-                "pandrator.web.capabilities.ffmpeg_video_encoder_ids", return_value={"libx264"}
+                "pandrator.web.providers.capabilities.ffmpeg_video_encoder_ids",
+                return_value={"libx264"},
             ),
             mock.patch(
-                "pandrator.web.export_video_commands.run_cancellable", side_effect=fail_once_then_ok
+                "pandrator.web.exports.export_video_commands.run_cancellable",
+                side_effect=fail_once_then_ok,
             ),
         ):
             render_web_video(

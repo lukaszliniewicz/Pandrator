@@ -25,9 +25,9 @@ from pandrator.web.accounts.resource_grant_models import (
     ApiTokenProjectGrant,
     ApiTokenWorkspaceGrant,
 )
-from pandrator.web.database import Database, sqlite_url
-from pandrator.web.model_base import Base, new_id, utcnow
-from pandrator.web.models import ApiToken, SessionRecord
+from pandrator.web.db.database import Database, sqlite_url
+from pandrator.web.db.model_base import Base, new_id, utcnow
+from pandrator.web.db.models import ApiToken, SessionRecord
 from pandrator.web.projects.identity import create_session_project
 from pandrator.web.projects.models import ProjectMembership
 from tests.web_test_support import prepare_web_test_data_root

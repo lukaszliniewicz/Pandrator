@@ -6,9 +6,9 @@ from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from ..accounts.execution_actor import HostActor, UserActor, current_execution_actor
-from ..dispatch import DispatchError
-from ..job_execution import current_job_lease
-from ..models import Artifact, Job, SourceCleaningDispatchBatch, SourceCleaningDispatchRun
+from ..db.job_execution import current_job_lease
+from ..db.models import Artifact, Job, SourceCleaningDispatchBatch, SourceCleaningDispatchRun
+from ..dispatch.dispatch import DispatchError
 from .artifact_visibility import resource_visibility_clause
 from .contracts import AccessDenied, ProjectAction
 from .current_session_policy import require_current_session_access

@@ -14,14 +14,14 @@ from uuid import UUID
 import pytest
 from sqlalchemy import event, func, select
 
-from pandrator.web import models as m
 from pandrator.web.accounts.execution_actor import actor_from_principal, execution_actor_scope
-from pandrator.web.jobs import Worker
-from pandrator.web.model_base import new_id
-from pandrator.web.projects import copy_publication as publisher
-from pandrator.web.projects import copy_snapshot as capture
-from pandrator.web.projects.copy_contracts import ProjectCopyError
-from pandrator.web.projects.copy_speech_plan import (
+from pandrator.web.db import models as m
+from pandrator.web.db.model_base import new_id
+from pandrator.web.jobs.jobs import Worker
+from pandrator.web.plans.speech_plan_context import plan_signature
+from pandrator.web.project_copy import copy_publication as publisher
+from pandrator.web.project_copy import copy_snapshot as capture
+from pandrator.web.project_copy.copy_speech_plan import (
     SPEECH_FAMILIES,
     editorial_revision_settings,
     freeze_speech_plan_rows,
@@ -29,7 +29,7 @@ from pandrator.web.projects.copy_speech_plan import (
     speech_plan_signature,
     validate_speech_plan_graph,
 )
-from pandrator.web.speech_plan_context import plan_signature
+from pandrator.web.projects.copy_contracts import ProjectCopyError
 from tests.project_copy_test_support import (
     capture_with_connections,
     seed_copy_model,
@@ -473,10 +473,10 @@ def test_no_plan_replaces_count_with_one_header_and_skips_new_bodies(design, mon
         pytest.fail("No-plan capture crossed retention or destination namespace")
 
     for target in (
-        "pandrator.web.projects.copy_connections.destination_options",
-        "pandrator.web.projects.copy_connections.provider_namespace",
-        "pandrator.web.speech_inputs.capture_speech_input",
-        "pandrator.web.project_speech_reference_capture.capture_speech_input",
+        "pandrator.web.project_copy.copy_connections.destination_options",
+        "pandrator.web.project_copy.copy_connections.provider_namespace",
+        "pandrator.web.cast.speech_inputs.capture_speech_input",
+        "pandrator.web.cast.project_speech_reference_capture.capture_speech_input",
     ):
         monkeypatch.setattr(target, forbidden)
     statements = []
@@ -769,9 +769,9 @@ def test_registered_team_copy_current_plan_member_edit_review_and_fresh_generati
         pytest.fail("Current editorial copy consulted the original private library")
 
     monkeypatch.setattr(
-        "pandrator.web.project_speech_reference_capture.capture_speech_input", no_library
+        "pandrator.web.cast.project_speech_reference_capture.capture_speech_input", no_library
     )
-    monkeypatch.setattr("pandrator.web.speech_inputs.capture_speech_input", no_library)
+    monkeypatch.setattr("pandrator.web.cast.speech_inputs.capture_speech_input", no_library)
     with f.case.database.snapshot_session() as session:
         snapshot = capture_with_connections(
             f.case,
@@ -943,7 +943,9 @@ def test_registered_team_copy_current_plan_member_edit_review_and_fresh_generati
     )
     assert reviewed["reviewed"]
     monkeypatch.setattr(handlers, "prepare_audio_cpp_voice_reference", no_library)
-    monkeypatch.setattr("pandrator.web.generation_audio_identity.voice_reference_index", no_library)
+    monkeypatch.setattr(
+        "pandrator.web.plans.generation_audio_identity.voice_reference_index", no_library
+    )
     calls = native_transport(monkeypatch)
     admission = body(
         users.bob.post(
@@ -1003,7 +1005,7 @@ def test_registered_team_copy_current_plan_member_edit_review_and_fresh_generati
 
 
 def test_empty_codec_does_not_walk_unrelated_rows_and_orphans_still_fail(monkeypatch):
-    from pandrator.web.projects import copy_speech_plan as codec
+    from pandrator.web.project_copy import copy_speech_plan as codec
 
     def forbidden(*_a, **_k):
         pytest.fail("Empty speech codec walked unrelated project rows")
@@ -1225,9 +1227,9 @@ def test_normal_prepared_routing_is_omitted_and_destination_route_remains_author
         pytest.fail("Normal prepared copy reached private mutable library material")
 
     monkeypatch.setattr(
-        "pandrator.web.project_speech_reference_capture.capture_speech_input", no_library
+        "pandrator.web.cast.project_speech_reference_capture.capture_speech_input", no_library
     )
-    monkeypatch.setattr("pandrator.web.speech_inputs.capture_speech_input", no_library)
+    monkeypatch.setattr("pandrator.web.cast.speech_inputs.capture_speech_input", no_library)
     preview = body(
         users.alice.post(
             f"/api/v1/projects/{source['project_id']}/copy-preview",
@@ -1266,7 +1268,7 @@ def test_normal_prepared_routing_is_omitted_and_destination_route_remains_author
     assert "private-speech.invalid" not in canonical(frozen_revision)
     assert snapshot.manifest()["ready"] and not json.loads(snapshot.state_json)["binding_fields"]
     # Rehashed injection must fail in the publication graph check before staging.
-    from pandrator.web.projects.copy_speech_plan import speech_revision_digest
+    from pandrator.web.project_copy.copy_speech_plan import speech_revision_digest
 
     forged = deepcopy(frozen)
     forged_revision = forged["rows"]["generation_plan_revisions"][0]
@@ -1379,7 +1381,9 @@ def test_normal_prepared_routing_is_omitted_and_destination_route_remains_author
         == controls["cast"]
     )
     monkeypatch.setattr(handlers, "prepare_audio_cpp_voice_reference", no_library)
-    monkeypatch.setattr("pandrator.web.generation_audio_identity.voice_reference_index", no_library)
+    monkeypatch.setattr(
+        "pandrator.web.plans.generation_audio_identity.voice_reference_index", no_library
+    )
     calls = native_transport(monkeypatch)  # Exact approved Team endpoint only.
     admission = body(
         users.bob.post(
@@ -1482,7 +1486,7 @@ def test_editorial_revision_projection_is_detached_and_omits_only_known_root_rou
 
 
 def test_rehashed_frozen_root_routing_injection_is_rejected():
-    from pandrator.web.projects.copy_speech_plan import speech_revision_digest
+    from pandrator.web.project_copy.copy_speech_plan import speech_revision_digest
 
     rows = frozen_graph()
     revision = rows["generation_plan_revisions"][0]

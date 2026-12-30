@@ -14,7 +14,6 @@ from pydub import AudioSegment
 
 from pandrator.logic import tts_handler
 from pandrator.runtime import DataPaths
-from pandrator.web import generation_audio_identity, plan_blocks
 from pandrator.web.accounts.execution_actor import (
     HostActor,
     UserActor,
@@ -22,21 +21,12 @@ from pandrator.web.accounts.execution_actor import (
 )
 from pandrator.web.accounts.identity import initial_personal_workspace
 from pandrator.web.accounts.models import Workspace
-from pandrator.web.artifacts import ArtifactService
-from pandrator.web.database import Database
-from pandrator.web.generation_audio_identity import (
-    IDENTITY_KEY,
-    AudioIdentityContext,
-    _material_settings,
-    identity_for_storage,
-    identity_matches,
-    stored_take_reuse_reason,
-)
-from pandrator.web.generation_cast_runtime import resolve_binding
-from pandrator.web.generation_controls import get_generation_controls, save_generation_controls
-from pandrator.web.generation_recast import _effective
-from pandrator.web.generation_start_preparation import snapshot_guard
-from pandrator.web.models import (
+from pandrator.web.artifacts.artifacts import ArtifactService
+from pandrator.web.cast import plan_blocks
+from pandrator.web.cast.generation_cast_runtime import resolve_binding
+from pandrator.web.cast.generation_controls import get_generation_controls, save_generation_controls
+from pandrator.web.db.database import Database
+from pandrator.web.db.models import (
     Artifact,
     GenerationPlan,
     GenerationPlanRevision,
@@ -45,9 +35,20 @@ from pandrator.web.models import (
     Voice,
     VoiceSample,
 )
-from pandrator.web.sessions import SessionService
-from pandrator.web.settings_policy import stable_hash
-from pandrator.web.workflow_handlers import WorkflowHandlers
+from pandrator.web.generation.generation_recast import _effective
+from pandrator.web.generation.generation_start_preparation import snapshot_guard
+from pandrator.web.plans import generation_audio_identity
+from pandrator.web.plans.generation_audio_identity import (
+    IDENTITY_KEY,
+    AudioIdentityContext,
+    _material_settings,
+    identity_for_storage,
+    identity_matches,
+    stored_take_reuse_reason,
+)
+from pandrator.web.sessions.sessions import SessionService
+from pandrator.web.settings.settings_policy import stable_hash
+from pandrator.web.workflow.workflow_handlers import WorkflowHandlers
 from tests.web_test_support import prepare_web_test_data_root
 
 
@@ -363,7 +364,7 @@ def test_a_guest_reads_the_same_of_every_qwen_voice_that_is_not_there(case, monk
 
 @execution_actor_scope(HostActor("pandrator-cli"))
 def test_preview_forwards_owner_and_publishes_owned_artifact(case, monkeypatch):
-    import pandrator.web.workflow_handlers as module
+    import pandrator.web.workflow.workflow_handlers as module
 
     monkeypatch.setattr(
         module, "hydrate_tts_settings", lambda _db, _paths, settings, **_kwargs: settings
@@ -415,8 +416,8 @@ def test_preview_forwards_owner_and_publishes_owned_artifact(case, monkeypatch):
 @pytest.mark.parametrize("batch_size", [1, 2])
 @execution_actor_scope(HostActor("pandrator-cli"))
 def test_generation_callbacks_receive_persisted_owner(case, monkeypatch, batch_size):
-    from pandrator.web import speech_plan_workspace
-    from pandrator.web.workflow_generation_execution import run_generation
+    from pandrator.web.generation.workflow_generation_execution import run_generation
+    from pandrator.web.plans import speech_plan_workspace
 
     class ReachedScopedCallback(Exception):
         pass
@@ -458,9 +459,9 @@ def test_generation_callbacks_receive_persisted_owner(case, monkeypatch, batch_s
 
 @execution_actor_scope(HostActor("pandrator-cli"))
 def test_invalid_roots_fail_before_identity_cache_and_generation_hydration(case, monkeypatch):
-    from pandrator.web import speech_plan_workspace
     from pandrator.web.access.contracts import AccessDenied
-    from pandrator.web.workflow_generation_execution import run_generation
+    from pandrator.web.generation.workflow_generation_execution import run_generation
+    from pandrator.web.plans import speech_plan_workspace
 
     class ReachedHydration(Exception):
         pass
@@ -518,8 +519,11 @@ def test_invalid_roots_fail_before_identity_cache_and_generation_hydration(case,
 
 
 def test_freeze_and_render_preview_pass_the_persisted_session_owner(case, monkeypatch):
-    from pandrator.web import generation_voice_references
-    from pandrator.web.generation_cast_runtime import freeze_cast_snapshot, preview_render_parts
+    from pandrator.web.cast import generation_voice_references
+    from pandrator.web.cast.generation_cast_runtime import (
+        freeze_cast_snapshot,
+        preview_render_parts,
+    )
 
     original_index = generation_voice_references.voice_reference_index
     index = Mock(wraps=original_index)
@@ -566,8 +570,8 @@ def test_a_reader_without_the_library_does_not_see_recordings_as_changed(
     case, monkeypatch, service
 ):
     """A guest with a project link learns nothing of the library, not even that a voice changed."""
-    from pandrator.web import generation_voice_references as references
     from pandrator.web.access.contracts import WorkspaceNotFound
+    from pandrator.web.cast import generation_voice_references as references
 
     def identity(index=0, voice="Shared"):
         with case.database.session() as session:

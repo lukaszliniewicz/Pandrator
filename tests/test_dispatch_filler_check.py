@@ -4,10 +4,10 @@ import tempfile
 import unittest
 from types import SimpleNamespace
 
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.filler_check import filler_check
-from pandrator.web.models import Artifact
+from pandrator.web.db.models import Artifact
+from pandrator.web.subtitles.filler_check import filler_check
 from pandrator_mcp.schemas import GetDispatchRunInput
 from pandrator_mcp.tools.dispatch import _metadata, get_dispatch_run
 from tests.web_test_support import prepare_web_test_data_root

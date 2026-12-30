@@ -4,12 +4,8 @@ import unittest
 from sqlalchemy import select
 
 from pandrator.web.accounts.identity import initial_personal_workspace
-from pandrator.web.agentic_runs import AgenticRunStore, stable_payload_hash
-from pandrator.web.context_budget import ContextBudgetService
-from pandrator.web.database import Database
-from pandrator.web.jobs import JobQueue, Worker
-from pandrator.web.knowledge import KnowledgeLedgerStore, KnowledgeValidationError
-from pandrator.web.models import (
+from pandrator.web.db.database import Database
+from pandrator.web.db.models import (
     AgentRun,
     Artifact,
     Job,
@@ -18,8 +14,12 @@ from pandrator.web.models import (
     SessionRecord,
     utcnow,
 )
+from pandrator.web.jobs.agentic_runs import AgenticRunStore, stable_payload_hash
+from pandrator.web.jobs.jobs import JobQueue, Worker
 from pandrator.web.projects.artifact_identity import resolve_artifact_ownership
 from pandrator.web.projects.identity import create_session_project
+from pandrator.web.providers.context_budget import ContextBudgetService
+from pandrator.web.sources.knowledge import KnowledgeLedgerStore, KnowledgeValidationError
 from tests.web_test_support import prepare_agent_resume, prepare_web_test_data_root
 
 

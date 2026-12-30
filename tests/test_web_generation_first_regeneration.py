@@ -32,22 +32,22 @@ from unittest.mock import patch
 from pydub import AudioSegment
 from sqlalchemy import select
 
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.accounts.execution_actor import (
     actor_from_storage,
     execution_actor_scope,
 )
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.job_execution import current_job_lease
-from pandrator.web.model_base import utcnow
-from pandrator.web.models import (
+from pandrator.web.db.job_execution import current_job_lease
+from pandrator.web.db.model_base import utcnow
+from pandrator.web.db.models import (
     Artifact,
     AudioTake,
     GenerationRun,
     Job,
     JobActorRecord,
 )
-from pandrator.web.tts_providers import TtsBatchResult, TtsCapabilities
+from pandrator.web.providers.tts_providers import TtsBatchResult, TtsCapabilities
 
 
 def _silent(text, _settings, **_kwargs):

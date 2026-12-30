@@ -5,13 +5,13 @@ from collections.abc import Generator
 from unittest.mock import Mock, patch
 
 from pandrator.logic import tts_handler
-from pandrator.web.tts_providers import (
+from pandrator.web.providers.tts_providers import (
     TtsBatchItem,
     TtsCapabilities,
     TtsProviderError,
     TtsProviderRegistry,
 )
-from pandrator.web.workflow_handlers import WorkflowHandlers
+from pandrator.web.workflow.workflow_handlers import WorkflowHandlers
 
 
 class ParallelTtsGenerationTests(unittest.TestCase):
@@ -76,7 +76,7 @@ class ParallelTtsGenerationTests(unittest.TestCase):
             current_execution_actor,
             execution_actor_scope,
         )
-        from pandrator.web.job_execution import JobLease, current_job_lease
+        from pandrator.web.db.job_execution import JobLease, current_job_lease
 
         registry = TtsProviderRegistry()
         actor = HostActor("pandrator-cli")

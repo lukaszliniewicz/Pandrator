@@ -14,11 +14,11 @@ from pandrator.logic.tts_endpoint_transport import EndpointSessionPool
 from pandrator.runtime import DataPaths
 from pandrator.web import cli
 from pandrator.web.api import create_app
-from pandrator.web.database import Database, upgrade_database
-from pandrator.web.job_registry import JobHandlerRegistry
-from pandrator.web.jobs import JobQueue, Worker
-from pandrator.web.models import Job
-from pandrator.web.tts_providers import (
+from pandrator.web.db.database import Database, upgrade_database
+from pandrator.web.db.models import Job
+from pandrator.web.jobs.job_registry import JobHandlerRegistry
+from pandrator.web.jobs.jobs import JobQueue, Worker
+from pandrator.web.providers.tts_providers import (
     AudioCppAdapter,
     LegacyTtsAdapter,
     TtsBatchItem,

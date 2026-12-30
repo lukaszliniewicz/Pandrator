@@ -10,8 +10,8 @@ import pytest
 from flask import Flask
 
 from pandrator.web import api_routes
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
 from pandrator.web.http_compression import register_compression
 
 NETWORK = {"REMOTE_ADDR": "192.0.2.7"}

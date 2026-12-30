@@ -5,7 +5,7 @@ from pathlib import Path
 from sqlalchemy import delete
 
 from pandrator.web.accounts.models import User, WorkspaceMembership
-from pandrator.web.models import Artifact, new_id
+from pandrator.web.db.models import Artifact, new_id
 from tests.test_job_access_routes import SCOPES, credential
 from tests.test_job_access_routes import case as case
 from tests.test_job_access_routes import no_network as no_network

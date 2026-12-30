@@ -14,42 +14,42 @@ import pytest
 from sqlalchemy import event, func, select
 
 from pandrator.logic.speech_performance import content_hash
-from pandrator.web import models as m
 from pandrator.web.accounts.execution_actor import actor_from_principal, execution_actor_scope
-from pandrator.web.generation_cast_runtime import cast_resolution_key
-from pandrator.web.generation_recast import _recorded_snapshots
-from pandrator.web.jobs import Worker
-from pandrator.web.model_base import new_id
-from pandrator.web.project_speech_references import (
+from pandrator.web.cast.generation_cast_runtime import cast_resolution_key
+from pandrator.web.cast.project_speech_references import (
     speech_reference_selector,
     speech_reference_selector_hash,
 )
-from pandrator.web.projects import copy_audio, copy_publication, copy_snapshot
-from pandrator.web.projects.copy_contracts import ProjectCopyError
-from pandrator.web.projects.copy_speech_plan import (
-    SPEECH_FAMILIES,
-    freeze_speech_plan_rows,
-    validate_speech_plan_graph,
-)
-from pandrator.web.recorded_speech_contracts import (
+from pandrator.web.cast.recorded_speech_contracts import (
     PROVENANCE_KEY,
     project_recorded_snapshot,
     recorded_input_pins,
     remap_recorded_snapshot,
     validate_recorded_snapshot,
 )
-from pandrator.web.speech_input_contracts import (
+from pandrator.web.cast.speech_input_contracts import (
     PROJECT_SPEECH_BINDING_KEY as BINDING,
 )
-from pandrator.web.speech_input_contracts import (
+from pandrator.web.cast.speech_input_contracts import (
     PROJECT_SPEECH_INPUT_KEY as PIN,
 )
-from pandrator.web.speech_input_contracts import (
+from pandrator.web.cast.speech_input_contracts import (
     PROJECT_SPEECH_SELECTOR_KEY as SELECTOR,
 )
-from pandrator.web.speech_input_contracts import (
+from pandrator.web.cast.speech_input_contracts import (
     PROJECT_SPEECH_SOURCE_KEY as SOURCE,
 )
+from pandrator.web.db import models as m
+from pandrator.web.db.model_base import new_id
+from pandrator.web.generation.generation_recast import _recorded_snapshots
+from pandrator.web.jobs.jobs import Worker
+from pandrator.web.project_copy import copy_audio, copy_publication, copy_snapshot
+from pandrator.web.project_copy.copy_speech_plan import (
+    SPEECH_FAMILIES,
+    freeze_speech_plan_rows,
+    validate_speech_plan_graph,
+)
+from pandrator.web.projects.copy_contracts import ProjectCopyError
 from tests.test_account_authentication_integration import current_browser_principal
 from tests.test_cast_retention_integration import native_transport
 from tests.test_evidence_access_routes import body, headers
@@ -842,7 +842,7 @@ def test_copied_recast_batches_owned_segments_and_normal_path_has_zero_extra_que
         with p.f.case.database.snapshot_session() as session:
             return _recorded_snapshots(session, p.source["id"], recorded)
 
-    from pandrator.web import recorded_speech_contracts
+    from pandrator.web.cast import recorded_speech_contracts
 
     wrapper_calls = []
     original_validator = recorded_speech_contracts.validate_speech_provenance
@@ -1026,7 +1026,7 @@ def test_real_mixed_selected_copy_member_assembly_and_partial_recast(
         }
         second.optimization_status, second.optimization_reviewed = "completed", True
         session.delete(session.get_one(m.SpeechPlanReview, p.plan["active_revision_id"]))
-        from pandrator.web.speech_plan_context import plan_signature
+        from pandrator.web.plans.speech_plan_context import plan_signature
 
         session.flush()
         session.add(
@@ -1098,7 +1098,7 @@ def test_real_mixed_selected_copy_member_assembly_and_partial_recast(
     def no_library(*_a, **_k):
         pytest.fail("Copied retained recording consulted the source voice library")
 
-    from pandrator.web import project_speech_reference_capture, speech_inputs
+    from pandrator.web.cast import project_speech_reference_capture, speech_inputs
 
     capture_reference, capture_input = (
         project_speech_reference_capture.capture_speech_input,
@@ -1310,9 +1310,9 @@ def test_real_mixed_selected_copy_member_assembly_and_partial_recast(
     )
     handlers = f.case.app.extensions["pandrator"]["workflow_handlers"]
     for path in (
-        "pandrator.web.project_speech_reference_capture.capture_speech_input",
-        "pandrator.web.speech_inputs.capture_speech_input",
-        "pandrator.web.generation_audio_identity.voice_reference_index",
+        "pandrator.web.cast.project_speech_reference_capture.capture_speech_input",
+        "pandrator.web.cast.speech_inputs.capture_speech_input",
+        "pandrator.web.plans.generation_audio_identity.voice_reference_index",
     ):
         monkeypatch.setattr(path, no_library)
     monkeypatch.setattr(handlers, "prepare_audio_cpp_voice_reference", no_library)
@@ -1471,8 +1471,8 @@ def test_real_plain_retained_narrator_copy_and_recopy(
         pytest.fail("Plain retained copy consulted original library")
 
     for target in (
-        "pandrator.web.project_speech_reference_capture.capture_speech_input",
-        "pandrator.web.speech_inputs.capture_speech_input",
+        "pandrator.web.cast.project_speech_reference_capture.capture_speech_input",
+        "pandrator.web.cast.speech_inputs.capture_speech_input",
     ):
         monkeypatch.setattr(target, no_library)
     _snapshot, first, _copy_id = registered_copy(p, worker, "plain-first-copy")
@@ -1562,7 +1562,7 @@ def test_source_projection_wrong_segments_container_is_value_error(container):
 
 
 def test_producer_recast_all_cast_omits_unused_base_before_validation():
-    from pandrator.web.generation_recast import _BASE_KEYS
+    from pandrator.web.generation.generation_recast import _BASE_KEYS
 
     source = source_snapshot()
     base: dict[str, Any] = {key: None for key in _BASE_KEYS}
@@ -1581,7 +1581,7 @@ def test_producer_recast_all_cast_omits_unused_base_before_validation():
 
 
 def fallback_source():
-    from pandrator.web.generation_recast import _BASE_KEYS
+    from pandrator.web.generation.generation_recast import _BASE_KEYS
 
     source = source_snapshot()
     frozen = source["generation_control_snapshot"]
@@ -1656,7 +1656,7 @@ def test_producer_recast_audible_base_blocks_unadapted_nonempty_voice_controls(f
 def signal_metadata():
     from pydub import AudioSegment
 
-    from pandrator.web.audio_verification import verify_audio
+    from pandrator.web.generation.audio_verification import verify_audio
 
     metadata = deepcopy(audio_graph()["artifacts"][-1]["metadata_json"])
     metadata["audio_verification"] = verify_audio(

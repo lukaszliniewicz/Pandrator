@@ -7,8 +7,8 @@ from datetime import UTC, datetime
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ..model_base import utcnow
-from ..models import ApiToken, AutomationClient
+from ..db.model_base import utcnow
+from ..db.models import ApiToken, AutomationClient
 from .auth_models import BrowserAuthSession
 from .auth_state import AccountState, account_state_in_session
 from .execution_actor import (

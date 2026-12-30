@@ -13,7 +13,7 @@ import pytest
 from mcp import Client
 from sqlalchemy import select
 
-from pandrator.web import models as m
+from pandrator.web.db import models as m
 from pandrator_mcp.clients.application_sessions import ApplicationSessionMethods
 from pandrator_mcp.clients.application_sources import ApplicationSourceMethods
 from pandrator_mcp.context import McpRuntime

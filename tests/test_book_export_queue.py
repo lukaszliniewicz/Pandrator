@@ -5,10 +5,10 @@ import threading
 import pytest
 from sqlalchemy import select
 
-from pandrator.web.export_contract import normalize_export_mode
-from pandrator.web.models import Artifact, AudioTake, GenerationRun, GenerationSegment
-from pandrator.web.workflow_handlers import WorkflowHandlers
-from pandrator.web.workflows import WorkflowService
+from pandrator.web.db.models import Artifact, AudioTake, GenerationRun, GenerationSegment
+from pandrator.web.subtitles.export_contract import normalize_export_mode
+from pandrator.web.workflow.workflow_handlers import WorkflowHandlers
+from pandrator.web.workflow.workflows import WorkflowService
 from tests import test_web_audio_assembly as fixtures
 
 

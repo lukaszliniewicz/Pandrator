@@ -24,28 +24,28 @@ from sqlalchemy import select
 
 from pandrator.logic import tts_handler
 from pandrator.runtime import DataPaths
-from pandrator.web import google_voice_design
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.accounts.execution_actor import HostActor, execution_actor_scope
 from pandrator.web.accounts.identity import initial_personal_workspace
 from pandrator.web.api import create_app
-from pandrator.web.artifacts import ArtifactService
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.credentials import (
+from pandrator.web.artifacts.artifacts import ArtifactService
+from pandrator.web.credentials.credentials import (
     TTS_SERVICE_ENVS,
     database_reference,
     tts_service_credential_key,
 )
-from pandrator.web.database import Database
-from pandrator.web.google_voice_design import (
+from pandrator.web.db.database import Database
+from pandrator.web.db.models import Artifact, Job, Voice, VoiceSample, WorkspaceSetting
+from pandrator.web.providers.tts_providers import TtsProviderRegistry
+from pandrator.web.voices import google_voice_design
+from pandrator.web.voices.google_voice_design import (
     configured_google_design_service,
     design_google_voice,
     google_voice_scope,
 )
-from pandrator.web.google_voice_design_schemas import GoogleVoiceDesignCreate
-from pandrator.web.models import Artifact, Job, Voice, VoiceSample, WorkspaceSetting
-from pandrator.web.tts_providers import TtsProviderRegistry
-from pandrator.web.workflow_handlers import WorkflowHandlers
-from pandrator.web.workflow_voice import VoiceWorkflowContext
+from pandrator.web.voices.google_voice_design_schemas import GoogleVoiceDesignCreate
+from pandrator.web.voices.workflow_voice import VoiceWorkflowContext
+from pandrator.web.workflow.workflow_handlers import WorkflowHandlers
 from tests.web_test_support import prepare_web_test_data_root
 
 MODELS = ("gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts")

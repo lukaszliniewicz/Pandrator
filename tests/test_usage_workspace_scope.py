@@ -19,11 +19,9 @@ from sqlalchemy.exc import IntegrityError
 
 from pandrator.runtime import DataPaths
 from pandrator.web.accounts.identity import initial_personal_workspace
-from pandrator.web.agentic_runs import AgenticRunStore
-from pandrator.web.artifacts import ArtifactService
-from pandrator.web.database import Database, sqlite_url
-from pandrator.web.jobs import JobQueue
-from pandrator.web.models import (
+from pandrator.web.artifacts.artifacts import ArtifactService
+from pandrator.web.db.database import Database, sqlite_url
+from pandrator.web.db.models import (
     AgentRun,
     Artifact,
     GenerationPlan,
@@ -37,15 +35,17 @@ from pandrator.web.models import (
     Workspace,
     utcnow,
 )
-from pandrator.web.session_purge import SessionPurgeService
-from pandrator.web.sessions import SessionService
-from pandrator.web.usage import usage_summary
-from pandrator.web.usage_identity import (
+from pandrator.web.jobs.agentic_runs import AgenticRunStore
+from pandrator.web.jobs.jobs import JobQueue
+from pandrator.web.jobs.usage import usage_summary
+from pandrator.web.ownership.usage_identity import (
     UsageOwnership,
     bind_usage_ownership,
     usage_creation_ownership,
 )
-from pandrator.web.workflow_handlers import WorkflowHandlers
+from pandrator.web.sessions.session_purge import SessionPurgeService
+from pandrator.web.sessions.sessions import SessionService
+from pandrator.web.workflow.workflow_handlers import WorkflowHandlers
 from tests.web_test_support import prepare_web_test_data_root
 
 

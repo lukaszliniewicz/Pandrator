@@ -12,22 +12,22 @@ import pytest
 from sqlalchemy import event, func, select
 
 from pandrator.logic import network_reach
-from pandrator.web import generation_controls as controls
-from pandrator.web import models as m
-from pandrator.web import project_cast_settings as writer
-from pandrator.web import speech_inputs
 from pandrator.web.accounts.execution_actor import execution_actor_scope
-from pandrator.web.project_speech_reference_capture import (
+from pandrator.web.cast import generation_controls as controls
+from pandrator.web.cast import project_cast_settings as writer
+from pandrator.web.cast import speech_inputs
+from pandrator.web.cast.project_speech_reference_capture import (
     capture_project_speech_reference,
     prepare_project_speech_reference,
     publish_project_speech_reference,
 )
-from pandrator.web.project_speech_references import (
+from pandrator.web.cast.project_speech_references import (
     list_project_speech_references,
     put_project_speech_reference,
 )
-from pandrator.web.settings_policy import RevisionConflict
-from pandrator.web.speech_input_contracts import SpeechInputOwner, canonical_json
+from pandrator.web.cast.speech_input_contracts import SpeechInputOwner, canonical_json
+from pandrator.web.db import models as m
+from pandrator.web.settings.settings_policy import RevisionConflict
 from tests.test_evidence_access_routes import body, headers
 from tests.test_project_tts_retention import project as _narrator_project
 from tests.test_provider_workspace_access import scoped_token
@@ -208,7 +208,7 @@ def test_peer_unchanged_and_character_only_updates_survive_origin_deletion(proje
         lambda _c, _cu, statement, _p, _co, _e: statements.append(statement),
     )
     monkeypatch.setattr(
-        "pandrator.web.project_speech_reference_capture.capture_speech_input", forbidden
+        "pandrator.web.cast.project_speech_reference_capture.capture_speech_input", forbidden
     )
     monkeypatch.setattr(writer, "prepare_project_speech_reference", forbidden)
     monkeypatch.setattr(controls, "require_current_voice_library_read", forbidden)
@@ -235,7 +235,7 @@ def test_project_credential_reuses_owned_slots_but_cannot_add_even_the_same_mana
         r.f.case, r.f.users.alice_id, {"app.read", "app.write"}, project=p.source["project_id"]
     )
     monkeypatch.setattr(
-        "pandrator.web.project_speech_reference_capture.capture_speech_input", forbidden
+        "pandrator.web.cast.project_speech_reference_capture.capture_speech_input", forbidden
     )
     assert (
         body(save(p, {}, revision=1, key="project-token-reuse-cast", auth=bearer))["revision"] == 2
@@ -345,7 +345,7 @@ def test_null_survives_later_alias_and_removal_preserves_other_slots_and_history
                 authorization_guard=lambda _s: None,
             )
     monkeypatch.setattr(
-        "pandrator.web.project_speech_reference_capture.capture_speech_input", forbidden
+        "pandrator.web.cast.project_speech_reference_capture.capture_speech_input", forbidden
     )
     body(save(p, selection, revision=1, key="keep-explicit-null-cast"))
     body(save(p, {"cast": {"narrator": choice}}, revision=2, key="remove-one-cast-slot"))

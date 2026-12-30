@@ -12,25 +12,25 @@ from sqlalchemy import event, select
 from sqlalchemy.engine import Connection
 from sqlalchemy.orm import Session
 
-from pandrator.web.database import Database, sqlite_url, upgrade_database
-from pandrator.web.models import (
+from pandrator.web.db.database import Database, sqlite_url, upgrade_database
+from pandrator.web.db.models import (
     Voice,
     VoiceCollection,
     VoiceCollectionMember,
     Workspace,
 )
-from pandrator.web.voice_catalog_schemas import (
+from pandrator.web.ownership.voice_identity import voice_creation_workspace
+from pandrator.web.voices.voice_catalog_schemas import (
     VoiceCollectionCreate,
     VoiceCollectionUpdate,
     VoiceReference,
     canonical_voice_key,
 )
-from pandrator.web.voice_collections import (
+from pandrator.web.voices.voice_collections import (
     create_collection,
     list_collections,
     update_collection,
 )
-from pandrator.web.voice_identity import voice_creation_workspace
 
 ACTIVE_A = "collection-workspace-a"
 ACTIVE_B = "collection-workspace-b"

@@ -15,8 +15,8 @@ import pytest
 import requests
 from mcp import Client
 
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
 from pandrator_mcp.clients.application import ApplicationClient
 from pandrator_mcp.context import build_runtime
 from pandrator_mcp.credentials import CredentialResolver

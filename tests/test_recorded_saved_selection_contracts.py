@@ -10,13 +10,13 @@ from typing import Any
 
 import pytest
 
-from pandrator.web.generation_cast_runtime import cast_resolution_key
-from pandrator.web.generation_control_schemas import CastSettings
-from pandrator.web.project_speech_references import (
+from pandrator.web.cast.generation_cast_runtime import cast_resolution_key
+from pandrator.web.cast.generation_control_schemas import CastSettings
+from pandrator.web.cast.project_speech_references import (
     speech_reference_selector,
     speech_reference_selector_hash,
 )
-from pandrator.web.recorded_speech_contracts import (
+from pandrator.web.cast.recorded_speech_contracts import (
     project_recorded_snapshot,
     recorded_input_pins,
     recorded_provenance_version,

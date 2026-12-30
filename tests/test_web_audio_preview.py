@@ -9,10 +9,9 @@ from unittest import mock
 from pydub.generators import Sine
 from sqlalchemy import select
 
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.job_identity import job_creation_ownership
-from pandrator.web.models import (
+from pandrator.web.db.models import (
     Artifact,
     ArtifactEdge,
     GenerationPlan,
@@ -21,6 +20,7 @@ from pandrator.web.models import (
     GenerationSegment,
     Job,
 )
+from pandrator.web.ownership.job_identity import job_creation_ownership
 from tests.web_test_support import prepare_web_test_data_root
 
 
@@ -60,11 +60,11 @@ class AudioPreviewTests(unittest.TestCase):
         cancel_event = threading.Event()
         with (
             mock.patch(
-                "pandrator.web.workflow_handlers._generate_audio_preview_impl",
+                "pandrator.web.workflow.workflow_handlers._generate_audio_preview_impl",
                 return_value={"source": "delegated"},
             ) as generate,
             mock.patch(
-                "pandrator.web.workflow_handlers._preview_output_mix_impl",
+                "pandrator.web.workflow.workflow_handlers._preview_output_mix_impl",
                 return_value={"mix": "delegated"},
             ) as mix,
         ):
@@ -90,7 +90,7 @@ class AudioPreviewTests(unittest.TestCase):
                 self.handlers, "_session_dir", return_value=self.session_dir
             ) as directory,
             mock.patch(
-                "pandrator.web.workflow_handlers.new_id", return_value="late-id"
+                "pandrator.web.workflow.workflow_handlers.new_id", return_value="late-id"
             ) as identifier,
         ):
             self.assertIs(resolved, generate_context.resolve_input("late-source"))
@@ -156,7 +156,7 @@ class AudioPreviewTests(unittest.TestCase):
         destination_dir = self.session_dir
         with (
             mock.patch(
-                "pandrator.web.media_process.run_media_process",
+                "pandrator.logic.media.media_process.run_media_process",
                 side_effect=RuntimeError("bad ffmpeg"),
             ),
             self.assertRaises(RuntimeError),
@@ -183,7 +183,7 @@ class AudioPreviewTests(unittest.TestCase):
 
         with (
             mock.patch(
-                "pandrator.web.media_process.run_media_process",
+                "pandrator.logic.media.media_process.run_media_process",
                 side_effect=write_temporary,
             ),
             mock.patch.object(
@@ -229,10 +229,11 @@ class AudioPreviewTests(unittest.TestCase):
 
         with (
             mock.patch(
-                "pandrator.web.media_process.resolve_ffmpeg_executable", return_value="ffmpeg"
+                "pandrator.logic.media.media_process.resolve_ffmpeg_executable",
+                return_value="ffmpeg",
             ),
             mock.patch(
-                "pandrator.web.media_process.run_media_process", side_effect=write_temporary
+                "pandrator.logic.media.media_process.run_media_process", side_effect=write_temporary
             ),
             mock.patch.object(Path, "unlink", autospec=True, side_effect=fail_temporary_cleanup),
             self.assertRaises(RuntimeError) as raised,
@@ -292,7 +293,7 @@ class AudioPreviewTests(unittest.TestCase):
 
         with (
             mock.patch(
-                "pandrator.web.media_process.run_media_process",
+                "pandrator.logic.media.media_process.run_media_process",
                 side_effect=write_temporary,
             ),
             mock.patch.object(self.handlers.artifacts, "register_in_session") as register,
@@ -314,7 +315,7 @@ class AudioPreviewTests(unittest.TestCase):
         source = self._source("private-source.wav")
         with (
             mock.patch(
-                "pandrator.web.media_process.run_media_process",
+                "pandrator.logic.media.media_process.run_media_process",
                 side_effect=RuntimeError(
                     f"ffmpeg failed for {self.session_dir}/private-source.wav"
                 ),
@@ -524,7 +525,7 @@ class AudioPreviewTests(unittest.TestCase):
             self.assertEqual("audio.waveform", job.kind)
 
     def test_bounded_waveform_timeout_falls_back_to_queue(self):
-        from pandrator.web.media_process import MediaProcessTimeout
+        from pandrator.logic.media.media_process import MediaProcessTimeout
 
         source = self._source("waveform-timeout.wav")
         with mock.patch.object(

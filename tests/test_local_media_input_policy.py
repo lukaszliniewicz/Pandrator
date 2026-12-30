@@ -16,24 +16,20 @@ from typing import cast
 
 import pytest
 
+from pandrator.logic.media import audio_assembly, media_process
+from pandrator.logic.media.audio_assembly import AudioAssemblyPart, AudioEncodingSettings
+from pandrator.logic.media.media_process import MediaProcessError, MediaProcessResult
 from pandrator.logic.media_input_policy import LOCAL_MEDIA_INPUT_OPTIONS
 from pandrator.runtime import DataPaths
-from pandrator.web import (
-    audio_assembly,
-    media_process,
-    sound_mix_manifest,
-    video_previews,
-    voice_reference_trim,
-    waveform,
-    workflow_audio_preview,
-)
-from pandrator.web.artifacts import ArtifactService
-from pandrator.web.audio_assembly import AudioAssemblyPart, AudioEncodingSettings
-from pandrator.web.database import Database as WebDatabase
-from pandrator.web.jobs import JobQueue
-from pandrator.web.media_process import MediaProcessError, MediaProcessResult
-from pandrator.web.models import Artifact
-from pandrator.web.video_previews import VideoInfo, VideoPreviewUnsupported
+from pandrator.web.artifacts import video_previews, waveform
+from pandrator.web.artifacts.artifacts import ArtifactService
+from pandrator.web.artifacts.video_previews import VideoInfo, VideoPreviewUnsupported
+from pandrator.web.db.database import Database as WebDatabase
+from pandrator.web.db.models import Artifact
+from pandrator.web.generation import workflow_audio_preview
+from pandrator.web.jobs.jobs import JobQueue
+from pandrator.web.sounds import sound_mix_manifest
+from pandrator.web.voices import voice_reference_trim
 
 NEEDS_NATIVE_MEDIA = pytest.mark.skipif(
     not shutil.which("ffmpeg") or not shutil.which("ffprobe"),

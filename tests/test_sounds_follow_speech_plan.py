@@ -11,9 +11,9 @@ import pytest
 from sqlalchemy import select
 
 import pandrator.web
-from pandrator.web import models as m
-from pandrator.web import plan_blocks
-from pandrator.web.sound_project_models import ProjectSoundPlan
+from pandrator.web.cast import plan_blocks
+from pandrator.web.db import models as m
+from pandrator.web.sounds.sound_project_models import ProjectSoundPlan
 from tests.test_performance_plans import case as case  # noqa: PLC0414
 from tests.web_test_support import place_test_sounds, placed_test_sounds
 

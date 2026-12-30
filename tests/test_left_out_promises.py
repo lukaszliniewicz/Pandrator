@@ -24,7 +24,7 @@ from pandrator.logic.source_cleaning.deterministic import extract_clean_epub_wit
 from pandrator.logic.source_cleaning.deterministic.parser import unpack_epub_structure
 from pandrator.logic.source_cleaning.left_out import before_blocks, finalize_left_out
 from pandrator.logic.source_cleaning.pdf_text_adapter import build_source_document_from_text
-from pandrator.web.source_left_out import insert_passages
+from pandrator.web.sources.source_left_out import insert_passages
 from tests.left_out_assertions import (
     WORD_RE,
     assert_before_matches_cleaned_text,

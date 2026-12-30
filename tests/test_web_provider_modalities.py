@@ -9,9 +9,9 @@ from alembic.config import Config
 from sqlalchemy import create_engine, inspect, text
 
 from pandrator.logic.llm_handler import ModelDiscoveryResult
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.provider_settings import build_llm_settings
+from pandrator.web.providers.provider_settings import build_llm_settings
 from tests.web_test_support import prepare_web_test_data_root
 
 

@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from pandrator.web.settings_policy import BUILTIN_DEFAULTS
+from pandrator.web.settings.settings_policy import BUILTIN_DEFAULTS
 
 ROOT = Path(__file__).resolve().parents[1]
 

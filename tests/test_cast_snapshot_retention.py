@@ -12,26 +12,26 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import event
 
-from pandrator.web import generation_cast_runtime as runtime
-from pandrator.web import (
+from pandrator.web.access.contracts import AccessDenied, WorkspaceNotFound
+from pandrator.web.cast import generation_cast_runtime as runtime
+from pandrator.web.cast import (
     generation_voice_references,
     plan_blocks,
     project_speech_references,
     speech_inputs,
 )
-from pandrator.web import models as m
-from pandrator.web.access.contracts import AccessDenied, WorkspaceNotFound
-from pandrator.web.generation_control_schemas import VoiceBinding
-from pandrator.web.generation_rendering import _voice_key
-from pandrator.web.project_speech_references import put_project_speech_reference
-from pandrator.web.projects.identity import session_project
-from pandrator.web.speech_input_contracts import (
+from pandrator.web.cast.generation_control_schemas import VoiceBinding
+from pandrator.web.cast.generation_rendering import _voice_key
+from pandrator.web.cast.project_speech_references import put_project_speech_reference
+from pandrator.web.cast.speech_input_contracts import (
     PROJECT_SPEECH_BINDING_KEY,
     PROJECT_SPEECH_INPUT_KEY,
     PROJECT_SPEECH_SELECTOR_KEY,
     SpeechInputError,
     canonical_json,
 )
+from pandrator.web.db import models as m
+from pandrator.web.projects.identity import session_project
 from tests.test_performance_plans import case as case
 
 MODEL = "qwen3_tts_1_7b_base_q8_0"

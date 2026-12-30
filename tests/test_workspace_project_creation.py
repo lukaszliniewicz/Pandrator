@@ -12,10 +12,9 @@ import pytest
 from sqlalchemy import select
 
 from pandrator.runtime import DataPaths
-from pandrator.web.artifacts import ArtifactService
-from pandrator.web.bundles import SessionBundleService
-from pandrator.web.database import Database
-from pandrator.web.models import (
+from pandrator.web.artifacts.artifacts import ArtifactService
+from pandrator.web.db.database import Database
+from pandrator.web.db.models import (
     Artifact,
     Project,
     SessionRecord,
@@ -25,16 +24,17 @@ from pandrator.web.models import (
     TranslationProject,
     Workspace,
 )
-from pandrator.web.session_forks import SessionForkService
-from pandrator.web.sessions import SessionService
-from pandrator.web.source_library import SourceLibraryService
-from pandrator.web.source_management import (
-    preview_source_change,
-    start_new_source_session_in_session,
-)
-from pandrator.web.translation_projects import (
+from pandrator.web.languages.translation_projects import (
     create_branches_in_session,
     create_project_in_session,
+)
+from pandrator.web.sessions.bundles import SessionBundleService
+from pandrator.web.sessions.session_forks import SessionForkService
+from pandrator.web.sessions.sessions import SessionService
+from pandrator.web.sources.source_library import SourceLibraryService
+from pandrator.web.sources.source_management import (
+    preview_source_change,
+    start_new_source_session_in_session,
 )
 from tests.web_test_support import prepare_web_test_data_root
 

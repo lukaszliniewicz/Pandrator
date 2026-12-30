@@ -18,6 +18,7 @@ from sqlalchemy import Table, create_engine, func, select
 from sqlalchemy.exc import SQLAlchemyError
 
 from pandrator.web.access.contracts import AccessDenied
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.accounts.auth_models import (
     BrowserAuthSession,
     PasswordResetGrant,
@@ -30,10 +31,9 @@ from pandrator.web.accounts.execution_actor import (
     execution_actor_scope,
 )
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.database import sqlite_url
+from pandrator.web.db.database import sqlite_url
+from pandrator.web.db.models import Job, JobActorRecord, JobEvent
 from pandrator.web.http_lifecycle import ApiGuards
-from pandrator.web.models import Job, JobActorRecord, JobEvent
 from tests.web_test_support import prepare_web_test_data_root
 
 ROOT = Path(__file__).resolve().parents[1]

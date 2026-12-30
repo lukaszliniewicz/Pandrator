@@ -14,9 +14,9 @@ from ..accounts.credential_resources import credential_workspace_clause
 from ..accounts.execution_actor import HostActor, UserActor, current_execution_actor
 from ..accounts.job_authorization import require_execution_actor_in_session
 from ..accounts.models import User, Workspace
-from ..job_execution import current_job_lease
-from ..models import Job, JobActorRecord
-from ..voice_execution_identity import voice_execution_workspace
+from ..db.job_execution import current_job_lease
+from ..db.models import Job, JobActorRecord
+from ..ownership.voice_execution_identity import voice_execution_workspace
 from .contracts import AccessDenied, ProjectAction
 from .project_visibility import workspace_authority
 

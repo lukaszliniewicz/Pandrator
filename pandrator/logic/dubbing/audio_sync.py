@@ -377,8 +377,8 @@ def _processed_frames_and_ms(path: Path, sample_rate_hz: int) -> tuple[int, int]
 
 
 def _streaming_audio_duration_ms(path: Path) -> int:
-    from pandrator.web.audio_assembly import pcm_duration_ms
-    from pandrator.web.media_process import probe_audio_stream
+    from pandrator.logic.media.audio_assembly import pcm_duration_ms
+    from pandrator.logic.media.media_process import probe_audio_stream
 
     try:
         return pcm_duration_ms(path)
@@ -396,7 +396,7 @@ def _speed_up_wav_streaming(
     ffmpeg_executable: str | None = None,
     cancel_event: threading.Event | None,
 ) -> None:
-    from pandrator.web.media_process import (
+    from pandrator.logic.media.media_process import (
         resolve_ffmpeg_executable,
         run_media_process,
     )
@@ -453,7 +453,7 @@ def _align_audio_blocks_streaming(
     progress: Callable[[int, int], None] | None = None,
     speech_frames: list[tuple[int, int]] | None = None,
 ) -> str:
-    from pandrator.web.audio_assembly import (
+    from pandrator.logic.media.audio_assembly import (
         AudioAssemblyPart,
         assemble_audio_plan,
         build_audio_assembly_plan,
@@ -492,7 +492,7 @@ def _align_audio_blocks_streaming(
         aligned_parts: list[AudioAssemblyPart] = []
         for index, block in enumerate(ordered_blocks):
             if cancel_event is not None and cancel_event.is_set():
-                from pandrator.web.media_process import MediaProcessCancelled
+                from pandrator.logic.media.media_process import MediaProcessCancelled
 
                 raise MediaProcessCancelled("Audio synchronization was canceled.")
             block_parts = [

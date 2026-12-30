@@ -6,10 +6,9 @@ from unittest.mock import patch
 
 from sqlalchemy import delete, event, select
 
-from pandrator.web import subtitle_media
-from pandrator.web.artifacts import ArtifactService
-from pandrator.web.database import Database
-from pandrator.web.models import (
+from pandrator.web.artifacts.artifacts import ArtifactService
+from pandrator.web.db.database import Database
+from pandrator.web.db.models import (
     Artifact,
     ArtifactEdge,
     Document,
@@ -18,10 +17,11 @@ from pandrator.web.models import (
     SegmentLineage,
     SubtitleEvidence,
 )
-from pandrator.web.schemas import SubtitleReviewRequest
-from pandrator.web.sessions import SessionService
-from pandrator.web.workflow_handlers import WorkflowHandlers
-from pandrator.web.workspace_settings import WorkspaceSettingsService
+from pandrator.web.http.schemas import SubtitleReviewRequest
+from pandrator.web.sessions.sessions import SessionService
+from pandrator.web.settings.workspace_settings import WorkspaceSettingsService
+from pandrator.web.subtitles import subtitle_media
+from pandrator.web.workflow.workflow_handlers import WorkflowHandlers
 from tests.web_test_support import SubtitleReviewService, prepare_web_test_data_root
 
 
@@ -226,7 +226,7 @@ class SubtitleReviewTests(unittest.TestCase):
     def test_a_trimmed_cue_end_moves_the_speech_plan_timing_signature(self):
         # A speech plan is fitted to passage windows, so a saved cue retime must
         # move those windows, and with them the plan's timing signature.
-        from pandrator.web.speech_plan_source import (
+        from pandrator.web.plans.speech_plan_source import (
             plan_source_compatibility,
             source_plan_settings,
             source_signatures,

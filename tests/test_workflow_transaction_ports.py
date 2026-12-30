@@ -12,14 +12,9 @@ from sqlalchemy import event, func, select, text
 from sqlalchemy.orm import Session
 
 from pandrator.logic.dubbing.srt_utils import parse_srt
-from pandrator.web.agentic_runs import (
-    AgenticRunStore,
-    operation_settings_snapshot,
-    stable_payload_hash,
-)
-from pandrator.web.artifacts import ArtifactService
-from pandrator.web.database import Database
-from pandrator.web.models import (
+from pandrator.web.artifacts.artifacts import ArtifactService
+from pandrator.web.db.database import Database
+from pandrator.web.db.models import (
     AgentRun,
     AgentStep,
     Artifact,
@@ -30,10 +25,15 @@ from pandrator.web.models import (
     SegmentLineage,
     UsageEvent,
 )
-from pandrator.web.pronunciations import PronunciationLibrary
-from pandrator.web.sessions import SessionService
-from pandrator.web.workflow_handlers import WorkflowHandlers
-from pandrator.web.workflow_srt_documents import store_srt_document_in_session
+from pandrator.web.jobs.agentic_runs import (
+    AgenticRunStore,
+    operation_settings_snapshot,
+    stable_payload_hash,
+)
+from pandrator.web.sessions.sessions import SessionService
+from pandrator.web.subtitles.workflow_srt_documents import store_srt_document_in_session
+from pandrator.web.voices.pronunciations import PronunciationLibrary
+from pandrator.web.workflow.workflow_handlers import WorkflowHandlers
 from tests.web_test_support import prepare_web_test_data_root
 
 CUES = "1\n00:00:00,000 --> 00:00:01,000\nHello.\n"

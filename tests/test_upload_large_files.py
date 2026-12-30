@@ -14,11 +14,12 @@ from unittest import mock
 
 import pytest
 
-from pandrator.web import api_server, uploads
-from pandrator.web import models as m
+from pandrator.web import api_server
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.upload_activity import UploadBusy, upload_activity
+from pandrator.web.artifacts import uploads
+from pandrator.web.artifacts.upload_activity import UploadBusy, upload_activity
+from pandrator.web.db import models as m
 from tests.test_loopback_proxy_trust import _serving
 from tests.test_upload_publication import workspace as workspace  # noqa: F401
 from tests.web_test_support import prepare_web_test_data_root
@@ -289,7 +290,7 @@ def _install(workspace, upload_ids):
 
     with (
         mock.patch.object(catalogue, "snapshot", return_value=({"services": services}, 0)),
-        mock.patch("pandrator.web.service_routes.requests.post", side_effect=post),
+        mock.patch("pandrator.web.providers.service_routes.requests.post", side_effect=post),
     ):
         response = client.post(
             "/api/v1/services/tts/xtts/models",

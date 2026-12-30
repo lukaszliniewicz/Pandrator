@@ -6,21 +6,21 @@ from pathlib import Path
 import pytest
 from sqlalchemy import select
 
-import pandrator.web.jobs as jobs_module
-from pandrator.web.credentials import SecretRedactor
-from pandrator.web.database import Database
-from pandrator.web.jobs import JobQueue, Worker
-from pandrator.web.model_base import as_utc
-from pandrator.web.models import (
+import pandrator.web.jobs.jobs as jobs_module
+from pandrator.web.credentials.credentials import SecretRedactor
+from pandrator.web.db.database import Database
+from pandrator.web.db.model_base import as_utc
+from pandrator.web.db.models import (
     Artifact,
     Document,
     DocumentRevision,
     JobEvent,
     Project,
 )
-from pandrator.web.sessions import SessionService
-from pandrator.web.source_document_reads import list_session_documents
-from pandrator.web.work import WorkService
+from pandrator.web.jobs.jobs import JobQueue, Worker
+from pandrator.web.jobs.work import WorkService
+from pandrator.web.sessions.sessions import SessionService
+from pandrator.web.sources.source_document_reads import list_session_documents
 from tests.web_test_support import prepare_web_test_data_root
 
 

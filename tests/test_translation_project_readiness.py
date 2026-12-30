@@ -7,11 +7,10 @@ from unittest.mock import patch
 import pytest
 from sqlalchemy import func, select
 
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.accounts.identity import initial_personal_workspace
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.job_identity import job_creation_ownership
-from pandrator.web.models import (
+from pandrator.web.db.models import (
     Artifact,
     Document,
     DocumentRevision,
@@ -22,9 +21,10 @@ from pandrator.web.models import (
     WorkspaceSetting,
     utcnow,
 )
-from pandrator.web.output_settings_snapshot import build_output_settings_snapshot
-from pandrator.web.project_readiness import enrich_project_payload
-from pandrator.web.translation_projects import get_project
+from pandrator.web.languages.project_readiness import enrich_project_payload
+from pandrator.web.languages.translation_projects import get_project
+from pandrator.web.ownership.job_identity import job_creation_ownership
+from pandrator.web.settings.output_settings_snapshot import build_output_settings_snapshot
 from tests.web_test_support import prepare_web_test_data_root
 
 

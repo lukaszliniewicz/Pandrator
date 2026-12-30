@@ -21,11 +21,10 @@ from sqlalchemy import select
 
 from pandrator.logic.audio_processor import _save_metadata_and_cover
 from pandrator.logic.ffprobe_answer import read_ffprobe_json
-from pandrator.web import plan_blocks
-from pandrator.web.artifacts import ArtifactService
-from pandrator.web.database import Database
-from pandrator.web.jobs import JobQueue
-from pandrator.web.models import (
+from pandrator.web.artifacts.artifacts import ArtifactService
+from pandrator.web.cast import plan_blocks
+from pandrator.web.db.database import Database
+from pandrator.web.db.models import (
     Artifact,
     ArtifactEdge,
     AudioTake,
@@ -37,16 +36,17 @@ from pandrator.web.models import (
     Segment,
     SessionRecord,
 )
-from pandrator.web.sessions import SessionService
-from pandrator.web.settings_policy import RevisionConflict, stable_hash
-from pandrator.web.workflow_handlers import WorkflowHandlers
-from pandrator.web.workspace import (
+from pandrator.web.generation.workspace import (
     OUTPUT_ASSEMBLY_ALGORITHM_VERSION,
     GenerationService,
     find_matching_output_assembly,
     output_assembly_settings_hash,
 )
-from pandrator.web.workspace_settings import WorkspaceSettingsService
+from pandrator.web.jobs.jobs import JobQueue
+from pandrator.web.sessions.sessions import SessionService
+from pandrator.web.settings.settings_policy import RevisionConflict, stable_hash
+from pandrator.web.settings.workspace_settings import WorkspaceSettingsService
+from pandrator.web.workflow.workflow_handlers import WorkflowHandlers
 from tests.web_test_support import prepare_web_test_data_root
 
 
@@ -336,7 +336,7 @@ class DurableOutputAssemblyTests(unittest.TestCase):
         self.assertEqual(240, len(AudioSegment.from_file(output_path)))
 
     def test_inline_export_assembly_uses_run_frozen_boundary(self):
-        from pandrator.web.speech_boundaries import freeze_boundaries
+        from pandrator.web.plans.speech_boundaries import freeze_boundaries
 
         ids = self._plan_with_takes()
         with self.database.session() as session:
@@ -677,7 +677,7 @@ class DurableOutputAssemblyTests(unittest.TestCase):
         if stamped:
             stored_snapshot["assembly_algorithm"] = OUTPUT_ASSEMBLY_ALGORITHM_VERSION
         with self.database.session() as session:
-            from pandrator.web.speech_boundaries import resolve_run_boundaries
+            from pandrator.web.plans.speech_boundaries import resolve_run_boundaries
 
             run = session.get(GenerationRun, run_id)
             stored_snapshot["speech_boundaries"] = resolve_run_boundaries(
@@ -853,7 +853,7 @@ class DurableOutputAssemblyTests(unittest.TestCase):
                 )
 
     def test_directed_events_follow_converted_and_cloned_audio_but_not_regeneration(self):
-        from pandrator.web.workflow_output_assembly import _directed_segments
+        from pandrator.web.exports.workflow_output_assembly import _directed_segments
 
         self._legacy_completed_run_assembly()
         with self.database.session() as session:
@@ -902,7 +902,7 @@ class DurableOutputAssemblyTests(unittest.TestCase):
             )
 
     def test_directed_events_come_from_the_run_that_spoke_the_take(self):
-        from pandrator.web.workflow_output_assembly import _directed_segments
+        from pandrator.web.exports.workflow_output_assembly import _directed_segments
 
         self._legacy_completed_run_assembly()
         with self.database.session() as session:
@@ -959,7 +959,7 @@ class DurableOutputAssemblyTests(unittest.TestCase):
     def test_directed_events_survive_a_copied_take(self):
         """A copied take keeps its authored events without the run that spoke it."""
 
-        from pandrator.web.recorded_speech_contracts import (
+        from pandrator.web.cast.recorded_speech_contracts import (
             PROVENANCE_KEY,
             project_recorded_snapshot,
         )
@@ -1550,7 +1550,7 @@ class DurableOutputAssemblyTests(unittest.TestCase):
                 )
 
         queued = self.generation.create_assembly(self.record.id)
-        with mock.patch("pandrator.web.audio_assembly.check_wav_output_limit") as wav_limit:
+        with mock.patch("pandrator.logic.media.audio_assembly.check_wav_output_limit") as wav_limit:
             result = WorkflowHandlers(self.database, self.paths).assemble_generation_output(
                 {"output_assembly_id": queued["id"]}, lambda *_args: None, threading.Event()
             )

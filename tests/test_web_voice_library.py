@@ -15,13 +15,13 @@ from sqlalchemy import select
 from sqlalchemy.exc import SAWarning
 
 from pandrator.logic import tts_handler
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.accounts.execution_actor import HostActor, execution_actor_scope
 from pandrator.web.accounts.identity import initial_personal_workspace
 from pandrator.web.api import create_app
-from pandrator.web.artifacts import ArtifactService, sha256_file
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.database import Database
-from pandrator.web.models import (
+from pandrator.web.artifacts.artifacts import ArtifactService, sha256_file
+from pandrator.web.db.database import Database
+from pandrator.web.db.models import (
     Artifact,
     ArtifactEdge,
     Job,
@@ -29,8 +29,8 @@ from pandrator.web.models import (
     VoiceSample,
     WorkspaceSetting,
 )
-from pandrator.web.voice_library import BUNDLED_VOICE_KEY
-from pandrator.web.workflow_handlers import WorkflowHandlers
+from pandrator.web.voices.voice_library import BUNDLED_VOICE_KEY
+from pandrator.web.workflow.workflow_handlers import WorkflowHandlers
 from tests.web_test_support import prepare_web_test_data_root
 
 
@@ -92,8 +92,8 @@ class VoiceLibraryApiTests(unittest.TestCase):
 
     @execution_actor_scope(HostActor("pandrator-cli"))
     def test_long_voice_sample_is_refused_for_audio_cpp_in_seconds(self):
-        from pandrator.web.voice_catalog import catalog_entries
-        from pandrator.web.voice_library import voice_payload
+        from pandrator.web.voices.voice_catalog import catalog_entries
+        from pandrator.web.voices.voice_library import voice_payload
 
         with tempfile.TemporaryDirectory() as directory:
             paths = prepare_web_test_data_root(directory)
@@ -630,7 +630,13 @@ class VoiceLibraryApiTests(unittest.TestCase):
         self.assertEqual(200, self.client.get("/api/v1/voices").status_code)
         extension = self.app.extensions["pandrator"]
         target = extension["paths"].voices / BUNDLED_VOICE_KEY / "sample.wav"
-        source = Path(__file__).resolve().parents[1] / "pandrator" / "web" / "sample_male_new.wav"
+        source = (
+            Path(__file__).resolve().parents[1]
+            / "pandrator"
+            / "web"
+            / "voices"
+            / "sample_male_new.wav"
+        )
         with extension["database"].session() as session:
             sample = session.scalar(
                 select(VoiceSample).where(VoiceSample.voice_id == BUNDLED_VOICE_KEY)
@@ -957,7 +963,9 @@ class VoiceLibraryApiTests(unittest.TestCase):
         def normalize(command, **_kwargs):
             Path(command[-1]).write_bytes(source_path.read_bytes())
 
-        with mock.patch("pandrator.web.workflow_voice.run_media_process", side_effect=normalize):
+        with mock.patch(
+            "pandrator.web.voices.workflow_voice.run_media_process", side_effect=normalize
+        ):
             result = extension["workflow_handlers"].normalize_voice_recording(
                 {
                     "voice_id": voice_id,
@@ -1415,7 +1423,7 @@ class InstallerAsrPreferenceTests(unittest.TestCase):
                     compute_backends=("cpu",),
                 )
                 with mock.patch(
-                    "pandrator.web.capabilities.probe_crispasr_runtime",
+                    "pandrator.web.providers.capabilities.probe_crispasr_runtime",
                     return_value=runtime,
                 ):
                     capabilities = client.get("/api/v1/capabilities").get_json()["stt"]
@@ -1455,7 +1463,7 @@ class InstallerAsrPreferenceTests(unittest.TestCase):
                     compute_backends=("vulkan", "cpu"),
                 )
                 with mock.patch(
-                    "pandrator.web.capabilities.probe_crispasr_runtime",
+                    "pandrator.web.providers.capabilities.probe_crispasr_runtime",
                     return_value=runtime,
                 ):
                     payload = client.get("/api/v1/capabilities").get_json()

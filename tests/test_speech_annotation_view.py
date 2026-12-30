@@ -3,7 +3,7 @@
 from types import SimpleNamespace
 from typing import Any, cast
 
-from pandrator.web.speech_annotation_view import (
+from pandrator.web.plans.speech_annotation_view import (
     annotation_view_by_segment,
     annotation_xml_by_segment,
 )

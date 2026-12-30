@@ -29,8 +29,8 @@ from pandrator.web.accounts.execution_actor import (
 )
 from pandrator.web.accounts.models import User, Workspace, WorkspaceMembership
 from pandrator.web.accounts.resource_grant_models import ApiTokenWorkspaceGrant
-from pandrator.web.model_base import new_id, utcnow
-from pandrator.web.models import ApiToken, Job, JobActorRecord, SessionRecord, WorkflowRun
+from pandrator.web.db.model_base import new_id, utcnow
+from pandrator.web.db.models import ApiToken, Job, JobActorRecord, SessionRecord, WorkflowRun
 from tests.test_generation_execution_policy import SCOPES, _lease, _lease_scope, credential
 from tests.test_generation_execution_policy import case as case
 from tests.test_generation_execution_policy import no_network as no_network

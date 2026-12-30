@@ -12,10 +12,10 @@ from unittest.mock import patch
 
 from sqlalchemy import func, select
 
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.artifacts import ArtifactService
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.models import (
+from pandrator.web.artifacts.artifacts import ArtifactService
+from pandrator.web.db.models import (
     GenerationPlan,
     GenerationPlanRevision,
     GenerationRun,
@@ -393,7 +393,7 @@ class WorkflowGenerationLanguagePreflightTests(unittest.TestCase):
                     }
                 before = self._counts()
                 with patch(
-                    "pandrator.web.performance_plans.ancestor_adopted_plan",
+                    "pandrator.web.plans.performance_plans.ancestor_adopted_plan",
                     return_value=notice if lineage_plan else None,
                 ) as lineage:
                     response = self._run_with_revision(session_id, revision_id)
@@ -577,10 +577,10 @@ class WorkflowGenerationLanguagePreflightTests(unittest.TestCase):
             # The freeze and identity pass run outside the writer, on the
             # revision that is still active then; only the start is fenced.
             patch(
-                "pandrator.web.speech_plan_workspace.freeze_speech_snapshot",
+                "pandrator.web.plans.speech_plan_workspace.freeze_speech_snapshot",
             ) as freeze,
             patch(
-                "pandrator.web.generation_audio_identity.plan_audio_identities",
+                "pandrator.web.plans.generation_audio_identity.plan_audio_identities",
                 return_value={},
             ),
         ):

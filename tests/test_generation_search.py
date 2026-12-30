@@ -7,10 +7,10 @@ import unittest
 
 from sqlalchemy import select
 
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.generation_search import literal_matches
-from pandrator.web.models import GenerationSegment
+from pandrator.web.db.models import GenerationSegment
+from pandrator.web.generation.generation_search import literal_matches
 
 
 class GenerationSearchTests(unittest.TestCase):

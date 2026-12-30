@@ -10,11 +10,11 @@ import pytest
 from sqlalchemy import select, update
 
 from pandrator.logic import llm_handler
-from pandrator.web import provider_settings
 from pandrator.web.accounts.models import User
-from pandrator.web.credential_identity import credential_namespace
-from pandrator.web.models import Provider, ProviderModel, utcnow
-from pandrator.web.provider_settings import build_llm_settings
+from pandrator.web.db.models import Provider, ProviderModel, utcnow
+from pandrator.web.ownership.credential_identity import credential_namespace
+from pandrator.web.providers import provider_settings
+from pandrator.web.providers.provider_settings import build_llm_settings
 from tests.test_provider_workspace_resolution import (
     ForbiddenEnvironment,
     ProviderCase,

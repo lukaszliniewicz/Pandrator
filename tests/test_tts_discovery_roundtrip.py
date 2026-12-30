@@ -10,7 +10,7 @@ from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from pandrator.logic import tts_endpoint_discovery, tts_handler
-from pandrator.web.settings_policy import adapt_runtime_settings
+from pandrator.web.settings.settings_policy import adapt_runtime_settings
 from tests.test_account_authentication_integration import case as case  # noqa: F401
 
 

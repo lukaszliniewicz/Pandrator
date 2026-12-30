@@ -7,11 +7,9 @@ from unittest.mock import patch
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.dispatch import DispatchError
-from pandrator.web.media_edit_dispatch import MediaEditDispatchRunService
-from pandrator.web.models import (
+from pandrator.web.db.models import (
     Artifact,
     ArtifactEdge,
     MediaEditDispatchBatch,
@@ -19,6 +17,8 @@ from pandrator.web.models import (
     MediaEditPlan,
     MediaEditPlanRevision,
 )
+from pandrator.web.dispatch.dispatch import DispatchError
+from pandrator.web.dispatch.media_edit_dispatch import MediaEditDispatchRunService
 from pandrator_mcp.clients.application import ApplicationClient
 from pandrator_mcp.credentials import CredentialResolver
 from pandrator_mcp.errors import PandratorMcpError, ToolFailure
@@ -776,8 +776,8 @@ if __name__ == "__main__":
     unittest.main()
 
     def test_cancel_route_answers_state_and_unblocks_source_change_and_purge(self):
-        from pandrator.web.session_purge import SessionPurgeService
-        from pandrator.web.source_management import assert_session_idle
+        from pandrator.web.sessions.session_purge import SessionPurgeService
+        from pandrator.web.sources.source_management import assert_session_idle
 
         fixture = _media_edit_fixture.MediaEditServiceTests()
         fixture.setUp()

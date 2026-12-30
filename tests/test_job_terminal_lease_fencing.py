@@ -10,11 +10,11 @@ from pathlib import Path
 import pytest
 from sqlalchemy import event, select
 
-from pandrator.web.database import Database
-from pandrator.web.jobs import JobQueue, Worker
-from pandrator.web.models import AgentRun, Job, JobEvent, utcnow
+from pandrator.web.db.database import Database
+from pandrator.web.db.models import AgentRun, Job, JobEvent, utcnow
+from pandrator.web.jobs.jobs import JobQueue, Worker
 from pandrator.web.projects.copy_contracts import PROJECT_COPY_JOB_KIND
-from pandrator.web.sessions import SessionService
+from pandrator.web.sessions.sessions import SessionService
 from tests.web_test_support import prepare_web_test_data_root
 
 

@@ -17,7 +17,7 @@ from pandrator.logic.dubbing import crispasr, transcription
 from pandrator.logic.dubbing import stt_language_detection as detection
 from pandrator.logic.dubbing.stt_backends import CrispASRRuntimeStatus, normalize_stt_backend
 from pandrator.logic.dubbing.stt_routing import STTRoutingError, resolve_stt_route
-from pandrator.web.stt_resources import stt_resource_keys
+from pandrator.web.jobs.stt_resources import stt_resource_keys
 
 READY = {
     key: {"installed": True, "version": "0.8.40", "cached": False}

@@ -6,14 +6,20 @@ from datetime import timedelta
 
 import pytest
 
-from pandrator.web.database import Database
-from pandrator.web.jobs import JobQueue, Worker
-from pandrator.web.models import GenerationPlan, GenerationPlanRevision, GenerationRun, Job, utcnow
-from pandrator.web.session_purge import SessionPurgeService
-from pandrator.web.sessions import SessionService
-from pandrator.web.workflow_generation_finalization import _record_first_pass_status
-from pandrator.web.workspace import GenerationService
-from pandrator.web.workspace_settings import WorkspaceSettingsService
+from pandrator.web.db.database import Database
+from pandrator.web.db.models import (
+    GenerationPlan,
+    GenerationPlanRevision,
+    GenerationRun,
+    Job,
+    utcnow,
+)
+from pandrator.web.generation.workflow_generation_finalization import _record_first_pass_status
+from pandrator.web.generation.workspace import GenerationService
+from pandrator.web.jobs.jobs import JobQueue, Worker
+from pandrator.web.sessions.session_purge import SessionPurgeService
+from pandrator.web.sessions.sessions import SessionService
+from pandrator.web.settings.workspace_settings import WorkspaceSettingsService
 from tests.web_test_support import prepare_web_test_data_root
 
 

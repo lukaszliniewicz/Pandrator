@@ -23,21 +23,23 @@ import pytest
 from sqlalchemy import select
 from waitress import wasyncore
 
-from pandrator.web import abandoned_requests, api_server, generation_rendering, plan_blocks
-from pandrator.web import generation_cast_runtime as cast_runtime
-from pandrator.web import models as m
-from pandrator.web.abandoned_requests import (
+from pandrator.web import api_server
+from pandrator.web.accounts.auth import BootstrapTokenStore
+from pandrator.web.accounts.execution_actor import execution_actor_scope
+from pandrator.web.api import create_app
+from pandrator.web.api_server import REQUEST_LOOKAHEAD, ReadDisconnectChannel
+from pandrator.web.cast import generation_cast_runtime as cast_runtime
+from pandrator.web.cast import generation_rendering, plan_blocks
+from pandrator.web.db import models as m
+from pandrator.web.http import abandoned_requests
+from pandrator.web.http.abandoned_requests import (
     RequestAbandoned,
     bind_disconnect_probe,
     raise_if_abandoned,
     reset_disconnect_probe,
 )
-from pandrator.web.accounts.execution_actor import execution_actor_scope
-from pandrator.web.api import create_app
-from pandrator.web.api_server import REQUEST_LOOKAHEAD, ReadDisconnectChannel
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.generation_audio_identity import AudioIdentityContext
-from pandrator.web.generation_performance_snapshot import performance_runtime_settings
+from pandrator.web.plans.generation_audio_identity import AudioIdentityContext
+from pandrator.web.plans.generation_performance_snapshot import performance_runtime_settings
 from tests.test_audio_identity_cost import (  # noqa: F401
     _add_matching_takes,
     case,

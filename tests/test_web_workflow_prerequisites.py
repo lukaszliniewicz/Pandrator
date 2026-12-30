@@ -21,10 +21,9 @@ from sqlalchemy.pool import Pool
 from pandrator.runtime import DataPaths
 from pandrator.web import cli
 from pandrator.web.accounts.identity import initial_personal_workspace
-from pandrator.web.credentials import database_reference
-from pandrator.web.database import SCHEMA_HEAD, Database
-from pandrator.web.legacy_migration import GENERATION_PROMOTION_VERSION
-from pandrator.web.models import (
+from pandrator.web.credentials.credentials import database_reference
+from pandrator.web.db.database import SCHEMA_HEAD, Database
+from pandrator.web.db.models import (
     Artifact,
     ArtifactEdge,
     Job,
@@ -38,13 +37,14 @@ from pandrator.web.models import (
     SourceAsset,
     StoredCredential,
 )
+from pandrator.web.jobs.workflow_fingerprints import _stage_settings_fingerprint
+from pandrator.web.legacy_migration import GENERATION_PROMOTION_VERSION
 from pandrator.web.projects.artifact_identity import resolve_artifact_ownership
 from pandrator.web.projects.identity import create_session_project
-from pandrator.web.settings_policy import BUILTIN_DEFAULTS, adapt_runtime_settings
-from pandrator.web.workflow_fingerprints import _stage_settings_fingerprint
-from pandrator.web.workflow_handlers import WorkflowHandlers
-from pandrator.web.workflow_prerequisites import WorkflowPrerequisiteService
-from pandrator.web.workspace_settings import WorkspaceSettingsService
+from pandrator.web.settings.settings_policy import BUILTIN_DEFAULTS, adapt_runtime_settings
+from pandrator.web.settings.workspace_settings import WorkspaceSettingsService
+from pandrator.web.workflow.workflow_handlers import WorkflowHandlers
+from pandrator.web.workflow.workflow_prerequisites import WorkflowPrerequisiteService
 from tests.web_test_support import prepare_web_test_data_root
 
 FINGERPRINT = {
@@ -54,13 +54,13 @@ FINGERPRINT = {
     "instructions": "",
 }
 EXECUTION_CONSTRUCTORS = (
-    "pandrator.web.workflow_handlers.ArtifactService",
-    "pandrator.web.media_edit.MediaEditService",
-    "pandrator.web.tts_providers.TtsProviderRegistry",
-    "pandrator.web.workflow_handlers.JobQueue",
-    "pandrator.web.quick_transcription.QuickTranscriptionService",
-    "pandrator.web.subtitle_evidence.SubtitleEvidenceService",
-    "pandrator.web.job_handler_domains.build_workflow_handler_registry",
+    "pandrator.web.workflow.workflow_handlers.ArtifactService",
+    "pandrator.web.media_edit.media_edit.MediaEditService",
+    "pandrator.web.providers.tts_providers.TtsProviderRegistry",
+    "pandrator.web.workflow.workflow_handlers.JobQueue",
+    "pandrator.web.transcription.quick_transcription.QuickTranscriptionService",
+    "pandrator.web.subtitles.subtitle_evidence.SubtitleEvidenceService",
+    "pandrator.web.workflow.job_handler_domains.build_workflow_handler_registry",
 )
 
 
@@ -226,7 +226,7 @@ def owner(request: pytest.FixtureRequest, graph: Graph) -> Iterator[Any]:
                 stack.enter_context(
                     patch(name, side_effect=AssertionError("execution graph constructed"))
                 )
-            module = importlib.import_module("pandrator.web.workflow_prerequisites")
+            module = importlib.import_module("pandrator.web.workflow.workflow_prerequisites")
             value = module.WorkflowPrerequisiteService(graph.database, graph.paths)
         yield value
 

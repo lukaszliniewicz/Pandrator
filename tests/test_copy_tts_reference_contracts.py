@@ -6,17 +6,17 @@ from uuid import UUID
 
 import pytest
 
-from pandrator.web.project_speech_references import (
+from pandrator.web.cast.project_speech_references import (
     normalize_speech_reference_binding,
     speech_reference_selector,
     speech_reference_selector_hash,
 )
-from pandrator.web.projects.copy_speech import (
+from pandrator.web.cast.speech_input_contracts import SpeechInputOwner
+from pandrator.web.project_copy.copy_speech import (
     freeze_tts_reference,
     remap_tts_reference,
     validate_speech_copy_graph,
 )
-from pandrator.web.speech_input_contracts import SpeechInputOwner
 
 WORKSPACE_ID = str(UUID(int=1))
 PROJECT_ID = str(UUID(int=2))

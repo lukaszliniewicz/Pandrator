@@ -7,7 +7,7 @@ from contextlib import contextmanager
 
 from pandrator.logic.model_acquisition import model_acquisition_scope
 
-from ..database import Database
+from ..db.database import Database
 from .administration import AdministratorRequired, require_execution_administrator_actor
 from .execution_actor import (
     ExecutionActor,

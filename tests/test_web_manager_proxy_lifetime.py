@@ -16,7 +16,11 @@ import requests
 from sqlalchemy.pool import Pool
 
 from pandrator.web.application_services import ApplicationServices
-from pandrator.web.manager_proxy import LocalManagerProxy, ManagerConnection, ManagerProxyError
+from pandrator.web.credentials.manager_proxy import (
+    LocalManagerProxy,
+    ManagerConnection,
+    ManagerProxyError,
+)
 from tests.web_test_support import prepare_web_test_data_root
 
 

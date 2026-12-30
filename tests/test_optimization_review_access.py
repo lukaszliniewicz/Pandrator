@@ -9,7 +9,7 @@ import pytest
 from sqlalchemy import delete, select
 
 from pandrator.web.accounts.models import User, Workspace, WorkspaceMembership
-from pandrator.web.models import Artifact, ArtifactEdge, new_id
+from pandrator.web.db.models import Artifact, ArtifactEdge, new_id
 from tests.test_job_access_routes import SCOPES, credential
 from tests.test_job_access_routes import case as case
 from tests.test_job_access_routes import no_network as no_network

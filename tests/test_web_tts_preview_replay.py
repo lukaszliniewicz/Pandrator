@@ -10,7 +10,7 @@ from flask.testing import FlaskClient
 from sqlalchemy import select
 
 from pandrator.web.api import create_app
-from pandrator.web.models import ApiIdempotency, Job
+from pandrator.web.db.models import ApiIdempotency, Job
 from tests.web_test_support import prepare_web_test_data_root
 
 PREVIEW = "/api/v1/services/tts/xtts/preview"

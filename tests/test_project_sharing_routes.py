@@ -9,8 +9,8 @@ from uuid import uuid4
 from authlib.oauth2.rfc7636 import create_s256_code_challenge
 from sqlalchemy import func, select
 
-from pandrator.web.models import AuditEvent, Project, SessionRecord
-from pandrator.web.project_sharing_schemas import (
+from pandrator.web.db.models import AuditEvent, Project, SessionRecord
+from pandrator.web.projects.project_sharing_schemas import (
     ProjectViewersResponse,
     ProjectViewingCandidatesResponse,
     SharedProjectsResponse,
@@ -132,7 +132,7 @@ def test_named_viewing_discovery_download_revocation_and_current_revision(case, 
 
     # Source trash hides the project from a guest while retaining the grant.
     with case.database.immediate_session() as session:
-        from pandrator.web.model_base import utcnow
+        from pandrator.web.db.model_base import utcnow
 
         session.get_one(SessionRecord, source.id).trashed_at = utcnow()
     assert reader.get(f"/api/v1/sessions/{source.id}").status_code == 404
@@ -281,7 +281,7 @@ def test_a_guest_of_one_project_does_not_learn_the_connected_services(case, monk
     )
     assert granted.status_code == 200, granted.get_json()
     monkeypatch.setattr(
-        "pandrator.web.transcription_readiness_routes.stt_catalogue_snapshot",
+        "pandrator.web.transcription.transcription_readiness_routes.stt_catalogue_snapshot",
         lambda *_args, **_kwargs: (
             {
                 "services": [

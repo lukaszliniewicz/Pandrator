@@ -41,7 +41,7 @@ check-web-contract = "python scripts/generate_web_contract.py && npm --prefix we
 generate-requirements = "python scripts/generate_requirements.py"
 check-requirements = "python scripts/generate_requirements.py --check"
 check-docs = "python scripts/check_docs.py"
-lint = "ruff check ."
+lint = "ruff check . && ruff format --check ."
 typecheck = "python scripts/check_types.py"
 dead-code = "python scripts/check_unused.py"
 quality = { depends-on = ["lint", "typecheck", "dead-code"] }

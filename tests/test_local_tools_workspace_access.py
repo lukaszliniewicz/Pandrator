@@ -16,8 +16,6 @@ from pydub import AudioSegment
 from sqlalchemy import event, func, select
 
 from pandrator.logic import rvc_handler
-from pandrator.web import models as m
-from pandrator.web import workflow_voice
 from pandrator.web.access.artifact_policy import ArtifactNotFound
 from pandrator.web.access.contracts import AccessDenied, WorkspaceNotFound
 from pandrator.web.access.local_tools_policy import (
@@ -27,6 +25,7 @@ from pandrator.web.access.local_tools_policy import (
     require_local_tool_inputs,
     require_local_tool_workspace,
 )
+from pandrator.web.accounts.auth import ALL_SCOPES
 from pandrator.web.accounts.execution_actor import (
     HostActor,
     actor_from_principal,
@@ -36,10 +35,11 @@ from pandrator.web.accounts.execution_actor import (
 from pandrator.web.accounts.identity import initial_personal_workspace
 from pandrator.web.accounts.models import Workspace
 from pandrator.web.accounts.resource_grant_models import ApiTokenWorkspaceGrant
-from pandrator.web.auth import ALL_SCOPES
-from pandrator.web.job_execution import current_job_lease
-from pandrator.web.jobs import Worker
-from pandrator.web.model_base import new_id
+from pandrator.web.db import models as m
+from pandrator.web.db.job_execution import current_job_lease
+from pandrator.web.db.model_base import new_id
+from pandrator.web.jobs.jobs import Worker
+from pandrator.web.voices import workflow_voice
 from tests.test_account_authentication_integration import current_browser_principal
 from tests.test_collaboration_authentication import new_account
 from tests.test_evidence_access_routes import body, headers

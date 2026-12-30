@@ -11,11 +11,11 @@ from unittest.mock import patch
 from pydub import AudioSegment
 from sqlalchemy import func, select
 
-from pandrator.web import models as m
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.jobs import Worker
-from pandrator.web.workflow_resolution import resolve_workflow_stage_in_session
+from pandrator.web.db import models as m
+from pandrator.web.jobs.jobs import Worker
+from pandrator.web.workflow.workflow_resolution import resolve_workflow_stage_in_session
 
 QWEN = "qwen3_tts_1_7b_base_q8_0"
 BREEZE = "breeze_tts_2_q8_0"
@@ -71,7 +71,7 @@ class SpeechPlanSettingsTests(unittest.TestCase):
         )
         with self.services["database"].session() as session:
             record = session.get(m.SessionRecord, self.session_id)
-            from pandrator.web.artifact_selection import choose_artifact
+            from pandrator.web.artifacts.artifact_selection import choose_artifact
 
             choose_artifact(session, self.session_id, "clean_source", source.id)
             record.source_language = "en"
@@ -233,7 +233,7 @@ class SpeechPlanSettingsTests(unittest.TestCase):
     def test_the_language_check_reads_in_the_callers_snapshot(self):
         seen = []
         with patch(
-            "pandrator.web.workflow_resolution.validate_generation_language_payload_for_session",
+            "pandrator.web.workflow.workflow_resolution.validate_generation_language_payload_for_session",
             side_effect=lambda session, _payload: seen.append(session),
         ):
             with self.services["database"].snapshot_session() as session:

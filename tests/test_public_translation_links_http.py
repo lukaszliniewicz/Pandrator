@@ -12,9 +12,9 @@ from sqlalchemy import func, select
 
 from pandrator.web.access.contracts import AccessContext
 from pandrator.web.accounts.execution_actor import actor_from_principal, execution_actor_scope
-from pandrator.web.models import Artifact, Document, DocumentRevision
-from pandrator.web.public_link_http import cookie_name
+from pandrator.web.db.models import Artifact, Document, DocumentRevision
 from pandrator.web.public_links.models import ProjectLinkSubmission
+from pandrator.web.public_links.public_link_http import cookie_name
 from tests.test_account_authentication_integration import case as case  # noqa: F401
 from tests.test_account_authentication_integration import current_browser_principal
 from tests.web_test_support import save_passage_review

@@ -16,17 +16,17 @@ import pymupdf as fitz
 import pytest
 from sqlalchemy import event, func, select
 
-from pandrator.web import models as m
-from pandrator.web import pdf_editor, pdf_publication
 from pandrator.web.access.contracts import AccessDenied
 from pandrator.web.access.pdf_edit_policy import PdfEditInput, require_pdf_edit_access
 from pandrator.web.access.session_policy import SessionNotFound
 from pandrator.web.accounts.execution_actor import HostActor, execution_actor_scope
 from pandrator.web.accounts.models import WorkspaceMembership
 from pandrator.web.accounts.resource_grant_models import ApiTokenWorkspaceGrant
-from pandrator.web.job_execution import current_job_lease
+from pandrator.web.db import models as m
+from pandrator.web.db.job_execution import current_job_lease
 from pandrator.web.projects.models import ProjectMembership
-from pandrator.web.workflow_handlers import WorkflowHandlers
+from pandrator.web.sources import pdf_editor, pdf_publication
+from pandrator.web.workflow.workflow_handlers import WorkflowHandlers
 from tests.test_account_authentication_integration import case as case  # noqa: F401
 from tests.test_provider_workspace_access import no_network as no_network  # noqa: F401
 from tests.test_source_library_workspace_http import library as library  # noqa: F401

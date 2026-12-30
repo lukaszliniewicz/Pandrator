@@ -27,9 +27,9 @@ from pandrator.web.accounts.resource_grant_models import (
 )
 from pandrator.web.accounts.workspace_commands import WorkspaceCommands
 from pandrator.web.accounts.workspace_queries import WorkspaceQueries
-from pandrator.web.database import Database
-from pandrator.web.model_base import new_id, utcnow
-from pandrator.web.models import ApiToken, AppSetting, Base
+from pandrator.web.db.database import Database
+from pandrator.web.db.model_base import new_id, utcnow
+from pandrator.web.db.models import ApiToken, AppSetting, Base
 from pandrator.web.projects.models import Project, ProjectMembership
 
 T = TypeVar("T")

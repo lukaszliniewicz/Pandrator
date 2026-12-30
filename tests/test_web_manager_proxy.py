@@ -9,9 +9,9 @@ from unittest import mock
 import psutil
 import requests
 
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.manager_proxy import (
+from pandrator.web.credentials.manager_proxy import (
     LocalManagerProxy,
     ManagerConnection,
     ManagerProxyError,
@@ -195,7 +195,7 @@ class LocalManagerProxyTests(unittest.TestCase):
             ),
             mock.patch.object(requests.Session, "request", new=request),
             mock.patch(
-                "pandrator.web.manager_proxy.monotonic",
+                "pandrator.web.credentials.manager_proxy.monotonic",
                 side_effect=lambda: clock[0],
             ),
         ):

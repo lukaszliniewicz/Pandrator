@@ -17,12 +17,12 @@ from pandrator.logic.preparation_control import (
     PreparationStopped,
     preparation_control,
 )
-from pandrator.web.artifacts import ArtifactService
-from pandrator.web.database import Database
-from pandrator.web.jobs import JobQueue, Worker
-from pandrator.web.sessions import SessionService
-from pandrator.web.workflow_handlers import WorkflowHandlers
-from pandrator.web.workflow_source import segment_narration
+from pandrator.web.artifacts.artifacts import ArtifactService
+from pandrator.web.db.database import Database
+from pandrator.web.jobs.jobs import JobQueue, Worker
+from pandrator.web.sessions.sessions import SessionService
+from pandrator.web.workflow.workflow_handlers import WorkflowHandlers
+from pandrator.web.workflow.workflow_source import segment_narration
 from tests.web_test_support import prepare_web_test_data_root
 
 

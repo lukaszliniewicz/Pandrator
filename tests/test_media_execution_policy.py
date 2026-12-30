@@ -28,9 +28,9 @@ from pandrator.web.accounts.models import User
 from pandrator.web.accounts.resource_grant_models import (
     AutomationClientProjectGrant,
 )
-from pandrator.web.job_execution import current_job_lease
-from pandrator.web.model_base import new_id, utcnow
-from pandrator.web.models import (
+from pandrator.web.db.job_execution import current_job_lease
+from pandrator.web.db.model_base import new_id, utcnow
+from pandrator.web.db.models import (
     ApiToken,
     Artifact,
     AutomationClient,

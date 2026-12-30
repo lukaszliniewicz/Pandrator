@@ -14,15 +14,15 @@ from unittest.mock import patch
 
 from sqlalchemy import func, select
 
-from pandrator.web import models as m
-from pandrator.web import plan_blocks
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.generation_audio_identity import IDENTITY_KEY, AudioIdentityContext
+from pandrator.web.cast import plan_blocks
+from pandrator.web.db import models as m
+from pandrator.web.plans.generation_audio_identity import IDENTITY_KEY, AudioIdentityContext
+from pandrator.web.plans.speech_plan_audio_reuse import inherit_rebuilt_plan_audio
+from pandrator.web.plans.speech_plan_preparation import run_speech_preparation
 from pandrator.web.projects.artifact_identity import resolve_artifact_ownership
-from pandrator.web.speech_plan_audio_reuse import inherit_rebuilt_plan_audio
-from pandrator.web.speech_plan_preparation import run_speech_preparation
-from pandrator.web.tts_optimization import OptimizationUsage
+from pandrator.web.providers.tts_optimization import OptimizationUsage
 
 SRT = (
     "1\n00:00:01,000 --> 00:00:03,000\nFirst cue.\n\n"
@@ -876,7 +876,7 @@ class SpeechPlanAudioReuseTests(unittest.TestCase):
             extra_settings={},
         )
         with patch(
-            "pandrator.web.generation_audio_identity.AudioIdentityContext",
+            "pandrator.web.plans.generation_audio_identity.AudioIdentityContext",
             side_effect=RuntimeError("identity unavailable"),
         ):
             receipt = self._inherit(case)
@@ -1188,7 +1188,7 @@ class SpeechPlanAudioReuseTests(unittest.TestCase):
             ), "fake/model"
 
         with patch(
-            "pandrator.web.speech_plan_preparation.build_llm_settings",
+            "pandrator.web.plans.speech_plan_preparation.build_llm_settings",
             side_effect=model_settings,
         ):
             queued = prepare_request()
@@ -1209,10 +1209,10 @@ class SpeechPlanAudioReuseTests(unittest.TestCase):
 
         with (
             patch(
-                "pandrator.web.speech_plan_preparation.build_llm_settings",
+                "pandrator.web.plans.speech_plan_preparation.build_llm_settings",
                 side_effect=model_settings,
             ),
-            patch("pandrator.web.tts_optimization.optimize_texts", side_effect=optimize),
+            patch("pandrator.web.providers.tts_optimization.optimize_texts", side_effect=optimize),
         ):
             prepared = run_speech_preparation(
                 self.services["workflow_handlers"],
@@ -1477,7 +1477,7 @@ class SpeechPlanAudioReuseTests(unittest.TestCase):
 
         with self.database.session() as session:
             with patch(
-                "pandrator.web.generation_audio_identity.AudioIdentityContext",
+                "pandrator.web.plans.generation_audio_identity.AudioIdentityContext",
                 RecordingContext,
             ):
                 receipt = inherit_rebuilt_plan_audio(
@@ -1661,7 +1661,7 @@ class SpeechPlanAudioReuseTests(unittest.TestCase):
 
         with self.database.session() as session:
             with patch(
-                "pandrator.web.generation_audio_identity.AudioIdentityContext",
+                "pandrator.web.plans.generation_audio_identity.AudioIdentityContext",
                 RecordingContext,
             ):
                 receipt = inherit_rebuilt_plan_audio(

@@ -8,8 +8,8 @@ from unittest.mock import patch
 import pytest
 from flask import Flask
 
-from pandrator.web import manager_proxy
-from pandrator.web.manager_proxy import LocalManagerProxy, ManagerConnection
+from pandrator.web.credentials import manager_proxy
+from pandrator.web.credentials.manager_proxy import LocalManagerProxy, ManagerConnection
 from tests.test_web_manager_proxy_lifetime import LocalHttp
 from tests.test_web_manager_proxy_lifetime import local_http as local_http
 

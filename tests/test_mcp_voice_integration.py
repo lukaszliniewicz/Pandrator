@@ -14,10 +14,10 @@ from unittest.mock import patch
 from mcp import Client
 from werkzeug.serving import make_server
 
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.jobs import Worker
-from pandrator.web.models import Artifact, SessionRecord, Voice
+from pandrator.web.db.models import Artifact, SessionRecord, Voice
+from pandrator.web.jobs.jobs import Worker
 from pandrator_mcp.clients.application import ApplicationClient
 from pandrator_mcp.clients.manager_gateway import ManagerUnavailableGateway
 from pandrator_mcp.context import McpRuntime
@@ -433,7 +433,7 @@ def test_mcp_voice_and_session_lifecycle_reaches_native_http_routes():
                 assert source_path.exists()
 
         with patch(
-            "pandrator.web.tts_providers.TtsCatalogueService.snapshot",
+            "pandrator.web.providers.tts_providers.TtsCatalogueService.snapshot",
             return_value=(provider_catalog, 1),
         ):
             asyncio.run(exercise())

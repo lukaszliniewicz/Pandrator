@@ -18,7 +18,7 @@ from ..access.contracts import (
 from ..access.project_policy import require_project_access, visible_project_ids_statement
 from ..accounts.auth_models import UserCredential
 from ..accounts.models import User, WorkspaceMembership
-from ..models import SessionRecord
+from ..db.models import SessionRecord
 from .models import Project, ProjectMembership
 from .sharing_contracts import project_sharing_error
 

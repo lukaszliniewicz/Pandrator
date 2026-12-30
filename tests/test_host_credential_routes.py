@@ -8,10 +8,10 @@ from unittest.mock import Mock
 import pytest
 from sqlalchemy import select
 
-from pandrator.web import credentials
 from pandrator.web.accounts.auth_models import UserCredential
 from pandrator.web.accounts.models import Workspace
-from pandrator.web.models import Provider
+from pandrator.web.credentials import credentials
+from pandrator.web.db.models import Provider
 from tests.test_account_authentication_integration import (
     AuthCase,
 )

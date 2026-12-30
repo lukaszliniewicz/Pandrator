@@ -9,20 +9,20 @@ import pytest
 import requests
 from sqlalchemy import event, select
 
-from pandrator.web import models as m
-from pandrator.web import plan_blocks
 from pandrator.web.accounts.execution_actor import execution_actor_scope
-from pandrator.web.generation_audio_identity import AudioIdentityContext
-from pandrator.web.generation_cast_runtime import (
+from pandrator.web.cast import plan_blocks
+from pandrator.web.cast.generation_cast_runtime import (
     cast_resolution_key,
     resolve_project_cast_binding,
     segment_render_parts,
 )
-from pandrator.web.generation_performance_snapshot import performance_runtime_settings
-from pandrator.web.generation_recast import prepare_recast
-from pandrator.web.jobs import Worker
-from pandrator.web.project_settings_policy import public_project_settings
-from pandrator.web.speech_input_contracts import PROJECT_SPEECH_INPUT_KEY
+from pandrator.web.cast.speech_input_contracts import PROJECT_SPEECH_INPUT_KEY
+from pandrator.web.db import models as m
+from pandrator.web.generation.generation_recast import prepare_recast
+from pandrator.web.jobs.jobs import Worker
+from pandrator.web.plans.generation_audio_identity import AudioIdentityContext
+from pandrator.web.plans.generation_performance_snapshot import performance_runtime_settings
+from pandrator.web.settings.project_settings_policy import public_project_settings
 from tests.test_evidence_access_routes import body, headers
 from tests.test_project_tts_retention import case as case  # noqa: F401
 from tests.test_project_tts_retention import design as design  # noqa: F401
@@ -226,7 +226,7 @@ def test_registered_shared_cast_keeps_two_versions_after_source_deletion(
             lambda *_a, **_k: pytest.fail("Saved cast reached the mutable library materializer"),
         )
         monkeypatch.setattr(
-            "pandrator.web.generation_audio_identity.voice_reference_index",
+            "pandrator.web.plans.generation_audio_identity.voice_reference_index",
             lambda *_a, **_k: pytest.fail("Saved cast built a mutable library index"),
         )
         assert g.worker.run_once()
@@ -298,7 +298,7 @@ def test_partial_recast_retains_unselected_historical_cast_recording(cast_projec
     body(cast_write(p, c.cast, revision=2, key="reassign-selected-character"))
     actor, _token = api_actor(r.f.case, r.f.users.alice_id, r.f.users.workspace_id)
     monkeypatch.setattr(
-        "pandrator.web.generation_audio_identity.voice_reference_index",
+        "pandrator.web.plans.generation_audio_identity.voice_reference_index",
         lambda *_a, **_k: pytest.fail("Retained recast indexed the deleted source library"),
     )
     with execution_actor_scope(actor):

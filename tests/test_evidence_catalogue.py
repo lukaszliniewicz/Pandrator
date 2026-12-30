@@ -15,7 +15,7 @@ from pandrator.web.accounts.auth_models import UserCredential
 from pandrator.web.accounts.credential_resources import CredentialResources
 from pandrator.web.accounts.models import Workspace, WorkspaceMembership
 from pandrator.web.accounts.resource_grant_models import ApiTokenWorkspaceGrant
-from pandrator.web.models import Provider, ProviderModel
+from pandrator.web.db.models import Provider, ProviderModel
 from tests.test_account_authentication_integration import case as case  # noqa: F401
 from tests.test_collaboration_authentication import PASSWORD, enable, new_account
 from tests.test_provider_workspace_routes import provider_case as provider_case  # noqa: F401
@@ -45,8 +45,12 @@ def _stub_readiness(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
         calls["catalogues"].append({"session_id": session_id, "workspace_id": workspace_id})
         return {"profiles": []}, 1
 
-    monkeypatch.setattr("pandrator.web.subtitle_evidence._cached_stt_backend_statuses", local_probe)
-    monkeypatch.setattr("pandrator.web.subtitle_evidence.stt_catalogue_snapshot", catalogue)
+    monkeypatch.setattr(
+        "pandrator.web.subtitles.subtitle_evidence._cached_stt_backend_statuses", local_probe
+    )
+    monkeypatch.setattr(
+        "pandrator.web.subtitles.subtitle_evidence.stt_catalogue_snapshot", catalogue
+    )
     return calls
 
 

@@ -13,11 +13,11 @@ from unittest.mock import patch
 from pydub import AudioSegment
 from sqlalchemy import select
 
-from pandrator.web import models as m
-from pandrator.web import plan_blocks
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.generation_audio_identity import (
+from pandrator.web.cast import plan_blocks
+from pandrator.web.db import models as m
+from pandrator.web.plans.generation_audio_identity import (
     IDENTITY_KEY,
     AudioIdentityContext,
     _material_settings,
@@ -26,10 +26,14 @@ from pandrator.web.generation_audio_identity import (
     plan_audio_identities,
     stored_take_reuse_reason,
 )
+from pandrator.web.plans.speech_plan_audio_reuse import inherit_rebuilt_plan_audio
 from pandrator.web.projects.artifact_identity import resolve_artifact_ownership
-from pandrator.web.settings_policy import BUILTIN_DEFAULTS, adapt_runtime_settings, stable_hash
-from pandrator.web.speech_plan_audio_reuse import inherit_rebuilt_plan_audio
-from pandrator.web.tts_providers import TtsCapabilities
+from pandrator.web.providers.tts_providers import TtsCapabilities
+from pandrator.web.settings.settings_policy import (
+    BUILTIN_DEFAULTS,
+    adapt_runtime_settings,
+    stable_hash,
+)
 
 OVERRIDE = {
     "tts": {

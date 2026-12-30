@@ -8,7 +8,7 @@ from pydub import AudioSegment
 
 from pandrator.logic import speech_performance, tts_handler
 from pandrator.logic.speech_performance import compile_performance, resolve_capabilities
-from pandrator.web.generation_rendering import build_render_parts
+from pandrator.web.cast.generation_rendering import build_render_parts
 
 
 def test_synthesis_preserves_scoped_whitespace_at_voice_boundaries(monkeypatch):

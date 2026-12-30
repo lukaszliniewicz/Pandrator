@@ -4,8 +4,8 @@ import tempfile
 import unittest
 from types import SimpleNamespace
 
-from pandrator.web.database import Database
-from pandrator.web.web_research import (
+from pandrator.web.db.database import Database
+from pandrator.web.sources.web_research import (
     JinaResearchProvider,
     PersistentResearchCache,
     ResearchAgentConfig,

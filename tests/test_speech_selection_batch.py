@@ -2,10 +2,11 @@
 
 from sqlalchemy import select
 
-from pandrator.web import models as m
-from pandrator.web import performance_entries, plan_blocks, speech_sound_cues
-from pandrator.web.sound_project_commands import write_version
-from pandrator.web.sound_project_models import ProjectSoundCue, ProjectSoundPlan
+from pandrator.web.cast import plan_blocks
+from pandrator.web.db import models as m
+from pandrator.web.plans import performance_entries, speech_sound_cues
+from pandrator.web.sounds.sound_project_commands import write_version
+from pandrator.web.sounds.sound_project_models import ProjectSoundCue, ProjectSoundPlan
 from tests.test_performance_plans import case as case  # noqa: PLC0414
 from tests.test_performance_plans import create
 

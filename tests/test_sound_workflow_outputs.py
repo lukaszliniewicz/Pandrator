@@ -15,8 +15,8 @@ import pytest
 from sqlalchemy import func, select
 
 from pandrator.web.api import create_app
-from pandrator.web.artifacts import link_or_copy
-from pandrator.web.models import (
+from pandrator.web.artifacts.artifacts import link_or_copy
+from pandrator.web.db.models import (
     Artifact,
     AudioTake,
     GenerationPlan,
@@ -25,14 +25,14 @@ from pandrator.web.models import (
     SessionRecord,
     SoundVariant,
 )
+from pandrator.web.jobs.workflow_output_context import OutputWorkflowContext
 from pandrator.web.projects.identity import create_session_project
-from pandrator.web.sound_project_models import ProjectSoundCue, ProjectSoundPlan
-from pandrator.web.sound_workflow_outputs import (
+from pandrator.web.sounds.sound_project_models import ProjectSoundCue, ProjectSoundPlan
+from pandrator.web.sounds.sound_workflow_outputs import (
     finish_sound_assembly,
     has_output_sounds,
     render_output_sounds,
 )
-from pandrator.web.workflow_output_context import OutputWorkflowContext
 
 
 @pytest.fixture(scope="module")

@@ -12,16 +12,16 @@ import pytest
 from sqlalchemy import select
 
 from pandrator.web.access.contracts import AccessContext
+from pandrator.web.accounts.audit import AuditService
+from pandrator.web.accounts.auth import AuthService
 from pandrator.web.accounts.auth_contracts import ALL_SCOPES
 from pandrator.web.accounts.auth_models import UserCredential
 from pandrator.web.accounts.execution_actor import UserActor
 from pandrator.web.accounts.models import User, Workspace, WorkspaceMembership
-from pandrator.web.audit import AuditService
-from pandrator.web.auth import AuthService
-from pandrator.web.credentials import SecretRedactor
-from pandrator.web.database import Database
-from pandrator.web.model_base import Base, new_id
-from pandrator.web.models import (
+from pandrator.web.credentials.credentials import SecretRedactor
+from pandrator.web.db.database import Database
+from pandrator.web.db.model_base import Base, new_id
+from pandrator.web.db.models import (
     Artifact,
     Document,
     DocumentRevision,
@@ -29,8 +29,8 @@ from pandrator.web.models import (
     SessionStageSelection,
 )
 from pandrator.web.projects.models import Project
-from pandrator.web.public_link_http import request_allowed
 from pandrator.web.public_links.contracts import PublicLinkError
+from pandrator.web.public_links.public_link_http import request_allowed
 from pandrator.web.public_links.service import PublicLinkService
 
 VERIFY_ROOT = (
@@ -179,7 +179,7 @@ class FakeCatalogue:
         self.settings_calls = []
 
     def _settings(self, *, db_session, workspace_id):
-        from pandrator.web.tts_catalogue_service import TtsCatalogueService
+        from pandrator.web.providers.tts_catalogue_service import TtsCatalogueService
 
         captured = TtsCatalogueService._settings_in_session(db_session, workspace_id=workspace_id)
         self.settings_calls.append((workspace_id, captured))
@@ -201,7 +201,7 @@ def services_for(case: Case, records):
     from types import SimpleNamespace
 
     from pandrator.runtime import DataPaths
-    from pandrator.web.workspace_settings import WorkspaceSettingsService
+    from pandrator.web.settings.workspace_settings import WorkspaceSettingsService
 
     return SimpleNamespace(
         database=case.database,
@@ -213,7 +213,7 @@ def services_for(case: Case, records):
 
 def seed_settings(case: Case):
     from pandrator.web.accounts.models import Workspace
-    from pandrator.web.models import SessionSetting, WorkspaceSetting
+    from pandrator.web.db.models import SessionSetting, WorkspaceSetting
 
     configurations = [
         {
@@ -444,7 +444,7 @@ def test_foreign_review_and_normal_contexts_deny_before_catalogue(case: Case, ma
 def test_missing_model_service_and_effective_default_preserve_availability(
     case: Case, manager
 ) -> None:
-    from pandrator.web.models import SessionSetting
+    from pandrator.web.db.models import SessionSetting
     from pandrator.web.public_links.resources import project_link_catalogue
 
     seed_settings(case)
@@ -478,7 +478,7 @@ def test_missing_model_service_and_effective_default_preserve_availability(
 def test_stt_approved_projection_filters_service_model_and_local_auto_is_empty(
     case: Case, manager, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from pandrator.web.models import SessionSetting
+    from pandrator.web.db.models import SessionSetting
     from pandrator.web.public_links import resources
 
     seed_settings(case)
@@ -542,9 +542,9 @@ def test_real_approved_helpers_never_resolve_credentials_probe_or_discover(
 ) -> None:
     from types import SimpleNamespace
 
-    from pandrator.web import stt_providers, tts_catalogue_service
+    from pandrator.web.providers import stt_providers, tts_catalogue_service
+    from pandrator.web.providers.tts_catalogue_service import TtsCatalogueService
     from pandrator.web.public_links.resources import project_link_catalogue
-    from pandrator.web.tts_catalogue_service import TtsCatalogueService
 
     seed_settings(case)
     services = services_for(case, [])

@@ -16,16 +16,16 @@ import pytest
 from pydub.generators import Sine
 from sqlalchemy import func, select, update
 
-from pandrator.web import models as m
-from pandrator.web import performance_plans as plans
-from pandrator.web import plan_blocks
-from pandrator.web.block_content import PAUSE_BEFORE_OVERRIDE_KEY
-from pandrator.web.generation_review import revision_history
-from pandrator.web.plan_revision_operations import written_by_an_edit
-from pandrator.web.project_speech_references import (
+from pandrator.web.cast import plan_blocks
+from pandrator.web.cast.project_speech_references import (
     get_project_speech_reference,
     put_project_speech_reference,
 )
+from pandrator.web.db import models as m
+from pandrator.web.db.block_content import PAUSE_BEFORE_OVERRIDE_KEY
+from pandrator.web.generation.generation_review import revision_history
+from pandrator.web.plans import performance_plans as plans
+from pandrator.web.plans.plan_revision_operations import written_by_an_edit
 from tests.test_performance_plans import (
     _adopted,
     _adopted_xml,
@@ -881,8 +881,8 @@ def _fresh_session(case, name):
 
 
 def test_a_plan_stored_twice_is_judged_as_a_plan_stored_once(case):
-    from pandrator.web.audiobook_generation_preparation import _preservation_reason
-    from pandrator.web.workflow_generation_binding import _subtitle_plan_state
+    from pandrator.web.generation.audiobook_generation_preparation import _preservation_reason
+    from pandrator.web.generation.workflow_generation_binding import _subtitle_plan_state
 
     records = [{"text": text} for text in SENTENCES]
     judged = {}

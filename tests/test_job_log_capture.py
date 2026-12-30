@@ -12,10 +12,10 @@ from unittest.mock import Mock
 
 import pytest
 
-from pandrator.web import jobs
-from pandrator.web.database import Database
-from pandrator.web.jobs import JobQueue, Worker, _capture_job_logs, _JobLogHandler
-from pandrator.web.models import Job, utcnow
+from pandrator.web.db.database import Database
+from pandrator.web.db.models import Job, utcnow
+from pandrator.web.jobs import jobs
+from pandrator.web.jobs.jobs import JobQueue, Worker, _capture_job_logs, _JobLogHandler
 from tests.web_test_support import prepare_web_test_data_root
 
 

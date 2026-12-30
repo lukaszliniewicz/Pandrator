@@ -18,20 +18,21 @@ from sqlalchemy import select
 
 from pandrator.logic.speech_markup import parse_speech_markup
 from pandrator.logic.speech_performance import content_hash, validate_annotation
-from pandrator.web import models as m
-from pandrator.web import performance_entries, plan_blocks
-from pandrator.web import performance_plans as plans
-from pandrator.web import performance_validity as validity
-from pandrator.web.generation_audio_identity import IDENTITY_KEY, AudioIdentityContext
-from pandrator.web.generation_performance_snapshot import (
+from pandrator.web.cast import plan_blocks
+from pandrator.web.cast.speech_annotation_records import normalized_record, record_markup
+from pandrator.web.db import models as m
+from pandrator.web.plans import performance_entries
+from pandrator.web.plans import performance_plans as plans
+from pandrator.web.plans import performance_validity as validity
+from pandrator.web.plans.generation_audio_identity import IDENTITY_KEY, AudioIdentityContext
+from pandrator.web.plans.generation_performance_snapshot import (
     frozen_semantic_contexts,
     refuse_review_segments,
     segment_performance_settings,
 )
-from pandrator.web.performance_validity import REVIEW_MESSAGE, fit_entry
+from pandrator.web.plans.performance_validity import REVIEW_MESSAGE, fit_entry
+from pandrator.web.plans.speech_plan_workspace import freeze_speech_snapshot
 from pandrator.web.projects.artifact_identity import resolve_artifact_ownership
-from pandrator.web.speech_annotation_records import normalized_record, record_markup
-from pandrator.web.speech_plan_workspace import freeze_speech_snapshot
 from tests.test_generation_cast_runtime import seed_cast
 from tests.test_performance_plans import adopt, create, edit, get
 from tests.test_performance_plans import case as case  # noqa: F401
@@ -1295,7 +1296,7 @@ def test_voice_change_pauses_do_not_refuse_a_run_without_the_flagged_segment(cas
 def test_a_review_block_naming_a_new_character_does_not_stop_a_run_without_it(cast_case):
     # The review block has no frozen entry, so the boundary freeze reads its
     # own markup, which names a character added after adoption.
-    from pandrator.web.generation_controls import save_generation_controls
+    from pandrator.web.cast.generation_controls import save_generation_controls
 
     case, _plan, _before, _work = cast_case
     characters = [
@@ -1332,7 +1333,7 @@ def test_a_review_block_naming_a_new_character_does_not_stop_a_run_without_it(ca
 
 
 def test_a_selected_freeze_covers_the_book_and_names_its_blocks(cast_case, monkeypatch):
-    from pandrator.web import speech_boundaries
+    from pandrator.web.plans import speech_boundaries
 
     case, _plan, _before, _work = cast_case
     calls: list[tuple[list[str] | None, list[str] | None]] = []
@@ -1383,8 +1384,8 @@ def test_a_selected_freeze_covers_the_book_and_names_its_blocks(cast_case, monke
 def test_a_kept_block_whose_markup_cannot_be_read_keeps_its_pause_kind(cast_case, monkeypatch):
     # A lenient row whose markup names a character deleted since is frozen as
     # if it had no boundary, so its pause kind decides and it cannot refuse.
-    from pandrator.web import generation_controls
-    from pandrator.web.speech_boundaries import freeze_boundaries
+    from pandrator.web.cast import generation_controls
+    from pandrator.web.plans.speech_boundaries import freeze_boundaries
 
     case, _plan, _before, _work = cast_case
     monkeypatch.setattr(
@@ -1435,7 +1436,7 @@ def test_a_kept_block_whose_markup_cannot_be_read_keeps_its_pause_kind(cast_case
 
 def test_a_block_whose_markup_cannot_be_read_still_refuses_its_own_run(cast_case, monkeypatch):
     # The strict path is unchanged: the block a run renders is read as before.
-    from pandrator.web import generation_controls
+    from pandrator.web.cast import generation_controls
 
     case, _plan, _before, _work = cast_case
     monkeypatch.setattr(
@@ -1457,7 +1458,7 @@ def test_a_block_whose_markup_cannot_be_read_still_refuses_its_own_run(cast_case
 def test_a_character_that_speech_markup_names_cannot_be_deleted(cast_case):
     # Every run resolves the markup of every block, selected or not, so a
     # deleted character that a block still names would stop each later run.
-    from pandrator.web.generation_controls import save_generation_controls
+    from pandrator.web.cast.generation_controls import save_generation_controls
 
     case, _plan, _before, _work = cast_case
     flagged = case["segment_ids"][0]
@@ -1486,8 +1487,8 @@ def test_a_stale_review_block_outside_the_selected_boundaries_does_not_fail(cast
     # Markup saved before deletion was refused can still name a deleted
     # character. The block fails on its own, but a freeze limited to another
     # block never reads it.
-    from pandrator.web import generation_controls
-    from pandrator.web.speech_boundaries import freeze_boundaries
+    from pandrator.web.cast import generation_controls
+    from pandrator.web.plans.speech_boundaries import freeze_boundaries
 
     case, _plan, _before, _work = cast_case
     monkeypatch.setattr(
@@ -1728,7 +1729,7 @@ def test_restore_of_a_stale_plan_reports_the_sources_blocks(cast_case):
 
 
 def preview(case, segment_id: str) -> dict:
-    from pandrator.web.speech_plan_preview import preview_speech_segment
+    from pandrator.web.plans.speech_plan_preview import preview_speech_segment
 
     return preview_speech_segment(
         case["services"],
@@ -1795,7 +1796,7 @@ def test_units_made_before_structure_fields_need_review_after_an_edit(cast_case)
 
 @pytest.mark.parametrize("performance", [True, False], ids=["performance", "casting-only"])
 def test_a_frozen_run_preview_of_a_review_block_gives_the_review_message(case, performance):
-    from pandrator.web.speech_plan_preview import preview_speech_segment
+    from pandrator.web.plans.speech_plan_preview import preview_speech_segment
 
     # Casting alone also freezes the adopted plan, review blocks included.
     seed_cast(case)
@@ -1827,7 +1828,7 @@ def test_a_frozen_run_preview_of_a_review_block_gives_the_review_message(case, p
 @pytest.mark.parametrize("mode", ["manual", "passive"])
 @pytest.mark.parametrize("edited", [False, True])
 def test_a_new_draft_falls_back_to_block_markup_when_characters_changed(cast_case, edited, mode):
-    from pandrator.web.generation_controls import save_generation_controls
+    from pandrator.web.cast.generation_controls import save_generation_controls
 
     case, plan, _before, _work = cast_case
     first, middle, _last = case["segment_ids"]

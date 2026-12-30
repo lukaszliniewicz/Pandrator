@@ -18,15 +18,14 @@ from sqlalchemy import event, func, select
 from sqlalchemy.orm import object_session
 
 from pandrator.web.access.contracts import AccessDenied
+from pandrator.web.accounts.auth import Principal
 from pandrator.web.accounts.auth_models import UserCredential
 from pandrator.web.accounts.execution_actor import UserActor, current_execution_actor
 from pandrator.web.accounts.identity import initial_personal_workspace
 from pandrator.web.accounts.resource_grant_models import ApiTokenWorkspaceGrant
-from pandrator.web.artifact_selection import choose_artifact
-from pandrator.web.auth import Principal
-from pandrator.web.credentials import SecretRedactor
-from pandrator.web.idempotency import IdempotencyService
-from pandrator.web.models import (
+from pandrator.web.artifacts.artifact_selection import choose_artifact
+from pandrator.web.credentials.credentials import SecretRedactor
+from pandrator.web.db.models import (
     ApiIdempotency,
     ApiToken,
     Artifact,
@@ -37,27 +36,28 @@ from pandrator.web.models import (
     SubtitleEvidence,
     utcnow,
 )
-from pandrator.web.schemas import (
+from pandrator.web.http.idempotency import IdempotencyService
+from pandrator.web.http.schemas import (
     SubtitlePassageInput,
     SubtitlePassageReviewRequest,
     SubtitleReviewRequest,
     SubtitleSegmentInput,
 )
-from pandrator.web.subtitle_review import (
+from pandrator.web.settings.workspace_settings import WorkspaceSettingsService
+from pandrator.web.subtitles.subtitle_review import (
     PreparedSubtitleReview,
     SubtitleReviewService,
     _review_passage_rows,
     cleanup_review_publications,
 )
-from pandrator.web.subtitle_review_mutations import SubtitleReviewMutationService
-from pandrator.web.workspace_settings import WorkspaceSettingsService
+from pandrator.web.subtitles.subtitle_review_mutations import SubtitleReviewMutationService
 from tests import test_web_subtitle_review as legacy
 from tests.test_subtitle_passage_review import _source as _canonical_source
 from tests.test_subtitle_review_turns import _source
 
 # Replacing ``os.fsync`` replaces it everywhere: leave out the one that stores a
 # commit after its transaction, so that a test sees the subtitle's own.
-NO_LOG_SYNC = patch("pandrator.web.database._LogSync._sync")
+NO_LOG_SYNC = patch("pandrator.web.db.database._LogSync._sync")
 
 
 @pytest.fixture
@@ -194,15 +194,15 @@ def test_preparation_detaches_primitives_and_does_no_database_writes(review_case
         # synced here so a durable DB commit cannot outrun file publication.
         with (
             patch(
-                "pandrator.web.subtitle_review.compose_srt",
+                "pandrator.web.subtitles.subtitle_review.compose_srt",
                 side_effect=AssertionError("compose in writer"),
             ),
             patch(
-                "pandrator.web.subtitle_review.subtitle_export_diagnostics",
+                "pandrator.web.subtitles.subtitle_review.subtitle_export_diagnostics",
                 side_effect=AssertionError("diagnostics in writer"),
             ),
             patch(
-                "pandrator.web.subtitle_review.sha256_file",
+                "pandrator.web.subtitles.subtitle_review.sha256_file",
                 side_effect=AssertionError("source hash in writer"),
             ),
             patch.object(
@@ -210,7 +210,7 @@ def test_preparation_detaches_primitives_and_does_no_database_writes(review_case
                 "prepare_registration",
                 side_effect=AssertionError("file read in writer"),
             ),
-            patch("pandrator.web.subtitle_review.os.fsync", side_effect=directory_sync),
+            patch("pandrator.web.subtitles.subtitle_review.os.fsync", side_effect=directory_sync),
             NO_LOG_SYNC,
         ):
             result = _publish(review_case, prepared)
@@ -428,11 +428,12 @@ def test_io_and_commit_failure_remove_only_attempt_files(review_case, failure):
     before_files = set(review_case.session_dir.iterdir())
     if failure == "stage_fsync":
         target = patch(
-            "pandrator.web.subtitle_review.os.fsync", side_effect=OSError("stage fsync failed")
+            "pandrator.web.subtitles.subtitle_review.os.fsync",
+            side_effect=OSError("stage fsync failed"),
         )
     elif failure == "move":
         target = patch(
-            "pandrator.web.subtitle_review.os.replace", side_effect=OSError("move failed")
+            "pandrator.web.subtitles.subtitle_review.os.replace", side_effect=OSError("move failed")
         )
     elif failure == "register":
         target = patch.object(
@@ -608,7 +609,7 @@ def test_dry_run_stages_no_file_and_reserves_no_key(review_case, kind):
             review_case.database, "immediate_session", side_effect=AssertionError("dry run writer")
         ),
         patch(
-            "pandrator.web.subtitle_review.tempfile.mkstemp",
+            "pandrator.web.subtitles.subtitle_review.tempfile.mkstemp",
             side_effect=AssertionError("dry run stage"),
         ),
     ):
@@ -900,7 +901,7 @@ def test_publish_refuses_when_selection_moved_after_preparation(review_case):
 
 def test_source_change_between_streaming_hash_and_post_stat_is_rejected(review_case):
     column, source_id, source_hash = _inputs(review_case)
-    from pandrator.web.artifacts import sha256_file
+    from pandrator.web.artifacts.artifacts import sha256_file
 
     def changed_during_hash(path):
         digest = sha256_file(path)
@@ -908,7 +909,7 @@ def test_source_change_between_streaming_hash_and_post_stat_is_rejected(review_c
         return digest
 
     before = _counts(review_case)
-    with patch("pandrator.web.subtitle_review.sha256_file", changed_during_hash):
+    with patch("pandrator.web.subtitles.subtitle_review.sha256_file", changed_during_hash):
         with pytest.raises(RuntimeError, match="source content hash changed"):
             review_case.service.prepare_review(
                 review_case.session.id,
@@ -946,7 +947,7 @@ def test_payload_batch_does_not_join_dense_intervals_with_explicit_ownership():
         for index in range(100)
     ]
     with patch(
-        "pandrator.web.subtitle_review.overlap_indexes",
+        "pandrator.web.subtitles.subtitle_review.overlap_indexes",
         side_effect=AssertionError("owned cues need no fallback join"),
     ):
         result = SubtitleReviewService._payloads_with_passages(segments, passages)
@@ -972,8 +973,8 @@ def test_publication_directory_sync_failure_is_portable_best_effort(review_case)
         return real_close(descriptor)
 
     with (
-        patch("pandrator.web.subtitle_review.os.fsync", side_effect=unsupported),
-        patch("pandrator.web.subtitle_review.os.close", side_effect=close),
+        patch("pandrator.web.subtitles.subtitle_review.os.fsync", side_effect=unsupported),
+        patch("pandrator.web.subtitles.subtitle_review.os.close", side_effect=close),
         NO_LOG_SYNC,
     ):
         result = _publish(review_case, prepared)

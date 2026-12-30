@@ -11,9 +11,9 @@ from sqlalchemy import delete, event, func, select, update
 
 from pandrator.web.accounts.models import WorkspaceMembership
 from pandrator.web.accounts.resource_grant_models import ApiTokenWorkspaceGrant
+from pandrator.web.db.models import ApiIdempotency, Job, JobActorRecord
 from pandrator.web.http_lifecycle import ApiGuards
-from pandrator.web.jobs import Worker
-from pandrator.web.models import ApiIdempotency, Job, JobActorRecord
+from pandrator.web.jobs.jobs import Worker
 from pandrator.web.openapi import build_openapi_document
 from pandrator.web.projects.models import ProjectMembership
 from tests.test_job_access_routes import case as case

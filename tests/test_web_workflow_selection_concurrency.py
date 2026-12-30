@@ -18,11 +18,11 @@ from werkzeug.wrappers import Response
 
 from pandrator.runtime import DataPaths
 from pandrator.web import api_routes
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.artifacts import ArtifactService
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.database import Database
-from pandrator.web.models import Artifact, ArtifactEdge, Job, SessionStageSelection
+from pandrator.web.artifacts.artifacts import ArtifactService
+from pandrator.web.db.database import Database
+from pandrator.web.db.models import Artifact, ArtifactEdge, Job, SessionStageSelection
 from tests.web_test_support import prepare_web_test_data_root
 
 

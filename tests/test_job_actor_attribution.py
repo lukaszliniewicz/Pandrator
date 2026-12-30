@@ -20,17 +20,17 @@ from pandrator.web.accounts.execution_actor import (
     execution_actor_scope,
 )
 from pandrator.web.accounts.models import User
-from pandrator.web.database import Database, upgrade_database
-from pandrator.web.job_execution import JobLease, current_job_lease
-from pandrator.web.jobs import JobQueue, Worker
-from pandrator.web.models import (
+from pandrator.web.db.database import Database, upgrade_database
+from pandrator.web.db.job_execution import JobLease, current_job_lease
+from pandrator.web.db.models import (
     AppSetting,
     Job,
     JobEvent,
 )
-from pandrator.web.models import (
+from pandrator.web.db.models import (
     JobActorRecord as ExportedJobActorRecord,
 )
+from pandrator.web.jobs.jobs import JobQueue, Worker
 
 NOW = datetime(2026, 10, 23, 12, 0, tzinfo=UTC)
 HOST_ACTOR = HostActor("pandrator-cli")

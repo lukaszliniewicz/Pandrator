@@ -34,9 +34,9 @@ from pandrator.web.accounts.resource_grant_models import (
 )
 from pandrator.web.accounts.workspace_contracts import WorkspaceCommandError
 from pandrator.web.accounts.workspace_recovery import WorkspaceManagerRecovery
-from pandrator.web.database import Database
-from pandrator.web.model_base import new_id, utcnow
-from pandrator.web.models import ApiToken, AppSetting, Base
+from pandrator.web.db.database import Database
+from pandrator.web.db.model_base import new_id, utcnow
+from pandrator.web.db.models import ApiToken, AppSetting, Base
 from pandrator.web.projects.models import Project, ProjectMembership
 from tests.web_test_support import AccountCommands
 

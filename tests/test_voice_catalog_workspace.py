@@ -8,11 +8,11 @@ from typing import Any, cast
 
 import pytest
 
-from pandrator.web.credentials import ResolvedCredential
-from pandrator.web.manager_proxy import LocalManagerProxy
-from pandrator.web.models import Voice
-from pandrator.web.tts_catalogue_service import TtsCatalogueService
-from pandrator.web.tts_providers import TtsProviderRegistry
+from pandrator.web.credentials.credentials import ResolvedCredential
+from pandrator.web.credentials.manager_proxy import LocalManagerProxy
+from pandrator.web.db.models import Voice
+from pandrator.web.providers.tts_catalogue_service import TtsCatalogueService
+from pandrator.web.providers.tts_providers import TtsProviderRegistry
 from tests.test_voice_workspace_library import (
     VoiceHarness,
 )

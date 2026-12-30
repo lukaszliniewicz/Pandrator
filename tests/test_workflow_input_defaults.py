@@ -9,20 +9,20 @@ import wave
 
 from sqlalchemy import select
 
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.artifact_selection import choose_artifact
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.models import (
+from pandrator.web.artifacts.artifact_selection import choose_artifact
+from pandrator.web.db.models import (
     Artifact,
     GenerationSegment,
     OutcomePlan,
     SessionRecord,
     SessionSetting,
 )
-from pandrator.web.outcome_plans import resolve_workflow_inputs
-from pandrator.web.speech_plan_workspace import selected_text, speech_plan_status
-from pandrator.web.workflow_inputs import get_workflow_inputs
-from pandrator.web.workflow_prerequisites import WorkflowPrerequisiteService
+from pandrator.web.jobs.workflow_inputs import get_workflow_inputs
+from pandrator.web.plans.speech_plan_workspace import selected_text, speech_plan_status
+from pandrator.web.settings.outcome_plans import resolve_workflow_inputs
+from pandrator.web.workflow.workflow_prerequisites import WorkflowPrerequisiteService
 
 
 class WorkflowInputDefaultsTests(unittest.TestCase):

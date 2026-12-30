@@ -22,6 +22,7 @@ from pandrator.web.access.private_transcription_policy import (
     get_private_transcription,
 )
 from pandrator.web.accounts.actor_models import JobActorRecord
+from pandrator.web.accounts.auth import AuthService, BootstrapTokenStore
 from pandrator.web.accounts.auth_contracts import ALL_SCOPES
 from pandrator.web.accounts.auth_models import UserCredential
 from pandrator.web.accounts.credential_resources import CredentialResources
@@ -38,9 +39,8 @@ from pandrator.web.accounts.resource_grant_models import (
     AutomationClientWorkspaceGrant,
 )
 from pandrator.web.api import create_app
-from pandrator.web.auth import AuthService, BootstrapTokenStore
-from pandrator.web.database import Database
-from pandrator.web.models import (
+from pandrator.web.db.database import Database
+from pandrator.web.db.models import (
     ApiIdempotency,
     ApiToken,
     AutomationClient,

@@ -13,14 +13,14 @@ import pytest
 
 from pandrator.logic.dubbing import crispasr
 from pandrator.logic.model_acquisition import ModelAcquisitionDenied
-from pandrator.web import sound_resolution_audio as audio
-from pandrator.web import sound_resolution_cache as cache
-from pandrator.web import sound_resolution_worker as worker
 from pandrator.web.access import sound_execution_policy as policy
 from pandrator.web.access.artifact_policy import ArtifactNotFound
 from pandrator.web.access.session_policy import SessionNotFound
 from pandrator.web.accounts.execution_actor import HostActor, execution_actor_scope
-from pandrator.web.settings_policy import RevisionConflict
+from pandrator.web.settings.settings_policy import RevisionConflict
+from pandrator.web.sounds import sound_resolution_audio as audio
+from pandrator.web.sounds import sound_resolution_cache as cache
+from pandrator.web.sounds import sound_resolution_worker as worker
 
 
 def _deny() -> None:

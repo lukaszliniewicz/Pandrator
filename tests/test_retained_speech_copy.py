@@ -6,14 +6,14 @@ import base64
 import hashlib
 from dataclasses import replace
 
-from pandrator.web import models as m
-from pandrator.web import speech_inputs
 from pandrator.web.access.contracts import AccessContext, ProjectAction
 from pandrator.web.access.project_policy import require_project_access
 from pandrator.web.accounts.execution_actor import actor_from_principal
-from pandrator.web.jobs import Worker
-from pandrator.web.projects.copy_publication import copy_identity
-from pandrator.web.speech_input_contracts import SpeechInputOwner
+from pandrator.web.cast import speech_inputs
+from pandrator.web.cast.speech_input_contracts import SpeechInputOwner
+from pandrator.web.db import models as m
+from pandrator.web.jobs.jobs import Worker
+from pandrator.web.project_copy.copy_publication import copy_identity
 from tests.test_account_authentication_integration import current_browser_principal
 from tests.test_evidence_access_routes import body, headers
 from tests.test_google_design_workspace_http import case as case  # noqa: F401

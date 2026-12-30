@@ -13,10 +13,10 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.exc import OperationalError
 
-from pandrator.web import database as database_module
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.database import Database, WriteTiming, write_scope
+from pandrator.web.db import database as database_module
+from pandrator.web.db.database import Database, WriteTiming, write_scope
 
 
 @pytest.fixture

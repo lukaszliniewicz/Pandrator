@@ -18,12 +18,19 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
 from pandrator.runtime import DataPaths
-from pandrator.web import generation_voice_references, voice_library
-from pandrator.web.artifacts import ArtifactService
-from pandrator.web.database import Database, sqlite_url
-from pandrator.web.models import Artifact, Voice, VoiceSample, Workspace
+from pandrator.web.artifacts.artifacts import ArtifactService
+from pandrator.web.cast import generation_voice_references
+from pandrator.web.db.database import Database, sqlite_url
+from pandrator.web.db.models import Artifact, Voice, VoiceSample, Workspace
+from pandrator.web.ownership.voice_queries import (
+    voice_in_workspace,
+    voice_name_owner,
+    voice_sample_in_workspace,
+    voices_in_workspace,
+)
 from pandrator.web.projects.identity import initial_personal_workspace
-from pandrator.web.voice_library import (
+from pandrator.web.voices import voice_library
+from pandrator.web.voices.voice_library import (
     BUNDLED_SAMPLE_TRANSCRIPT,
     BUNDLED_VOICE_KEY,
     BUNDLED_VOICE_NAME,
@@ -33,12 +40,6 @@ from pandrator.web.voice_library import (
     voice_payload,
     voice_payloads,
     voice_sample_payload,
-)
-from pandrator.web.voice_queries import (
-    voice_in_workspace,
-    voice_name_owner,
-    voice_sample_in_workspace,
-    voices_in_workspace,
 )
 from tests.legacy_schema_support import prepare_read_only_pinned_schema
 from tests.web_test_support import prepare_web_test_data_root

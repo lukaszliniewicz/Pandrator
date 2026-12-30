@@ -10,13 +10,13 @@ from unittest.mock import patch
 
 from sqlalchemy import select
 
-from pandrator.web import models as m
-from pandrator.web import plan_blocks
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.settings_policy import RevisionConflict
-from pandrator.web.speech_plan_preparation import run_speech_preparation
-from pandrator.web.tts_optimization import OptimizationUsage
+from pandrator.web.cast import plan_blocks
+from pandrator.web.db import models as m
+from pandrator.web.plans.speech_plan_preparation import run_speech_preparation
+from pandrator.web.providers.tts_optimization import OptimizationUsage
+from pandrator.web.settings.settings_policy import RevisionConflict
 
 SRT = (
     "1\n00:00:01,000 --> 00:00:03,000\nHello, world.\n\n"
@@ -96,7 +96,8 @@ class SpeechPlanPreparationTests(unittest.TestCase):
     def _queue(self):
         self._set_optimization(True)
         with patch(
-            "pandrator.web.speech_plan_preparation.build_llm_settings", side_effect=self._model
+            "pandrator.web.plans.speech_plan_preparation.build_llm_settings",
+            side_effect=self._model,
         ):
             response = self._prepare()
         self.assertEqual(response.status_code, 200, response.get_json())
@@ -110,7 +111,7 @@ class SpeechPlanPreparationTests(unittest.TestCase):
         return payload
 
     def test_job_claims_the_card_only_for_a_model_on_this_machine(self):
-        from pandrator.web.job_lane_kinds import DELIVERY_LANE_JOB_KINDS
+        from pandrator.web.jobs.job_lane_kinds import DELIVERY_LANE_JOB_KINDS
 
         self.assertIn("speech.prepare", DELIVERY_LANE_JOB_KINDS)
         project = [f"session:{self.sid}", "service:llm"]
@@ -131,7 +132,7 @@ class SpeechPlanPreparationTests(unittest.TestCase):
                 )
                 self._set_optimization(True)
                 with patch(
-                    "pandrator.web.speech_plan_preparation.build_llm_settings",
+                    "pandrator.web.plans.speech_plan_preparation.build_llm_settings",
                     return_value=(settings, "custom:fake/model"),
                 ):
                     response = self._prepare()
@@ -142,7 +143,7 @@ class SpeechPlanPreparationTests(unittest.TestCase):
                     job.status = "cancelled"
 
     def test_the_card_claim_follows_the_provider_inference_would_call(self):
-        from pandrator.web.speech_plan_preparation import _model_runs_here
+        from pandrator.web.plans.speech_plan_preparation import _model_runs_here
 
         local, remote = "http://localhost:1234/v1", "https://api.example.invalid/v1"
         settings = SimpleNamespace(
@@ -171,8 +172,10 @@ class SpeechPlanPreparationTests(unittest.TestCase):
 
         payload["model"] = payload["settings"]["tts_optimization_model"] = "ollama/model"
         with (
-            patch("pandrator.web.speech_plan_preparation.build_llm_settings", side_effect=moved),
-            patch("pandrator.web.tts_optimization.optimize_texts") as optimize,
+            patch(
+                "pandrator.web.plans.speech_plan_preparation.build_llm_settings", side_effect=moved
+            ),
+            patch("pandrator.web.providers.tts_optimization.optimize_texts") as optimize,
             self.assertRaisesRegex(RevisionConflict, "language model changed while the job waited"),
         ):
             run_speech_preparation(
@@ -203,9 +206,10 @@ class SpeechPlanPreparationTests(unittest.TestCase):
 
         with (
             patch(
-                "pandrator.web.speech_plan_preparation.build_llm_settings", side_effect=self._model
+                "pandrator.web.plans.speech_plan_preparation.build_llm_settings",
+                side_effect=self._model,
             ),
-            patch("pandrator.web.tts_optimization.optimize_texts", side_effect=optimize),
+            patch("pandrator.web.providers.tts_optimization.optimize_texts", side_effect=optimize),
         ):
             result = self.services.workflow_handlers.handler_registry["speech.prepare"](
                 payload, lambda *_: None, Event()
@@ -272,10 +276,12 @@ class SpeechPlanPreparationTests(unittest.TestCase):
 
         with (
             patch(
-                "pandrator.web.speech_plan_preparation.build_llm_settings", side_effect=self._model
+                "pandrator.web.plans.speech_plan_preparation.build_llm_settings",
+                side_effect=self._model,
             ),
             patch(
-                "pandrator.web.tts_optimization.optimize_texts", side_effect=fails_after_one_unit
+                "pandrator.web.providers.tts_optimization.optimize_texts",
+                side_effect=fails_after_one_unit,
             ),
         ):
             with self.assertRaisesRegex(RuntimeError, "LLM failed"):
@@ -322,10 +328,10 @@ class SpeechPlanPreparationTests(unittest.TestCase):
 
         with (
             patch(
-                "pandrator.web.speech_plan_preparation.build_llm_settings",
+                "pandrator.web.plans.speech_plan_preparation.build_llm_settings",
                 side_effect=self._model,
             ),
-            patch("pandrator.web.tts_optimization.optimize_texts", side_effect=fails),
+            patch("pandrator.web.providers.tts_optimization.optimize_texts", side_effect=fails),
         ):
             with self.assertRaises(LLMRequestError):
                 run_speech_preparation(
@@ -366,7 +372,7 @@ class SpeechPlanPreparationTests(unittest.TestCase):
         payload = self._queue()
         self._set_optimization(False)
         with patch(
-            "pandrator.web.speech_plan_preparation.build_llm_settings",
+            "pandrator.web.plans.speech_plan_preparation.build_llm_settings",
             side_effect=AssertionError("model selected"),
         ):
             with self.assertRaises(RevisionConflict):
@@ -375,7 +381,7 @@ class SpeechPlanPreparationTests(unittest.TestCase):
                 )
 
     def test_marked_text_is_refused_before_the_first_paid_request(self):
-        from pandrator.web import speech_plan_preparation as preparation
+        from pandrator.web.plans import speech_plan_preparation as preparation
 
         payload = self._queue()
         prepare = preparation.prepare_speech_plan_data
@@ -390,7 +396,7 @@ class SpeechPlanPreparationTests(unittest.TestCase):
         with (
             patch.object(preparation, "prepare_speech_plan_data", side_effect=marked),
             patch.object(preparation, "build_llm_settings", side_effect=self._model),
-            patch("pandrator.web.tts_optimization.optimize_texts") as optimize,
+            patch("pandrator.web.providers.tts_optimization.optimize_texts") as optimize,
         ):
             with self.assertRaisesRegex(ValueError, "speech markup"):
                 run_speech_preparation(
@@ -432,9 +438,10 @@ class SpeechPlanPreparationTests(unittest.TestCase):
 
         with (
             patch(
-                "pandrator.web.speech_plan_preparation.build_llm_settings", side_effect=self._model
+                "pandrator.web.plans.speech_plan_preparation.build_llm_settings",
+                side_effect=self._model,
             ),
-            patch("pandrator.web.tts_optimization.optimize_texts", side_effect=optimize),
+            patch("pandrator.web.providers.tts_optimization.optimize_texts", side_effect=optimize),
         ):
             with self.assertRaises(RevisionConflict):
                 run_speech_preparation(
@@ -464,7 +471,7 @@ class SpeechPlanPreparationTests(unittest.TestCase):
                 },
             }
         with patch(
-            "pandrator.web.speech_plan_preparation.build_llm_settings",
+            "pandrator.web.plans.speech_plan_preparation.build_llm_settings",
             side_effect=AssertionError("model selected"),
         ):
             response = self._prepare(source_artifact_id)
@@ -483,7 +490,7 @@ class SpeechPlanPreparationTests(unittest.TestCase):
                 },
             }
         with patch(
-            "pandrator.web.speech_plan_preparation.build_llm_settings",
+            "pandrator.web.plans.speech_plan_preparation.build_llm_settings",
             side_effect=AssertionError("No LLM should be selected"),
         ):
             response = self._prepare()
@@ -552,7 +559,7 @@ class SpeechPlanPreparationTests(unittest.TestCase):
                 return_value=settings,
             ),
             patch(
-                "pandrator.web.tts_optimization.optimize_texts",
+                "pandrator.web.providers.tts_optimization.optimize_texts",
                 return_value=([f"Spoken: {source_text}"], OptimizationUsage()),
             ),
         ):

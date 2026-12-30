@@ -10,9 +10,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-import pandrator.web.session_routes as session_routes
+import pandrator.web.sessions.session_routes as session_routes
 from pandrator.web.api import create_app
-from pandrator.web.request_errors import IMPOSSIBLE_RESPONSE_MESSAGE
+from pandrator.web.http.request_errors import IMPOSSIBLE_RESPONSE_MESSAGE
 
 WEB = Path(__file__).resolve().parents[1] / "pandrator" / "web"
 

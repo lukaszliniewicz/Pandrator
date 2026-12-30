@@ -16,13 +16,13 @@ from pandrator.logic import tts_handler
 from pandrator.runtime import DataPaths
 from pandrator.web.accounts.identity import initial_personal_workspace
 from pandrator.web.accounts.models import Workspace
-from pandrator.web.credentials import (
+from pandrator.web.credentials.credentials import (
     shared_provider_credential_key,
     upsert_credential,
 )
-from pandrator.web.database import Database
-from pandrator.web.generation_provider_preflight import generation_provider_preflight
-from pandrator.web.models import SessionRecord, StoredCredential
+from pandrator.web.db.database import Database
+from pandrator.web.db.models import SessionRecord, StoredCredential
+from pandrator.web.generation.generation_provider_preflight import generation_provider_preflight
 from pandrator.web.projects.identity import create_session_project
 from tests.web_test_support import prepare_web_test_data_root
 
@@ -215,11 +215,11 @@ def test_team_rejects_ambient_credential_references_before_backend_access(
     monkeypatch.setenv("PREFLIGHT_GEMINI_KEY_SENTINEL", "host-gemini-secret")
     with (
         patch(
-            "pandrator.web.credentials._load_keyring",
+            "pandrator.web.credentials.credentials._load_keyring",
             side_effect=AssertionError("keyring backend must not be opened"),
         ),
         patch(
-            "pandrator.web.credentials._read_secret_file",
+            "pandrator.web.credentials.credentials._read_secret_file",
             side_effect=AssertionError("secret file must not be read"),
         ),
     ):
@@ -283,7 +283,7 @@ def test_supplied_roots_are_validated_before_credential_resolution(
         {"workspace_id": case.team_workspace_id},
     )
     with patch(
-        "pandrator.web.generation_provider_preflight.resolve_provider_credential",
+        "pandrator.web.generation.generation_provider_preflight.resolve_provider_credential",
         side_effect=AssertionError("invalid roots must fail before credential resolution"),
     ) as resolver:
         for roots in invalid_roots:
@@ -298,7 +298,7 @@ def test_resolver_failure_returns_only_safe_workspace_diagnostics(
 ) -> None:
     case = preflight_case
     with patch(
-        "pandrator.web.generation_provider_preflight.resolve_provider_credential",
+        "pandrator.web.generation.generation_provider_preflight.resolve_provider_credential",
         side_effect=RuntimeError("/private/provider-token-path/sentinel"),
     ) as resolver:
         result = generation_provider_preflight(
@@ -326,7 +326,7 @@ def test_non_google_route_does_not_resolve_google_credentials(
 ) -> None:
     case = preflight_case
     with patch(
-        "pandrator.web.generation_provider_preflight.resolve_provider_credential",
+        "pandrator.web.generation.generation_provider_preflight.resolve_provider_credential",
         side_effect=AssertionError("non-Google routes must not resolve credentials"),
     ) as resolver:
         result = generation_provider_preflight(

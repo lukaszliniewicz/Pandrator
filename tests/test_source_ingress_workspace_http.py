@@ -10,13 +10,13 @@ import pytest
 from flask.wrappers import Request
 from sqlalchemy import event, func, select
 
-from pandrator.web import models as m
 from pandrator.web.accounts.auth_contracts import USER_BROWSER_SCOPES
 from pandrator.web.accounts.auth_models import UserCredential
 from pandrator.web.accounts.browser_sessions import BrowserSessionStore
 from pandrator.web.accounts.execution_actor import UserActor, execution_actor_scope
-from pandrator.web.jobs import Worker
-from pandrator.web.source_library import SourceLibraryService
+from pandrator.web.db import models as m
+from pandrator.web.jobs.jobs import Worker
+from pandrator.web.sources.source_library import SourceLibraryService
 from tests.test_account_authentication_integration import case as case  # noqa: F401
 from tests.test_evidence_access_routes import body, headers
 from tests.test_provider_workspace_access import no_network as no_network  # noqa: F401
@@ -115,7 +115,7 @@ def downloader(monkeypatch):
 
     monkeypatch.setattr("yt_dlp.YoutubeDL", LocalDownloader)
     monkeypatch.setattr(
-        "pandrator.web.workflow_handlers.WorkflowHandlers._validate_download_url",
+        "pandrator.web.workflow.workflow_handlers.WorkflowHandlers._validate_download_url",
         staticmethod(lambda url: url),
     )
     return calls
@@ -241,7 +241,7 @@ def test_url_import_job_refuses_a_non_administrator_before_any_download(library,
     before = counts(f)
     network = Mock(side_effect=AssertionError("A refused URL job reached the network"))
     monkeypatch.setattr(
-        "pandrator.web.workflow_handlers.WorkflowHandlers._validate_download_url",
+        "pandrator.web.workflow.workflow_handlers.WorkflowHandlers._validate_download_url",
         staticmethod(network),
     )
     monkeypatch.setattr("yt_dlp.YoutubeDL", network)
@@ -340,10 +340,10 @@ def test_revoked_queued_member_does_no_dns_input_copy_or_publication(
         key = unit.get_one(m.SessionRecord, record["id"]).storage_key
     native = Mock(side_effect=AssertionError("A revoked job reached acquisition IO"))
     monkeypatch.setattr(
-        "pandrator.web.workflow_handlers.WorkflowHandlers._validate_download_url",
+        "pandrator.web.workflow.workflow_handlers.WorkflowHandlers._validate_download_url",
         staticmethod(native),
     )
-    monkeypatch.setattr("pandrator.web.workflow_source.shutil.copy2", native)
+    monkeypatch.setattr("pandrator.web.workflow.workflow_source.shutil.copy2", native)
     completed = execute(f, receipt)
     assert completed.status == "failed"
     native.assert_not_called()

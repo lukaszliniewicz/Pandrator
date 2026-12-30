@@ -14,21 +14,21 @@ from sqlalchemy import event, insert, select
 
 from pandrator.logic import llm_handler
 from pandrator.logic.llm_handler import ChatCompletionResult
-from pandrator.web import plan_blocks
-from pandrator.web.artifacts import ArtifactService
-from pandrator.web.database import Database
-from pandrator.web.models import (
+from pandrator.web.artifacts.artifacts import ArtifactService
+from pandrator.web.cast import plan_blocks
+from pandrator.web.db.database import Database
+from pandrator.web.db.models import (
     GenerationPlan,
     GenerationPlanRevision,
     GenerationRun,
     UsageEvent,
     generation_revision_blocks_table,
 )
-from pandrator.web.pronunciations import PronunciationLibrary
-from pandrator.web.sessions import SessionService
-from pandrator.web.speech_planning import detect_candidates
-from pandrator.web.tts_optimization import OptimizationUsage
-from pandrator.web.workflow_handlers import WorkflowHandlers
+from pandrator.web.plans.speech_planning import detect_candidates
+from pandrator.web.providers.tts_optimization import OptimizationUsage
+from pandrator.web.sessions.sessions import SessionService
+from pandrator.web.voices.pronunciations import PronunciationLibrary
+from pandrator.web.workflow.workflow_handlers import WorkflowHandlers
 from tests.web_test_support import prepare_web_test_data_root
 
 
@@ -225,7 +225,7 @@ class WorkflowSpeechOptimizationTests(unittest.TestCase):
         event = threading.Event()
         event.set()
         with mock.patch(
-            "pandrator.web.speech_planning.chat_completion_with_metadata",
+            "pandrator.web.plans.speech_planning.chat_completion_with_metadata",
             side_effect=AssertionError("Canceled optimization must not call a provider"),
         ) as provider:
             self._inline(ids, self._settings(speech_optimization_mode="legacy"), event)
@@ -234,7 +234,7 @@ class WorkflowSpeechOptimizationTests(unittest.TestCase):
         self.assertEqual([], self._usage())
 
     def test_speech_facades_recapture_ports_and_forward_identity(self):
-        from pandrator.web.workflow_speech_optimization import (
+        from pandrator.web.plans.workflow_speech_optimization import (
             optimize_generation_texts,
             optimize_tts,
         )
@@ -244,14 +244,16 @@ class WorkflowSpeechOptimizationTests(unittest.TestCase):
         cancel_event = threading.Event()
         contexts = []
         with mock.patch(
-            "pandrator.web.workflow_handlers._optimize_tts_impl",
+            "pandrator.web.workflow.workflow_handlers._optimize_tts_impl",
             autospec=True,
             return_value=mock.sentinel.standalone_result,
         ) as owner:
             for marker in (mock.sentinel.first_id, mock.sentinel.second_id):
                 with (
                     mock.patch.object(self.handlers, "_record_usage") as record_usage,
-                    mock.patch("pandrator.web.workflow_handlers.new_id", return_value=marker),
+                    mock.patch(
+                        "pandrator.web.workflow.workflow_handlers.new_id", return_value=marker
+                    ),
                 ):
                     result = self.handlers.optimize_tts(payload, progress, cancel_event)
                     arguments = (
@@ -286,7 +288,7 @@ class WorkflowSpeechOptimizationTests(unittest.TestCase):
             "pronunciation_voice_language": "pl",
         }
         with mock.patch(
-            "pandrator.web.workflow_handlers._optimize_generation_texts_impl",
+            "pandrator.web.workflow.workflow_handlers._optimize_generation_texts_impl",
             autospec=True,
             return_value=mock.sentinel.inline_result,
         ) as owner:
@@ -329,7 +331,9 @@ class WorkflowSpeechOptimizationTests(unittest.TestCase):
                 callbacks["on_plan_batch"]([(0, texts[0], {})])
             return list(texts), OptimizationUsage()
 
-        with mock.patch("pandrator.web.tts_optimization.optimize_texts", side_effect=canceled):
+        with mock.patch(
+            "pandrator.web.providers.tts_optimization.optimize_texts", side_effect=canceled
+        ):
             output, _model = self._inline(ids, self._settings(speech_optimization_mode="guarded"))
         self.assertEqual(["Dr. Jones"], output)
         self.assertEqual(previous, self._state(ids[0]))
@@ -337,7 +341,7 @@ class WorkflowSpeechOptimizationTests(unittest.TestCase):
     def _assert_guarded_plan_reused(self, extra):
         from types import SimpleNamespace
 
-        from pandrator.web.speech_planning import SPEECH_PROMPT_REVISION
+        from pandrator.web.plans.speech_planning import SPEECH_PROMPT_REVISION
 
         ids = self._segments()
         planned = SimpleNamespace(
@@ -352,7 +356,7 @@ class WorkflowSpeechOptimizationTests(unittest.TestCase):
         )
         with (
             mock.patch(
-                "pandrator.web.speech_planning.plan_speech_text",
+                "pandrator.web.plans.speech_planning.plan_speech_text",
                 return_value=planned,
             ) as plan,
             mock.patch.object(self.handlers, "_save_speech_plan_proposals", return_value=[]),
@@ -422,7 +426,8 @@ class WorkflowSpeechOptimizationTests(unittest.TestCase):
                 },
             ),
             mock.patch(
-                "pandrator.web.speech_planning.chat_completion_with_metadata", return_value=answer
+                "pandrator.web.plans.speech_planning.chat_completion_with_metadata",
+                return_value=answer,
             ) as completion,
         ):
             first, _model = self._inline_texts(ids, text, settings)
@@ -487,7 +492,7 @@ class WorkflowSpeechOptimizationTests(unittest.TestCase):
                     return revised, OptimizationUsage()
 
                 with mock.patch(
-                    "pandrator.web.tts_optimization.optimize_texts", side_effect=optimize
+                    "pandrator.web.providers.tts_optimization.optimize_texts", side_effect=optimize
                 ):
                     output, _model = self._inline(
                         ids, self._settings(speech_optimization_mode=mode)
@@ -521,7 +526,7 @@ class WorkflowSpeechOptimizationTests(unittest.TestCase):
                 previous = [self._state(segment_id) for segment_id in ids]
                 with (
                     mock.patch(
-                        "pandrator.web.tts_optimization.optimize_texts",
+                        "pandrator.web.providers.tts_optimization.optimize_texts",
                         side_effect=RuntimeError("provider down"),
                     ),
                     self.assertRaisesRegex(RuntimeError, "provider down"),
@@ -552,7 +557,9 @@ class WorkflowSpeechOptimizationTests(unittest.TestCase):
             raise RuntimeError("second batch failed")
 
         with (
-            mock.patch("pandrator.web.tts_optimization.optimize_texts", side_effect=fail_second),
+            mock.patch(
+                "pandrator.web.providers.tts_optimization.optimize_texts", side_effect=fail_second
+            ),
             self.assertRaisesRegex(RuntimeError, "second batch failed"),
         ):
             self._inline(
@@ -579,7 +586,8 @@ class WorkflowSpeechOptimizationTests(unittest.TestCase):
 
         with (
             mock.patch(
-                "pandrator.web.tts_optimization.optimize_texts", side_effect=plain_then_plan
+                "pandrator.web.providers.tts_optimization.optimize_texts",
+                side_effect=plain_then_plan,
             ),
             mock.patch.object(
                 self.handlers,
@@ -603,11 +611,11 @@ class WorkflowSpeechOptimizationTests(unittest.TestCase):
 
         with (
             mock.patch(
-                "pandrator.web.speech_structure_analysis.annotate_speech_units",
+                "pandrator.web.plans.speech_structure_analysis.annotate_speech_units",
                 side_effect=annotate,
             ),
             mock.patch(
-                "pandrator.web.tts_optimization.optimize_texts",
+                "pandrator.web.providers.tts_optimization.optimize_texts",
                 side_effect=AssertionError("Annotation-only must not rewrite"),
             ) as optimizer,
         ):
@@ -635,7 +643,7 @@ class WorkflowSpeechOptimizationTests(unittest.TestCase):
         original = json.dumps(["Dr. Jones"])
         source, source_path = self._source("scalar.json", original, "json")
         with mock.patch(
-            "pandrator.web.tts_optimization.optimize_texts",
+            "pandrator.web.providers.tts_optimization.optimize_texts",
             return_value=(["Doctor Jones"], OptimizationUsage()),
         ):
             result = self._standalone(source, self._settings(speech_optimization_mode="legacy"))
@@ -681,7 +689,7 @@ class WorkflowSpeechOptimizationTests(unittest.TestCase):
             return list(texts), OptimizationUsage()
 
         with (
-            mock.patch("pandrator.web.tts_optimization.optimize_texts", side_effect=plan),
+            mock.patch("pandrator.web.providers.tts_optimization.optimize_texts", side_effect=plan),
             mock.patch.object(self.handlers, "_save_speech_plan_proposals", return_value=[]),
         ):
             self._inline(ids, self._settings(speech_optimization_mode="guarded"))
@@ -706,7 +714,8 @@ class WorkflowSpeechOptimizationTests(unittest.TestCase):
 
         with (
             mock.patch(
-                "pandrator.web.tts_optimization.optimize_texts", side_effect=plan_after_a_pause
+                "pandrator.web.providers.tts_optimization.optimize_texts",
+                side_effect=plan_after_a_pause,
             ),
             mock.patch.object(self.handlers, "_save_speech_plan_proposals", return_value=[]),
         ):
@@ -727,7 +736,9 @@ class WorkflowSpeechOptimizationTests(unittest.TestCase):
             raise RuntimeError("the pass failed")
 
         with (
-            mock.patch("pandrator.web.tts_optimization.optimize_texts", side_effect=fails),
+            mock.patch(
+                "pandrator.web.providers.tts_optimization.optimize_texts", side_effect=fails
+            ),
             self.assertRaisesRegex(RuntimeError, "the pass failed"),
         ):
             self._inline(ids, self._settings(speech_optimization_mode="guarded"))
@@ -747,7 +758,9 @@ class WorkflowSpeechOptimizationTests(unittest.TestCase):
             event.set()
             return list(texts), OptimizationUsage()
 
-        with mock.patch("pandrator.web.tts_optimization.optimize_texts", side_effect=cancelled):
+        with mock.patch(
+            "pandrator.web.providers.tts_optimization.optimize_texts", side_effect=cancelled
+        ):
             self._inline(ids, self._settings(speech_optimization_mode="guarded"))
         self.assertEqual(
             {"prior": "retained", "pause_kind": "sentence", "silence_override_ms": 1200},
@@ -766,7 +779,7 @@ class WorkflowSpeechOptimizationTests(unittest.TestCase):
 
         with (
             mock.patch(
-                "pandrator.web.speech_planning.chat_completion_with_metadata",
+                "pandrator.web.plans.speech_planning.chat_completion_with_metadata",
                 side_effect=refused,
             ),
             self.assertRaisesRegex(llm_handler.LLMRequestError, "invalid API key"),
@@ -784,7 +797,7 @@ class WorkflowSpeechOptimizationTests(unittest.TestCase):
 
         with (
             mock.patch(
-                "pandrator.web.speech_planning.chat_completion_with_metadata",
+                "pandrator.web.plans.speech_planning.chat_completion_with_metadata",
                 side_effect=limited,
             ),
             self.assertRaisesRegex(llm_handler.LLMRequestError, "insufficient quota"),
@@ -809,7 +822,7 @@ class WorkflowSpeechOptimizationTests(unittest.TestCase):
         with (
             mock.patch.object(self.handlers, "_with_database_llm_settings", return_value=hydrated),
             mock.patch(
-                "pandrator.web.speech_planning.chat_completion_with_metadata",
+                "pandrator.web.plans.speech_planning.chat_completion_with_metadata",
                 side_effect=refused,
             ),
             self.assertRaises(llm_handler.LLMRequestError),
@@ -834,7 +847,7 @@ class WorkflowSpeechOptimizationTests(unittest.TestCase):
 
         progress_messages: list[str] = []
         with mock.patch(
-            "pandrator.web.speech_planning.chat_completion_with_metadata",
+            "pandrator.web.plans.speech_planning.chat_completion_with_metadata",
             side_effect=invalid,
         ):
             self.handlers._optimize_generation_texts(
@@ -873,7 +886,7 @@ class WorkflowSpeechOptimizationTests(unittest.TestCase):
 
         progress_messages.clear()
         with mock.patch(
-            "pandrator.web.speech_planning.chat_completion_with_metadata",
+            "pandrator.web.plans.speech_planning.chat_completion_with_metadata",
             side_effect=valid,
         ):
             output, _model = self.handlers._optimize_generation_texts(

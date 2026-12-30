@@ -16,15 +16,15 @@ from threading import Barrier
 import pytest
 
 from pandrator.runtime import DataPaths
+from pandrator.web.project_copy.copy_files import (
+    StagedProjectFiles,
+    cleanup_staged_project_files,
+    stage_project_files,
+)
 from pandrator.web.projects.copy_contracts import (
     CopyFileSource,
     ProjectCopyError,
     ProjectCopySnapshot,
-)
-from pandrator.web.projects.copy_files import (
-    StagedProjectFiles,
-    cleanup_staged_project_files,
-    stage_project_files,
 )
 
 

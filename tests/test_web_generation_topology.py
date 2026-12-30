@@ -10,11 +10,10 @@ from unittest.mock import patch
 from sqlalchemy import event, select
 from sqlalchemy.orm import Session
 
-from pandrator.web import plan_blocks
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.job_identity import job_creation_ownership
-from pandrator.web.models import (
+from pandrator.web.cast import plan_blocks
+from pandrator.web.db.models import (
     Artifact,
     AudioTake,
     GenerationPlan,
@@ -25,9 +24,10 @@ from pandrator.web.models import (
     Job,
     OutputAssembly,
 )
+from pandrator.web.generation.workspace import GenerationService
+from pandrator.web.ownership.job_identity import job_creation_ownership
 from pandrator.web.projects.artifact_identity import resolve_artifact_ownership
-from pandrator.web.settings_policy import RevisionConflict, stable_hash
-from pandrator.web.workspace import GenerationService
+from pandrator.web.settings.settings_policy import RevisionConflict, stable_hash
 
 
 def written_values(session: Session, parent_revision_id: str, revision_id: str) -> list[dict]:
@@ -259,7 +259,7 @@ class GenerationTopologyTests(unittest.TestCase):
             self.running_assembly_id = running_assembly.id
 
     def test_topology_owner_facade_signatures_and_fresh_keyword_forwarding(self):
-        from pandrator.web.generation_topology import GenerationTopologyService
+        from pandrator.web.plans.generation_topology import GenerationTopologyService
 
         generation = self.app.extensions["pandrator"]["generation"]
         for name in ("create_plan", "revise_topology_in_session"):
@@ -273,7 +273,7 @@ class GenerationTopologyTests(unittest.TestCase):
         with (
             patch.object(generation, "database", database),
             patch.object(generation, "jobs", jobs),
-            patch("pandrator.web.workspace.GenerationTopologyService") as owner_class,
+            patch("pandrator.web.generation.workspace.GenerationTopologyService") as owner_class,
         ):
             expected = {"forwarded": True}
             owner_class.return_value.create_plan.return_value = expected
@@ -301,7 +301,7 @@ class GenerationTopologyTests(unittest.TestCase):
             )
 
     def test_topology_helper_class_and_instance_compatibility(self):
-        from pandrator.web.generation_topology import GenerationTopologyService
+        from pandrator.web.plans.generation_topology import GenerationTopologyService
 
         generation = self.app.extensions["pandrator"]["generation"]
         owner = GenerationTopologyService(self.database, generation.jobs)
@@ -341,7 +341,7 @@ class GenerationTopologyTests(unittest.TestCase):
                     self.assertTrue(all(result == results[0] for result in results))
 
     def test_standalone_topology_owner_creates_and_commits_split_revision(self):
-        from pandrator.web.generation_topology import GenerationTopologyService
+        from pandrator.web.plans.generation_topology import GenerationTopologyService
 
         services = self.app.extensions["pandrator"]
         record = services["sessions"].create("Standalone topology", workflow_kind="audiobook")
@@ -617,7 +617,7 @@ class GenerationTopologyTests(unittest.TestCase):
             self.assertEqual(542, len({take.parent_take_id for take in clones}))
 
     def test_heading_merge_is_refused_in_both_orders_and_reported_in_passage_list(self):
-        from pandrator.web.plan_blocks import HEADING_MERGE_REASON
+        from pandrator.web.cast.plan_blocks import HEADING_MERGE_REASON
 
         with self.database.immediate_session() as session:
             first = plan_blocks.block_by_id(session, self.initial_segment_ids[0])
@@ -731,7 +731,7 @@ class GenerationTopologyTests(unittest.TestCase):
         ).get_json()
 
     def _enable_markup_preview(self):
-        from pandrator.web.generation_controls import (
+        from pandrator.web.cast.generation_controls import (
             get_generation_controls,
             save_generation_controls,
         )
@@ -839,7 +839,7 @@ class GenerationTopologyTests(unittest.TestCase):
 
     def _parse_markup(self, segment):
         from pandrator.logic.speech_markup import parse_speech_markup
-        from pandrator.web.generation_controls import get_generation_controls
+        from pandrator.web.cast.generation_controls import get_generation_controls
 
         with self.database.session() as session:
             current = plan_blocks.block_by_id(session, segment["id"])
@@ -852,7 +852,7 @@ class GenerationTopologyTests(unittest.TestCase):
             )
 
     def _assert_preview(self, revision_id, segment):
-        from pandrator.web.speech_plan_preview import preview_speech_segment
+        from pandrator.web.plans.speech_plan_preview import preview_speech_segment
 
         preview = preview_speech_segment(
             self.app.extensions["pandrator"],
@@ -1475,7 +1475,7 @@ class GenerationTopologyTests(unittest.TestCase):
         for item in restored_items:
             self._assert_preview(restored_revision_id, item)
 
-        from pandrator.web.models import SessionRecord
+        from pandrator.web.db.models import SessionRecord
 
         with self.database.session() as session:
             session.get(SessionRecord, self.session_id).workflow_kind = "audiobook"
@@ -1505,7 +1505,7 @@ class GenerationTopologyTests(unittest.TestCase):
             )
             self.assertEqual(3, len(draft_segments))
             from pandrator.logic.speech_markup import parse_speech_markup
-            from pandrator.web.generation_controls import get_generation_controls
+            from pandrator.web.cast.generation_controls import get_generation_controls
 
             controls = get_generation_controls(session, self.session_id)
             for segment in draft_segments:

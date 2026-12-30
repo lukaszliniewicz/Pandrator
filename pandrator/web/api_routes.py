@@ -46,24 +46,10 @@ from .access.session_presentation import session_access_payloads
 from .access.session_queries import list_session_records
 from .access.upload_policy import require_upload_creation_access
 from .access.workspace_policy import WorkspaceAction
-from .account_routes import register_account_routes
+from .accounts.account_routes import register_account_routes
 from .accounts.actor_authorization import require_actor_in_session
 from .accounts.administration import PRIVILEGED_JOB_SCOPES, AdministratorRequired
-from .accounts.auth_state import account_state_in_session
-from .accounts.browser_auth import establish_browser_session, revoke_browser_session
-from .accounts.credential_resources import default_personal_resources, require_delegation_resources
-from .accounts.execution_actor import execution_actor_scope
-from .accounts.installation_mode import installation_mode_in_session
-from .agent_run_commands import AgentRunAdmissionError, AgentRunStateError
-from .artifact_routes import register_artifact_routes
-from .artifact_selection import (
-    choose_artifact,
-    clear_selection,
-    rerun_impact,
-    stage_history,
-    trash_stage_artifact,
-)
-from .auth import (
+from .accounts.auth import (
     ALL_SCOPES,
     BOOTSTRAP_TOKEN_SECONDS,
     MCP_BOOTSTRAP_SCOPES,
@@ -71,65 +57,62 @@ from .auth import (
     issue_manager_browser_token,
     normalize_scopes,
 )
-from .automation_routes import register_automation_routes
-from .credentials import (
+from .accounts.auth_state import account_state_in_session
+from .accounts.automation_routes import register_automation_routes
+from .accounts.browser_auth import establish_browser_session, revoke_browser_session
+from .accounts.credential_resources import default_personal_resources, require_delegation_resources
+from .accounts.execution_actor import execution_actor_scope
+from .accounts.installation_mode import installation_mode_in_session
+from .accounts.workspace_recovery_routes import register_workspace_recovery_routes
+from .accounts.workspace_routes import register_workspace_routes
+from .artifacts.artifact_routes import register_artifact_routes
+from .artifacts.artifact_selection import (
+    choose_artifact,
+    clear_selection,
+    rerun_impact,
+    stage_history,
+    trash_stage_artifact,
+)
+from .artifacts.upload_activity import UploadBusy
+from .artifacts.upload_publication import publish_multipart_upload
+from .artifacts.uploads import (
+    DEFAULT_MAX_UPLOAD_SIZE,
+    cleanup_initialized_directories,
+    safe_upload_filename,
+    upload_display_name,
+)
+from .credentials.credentials import (
     redact_inline_secrets,
 )
-from .dispatch_routes import register_dispatch_routes
-from .domain_blueprints import DomainBlueprints
-from .evidence_access import (
-    EvidenceRevisionConflict,
-    EvidenceRevisionRequired,
-    authorize_evidence_request,
-    evidence_revision,
-    get_evidence_in_session,
-    list_evidence_in_session,
-    require_evidence_access,
-    require_evidence_revision,
-)
-from .generation_routes import register_generation_routes
-from .google_voice_design_routes import register_google_voice_design_routes
-from .guest_choices import require_guest_recognition
-from .http_compression import compress_file
-from .http_idempotency import MutationIdempotency, register_request_lookup_routes
-from .http_serialization import job_payload as _job_payload
-from .http_serialization import job_projects
-from .http_serialization import model_payload as _model_dict
-from .http_session_access import require_session_action
-from .idempotency import IdempotencyConflict, IdempotencyInProgress
-from .job_commands import (
-    BundleExportJobPayload,
-    enqueue_bundle_export_in_session,
-    enqueue_bundle_import_in_session,
-    enqueue_diagnostic_in_session,
-    parse_diagnostic_payload,
-)
-from .job_inputs import artifact_job_ownership
-from .managed_services import binding_for_provider, normalize_tts_provider_id
-from .manager_credential import is_loopback_address as _is_loopback_address
-from .manager_credential import manager_credential_refusal
-from .manager_proxy import register_manager_routes
-from .media_edit_dispatch_routes import register_media_edit_dispatch_routes
-from .media_edit_routes import register_media_edit_routes
-from .models import (
+from .credentials.managed_services import binding_for_provider, normalize_tts_provider_id
+from .credentials.manager_credential import is_loopback_address as _is_loopback_address
+from .credentials.manager_credential import manager_credential_refusal
+from .credentials.manager_proxy import register_manager_routes
+from .db.models import (
     AgentRun,
     AgentStep,
     ApiIdempotency,
     SubtitleEvidence,
     utcnow,
 )
-from .openapi import build_openapi_document
-from .parameter_definitions import describe_parameters
-from .pronunciation_identity import (
-    PronunciationScopeInvalid,
-    require_pronunciation_workspace,
+from .dispatch.dispatch_routes import register_dispatch_routes
+from .dispatch.media_edit_dispatch_routes import register_media_edit_dispatch_routes
+from .dispatch.source_cleaning_dispatch_routes import (
+    register_source_cleaning_dispatch_routes,
 )
-from .provider_routes import register_provider_routes
-from .quick_transcription_routes import register_quick_transcription_routes
-from .readiness_routes import register_readiness_routes
-from .rerun_audio_impact import stage_audio_impact
-from .route_context import RouteContext
-from .schemas import (
+from .dispatch.speech_optimization_dispatch_routes import (
+    register_speech_optimization_dispatch_routes,
+)
+from .generation.generation_routes import register_generation_routes
+from .http.domain_blueprints import DomainBlueprints
+from .http.http_idempotency import MutationIdempotency, register_request_lookup_routes
+from .http.http_serialization import job_payload as _job_payload
+from .http.http_serialization import job_projects
+from .http.http_serialization import model_payload as _model_dict
+from .http.http_session_access import require_session_action
+from .http.idempotency import IdempotencyConflict, IdempotencyInProgress
+from .http.route_context import RouteContext
+from .http.schemas import (
     AgentRunCreateRequest,
     BootstrapRequest,
     BundleExportRequest,
@@ -151,47 +134,64 @@ from .schemas import (
     SubtitleReviewRequest,
     TokenCreateRequest,
 )
-from .service_routes import register_service_routes
-from .session_routes import (
+from .http_compression import compress_file
+from .jobs.agent_run_commands import AgentRunAdmissionError, AgentRunStateError
+from .jobs.job_commands import (
+    BundleExportJobPayload,
+    enqueue_bundle_export_in_session,
+    enqueue_bundle_import_in_session,
+    enqueue_diagnostic_in_session,
+    parse_diagnostic_payload,
+)
+from .jobs.job_inputs import artifact_job_ownership
+from .media_edit.media_edit_routes import register_media_edit_routes
+from .openapi import build_openapi_document
+from .ownership.pronunciation_identity import (
+    PronunciationScopeInvalid,
+    require_pronunciation_workspace,
+)
+from .ownership.settings_identity import settings_workspace_id, workspace_setting_in_workspace
+from .providers.provider_routes import register_provider_routes
+from .providers.readiness_routes import register_readiness_routes
+from .providers.service_routes import register_service_routes
+from .sessions.session_routes import (
     register_session_lifecycle_routes,
     register_session_list_routes,
 )
-from .session_settings_routes import register_session_settings_routes
-from .settings_identity import settings_workspace_id, workspace_setting_in_workspace
-from .settings_policy import RevisionConflict as WorkspaceRevisionConflict
-from .settings_routes import register_settings_routes
-from .source_cleaning_dispatch_routes import (
-    register_source_cleaning_dispatch_routes,
-)
-from .source_routes import (
+from .sessions.session_settings_routes import register_session_settings_routes
+from .settings.guest_choices import require_guest_recognition
+from .settings.parameter_definitions import describe_parameters
+from .settings.settings_policy import RevisionConflict as WorkspaceRevisionConflict
+from .settings.settings_routes import register_settings_routes
+from .sources.source_routes import (
     register_source_document_routes,
     register_source_ingestion_routes,
     register_source_library_routes,
 )
-from .speech_optimization_dispatch_routes import (
-    register_speech_optimization_dispatch_routes,
+from .subtitles.evidence_access import (
+    EvidenceRevisionConflict,
+    EvidenceRevisionRequired,
+    authorize_evidence_request,
+    evidence_revision,
+    get_evidence_in_session,
+    list_evidence_in_session,
+    require_evidence_access,
+    require_evidence_revision,
 )
-from .subtitle_sources import SubtitleValidationError
-from .transcription_readiness_routes import register_transcription_readiness_routes
-from .upload_activity import UploadBusy
-from .upload_publication import publish_multipart_upload
-from .uploads import (
-    DEFAULT_MAX_UPLOAD_SIZE,
-    cleanup_initialized_directories,
-    safe_upload_filename,
-    upload_display_name,
-)
-from .voice_routes import register_voice_routes
-from .workflow_improvements_routes import register_workflow_improvements_routes
-from .workflow_plan_routes import register_workflow_plan_routes
-from .workflow_resolution import STAGE_SETTING_SECTIONS
-from .workflow_routes import (
+from .subtitles.subtitle_sources import SubtitleValidationError
+from .transcription.quick_transcription_routes import register_quick_transcription_routes
+from .transcription.transcription_readiness_routes import register_transcription_readiness_routes
+from .voices.google_voice_design_routes import register_google_voice_design_routes
+from .voices.voice_routes import register_voice_routes
+from .workflow.rerun_audio_impact import stage_audio_impact
+from .workflow.workflow_improvements_routes import register_workflow_improvements_routes
+from .workflow.workflow_plan_routes import register_workflow_plan_routes
+from .workflow.workflow_resolution import STAGE_SETTING_SECTIONS
+from .workflow.workflow_routes import (
     WorkflowRouteContext,
     register_workflow_job_routes,
     register_workflow_session_routes,
 )
-from .workspace_recovery_routes import register_workspace_recovery_routes
-from .workspace_routes import register_workspace_routes
 
 
 @cache
@@ -376,36 +376,36 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
     register_workflow_improvements_routes(app, context)
     register_source_cleaning_dispatch_routes(app, context)
     register_speech_optimization_dispatch_routes(app, context)
-    from .performance_routes import register_performance_routes
+    from .plans.performance_routes import register_performance_routes
 
     register_performance_routes(app, context)
-    from .generation_control_routes import register_generation_control_routes
+    from .cast.generation_control_routes import register_generation_control_routes
 
     register_generation_control_routes(app, context)
     register_request_lookup_routes(app, context)
-    from .generation_recast_routes import register_generation_recast_routes
+    from .generation.generation_recast_routes import register_generation_recast_routes
 
     register_generation_recast_routes(app, context)
-    from .audiobook_routes import register_audiobook_routes
-    from .speech_selection_routes import register_speech_selection_routes
+    from .generation.audiobook_routes import register_audiobook_routes
+    from .plans.speech_selection_routes import register_speech_selection_routes
 
     register_audiobook_routes(app, context)
-    from .session_purge_routes import register_session_purge_routes
+    from .sessions.session_purge_routes import register_session_purge_routes
 
     register_session_purge_routes(app, context)
-    from .comparison_export_routes import register_comparison_export_routes
-    from .session_purge_job_routes import register_session_purge_job_routes
+    from .exports.comparison_export_routes import register_comparison_export_routes
+    from .sessions.session_purge_job_routes import register_session_purge_job_routes
 
     register_session_purge_job_routes(app, context)
     register_comparison_export_routes(app, context)
     register_speech_selection_routes(app, context)
-    from .voice_catalog_routes import register_voice_catalog_routes
+    from .voices.voice_catalog_routes import register_voice_catalog_routes
 
     register_voice_catalog_routes(app, context)
-    from .audio_import_routes import register_audio_import_routes
-    from .sound_job_routes import register_sound_job_routes
-    from .sound_project_routes import register_project_sound_routes
-    from .sound_routes import register_sound_routes
+    from .sounds.sound_job_routes import register_sound_job_routes
+    from .sounds.sound_project_routes import register_project_sound_routes
+    from .sounds.sound_routes import register_sound_routes
+    from .voices.audio_import_routes import register_audio_import_routes
 
     register_sound_routes(app, context)
     register_project_sound_routes(app, context)
@@ -897,28 +897,28 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
 
     register_source_library_routes(app, context, idempotency=idempotency)
 
-    from .subtitle_source_routes import register_subtitle_source_routes
+    from .subtitles.subtitle_source_routes import register_subtitle_source_routes
 
     register_subtitle_source_routes(app, services, require_scope, error_response)
-    from .source_passage_routes import register_source_passage_routes
+    from .subtitles.source_passage_routes import register_source_passage_routes
 
     register_source_passage_routes(app, context)
-    from .source_left_out_routes import register_source_left_out_routes
+    from .sources.source_left_out_routes import register_source_left_out_routes
 
     register_source_left_out_routes(app, context)
-    from .session_flow_routes import register_session_flow_routes
+    from .workflow.session_flow_routes import register_session_flow_routes
 
     register_session_flow_routes(app, context)
 
-    from .project_folder_routes import register_project_folder_routes
+    from .projects.project_folder_routes import register_project_folder_routes
 
     register_project_folder_routes(app, context)
 
-    from .project_sharing_routes import register_project_sharing_routes
+    from .projects.project_sharing_routes import register_project_sharing_routes
 
     register_project_sharing_routes(app, context)
 
-    from .public_link_routes import register_public_link_routes
+    from .public_links.public_link_routes import register_public_link_routes
     from .public_links.reviews import PublicTranslationReviewService
     from .public_links.service import PublicLinkService
 
@@ -933,11 +933,11 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
     context.guards.app.extensions["pandrator_public_reviews"] = public_reviews
     register_public_link_routes(app, context, public_links, public_reviews)
 
-    from .project_copy_routes import register_project_copy_routes
+    from .project_copy.project_copy_routes import register_project_copy_routes
 
     register_project_copy_routes(app, context)
 
-    from .translation_project_routes import register_translation_project_routes
+    from .languages.translation_project_routes import register_translation_project_routes
 
     register_translation_project_routes(
         app,
@@ -947,10 +947,10 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
         context.guards.principal,
         access_context=context.guards.access_context,
     )
-    from .project_operation_routes import register_project_operation_routes
+    from .languages.project_operation_routes import register_project_operation_routes
 
     register_project_operation_routes(app, context)
-    from .project_export_bundle_routes import register_project_export_bundle_routes
+    from .languages.project_export_bundle_routes import register_project_export_bundle_routes
 
     register_project_export_bundle_routes(app, context)
 
@@ -1394,7 +1394,7 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
     @app.get("/api/v1/generation-operations/<operation_id>")
     @require_scope("app.read")
     def generation_operation_get(operation_id: str):
-        from .generation_operations import get_generation_operation
+        from .generation.generation_operations import get_generation_operation
 
         include = request.args.get("include_coverage", "true")
         if include not in {"true", "false"}:
@@ -1417,7 +1417,7 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
     @require_scope("app.read")
     @require_session_action(context, ProjectAction.READ, resource="run")
     def generation_run_coverage_get(run_id: str):
-        from .generation_operations import get_generation_run_coverage
+        from .generation.generation_operations import get_generation_run_coverage
 
         side = request.args.get("audio_version_side", "after")
         if side not in {"before", "after"}:
@@ -1858,7 +1858,7 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
     @app.get("/api/v1/events/snapshot")
     @require_scope("app.read")
     def event_snapshot():
-        from .session_routes import session_project_memberships
+        from .sessions.session_routes import session_project_memberships
 
         view = request.args.get("view", "full")
         if view not in {"full", "compact"}:
@@ -2266,7 +2266,7 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
     @app.get("/api/v1/artifacts/<artifact_id>/pdf")
     @require_scope("app.read")
     def pdf_metadata(artifact_id: str):
-        from .pdf_editor import inspect_pdf
+        from .sources.pdf_editor import inspect_pdf
 
         access = context.guards.access_context()
         try:

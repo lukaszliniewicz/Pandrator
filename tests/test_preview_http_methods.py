@@ -9,10 +9,10 @@ import pytest
 from sqlalchemy import func, select
 
 from pandrator.web.accounts.actor_models import JobActorRecord
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.models import Artifact, Job, new_id
-from pandrator.web.video_previews import PREVIEW_ROLE, PREVIEW_VERSION
+from pandrator.web.artifacts.video_previews import PREVIEW_ROLE, PREVIEW_VERSION
+from pandrator.web.db.models import Artifact, Job, new_id
 from tests.test_job_access_routes import case as case
 from tests.test_job_access_routes import credential, error, grant_workspace_content_access
 from tests.test_job_access_routes import no_network as no_network
@@ -34,7 +34,7 @@ READERS = (
 def media_mocks(case, monkeypatch):
     probe = Mock(return_value=None)
     inline = Mock(return_value=None)
-    monkeypatch.setattr("pandrator.web.video_previews.probe_video", probe)
+    monkeypatch.setattr("pandrator.web.artifacts.video_previews.probe_video", probe)
     monkeypatch.setattr(case.services.workflow_handlers, "generate_waveform", inline)
     return SimpleNamespace(probe=probe, inline=inline)
 
@@ -116,7 +116,7 @@ def _block_paths(case, monkeypatch):
     managed = Mock(side_effect=AssertionError("A hidden preview must not resolve a path."))
     video = Mock(side_effect=AssertionError("A hidden preview must not resolve a path."))
     monkeypatch.setattr(type(case.services.paths), "managed_path", managed)
-    monkeypatch.setattr("pandrator.web.video_previews._managed_file", video)
+    monkeypatch.setattr("pandrator.web.artifacts.video_previews._managed_file", video)
     return managed, video
 
 
@@ -267,7 +267,7 @@ def test_cookie_preparation_requires_bootstrap_csrf_and_records_real_user(
         )
         probe = Mock(return_value=None)
         inline = Mock(return_value=None)
-        monkeypatch.setattr("pandrator.web.video_previews.probe_video", probe)
+        monkeypatch.setattr("pandrator.web.artifacts.video_previews.probe_video", probe)
         monkeypatch.setattr(services.workflow_handlers, "generate_waveform", inline)
         url = _url(preview, source.id, bounded=False)
 

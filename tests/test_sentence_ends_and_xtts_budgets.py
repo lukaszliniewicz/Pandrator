@@ -17,7 +17,7 @@ from pandrator.logic.text_preprocessor import (
     _join_chapter_titles,
     strip_latin_accents,
 )
-from pandrator.web.generation_review import resolve_split_boundary
+from pandrator.web.generation.generation_review import resolve_split_boundary
 
 
 def test_native_sentence_ends_never_get_a_second_full_stop():
@@ -117,7 +117,7 @@ def test_after_sentence_counts_a_run_of_marks_as_one_ending():
     ]
     for text, expected in cases:
         assert [match.group(0) for match in AFTER_SENTENCE_RE.finditer(text)] == expected, text
-    from pandrator.web.generation_review import resolve_split_boundary
+    from pandrator.web.generation.generation_review import resolve_split_boundary
 
     japanese = SimpleNamespace(text="本当？！そうだ。", optimized_text=None)
     assert resolve_split_boundary(japanese, {"after_sentence": 1}, text_layer="display") == 4
@@ -144,7 +144,7 @@ def test_xtts_budget_changes_only_for_the_six_limited_languages():
 
 
 def test_auto_language_recording_keeps_a_prepared_korean_plan_current():
-    from pandrator.web.speech_plan_state import (
+    from pandrator.web.plans.speech_plan_state import (
         INFERRED_LANGUAGE_KEY,
         PREPARATION_SETTINGS_KEY,
         changed_preparation_settings,
@@ -171,20 +171,20 @@ def test_auto_language_is_inferred_once_at_preparation(tmp_path, monkeypatch):
     import re
     import threading
 
-    from pandrator.web.artifacts import ArtifactService
-    from pandrator.web.database import Database
-    from pandrator.web.jobs import JobQueue
-    from pandrator.web.models import Artifact
-    from pandrator.web.sessions import SessionService
-    from pandrator.web.speech_plan_state import (
+    from pandrator.web.artifacts.artifacts import ArtifactService
+    from pandrator.web.db.database import Database
+    from pandrator.web.db.models import Artifact
+    from pandrator.web.jobs.jobs import JobQueue
+    from pandrator.web.plans.speech_plan_state import (
         INFERRED_LANGUAGE_KEY,
         PREPARATION_SETTINGS_KEY,
         changed_preparation_settings,
         prepare_text_settings,
     )
-    from pandrator.web.workflow_handlers import WorkflowHandlers
-    from pandrator.web.workflows import WorkflowService
-    from pandrator.web.workspace_settings import WorkspaceSettingsService
+    from pandrator.web.sessions.sessions import SessionService
+    from pandrator.web.settings.workspace_settings import WorkspaceSettingsService
+    from pandrator.web.workflow.workflow_handlers import WorkflowHandlers
+    from pandrator.web.workflow.workflows import WorkflowService
     from tests.web_test_support import prepare_web_test_data_root
 
     monkeypatch.setattr(

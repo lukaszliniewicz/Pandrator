@@ -3,9 +3,9 @@
 import pytest
 from sqlalchemy import event
 
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.models import (
+from pandrator.web.db.models import (
     Artifact,
     SessionRecord,
     TranslationProject,
@@ -13,7 +13,7 @@ from pandrator.web.models import (
 )
 from pandrator.web.projects.artifact_identity import resolve_artifact_ownership
 from pandrator.web.projects.identity import create_session_project
-from pandrator.web.session_routes import session_project_memberships
+from pandrator.web.sessions.session_routes import session_project_memberships
 from tests.web_test_support import prepare_web_test_data_root
 
 
@@ -25,7 +25,7 @@ def navigation_case(tmp_path, monkeypatch):
     monkeypatch.setattr("requests.sessions.Session.request", unexpected)
     monkeypatch.setattr("socket.socket.connect", unexpected)
     monkeypatch.setattr(
-        "pandrator.web.capabilities.CapabilityService.get", lambda *_args, **_kwargs: {}
+        "pandrator.web.providers.capabilities.CapabilityService.get", lambda *_args, **_kwargs: {}
     )
     prepare_web_test_data_root(tmp_path)
     bootstrap = BootstrapTokenStore()
@@ -106,7 +106,9 @@ def test_list_detail_and_event_memberships_match_without_readiness(navigation_ca
     def unexpected(*_args, **_kwargs):
         raise AssertionError("Navigation must not inspect project readiness")
 
-    monkeypatch.setattr("pandrator.web.project_readiness.enrich_project_payload", unexpected)
+    monkeypatch.setattr(
+        "pandrator.web.languages.project_readiness.enrich_project_payload", unexpected
+    )
     listed = client.get("/api/v1/sessions").get_json()["items"]
     assert {row["id"]: row["translation_project"] for row in listed} == expected
     for session_id, membership in expected.items():

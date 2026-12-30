@@ -21,10 +21,10 @@ from sqlalchemy import select
 from pandrator.runtime import DataPaths
 from pandrator.web import api_server
 from pandrator.web.api import create_app
-from pandrator.web.database import Database
+from pandrator.web.db.database import Database
+from pandrator.web.db.models import ApiIdempotency, GenerationRun, Job
 from pandrator.web.legacy_migration import import_legacy_data
-from pandrator.web.models import ApiIdempotency, GenerationRun, Job
-from pandrator.web.project_settings_policy import public_project_settings
+from pandrator.web.settings.project_settings_policy import public_project_settings
 
 REPO = Path(__file__).resolve().parents[1]
 
@@ -79,7 +79,7 @@ class ApiShutdownTests(unittest.TestCase):
             f"""import json, signal, sys, time
 from pathlib import Path
 sys.path.insert(0, {str(REPO)!r})
-from pandrator.web.workspace import GenerationService
+from pandrator.web.generation.workspace import GenerationService
 from pandrator.web import cli
 from pandrator.web.cli import main
 native_create_app = cli.create_app

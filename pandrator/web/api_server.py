@@ -16,8 +16,8 @@ from waitress.server import BaseWSGIServer, create_server
 
 from pandrator.runtime.service_logging import configure_service_logging
 
-from .abandoned_requests import watches_disconnect
-from .manager_credential import is_loopback_address
+from .credentials.manager_credential import is_loopback_address
+from .http.abandoned_requests import watches_disconnect
 
 # Waitress stops reading a socket while its request is queued or running unless
 # this is at least 1, so a client that gave up would never be noticed.

@@ -8,11 +8,11 @@ import unittest
 import pytest
 
 from pandrator.logic.book_timing import AlignedBookText, BookWord
-from pandrator.web.artifacts import sha256_file
-from pandrator.web.models import Artifact
-from pandrator.web.sound_book_timing import rebase_book_words, take_base_bounds
-from pandrator.web.sound_mix_plan import map_base_frame, remap_audio_metadata
-from pandrator.web.workflow_book_export import _load
+from pandrator.web.artifacts.artifacts import sha256_file
+from pandrator.web.db.models import Artifact
+from pandrator.web.exports.workflow_book_export import _load
+from pandrator.web.sounds.sound_book_timing import rebase_book_words, take_base_bounds
+from pandrator.web.sounds.sound_mix_plan import map_base_frame, remap_audio_metadata
 from tests.test_workflow_book_export import FrozenBookExportTests
 
 

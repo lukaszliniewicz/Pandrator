@@ -11,9 +11,9 @@ from typing import cast
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
-from ..database import Database, is_sqlite_busy
-from ..model_base import utcnow
-from ..models import AutomationClient
+from ..db.database import Database, is_sqlite_busy
+from ..db.model_base import utcnow
+from ..db.models import AutomationClient
 from .auth_contracts import PRINCIPAL_KINDS, PrincipalKind, normalize_scopes
 from .auth_models import BrowserAuthSession, UserCredential
 from .credential_resources import (

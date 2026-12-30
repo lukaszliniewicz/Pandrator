@@ -10,10 +10,10 @@ from alembic import command
 from alembic.config import Config
 from sqlalchemy import select
 
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.database import Database, sqlite_url, upgrade_database
-from pandrator.web.models import (
+from pandrator.web.db.database import Database, sqlite_url, upgrade_database
+from pandrator.web.db.models import (
     Artifact,
     SessionRecord,
     SessionSetting,
@@ -60,7 +60,7 @@ def _attach_media(services, session_id: str) -> Artifact:
 
 
 def _reviewed_correction(services, session_id: str) -> Artifact:
-    from pandrator.web.models import Document, DocumentRevision
+    from pandrator.web.db.models import Document, DocumentRevision
 
     database, paths, artifacts = (services[key] for key in ("database", "paths", "artifacts"))
     with database.session() as db:

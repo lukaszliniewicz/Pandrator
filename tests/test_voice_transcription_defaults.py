@@ -8,14 +8,14 @@ from unittest import mock
 from uuid import uuid4
 
 from pandrator.logic.dubbing.crispasr import CrispASRTranscriptionResult
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.accounts.execution_actor import HostActor, execution_actor_scope
 from pandrator.web.accounts.identity import initial_personal_workspace
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.models import Artifact, Voice, VoiceSample
-from pandrator.web.sessions import SessionService
-from pandrator.web.voice_library import resolve_voice_sample_transcription_settings
-from pandrator.web.workflow_handlers import WorkflowHandlers
+from pandrator.web.db.models import Artifact, Voice, VoiceSample
+from pandrator.web.sessions.sessions import SessionService
+from pandrator.web.voices.voice_library import resolve_voice_sample_transcription_settings
+from pandrator.web.workflow.workflow_handlers import WorkflowHandlers
 from tests.web_test_support import prepare_web_test_data_root
 
 

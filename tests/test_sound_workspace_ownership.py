@@ -13,9 +13,9 @@ from sqlalchemy import Engine, event, inspect
 
 from pandrator.web.accounts.identity import initial_personal_workspace
 from pandrator.web.accounts.models import Workspace
-from pandrator.web.database import Database, create_database_engine, sqlite_url
-from pandrator.web.models import Artifact, ArtifactEdge, SoundItem, SoundVariant
-from pandrator.web.sound_identity import (
+from pandrator.web.db.database import Database, create_database_engine, sqlite_url
+from pandrator.web.db.models import Artifact, ArtifactEdge, SoundItem, SoundVariant
+from pandrator.web.ownership.sound_identity import (
     sound_creation_workspace,
     sound_item_workspace,
     sound_variant_workspace,

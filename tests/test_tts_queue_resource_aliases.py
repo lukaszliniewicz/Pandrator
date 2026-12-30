@@ -7,12 +7,12 @@ from pathlib import Path
 import pytest
 from sqlalchemy import select
 
-from pandrator.web.database import Database
-from pandrator.web.generation_scheduling import generation_resource_keys
-from pandrator.web.jobs import JobQueue
-from pandrator.web.models import Job, ResourceClaim, utcnow
-from pandrator.web.stt_resources import audio_cpp_resource_keys
-from pandrator.web.workflow_stages import resource_keys
+from pandrator.web.db.database import Database
+from pandrator.web.db.models import Job, ResourceClaim, utcnow
+from pandrator.web.jobs.generation_scheduling import generation_resource_keys
+from pandrator.web.jobs.jobs import JobQueue
+from pandrator.web.jobs.stt_resources import audio_cpp_resource_keys
+from pandrator.web.settings.workflow_stages import resource_keys
 from tests.web_test_support import prepare_web_test_data_root
 
 

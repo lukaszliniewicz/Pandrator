@@ -74,7 +74,7 @@ def assert_before_matches_cleaned_text(cleaned: str, left_out: list[LeftOut]) ->
 
 def put_back(cleaned: str, left_out: list[LeftOut], entry: LeftOut) -> tuple[str, list[LeftOut]]:
     """One click: the new text, and the list of what is still left out."""
-    from pandrator.web.source_left_out import insert_passages, shift_entries
+    from pandrator.web.sources.source_left_out import insert_passages, shift_entries
 
     text, placements, shifts = insert_passages(cleaned, [entry])
     assert placements == [], entry
@@ -95,7 +95,7 @@ def assert_each_goes_back_to_its_own_place(
     Holds for each entry alone and for all of them, one after the other in any
     order. Returns the text with everything put back.
     """
-    from pandrator.web.source_left_out import insert_passages
+    from pandrator.web.sources.source_left_out import insert_passages
 
     before = cleaned_paragraphs(cleaned)
     for entry in left_out:

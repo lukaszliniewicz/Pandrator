@@ -13,11 +13,9 @@ import pytest
 from sqlalchemy import func, select
 
 from pandrator.web.api import create_app
-from pandrator.web.artifacts import ArtifactService
-from pandrator.web.database import Database, upgrade_database
-from pandrator.web.generation_topology import GenerationTopologyService
-from pandrator.web.jobs import JobQueue
-from pandrator.web.models import (
+from pandrator.web.artifacts.artifacts import ArtifactService
+from pandrator.web.db.database import Database, upgrade_database
+from pandrator.web.db.models import (
     Artifact,
     AudioTake,
     GenerationPlan,
@@ -26,10 +24,12 @@ from pandrator.web.models import (
     SessionRecord,
     SoundVariant,
 )
+from pandrator.web.jobs.jobs import JobQueue
+from pandrator.web.plans.generation_topology import GenerationTopologyService
 from pandrator.web.projects.identity import create_session_project, initial_personal_workspace
-from pandrator.web.sound_project_models import ProjectSoundCue, ProjectSoundPlan
-from pandrator.web.sound_project_revisions import clone_sound_plan, rebase_sound_plan
-from pandrator.web.sound_project_service import ProjectSoundService
+from pandrator.web.sounds.sound_project_models import ProjectSoundCue, ProjectSoundPlan
+from pandrator.web.sounds.sound_project_revisions import clone_sound_plan, rebase_sound_plan
+from pandrator.web.sounds.sound_project_service import ProjectSoundService
 
 
 @pytest.fixture
@@ -410,7 +410,7 @@ def test_topology_hook_failure_rolls_back_speech_and_sound_versions(topology_cas
         variant_id,
         [{"kind": "before_segment", "segment_id": source_id}],
     )
-    import pandrator.web.sound_project_revisions as revisions
+    import pandrator.web.sounds.sound_project_revisions as revisions
 
     original = revisions.rebase_sound_plan
 
@@ -607,7 +607,7 @@ def test_fork_clones_sound_pins_and_rolls_back_failed_clone(fork_case, monkeypat
         )
     assert _tree_hashes(services["paths"].artifacts) == artifact_tree_before
 
-    import pandrator.web.sound_project_revisions as revisions
+    import pandrator.web.sounds.sound_project_revisions as revisions
 
     original = revisions.clone_sound_plan
 

@@ -13,11 +13,11 @@ from types import SimpleNamespace
 import pytest
 
 from pandrator.logic import litellm_word_lists, llm_handler
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.credentials import SecretRedactor, provider_environment_variable
-from pandrator.web.models import Provider
-from pandrator.web.provider_settings import build_llm_settings
+from pandrator.web.credentials.credentials import SecretRedactor, provider_environment_variable
+from pandrator.web.db.models import Provider
+from pandrator.web.providers.provider_settings import build_llm_settings
 from tests.test_provider_workspace_resolution import (
     ProviderCase,
     add_provider,

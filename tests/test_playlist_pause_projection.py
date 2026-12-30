@@ -10,27 +10,28 @@ from typing import get_args
 import pytest
 from sqlalchemy import event, func, select
 
-from pandrator.web import models as m
-from pandrator.web import performance_entries, plan_blocks, speech_boundaries
-from pandrator.web.assembly_silences import render_part_silences
-from pandrator.web.generation_controls import save_generation_controls
-from pandrator.web.generation_review import PROJECTABLE_SEGMENT_FIELDS
-from pandrator.web.global_settings import GlobalSettingsService
-from pandrator.web.projects.artifact_identity import resolve_artifact_ownership
-from pandrator.web.speech_boundaries import (
-    BoundaryBlock,
-    _revision_blocks,
-    assembly_pause,
-    freeze_boundaries,
-    resolve_run_boundaries,
-)
-from pandrator.web.workspace import (
+from pandrator.web.cast import plan_blocks
+from pandrator.web.cast.assembly_silences import render_part_silences
+from pandrator.web.cast.generation_controls import save_generation_controls
+from pandrator.web.db import models as m
+from pandrator.web.generation.generation_review import PROJECTABLE_SEGMENT_FIELDS
+from pandrator.web.generation.workspace import (
     OUTPUT_ASSEMBLY_ALGORITHM_VERSION,
     expected_output_assembly_snapshot,
     find_matching_output_assembly,
     output_assembly_matches,
     output_assembly_settings_hash,
 )
+from pandrator.web.plans import performance_entries, speech_boundaries
+from pandrator.web.plans.speech_boundaries import (
+    BoundaryBlock,
+    _revision_blocks,
+    assembly_pause,
+    freeze_boundaries,
+    resolve_run_boundaries,
+)
+from pandrator.web.projects.artifact_identity import resolve_artifact_ownership
+from pandrator.web.settings.global_settings import GlobalSettingsService
 from pandrator_mcp.schemas.generation_fields import GenerationSegmentField
 from pandrator_mcp.tools.generation import _segment_projection
 from tests.test_performance_plans import adopt, create, edit
@@ -162,7 +163,7 @@ def test_selected_run_takes_pause_lengths_from_current_settings(case):
 
 
 def test_legacy_selected_markup_without_frozen_characters_uses_stored_pause(case):
-    from pandrator.web.generation_controls import save_generation_controls
+    from pandrator.web.cast.generation_controls import save_generation_controls
 
     sid = case["segment_ids"][0]
     text = "Hello there."
@@ -812,7 +813,7 @@ def test_frozen_voices_need_no_cast_rendering(case, monkeypatch):
     def no_rendering(*_args, **_kwargs):
         pytest.fail("frozen voices should be reused, not rendered again")
 
-    monkeypatch.setattr("pandrator.web.speech_boundaries._block_voices", no_rendering)
+    monkeypatch.setattr("pandrator.web.plans.speech_boundaries._block_voices", no_rendering)
     resolved = _resolve(
         book, snapshot, {"paragraph_silence_ms": 1400, "voice_change_silence_ms": 1500}
     )
@@ -1075,7 +1076,8 @@ def test_raised_minimum_applies_at_a_cast_speaker_change_of_a_frozen_run(case):
 
 def _count_freezes(monkeypatch) -> dict[str, list[str]]:
     """Count the adopted-plan freezes and the cast freezes of a read."""
-    from pandrator.web import generation_cast_runtime, performance_plans
+    from pandrator.web.cast import generation_cast_runtime
+    from pandrator.web.plans import performance_plans
 
     calls: dict[str, list[str]] = {"plan": [], "cast": []}
     real_plan = performance_plans.freeze_performance_snapshot
@@ -1141,7 +1143,7 @@ def test_no_run_page_freezes_the_cast_of_its_rows_only(case, monkeypatch):
     book = _cast_book(case)
     _update_audio(book, voice_change_silence_ms=1500)
     seen: list[object] = []
-    from pandrator.web import generation_cast_runtime
+    from pandrator.web.cast import generation_cast_runtime
 
     real_cast = generation_cast_runtime.freeze_cast_snapshot
 
@@ -1188,13 +1190,13 @@ def test_no_run_cast_refusal_keeps_the_playlist_and_stops_the_assembly(case, cap
     _update_audio(book, voice_change_silence_ms=1500)
     with pytest.raises(ValueError, match="assigned to xtts"):
         book["services"]["generation"].start(book["session_id"])
-    with caplog.at_level("WARNING", logger="pandrator.web.speech_boundaries"):
+    with caplog.at_level("WARNING", logger="pandrator.web.plans.speech_boundaries"):
         assert _pauses(book) == [250, 250, 250]
     warnings = [
         record
         for record in caplog.records
         # Only this module's: a slow write under load logs its own warning.
-        if record.levelname == "WARNING" and record.name == "pandrator.web.speech_boundaries"
+        if record.levelname == "WARNING" and record.name == "pandrator.web.plans.speech_boundaries"
     ]
     assert len(warnings) == 1
     assert book["revision_id"] in warnings[0].getMessage()
@@ -1211,8 +1213,8 @@ def test_no_run_cast_refusal_keeps_the_playlist_and_stops_the_assembly(case, cap
 def test_no_run_playlist_falls_back_on_any_cast_refusal(case, monkeypatch, caplog, stage):
     """An access refusal from the cast freeze, or a refusal rendering a voice from the
     frozen cast, leaves the playlist on today's pauses; the assembly refuses."""
-    from pandrator.web import generation_cast_runtime
     from pandrator.web.access.contracts import AccessDenied
+    from pandrator.web.cast import generation_cast_runtime
 
     book = _cast_book(case)
     _update_audio(book, voice_change_silence_ms=1500)
@@ -1234,13 +1236,13 @@ def test_no_run_playlist_falls_back_on_any_cast_refusal(case, monkeypatch, caplo
             return real_voices(snapshot, *args, **kwargs)
 
         monkeypatch.setattr(speech_boundaries, "_block_voices", refuse_with_cast)
-    with caplog.at_level("WARNING", logger="pandrator.web.speech_boundaries"):
+    with caplog.at_level("WARNING", logger="pandrator.web.plans.speech_boundaries"):
         assert _pauses(book) == [250, 250, 250]
     warnings = [
         record
         for record in caplog.records
         # Only this module's: a slow write under load logs its own warning.
-        if record.levelname == "WARNING" and record.name == "pandrator.web.speech_boundaries"
+        if record.levelname == "WARNING" and record.name == "pandrator.web.plans.speech_boundaries"
     ]
     assert len(warnings) == 1 and book["revision_id"] in warnings[0].getMessage()
     with pytest.raises(refusal):

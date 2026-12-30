@@ -5,8 +5,8 @@ from __future__ import annotations
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 
-from pandrator.web import model_base
-from pandrator.web.model_base import new_ordered_id
+from pandrator.web.db import model_base
+from pandrator.web.db.model_base import new_ordered_id
 
 
 def test_ids_are_valid_and_sort_in_the_order_they_were_made():

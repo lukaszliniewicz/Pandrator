@@ -8,19 +8,19 @@ from types import SimpleNamespace
 
 import pytest
 
-from pandrator.web import models as m
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.settings_policy import RevisionConflict
-from pandrator.web.speech_plan_source import (
+from pandrator.web.db import models as m
+from pandrator.web.generation.workflow_generation_start import (
+    GenerationStartContext,
+    run_reviewable_generation,
+)
+from pandrator.web.plans.speech_plan_source import (
     plan_source_compatibility,
     source_plan_settings,
     source_signatures,
 )
-from pandrator.web.workflow_generation_start import (
-    GenerationStartContext,
-    run_reviewable_generation,
-)
+from pandrator.web.settings.settings_policy import RevisionConflict
 
 SRT = (
     "1\n00:00:01,000 --> 00:00:03,000\nHello, world.\n\n"

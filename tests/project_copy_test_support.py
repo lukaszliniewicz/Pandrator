@@ -5,10 +5,10 @@ from __future__ import annotations
 from copy import deepcopy
 from typing import Any
 
-from pandrator.web import models as m
-from pandrator.web.model_base import new_id
-from pandrator.web.projects.copy_snapshot import capture_current_project
-from pandrator.web.settings_policy import BUILTIN_DEFAULTS
+from pandrator.web.db import models as m
+from pandrator.web.db.model_base import new_id
+from pandrator.web.project_copy.copy_snapshot import capture_current_project
+from pandrator.web.settings.settings_policy import BUILTIN_DEFAULTS
 
 
 def _model_cache(case: Any) -> dict[str, tuple[str, str]]:

@@ -7,8 +7,8 @@ from sqlalchemy.orm import Session
 
 from ..accounts.identity import active_workspace, initial_personal_workspace
 from ..accounts.models import Workspace
-from ..model_base import utcnow
-from ..models import Job, ResearchCacheEntry, SessionRecord, TranslationProject, UsageEvent
+from ..db.model_base import utcnow
+from ..db.models import Job, ResearchCacheEntry, SessionRecord, TranslationProject, UsageEvent
 from .models import Project
 
 

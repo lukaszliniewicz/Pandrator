@@ -11,23 +11,23 @@ from typing import Any
 import pytest
 from sqlalchemy import event, func, select
 
-from pandrator.web import models as m
-from pandrator.web import plan_blocks
 from pandrator.web.accounts.execution_actor import actor_from_principal, execution_actor_scope
-from pandrator.web.generation_control_schemas import CastSettings
-from pandrator.web.generation_controls import iter_cast_voice_bindings
-from pandrator.web.jobs import Worker
-from pandrator.web.projects import copy_publication as publisher
-from pandrator.web.projects import copy_snapshot as capture
-from pandrator.web.projects.copy_contracts import ProjectCopyError
-from pandrator.web.projects.copy_speech import (
+from pandrator.web.cast import plan_blocks
+from pandrator.web.cast.generation_control_schemas import CastSettings
+from pandrator.web.cast.generation_controls import iter_cast_voice_bindings
+from pandrator.web.cast.speech_input_contracts import SpeechInputOwner
+from pandrator.web.db import models as m
+from pandrator.web.jobs.jobs import Worker
+from pandrator.web.project_copy import copy_publication as publisher
+from pandrator.web.project_copy import copy_snapshot as capture
+from pandrator.web.project_copy.copy_speech import (
     freeze_cast_reference,
     freeze_generation_controls,
     remap_cast_reference,
     remap_tts_reference,
     validate_speech_copy_graph,
 )
-from pandrator.web.speech_input_contracts import SpeechInputOwner
+from pandrator.web.projects.copy_contracts import ProjectCopyError
 from tests.project_copy_test_support import (
     capture_with_connections,
     seed_copy_model,
@@ -120,7 +120,7 @@ def pure_graph():
             CastSettings.model_validate(ledger["payload_json"]["cast"])
         )
     ]
-    from pandrator.web.project_speech_references import speech_reference_selector_hash
+    from pandrator.web.cast.project_speech_references import speech_reference_selector_hash
 
     for ref in refs:
         ref["selector_hash"] = speech_reference_selector_hash(ref["selector_json"])
@@ -299,13 +299,13 @@ def test_no_controls_snapshot_avoids_cast_reads_retention_and_namespace(design, 
         pytest.fail("No-controls snapshot crossed a cast, retention or namespace boundary")
 
     for target in (
-        "pandrator.web.projects.copy_connections.destination_options",
-        "pandrator.web.projects.copy_connections.provider_namespace",
-        "pandrator.web.projects.copy_snapshot.freeze_cast_reference",
-        "pandrator.web.projects.copy_snapshot._selected_settings",
-        "pandrator.web.project_speech_reference_capture.capture_speech_input",
-        "pandrator.web.speech_inputs.capture_speech_input",
-        "pandrator.web.speech_inputs.prepare_speech_input",
+        "pandrator.web.project_copy.copy_connections.destination_options",
+        "pandrator.web.project_copy.copy_connections.provider_namespace",
+        "pandrator.web.project_copy.copy_snapshot.freeze_cast_reference",
+        "pandrator.web.project_copy.copy_snapshot._selected_settings",
+        "pandrator.web.cast.project_speech_reference_capture.capture_speech_input",
+        "pandrator.web.cast.speech_inputs.capture_speech_input",
+        "pandrator.web.cast.speech_inputs.prepare_speech_input",
     ):
         monkeypatch.setattr(target, forbidden)
     statements = []
@@ -457,9 +457,9 @@ def test_registered_copy_to_team_consumes_both_destination_pins_after_creator_le
         pytest.fail("Saved cast copy consulted its original private library")
 
     monkeypatch.setattr(
-        "pandrator.web.project_speech_reference_capture.capture_speech_input", no_library
+        "pandrator.web.cast.project_speech_reference_capture.capture_speech_input", no_library
     )
-    monkeypatch.setattr("pandrator.web.speech_inputs.capture_speech_input", no_library)
+    monkeypatch.setattr("pandrator.web.cast.speech_inputs.capture_speech_input", no_library)
     with f.case.database.snapshot_session() as session:
         snapshot = capture_with_connections(
             f.case,
@@ -746,7 +746,9 @@ def test_registered_copy_to_team_consumes_both_destination_pins_after_creator_le
                 "speech_xml": f'<segment id="{segment_id}"><dialogue><speaker ref="fred">Fred speaks.</speaker></dialogue> <dialogue><speaker ref="wilma">Wilma replies.</speaker></dialogue></segment>'
             }
     monkeypatch.setattr(handlers, "prepare_audio_cpp_voice_reference", no_library)
-    monkeypatch.setattr("pandrator.web.generation_audio_identity.voice_reference_index", no_library)
+    monkeypatch.setattr(
+        "pandrator.web.plans.generation_audio_identity.voice_reference_index", no_library
+    )
     calls = native_transport(monkeypatch)
     admission = body(
         users.bob.post(
@@ -866,7 +868,7 @@ def test_legacy_unhashable_slot_keeps_value_error_semantics():
 
 
 def test_v7_preserves_nonempty_destination_selection_and_requires_mapped_reproof():
-    from pandrator.web.projects.copy_connections import (
+    from pandrator.web.project_copy.copy_connections import (
         collect_requirements,
         validate_connection_state,
     )

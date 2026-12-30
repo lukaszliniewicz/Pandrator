@@ -9,9 +9,9 @@ from uuid import uuid4
 
 import pytest
 
-from pandrator.web.generation_controls import resolve_cast_voice
-from pandrator.web.generation_rendering import build_render_parts
-from pandrator.web.speech_input_contracts import (
+from pandrator.web.cast.generation_controls import resolve_cast_voice
+from pandrator.web.cast.generation_rendering import build_render_parts
+from pandrator.web.cast.speech_input_contracts import (
     PROJECT_SPEECH_INPUT_KEY,
     PROJECT_SPEECH_SELECTOR_KEY,
     SpeechInputError,

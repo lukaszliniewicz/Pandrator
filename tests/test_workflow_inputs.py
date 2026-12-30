@@ -10,11 +10,10 @@ from copy import deepcopy
 
 from sqlalchemy import select
 
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.artifact_selection import choose_artifact
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.job_identity import job_creation_ownership
-from pandrator.web.models import (
+from pandrator.web.artifacts.artifact_selection import choose_artifact
+from pandrator.web.db.models import (
     Artifact,
     GenerationPlan,
     GenerationPlanRevision,
@@ -27,14 +26,15 @@ from pandrator.web.models import (
     SessionSetting,
     SessionStageSelection,
 )
-from pandrator.web.settings_policy import RevisionConflict
-from pandrator.web.speech_plan_workspace import planning_settings
-from pandrator.web.workflow_inputs import (
+from pandrator.web.jobs.workflow_inputs import (
     configure_speech_optimization,
     get_workflow_inputs,
     select_workflow_input,
 )
-from pandrator.web.workflow_prerequisites import _settings_hash
+from pandrator.web.ownership.job_identity import job_creation_ownership
+from pandrator.web.plans.speech_plan_workspace import planning_settings
+from pandrator.web.settings.settings_policy import RevisionConflict
+from pandrator.web.workflow.workflow_prerequisites import _settings_hash
 
 _SUBTITLE = "1\n00:00:01,000 --> 00:00:02,000\nFixture subtitle.\n"
 

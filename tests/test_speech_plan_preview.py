@@ -7,16 +7,19 @@ from unittest.mock import patch
 import pytest
 from sqlalchemy import event, select
 
-from pandrator.web import models as m
-from pandrator.web import performance_entries, plan_blocks
-from pandrator.web.generation_audio_identity import IDENTITY_KEY, AudioIdentityContext
-from pandrator.web.generation_controls import (
+from pandrator.web.cast import plan_blocks
+from pandrator.web.cast.generation_controls import (
     get_generation_controls,
     save_generation_controls,
 )
-from pandrator.web.generation_performance_snapshot import freeze_generation_performance_snapshot
+from pandrator.web.db import models as m
+from pandrator.web.plans import performance_entries
+from pandrator.web.plans.generation_audio_identity import IDENTITY_KEY, AudioIdentityContext
+from pandrator.web.plans.generation_performance_snapshot import (
+    freeze_generation_performance_snapshot,
+)
+from pandrator.web.plans.speech_plan_preview import preview_speech_segment
 from pandrator.web.projects.artifact_identity import resolve_artifact_ownership
-from pandrator.web.speech_plan_preview import preview_speech_segment
 from tests.test_performance_plans import adopt, create, edit
 from tests.test_performance_plans import case as case
 
@@ -154,7 +157,7 @@ def _segment_read_scope_parity(
         with (
             patch.object(settings, "resolve", wraps=real_resolve) as scoped_resolve,
             patch(
-                "pandrator.web.generation_audio_identity.AudioIdentityContext",
+                "pandrator.web.plans.generation_audio_identity.AudioIdentityContext",
                 wraps=AudioIdentityContext,
             ) as identity_context,
         ):
@@ -382,7 +385,7 @@ def test_block_voice_wins_when_casting_is_disabled_and_include_request_is_bounde
 
 
 def test_strict_single_preview_ignores_inactive_block_binding_and_keeps_language(case, monkeypatch):
-    from pandrator.web import speech_plan_preview
+    from pandrator.web.plans import speech_plan_preview
 
     sid = case["segment_ids"][0]
     text = "A block voice is inactive in strict single mode."
@@ -431,7 +434,7 @@ def test_strict_single_preview_ignores_inactive_block_binding_and_keeps_language
 
 
 def test_preview_alternate_voice_overrides_follow_voice_mode():
-    from pandrator.web.speech_plan_preview import _runtime_settings, _segment_overrides
+    from pandrator.web.plans.speech_plan_preview import _runtime_settings, _segment_overrides
 
     base = {
         "tts": {

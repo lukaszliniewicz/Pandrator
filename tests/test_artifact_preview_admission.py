@@ -9,16 +9,16 @@ from unittest.mock import Mock
 import pytest
 from sqlalchemy import delete, func, select, text
 
-from pandrator.web import video_previews
 from pandrator.web.access.contracts import AccessDenied
 from pandrator.web.accounts.actor_authorization import ActorAuthorizationDenied
 from pandrator.web.accounts.actor_models import JobActorRecord
 from pandrator.web.accounts.execution_actor import UserActor, current_execution_actor
 from pandrator.web.accounts.resource_grant_models import ApiTokenWorkspaceGrant
+from pandrator.web.artifacts import video_previews
+from pandrator.web.artifacts.video_previews import PREVIEW_ROLE, PREVIEW_VERSION
+from pandrator.web.db.models import Artifact, ArtifactEdge, Job, new_id
 from pandrator.web.http_lifecycle import ApiGuards
-from pandrator.web.models import Artifact, ArtifactEdge, Job, new_id
 from pandrator.web.projects.models import ProjectMembership
-from pandrator.web.video_previews import PREVIEW_ROLE, PREVIEW_VERSION
 from tests.test_job_access_routes import case as case
 from tests.test_job_access_routes import credential, error, grant_workspace_content_access
 from tests.test_job_access_routes import no_network as no_network
@@ -52,7 +52,7 @@ PREVIEWS = (
 def media_mocks(case, monkeypatch):
     probe = Mock(return_value=None)
     inline = Mock(return_value=None)
-    monkeypatch.setattr("pandrator.web.video_previews.probe_video", probe)
+    monkeypatch.setattr("pandrator.web.artifacts.video_previews.probe_video", probe)
     monkeypatch.setattr(case.services.workflow_handlers, "generate_waveform", inline)
     return SimpleNamespace(probe=probe, inline=inline)
 
@@ -232,7 +232,7 @@ def _block_any_path(case, monkeypatch):
     managed_path = Mock(side_effect=AssertionError("Denied preview must not resolve a path."))
     video_path = Mock(side_effect=AssertionError("Denied preview must not resolve a path."))
     monkeypatch.setattr(type(case.services.paths), "managed_path", managed_path)
-    monkeypatch.setattr("pandrator.web.video_previews._managed_file", video_path)
+    monkeypatch.setattr("pandrator.web.artifacts.video_previews._managed_file", video_path)
     return managed_path, video_path
 
 
@@ -405,7 +405,7 @@ def test_cross_project_cache_edges_and_poisoned_pending_jobs_do_not_leak(
         return original_video_path(paths, relative)
 
     monkeypatch.setattr(type(case.services.paths), "managed_path", managed_path)
-    monkeypatch.setattr("pandrator.web.video_previews._managed_file", video_path)
+    monkeypatch.setattr("pandrator.web.artifacts.video_previews._managed_file", video_path)
     enqueue = _forbid_enqueue(case, monkeypatch)
 
     response = viewer.client.get(
@@ -602,7 +602,7 @@ def test_missing_waveform_cache_falls_through_without_sending_missing_file(
     missing_cache, cache_path = _cached_child(case, PREVIEWS[2], source)
     cache_path.unlink()
     send_file = Mock(side_effect=AssertionError("A missing waveform cache must not be sent."))
-    monkeypatch.setattr("pandrator.web.artifact_routes.send_file", send_file)
+    monkeypatch.setattr("pandrator.web.artifacts.artifact_routes.send_file", send_file)
 
     response = actor.client.get(_url(PREVIEWS[2], source.id), headers=actor.headers)
 

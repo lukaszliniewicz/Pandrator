@@ -1,7 +1,7 @@
 """Chapter titles stay as written in the plan; speech requests get a sentence end."""
 
-from pandrator.web.speech_boundaries import boundary_pause
-from pandrator.web.workflow_generation_execution import _spoken_text_for_request
+from pandrator.web.generation.workflow_generation_execution import _spoken_text_for_request
+from pandrator.web.plans.speech_boundaries import boundary_pause
 
 
 def test_a_heading_gets_a_sentence_end_only_in_the_speech_request():

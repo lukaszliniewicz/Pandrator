@@ -13,15 +13,15 @@ import pytest
 from sqlalchemy.orm import Session
 
 from pandrator.logic.llm_handler import ChatCompletionResult
-from pandrator.web import speech_planning, speech_structure_analysis
 from pandrator.web.accounts.execution_actor import (
     HostActor,
     current_execution_actor,
     execution_actor_scope,
 )
-from pandrator.web.job_execution import JobLease, current_job_lease
-from pandrator.web.speech_structure_analysis import annotate_speech_units
-from pandrator.web.tts_optimization import optimization_unit_key, optimize_texts
+from pandrator.web.db.job_execution import JobLease, current_job_lease
+from pandrator.web.plans import speech_planning, speech_structure_analysis
+from pandrator.web.plans.speech_structure_analysis import annotate_speech_units
+from pandrator.web.providers.tts_optimization import optimization_unit_key, optimize_texts
 
 
 @dataclass

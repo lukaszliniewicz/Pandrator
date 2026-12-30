@@ -16,10 +16,10 @@ from pandrator.logic.dubbing.transcription_readiness import (
 from pandrator.web.accounts.credential_resources import CredentialResources
 from pandrator.web.accounts.models import Workspace, WorkspaceMembership
 from pandrator.web.api import create_app
-from pandrator.web.artifacts import ArtifactService
-from pandrator.web.models import new_id
+from pandrator.web.artifacts.artifacts import ArtifactService
+from pandrator.web.db.models import new_id
 from pandrator.web.openapi import build_openapi_document
-from pandrator.web.transcription_readiness_routes import (
+from pandrator.web.transcription.transcription_readiness_routes import (
     ReadinessRequestError,
     _validate_overrides,
 )
@@ -722,7 +722,7 @@ def test_workflow_plan_warns_about_an_uncached_named_vad_model(
 ):
     # Only an Administrator's run may fetch a missing model; anyone else's run
     # is refused before CrispASR starts, so the plan must not promise a download.
-    from pandrator.web.workflow_plans import WorkflowExecutionPlanService
+    from pandrator.web.workflow.workflow_plans import WorkflowExecutionPlanService
 
     monkeypatch.setattr(
         WorkflowExecutionPlanService,

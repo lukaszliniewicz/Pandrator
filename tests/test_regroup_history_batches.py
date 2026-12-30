@@ -19,17 +19,17 @@ import pytest
 from sqlalchemy import func, select
 
 from pandrator.logic.dubbing.repair_markers import EARLY_REPAIR_REASON
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.generation_run_history import build_generation_run_history
-from pandrator.web.models import (
+from pandrator.web.db.models import (
     AudioTake,
     GenerationPlan,
     GenerationPlanRevision,
     GenerationRun,
     GenerationSegment,
 )
-from pandrator.web.repair_batches import (
+from pandrator.web.generation.generation_run_history import build_generation_run_history
+from pandrator.web.repair.repair_batches import (
     GUARD_KEY,
     REGROUP_REASON,
     UNDO_REGROUP_REASON,
@@ -359,7 +359,7 @@ def apply_regroup(
     w, left_id, right_id, *, status="applied", reason_text=None, group_index=0, snapshot=None
 ):
     """Stage one regroup merge exactly like the regroup pass metadata does."""
-    from pandrator.web.voiceover_repair import _record_repair_outcome
+    from pandrator.web.repair.voiceover_repair import _record_repair_outcome
 
     with w["database"].immediate_session() as session:
         plan = session.scalar(select(GenerationPlan).where(GenerationPlan.session_id == w["sid"]))

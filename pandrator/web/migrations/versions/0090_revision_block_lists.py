@@ -18,7 +18,7 @@ import logging
 import sqlalchemy as sa
 from alembic import op
 
-from pandrator.web.block_table_history import (
+from pandrator.web.db.block_table_history import (
     BLOCK_INDEXES_BEFORE_0090,
     block_schema_before_0090,
 )

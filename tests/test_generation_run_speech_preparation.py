@@ -10,10 +10,10 @@ from unittest.mock import MagicMock
 import pytest
 from sqlalchemy import func, select
 
-from pandrator.web import generation_speech_preparation as preparation
-from pandrator.web import models as m
-from pandrator.web import performance_entries
-from pandrator.web.speech_input_contracts import PROJECT_SPEECH_INPUT_KEY
+from pandrator.web.cast.speech_input_contracts import PROJECT_SPEECH_INPUT_KEY
+from pandrator.web.db import models as m
+from pandrator.web.generation import generation_speech_preparation as preparation
+from pandrator.web.plans import performance_entries
 from tests.test_evidence_access_routes import body, headers
 from tests.test_project_tts_retention import admit_generation, input_paths, reference, save
 from tests.test_project_tts_retention import case as case  # noqa: F401
@@ -100,7 +100,7 @@ def test_inherited_or_whole_run_capture_is_atomic_and_does_not_save(
     g, p = run_project, run_project.p
     if performance:
         from pandrator.logic.speech_performance import content_hash
-        from pandrator.web.speech_plan_context import plan_signature
+        from pandrator.web.plans.speech_plan_context import plan_signature
 
         with p.r.f.case.database.immediate_session() as session:
             segment = session.scalar(
@@ -202,13 +202,13 @@ def test_preparation_failures_cleanup_without_escaping_carrier(run_project, monk
     created = stages(monkeypatch)
     if failure == "preflight":
         monkeypatch.setattr(
-            "pandrator.web.generation_provider_preflight.generation_provider_preflight",
+            "pandrator.web.generation.generation_provider_preflight.generation_provider_preflight",
             lambda *_a, **_k: {"configuration_warning": "synthetic preflight failure"},
         )
     elif failure == "freeze":
         # The local import is intentional; fail the later identity build after staging.
         monkeypatch.setattr(
-            "pandrator.web.generation_audio_identity.plan_audio_identities",
+            "pandrator.web.plans.generation_audio_identity.plan_audio_identities",
             lambda *_a, **_k: (_ for _ in ()).throw(ValueError("synthetic freeze failure")),
         )
     calls = 0
@@ -360,7 +360,7 @@ def test_admission_inference_reads_run_owned_bytes_and_derived_edge_after_source
 
 @pytest.mark.parametrize("mode", ["other_adapter", "prebuilt", "design"])
 def test_authoritative_filter_does_not_invoke_missing_selection(mode, monkeypatch):
-    from pandrator.web import project_tts_settings as binder
+    from pandrator.web.cast import project_tts_settings as binder
 
     settings = {
         "service": "gemini" if mode == "other_adapter" else "audio_cpp",
@@ -384,8 +384,8 @@ def test_authoritative_filter_does_not_invoke_missing_selection(mode, monkeypatc
     "excluded", ["cast", "performance", "selected", "rvc", "physical", "saved"]
 )
 def test_unused_narrator_does_not_capture_library(run_project, monkeypatch, excluded):
-    from pandrator.web.project_speech_references import put_project_speech_reference
-    from pandrator.web.speech_input_contracts import SpeechInputOwner
+    from pandrator.web.cast.project_speech_references import put_project_speech_reference
+    from pandrator.web.cast.speech_input_contracts import SpeechInputOwner
 
     g, p = run_project, run_project.p
     settings = {
@@ -471,9 +471,9 @@ def test_fresh_membership_loss_after_staging_prevents_run_and_cleans(run_project
 
 @pytest.mark.parametrize("fence", ["cancel", "lease"])
 def test_admission_io_rechecks_actual_job_after_files_are_staged(run_project, monkeypatch, fence):
-    from pandrator.web import speech_inputs
-    from pandrator.web.job_execution import current_job_lease
-    from pandrator.web.jobs import Worker
+    from pandrator.web.cast import speech_inputs
+    from pandrator.web.db.job_execution import current_job_lease
+    from pandrator.web.jobs.jobs import Worker
 
     p = run_project.p
     original_prepare = preparation.prepare_speech_input
@@ -566,7 +566,7 @@ def test_legacy_inline_reference_is_preserved_without_new_capture(run_project, m
 def source_settings():
     from uuid import uuid4
 
-    from pandrator.web.speech_input_contracts import (
+    from pandrator.web.cast.speech_input_contracts import (
         PROJECT_SPEECH_BINDING_KEY,
         PROJECT_SPEECH_SOURCE_KEY,
     )
@@ -597,8 +597,8 @@ def source_settings():
     "change", ["valid", "extra", "version", "null", "pin", "binding", "hash", "binding_extra"]
 )
 def test_source_compatibility_metadata_is_exact_and_bound(change):
-    from pandrator.web.generation_audio_identity import source_voice_reference_hash
-    from pandrator.web.speech_input_contracts import PROJECT_SPEECH_SOURCE_KEY
+    from pandrator.web.cast.speech_input_contracts import PROJECT_SPEECH_SOURCE_KEY
+    from pandrator.web.plans.generation_audio_identity import source_voice_reference_hash
 
     settings = source_settings()
     metadata = settings[PROJECT_SPEECH_SOURCE_KEY]
@@ -621,11 +621,11 @@ def test_source_compatibility_metadata_is_exact_and_bound(change):
 
 @pytest.mark.parametrize("reviewed", [True, False])
 def test_legacy_source_hash_preserves_version1_exact_bytes(reviewed):
-    from pandrator.web.generation_audio_identity import (
+    from pandrator.web.plans.generation_audio_identity import (
         audio_cpp_reference_identity,
         voice_reference_hash,
     )
-    from pandrator.web.settings_policy import stable_hash as _hash
+    from pandrator.web.settings.settings_policy import stable_hash as _hash
 
     def audio_cpp_source_reference_hash(
         sample_id: str,
@@ -667,7 +667,7 @@ def test_legacy_source_hash_preserves_version1_exact_bytes(reviewed):
 
 @pytest.mark.parametrize("direction", ["legacy_take", "retained_take", "changed", "invalid"])
 def test_reference_compatibility_preserves_other_reuse_guards(direction):
-    from pandrator.web.generation_audio_identity import IDENTITY_KEY, take_reuse_reason
+    from pandrator.web.plans.generation_audio_identity import IDENTITY_KEY, take_reuse_reason
 
     legacy = {"schema_version": 1, "settings_hash": "settings", "voice_reference_hash": "a" * 64}
     retained = {**legacy, "voice_reference_hash": "b" * 64, "source_voice_reference_hash": "a" * 64}
@@ -698,8 +698,11 @@ def test_reference_compatibility_preserves_other_reuse_guards(direction):
 
 
 def test_source_metadata_is_private_in_project_layers():
-    from pandrator.web.project_settings_policy import _connection_override, public_project_settings
-    from pandrator.web.speech_input_contracts import PROJECT_SPEECH_SOURCE_KEY
+    from pandrator.web.cast.speech_input_contracts import PROJECT_SPEECH_SOURCE_KEY
+    from pandrator.web.settings.project_settings_policy import (
+        _connection_override,
+        public_project_settings,
+    )
 
     value = {
         "tts": {
@@ -714,12 +717,12 @@ def test_source_metadata_is_private_in_project_layers():
 def test_current_and_selected_history_reuse_retained_narrator_and_worker_identity(
     project, monkeypatch, saved
 ):
-    from pandrator.web.generation_audio_identity import (
+    from pandrator.web.cast.speech_input_contracts import PROJECT_SPEECH_SOURCE_KEY
+    from pandrator.web.plans.generation_audio_identity import (
         IDENTITY_KEY,
         AudioIdentityContext,
         identity_for_storage,
     )
-    from pandrator.web.speech_input_contracts import PROJECT_SPEECH_SOURCE_KEY
 
     p, r = project, project.r
     defaults(p)
@@ -798,11 +801,11 @@ def test_current_saved_narrator_survives_deleted_origin_with_project_read(projec
         session.delete(session.get_one(m.Voice, r.voice["id"]))
     r.path.unlink()
     monkeypatch.setattr(
-        "pandrator.web.voice_library.resolve_audio_cpp_voice_reference",
+        "pandrator.web.voices.voice_library.resolve_audio_cpp_voice_reference",
         lambda *_a, **_k: pytest.fail("saved current view read library"),
     )
     monkeypatch.setattr(
-        "pandrator.web.generation_audio_identity.voice_reference_index",
+        "pandrator.web.plans.generation_audio_identity.voice_reference_index",
         lambda *_a, **_k: pytest.fail("saved current view indexed library"),
     )
     _token, bearer = scoped_token(
@@ -817,7 +820,7 @@ def test_current_saved_narrator_survives_deleted_origin_with_project_read(projec
 
 
 def test_one_identity_context_keeps_two_sessions_saved_pins_separate(run_project, monkeypatch):
-    from pandrator.web.generation_audio_identity import AudioIdentityContext
+    from pandrator.web.plans.generation_audio_identity import AudioIdentityContext
 
     g, p, r = run_project, run_project.p, run_project.p.r
     body(save(p))
@@ -844,7 +847,7 @@ def test_one_identity_context_keeps_two_sessions_saved_pins_separate(run_project
     )
     snapshot, _digest = g.service.settings.resolve(p.source["id"])
     monkeypatch.setattr(
-        "pandrator.web.voice_library.resolve_audio_cpp_voice_reference",
+        "pandrator.web.voices.voice_library.resolve_audio_cpp_voice_reference",
         lambda *_a, **_k: pytest.fail("saved root indexed live source"),
     )
     with r.f.case.database.snapshot_session() as session:
@@ -870,9 +873,9 @@ def test_one_identity_context_keeps_two_sessions_saved_pins_separate(run_project
 
 
 def test_binder_replacement_and_ineligibility_clear_source_compatibility(run_project):
-    from pandrator.web.project_speech_references import speech_reference_selector_hash
-    from pandrator.web.project_tts_settings import bind_project_tts_reference
-    from pandrator.web.speech_input_contracts import (
+    from pandrator.web.cast.project_speech_references import speech_reference_selector_hash
+    from pandrator.web.cast.project_tts_settings import bind_project_tts_reference
+    from pandrator.web.cast.speech_input_contracts import (
         PROJECT_SPEECH_BINDING_KEY,
         PROJECT_SPEECH_SELECTOR_KEY,
         PROJECT_SPEECH_SOURCE_KEY,
@@ -901,10 +904,10 @@ def test_binder_replacement_and_ineligibility_clear_source_compatibility(run_pro
 
 def test_a_step_by_step_run_speaks_with_the_voice_kept_in_the_project(run_project, monkeypatch):
     """Such a run names the service as people read it, and a guest cannot open the library."""
-    from pandrator.web.project_speech_references import speech_reference_selector_hash
-    from pandrator.web.project_tts_settings import bind_project_tts_reference
-    from pandrator.web.settings_policy import adapt_runtime_settings
-    from pandrator.web.speech_input_contracts import PROJECT_SPEECH_SELECTOR_KEY
+    from pandrator.web.cast.project_speech_references import speech_reference_selector_hash
+    from pandrator.web.cast.project_tts_settings import bind_project_tts_reference
+    from pandrator.web.cast.speech_input_contracts import PROJECT_SPEECH_SELECTOR_KEY
+    from pandrator.web.settings.settings_policy import adapt_runtime_settings
 
     p = run_project.p
     body(save(p))
@@ -919,7 +922,7 @@ def test_a_step_by_step_run_speaks_with_the_voice_kept_in_the_project(run_projec
     runtime = adapt_runtime_settings("tts", settings["tts"])
     assert runtime["service"] != settings["tts"]["service"]
     monkeypatch.setattr(
-        "pandrator.web.project_tts_settings.require_current_voice_library_read",
+        "pandrator.web.cast.project_tts_settings.require_current_voice_library_read",
         lambda *_a, **_k: pytest.fail("the library was opened"),
     )
     for tts in (settings["tts"], runtime):
@@ -935,12 +938,12 @@ def test_a_step_by_step_run_speaks_with_the_voice_kept_in_the_project(run_projec
 
 
 def test_voice_rebinding_strips_narrator_source_compatibility():
-    from pandrator.web.generation_cast_runtime import (
+    from pandrator.web.cast.generation_cast_runtime import (
         apply_resolved_binding,
         cast_resolution_key,
         filter_segment_tts_override,
     )
-    from pandrator.web.speech_input_contracts import PROJECT_SPEECH_SOURCE_KEY
+    from pandrator.web.cast.speech_input_contracts import PROJECT_SPEECH_SOURCE_KEY
 
     settings = source_settings()
     alternate = filter_segment_tts_override(
@@ -957,7 +960,7 @@ def test_voice_rebinding_strips_narrator_source_compatibility():
 def test_read_only_managed_narrator_normalization_never_fabricates_retained_pin(
     run_project, monkeypatch
 ):
-    from pandrator.web.project_tts_settings import bind_project_tts_reference
+    from pandrator.web.cast.project_tts_settings import bind_project_tts_reference
 
     p = run_project.p
     snapshot = {

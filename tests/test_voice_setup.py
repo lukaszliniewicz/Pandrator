@@ -7,20 +7,20 @@ import pytest
 from flask import Flask
 from pydantic import ValidationError
 
-from pandrator.web import audiobook_routes
-from pandrator.web.audiobook_openapi import VOICE_SETUP_SCHEMAS, audiobook_paths
-from pandrator.web.audiobook_routes import register_audiobook_routes
-from pandrator.web.audiobook_schemas import VoiceSetupConfigureRequest
-from pandrator.web.database import Database
-from pandrator.web.generation_controls import (
+from pandrator.web.cast.generation_controls import (
     get_generation_controls,
     save_generation_controls,
 )
-from pandrator.web.models import OutcomePlan, SessionSetting
-from pandrator.web.sessions import SessionService
-from pandrator.web.settings_policy import RevisionConflict
-from pandrator.web.voice_setup import configure_voice_setup, get_voice_setup
-from pandrator.web.workspace_settings import WorkspaceSettingsService
+from pandrator.web.db.database import Database
+from pandrator.web.db.models import OutcomePlan, SessionSetting
+from pandrator.web.generation import audiobook_routes
+from pandrator.web.generation.audiobook_openapi import VOICE_SETUP_SCHEMAS, audiobook_paths
+from pandrator.web.generation.audiobook_routes import register_audiobook_routes
+from pandrator.web.generation.audiobook_schemas import VoiceSetupConfigureRequest
+from pandrator.web.sessions.sessions import SessionService
+from pandrator.web.settings.settings_policy import RevisionConflict
+from pandrator.web.settings.workspace_settings import WorkspaceSettingsService
+from pandrator.web.voices.voice_setup import configure_voice_setup, get_voice_setup
 from tests.web_test_support import prepare_web_test_data_root
 
 REVISION = "a" * 64

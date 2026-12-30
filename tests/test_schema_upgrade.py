@@ -11,9 +11,9 @@ from pathlib import Path
 import pytest
 from sqlalchemy import create_engine
 
-from pandrator.web import sound_project_models  # noqa: F401  (describes two more tables)
-from pandrator.web.database import upgrade_database
-from pandrator.web.models import Base
+from pandrator.web.db.database import upgrade_database
+from pandrator.web.db.models import Base
+from pandrator.web.sounds import sound_project_models  # noqa: F401  (describes two more tables)
 from scripts.dump_schema import TARGET
 
 pytestmark = pytest.mark.fresh_database

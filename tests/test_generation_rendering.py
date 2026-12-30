@@ -7,7 +7,7 @@ from pydub import AudioSegment
 
 from pandrator.logic.speech_markup import parse_speech_markup
 from pandrator.logic.speech_performance import compile_performance
-from pandrator.web.generation_rendering import (
+from pandrator.web.cast.generation_rendering import (
     build_render_parts,
     execute_render_parts,
 )
@@ -241,7 +241,7 @@ def test_read_only_controls_plan_the_same_parts_and_leave_the_controls_untouched
 def test_parsed_markup_memo_is_reused_only_for_the_same_parser_inputs(monkeypatch):
     from copy import deepcopy
 
-    from pandrator.web import generation_rendering
+    from pandrator.web.cast import generation_rendering
 
     parses: list[str] = []
     real_parse = generation_rendering.parse_speech_markup

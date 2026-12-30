@@ -37,7 +37,7 @@ from pandrator.web.accounts.resource_grant_models import (
     AutomationClientWorkspaceGrant,
 )
 from pandrator.web.api import create_app
-from pandrator.web.models import (
+from pandrator.web.db.models import (
     ApiToken,
     AutomationClient,
     Job,
@@ -820,9 +820,9 @@ def test_purge_jobs_require_retained_project_shape_and_keep_history(case: Any, k
 
 
 def test_a_queue_receipt_names_only_blockers_the_caller_may_see(case: Any) -> None:
-    from pandrator.web.credentials import SecretRedactor
-    from pandrator.web.jobs import JobQueue
-    from pandrator.web.work import WorkService
+    from pandrator.web.credentials.credentials import SecretRedactor
+    from pandrator.web.jobs.jobs import JobQueue
+    from pandrator.web.jobs.work import WorkService
 
     context = _context(case, case.user, projects=(case.a,))
     work = WorkService(JobQueue(case.database), SecretRedactor(case.database))

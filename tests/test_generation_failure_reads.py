@@ -8,9 +8,9 @@ import pytest
 from sqlalchemy import event
 
 from pandrator.logic import tts_handler
-from pandrator.web.generation_failure_reads import classify_failures
-from pandrator.web.jobs import Worker
-from pandrator.web.tts_providers import TtsCapabilities
+from pandrator.web.generation.generation_failure_reads import classify_failures
+from pandrator.web.jobs.jobs import Worker
+from pandrator.web.providers.tts_providers import TtsCapabilities
 from tests import test_generation_edit_audio as edit_audio
 from tests.test_generation_edit_audio import execute, page
 

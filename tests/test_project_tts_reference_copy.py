@@ -11,18 +11,18 @@ from typing import cast
 import pytest
 from sqlalchemy import func, select
 
-from pandrator.web import models as m
 from pandrator.web.access.contracts import AccessContext
 from pandrator.web.accounts.execution_actor import actor_from_principal, execution_actor_scope
-from pandrator.web.jobs import Worker
-from pandrator.web.model_base import new_id
-from pandrator.web.projects import copy_publication as publisher
+from pandrator.web.db import models as m
+from pandrator.web.db.model_base import new_id
+from pandrator.web.jobs.jobs import Worker
+from pandrator.web.project_copy import copy_publication as publisher
+from pandrator.web.project_copy.copy_files import StagedProjectFiles
+from pandrator.web.project_copy.copy_snapshot import capture_current_project
 from pandrator.web.projects.copy_contracts import (
     COPY_STATE_VERSION,
     ProjectCopyError,
 )
-from pandrator.web.projects.copy_files import StagedProjectFiles
-from pandrator.web.projects.copy_snapshot import capture_current_project
 from tests.test_account_authentication_integration import current_browser_principal
 from tests.test_evidence_access_routes import body, headers
 from tests.test_google_design_workspace_http import case as case  # noqa: F401
@@ -245,9 +245,9 @@ def test_public_copy_of_saved_private_narrator_runs_for_member_without_source_ac
         pytest.fail("Copied narrator consulted the original voice library")
 
     monkeypatch.setattr(
-        "pandrator.web.project_speech_reference_capture.capture_speech_input", no_library
+        "pandrator.web.cast.project_speech_reference_capture.capture_speech_input", no_library
     )
-    monkeypatch.setattr("pandrator.web.speech_inputs.capture_speech_input", no_library)
+    monkeypatch.setattr("pandrator.web.cast.speech_inputs.capture_speech_input", no_library)
     preview = body(
         users.alice.post(
             f"/api/v1/projects/{source['project_id']}/copy-preview",

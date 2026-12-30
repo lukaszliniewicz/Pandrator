@@ -10,8 +10,7 @@ import pytest
 from sqlalchemy import delete, event, text
 
 from pandrator.web.accounts.models import Workspace
-from pandrator.web.http_lifecycle import ApiGuards
-from pandrator.web.models import (
+from pandrator.web.db.models import (
     Artifact,
     AudioTake,
     GenerationPlan,
@@ -23,8 +22,9 @@ from pandrator.web.models import (
     new_id,
     utcnow,
 )
+from pandrator.web.http_lifecycle import ApiGuards
+from pandrator.web.ownership.usage_identity import bind_usage_ownership
 from pandrator.web.projects.models import ProjectMembership
-from pandrator.web.usage_identity import bind_usage_ownership
 from tests.test_job_access_routes import case as case
 from tests.test_job_access_routes import credential, error
 from tests.test_job_access_routes import no_network as no_network
@@ -156,8 +156,8 @@ def test_hidden_and_unknown_artifact_reads_deny_before_file_effects(
     hidden, _ = artifact(case, project="b")
     reject = Mock(side_effect=AssertionError("Denied reads must not reach managed files."))
     monkeypatch.setattr(type(case.services.paths), "managed_path", reject)
-    monkeypatch.setattr("pandrator.web.artifact_routes.send_file", reject)
-    monkeypatch.setattr("pandrator.web.pdf_editor.inspect_pdf", reject)
+    monkeypatch.setattr("pandrator.web.artifacts.artifact_routes.send_file", reject)
+    monkeypatch.setattr("pandrator.web.sources.pdf_editor.inspect_pdf", reject)
     monkeypatch.setattr(case.services.artifacts, "resolve", reject)
     call = getattr(viewer.client, method)
     denied = call(f"/api/v1/artifacts/{hidden.id}/{suffix}", headers=viewer.headers)

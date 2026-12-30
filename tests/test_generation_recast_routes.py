@@ -5,11 +5,11 @@ from uuid import uuid4
 
 from sqlalchemy import select
 
-from pandrator.web import models as m
-from pandrator.web import plan_blocks
-from pandrator.web.generation_audio_versions import record_audio_version_take
-from pandrator.web.generation_recast_workspace import start_recast_in_session
-from pandrator.web.settings_policy import RevisionConflict
+from pandrator.web.cast import plan_blocks
+from pandrator.web.db import models as m
+from pandrator.web.generation.generation_audio_versions import record_audio_version_take
+from pandrator.web.generation.generation_recast_workspace import start_recast_in_session
+from pandrator.web.settings.settings_policy import RevisionConflict
 from tests.test_generation_recast import case as case
 from tests.test_generation_recast import change, prepare, record
 from tests.test_generation_recast import recast_case as recast_case
@@ -75,7 +75,7 @@ def test_start_pins_baseline_and_retry_replays_without_repreparing(recast_case, 
         assert len(stored.audio_version_json["before_take_ids"]) == 3
         assert stored.settings_snapshot_json["generation_recast_controls_revision"] > 0
     monkeypatch.setattr(
-        "pandrator.web.generation_recast.prepare_recast",
+        "pandrator.web.generation.generation_recast.prepare_recast",
         lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("Retry recompiled")),
     )
     replay = post(case, "", body, key)

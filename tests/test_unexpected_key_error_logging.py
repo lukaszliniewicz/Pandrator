@@ -7,9 +7,9 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from pandrator.web import generation_recast
 from pandrator.web.access.contracts import ProjectNotFound
 from pandrator.web.api import create_app
+from pandrator.web.generation import generation_recast
 
 
 class _LogCollector(logging.Handler):
@@ -56,7 +56,7 @@ class UnexpectedKeyErrorLoggingTests(unittest.TestCase):
         from pandrator.web.access.not_found import NotFound
         from pandrator.web.access.private_transcription_policy import PrivateTranscriptionNotFound
         from pandrator.web.access.session_policy import SessionNotFound
-        from pandrator.web.evidence_access import SubtitleEvidenceNotFound
+        from pandrator.web.subtitles.evidence_access import SubtitleEvidenceNotFound
 
         for kind in (
             ArtifactNotFound,

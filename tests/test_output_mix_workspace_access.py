@@ -20,18 +20,18 @@ import pytest
 from sqlalchemy import event, func, select, text
 from sqlalchemy.exc import InvalidRequestError
 
-from pandrator.web import media_process
-from pandrator.web import models as m
+from pandrator.logic.media import media_process
 from pandrator.web.access.contracts import AccessDenied
 from pandrator.web.access.output_mix_policy import require_output_mix_access
 from pandrator.web.access.session_policy import SessionNotFound
 from pandrator.web.accounts.execution_actor import HostActor, execution_actor_scope
 from pandrator.web.accounts.models import WorkspaceMembership
 from pandrator.web.accounts.resource_grant_models import ApiTokenWorkspaceGrant
-from pandrator.web.job_execution import current_job_lease
+from pandrator.web.artifacts.source_resolution import resolve_media_source, resolve_primary_source
+from pandrator.web.db import models as m
+from pandrator.web.db.job_execution import current_job_lease
+from pandrator.web.generation.workflow_audio_preview import AudioPreviewContext, preview_output_mix
 from pandrator.web.projects.models import ProjectMembership
-from pandrator.web.source_resolution import resolve_media_source, resolve_primary_source
-from pandrator.web.workflow_audio_preview import AudioPreviewContext, preview_output_mix
 from tests.test_account_authentication_integration import case as case  # noqa: F401
 from tests.test_provider_workspace_access import no_network as no_network  # noqa: F401
 from tests.test_source_library_workspace_http import library as library  # noqa: F401

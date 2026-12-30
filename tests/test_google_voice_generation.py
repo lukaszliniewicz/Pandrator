@@ -17,15 +17,15 @@ import requests
 
 from pandrator.logic import tts_handler
 from pandrator.web.accounts.identity import initial_personal_workspace
-from pandrator.web.database import Database
-from pandrator.web.generation_cast_runtime import (
+from pandrator.web.cast.generation_cast_runtime import (
     _binding_key,
     apply_resolved_binding,
     resolve_binding,
 )
-from pandrator.web.google_voice_design import google_voice_scope
-from pandrator.web.models import Voice
-from pandrator.web.tts_providers import TtsProviderRegistry
+from pandrator.web.db.database import Database
+from pandrator.web.db.models import Voice
+from pandrator.web.providers.tts_providers import TtsProviderRegistry
+from pandrator.web.voices.google_voice_design import google_voice_scope
 from tests.web_test_support import prepare_web_test_data_root
 
 MODELS = ("gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts")

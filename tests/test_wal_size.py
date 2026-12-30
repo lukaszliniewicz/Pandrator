@@ -13,11 +13,11 @@ from unittest import mock
 import pytest
 from sqlalchemy import text
 
-from pandrator.web import database as database_module
-from pandrator.web import generation_search
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.database import WAL_SIZE_LIMIT_BYTES, Database
+from pandrator.web.db import database as database_module
+from pandrator.web.db.database import WAL_SIZE_LIMIT_BYTES, Database
+from pandrator.web.generation import generation_search
 
 WIDE = "x" * 3000
 MAX_GROW_ROUNDS = 2000

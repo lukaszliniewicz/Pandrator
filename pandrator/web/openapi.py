@@ -4,53 +4,59 @@ from __future__ import annotations
 
 import re
 
-from .account_openapi import ACCOUNT_SCHEMAS, account_paths
-from .audiobook_openapi import AUDIOBOOK_SCHEMAS, VOICE_SETUP_SCHEMAS, audiobook_paths
-from .comparison_export_openapi import COMPARISON_EXPORT_SCHEMAS, comparison_export_paths
-from .export_audio_openapi import export_audio_paths
-from .generation_control_openapi import (
+from .accounts.account_openapi import ACCOUNT_SCHEMAS, account_paths
+from .accounts.workspace_openapi import WORKSPACE_SCHEMAS, workspace_paths
+from .cast.generation_control_openapi import (
     GENERATION_CONTROL_SCHEMAS,
     generation_control_paths,
 )
-from .generation_recast_openapi import GENERATION_RECAST_SCHEMAS, generation_recast_paths
-from .generation_review import PROJECTABLE_SEGMENT_FIELDS
-from .generation_summary import GenerationSummary
-from .google_voice_design_schemas import GoogleVoiceDesignCreate
+from .exports.comparison_export_openapi import COMPARISON_EXPORT_SCHEMAS, comparison_export_paths
+from .exports.export_audio_openapi import export_audio_paths
+from .generation.audiobook_openapi import AUDIOBOOK_SCHEMAS, VOICE_SETUP_SCHEMAS, audiobook_paths
+from .generation.generation_recast_openapi import GENERATION_RECAST_SCHEMAS, generation_recast_paths
+from .generation.generation_review import PROJECTABLE_SEGMENT_FIELDS
+from .generation.generation_summary import GenerationSummary
+from .http.schemas import SCHEMA_MODELS
 from .identity import ApplicationIdentityDocument
+from .jobs.work import EventBounds, WorkError, WorkEvent, WorkEventPage, WorkView
+from .languages.project_export_bundle_routes import (
+    PROJECT_EXPORT_BUNDLE_SCHEMAS,
+    project_export_bundle_paths,
+)
+from .languages.project_operation_routes import PROJECT_OPERATION_SCHEMAS, project_operation_paths
+from .languages.translation_project_routes import PROJECT_SCHEMAS, translation_project_paths
 from .openapi_scopes import state_scopes
-from .performance_openapi import PERFORMANCE_SCHEMAS, performance_paths
-from .project_copy_openapi import PROJECT_COPY_SCHEMAS, project_copy_paths
-from .project_export_bundle_routes import PROJECT_EXPORT_BUNDLE_SCHEMAS, project_export_bundle_paths
-from .project_folder_routes import PROJECT_FOLDER_SCHEMAS, project_folder_paths
-from .project_operation_routes import PROJECT_OPERATION_SCHEMAS, project_operation_paths
-from .project_sharing_openapi import PROJECT_SHARING_SCHEMAS, project_sharing_paths
-from .public_link_openapi import PUBLIC_LINK_SCHEMAS, public_link_paths
-from .quick_transcription_openapi import transcription_paths
-from .quick_transcription_schemas import (
+from .plans.performance_openapi import PERFORMANCE_SCHEMAS, performance_paths
+from .plans.speech_selection_openapi import SPEECH_SELECTION_SCHEMAS, speech_selection_paths
+from .project_copy.project_copy_openapi import PROJECT_COPY_SCHEMAS, project_copy_paths
+from .projects.project_folder_routes import PROJECT_FOLDER_SCHEMAS, project_folder_paths
+from .projects.project_sharing_openapi import PROJECT_SHARING_SCHEMAS, project_sharing_paths
+from .providers.readiness_schemas import READINESS_SCHEMAS, extend_readiness_paths
+from .providers.speech_catalogue_openapi import extend_speech_catalogue_paths
+from .public_links.public_link_openapi import PUBLIC_LINK_SCHEMAS, public_link_paths
+from .repair.repair_batch_openapi import repair_batch_paths
+from .repair.repair_batch_schemas import RepairBatchUndoRequest
+from .sessions.session_purge_job_openapi import SESSION_PURGE_JOB_SCHEMAS, session_purge_job_paths
+from .sessions.session_purge_openapi import SESSION_PURGE_SCHEMAS, session_purge_paths
+from .sounds.sound_openapi import SOUND_SCHEMAS, sound_paths
+from .transcription.quick_transcription_openapi import transcription_paths
+from .transcription.quick_transcription_schemas import (
     TranscriptionCreate,
     TranscriptionResultPage,
     TranscriptionSnapshot,
     TranscriptionWait,
 )
-from .readiness_schemas import READINESS_SCHEMAS, extend_readiness_paths
-from .repair_batch_openapi import repair_batch_paths
-from .repair_batch_schemas import RepairBatchUndoRequest
-from .schemas import SCHEMA_MODELS
-from .session_flow_routes import FLOW_SCHEMAS, session_flow_paths
-from .session_purge_job_openapi import SESSION_PURGE_JOB_SCHEMAS, session_purge_job_paths
-from .session_purge_openapi import SESSION_PURGE_SCHEMAS, session_purge_paths
-from .sound_openapi import SOUND_SCHEMAS, sound_paths
-from .speech_catalogue_openapi import extend_speech_catalogue_paths
-from .speech_selection_openapi import SPEECH_SELECTION_SCHEMAS, speech_selection_paths
-from .translation_project_routes import PROJECT_SCHEMAS, translation_project_paths
-from .voice_catalog_openapi import (
+from .voices.google_voice_design_schemas import GoogleVoiceDesignCreate
+from .voices.voice_catalog_openapi import (
     VOICE_CATALOG_SCHEMAS,
     extend_voice_lifecycle_paths,
     voice_catalog_paths,
 )
-from .work import EventBounds, WorkError, WorkEvent, WorkEventPage, WorkView
-from .workflow_improvements_openapi import WORKFLOW_IMPROVEMENT_SCHEMAS, workflow_improvements_paths
-from .workspace_openapi import WORKSPACE_SCHEMAS, workspace_paths
+from .workflow.session_flow_routes import FLOW_SCHEMAS, session_flow_paths
+from .workflow.workflow_improvements_openapi import (
+    WORKFLOW_IMPROVEMENT_SCHEMAS,
+    workflow_improvements_paths,
+)
 
 
 def build_openapi_document() -> dict:

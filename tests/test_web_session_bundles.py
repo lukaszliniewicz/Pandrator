@@ -5,12 +5,12 @@ import zipfile
 
 from sqlalchemy import func, select
 
-from pandrator.web.artifacts import ArtifactService
-from pandrator.web.bundles import SessionBundleService
-from pandrator.web.credentials import upsert_credential
-from pandrator.web.database import Database
-from pandrator.web.models import Artifact, ArtifactEdge, SessionRecord
-from pandrator.web.sessions import SessionService
+from pandrator.web.artifacts.artifacts import ArtifactService
+from pandrator.web.credentials.credentials import upsert_credential
+from pandrator.web.db.database import Database
+from pandrator.web.db.models import Artifact, ArtifactEdge, SessionRecord
+from pandrator.web.sessions.bundles import SessionBundleService
+from pandrator.web.sessions.sessions import SessionService
 from tests.web_test_support import prepare_web_test_data_root
 
 

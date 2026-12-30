@@ -6,10 +6,10 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.accounts.identity import initial_personal_workspace
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.credentials import (
+from pandrator.web.credentials.credentials import (
     KEYRING_SERVICE_NAME,
     STT_SERVICE_ENVS,
     ResolvedCredential,
@@ -26,8 +26,8 @@ from pandrator.web.credentials import (
     stt_service_credential_key,
     upsert_credential,
 )
-from pandrator.web.jobs import JobQueue, Worker
-from pandrator.web.models import StoredCredential
+from pandrator.web.db.models import StoredCredential
+from pandrator.web.jobs.jobs import JobQueue, Worker
 from tests.web_test_support import append_job_log, prepare_web_test_data_root
 
 
@@ -447,7 +447,7 @@ class CredentialStorageTests(unittest.TestCase):
         backend = SimpleNamespace(priority=1)
         secret = "operating-system-secret"
         with mock.patch(
-            "pandrator.web.credentials._load_keyring",
+            "pandrator.web.credentials.credentials._load_keyring",
             return_value=(keyring, backend),
         ):
             provider = self._create_provider(

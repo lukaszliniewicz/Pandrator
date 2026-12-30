@@ -19,8 +19,8 @@ from unittest.mock import patch
 import pytest
 from sqlalchemy import delete, select
 
-from pandrator.web import models as m
 from pandrator.web.access.contracts import AccessDenied
+from pandrator.web.accounts.auth import BootstrapTokenStore, Principal
 from pandrator.web.accounts.execution_actor import actor_from_principal, execution_actor_scope
 from pandrator.web.accounts.resource_grant_models import (
     ApiTokenProjectGrant,
@@ -28,18 +28,21 @@ from pandrator.web.accounts.resource_grant_models import (
 )
 from pandrator.web.api import create_app
 from pandrator.web.application_services import ApplicationServices
-from pandrator.web.artifact_selection import choose_artifact
-from pandrator.web.auth import BootstrapTokenStore, Principal
-from pandrator.web.jobs import JobQueue, Worker
-from pandrator.web.logical_passages import source_passages
-from pandrator.web.project_export_bundles import ProjectExportBundleService
-from pandrator.web.project_operations import TranslationProjectOperationService
-from pandrator.web.speech_plan_context import plan_signature
-from pandrator.web.speech_plan_workspace import review_speech_plan
-from pandrator.web.translation_project_routes import BranchRevisionConflictError
-from pandrator.web.translation_projects import create_branches_in_session, create_project_in_session
-from pandrator.web.tts_providers import TtsCapabilities
-from pandrator.web.workflows import WorkflowService
+from pandrator.web.artifacts.artifact_selection import choose_artifact
+from pandrator.web.db import models as m
+from pandrator.web.jobs.jobs import JobQueue, Worker
+from pandrator.web.languages.project_export_bundles import ProjectExportBundleService
+from pandrator.web.languages.project_operations import TranslationProjectOperationService
+from pandrator.web.languages.translation_project_routes import BranchRevisionConflictError
+from pandrator.web.languages.translation_projects import (
+    create_branches_in_session,
+    create_project_in_session,
+)
+from pandrator.web.plans.speech_plan_context import plan_signature
+from pandrator.web.plans.speech_plan_workspace import review_speech_plan
+from pandrator.web.providers.tts_providers import TtsCapabilities
+from pandrator.web.subtitles.logical_passages import source_passages
+from pandrator.web.workflow.workflows import WorkflowService
 from tests.web_test_support import prepare_web_test_data_root, save_passage_review
 
 SOURCE_CUES = (
@@ -963,7 +966,7 @@ def test_export_manifest_carries_translation_lineage(case):
 
 
 def _translate_freshness(case):
-    from pandrator.web.workflow_prerequisites import WorkflowPrerequisiteService
+    from pandrator.web.workflow.workflow_prerequisites import WorkflowPrerequisiteService
 
     service = WorkflowPrerequisiteService(case.database, case.services.paths)
     entries = service.prerequisite_freshness(case.branch_session_id, "export")
@@ -1519,7 +1522,7 @@ def test_s3_noop_reports_rebased_from(case):
 def test_s3_final_conflict_read_is_authorised(case, monkeypatch):
     head = _head(case)
     body = _body(case, head, [(case.english_ids[0], TRANSLATION_CUES[0], "Neu.", {})])
-    import pandrator.web.translation_project_routes as project_routes
+    import pandrator.web.languages.translation_project_routes as project_routes
 
     calls = {"n": 0}
     original = project_routes.require_translation_project_access
@@ -1840,7 +1843,7 @@ def test_s5_hold_replays_from_its_request_key_after_receipt_expiry(case):
 
 
 def test_s5_released_and_overridden_holds_are_readable_with_include_all(case):
-    from pandrator.web.review_holds import record_hold_override
+    from pandrator.web.jobs.review_holds import record_hold_override
 
     body = _hold_body(case, label="Overridden hold")
     created = _post_hold(case, body)
@@ -2010,7 +2013,7 @@ def test_s5_hold_refuses_generation_dispatch_and_speech_dispatch_and_allows_subt
 
 
 def test_hold_refuses_dispatch_submit_finalize_and_claim_fails_open_job(case):
-    from pandrator.web.review_holds import ReviewHoldActive
+    from pandrator.web.jobs.review_holds import ReviewHoldActive
 
     queued_job = case.services.jobs.enqueue("noop", {}, session_id=case.branch_session_id)
     checkpoint_id = case.branch["source_checkpoint_artifact_id"]
@@ -2806,7 +2809,7 @@ def test_dub_audio_export_stamps_the_translation_lineage(case):
         parent_ids=[case.initial_artifact_id],
         metadata={"soundtrack": {"audio_mode": "dubbed"}},
     )
-    from pandrator.web.soundtrack_export import export_soundtrack_file
+    from pandrator.web.exports.soundtrack_export import export_soundtrack_file
 
     handler = case.services.workflow_handlers._output_workflow_context()
     exported = export_soundtrack_file(
@@ -2885,7 +2888,7 @@ def test_dispatch_translation_ids_and_english_rules(case):
 
 
 def test_s5_holds_cap_live_holds_per_branch_at_fifty(case):
-    from pandrator.web.review_holds import create_hold
+    from pandrator.web.jobs.review_holds import create_hold
 
     attribution = {
         "actor": {
@@ -2951,7 +2954,7 @@ def test_s5_hold_create_rejects_unrepresentable_expiry(case):
 
 
 def test_hold_admission_uses_normalised_export_mode(case):
-    from pandrator.web.review_holds import job_allowed_under_review_hold
+    from pandrator.web.jobs.review_holds import job_allowed_under_review_hold
 
     assert job_allowed_under_review_hold(
         "export.create", {"settings": {"export_mode": " subtitles "}}
@@ -2989,7 +2992,7 @@ def test_s5_open_work_reports_cancel_requested_jobs(case):
 def test_hold_claim_failure_redacts_job_error_and_holds(case):
     import json
 
-    from pandrator.web.review_holds import create_hold
+    from pandrator.web.jobs.review_holds import create_hold
 
     secret = "hold-secret-1234"
     queue = case.services.jobs
@@ -3022,7 +3025,7 @@ def test_hold_claim_failure_redacts_job_error_and_holds(case):
 
 
 def test_hold_claim_failure_reconciles_linked_output_assembly(case):
-    from pandrator.web.review_holds import create_hold
+    from pandrator.web.jobs.review_holds import create_hold
 
     queue = case.services.jobs
     refresh_job = queue.enqueue(
@@ -3079,7 +3082,7 @@ def test_hold_claim_failure_reconciles_linked_output_assembly(case):
 
 
 def test_hold_claim_failure_reconciles_linked_source_cleaning_preparation(case):
-    from pandrator.web.review_holds import create_hold
+    from pandrator.web.jobs.review_holds import create_hold
 
     queue = case.services.jobs
     job = queue.enqueue(
@@ -3168,7 +3171,7 @@ def test_refresh_rechecks_selected_translation_inside_export_publication(case):
     )
     assert started.status_code == 202, started.get_json()
 
-    from pandrator.web import delivery_publication
+    from pandrator.web.exports import delivery_publication
 
     original_publish = delivery_publication.publish_delivery_artifact
 
@@ -3226,8 +3229,8 @@ def test_refresh_rechecks_selected_translation_inside_export_publication(case):
 
 
 def test_hold_claim_failure_clears_storage_wait_progress_detail(case):
-    from pandrator.web.generation_summary import get_generation_summary
-    from pandrator.web.review_holds import create_hold
+    from pandrator.web.generation.generation_summary import get_generation_summary
+    from pandrator.web.jobs.review_holds import create_hold
 
     queue = case.services.jobs
     refresh_job = queue.enqueue(

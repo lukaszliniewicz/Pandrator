@@ -13,15 +13,15 @@ import pytest
 import requests
 from sqlalchemy import event, func, select
 
-from pandrator.web import models as m
-from pandrator.web import plan_blocks
 from pandrator.web.accounts.execution_actor import actor_from_principal, execution_actor_scope
-from pandrator.web.jobs import Worker
-from pandrator.web.model_base import new_id
-from pandrator.web.projects import copy_publication as publisher
+from pandrator.web.cast import plan_blocks
+from pandrator.web.db import models as m
+from pandrator.web.db.model_base import new_id
+from pandrator.web.jobs.jobs import Worker
+from pandrator.web.plans.speech_plan_context import plan_signature
+from pandrator.web.project_copy import copy_publication as publisher
+from pandrator.web.project_copy.copy_files import StagedProjectFiles
 from pandrator.web.projects.copy_contracts import COPY_STATE_VERSION, ProjectCopyError
-from pandrator.web.projects.copy_files import StagedProjectFiles
-from pandrator.web.speech_plan_context import plan_signature
 from tests.project_copy_test_support import snapshot_destination_connections
 from tests.test_account_authentication_integration import current_browser_principal
 from tests.test_cast_retention_integration import native_transport
@@ -299,10 +299,12 @@ def test_registered_segment_copy_keeps_review_and_member_generation_after_depart
         pytest.fail("Copied current segment consulted the mutable source library")
 
     monkeypatch.setattr(
-        "pandrator.web.project_speech_reference_capture.capture_speech_input", no_library
+        "pandrator.web.cast.project_speech_reference_capture.capture_speech_input", no_library
     )
-    monkeypatch.setattr("pandrator.web.speech_inputs.capture_speech_input", no_library)
-    monkeypatch.setattr("pandrator.web.generation_audio_identity.voice_reference_index", no_library)
+    monkeypatch.setattr("pandrator.web.cast.speech_inputs.capture_speech_input", no_library)
+    monkeypatch.setattr(
+        "pandrator.web.plans.generation_audio_identity.voice_reference_index", no_library
+    )
     monkeypatch.setattr(
         f.services.workflow_handlers, "prepare_audio_cpp_voice_reference", no_library
     )
@@ -486,8 +488,8 @@ def test_current_recorded_segment_copy_and_recopy_keep_owned_audio_and_saved_cho
     design, monkeypatch, pinned
 ):
     from pandrator.web.access.current_session_policy import require_current_session_access
-    from pandrator.web.generation_recast import _recorded_snapshots
-    from pandrator.web.recorded_speech_contracts import PROVENANCE_KEY
+    from pandrator.web.cast.recorded_speech_contracts import PROVENANCE_KEY
+    from pandrator.web.generation.generation_recast import _recorded_snapshots
     from tests.test_project_audio_copy import generate, route_config, worker_for
 
     c = source_choice(design, pinned=pinned)
@@ -592,9 +594,9 @@ def test_current_recorded_segment_copy_and_recopy_keep_owned_audio_and_saved_cho
         pytest.fail("Copied recorded segment reached the original library")
 
     for path in (
-        "pandrator.web.project_speech_reference_capture.capture_speech_input",
-        "pandrator.web.speech_inputs.capture_speech_input",
-        "pandrator.web.generation_audio_identity.voice_reference_index",
+        "pandrator.web.cast.project_speech_reference_capture.capture_speech_input",
+        "pandrator.web.cast.speech_inputs.capture_speech_input",
+        "pandrator.web.plans.generation_audio_identity.voice_reference_index",
     ):
         monkeypatch.setattr(path, no_library)
     monkeypatch.setattr(
@@ -611,7 +613,7 @@ def test_current_recorded_segment_copy_and_recopy_keep_owned_audio_and_saved_cho
 def test_current_recorded_null_narrator_copy_keeps_owned_audio_without_frozen_cast(
     design, monkeypatch
 ):
-    from pandrator.web.recorded_speech_contracts import PROVENANCE_KEY
+    from pandrator.web.cast.recorded_speech_contracts import PROVENANCE_KEY
     from tests.test_project_audio_copy import generate, route_config, worker_for
     from tests.test_project_null_speech_copy import null_source
 

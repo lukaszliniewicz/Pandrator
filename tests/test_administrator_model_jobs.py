@@ -20,10 +20,10 @@ from pandrator.web.accounts.execution_actor import (
     execution_actor_scope,
 )
 from pandrator.web.accounts.models import User
-from pandrator.web.database import Database, upgrade_database
-from pandrator.web.jobs import JobQueue, Worker
-from pandrator.web.models import AppSetting, Job, JobActorRecord, JobEvent
-from pandrator.web.workflow_voice import upload_rvc_model
+from pandrator.web.db.database import Database, upgrade_database
+from pandrator.web.db.models import AppSetting, Job, JobActorRecord, JobEvent
+from pandrator.web.jobs.jobs import JobQueue, Worker
+from pandrator.web.voices.workflow_voice import upload_rvc_model
 
 HOST_ACTOR = HostActor("pandrator-cli")
 RVC_UPLOAD = "rvc.model.upload"

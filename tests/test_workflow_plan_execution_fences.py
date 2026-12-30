@@ -83,7 +83,7 @@ def test_execution_during_maintenance_names_the_maintenance(case):
     )
     plan = workflow_plans.WorkflowExecutionPlanTests._plan(case, sid, target_stage="generate_audio")
     with patch(
-        "pandrator.web.jobs.ensure_app_job_allowed",
+        "pandrator.web.jobs.jobs.ensure_app_job_allowed",
         side_effect=ValueError(
             "Cannot enqueue Pandrator work while audio.cpp model maintenance is active."
         ),

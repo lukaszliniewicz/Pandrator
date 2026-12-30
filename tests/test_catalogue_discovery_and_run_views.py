@@ -9,12 +9,12 @@ import pytest
 from sqlalchemy import event, func, select
 
 from pandrator.logic import tts_handler
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.accounts.identity import initial_personal_workspace
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.models import Artifact, GenerationRun, WorkspaceSetting
-from pandrator.web.tts_provider_contracts import TtsHealth, TtsProviderError
-from pandrator.web.voice_catalog import (
+from pandrator.web.db.models import Artifact, GenerationRun, WorkspaceSetting
+from pandrator.web.providers.tts_provider_contracts import TtsHealth, TtsProviderError
+from pandrator.web.voices.voice_catalog import (
     VoiceCatalogQuery,
     catalog_entries,
     model_modes,
@@ -85,7 +85,7 @@ def test_native_discovery_survives_read_failure_expiry_and_config_changes(app_ca
     config = configure_old_native(services)
     catalogue = services["tts_catalogue"]
     clock = [100.0]
-    monkeypatch.setattr("pandrator.web.tts_catalogue_service.monotonic", lambda: clock[0])
+    monkeypatch.setattr("pandrator.web.providers.tts_catalogue_service.monotonic", lambda: clock[0])
     monkeypatch.setattr(catalogue.providers, "health", lambda _service: TtsHealth(True, True))
     models = Mock(return_value=[{"id": BREEZE, "task": "vdes", "loaded": False}])
     monkeypatch.setattr(tts_handler, "get_audio_cpp_model_catalog", models)
@@ -669,7 +669,7 @@ def test_installed_models_decide_what_is_offered_after_a_refresh(app_case, monke
     installed = [INSTALLED[0]]
     catalogue = managed_audio_cpp(services, monkeypatch, installed, default=INSTALLED[0])
     clock = [100.0]
-    monkeypatch.setattr("pandrator.web.tts_catalogue_service.monotonic", lambda: clock[0])
+    monkeypatch.setattr("pandrator.web.providers.tts_catalogue_service.monotonic", lambda: clock[0])
     monkeypatch.setattr(catalogue.providers, "health", lambda _service: TtsHealth(True, True))
     monkeypatch.setattr(
         tts_handler,

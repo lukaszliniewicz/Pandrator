@@ -10,14 +10,14 @@ from pathlib import Path
 import pytest
 
 from pandrator.logic.dubbing.languages import normalize_language_code
+from pandrator.logic.media.audio_assembly import highest_pcm_format
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.artifacts import ArtifactService
-from pandrator.web.audio_assembly import highest_pcm_format
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.export_contract import assembled_format_refusal
-from pandrator.web.export_names import export_file_stem
-from pandrator.web.models import Artifact, SessionRecord
-from pandrator.web.step_progress import StepProgress, heartbeat_progress
+from pandrator.web.artifacts.artifacts import ArtifactService
+from pandrator.web.db.models import Artifact, SessionRecord
+from pandrator.web.exports.export_names import export_file_stem
+from pandrator.web.exports.step_progress import StepProgress, heartbeat_progress
+from pandrator.web.subtitles.export_contract import assembled_format_refusal
 
 
 @pytest.mark.parametrize(
@@ -197,7 +197,7 @@ def test_the_name_of_a_name_is_that_name():
 def test_a_cancelled_export_stops_between_two_recordings(tmp_path):
     import threading
 
-    from pandrator.web.audio_assembly import AudioAssemblyCancelled
+    from pandrator.logic.media.audio_assembly import AudioAssemblyCancelled
 
     cancelled = threading.Event()
     cancelled.set()

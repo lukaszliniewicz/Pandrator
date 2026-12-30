@@ -8,11 +8,8 @@ from pathlib import Path
 import pytest
 from sqlalchemy import select
 
-from pandrator.web import workflow_stages
-from pandrator.web.database import Database
-from pandrator.web.job_identity import job_creation_ownership
-from pandrator.web.jobs import JobQueue
-from pandrator.web.models import (
+from pandrator.web.db.database import Database
+from pandrator.web.db.models import (
     AgentRun,
     Artifact,
     Job,
@@ -22,9 +19,12 @@ from pandrator.web.models import (
     SessionStageSelection,
     new_id,
 )
+from pandrator.web.jobs.jobs import JobQueue
+from pandrator.web.ownership.job_identity import job_creation_ownership
 from pandrator.web.projects.artifact_identity import resolve_artifact_ownership
-from pandrator.web.sessions import SessionService
-from pandrator.web.workflows import WorkflowService
+from pandrator.web.sessions.sessions import SessionService
+from pandrator.web.settings import workflow_stages
+from pandrator.web.workflow.workflows import WorkflowService
 from tests.support.phase0 import QueryCounter
 from tests.web_test_support import prepare_web_test_data_root
 

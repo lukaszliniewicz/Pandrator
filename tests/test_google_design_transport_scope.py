@@ -13,7 +13,7 @@ import requests
 from pandrator.logic import google_tts_catalogue_http as http
 from pandrator.logic import tts_handler
 from pandrator.logic.google_voice_scope import google_voice_scope
-from pandrator.web.voice_provider_effects import voice_provider_effect_summary
+from pandrator.web.voices.voice_provider_effects import voice_provider_effect_summary
 from tests.test_voice_provider_job_effects import receipt
 
 MODEL = "gemini-3.8-flash-tts"

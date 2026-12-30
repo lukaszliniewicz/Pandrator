@@ -13,8 +13,8 @@ from sqlalchemy import event as sqlalchemy_event
 from sqlalchemy.exc import IntegrityError
 
 from pandrator.web.accounts.models import Workspace
-from pandrator.web.database import Database, sqlite_url
-from pandrator.web.models import (
+from pandrator.web.db.database import Database, sqlite_url
+from pandrator.web.db.models import (
     AgentRun,
     Artifact,
     GenerationPlan,

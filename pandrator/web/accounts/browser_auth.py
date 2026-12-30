@@ -11,7 +11,7 @@ from .auth_contracts import PrincipalKind
 from .auth_state import AccountState
 
 if TYPE_CHECKING:
-    from ..auth import AuthService
+    from .auth import AuthService
 
 
 def establish_browser_session(

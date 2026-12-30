@@ -10,9 +10,9 @@ from flask import Flask
 from flask.testing import FlaskClient
 from sqlalchemy import select
 
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.models import ResourceClaim
+from pandrator.web.db.models import ResourceClaim
 from tests.web_test_support import prepare_web_test_data_root
 
 

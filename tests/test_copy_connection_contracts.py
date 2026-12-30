@@ -10,7 +10,7 @@ from uuid import uuid4
 
 import pytest
 
-from pandrator.web.projects.copy_connections import (
+from pandrator.web.project_copy.copy_connections import (
     collect_requirements,
     connection_key,
     normalize_destination_connections,

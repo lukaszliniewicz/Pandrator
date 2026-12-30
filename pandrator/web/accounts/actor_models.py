@@ -8,7 +8,7 @@ from typing import Any
 from sqlalchemy import JSON, CheckConstraint, DateTime, ForeignKey, Index, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column
 
-from ..model_base import Base, utcnow
+from ..db.model_base import Base, utcnow
 
 
 class JobActorRecord(Base):

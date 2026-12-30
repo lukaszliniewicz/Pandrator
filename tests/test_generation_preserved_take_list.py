@@ -16,15 +16,16 @@ from typing import Any
 
 from sqlalchemy import event, select
 
-from pandrator.web import plan_blocks, workspace
-from pandrator.web.models import (
+from pandrator.web.cast import plan_blocks
+from pandrator.web.db.models import (
     Artifact,
     AudioTake,
     GenerationRun,
     Job,
     generation_run_takes_table,
 )
-from pandrator.web.settings_policy import RevisionConflict
+from pandrator.web.generation import workspace
+from pandrator.web.settings.settings_policy import RevisionConflict
 from tests import test_generation_missing_only as missing_tests
 
 
@@ -199,7 +200,7 @@ class PreservedTakeListTests(unittest.TestCase):
 
     def _rechecked_state(self, preserved: int = 2):
         """A started-like transaction's inputs: the row state and preserved takes."""
-        from pandrator.web.generation_selection import collect_row_state
+        from pandrator.web.generation.generation_selection import collect_row_state
 
         session_id, ids = self._case(preserved=preserved, missing=1)[:2]
         with self.database.session() as session:
@@ -273,7 +274,7 @@ class PreservedTakeListTests(unittest.TestCase):
 
     def _judged_fingerprints(self, preserved_items: dict[str, str]) -> dict[str, str]:
         """The fingerprints the stale selection hands over for these takes."""
-        from pandrator.web.generation_selection import stored_identity_fingerprint
+        from pandrator.web.generation.generation_selection import stored_identity_fingerprint
 
         with self.database.session() as session:
             return {
@@ -292,7 +293,7 @@ class PreservedTakeListTests(unittest.TestCase):
         identity covers settings, voice and performance, not the text. The
         marker sits beside those fields, so nothing about reuse changes.
         """
-        from pandrator.web.generation_audio_identity import IDENTITY_KEY
+        from pandrator.web.plans.generation_audio_identity import IDENTITY_KEY
 
         with self.database.immediate_session() as session:
             for index, take_id in enumerate(preserved_items.values()):
@@ -352,7 +353,7 @@ class PreservedTakeListTests(unittest.TestCase):
             )
 
     def _rewrite_stored_identity(self, take_id: str) -> None:
-        from pandrator.web.generation_audio_identity import IDENTITY_KEY
+        from pandrator.web.plans.generation_audio_identity import IDENTITY_KEY
 
         with self.database.immediate_session() as session:
             artifact = session.get_one(Artifact, session.get_one(AudioTake, take_id).artifact_id)

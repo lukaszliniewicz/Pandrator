@@ -12,21 +12,21 @@ from typing import Any, cast
 import pytest
 from sqlalchemy import delete, event
 
-from pandrator.web import generation_speech_inputs as runtime_module
-from pandrator.web import speech_inputs
-from pandrator.web.generation_speech_inputs import (
+from pandrator.web.cast import generation_speech_inputs as runtime_module
+from pandrator.web.cast import speech_inputs
+from pandrator.web.cast.generation_speech_inputs import (
     GenerationSpeechInputs,
     retained_generation_input,
 )
-from pandrator.web.models import Artifact, SessionRecord, Voice, VoiceSample
-from pandrator.web.projects.identity import create_session_project
-from pandrator.web.speech_input_contracts import (
+from pandrator.web.cast.speech_input_contracts import (
     PROJECT_SPEECH_BINDING_KEY,
     PROJECT_SPEECH_INPUT_KEY,
     PreparedSpeechInput,
     SpeechInputError,
     SpeechInputOwner,
 )
+from pandrator.web.db.models import Artifact, SessionRecord, Voice, VoiceSample
+from pandrator.web.projects.identity import create_session_project
 from tests.test_retained_speech_inputs import Harness
 from tests.test_retained_speech_inputs import harness as harness
 

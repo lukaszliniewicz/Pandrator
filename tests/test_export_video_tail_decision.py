@@ -4,11 +4,11 @@ import tempfile
 import unittest
 from copy import deepcopy
 
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.jobs import Worker
-from pandrator.web.models import Job
-from pandrator.web.soundtrack_export import resolve_video_tail_extension_ms
+from pandrator.web.db.models import Job
+from pandrator.web.exports.soundtrack_export import resolve_video_tail_extension_ms
+from pandrator.web.jobs.jobs import Worker
 
 
 class ExportVideoTailDecisionTests(unittest.TestCase):

@@ -7,9 +7,9 @@ from datetime import UTC, datetime
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ..job_execution import current_job_lease
-from ..model_base import utcnow
-from ..models import Job, JobActorRecord
+from ..db.job_execution import current_job_lease
+from ..db.model_base import utcnow
+from ..db.models import Job, JobActorRecord
 from .actor_authorization import (
     _client_is_current,
     _deny,

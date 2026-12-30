@@ -9,10 +9,9 @@ from typing import Any
 import pytest
 from sqlalchemy import event, func, select
 
-import pandrator.web.storage_admission as storage_admission
-from pandrator.web.database import Database
-from pandrator.web.jobs import JobQueue, Worker
-from pandrator.web.models import (
+import pandrator.web.db.storage_admission as storage_admission
+from pandrator.web.db.database import Database
+from pandrator.web.db.models import (
     AgentRun,
     Job,
     JobEvent,
@@ -21,9 +20,10 @@ from pandrator.web.models import (
     StorageReservation,
     utcnow,
 )
-from pandrator.web.output_storage import reserve_output_space, storage_wait_detail
+from pandrator.web.db.storage_admission import StoragePressure
+from pandrator.web.jobs.jobs import JobQueue, Worker
+from pandrator.web.jobs.output_storage import reserve_output_space, storage_wait_detail
 from pandrator.web.projects.identity import create_session_project
-from pandrator.web.storage_admission import StoragePressure
 from tests import web_test_support
 
 MIB = 1024 * 1024

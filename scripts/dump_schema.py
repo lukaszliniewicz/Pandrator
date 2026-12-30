@@ -13,7 +13,7 @@ import tomllib
 from contextlib import closing
 from pathlib import Path
 
-from pandrator.web.database import SCHEMA_HEAD, upgrade_database
+from pandrator.web.db.database import SCHEMA_HEAD, upgrade_database
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 TARGET = REPO_ROOT / "tests" / "fixtures" / "schema" / "last-release.sql"

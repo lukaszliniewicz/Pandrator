@@ -19,11 +19,11 @@ from pandrator.logic.source_cleaning.left_out import (
     words_left_out,
 )
 from pandrator.logic.source_cleaning.models import PipelineResult
-from pandrator.web.artifacts import ArtifactService
-from pandrator.web.database import Database
-from pandrator.web.models import Artifact, SessionStageSelection
-from pandrator.web.sessions import SessionService
-from pandrator.web.source_left_out import (
+from pandrator.web.artifacts.artifacts import ArtifactService
+from pandrator.web.db.database import Database
+from pandrator.web.db.models import Artifact, SessionStageSelection
+from pandrator.web.sessions.sessions import SessionService
+from pandrator.web.sources.source_left_out import (
     LeftOutRevisionConflict,
     _choices_with,
     apply_kept_choices,
@@ -32,8 +32,8 @@ from pandrator.web.source_left_out import (
     put_back_left_out,
     shift_entries,
 )
-from pandrator.web.workflow_handlers import WorkflowHandlers
-from pandrator.web.workflow_prerequisites import WorkflowPrerequisiteService
+from pandrator.web.workflow.workflow_handlers import WorkflowHandlers
+from pandrator.web.workflow.workflow_prerequisites import WorkflowPrerequisiteService
 from tests.left_out_assertions import (
     assert_before_matches_cleaned_text,
     assert_each_goes_back_to_its_own_place,
@@ -102,7 +102,7 @@ class Book:
 
         with (
             patch(
-                "pandrator.web.provider_settings.build_llm_settings",
+                "pandrator.web.providers.provider_settings.build_llm_settings",
                 return_value=(None, "openai/test"),
             ),
             patch("pandrator.logic.source_cleaning.run_cleaning_pipeline", side_effect=model),
@@ -285,8 +285,8 @@ def test_a_cleaning_that_does_not_end_leaves_no_cover_behind(book, ending):
         assert book.clean(cancel=cancel, progress=progress) is None
     else:
         place = {
-            "failed": "pandrator.web.source_left_out.get_choices",
-            "failed while saving": "pandrator.web.artifacts.ArtifactService.register_in_session",
+            "failed": "pandrator.web.sources.source_left_out.get_choices",
+            "failed while saving": "pandrator.web.artifacts.artifacts.ArtifactService.register_in_session",
         }[ending]
         with (
             patch(place, autospec=True, side_effect=fail),

@@ -13,16 +13,10 @@ from unittest.mock import patch
 from pydub import AudioSegment
 from sqlalchemy import event, func, select
 
-from pandrator.web import plan_blocks
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.generation_audio_identity import (
-    IDENTITY_KEY,
-    AudioIdentityContext,
-    identity_for_storage,
-    plan_audio_identities,
-)
-from pandrator.web.models import (
+from pandrator.web.cast import plan_blocks
+from pandrator.web.db.models import (
     Artifact,
     AudioTake,
     GenerationRun,
@@ -33,8 +27,14 @@ from pandrator.web.models import (
     generation_run_takes_table,
     utcnow,
 )
+from pandrator.web.plans.generation_audio_identity import (
+    IDENTITY_KEY,
+    AudioIdentityContext,
+    identity_for_storage,
+    plan_audio_identities,
+)
 from pandrator.web.projects.identity import initial_personal_workspace
-from pandrator.web.tts_providers import TtsBatchResult, TtsCapabilities
+from pandrator.web.providers.tts_providers import TtsBatchResult, TtsCapabilities
 
 # Vertex AI's native TTS limit, in UTF-8 bytes of input plus instructions. The
 # route is configured in the run override below; nothing is sent anywhere.
@@ -190,7 +190,7 @@ _OLD_AUDIO_DEFAULTS = {
 
 class GenerationAudioIdentityTests(unittest.TestCase):
     def test_retry_policy_changes_preserve_audio_compatibility(self):
-        from pandrator.web.generation_audio_identity import _material_settings
+        from pandrator.web.plans.generation_audio_identity import _material_settings
 
         tts = {"service": "Silero", "model": "v3_en", "voice": "en_0", "language": "en"}
         original = _material_settings({"tts": {**tts, "max_attempts": 5}})
@@ -206,9 +206,9 @@ class GenerationAudioIdentityTests(unittest.TestCase):
         self.assertEqual(original, changed)
 
     def test_cast_pause_changes_preserve_raw_identity_and_new_policy_marker(self):
-        from pandrator.web.generation_audio_identity import _material_settings
-        from pandrator.web.generation_controls import save_generation_controls
-        from pandrator.web.settings_policy import stable_hash as _hash
+        from pandrator.web.cast.generation_controls import save_generation_controls
+        from pandrator.web.plans.generation_audio_identity import _material_settings
+        from pandrator.web.settings.settings_policy import stable_hash as _hash
 
         session_id, _, segment_ids = self._create_case([{"text": "First quiet line."}])
         with self.database.session() as session:
@@ -259,8 +259,8 @@ class GenerationAudioIdentityTests(unittest.TestCase):
     def test_transient_identity_copy_policy_preserves_frozen_and_unfrozen_identity_bytes(self):
         from copy import deepcopy
 
-        from pandrator.web.generation_controls import save_generation_controls
-        from pandrator.web.generation_performance_snapshot import (
+        from pandrator.web.cast.generation_controls import save_generation_controls
+        from pandrator.web.plans.generation_performance_snapshot import (
             freeze_generation_performance_snapshot,
         )
 
@@ -307,7 +307,7 @@ class GenerationAudioIdentityTests(unittest.TestCase):
         self.assertEqual(snapshot, original)
 
     def test_material_settings_memo_uses_complete_input_and_isolates_results(self):
-        from pandrator.web import generation_audio_identity
+        from pandrator.web.plans import generation_audio_identity
 
         context = object.__new__(AudioIdentityContext)
         context._service_config_cache = {}
@@ -589,7 +589,7 @@ class GenerationAudioIdentityTests(unittest.TestCase):
                 voice_id="ignored-managed",
             )
             with patch(
-                "pandrator.web.generation_cast_runtime.resolve_binding",
+                "pandrator.web.cast.generation_cast_runtime.resolve_binding",
                 side_effect=AssertionError("Inactive binding was resolved"),
             ):
                 expected = context.for_segment(plain)
@@ -598,7 +598,7 @@ class GenerationAudioIdentityTests(unittest.TestCase):
             self.assertNotIn("performance_error", actual)
 
     def test_analysis_preferences_do_not_invalidate_recorded_audio(self):
-        from pandrator.web.generation_audio_identity import _material_settings
+        from pandrator.web.plans.generation_audio_identity import _material_settings
 
         first = self._override(
             voice_mode_version=1,
@@ -791,7 +791,7 @@ class GenerationAudioIdentityTests(unittest.TestCase):
         self.assertEqual(segment_ids[1:], prepared["requested_segment_ids"])
 
     def test_trim_silence_setting_stays_out_of_the_take_identity(self):
-        from pandrator.web.generation_audio_identity import _material_settings
+        from pandrator.web.plans.generation_audio_identity import _material_settings
 
         session_id, _revision_id, _segment_ids = self._create_case()
         snapshot = self._resolved(session_id, self._override())
@@ -930,11 +930,11 @@ class GenerationAudioIdentityTests(unittest.TestCase):
         self.assertCountEqual(segment_ids, changed["requested_segment_ids"])
 
     def test_retired_defaults_keep_take_settings_hashes(self):
-        from pandrator.web.generation_audio_identity import (
+        from pandrator.web.plans.generation_audio_identity import (
             _material_settings,
             settings_source_material_diff,
         )
-        from pandrator.web.settings_policy import stable_hash
+        from pandrator.web.settings.settings_policy import stable_hash
 
         retired = {
             "use_external_server": True,
@@ -1037,7 +1037,7 @@ class GenerationAudioIdentityTests(unittest.TestCase):
         )
 
     def test_resolved_stored_retired_tts_values_reach_material_settings(self):
-        from pandrator.web.generation_audio_identity import _material_settings
+        from pandrator.web.plans.generation_audio_identity import _material_settings
 
         session_id, _revision_id, _segment_ids = self._create_case(name="Retired TTS values")
         retired = {
@@ -1061,7 +1061,7 @@ class GenerationAudioIdentityTests(unittest.TestCase):
             self.assertEqual(value, material[key])
 
     def test_take_with_the_literal_old_audio_identity_is_reusable(self):
-        from pandrator.web.generation_audio_identity import IDENTITY_KEY
+        from pandrator.web.plans.generation_audio_identity import IDENTITY_KEY
 
         session_id, _revision_id, segment_ids = self._create_case(
             [{"text": "One"}, {"text": "Two"}],
@@ -1103,8 +1103,8 @@ class GenerationAudioIdentityTests(unittest.TestCase):
         import io
         import re
 
-        from pandrator.web.global_settings import GlobalSettingsService
-        from pandrator.web.models import GenerationPlan, OutcomePlan, SessionRecord
+        from pandrator.web.db.models import GenerationPlan, OutcomePlan, SessionRecord
+        from pandrator.web.settings.global_settings import GlobalSettingsService
 
         removed = {
             "text": {
@@ -1436,7 +1436,7 @@ class GenerationAudioIdentityTests(unittest.TestCase):
         self.assertEqual(["One"], calls)
 
     def test_grouped_preparation_reports_progress_and_validates_identities_once(self):
-        from pandrator.web import generation_audio_identity
+        from pandrator.web.plans import generation_audio_identity
 
         segments = [{"text": f"Grouped line {index}."} for index in range(30)]
         session_id, _revision_id, segment_ids = self._create_case(
@@ -1511,7 +1511,7 @@ class GenerationAudioIdentityTests(unittest.TestCase):
         )
 
     def test_grouped_preparation_detects_identity_change_before_provider_start(self):
-        from pandrator.web import generation_audio_identity
+        from pandrator.web.plans import generation_audio_identity
 
         session_id, _revision_id, segment_ids = self._create_case(
             [{"text": "First."}, {"text": "Second."}, {"text": "Third."}],
@@ -1640,7 +1640,7 @@ class GenerationAudioIdentityTests(unittest.TestCase):
         self.assertEqual(["First."], calls)
 
     def test_cast_identity_guard_still_runs_before_synthesis(self):
-        from pandrator.web.generation_controls import save_generation_controls
+        from pandrator.web.cast.generation_controls import save_generation_controls
 
         session_id, _revision_id, segment_ids = self._create_case(
             [{"text": "A narrated line.", "speaker": "Narrator"}],
@@ -1743,7 +1743,7 @@ class GenerationAudioIdentityTests(unittest.TestCase):
             )
 
     def _assert_plan_signature_still_matches(self, run_id, revision_id):
-        from pandrator.web.speech_plan_context import signature_matches
+        from pandrator.web.plans.speech_plan_context import signature_matches
 
         with self.database.session() as session:
             snapshot = session.get(GenerationRun, run_id).settings_snapshot_json or {}
@@ -2050,8 +2050,8 @@ class GenerationAudioIdentityTests(unittest.TestCase):
         self.assertEqual(0, pauses[-1])
 
     def test_a_job_decodes_the_frozen_context_windows_once(self):
-        from pandrator.web import generation_performance_snapshot
-        from pandrator.web.generation_controls import save_generation_controls
+        from pandrator.web.cast.generation_controls import save_generation_controls
+        from pandrator.web.plans import generation_performance_snapshot
 
         session_id, _revision_id, segment_ids = self._create_case(
             [{"text": f"Directed line {index}."} for index in range(5)],
@@ -2124,7 +2124,7 @@ class GenerationAudioIdentityTests(unittest.TestCase):
         self.assertEqual(snapshot_reads(1), snapshot_reads(4))
 
     def test_attempt_catalogue_reuse_keeps_identity_checks_fresh_and_isolated(self):
-        from pandrator.web.generation_controls import save_generation_controls
+        from pandrator.web.cast.generation_controls import save_generation_controls
 
         override = {
             "tts": {
@@ -2208,7 +2208,7 @@ class GenerationAudioIdentityTests(unittest.TestCase):
             self.assertIsNot(first_cache, checks[0][1])
 
     def test_enabling_casting_stales_earlier_takes(self):
-        from pandrator.web.generation_audio_identity import take_reuse_reason
+        from pandrator.web.plans.generation_audio_identity import take_reuse_reason
 
         session_id, revision_id, segment_ids = self._create_case()
         self._seed_takes(session_id, segment_ids, self._override())
@@ -2263,7 +2263,7 @@ class GenerationAudioIdentityTests(unittest.TestCase):
         self.assertEqual(200, saved.status_code, saved.get_json())
 
     def test_review_counts_each_reuse_bucket_separately(self):
-        from pandrator.web.generation_audio_identity import IDENTITY_KEY as key
+        from pandrator.web.plans.generation_audio_identity import IDENTITY_KEY as key
 
         session_id, _revision_id, segment_ids = self._create_case(
             [{"text": f"Block {index}"} for index in range(7)]
@@ -2325,8 +2325,8 @@ class GenerationAudioIdentityTests(unittest.TestCase):
         )
 
     def test_selected_run_review_agrees_with_its_segment_rows(self):
-        from pandrator.web.generation_audio_identity import IDENTITY_KEY as key
-        from pandrator.web.generation_review import revision_history
+        from pandrator.web.generation.generation_review import revision_history
+        from pandrator.web.plans.generation_audio_identity import IDENTITY_KEY as key
 
         session_id, revision_id, segment_ids = self._create_case(
             [{"text": f"Block {index}"} for index in range(3)]
@@ -2404,13 +2404,13 @@ class GenerationAudioIdentityTests(unittest.TestCase):
     def test_cast_reassignment_stales_frozen_takes(self):
         from copy import deepcopy
 
-        from pandrator.web.generation_audio_identity import take_reuse_reason
-        from pandrator.web.generation_cast_runtime import freeze_cast_snapshot
-        from pandrator.web.generation_controls import (
+        from pandrator.web.cast.generation_cast_runtime import freeze_cast_snapshot
+        from pandrator.web.cast.generation_controls import (
             get_generation_controls,
             save_generation_controls,
         )
-        from pandrator.web.generation_performance_snapshot import performance_runtime_settings
+        from pandrator.web.plans.generation_audio_identity import take_reuse_reason
+        from pandrator.web.plans.generation_performance_snapshot import performance_runtime_settings
 
         session_id, revision_id, segment_ids = self._create_case(
             [
@@ -2532,13 +2532,13 @@ class GenerationAudioIdentityTests(unittest.TestCase):
     def test_frozen_per_segment_bindings_survive_shared_identity_cache(self):
         from copy import deepcopy
 
-        from pandrator.web.generation_cast_runtime import (
+        from pandrator.web.cast.generation_cast_runtime import (
             cast_resolution_key,
             freeze_cast_snapshot,
             resolve_binding,
         )
-        from pandrator.web.generation_controls import save_generation_controls
-        from pandrator.web.generation_performance_snapshot import performance_runtime_settings
+        from pandrator.web.cast.generation_controls import save_generation_controls
+        from pandrator.web.plans.generation_performance_snapshot import performance_runtime_settings
 
         session_id, revision_id, segment_ids = self._create_case(
             [
@@ -2594,10 +2594,10 @@ class GenerationAudioIdentityTests(unittest.TestCase):
     def test_revision_history_counts_a_kept_block_as_the_live_view_does(self):
         from copy import deepcopy
 
-        from pandrator.web.generation_cast_runtime import freeze_cast_snapshot
-        from pandrator.web.generation_controls import save_generation_controls
-        from pandrator.web.generation_performance_snapshot import performance_runtime_settings
-        from pandrator.web.generation_review import revision_history
+        from pandrator.web.cast.generation_cast_runtime import freeze_cast_snapshot
+        from pandrator.web.cast.generation_controls import save_generation_controls
+        from pandrator.web.generation.generation_review import revision_history
+        from pandrator.web.plans.generation_performance_snapshot import performance_runtime_settings
         from tests.web_test_support import narrow_stored_run
 
         session_id, revision_id, segment_ids = self._create_case(
@@ -2890,7 +2890,7 @@ class GenerationAudioIdentityTests(unittest.TestCase):
         There is then nothing for any block to compile against, so every block
         is stored with the revision's failure, whatever its own text is.
         """
-        from pandrator.web import generation_performance_snapshot
+        from pandrator.web.plans import generation_performance_snapshot
 
         session_id, _revision_id, segment_ids, _texts = self._overlong_case(name="failed-freeze")
         snapshot = self._resolved(session_id, self._vertex_override())

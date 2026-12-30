@@ -11,15 +11,12 @@ from unittest.mock import Mock, patch
 
 from sqlalchemy import event, func, select
 
-from pandrator.web.artifact_selection import ROLE_TO_STAGE, choose_artifact, selected_artifacts
-from pandrator.web.export_inputs import resolve_export_inputs, select_media_export
-from pandrator.web.export_subtitle_selection import (
-    SUBTITLE_TRACK_ROLES,
-    capture_subtitle_track_snapshot,
-    collect_export_roles,
+from pandrator.web.artifacts.artifact_selection import (
+    ROLE_TO_STAGE,
+    choose_artifact,
+    selected_artifacts,
 )
-from pandrator.web.jobs import JobQueue
-from pandrator.web.models import (
+from pandrator.web.db.models import (
     Artifact,
     ArtifactEdge,
     AudioTake,
@@ -28,8 +25,15 @@ from pandrator.web.models import (
     GenerationSegment,
     SessionStageSelection,
 )
-from pandrator.web.sessions import SessionService
-from pandrator.web.workflows import WorkflowService
+from pandrator.web.exports.export_inputs import resolve_export_inputs, select_media_export
+from pandrator.web.jobs.jobs import JobQueue
+from pandrator.web.sessions.sessions import SessionService
+from pandrator.web.subtitles.export_subtitle_selection import (
+    SUBTITLE_TRACK_ROLES,
+    capture_subtitle_track_snapshot,
+    collect_export_roles,
+)
+from pandrator.web.workflow.workflows import WorkflowService
 from tests import test_generation_display_subtitles as fixtures
 
 
@@ -422,7 +426,7 @@ class ExportSubtitleSelectionTests(unittest.TestCase):
         self.assertNotIn("Historical display", text)
 
     def test_output_context_identifies_the_same_masters_as_submission(self):
-        from pandrator.web.workspace_settings import WorkspaceSettingsService
+        from pandrator.web.settings.workspace_settings import WorkspaceSettingsService
 
         revision_id = self._revision("Current display")
         context = WorkspaceSettingsService(self.database).get(self.record.id, "output")["context"]

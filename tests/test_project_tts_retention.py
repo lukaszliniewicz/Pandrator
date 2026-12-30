@@ -6,13 +6,13 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy import event, func, select
 
-from pandrator.web import models as m
-from pandrator.web import project_tts_settings as writer
-from pandrator.web import speech_inputs
 from pandrator.web.accounts.execution_actor import execution_actor_scope
-from pandrator.web.jobs import Worker
-from pandrator.web.session_purge import SessionPurgeService
-from pandrator.web.speech_input_contracts import SpeechInputOwner
+from pandrator.web.cast import project_tts_settings as writer
+from pandrator.web.cast import speech_inputs
+from pandrator.web.cast.speech_input_contracts import SpeechInputOwner
+from pandrator.web.db import models as m
+from pandrator.web.jobs.jobs import Worker
+from pandrator.web.sessions.session_purge import SessionPurgeService
 from tests.test_evidence_access_routes import body, headers
 from tests.test_provider_workspace_access import scoped_token
 from tests.test_retained_preview_workspace import MODEL, transport
@@ -98,7 +98,7 @@ def test_member_save_peer_edit_and_exact_retry_survive_original_voice_deletion(
         session.delete(session.get_one(m.VoiceSample, r.sid))
         session.delete(session.get_one(m.Voice, r.voice["id"]))
     monkeypatch.setattr(
-        "pandrator.web.project_speech_reference_capture.capture_speech_input",
+        "pandrator.web.cast.project_speech_reference_capture.capture_speech_input",
         lambda *_a, **_k: pytest.fail("Saved project voice reread its original library"),
     )
     peer = save(
@@ -136,7 +136,7 @@ def test_project_credential_reuses_retention_but_cannot_read_library_for_a_new_c
         r.f.case, r.f.users.alice_id, {"app.read", "app.write"}, project=p.source["project_id"]
     )
     monkeypatch.setattr(
-        "pandrator.web.project_speech_reference_capture.capture_speech_input",
+        "pandrator.web.cast.project_speech_reference_capture.capture_speech_input",
         lambda *_a, **_k: pytest.fail("Project credential reached a protected library body"),
     )
     assert (
@@ -353,7 +353,7 @@ def test_registered_generation_uses_retained_bytes_after_original_voice_and_file
         lambda *_a, **_k: pytest.fail("Retained generation called its legacy library reader"),
     )
     monkeypatch.setattr(
-        "pandrator.web.generation_audio_identity.voice_reference_index",
+        "pandrator.web.plans.generation_audio_identity.voice_reference_index",
         lambda *_a, **_k: pytest.fail("Retained generation indexed the live library"),
     )
     calls = transport(monkeypatch)

@@ -19,21 +19,20 @@ from sqlalchemy import event, func, select
 from sqlalchemy.exc import SAWarning
 
 from pandrator.logic.ffprobe_answer import read_ffprobe_json
-from pandrator.web import plan_blocks
 from pandrator.web.accounts.execution_actor import HostActor, execution_actor_scope
 from pandrator.web.accounts.identity import initial_personal_workspace
-from pandrator.web.artifacts import ArtifactService
-from pandrator.web.credentials import (
+from pandrator.web.artifacts.artifacts import ArtifactService
+from pandrator.web.artifacts.output_assembly_lifecycle import mark_output_assemblies_stale
+from pandrator.web.cast import plan_blocks
+from pandrator.web.credentials.credentials import (
     auxiliary_credential_key,
     contains_inline_secret,
     database_reference,
     tts_service_credential_key,
     upsert_credential,
 )
-from pandrator.web.database import Database
-from pandrator.web.generation_audio_identity import IDENTITY_KEY, AudioIdentityContext
-from pandrator.web.jobs import JobQueue
-from pandrator.web.models import (
+from pandrator.web.db.database import Database
+from pandrator.web.db.models import (
     AgentRun,
     Artifact,
     ArtifactEdge,
@@ -51,24 +50,25 @@ from pandrator.web.models import (
     UsageEvent,
     WorkspaceSetting,
 )
-from pandrator.web.outcome_plans import OutcomePlanService
-from pandrator.web.output_assembly_lifecycle import mark_output_assemblies_stale
+from pandrator.web.generation.workspace import GenerationService
+from pandrator.web.jobs.jobs import JobQueue
+from pandrator.web.plans.generation_audio_identity import IDENTITY_KEY, AudioIdentityContext
+from pandrator.web.plans.speech_planning import SPEECH_PROMPT_REVISION
 from pandrator.web.projects.artifact_identity import resolve_artifact_ownership
-from pandrator.web.pronunciations import PronunciationLibrary
-from pandrator.web.sessions import SessionService
-from pandrator.web.settings_policy import adapt_runtime_settings
-from pandrator.web.speech_planning import SPEECH_PROMPT_REVISION
-from pandrator.web.tts_optimization import OptimizationUsage
-from pandrator.web.tts_providers import TtsBatchResult, TtsCapabilities
-from pandrator.web.workflow_handlers import (
+from pandrator.web.providers.tts_optimization import OptimizationUsage
+from pandrator.web.providers.tts_providers import TtsBatchResult, TtsCapabilities
+from pandrator.web.sessions.sessions import SessionService
+from pandrator.web.settings.outcome_plans import OutcomePlanService
+from pandrator.web.settings.settings_policy import adapt_runtime_settings
+from pandrator.web.settings.workspace_settings import WorkspaceSettingsService
+from pandrator.web.voices.pronunciations import PronunciationLibrary
+from pandrator.web.workflow.workflow_handlers import (
     WorkflowHandlers,
     _apply_selected_segment_tts_override,
     _fraction_message_callback,
     _secret_free_tts_settings,
     _source_cleaning_progress_callback,
 )
-from pandrator.web.workspace import GenerationService
-from pandrator.web.workspace_settings import WorkspaceSettingsService
 from tests.web_test_support import prepare_web_test_data_root
 
 
@@ -407,8 +407,8 @@ class WebWorkflowHandlerTests(unittest.TestCase):
         self.assertFalse(list(self.session_dir.rglob("prepared_narration.json")))
 
     def test_standalone_source_context_cleans_txt_with_parent_edges(self):
-        from pandrator.web import workflow_handlers
-        from pandrator.web.workflow_source import SourceWorkflowContext, clean_source
+        from pandrator.web.workflow import workflow_handlers
+        from pandrator.web.workflow.workflow_source import SourceWorkflowContext, clean_source
 
         source_path = self.session_dir / "standalone-source.txt"
         source_bytes = b"Narration preserved.\n\nNext paragraph.\n"
@@ -469,7 +469,8 @@ class WebWorkflowHandlerTests(unittest.TestCase):
         records = [{"text": "Narration."}]
         with (
             mock.patch(
-                "pandrator.web.workflow_handlers._scaled_progress_callback", return_value=callback
+                "pandrator.web.workflow.workflow_handlers._scaled_progress_callback",
+                return_value=callback,
             ) as scale,
             mock.patch(
                 "pandrator.logic.text_preprocessor.preprocess_text", return_value=records
@@ -491,7 +492,8 @@ class WebWorkflowHandlerTests(unittest.TestCase):
         self.assertEqual("overridden-revision", result["generation_plan_revision_id"])
 
     def test_prepare_text_builds_plan_rows_with_the_writer_free(self):
-        from pandrator.web import generation_plan_store, workflow_handlers
+        from pandrator.web.plans import generation_plan_store
+        from pandrator.web.workflow import workflow_handlers
 
         source_path = self.session_dir / "writer-free-source.txt"
         source_path.write_text("Narration.", encoding="utf-8")
@@ -562,18 +564,18 @@ class WebWorkflowHandlerTests(unittest.TestCase):
         fraction_callback, phase_callback = mock.Mock(), mock.Mock()
         with (
             mock.patch(
-                "pandrator.web.workflow_handlers._fraction_message_callback",
+                "pandrator.web.workflow.workflow_handlers._fraction_message_callback",
                 return_value=fraction_callback,
             ) as fraction,
             mock.patch(
-                "pandrator.web.workflow_handlers._source_cleaning_progress_callback",
+                "pandrator.web.workflow.workflow_handlers._source_cleaning_progress_callback",
                 return_value=phase_callback,
             ) as phases,
             mock.patch(
                 "pandrator.logic.source_cleaning.build_source_document", return_value=document
             ) as build,
             mock.patch(
-                "pandrator.web.provider_settings.build_llm_settings",
+                "pandrator.web.providers.provider_settings.build_llm_settings",
                 return_value=(object(), "openai/test"),
             ),
             mock.patch(
@@ -601,9 +603,9 @@ class WebWorkflowHandlerTests(unittest.TestCase):
         self.assertIs(phase_callback, pipeline.call_args.kwargs["progress_callback"])
 
     def test_prepared_narration_with_old_text_settings_stays_current(self):
-        from pandrator.web.jobs import JobQueue
-        from pandrator.web.speech_plan_state import PREPARATION_SETTINGS_KEY
-        from pandrator.web.workflows import WorkflowService
+        from pandrator.web.jobs.jobs import JobQueue
+        from pandrator.web.plans.speech_plan_state import PREPARATION_SETTINGS_KEY
+        from pandrator.web.workflow.workflows import WorkflowService
 
         source_path = self.session_dir / "legacy-text-settings.txt"
         source_path.write_text("A sentence. Another sentence.", encoding="utf-8")
@@ -1309,7 +1311,7 @@ class WebWorkflowHandlerTests(unittest.TestCase):
 
         with (
             mock.patch(
-                "pandrator.web.media_process.probe_audio_stream",
+                "pandrator.logic.media.media_process.probe_audio_stream",
                 side_effect=[
                     SimpleNamespace(duration_ms=60_000),
                     SimpleNamespace(duration_ms=50_000),
@@ -1318,7 +1320,7 @@ class WebWorkflowHandlerTests(unittest.TestCase):
                 ],
             ),
             mock.patch(
-                "pandrator.web.media_process.run_media_process",
+                "pandrator.logic.media.media_process.run_media_process",
                 side_effect=fake_run,
             ),
         ):
@@ -1428,7 +1430,7 @@ class WebWorkflowHandlerTests(unittest.TestCase):
 
     def test_glossary_switch_and_removal_take_effect_on_the_next_translation(self):
         from pandrator.logic import llm_handler
-        from pandrator.web.knowledge import KnowledgeLedgerStore
+        from pandrator.web.sources.knowledge import KnowledgeLedgerStore
 
         source_path = self.paths.uploads / "glossary-source.srt"
         source_path.write_text(
@@ -2093,11 +2095,11 @@ class WebWorkflowHandlerTests(unittest.TestCase):
         translate.assert_called_once()
 
     def test_standalone_generation_plan_store_reuses_and_forces_descendant_revision(self):
-        from pandrator.web import workflow_handlers
-        from pandrator.web.generation_plan_store import (
+        from pandrator.web.plans.generation_plan_store import (
             GenerationPlanStoreContext,
             store_generation_plan,
         )
+        from pandrator.web.workflow import workflow_handlers
 
         context = GenerationPlanStoreContext(
             database=self.database,
@@ -2193,7 +2195,7 @@ class WebWorkflowHandlerTests(unittest.TestCase):
             self.assertEqual(original_segments, list(db.scalars(select(GenerationSegment.id))))
 
     def test_generation_plan_store_mid_write_fault_rolls_back_owned_transaction(self):
-        from pandrator.web import workflow_handlers
+        from pandrator.web.workflow import workflow_handlers
 
         original_id, original_segments = self.handlers._store_generation_plan(
             self.session.id, [{"text": "Original narration."}], settings={}
@@ -2240,11 +2242,11 @@ class WebWorkflowHandlerTests(unittest.TestCase):
             self.assertEqual(original_segments, list(db.scalars(select(GenerationSegment.id))))
 
     def test_standalone_generation_execution_preserves_checkpoint_files_and_paid_usage(self):
-        from pandrator.web import workflow_handlers
-        from pandrator.web.workflow_generation_execution import (
+        from pandrator.web.generation.workflow_generation_execution import (
             GenerationExecutionContext,
             run_generation,
         )
+        from pandrator.web.workflow import workflow_handlers
 
         source_path = self.session_dir / "standalone-execution.json"
         records = [{"text": "First paid narration."}, {"text": "Second paid narration."}]
@@ -2411,7 +2413,7 @@ class WebWorkflowHandlerTests(unittest.TestCase):
             )
 
     def test_standalone_generation_start_refuses_a_cast_run_that_lost_its_plan(self):
-        from pandrator.web.workflow_generation_start import (
+        from pandrator.web.generation.workflow_generation_start import (
             GenerationStartContext,
             run_reviewable_generation,
         )
@@ -2443,7 +2445,7 @@ class WebWorkflowHandlerTests(unittest.TestCase):
             _secret_free_tts_settings=_secret_free_tts_settings,
         )
         with mock.patch(
-            "pandrator.web.performance_plans.ancestor_adopted_plan",
+            "pandrator.web.plans.performance_plans.ancestor_adopted_plan",
             return_value=self._lost_speaker_plan_notice(),
         ) as lineage:
             with self.assertRaisesRegex(ValueError, "no adopted speaker plan") as raised:
@@ -2467,9 +2469,11 @@ class WebWorkflowHandlerTests(unittest.TestCase):
             pass
 
         with (
-            mock.patch("pandrator.web.performance_plans.ancestor_adopted_plan", return_value=None),
             mock.patch(
-                "pandrator.web.speech_plan_workspace.freeze_speech_snapshot",
+                "pandrator.web.plans.performance_plans.ancestor_adopted_plan", return_value=None
+            ),
+            mock.patch(
+                "pandrator.web.plans.speech_plan_workspace.freeze_speech_snapshot",
                 side_effect=PastTheGuard(),
             ),
         ):
@@ -2484,11 +2488,11 @@ class WebWorkflowHandlerTests(unittest.TestCase):
                 )
 
     def test_standalone_generation_start_freezes_native_plan_with_explicit_ports(self):
-        from pandrator.web.speech_plan_context import plan_signature
-        from pandrator.web.workflow_generation_start import (
+        from pandrator.web.generation.workflow_generation_start import (
             GenerationStartContext,
             run_reviewable_generation,
         )
+        from pandrator.web.plans.speech_plan_context import plan_signature
 
         source_path = self.session_dir / "standalone-generation-start.json"
         source_bytes = json.dumps(
@@ -2703,7 +2707,7 @@ class WebWorkflowHandlerTests(unittest.TestCase):
         self.assertEqual("synthetic-rotated-key", rotated["provider_configs"][0]["api_key"])
 
     def test_generation_plan_reuse_redacts_legacy_settings_without_changing_topology(self):
-        from pandrator.web.speech_plan_context import plan_signature
+        from pandrator.web.plans.speech_plan_context import plan_signature
 
         records, settings = [{"text": "Narration."}], {"voice": "fixture"}
         revision_id, segment_ids = self.handlers._store_generation_plan(
@@ -2813,12 +2817,12 @@ class WebWorkflowHandlerTests(unittest.TestCase):
         self.assertNotEqual(changed_merge_id, third_id)
 
     def test_standalone_generation_binding_preserves_native_srt_provenance(self):
-        from pandrator.web import workflow_handlers
-        from pandrator.web.workflow_generation_binding import (
+        from pandrator.web.generation.workflow_generation_binding import (
             GenerationBindingContext,
             subtitle_generation_records,
             subtitle_speaker_map,
         )
+        from pandrator.web.workflow import workflow_handlers
 
         source_path = self.session_dir / "standalone-binding.srt"
         source_bytes = b"7\n00:00:01,000 --> 00:00:02,500\n[SPEAKER_1]: First narration.\n\n11\n00:00:03,000 --> 00:00:04,750\n[SPEAKER_2]: Second narration.\n"
@@ -2956,7 +2960,7 @@ class WebWorkflowHandlerTests(unittest.TestCase):
             self.assertEqual(0, db.scalar(select(func.count()).select_from(GenerationPlan)))
 
     def test_subtitle_document_retains_sparse_speech_markup(self):
-        from pandrator.web.models import Segment
+        from pandrator.web.db.models import Segment
 
         path = self.session_dir / "sparse-markup.srt"
         path.write_text(
@@ -2999,7 +3003,7 @@ class WebWorkflowHandlerTests(unittest.TestCase):
         self.assertEqual(source_bytes, path.read_bytes())
 
     def test_subtitle_document_refuses_a_missing_artifact_without_creating_rows(self):
-        from pandrator.web.models import Document, DocumentRevision, Segment
+        from pandrator.web.db.models import Document, DocumentRevision, Segment
 
         path = self.session_dir / "missing-document-artifact.srt"
         path.write_text("1\n00:00:00,000 --> 00:00:01,000\nHello.\n", encoding="utf-8")
@@ -3028,7 +3032,7 @@ class WebWorkflowHandlerTests(unittest.TestCase):
         return path, source_bytes, source
 
     def test_reviewable_start_keeps_hydrated_credentials_out_of_run_snapshot(self):
-        from pandrator.web.credentials import hydrate_tts_settings
+        from pandrator.web.credentials.credentials import hydrate_tts_settings
 
         path, source_bytes, source = self._reviewable_start_source()
         secret = "synthetic-reviewable-start-only"
@@ -3300,7 +3304,7 @@ class WebWorkflowHandlerTests(unittest.TestCase):
 
     def _reviewable_start_with_identity_probe(self, probe):
         """Start a reviewable run, calling ``probe`` while its audio identities are computed."""
-        from pandrator.web import generation_audio_identity
+        from pandrator.web.plans import generation_audio_identity
 
         _path, _source_bytes, source = self._reviewable_start_source()
         original = generation_audio_identity.plan_audio_identities
@@ -3354,8 +3358,8 @@ class WebWorkflowHandlerTests(unittest.TestCase):
             self.assertIn("generation_audio_identities", run.settings_snapshot_json)
 
     def test_reviewable_start_rejects_inputs_changed_while_identities_are_computed(self):
-        from pandrator.web.generation_start_preparation import SNAPSHOT_GUARD_CONFLICT
-        from pandrator.web.settings_policy import RevisionConflict
+        from pandrator.web.generation.generation_start_preparation import SNAPSHOT_GUARD_CONFLICT
+        from pandrator.web.settings.settings_policy import RevisionConflict
 
         def change_the_session(_cancel):
             with self.database.immediate_session() as db:
@@ -3369,7 +3373,7 @@ class WebWorkflowHandlerTests(unittest.TestCase):
             self.assertEqual(0, db.scalar(select(func.count()).select_from(GenerationRun)))
 
     def test_reviewable_start_canceled_while_identities_are_computed_creates_no_run(self):
-        from pandrator.web.media_process import MediaProcessCancelled
+        from pandrator.logic.media.media_process import MediaProcessCancelled
 
         with self.assertRaises(MediaProcessCancelled):
             self._reviewable_start_with_identity_probe(lambda cancel: cancel.set())
@@ -3575,7 +3579,7 @@ class WebWorkflowHandlerTests(unittest.TestCase):
         self.assertEqual(artifact_id, takes[0].artifact_id)
 
     def test_materialize_subtitle_plan_rejects_changed_active_revision_before_publication(self):
-        from pandrator.web.settings_policy import RevisionConflict
+        from pandrator.web.settings.settings_policy import RevisionConflict
 
         path, source_bytes, source, initial, segment_id, _segment_revision, service = (
             self._subtitle_publication_fixture()
@@ -4131,7 +4135,7 @@ A single reviewed cue.
                 return_value="https://example.com/watch?v=fixture",
             ),
             mock.patch("yt_dlp.YoutubeDL", FakeYoutubeDL),
-            self.assertLogs("pandrator.web.workflow_source", "WARNING") as logged,
+            self.assertLogs("pandrator.web.workflow.workflow_source", "WARNING") as logged,
         ):
             result = self.handlers.download_source_url(
                 {"session_id": self.session.id, "url": "https://example.com/watch?v=fixture"},
@@ -4325,7 +4329,7 @@ A single reviewed cue.
         with (
             mock.patch.object(self.handlers, "_with_database_llm_settings", return_value=hydrated),
             mock.patch(
-                "pandrator.web.tts_optimization.optimize_texts",
+                "pandrator.web.providers.tts_optimization.optimize_texts",
                 side_effect=optimize,
             ),
             mock.patch(
@@ -4361,7 +4365,7 @@ A single reviewed cue.
             }
         )
         with mock.patch(
-            "pandrator.web.tts_optimization.optimize_texts",
+            "pandrator.web.providers.tts_optimization.optimize_texts",
             side_effect=AssertionError("the dictionary-only path must not call an LLM"),
         ):
             optimized, model = self.handlers._optimize_generation_texts(
@@ -4429,7 +4433,7 @@ A single reviewed cue.
             }
         )
         with mock.patch(
-            "pandrator.web.tts_optimization.optimize_texts",
+            "pandrator.web.providers.tts_optimization.optimize_texts",
             side_effect=AssertionError("the dictionary-only path must not call an LLM"),
         ):
             optimized, _model = self.handlers._optimize_generation_texts(
@@ -4660,7 +4664,7 @@ A single reviewed cue.
                 return_value=hydrated,
             ),
             mock.patch(
-                "pandrator.web.tts_optimization.optimize_texts",
+                "pandrator.web.providers.tts_optimization.optimize_texts",
                 side_effect=optimize,
             ),
         ):
@@ -4734,7 +4738,7 @@ A single reviewed cue.
             "language": "en",
         }
         with mock.patch(
-            "pandrator.web.tts_optimization.optimize_texts",
+            "pandrator.web.providers.tts_optimization.optimize_texts",
             side_effect=AssertionError("matching alternate plan must be reused"),
         ):
             optimized, _model = self.handlers._optimize_generation_texts(
@@ -4810,7 +4814,7 @@ A single reviewed cue.
                 return_value=hydrated,
             ),
             mock.patch(
-                "pandrator.web.tts_optimization.optimize_texts",
+                "pandrator.web.providers.tts_optimization.optimize_texts",
                 side_effect=optimize,
             ),
         ):
@@ -4866,7 +4870,7 @@ A single reviewed cue.
             "service": "XTTS",
         }
         with mock.patch(
-            "pandrator.web.tts_optimization.optimize_texts",
+            "pandrator.web.providers.tts_optimization.optimize_texts",
             side_effect=AssertionError("saved-plan reuse must not call an LLM"),
         ):
             optimized, _model = self.handlers._optimize_generation_texts(
@@ -4933,7 +4937,7 @@ A single reviewed cue.
                         return_value=hydrated,
                     ),
                     mock.patch(
-                        "pandrator.web.tts_optimization.optimize_texts",
+                        "pandrator.web.providers.tts_optimization.optimize_texts",
                         side_effect=optimize,
                     ),
                 ):
@@ -5066,7 +5070,7 @@ A single reviewed cue.
                 return_value=hydrated,
             ),
             mock.patch(
-                "pandrator.web.tts_optimization.optimize_texts",
+                "pandrator.web.providers.tts_optimization.optimize_texts",
                 side_effect=optimize,
             ),
         ):
@@ -5314,10 +5318,14 @@ A single reviewed cue.
             self.database, self.handlers.jobs, WorkspaceSettingsService(self.database)
         )
         for mode, target, count_key in (
-            ("legacy", "pandrator.web.voiceover_repair.repair_early_blocks", "repaired_blocks"),
+            (
+                "legacy",
+                "pandrator.web.repair.voiceover_repair.repair_early_blocks",
+                "repaired_blocks",
+            ),
             (
                 "passage",
-                "pandrator.web.voiceover_regroup.repair_regroup_blocks",
+                "pandrator.web.repair.voiceover_regroup.repair_regroup_blocks",
                 "regrouped_groups",
             ),
         ):
@@ -5441,7 +5449,7 @@ A single reviewed cue.
     def test_repair_early_generation_blocks_forwards_stage_job_id(self):
         cancel = threading.Event()
         with mock.patch(
-            "pandrator.web.voiceover_repair.repair_early_blocks",
+            "pandrator.web.repair.voiceover_repair.repair_early_blocks",
             return_value={"repaired_blocks": 0},
         ) as repair:
             result = self.handlers._repair_early_generation_blocks(
@@ -5781,7 +5789,7 @@ A single reviewed cue.
                 return_value=AudioSegment.silent(duration=25),
             ),
             mock.patch(
-                "pandrator.web.output_assembly_lifecycle.mark_output_assemblies_stale",
+                "pandrator.web.artifacts.output_assembly_lifecycle.mark_output_assemblies_stale",
                 side_effect=fail_after_publication,
             ),
         ):
@@ -5840,7 +5848,7 @@ A single reviewed cue.
         )
 
     def test_signal_verification_marks_a_run_relative_loud_outlier(self):
-        from pandrator.web import workflow_handlers
+        from pandrator.web.workflow import workflow_handlers
 
         revision_id, segment_ids = self.handlers._store_generation_plan(
             self.session.id,
@@ -5870,11 +5878,11 @@ A single reviewed cue.
         with (
             mock.patch("pandrator.logic.tts_handler.text_to_audio", side_effect=generated),
             mock.patch(
-                "pandrator.web.workflow_handlers.run_rms_outliers",
+                "pandrator.web.workflow.workflow_handlers.run_rms_outliers",
                 wraps=workflow_handlers.run_rms_outliers,
             ) as find_outliers,
             mock.patch(
-                "pandrator.web.workflow_handlers.add_run_rms_warning",
+                "pandrator.web.workflow.workflow_handlers.add_run_rms_warning",
                 wraps=workflow_handlers.add_run_rms_warning,
             ) as add_warning,
         ):

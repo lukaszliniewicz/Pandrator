@@ -11,16 +11,20 @@ from pydub import AudioSegment
 from pydub.generators import Sine
 
 from pandrator.logic.book_timing import AlignedBookText, BookWord
-from pandrator.web.assembly_silences import frozen_silences, render_part_silences, silence_manifest
-from pandrator.web.audio_assembly import (
+from pandrator.logic.media.audio_assembly import (
     AudioAssemblyCancelled,
     AudioAssemblyPart,
     AudioSilenceInsertion,
     assemble_audio_plan,
     build_audio_assembly_plan,
 )
-from pandrator.web.generation_rendering import execute_render_parts
-from pandrator.web.workflow_book_export import _assembled_timing, _FrozenTake, _native
+from pandrator.web.cast.assembly_silences import (
+    frozen_silences,
+    render_part_silences,
+    silence_manifest,
+)
+from pandrator.web.cast.generation_rendering import execute_render_parts
+from pandrator.web.exports.workflow_book_export import _assembled_timing, _FrozenTake, _native
 
 
 def rendered(rate=24000):
@@ -150,7 +154,7 @@ def test_invalid_and_cancelled_assembly_never_publishes(tmp_path):
 
 
 def test_a_truncated_source_names_its_part_and_file(tmp_path):
-    from pandrator.web.media_process import MediaProcessError
+    from pandrator.logic.media.media_process import MediaProcessError
 
     source = tmp_path / "truncated-take.wav"
     with wave.open(str(source), "wb") as writer:
@@ -284,7 +288,7 @@ def test_late_cancellation_preserves_existing_destination(tmp_path):
 
 
 def test_rvc_keeps_only_duration_verified_boundaries_and_forces_alignment():
-    from pandrator.web.assembly_silences import remap_render_parts_after_rvc
+    from pandrator.web.cast.assembly_silences import remap_render_parts_after_rvc
 
     _, manifest = rendered()
     manifest[0]["speech_timing"] = {"placeholder": True}
@@ -335,7 +339,7 @@ def test_rvc_keeps_only_duration_verified_boundaries_and_forces_alignment():
 
 
 def test_rvc_timed_workflow_discards_assembly_coordinates_but_keeps_voice_labels():
-    from pandrator.web.assembly_silences import remap_render_parts_after_rvc
+    from pandrator.web.cast.assembly_silences import remap_render_parts_after_rvc
 
     _, manifest = rendered()
     manifest[0].update(
@@ -372,7 +376,7 @@ def test_rvc_timed_workflow_discards_assembly_coordinates_but_keeps_voice_labels
 
 
 def test_rvc_single_book_part_maps_its_whole_converted_take_after_duration_change():
-    from pandrator.web.assembly_silences import remap_render_parts_after_rvc
+    from pandrator.web.cast.assembly_silences import remap_render_parts_after_rvc
 
     _, manifest = rendered()
     single = [manifest[0]]
@@ -405,7 +409,7 @@ def test_run_generation_rvc_timed_workflow_guard_allows_changed_duration(workflo
 
     from sqlalchemy import select
 
-    from pandrator.web.models import Artifact, AudioTake, GenerationRun, SessionRecord
+    from pandrator.web.db.models import Artifact, AudioTake, GenerationRun, SessionRecord
     from tests.test_web_workflow_handlers import WebWorkflowHandlerTests
 
     case = WebWorkflowHandlerTests()
@@ -503,7 +507,7 @@ def test_fractional_source_boundary_is_rescaled_once_without_losing_pcm(tmp_path
 
 @pytest.mark.parametrize("rate", [24000, 48000])
 def test_breath_removal_with_fades_preserves_output_frames(tmp_path, rate, monkeypatch):
-    from pandrator.web import audio_assembly
+    from pandrator.logic.media import audio_assembly
 
     source = tmp_path / "take.wav"
     Sine(440, sample_rate=rate).to_audio_segment(duration=4000).export(source, format="wav").close()
@@ -549,7 +553,7 @@ def test_breath_removal_with_fades_preserves_output_frames(tmp_path, rate, monke
 
 
 def test_interrupted_or_expressive_endings_keep_their_audio():
-    from pandrator.web.workflow_output_assembly import _allows_breath_removal
+    from pandrator.web.exports.workflow_output_assembly import _allows_breath_removal
 
     assert _allows_breath_removal("Done.", None, "Done.")
     for text in (
@@ -572,7 +576,7 @@ def test_interrupted_or_expressive_endings_keep_their_audio():
 
 
 def test_zero_pause_still_bounds_breath_detection_to_last_audiobook_voice():
-    from pandrator.web.workflow_output_assembly import _book_tail_settings
+    from pandrator.web.exports.workflow_output_assembly import _book_tail_settings
 
     _, manifest = rendered()
     segment = SimpleNamespace(text="AB", optimized_text=None)

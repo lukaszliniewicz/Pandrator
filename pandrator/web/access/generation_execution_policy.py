@@ -26,9 +26,8 @@ from ..accounts.execution_actor import (
 )
 from ..accounts.job_authorization import require_execution_actor_in_session
 from ..accounts.models import Workspace
-from ..credential_identity import credential_namespace
-from ..job_execution import current_job_lease
-from ..models import (
+from ..db.job_execution import current_job_lease
+from ..db.models import (
     GenerationPlan,
     GenerationPlanRevision,
     GenerationRun,
@@ -36,9 +35,10 @@ from ..models import (
     JobActorRecord,
     SessionRecord,
 )
+from ..generation.repair_continuation import WORKFLOW_JOB_FINISHED_STATUSES
+from ..ownership.credential_identity import credential_namespace
 from ..projects.models import Project
-from ..repair_continuation import WORKFLOW_JOB_FINISHED_STATUSES
-from ..settings_policy import EARLY_REPAIR_THRESHOLD_BOUNDS
+from ..settings.settings_policy import EARLY_REPAIR_THRESHOLD_BOUNDS
 from .contracts import AccessDenied, ProjectAction
 from .project_visibility import project_ids_for_user
 

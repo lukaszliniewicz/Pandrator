@@ -21,23 +21,23 @@ import psutil
 import pytest
 from sqlalchemy import delete, event, func, select
 
-import pandrator.web.jobs as jobs
-from pandrator.web.database import Database
-from pandrator.web.jobs import (
-    DEAD_WORKER_SECONDS,
-    WORKER_LEASE_SECONDS,
-    JobQueue,
-    Worker,
-)
-from pandrator.web.model_base import as_utc
-from pandrator.web.models import Job, JobEvent, ResourceClaim, utcnow
-from pandrator.web.process_guard import WorkerLiveness, worker_liveness_dir
-from pandrator.web.storage_admission import (
+import pandrator.web.jobs.jobs as jobs
+from pandrator.web.db.database import Database
+from pandrator.web.db.model_base import as_utc
+from pandrator.web.db.models import Job, JobEvent, ResourceClaim, utcnow
+from pandrator.web.db.storage_admission import (
     StorageAdmission,
     StorageJobLease,
     StoragePressure,
     StorageRequirement,
 )
+from pandrator.web.jobs.jobs import (
+    DEAD_WORKER_SECONDS,
+    WORKER_LEASE_SECONDS,
+    JobQueue,
+    Worker,
+)
+from pandrator.web.jobs.process_guard import WorkerLiveness, worker_liveness_dir
 from tests.web_test_support import prepare_web_test_data_root
 
 
@@ -272,7 +272,7 @@ def test_worker_stops_after_resource_authority_is_lost(tmp_path):
 
         worker = Worker(queue, "worker", {"noop": handler})
         with (
-            patch("pandrator.web.jobs.threading.Thread"),
+            patch("pandrator.web.jobs.jobs.threading.Thread"),
             patch.object(
                 queue,
                 "heartbeat_resources",

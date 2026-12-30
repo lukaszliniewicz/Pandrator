@@ -14,17 +14,17 @@ from flask import Flask, jsonify, request
 
 from pandrator.web.access.contracts import AccessContext
 from pandrator.web.accounts.execution_actor import UserActor
-from pandrator.web.domain_blueprints import DomainBlueprints
+from pandrator.web.http.domain_blueprints import DomainBlueprints
+from pandrator.web.http.route_context import RouteContext
 from pandrator.web.public_links.contracts import (
     ProjectLinkContext,
     PublicLinkError,
     RedeemedProjectLink,
 )
-from pandrator.web.route_context import RouteContext
 
 
 def _route_module(monkeypatch):
-    helper_name = "pandrator.web.public_link_http"
+    helper_name = "pandrator.web.public_links.public_link_http"
     try:
         importlib.import_module(helper_name)
     except ModuleNotFoundError as error:
@@ -35,7 +35,7 @@ def _route_module(monkeypatch):
         helper = types.ModuleType(helper_name)
         helper.cookie_name = lambda link_id: f"pandrator_link_{UUID(link_id).hex}"
         monkeypatch.setitem(sys.modules, helper_name, helper)
-    return importlib.import_module("pandrator.web.public_link_routes")
+    return importlib.import_module("pandrator.web.public_links.public_link_routes")
 
 
 class FakeIdentity:
@@ -207,9 +207,9 @@ def http(monkeypatch):
     guards = FakeGuards(app)
     route_context = RouteContext(FakeServices(), guards, Path("."))
     domains = DomainBlueprints(app)
-    importlib.import_module("pandrator.web.public_link_routes").register_public_link_routes(
-        domains, route_context, links, reviews
-    )
+    importlib.import_module(
+        "pandrator.web.public_links.public_link_routes"
+    ).register_public_link_routes(domains, route_context, links, reviews)
     domains.register(app)
     return app.test_client(), links, reviews
 
@@ -542,7 +542,10 @@ def test_operator_review_routes_require_project_scopes_and_idempotency_keys(http
 
 
 def test_openapi_contract_lists_the_fixed_public_link_operations():
-    from pandrator.web.public_link_openapi import PUBLIC_LINK_SCHEMAS, public_link_paths
+    from pandrator.web.public_links.public_link_openapi import (
+        PUBLIC_LINK_SCHEMAS,
+        public_link_paths,
+    )
 
     paths = public_link_paths()
     operation_ids = {

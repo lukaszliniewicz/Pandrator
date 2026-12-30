@@ -16,11 +16,10 @@ import pytest
 from sqlalchemy import delete, event, func, insert, select
 
 from pandrator.logic.speech_markup import parse_speech_markup, plain_speech_markup
-from pandrator.web import block_successors, performance_entries, plan_blocks
-from pandrator.web import models as m
-from pandrator.web.database import Database
-from pandrator.web.jobs import JobQueue
-from pandrator.web.models import (
+from pandrator.web.cast import plan_blocks
+from pandrator.web.db import models as m
+from pandrator.web.db.database import Database
+from pandrator.web.db.models import (
     Artifact,
     AudioTake,
     GenerationPlan,
@@ -32,19 +31,21 @@ from pandrator.web.models import (
     generation_blocks_table,
     generation_revision_blocks_table,
 )
-from pandrator.web.performance_plans import rename_blocks
-from pandrator.web.projects.identity import initial_personal_workspace, session_project
-from pandrator.web.sessions import SessionService
-from pandrator.web.settings_policy import RevisionConflict
-from pandrator.web.sound_project_models import ProjectSoundCue, ProjectSoundPlan
-from pandrator.web.sound_project_revisions import follow_blocks
-from pandrator.web.speech_plan_workspace import (
+from pandrator.web.generation.workspace import GenerationService
+from pandrator.web.jobs.jobs import JobQueue
+from pandrator.web.plans import block_successors, performance_entries
+from pandrator.web.plans.performance_plans import rename_blocks
+from pandrator.web.plans.speech_plan_workspace import (
     HISTORICAL_PLAN_MESSAGE,
     SEGMENT_CHANGED_MESSAGE,
     SEGMENTS_CHANGED_MESSAGE,
 )
-from pandrator.web.workspace import GenerationService
-from pandrator.web.workspace_settings import WorkspaceSettingsService
+from pandrator.web.projects.identity import initial_personal_workspace, session_project
+from pandrator.web.sessions.sessions import SessionService
+from pandrator.web.settings.settings_policy import RevisionConflict
+from pandrator.web.settings.workspace_settings import WorkspaceSettingsService
+from pandrator.web.sounds.sound_project_models import ProjectSoundCue, ProjectSoundPlan
+from pandrator.web.sounds.sound_project_revisions import follow_blocks
 from tests.web_test_support import prepare_web_test_data_root
 
 TEXTS = tuple(f"Block {number}." for number in range(14))
@@ -972,7 +973,7 @@ def test_marking_a_shared_block_does_not_fork_it(book) -> None:
 
 
 def test_the_settings_writer_resolves_a_block_as_the_block_writers_do(book) -> None:
-    from pandrator.web.project_segment_settings import _rows
+    from pandrator.web.cast.project_segment_settings import _rows
 
     (shared,) = share(book, 1)
     historical = book.first_ids[2]

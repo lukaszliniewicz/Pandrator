@@ -9,15 +9,15 @@ from flask import Flask, session
 from PIL import Image
 from sqlalchemy import func, select
 
+from pandrator.web.accounts.auth import PRINCIPAL_KINDS, BootstrapTokenStore
 from pandrator.web.accounts.execution_actor import (
     UserActor,
     actor_from_principal,
     current_execution_actor,
 )
 from pandrator.web.api import create_app
-from pandrator.web.auth import PRINCIPAL_KINDS, BootstrapTokenStore
+from pandrator.web.db.models import Artifact, SourceAsset
 from pandrator.web.http_lifecycle import ApiGuards
-from pandrator.web.models import Artifact, SourceAsset
 from tests.web_test_support import prepare_web_test_data_root
 
 

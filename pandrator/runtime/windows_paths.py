@@ -20,7 +20,7 @@ WINDOWS_MAX_PATH_CHARS = 259
 # 36-character uuids. The runners-up are the soundtrack temp (200), book
 # alignment (199) and the video render scratch (192). The soundtrack temp is 200
 # only because export file-name stems are capped at 80 characters
-# (``pandrator/web/export_names.py``); its version suffix adds a character per
+# (``pandrator/web/exports/export_names.py``); its version suffix adds a character per
 # digit past ``-9``.
 DEEPEST_PATH_BELOW_DATA_ROOT = 203
 

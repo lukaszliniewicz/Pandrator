@@ -19,7 +19,7 @@ from pandrator.web.accounts.auth_contracts import ALL_SCOPES
 from pandrator.web.accounts.auth_models import BrowserAuthSession, UserCredential
 from pandrator.web.accounts.browser_sessions import BrowserSessionStore, IssuedBrowserSession
 from pandrator.web.accounts.models import User
-from pandrator.web.models import AutomationClient
+from pandrator.web.db.models import AutomationClient
 from tests.test_browser_auth_sessions import (
     BrowserSessionCase,
     as_utc,

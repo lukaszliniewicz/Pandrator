@@ -6,16 +6,10 @@ from unittest.mock import Mock, patch
 
 from sqlalchemy import select
 
-from pandrator.web import dispatch as dispatch_module
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.artifact_selection import choose_artifact
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.dispatch import (
-    DispatchError,
-    DispatchRunService,
-    _finalize_dispatch_values,
-)
-from pandrator.web.models import (
+from pandrator.web.artifacts.artifact_selection import choose_artifact
+from pandrator.web.db.models import (
     Artifact,
     ArtifactEdge,
     DispatchBatch,
@@ -31,11 +25,17 @@ from pandrator.web.models import (
     TimedWord,
     utcnow,
 )
-from pandrator.web.schemas import (
+from pandrator.web.dispatch import dispatch as dispatch_module
+from pandrator.web.dispatch.dispatch import (
+    DispatchError,
+    DispatchRunService,
+    _finalize_dispatch_values,
+)
+from pandrator.web.http.schemas import (
     DispatchBatchClaimResponse,
     DispatchBatchSubmitResponse,
 )
-from pandrator.web.workspace_settings import WorkspaceSettingsService
+from pandrator.web.settings.workspace_settings import WorkspaceSettingsService
 from tests.web_test_support import prepare_web_test_data_root
 
 

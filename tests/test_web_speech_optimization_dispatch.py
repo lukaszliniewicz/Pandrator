@@ -7,9 +7,9 @@ from types import SimpleNamespace
 from sqlalchemy import select
 
 from pandrator.logic.dubbing.srt_utils import parse_srt
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.models import (
+from pandrator.web.db.models import (
     Artifact,
     ArtifactEdge,
     Document,
@@ -19,11 +19,11 @@ from pandrator.web.models import (
     SpeechOptimizationDispatchRun,
     utcnow,
 )
-from pandrator.web.schemas import (
+from pandrator.web.dispatch.speech_optimization_dispatch import _speakers_by_time
+from pandrator.web.http.schemas import (
     SpeechOptimizationDispatchBatchClaimResponse,
     SpeechOptimizationDispatchBatchSubmitResponse,
 )
-from pandrator.web.speech_optimization_dispatch import _speakers_by_time
 from tests.web_test_support import prepare_web_test_data_root
 
 
@@ -761,7 +761,7 @@ class SpeechOptimizationDispatchWebTests(unittest.TestCase):
             session_id=record.id,
             parent_ids=[source.id],
         )
-        from pandrator.web.artifact_selection import choose_artifact
+        from pandrator.web.artifacts.artifact_selection import choose_artifact
 
         with self.extension["database"].session() as session:
             choose_artifact(session, record.id, "translate", replacement_artifact.id)
@@ -937,8 +937,8 @@ class SpeechOptimizationDispatchWebTests(unittest.TestCase):
         self.assertEqual("source_not_found", response.get_json()["error"]["code"])
 
     def test_terminate_cancels_an_open_run_and_refuses_late_submission(self):
-        from pandrator.web.session_purge import SessionPurgeService
-        from pandrator.web.source_management import assert_session_idle
+        from pandrator.web.sessions.session_purge import SessionPurgeService
+        from pandrator.web.sources.source_management import assert_session_idle
 
         rows = [{"processed_sentence": "Hello world.", "language": "en"}]
         record, _source, _path = self._create_source(

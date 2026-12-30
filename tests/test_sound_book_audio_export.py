@@ -16,16 +16,16 @@ import pytest
 from sqlalchemy import select
 
 from pandrator.logic import audio_processor
-from pandrator.web import sound_book_audio_export as export_module
-from pandrator.web.artifacts import ArtifactService, sha256_file
-from pandrator.web.database import Database
-from pandrator.web.job_execution import current_job_lease
-from pandrator.web.job_identity import job_creation_ownership
-from pandrator.web.media_process import MediaProcessCancelled
-from pandrator.web.models import Artifact, ArtifactEdge, Job, utcnow
-from pandrator.web.sessions import SessionService
-from pandrator.web.sound_mix_plan import build_sound_mix_plan
-from pandrator.web.workflow_output_context import OutputWorkflowContext
+from pandrator.logic.media.media_process import MediaProcessCancelled
+from pandrator.web.artifacts.artifacts import ArtifactService, sha256_file
+from pandrator.web.db.database import Database
+from pandrator.web.db.job_execution import current_job_lease
+from pandrator.web.db.models import Artifact, ArtifactEdge, Job, utcnow
+from pandrator.web.jobs.workflow_output_context import OutputWorkflowContext
+from pandrator.web.ownership.job_identity import job_creation_ownership
+from pandrator.web.sessions.sessions import SessionService
+from pandrator.web.sounds import sound_book_audio_export as export_module
+from pandrator.web.sounds.sound_mix_plan import build_sound_mix_plan
 from tests.web_test_support import prepare_web_test_data_root
 
 

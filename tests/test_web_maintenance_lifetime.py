@@ -16,9 +16,9 @@ from sqlalchemy import CursorResult, delete, select
 from pandrator.web import startup
 from pandrator.web.accounts.identity import initial_personal_workspace
 from pandrator.web.application_services import ApplicationServices
-from pandrator.web.maintenance import apply_retention
-from pandrator.web.maintenance_threads import MaintenanceThread
-from pandrator.web.models import (
+from pandrator.web.db.maintenance import apply_retention
+from pandrator.web.db.maintenance_threads import MaintenanceThread
+from pandrator.web.db.models import (
     AppSettingHistory,
     JobEvent,
     SessionRecord,

@@ -4,7 +4,7 @@ import json
 from types import SimpleNamespace
 from typing import Any, cast
 
-from pandrator.web import models as m
+from pandrator.web.db import models as m
 from pandrator_mcp.clients.application_work_manager import ApplicationWorkManagerMethods
 from pandrator_mcp.context import McpRuntime
 from pandrator_mcp.schemas import GetWorkInput

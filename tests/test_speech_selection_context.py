@@ -4,11 +4,12 @@ from unittest.mock import patch
 
 from sqlalchemy import event, select
 
-from pandrator.web import models as m
-from pandrator.web import plan_blocks, speech_selection
-from pandrator.web.generation_controls import save_generation_controls
-from pandrator.web.speech_plan_preview import preview_speech_segment
-from pandrator.web.speech_selection import get_speech_selection_context
+from pandrator.web.cast import plan_blocks
+from pandrator.web.cast.generation_controls import save_generation_controls
+from pandrator.web.db import models as m
+from pandrator.web.plans import speech_selection
+from pandrator.web.plans.speech_plan_preview import preview_speech_segment
+from pandrator.web.plans.speech_selection import get_speech_selection_context
 from tests.test_performance_plans import adopt, create
 from tests.test_performance_plans import case as case  # noqa: PLC0414
 

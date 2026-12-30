@@ -5,8 +5,8 @@ from __future__ import annotations
 import pytest
 from sqlalchemy import select
 
-from pandrator.web.generation_summary import get_generation_summary
-from pandrator.web.models import Artifact, AudioTake
+from pandrator.web.db.models import Artifact, AudioTake
+from pandrator.web.generation.generation_summary import get_generation_summary
 from tests import test_generation_edit_audio as edit_audio
 from tests.test_generation_edit_audio import edit, execute, page
 

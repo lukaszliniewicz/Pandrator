@@ -20,9 +20,9 @@ from alembic import command
 from alembic.config import Config
 
 from pandrator.runtime import DataPaths
-from pandrator.web import database as database_module
 from pandrator.web import legacy_migration
-from pandrator.web.database import SCHEMA_HEAD, upgrade_database
+from pandrator.web.db import database as database_module
+from pandrator.web.db.database import SCHEMA_HEAD, upgrade_database
 from pandrator.web.legacy_migration import LibraryUpgradeRefusal, create_metadata_backup
 
 _STAMPED = re.compile(r"^pre-web-\d{8}T\d{6,}Z$")

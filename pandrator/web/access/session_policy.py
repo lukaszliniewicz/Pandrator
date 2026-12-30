@@ -5,7 +5,7 @@ from __future__ import annotations
 from sqlalchemy import Select, select
 from sqlalchemy.orm import Session
 
-from ..models import SessionRecord
+from ..db.models import SessionRecord
 from .contracts import AccessContext, ProjectAccess, ProjectAction, ProjectNotFound
 from .not_found import NotFound
 from .project_policy import require_project_access, visible_project_ids_statement

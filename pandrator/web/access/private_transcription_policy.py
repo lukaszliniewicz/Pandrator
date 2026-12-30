@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session, aliased
 from ..accounts.execution_actor import UserActor
 from ..accounts.models import Workspace, WorkspaceMembership
 from ..accounts.private_work_models import QuickTranscriptionOwner
-from ..models import Job, QuickTranscription
+from ..db.models import Job, QuickTranscription
 from .contracts import AccessContext
 from .not_found import NotFound
 from .private_workspace_policy import (

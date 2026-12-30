@@ -6,15 +6,15 @@ from unittest.mock import patch
 import pytest
 from sqlalchemy import func, select
 
-from pandrator.web import models as m
-from pandrator.web import plan_blocks
-from pandrator.web.generation_audio_identity import plan_audio_identities
-from pandrator.web.generation_cast_runtime import segment_render_parts
-from pandrator.web.generation_controls import get_generation_controls, save_generation_controls
-from pandrator.web.generation_performance_snapshot import performance_runtime_settings
-from pandrator.web.generation_recast import prepare_recast
+from pandrator.web.cast import plan_blocks
+from pandrator.web.cast.generation_cast_runtime import segment_render_parts
+from pandrator.web.cast.generation_controls import get_generation_controls, save_generation_controls
+from pandrator.web.db import models as m
+from pandrator.web.generation.generation_recast import prepare_recast
+from pandrator.web.plans.generation_audio_identity import plan_audio_identities
+from pandrator.web.plans.generation_performance_snapshot import performance_runtime_settings
+from pandrator.web.plans.speech_plan_workspace import freeze_speech_snapshot
 from pandrator.web.projects.identity import session_project
-from pandrator.web.speech_plan_workspace import freeze_speech_snapshot
 from tests.test_performance_plans import case as case
 
 
@@ -305,7 +305,7 @@ def test_old_null_narrator_keeps_recorded_base_voice(recast_case):
 
 
 def test_recast_is_blocked_when_the_revision_lost_its_speaker_plan(recast_case):
-    from pandrator.web.generation_recast_workspace import start_recast_in_session
+    from pandrator.web.generation.generation_recast_workspace import start_recast_in_session
 
     case = recast_case
     record(case)
@@ -320,7 +320,7 @@ def test_recast_is_blocked_when_the_revision_lost_its_speaker_plan(recast_case):
         "annotation_format": "xml",
     }
     with patch(
-        "pandrator.web.performance_plans.ancestor_adopted_plan", return_value=notice
+        "pandrator.web.plans.performance_plans.ancestor_adopted_plan", return_value=notice
     ) as lineage:
         prepared = prepare(case, selector_keys=["character:fred"])
         # The guard read the revision being recast.
@@ -535,8 +535,8 @@ def test_unknown_baseline_is_not_automatically_selected_and_partial_force_blocks
 
 
 def test_terminal_generation_jobs_do_not_block_recast(recast_case):
-    from pandrator.web.generation_recast import collect_recast_job_guard
-    from pandrator.web.jobs import JobQueue
+    from pandrator.web.generation.generation_recast import collect_recast_job_guard
+    from pandrator.web.jobs.jobs import JobQueue
 
     case = recast_case
     executor_id = record(case)
@@ -746,7 +746,7 @@ def test_incompatible_pending_narrator_does_not_block_fred_only_recast(recast_ca
 
 
 def test_incompatible_pending_speaker_outside_target_is_not_compiled(recast_case):
-    from pandrator.web.generation_audio_identity import AudioIdentityContext
+    from pandrator.web.plans.generation_audio_identity import AudioIdentityContext
 
     case = recast_case
     outside_id = case["segment_ids"][1]
@@ -899,7 +899,7 @@ def test_a_recast_after_a_run_of_some_blocks_judges_each_block_by_its_own_run(
 
     from pydub import AudioSegment
 
-    from pandrator.web.tts_providers import TtsCapabilities
+    from pandrator.web.providers.tts_providers import TtsCapabilities
 
     case = recast_case
     services = case["services"]
@@ -960,8 +960,8 @@ def test_forced_unchanged_recast_resume_generates_before_clone_then_reuses_gener
 
     from pydub import AudioSegment
 
-    from pandrator.web.generation_recast_workspace import start_recast_in_session
-    from pandrator.web.tts_providers import TtsCapabilities
+    from pandrator.web.generation.generation_recast_workspace import start_recast_in_session
+    from pandrator.web.providers.tts_providers import TtsCapabilities
 
     case = recast_case
     record(case)
@@ -1028,7 +1028,7 @@ def test_forced_unchanged_recast_resume_generates_before_clone_then_reuses_gener
 
 
 def test_a_merge_of_other_blocks_keeps_the_recorded_narrator_verified(recast_case):
-    from pandrator.web import generation_performance_snapshot as snapmod
+    from pandrator.web.plans import generation_performance_snapshot as snapmod
 
     case = recast_case
     record(case)
@@ -1055,7 +1055,7 @@ def test_a_merge_of_other_blocks_keeps_the_recorded_narrator_verified(recast_cas
 
 
 def test_a_recast_after_a_merge_starts_on_the_plan_in_use(recast_case):
-    from pandrator.web.generation_recast_workspace import start_recast_in_session
+    from pandrator.web.generation.generation_recast_workspace import start_recast_in_session
 
     case = recast_case
     record(case)
@@ -1079,7 +1079,7 @@ def test_a_recast_after_a_merge_starts_on_the_plan_in_use(recast_case):
 
 
 def test_recordings_copied_with_a_project_stay_verified(recast_case):
-    from pandrator.web import generation_recast
+    from pandrator.web.generation import generation_recast
 
     case = recast_case
     seed_two_managed_recordings(case)
@@ -1110,8 +1110,8 @@ def test_recordings_copied_with_a_project_stay_verified(recast_case):
 
 
 def test_recast_coverage_and_status_report_a_block_without_audio(recast_case):
-    from pandrator.web.generation_operations import get_generation_run_coverage
-    from pandrator.web.generation_recast_workspace import start_recast_in_session
+    from pandrator.web.generation.generation_operations import get_generation_run_coverage
+    from pandrator.web.generation.generation_recast_workspace import start_recast_in_session
 
     case = recast_case
     record(case, segment_ids=case["segment_ids"][1:])

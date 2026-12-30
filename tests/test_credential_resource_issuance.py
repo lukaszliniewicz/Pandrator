@@ -13,8 +13,13 @@ import pytest
 from authlib.oauth2.rfc7636 import create_s256_code_challenge
 from sqlalchemy import delete, func, select
 
+from pandrator.web.accounts.auth import AuthService, Principal
 from pandrator.web.accounts.auth_contracts import ALL_SCOPES
 from pandrator.web.accounts.auth_models import BrowserAuthSession, UserCredential
+from pandrator.web.accounts.automation_enrollment import (
+    AutomationEnrollmentService,
+    EnrollmentError,
+)
 from pandrator.web.accounts.credential_resources import (
     CredentialOwner,
     CredentialResources,
@@ -24,11 +29,9 @@ from pandrator.web.accounts.credential_resources import (
 )
 from pandrator.web.accounts.models import User, Workspace, WorkspaceMembership
 from pandrator.web.accounts.resource_grant_models import AutomationCodeProjectGrant
-from pandrator.web.auth import AuthService, Principal
-from pandrator.web.automation_enrollment import AutomationEnrollmentService, EnrollmentError
-from pandrator.web.database import Database
-from pandrator.web.model_base import new_id
-from pandrator.web.models import ApiToken, AutomationClient, AutomationEnrollmentGrant
+from pandrator.web.db.database import Database
+from pandrator.web.db.model_base import new_id
+from pandrator.web.db.models import ApiToken, AutomationClient, AutomationEnrollmentGrant
 from pandrator.web.projects.models import Project
 from tests.web_test_support import prepare_web_test_data_root
 

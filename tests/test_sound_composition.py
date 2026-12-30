@@ -17,7 +17,7 @@ from alembic.config import Config
 
 from pandrator.web import cli as web_cli
 from pandrator.web.api import create_app
-from pandrator.web.database import SCHEMA_HEAD, sqlite_url
+from pandrator.web.db.database import SCHEMA_HEAD, sqlite_url
 from pandrator_mcp.clients.application import ApplicationClient
 from pandrator_mcp.clients.application_sounds import ApplicationSoundMethods
 from pandrator_mcp.context import build_runtime

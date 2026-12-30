@@ -8,7 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..accounts.identity import active_workspace as _active_workspace
-from ..models import Artifact, SourceAsset
+from ..db.models import Artifact, SourceAsset
 from .identity import initial_personal_workspace, session_project
 from .models import Project
 

@@ -8,9 +8,9 @@ import socket
 import pytest
 from sqlalchemy import func, select
 
-from pandrator.web import global_settings
-from pandrator.web import models as m
-from pandrator.web.settings_access import SettingsScopeInvalid
+from pandrator.web.db import models as m
+from pandrator.web.settings import global_settings
+from pandrator.web.settings.settings_access import SettingsScopeInvalid
 from tests.test_account_authentication_integration import case as case  # noqa: F401
 from tests.test_collaboration_authentication import enable, new_account
 from tests.test_evidence_access_routes import body, headers, team
@@ -414,8 +414,10 @@ def test_reads_do_not_create_domain_rows_or_resolve_credentials(case, monkeypatc
     def forbidden(*_args, **_kwargs):
         raise AssertionError("Settings read resolved credentials")
 
-    monkeypatch.setattr("pandrator.web.credentials.resolve_secret_reference", forbidden)
-    monkeypatch.setattr("pandrator.web.credentials.resolve_provider_credential", forbidden)
+    monkeypatch.setattr("pandrator.web.credentials.credentials.resolve_secret_reference", forbidden)
+    monkeypatch.setattr(
+        "pandrator.web.credentials.credentials.resolve_provider_credential", forbidden
+    )
     assert (
         members.alice.get("/api/v1/defaults/tts", query_string={"workspace_id": wid}).status_code
         == 200

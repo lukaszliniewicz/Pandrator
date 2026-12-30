@@ -10,16 +10,14 @@ from alembic import command
 from alembic.config import Config
 
 from pandrator.runtime import DataPaths
-from pandrator.web.artifacts import ArtifactService
-from pandrator.web.database import (
+from pandrator.web.artifacts.artifacts import ArtifactService
+from pandrator.web.db.database import (
     SCHEMA_HEAD,
     Database,
     sqlite_url,
     upgrade_database,
 )
-from pandrator.web.job_identity import job_creation_ownership
-from pandrator.web.jobs import JobQueue
-from pandrator.web.models import (
+from pandrator.web.db.models import (
     Artifact,
     GenerationPlan,
     GenerationPlanRevision,
@@ -30,12 +28,14 @@ from pandrator.web.models import (
     SourceAsset,
     utcnow,
 )
-from pandrator.web.outcome_plans import OutcomePlanService
+from pandrator.web.jobs.jobs import JobQueue
+from pandrator.web.ownership.job_identity import job_creation_ownership
 from pandrator.web.projects.artifact_identity import resolve_artifact_ownership
-from pandrator.web.sessions import SessionService
-from pandrator.web.subtitle_sources import adopt_subtitle_source_in_session
-from pandrator.web.workflow_stages import _latest_jobs_by_kind
-from pandrator.web.workflows import WorkflowService
+from pandrator.web.sessions.sessions import SessionService
+from pandrator.web.settings.outcome_plans import OutcomePlanService
+from pandrator.web.settings.workflow_stages import _latest_jobs_by_kind
+from pandrator.web.subtitles.subtitle_sources import adopt_subtitle_source_in_session
+from pandrator.web.workflow.workflows import WorkflowService
 from tests.support.phase0 import (
     benchmark_generation_assembly,
     benchmark_workflow_snapshot,
@@ -487,8 +487,8 @@ class WebDatabaseEfficiencyTests(unittest.TestCase):
                     )
 
     def test_0099_indexes_migration_models_and_restart_safety(self):
-        from pandrator.web.database import create_database_engine
-        from pandrator.web.models import Base
+        from pandrator.web.db.database import create_database_engine
+        from pandrator.web.db.models import Base
 
         names = (
             "idx_generation_plan_revisions_history",

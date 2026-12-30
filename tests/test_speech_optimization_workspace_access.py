@@ -16,7 +16,6 @@ from sqlalchemy import delete, event, func, select, text
 
 from pandrator.logic import llm_handler
 from pandrator.logic.llm_handler import ChatCompletionResult
-from pandrator.web import models as m
 from pandrator.web.access.contracts import AccessContext, AccessDenied, ProjectAction
 from pandrator.web.access.current_session_policy import require_current_session_access
 from pandrator.web.access.delivery_execution_policy import capture_delivery_execution
@@ -24,6 +23,7 @@ from pandrator.web.access.source_preparation_policy import (
     require_speech_optimization_access,
     source_processing_child_scope,
 )
+from pandrator.web.accounts.auth import AuthService
 from pandrator.web.accounts.commands import AccountActor
 from pandrator.web.accounts.credential_resources import CredentialResources
 from pandrator.web.accounts.execution_actor import (
@@ -38,28 +38,28 @@ from pandrator.web.accounts.resource_grant_models import (
     ApiTokenWorkspaceGrant,
 )
 from pandrator.web.accounts.workspace_commands import WorkspaceCommands
-from pandrator.web.agentic_runs import (
+from pandrator.web.artifacts.artifacts import ArtifactService
+from pandrator.web.db import models as m
+from pandrator.web.db.database import Database
+from pandrator.web.db.job_execution import JobLease, current_job_lease
+from pandrator.web.generation.workflow_speech_execution import (
+    SpeechOptimizationExecution,
+    capture_speech_optimization,
+)
+from pandrator.web.jobs.agentic_runs import (
     AgenticRunStore,
     operation_settings_snapshot,
     stable_payload_hash,
 )
-from pandrator.web.artifacts import ArtifactService
-from pandrator.web.auth import AuthService
-from pandrator.web.database import Database
-from pandrator.web.job_execution import JobLease, current_job_lease
-from pandrator.web.jobs import JobQueue
-from pandrator.web.projects.models import ProjectMembership
-from pandrator.web.pronunciations import PronunciationLibrary
-from pandrator.web.sessions import SessionService
-from pandrator.web.workflow_speech_execution import (
-    SpeechOptimizationExecution,
-    capture_speech_optimization,
-)
-from pandrator.web.workflow_speech_optimization import (
+from pandrator.web.jobs.jobs import JobQueue
+from pandrator.web.plans.workflow_speech_optimization import (
     SpeechOptimizationContext,
     optimize_tts,
     save_speech_plan_proposals,
 )
+from pandrator.web.projects.models import ProjectMembership
+from pandrator.web.sessions.sessions import SessionService
+from pandrator.web.voices.pronunciations import PronunciationLibrary
 from tests.web_test_support import AccountCommands, kept_speech_plan, prepare_web_test_data_root
 
 SCOPES = frozenset({"app.read", "app.write", "app.run", "app.workspaces.enroll"})
@@ -75,7 +75,7 @@ def _interactive(auth, user_id, name):
 
 @pytest.fixture
 def speech(tmp_path: Path, monkeypatch):
-    from pandrator.web import speech_optimization_llm, speech_planning
+    from pandrator.web.plans import speech_optimization_llm, speech_planning
 
     paths = prepare_web_test_data_root(tmp_path)
     database = Database(paths.database)
@@ -532,7 +532,7 @@ def test_revocation_at_effect_boundaries_preserves_only_authorized_prior_work(
 
         monkeypatch.setattr(SpeechOptimizationExecution, "checkpoint", checkpoint)
     elif boundary == "annotation":
-        from pandrator.web import speech_structure_analysis
+        from pandrator.web.plans import speech_structure_analysis
 
         def annotate(database, _session_id, _texts, **kwargs):
             _deactivate(f)
@@ -677,7 +677,7 @@ def test_structured_custom_completions_capture_actor_and_lease(speech, mode, bat
 
 
 def test_model_replacement_latches_even_when_engine_swallows_value_error(speech, monkeypatch):
-    from pandrator.web import tts_optimization
+    from pandrator.web.providers import tts_optimization
 
     f = speech
     source, _path = _source(f)
@@ -837,7 +837,7 @@ def test_srt_same_namespace_lineage_markup_annotation_only_guard(speech):
 def test_final_atomic_faults_rollback_pair_document_selection_and_finish(
     speech, monkeypatch, failure
 ):
-    from pandrator.web import workflow_speech_execution
+    from pandrator.web.generation import workflow_speech_execution
 
     f = speech
     source, source_path = _source(f, ".srt")
@@ -927,7 +927,8 @@ def test_preexisting_output_collision_and_uncertain_committed_bytes_are_preserve
 def test_none_legacy_ports_have_no_current_snapshot_or_new_completion_kwargs(
     speech, monkeypatch, host
 ):
-    from pandrator.web import speech_planning, tts_optimization
+    from pandrator.web.plans import speech_planning
+    from pandrator.web.providers import tts_optimization
 
     f = speech
     source, _path = _source(f)
@@ -991,7 +992,7 @@ def _current_operation(f, source, *, settings=None, payload=None, cancel=None):
 )
 def test_speakers_of_an_older_import_are_not_read_aloud(speech, monkeypatch, metadata, expected):
     """Up to 0.21.0 an import kept the labels in its text."""
-    from pandrator.web import tts_optimization
+    from pandrator.web.providers import tts_optimization
 
     f = speech
     path = f.paths.uploads / f"{m.new_id()}.srt"
@@ -1016,7 +1017,7 @@ def test_speakers_of_an_older_import_are_not_read_aloud(speech, monkeypatch, met
 
 
 def test_configured_optimisation_drops_only_the_revision_speaker_label(speech, monkeypatch):
-    from pandrator.web import tts_optimization
+    from pandrator.web.providers import tts_optimization
 
     f = speech
     path = f.paths.uploads / f"{m.new_id()}.srt"
@@ -1074,7 +1075,7 @@ def test_configured_optimisation_drops_only_the_revision_speaker_label(speech, m
 
 
 def _plan_output():
-    from pandrator.web.speech_planning import SPEECH_PROMPT_REVISION
+    from pandrator.web.plans.speech_planning import SPEECH_PROMPT_REVISION
 
     return {
         "kind": "tts_optimization_plan",

@@ -8,8 +8,8 @@ from unittest.mock import patch
 
 from pydantic import ValidationError
 
-from pandrator.web.schemas import SubtitleEvidenceCreateRequest
-from pandrator.web.subtitle_evidence import EVIDENCE_ROUTES, evidence_stt_routes
+from pandrator.web.http.schemas import SubtitleEvidenceCreateRequest
+from pandrator.web.subtitles.subtitle_evidence import EVIDENCE_ROUTES, evidence_stt_routes
 from pandrator_mcp.context import McpRuntime
 from pandrator_mcp.schemas.subtitle_evidence import (
     GetSubtitleEvidenceInput,

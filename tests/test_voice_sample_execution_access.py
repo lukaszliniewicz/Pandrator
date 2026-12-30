@@ -14,23 +14,23 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy import func, select
 
-from pandrator.web import models as m
-from pandrator.web import workflow_voice
 from pandrator.web.access.contracts import AccessContext, AccessDenied
 from pandrator.web.access.voice_sample_execution_policy import (
     require_voice_sample_execution_workspace,
 )
 from pandrator.web.access.workspace_policy import require_workspace_access
+from pandrator.web.accounts.auth import Principal
 from pandrator.web.accounts.execution_actor import (
     HostActor,
     actor_from_principal,
     execution_actor_scope,
 )
 from pandrator.web.accounts.resource_grant_models import ApiTokenWorkspaceGrant
-from pandrator.web.auth import Principal
-from pandrator.web.job_execution import JobLease, current_job_lease
-from pandrator.web.jobs import Worker
-from pandrator.web.voice_sample_transcription import capture_voice_transcription_settings
+from pandrator.web.db import models as m
+from pandrator.web.db.job_execution import JobLease, current_job_lease
+from pandrator.web.jobs.jobs import Worker
+from pandrator.web.voices import workflow_voice
+from pandrator.web.voices.voice_sample_transcription import capture_voice_transcription_settings
 from tests.test_account_authentication_integration import case as case  # noqa: F401
 from tests.test_evidence_access_routes import body, headers, team
 from tests.test_provider_workspace_access import scoped_token, sql_capture

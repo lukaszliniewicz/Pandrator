@@ -9,14 +9,14 @@ from unittest import mock
 
 from pandrator.logic import sentence_segmenter as sentence_segmenter_module
 from pandrator.web import cli
-from pandrator.web.artifacts import ArtifactService
-from pandrator.web.database import Database
-from pandrator.web.global_settings import GlobalSettingsService
-from pandrator.web.jobs import JobQueue
-from pandrator.web.sessions import SessionService
-from pandrator.web.workflow_handlers import WorkflowHandlers
-from pandrator.web.workflows import WorkflowService
-from pandrator.web.workspace_settings import WorkspaceSettingsService
+from pandrator.web.artifacts.artifacts import ArtifactService
+from pandrator.web.db.database import Database
+from pandrator.web.jobs.jobs import JobQueue
+from pandrator.web.sessions.sessions import SessionService
+from pandrator.web.settings.global_settings import GlobalSettingsService
+from pandrator.web.settings.workspace_settings import WorkspaceSettingsService
+from pandrator.web.workflow.workflow_handlers import WorkflowHandlers
+from pandrator.web.workflow.workflows import WorkflowService
 from tests.web_test_support import prepare_web_test_data_root
 
 

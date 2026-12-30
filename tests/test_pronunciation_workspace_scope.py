@@ -17,13 +17,13 @@ from sqlalchemy import select, update
 
 from pandrator.runtime import DataPaths
 from pandrator.web.accounts.identity import initial_personal_workspace
-from pandrator.web.database import Database, sqlite_url
-from pandrator.web.models import Project, PronunciationEntry, SessionRecord, Workspace, utcnow
+from pandrator.web.db.database import Database, sqlite_url
+from pandrator.web.db.models import Project, PronunciationEntry, SessionRecord, Workspace, utcnow
+from pandrator.web.ownership.pronunciation_identity import pronunciation_ownership
 from pandrator.web.projects.identity import create_session_project
-from pandrator.web.pronunciation_identity import pronunciation_ownership
-from pandrator.web.pronunciations import PronunciationLibrary
-from pandrator.web.session_purge import SessionPurgeService
-from pandrator.web.sessions import SessionService
+from pandrator.web.sessions.session_purge import SessionPurgeService
+from pandrator.web.sessions.sessions import SessionService
+from pandrator.web.voices.pronunciations import PronunciationLibrary
 from tests.web_test_support import prepare_web_test_data_root
 
 

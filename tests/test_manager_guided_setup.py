@@ -8,8 +8,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
+from pandrator.web.accounts.auth import ALL_SCOPES, BootstrapTokenStore
 from pandrator.web.api import create_app as create_web_app
-from pandrator.web.auth import ALL_SCOPES, BootstrapTokenStore
 from pandrator_manager.api import create_api
 from pandrator_manager.application import create_application
 from pandrator_manager.components.runtime_bootstrap import generated_runtime_files

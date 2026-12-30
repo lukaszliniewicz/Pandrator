@@ -16,13 +16,10 @@ from pandrator.logic.dubbing.passage_regroup import (
     select_second_pass,
     selection_is_partial,
 )
-from pandrator.web import plan_blocks
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.generation_audio_identity import IDENTITY_KEY
-from pandrator.web.generation_operations import get_generation_run_coverage
-from pandrator.web.generation_run_selection import resolve_generation_run_take_ids
-from pandrator.web.models import (
+from pandrator.web.cast import plan_blocks
+from pandrator.web.db.models import (
     Artifact,
     AudioTake,
     GenerationPlanRevision,
@@ -34,10 +31,13 @@ from pandrator.web.models import (
     generation_run_takes_table,
     utcnow,
 )
-from pandrator.web.session_purge import SessionPurgeService
-from pandrator.web.settings_policy import RevisionConflict, stable_hash
-from pandrator.web.tts_providers import TtsCapabilities
-from pandrator.web.workspace import expected_output_assembly_snapshot
+from pandrator.web.generation.generation_operations import get_generation_run_coverage
+from pandrator.web.generation.generation_run_selection import resolve_generation_run_take_ids
+from pandrator.web.generation.workspace import expected_output_assembly_snapshot
+from pandrator.web.plans.generation_audio_identity import IDENTITY_KEY
+from pandrator.web.providers.tts_providers import TtsCapabilities
+from pandrator.web.sessions.session_purge import SessionPurgeService
+from pandrator.web.settings.settings_policy import RevisionConflict, stable_hash
 
 
 class GenerationMissingOnlyTests(unittest.TestCase):
@@ -185,7 +185,7 @@ class GenerationMissingOnlyTests(unittest.TestCase):
         return path
 
     def _seed_completed(self, session_id, segment_ids, override, *, include_identity=True):
-        from pandrator.web.generation_audio_identity import AudioIdentityContext
+        from pandrator.web.plans.generation_audio_identity import AudioIdentityContext
 
         snapshot = self._resolved(session_id, override)
         with self.database.session() as session:
@@ -392,7 +392,7 @@ class GenerationMissingOnlyTests(unittest.TestCase):
         self.assertEqual(revision_id, body["speech_plan_revision_id"])
         self.assertEqual(before, self._counts(session_id))
         with self.database.session() as session:
-            from pandrator.web.models import GenerationPlan
+            from pandrator.web.db.models import GenerationPlan
 
             plan = session.scalar(
                 select(GenerationPlan).where(GenerationPlan.session_id == session_id)
@@ -653,7 +653,7 @@ class GenerationMissingOnlyTests(unittest.TestCase):
         self._seed_completed(session_id, segment_ids[:2], self._override())
         self._back_to_ready(segment_ids[2:])
         with self.database.session() as session:
-            from pandrator.web.generation_completion import interrupted_run_to_complete
+            from pandrator.web.generation.generation_completion import interrupted_run_to_complete
 
             before = session.get(GenerationPlanRevision, revision_id)
             edited = GenerationPlanRevision(
@@ -737,7 +737,7 @@ class GenerationMissingOnlyTests(unittest.TestCase):
                 )
 
     def _late_character(self, session_id):
-        from pandrator.web.generation_controls import save_generation_controls
+        from pandrator.web.cast.generation_controls import save_generation_controls
 
         with self.database.immediate_session() as edit:
             save_generation_controls(
@@ -761,8 +761,8 @@ class GenerationMissingOnlyTests(unittest.TestCase):
         reads, while it reads or after it; all three lie between the two
         guards. The two ends of that window are driven here.
         """
-        import pandrator.web.generation_selection as selection_module
-        from pandrator.web.generation_start_preparation import SNAPSHOT_GUARD_CONFLICT
+        import pandrator.web.generation.generation_selection as selection_module
+        from pandrator.web.generation.generation_start_preparation import SNAPSHOT_GUARD_CONFLICT
 
         real = selection_module.compute_selection
         for when in ("before", "after"):
@@ -787,8 +787,8 @@ class GenerationMissingOnlyTests(unittest.TestCase):
                 self.assertEqual(["stale"], seen)
 
     def test_a_cast_edit_between_the_two_guards_refuses_a_stale_start(self):
-        import pandrator.web.generation_start_preparation as preparation
-        from pandrator.web.generation_start_preparation import SNAPSHOT_GUARD_CONFLICT
+        import pandrator.web.generation.generation_start_preparation as preparation
+        from pandrator.web.generation.generation_start_preparation import SNAPSHOT_GUARD_CONFLICT
 
         session_id = self._stale_case()
         real = preparation.snapshot_guard
@@ -849,7 +849,7 @@ class GenerationMissingOnlyTests(unittest.TestCase):
         stored = self._stored_identities(started["id"])
         self.assertEqual([segment_ids[-1]], list(stored))
         with self.database.session() as session:
-            from pandrator.web.generation_audio_identity import plan_audio_identities
+            from pandrator.web.plans.generation_audio_identity import plan_audio_identities
 
             snapshot = dict(session.get(GenerationRun, started["id"]).settings_snapshot_json or {})
             whole = plan_audio_identities(session, revision_id, snapshot)
@@ -867,7 +867,7 @@ class GenerationMissingOnlyTests(unittest.TestCase):
         stored = self._stored_identities(started["id"])
         self.assertEqual(requested, list(stored))
         with self.database.session() as session:
-            from pandrator.web.generation_audio_identity import plan_audio_identities
+            from pandrator.web.plans.generation_audio_identity import plan_audio_identities
 
             snapshot = dict(session.get(GenerationRun, started["id"]).settings_snapshot_json or {})
             whole = plan_audio_identities(session, revision_id, snapshot)
@@ -884,7 +884,7 @@ class GenerationMissingOnlyTests(unittest.TestCase):
         stored = self._stored_identities(started["id"])
         self.assertEqual([segment_ids[-1]], list(stored))
         with self.database.session() as session:
-            from pandrator.web.generation_audio_identity import plan_audio_identities
+            from pandrator.web.plans.generation_audio_identity import plan_audio_identities
 
             snapshot = dict(session.get(GenerationRun, started["id"]).settings_snapshot_json or {})
             whole = plan_audio_identities(session, revision_id, snapshot)
@@ -899,7 +899,7 @@ class GenerationMissingOnlyTests(unittest.TestCase):
         reusable: the identity covers settings, voice and performance, and two
         takes of the same settings are otherwise identical.
         """
-        from pandrator.web.generation_audio_identity import IDENTITY_KEY
+        from pandrator.web.plans.generation_audio_identity import IDENTITY_KEY
 
         with self.database.immediate_session() as session:
             for index, take_id in enumerate(take_ids):
@@ -916,7 +916,7 @@ class GenerationMissingOnlyTests(unittest.TestCase):
                 }
 
     def test_a_stale_selection_hands_over_the_fingerprints_it_judged(self):
-        from pandrator.web.generation_selection import (
+        from pandrator.web.generation.generation_selection import (
             compute_selection,
             stored_identity_fingerprint,
         )
@@ -950,7 +950,7 @@ class GenerationMissingOnlyTests(unittest.TestCase):
         session_id, _revision, segment_ids = self._create_case(texts=["A"])
         self._seed_completed(session_id, segment_ids, self._override())
         with patch(
-            "pandrator.web.generation_audio_identity.AudioIdentityContext",
+            "pandrator.web.plans.generation_audio_identity.AudioIdentityContext",
             side_effect=AssertionError("must stay lazy"),
         ):
             missing = self.generation.preview_selection(
@@ -1495,7 +1495,7 @@ class GenerationMissingOnlyTests(unittest.TestCase):
 
     def test_an_assembly_of_each_run_stays_fresh_against_that_run(self):
         """A later run's pause map is its own; neither assembly holds keys."""
-        from pandrator.web.workspace import find_matching_output_assembly
+        from pandrator.web.generation.workspace import find_matching_output_assembly
 
         session_id, ids = self._repaused_case()
         # Nothing is rendered yet, so the missing-only run names every block.
@@ -1656,7 +1656,7 @@ class GenerationMissingOnlyTests(unittest.TestCase):
         """A run's pauses are resolved from its boundary facts (resolve_run_boundaries):
         a block the map leaves out is read from its markup, so nothing is re-frozen and a
         freeze that would fail changes neither the assembly nor the block list."""
-        from pandrator.web import speech_boundaries
+        from pandrator.web.plans import speech_boundaries
 
         session_id, _ids, run_id, _partial = self._run_with_partial_map()
 

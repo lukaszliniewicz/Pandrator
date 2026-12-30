@@ -12,10 +12,10 @@ from pandrator.logic import llm_handler
 from pandrator.logic.cancellable_process import ProcessCancelled
 from pandrator.logic.dubbing.srt_utils import parse_srt
 from pandrator.logic.llm_handler import ChatCompletionResult, LLMRequestError
-from pandrator.web.artifact_selection import selected_artifacts
-from pandrator.web.artifacts import ArtifactService
-from pandrator.web.database import Database
-from pandrator.web.models import (
+from pandrator.web.artifacts.artifact_selection import selected_artifacts
+from pandrator.web.artifacts.artifacts import ArtifactService
+from pandrator.web.db.database import Database
+from pandrator.web.db.models import (
     AgentRun,
     AgentStep,
     Artifact,
@@ -28,10 +28,10 @@ from pandrator.web.models import (
     TimedWord,
     UsageEvent,
 )
-from pandrator.web.sessions import SessionService
-from pandrator.web.speech_planning import SPEECH_PROMPT_REVISION
-from pandrator.web.tts_optimization import optimization_unit_key, optimize_texts
-from pandrator.web.workflow_handlers import WorkflowHandlers
+from pandrator.web.plans.speech_planning import SPEECH_PROMPT_REVISION
+from pandrator.web.providers.tts_optimization import optimization_unit_key, optimize_texts
+from pandrator.web.sessions.sessions import SessionService
+from pandrator.web.workflow.workflow_handlers import WorkflowHandlers
 from tests.web_test_support import kept_speech_plan, prepare_web_test_data_root
 
 
@@ -52,8 +52,8 @@ class TtsOptimizationUnitTests(unittest.TestCase):
         }
         published = []
         with (
-            mock.patch("pandrator.web.speech_planning.plan_speech_text") as single_plan,
-            mock.patch("pandrator.web.speech_planning.plan_speech_text_batch") as batch_plan,
+            mock.patch("pandrator.web.plans.speech_planning.plan_speech_text") as single_plan,
+            mock.patch("pandrator.web.plans.speech_planning.plan_speech_text_batch") as batch_plan,
         ):
             output, usage = optimize_texts(
                 ["Dr. Jones"],
@@ -99,10 +99,10 @@ class TtsOptimizationUnitTests(unittest.TestCase):
         )
         with (
             mock.patch(
-                "pandrator.web.speech_planning.plan_speech_text_batch",
+                "pandrator.web.plans.speech_planning.plan_speech_text_batch",
                 return_value=planned,
             ) as batch_plan,
-            mock.patch("pandrator.web.speech_planning.plan_speech_text") as single_plan,
+            mock.patch("pandrator.web.plans.speech_planning.plan_speech_text") as single_plan,
         ):
             output, usage = optimize_texts(
                 ["Dr. Jones", "Room 101"],
@@ -146,7 +146,7 @@ class TtsOptimizationUnitTests(unittest.TestCase):
         )
 
         with mock.patch(
-            "pandrator.web.speech_planning.plan_speech_text",
+            "pandrator.web.plans.speech_planning.plan_speech_text",
             return_value=planned,
         ) as plan:
             output, _usage = optimize_texts(
@@ -208,7 +208,7 @@ class TtsOptimizationResumeTests(unittest.TestCase):
 
         with (
             mock.patch(
-                "pandrator.web.speech_planning.chat_completion_with_metadata",
+                "pandrator.web.plans.speech_planning.chat_completion_with_metadata",
                 side_effect=fail,
             ),
             self.assertRaisesRegex(LLMRequestError, "provider down"),
@@ -225,7 +225,7 @@ class TtsOptimizationResumeTests(unittest.TestCase):
         self.assertIn(len(calls), {1, 2, 3})
 
     def test_batch_pool_merges_partial_usage_from_every_failed_worker(self):
-        from pandrator.web.tts_optimization import _run_batch_pool
+        from pandrator.web.providers.tts_optimization import _run_batch_pool
 
         barrier = threading.Barrier(3, timeout=5)
 
@@ -265,7 +265,7 @@ class TtsOptimizationResumeTests(unittest.TestCase):
 
         with (
             mock.patch(
-                "pandrator.web.speech_planning.chat_completion_with_metadata",
+                "pandrator.web.plans.speech_planning.chat_completion_with_metadata",
                 side_effect=respond,
             ),
             self.assertRaisesRegex(LLMRequestError, "provider refused"),
@@ -420,7 +420,7 @@ class TtsOptimizationHandlerTests(unittest.TestCase):
         with (
             mock.patch.object(case.handlers, "_with_database_llm_settings", return_value=settings),
             mock.patch(
-                "pandrator.web.speech_planning.plan_speech_text",
+                "pandrator.web.plans.speech_planning.plan_speech_text",
                 return_value=planned,
             ),
         ):
@@ -591,7 +591,9 @@ class TtsOptimizationHandlerTests(unittest.TestCase):
         )
         with (
             mock.patch.object(handlers, "_with_database_llm_settings", return_value=settings),
-            mock.patch("pandrator.web.speech_planning.plan_speech_text", return_value=planned),
+            mock.patch(
+                "pandrator.web.plans.speech_planning.plan_speech_text", return_value=planned
+            ),
         ):
             result = handlers.optimize_tts(
                 {"session_id": self.session.id, "source_artifact_id": source.id},
@@ -659,7 +661,7 @@ class TtsOptimizationHandlerTests(unittest.TestCase):
                 handlers, "_store_srt_document", wraps=handlers._store_srt_document
             ) as store_document,
             mock.patch(
-                "pandrator.web.speech_planning.plan_speech_text_batch",
+                "pandrator.web.plans.speech_planning.plan_speech_text_batch",
                 return_value=planned,
             ),
         ):
@@ -767,7 +769,7 @@ class TtsOptimizationHandlerTests(unittest.TestCase):
         with (
             mock.patch.object(handlers, "_with_database_llm_settings", return_value=settings),
             mock.patch(
-                "pandrator.web.speech_planning.chat_completion_with_metadata",
+                "pandrator.web.plans.speech_planning.chat_completion_with_metadata",
                 side_effect=refused,
             ),
             self.assertRaisesRegex(llm_handler.LLMRequestError, "bad key"),
@@ -813,7 +815,7 @@ class TtsOptimizationHandlerTests(unittest.TestCase):
         with (
             mock.patch.object(handlers, "_with_database_llm_settings", return_value=settings),
             mock.patch(
-                "pandrator.web.speech_planning.chat_completion_with_metadata",
+                "pandrator.web.plans.speech_planning.chat_completion_with_metadata",
                 side_effect=invalid,
             ),
         ):
@@ -882,10 +884,10 @@ class TtsOptimizationHandlerTests(unittest.TestCase):
         with (
             mock.patch.object(handlers, "_with_database_llm_settings", return_value=hydrated),
             mock.patch(
-                "pandrator.web.speech_planning.plan_speech_text_batch",
+                "pandrator.web.plans.speech_planning.plan_speech_text_batch",
                 return_value=planned,
             ) as batch_plan,
-            mock.patch("pandrator.web.speech_planning.plan_speech_text") as single_plan,
+            mock.patch("pandrator.web.plans.speech_planning.plan_speech_text") as single_plan,
         ):
             result = handlers.optimize_tts(
                 {
@@ -960,7 +962,7 @@ class TtsOptimizationHandlerTests(unittest.TestCase):
         with (
             mock.patch.object(handlers, "_with_database_llm_settings", return_value=hydrated),
             mock.patch(
-                "pandrator.web.speech_planning.plan_speech_text",
+                "pandrator.web.plans.speech_planning.plan_speech_text",
                 side_effect=planned_once,
             ),
             self.assertRaisesRegex(RuntimeError, "provider unavailable"),
@@ -1007,7 +1009,7 @@ class TtsOptimizationHandlerTests(unittest.TestCase):
         with (
             mock.patch.object(handlers, "_with_database_llm_settings", return_value=hydrated),
             mock.patch(
-                "pandrator.web.speech_planning.plan_speech_text",
+                "pandrator.web.plans.speech_planning.plan_speech_text",
                 side_effect=finish_second,
             ),
         ):

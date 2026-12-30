@@ -12,11 +12,11 @@ from pandrator.logic.tts_service_identity import normalize_service_id, service_d
 from ..access.contracts import AccessContext
 from ..access.session_policy import require_session_access
 from ..accounts.actor_authorization import require_actor_in_session
-from ..credential_identity import credential_namespace
-from ..models import SessionRecord
-from ..project_choices import builtin_voices
-from ..stt_providers import stt_catalogue_settings_in_session, stt_catalogue_snapshot
-from ..tts_catalogue_projection import TtsCatalogueServiceNotFoundError
+from ..db.models import SessionRecord
+from ..ownership.credential_identity import credential_namespace
+from ..providers.stt_providers import stt_catalogue_settings_in_session, stt_catalogue_snapshot
+from ..providers.tts_catalogue_projection import TtsCatalogueServiceNotFoundError
+from ..settings.project_choices import builtin_voices
 from .contracts import LINK_SCOPES, ProjectLinkContext, PublicLinkError
 
 if TYPE_CHECKING:

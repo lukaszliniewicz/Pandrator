@@ -10,12 +10,12 @@ from pandrator.logic.dubbing.subtitle_finalization import (
     finalize_srt_file,
 )
 from pandrator.logic.dubbing.subtitle_integrity import subtitle_text_integrity
-from pandrator.web.export_subtitles import (
+from pandrator.web.db.models import Job
+from pandrator.web.jobs.work import WorkService
+from pandrator.web.subtitles.export_subtitles import (
     subtitle_export_diagnostics,
     subtitle_issue_summary,
 )
-from pandrator.web.models import Job
-from pandrator.web.work import WorkService
 
 
 def _srt(cues):

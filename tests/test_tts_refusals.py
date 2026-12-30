@@ -24,10 +24,10 @@ from pandrator.logic.tts_retry import (
     retry_reason_suffix,
     tts_failure_reason,
 )
-from pandrator.web import plan_blocks
-from pandrator.web.models import GenerationRun
-from pandrator.web.tts_provider_contracts import TtsBatchResult, TtsProviderError
-from pandrator.web.tts_providers import TtsCapabilities
+from pandrator.web.cast import plan_blocks
+from pandrator.web.db.models import GenerationRun
+from pandrator.web.providers.tts_provider_contracts import TtsBatchResult, TtsProviderError
+from pandrator.web.providers.tts_providers import TtsCapabilities
 from tests import test_generation_missing_only as missing_only
 from tests.test_elevenlabs_v4 import FakeConnection, _frame, _install_fake_connect
 from tests.test_google_tts_audio import ENDPOINT, response
@@ -311,8 +311,8 @@ class RefusedSegmentRunTests(unittest.TestCase):
             self.assertEqual("partial", session.get(GenerationRun, started["id"]).status)
 
     def test_lost_ownership_while_skipping_writes_nothing(self):
-        from pandrator.web import workflow_generation_execution as execution
         from pandrator.web.access.contracts import AccessDenied
+        from pandrator.web.generation import workflow_generation_execution as execution
 
         revoked = threading.Event()
         original = execution.require_generation_execution
@@ -392,8 +392,8 @@ class RefusedSegmentRunTests(unittest.TestCase):
     def test_regenerating_good_block_when_service_is_down_keeps_it_completed(self):
         from pydub import AudioSegment
 
-        from pandrator.web import jobs as job_module
-        from pandrator.web.models import AudioTake, Job
+        from pandrator.web.db.models import AudioTake, Job
+        from pandrator.web.jobs import jobs as job_module
 
         def succeed(_text, _settings, **_kwargs):
             return AudioSegment.silent(duration=20)
@@ -468,7 +468,7 @@ class RefusedSegmentRunTests(unittest.TestCase):
             return AudioSegment.silent(duration=20)
 
         with patch(
-            "pandrator.web.workflow_handlers._voiceover_second_pass",
+            "pandrator.web.workflow.workflow_handlers._voiceover_second_pass",
             return_value="repair",
         ):
             _run_id, _segment_ids, finished, details = self._run(
@@ -482,7 +482,7 @@ class RefusedSegmentRunTests(unittest.TestCase):
         self.assertFalse(any("Voiceover timing checked" in item for item in details))
 
     def test_cancel_during_a_retry_wait_leaves_the_run_canceled(self):
-        from pandrator.web import jobs as job_module
+        from pandrator.web.jobs import jobs as job_module
 
         session_id, _revision, segment_ids = self._create_case(texts=["Alpha", "Bravo"])
         started = self.generation.start(session_id, run_override=self._override())

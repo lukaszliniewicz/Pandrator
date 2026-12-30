@@ -35,9 +35,9 @@ from pandrator.web.accounts.resource_grant_models import (
     BrowserAuthProjectGrant,
     BrowserAuthWorkspaceGrant,
 )
-from pandrator.web.database import Database
-from pandrator.web.model_base import new_id
-from pandrator.web.models import (
+from pandrator.web.db.database import Database
+from pandrator.web.db.model_base import new_id
+from pandrator.web.db.models import (
     ApiToken,
     AppSetting,
     AutomationClient,

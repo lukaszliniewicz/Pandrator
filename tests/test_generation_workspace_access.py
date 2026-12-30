@@ -7,8 +7,8 @@ from types import SimpleNamespace
 
 from sqlalchemy import event, func, select
 
-from pandrator.web import models as m
-from pandrator.web.connection_fields import reach_fields
+from pandrator.web.db import models as m
+from pandrator.web.settings.connection_fields import reach_fields
 from tests.test_evidence_access_routes import body, headers
 from tests.test_google_design_workspace_http import MODEL
 from tests.test_google_design_workspace_http import case as case  # noqa: F401

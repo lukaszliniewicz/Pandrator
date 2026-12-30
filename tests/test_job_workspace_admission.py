@@ -8,9 +8,9 @@ from sqlalchemy.orm import Session
 
 from pandrator.web.accounts.identity import initial_personal_workspace
 from pandrator.web.accounts.models import Workspace
-from pandrator.web.database import Database, upgrade_database
-from pandrator.web.jobs import JobQueue
-from pandrator.web.models import AppSetting, Job, JobEvent, SessionRecord
+from pandrator.web.db.database import Database, upgrade_database
+from pandrator.web.db.models import AppSetting, Job, JobEvent, SessionRecord
+from pandrator.web.jobs.jobs import JobQueue
 from pandrator.web.projects.identity import create_session_project
 
 
@@ -220,7 +220,7 @@ def test_manager_fence_runs_before_queued_event_and_rolls_back_caller_rows(job_q
         calls.append(path)
         raise RuntimeError("manager maintenance is active")
 
-    monkeypatch.setattr("pandrator.web.jobs.ensure_app_job_allowed", reject_app_job)
+    monkeypatch.setattr("pandrator.web.jobs.jobs.ensure_app_job_allowed", reject_app_job)
 
     with database.session() as session:
         session.add(AppSetting(key="manager-domain-row", value_json={"written": True}))

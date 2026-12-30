@@ -9,11 +9,11 @@ from typing import Any, Iterator, cast
 import pytest
 
 from pandrator.logic import tts_service_catalogue as tts_catalogue
-from pandrator.web import tts_catalogue_service
 from pandrator.web.accounts.execution_actor import UserActor, current_execution_actor
-from pandrator.web.generation_runtime_speech import GenerationSpeechRuntime
-from pandrator.web.models import StoredCredential, Workspace
-from pandrator.web.tts_catalogue_service import TtsCatalogueService
+from pandrator.web.db.models import StoredCredential, Workspace
+from pandrator.web.generation.generation_runtime_speech import GenerationSpeechRuntime
+from pandrator.web.providers import tts_catalogue_service
+from pandrator.web.providers.tts_catalogue_service import TtsCatalogueService
 from tests import test_generation_speech_connections as connection_tests
 
 _CHOOSE = connection_tests.CHOOSE

@@ -10,8 +10,8 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import select
 
-from pandrator.web import models as m
-from pandrator.web.public_link_http import cookie_name
+from pandrator.web.db import models as m
+from pandrator.web.public_links.public_link_http import cookie_name
 from tests.test_account_authentication_integration import case as case  # noqa: F401
 from tests.test_provider_workspace_access import no_network as no_network  # noqa: F401
 
@@ -332,7 +332,7 @@ def test_guest_staging_denies_foreign_revoked_and_stale_receipts(case):
 
 
 def test_chunk_writer_rechecks_attachment_flag_and_staged_result_roots(case, monkeypatch):
-    from pandrator.web.upload_identity import validate_upload_result
+    from pandrator.web.ownership.upload_identity import validate_upload_result
 
     record = session(case)
     services = case.app.extensions["pandrator"]["services"]

@@ -9,11 +9,11 @@ import pytest
 from sqlalchemy import select
 
 from pandrator.web.accounts.models import Workspace
-from pandrator.web.models import Voice, VoiceCatalogOverride
-from pandrator.web.settings_policy import RevisionConflict
-from pandrator.web.voice_catalog import catalog_entries
-from pandrator.web.voice_catalog_metadata import catalog_overrides, update_catalog_metadata
-from pandrator.web.voice_catalog_schemas import (
+from pandrator.web.db.models import Voice, VoiceCatalogOverride
+from pandrator.web.settings.settings_policy import RevisionConflict
+from pandrator.web.voices.voice_catalog import catalog_entries
+from pandrator.web.voices.voice_catalog_metadata import catalog_overrides, update_catalog_metadata
+from pandrator.web.voices.voice_catalog_schemas import (
     CatalogVoiceUpdate,
     VoiceReference,
     canonical_voice_key,

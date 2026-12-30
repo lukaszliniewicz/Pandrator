@@ -16,7 +16,8 @@ from pandrator.logic.dubbing.repair_markers import (
     UNDO_REGROUP_REASON,
     UNDO_REPAIR_REASON,
 )
-from pandrator.web import generation_run_history, repair_batches
+from pandrator.web.generation import generation_run_history
+from pandrator.web.repair import repair_batches
 
 
 def test_every_constant_keeps_its_stored_value():

@@ -8,8 +8,7 @@ import socket
 from sqlalchemy import func, select
 
 from pandrator.web.accounts.actor_models import JobActorRecord
-from pandrator.web.jobs import Worker
-from pandrator.web.models import (
+from pandrator.web.db.models import (
     ApiIdempotency,
     Artifact,
     Document,
@@ -19,8 +18,9 @@ from pandrator.web.models import (
     SessionRecord,
     TranslationProject,
 )
+from pandrator.web.jobs.jobs import Worker
 from pandrator.web.projects.models import ProjectMembership
-from pandrator.web.subtitle_sources import parse_subtitle_source
+from pandrator.web.subtitles.subtitle_sources import parse_subtitle_source
 from tests.test_account_authentication_integration import case as case  # noqa: F401
 from tests.test_collaboration_authentication import PASSWORD, enable, new_account
 

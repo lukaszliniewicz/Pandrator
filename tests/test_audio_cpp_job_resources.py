@@ -2,7 +2,7 @@
 
 import pytest
 
-from pandrator.web.stt_resources import stt_resource_keys
+from pandrator.web.jobs.stt_resources import stt_resource_keys
 
 
 @pytest.mark.parametrize(

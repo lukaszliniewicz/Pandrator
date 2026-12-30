@@ -17,7 +17,7 @@ from pandrator.logic.dubbing.video_muxing import (
     build_video_tail_extension_command,
     video_tail_extension_seconds,
 )
-from pandrator.web.soundtrack_export import (
+from pandrator.web.exports.soundtrack_export import (
     VideoTailExtensionRequired,
     resolve_video_tail_extension_ms,
 )
@@ -128,8 +128,8 @@ class ExportChainingAndTailIntegrationTests(unittest.TestCase):
     """Tiny real-ffmpeg runs: no user exports, no models, seconds-long media."""
 
     def setUp(self):
+        from pandrator.web.accounts.auth import BootstrapTokenStore
         from pandrator.web.api import create_app
-        from pandrator.web.auth import BootstrapTokenStore
 
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
@@ -218,7 +218,7 @@ class ExportChainingAndTailIntegrationTests(unittest.TestCase):
         )
 
     def _export_result(self, sid, settings):
-        from pandrator.web.models import Artifact
+        from pandrator.web.db.models import Artifact
 
         settings = {"video_tail_extension_policy": "extend", **settings}
         result = self.handlers.export(
@@ -235,7 +235,7 @@ class ExportChainingAndTailIntegrationTests(unittest.TestCase):
         return metadata, relative
 
     def test_resolve_stage_routes_export_with_run_to_variant(self):
-        from pandrator.web.models import (
+        from pandrator.web.db.models import (
             GenerationPlan,
             GenerationPlanRevision,
             GenerationRun,
@@ -295,7 +295,7 @@ class ExportChainingAndTailIntegrationTests(unittest.TestCase):
         self.assertEqual(direct.job_kind, "export.create")
 
     def test_dubbed_tail_freeze_covers_small_overrun(self):
-        from pandrator.web.soundtrack_export import probe_soundtrack_media
+        from pandrator.web.exports.soundtrack_export import probe_soundtrack_media
 
         sid = self._voiceover_session()
         video = self.services.paths.uploads / "tail-source.mp4"
@@ -332,7 +332,7 @@ class ExportChainingAndTailIntegrationTests(unittest.TestCase):
         self.assertGreaterEqual(info["duration"], generated["duration"] - 0.05)
 
     def test_dubbed_tail_fallback_full_transcode_when_fast_rejected(self):
-        from pandrator.web.soundtrack_export import probe_soundtrack_media
+        from pandrator.web.exports.soundtrack_export import probe_soundtrack_media
 
         sid = self._voiceover_session(name="Tail fallback")
         video = self.services.paths.uploads / "tail-fallback-source.mp4"
@@ -349,7 +349,9 @@ class ExportChainingAndTailIntegrationTests(unittest.TestCase):
             settings={"video_tail_extension_policy": "extend"},
         )
         self.assertGreater(expected_tail, 0)
-        with mock.patch("pandrator.web.export_video.try_fast_video_tail", return_value=False):
+        with mock.patch(
+            "pandrator.web.exports.export_video.try_fast_video_tail", return_value=False
+        ):
             metadata, relative = self._export_result(
                 sid,
                 {
@@ -367,7 +369,7 @@ class ExportChainingAndTailIntegrationTests(unittest.TestCase):
         self.assertGreaterEqual(info["duration"], generated["duration"] - 0.05)
 
     def test_mixed_tail_freeze_with_default_cap(self):
-        from pandrator.web.soundtrack_export import probe_soundtrack_media
+        from pandrator.web.exports.soundtrack_export import probe_soundtrack_media
 
         sid = self._voiceover_session()
         video = self.services.paths.uploads / "mixed-source.mp4"
@@ -391,7 +393,7 @@ class ExportChainingAndTailIntegrationTests(unittest.TestCase):
         self.assertGreaterEqual(info["duration"], 2.51)
 
     def test_sub_tolerance_overrun_keeps_all_speech_without_freeze(self):
-        from pandrator.web.soundtrack_export import probe_soundtrack_media
+        from pandrator.web.exports.soundtrack_export import probe_soundtrack_media
 
         for audio_mode in ("dubbing_only", "mixed"):
             with self.subTest(audio_mode=audio_mode):
@@ -436,7 +438,7 @@ class ExportChainingAndTailIntegrationTests(unittest.TestCase):
                     # (100000 / 2**23 ~= 0.0119) in float units.
                     from sqlalchemy import select
 
-                    from pandrator.web.models import Artifact
+                    from pandrator.web.db.models import Artifact
 
                     with self.services.database.session() as session:
                         master = session.scalars(
@@ -497,7 +499,7 @@ class ExportChainingAndTailIntegrationTests(unittest.TestCase):
         self.assertFalse(metadata["video_transcoded"])
 
     def test_silent_source_without_audio_still_freezes_tail(self):
-        from pandrator.web.soundtrack_export import probe_soundtrack_media
+        from pandrator.web.exports.soundtrack_export import probe_soundtrack_media
 
         sid = self._voiceover_session()
         video = self.services.paths.uploads / "silent-source.mp4"
@@ -540,7 +542,7 @@ class ExportChainingAndTailIntegrationTests(unittest.TestCase):
             )
         from sqlalchemy import select
 
-        from pandrator.web.models import Artifact
+        from pandrator.web.db.models import Artifact
 
         with self.services.database.session() as session:
             self.assertIsNone(
@@ -579,7 +581,7 @@ class ExportChainingAndTailIntegrationTests(unittest.TestCase):
             )
         from sqlalchemy import select
 
-        from pandrator.web.models import Artifact
+        from pandrator.web.db.models import Artifact
 
         with self.services.database.session() as session:
             self.assertIsNone(
@@ -598,7 +600,7 @@ class ExportChainingAndTailIntegrationTests(unittest.TestCase):
         self._make_video(video, 3)
         source = self._attach_upload(sid, video)
         speech = self._register_speech(sid, 4.0)
-        from pandrator.web.soundtrack_export import ensure_soundtrack_master
+        from pandrator.web.exports.soundtrack_export import ensure_soundtrack_master
 
         with self.assertRaisesRegex(ValueError, "exceeds the recording"):
             ensure_soundtrack_master(

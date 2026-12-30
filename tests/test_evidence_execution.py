@@ -16,19 +16,19 @@ import pytest
 from sqlalchemy import event, select
 
 from pandrator.logic.dubbing.cloud_stt import CloudSTTConfigurationError
-from pandrator.web import models as m
+from pandrator.web.accounts.auth import BootstrapTokenStore, Principal
 from pandrator.web.accounts.execution_actor import (
     actor_from_principal,
     current_execution_actor,
     execution_actor_scope,
 )
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore, Principal
-from pandrator.web.evidence_execution import prepare_evidence_execution
-from pandrator.web.job_execution import current_job_lease
-from pandrator.web.jobs import Worker
-from pandrator.web.model_base import new_id
-from pandrator.web.subtitle_evidence import SourceMissing
+from pandrator.web.db import models as m
+from pandrator.web.db.job_execution import current_job_lease
+from pandrator.web.db.model_base import new_id
+from pandrator.web.jobs.jobs import Worker
+from pandrator.web.subtitles.evidence_execution import prepare_evidence_execution
+from pandrator.web.subtitles.subtitle_evidence import SourceMissing
 from tests.web_test_support import prepare_web_test_data_root
 
 
@@ -143,7 +143,7 @@ def case(tmp_path, monkeypatch):
         )
 
     monkeypatch.setattr(
-        "pandrator.web.subtitle_evidence.transcribe_source_file_with_metadata", transcribe
+        "pandrator.web.subtitles.subtitle_evidence.transcribe_source_file_with_metadata", transcribe
     )
 
     yield state
@@ -435,7 +435,7 @@ def test_provider_failure_keeps_partial_candidate_and_cancellation_uses_metadata
 
 def test_other_accounts_get_the_kind_of_failure_and_the_log_the_cause(case, monkeypatch, caplog):
     from pandrator.web.accounts.installation_mode import INSTALLATION_POLICY_KEY
-    from pandrator.web.subtitle_evidence import NoSpeechFound
+    from pandrator.web.subtitles.subtitle_evidence import NoSpeechFound
 
     with case.database.immediate_session() as session:
         session.merge(
@@ -465,7 +465,7 @@ def test_other_accounts_get_the_kind_of_failure_and_the_log_the_cause(case, monk
         with case.database.immediate_session() as session:
             row = session.get(m.Job, job_id)
             row.payload_json = {**row.payload_json, "force_refresh": True}
-        with caplog.at_level("WARNING", logger="pandrator.web.subtitle_evidence"):
+        with caplog.at_level("WARNING", logger="pandrator.web.subtitles.subtitle_evidence"):
             work(case)
         value = record(case, evidence_id)
         assert value.status == "failed"
@@ -618,7 +618,9 @@ def test_audio_library_requires_independent_grant_and_freezes_model_revision(cas
             completion=SimpleNamespace(usage={}, cost=None, cost_source=None),
         )
 
-    monkeypatch.setattr("pandrator.web.subtitle_evidence.transcribe_audio_evidence", audio_boundary)
+    monkeypatch.setattr(
+        "pandrator.web.subtitles.subtitle_evidence.transcribe_audio_evidence", audio_boundary
+    )
     successful_id, _ = admit(case, routes=["audio_llm"], audio_model_ids=[model_id])
     work(case)
     final = record(case, successful_id)
@@ -688,7 +690,7 @@ def _running_render(case):
 
 
 def test_evidence_runs_beside_a_render_in_its_session_on_the_delivery_lane(case):
-    from pandrator.web.job_handler_domains import DELIVERY_LANE_JOB_KINDS
+    from pandrator.web.workflow.job_handler_domains import DELIVERY_LANE_JOB_KINDS
 
     render, _claimed = _running_render(case)
     evidence_id, _job_id = admit(case)
@@ -780,7 +782,9 @@ def test_cancelled_audio_model_request_ends_the_evidence_job_cancelled(case, mon
         path.write_bytes(b"RIFF synthetic clip")
         return str(path)
 
-    monkeypatch.setattr("pandrator.web.subtitle_evidence.extract_audio_excerpt", make_clip)
+    monkeypatch.setattr(
+        "pandrator.web.subtitles.subtitle_evidence.extract_audio_excerpt", make_clip
+    )
 
     def cancelled_audio(*_args, **kwargs):
         cancel_event = kwargs.get("cancel_event")
@@ -789,7 +793,7 @@ def test_cancelled_audio_model_request_ends_the_evidence_job_cancelled(case, mon
         raise InterruptedError("The language model request was cancelled.")
 
     monkeypatch.setattr(
-        "pandrator.web.subtitle_evidence.transcribe_audio_evidence",
+        "pandrator.web.subtitles.subtitle_evidence.transcribe_audio_evidence",
         cancelled_audio,
     )
     work(case)
@@ -855,7 +859,9 @@ def test_failed_audio_model_request_keeps_its_spent_usage(case, monkeypatch):
         path.write_bytes(b"RIFF synthetic clip")
         return str(path)
 
-    monkeypatch.setattr("pandrator.web.subtitle_evidence.extract_audio_excerpt", make_clip)
+    monkeypatch.setattr(
+        "pandrator.web.subtitles.subtitle_evidence.extract_audio_excerpt", make_clip
+    )
     partial = ChatCompletionResult(
         model="openai/synthetic-audio",
         usage={
@@ -874,7 +880,9 @@ def test_failed_audio_model_request_keeps_its_spent_usage(case, monkeypatch):
             result=partial,
         )
 
-    monkeypatch.setattr("pandrator.web.subtitle_evidence.transcribe_audio_evidence", refused)
+    monkeypatch.setattr(
+        "pandrator.web.subtitles.subtitle_evidence.transcribe_audio_evidence", refused
+    )
     work(case)
     failed = record(case, evidence_id).candidates_json[0]
     assert failed["status"] == "failed"
@@ -940,7 +948,9 @@ def test_cancelled_audio_model_request_keeps_its_spent_usage(case, monkeypatch):
         path.write_bytes(b"RIFF synthetic clip")
         return str(path)
 
-    monkeypatch.setattr("pandrator.web.subtitle_evidence.extract_audio_excerpt", make_clip)
+    monkeypatch.setattr(
+        "pandrator.web.subtitles.subtitle_evidence.extract_audio_excerpt", make_clip
+    )
     partial = ChatCompletionResult(
         model="openai/synthetic-audio",
         usage={
@@ -964,7 +974,7 @@ def test_cancelled_audio_model_request_keeps_its_spent_usage(case, monkeypatch):
         raise error
 
     monkeypatch.setattr(
-        "pandrator.web.subtitle_evidence.transcribe_audio_evidence",
+        "pandrator.web.subtitles.subtitle_evidence.transcribe_audio_evidence",
         cancelled_with_usage,
     )
     work(case)

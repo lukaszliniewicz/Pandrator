@@ -10,13 +10,12 @@ import pytest
 from sqlalchemy import event, func, select
 
 from pandrator.runtime import DataPaths
-from pandrator.web import source_management as source
 from pandrator.web.access import source_management_policy as policy
 from pandrator.web.access.contracts import AccessDenied, WorkspaceNotFound
 from pandrator.web.access.session_policy import SessionNotFound
 from pandrator.web.accounts.execution_actor import execution_actor_scope
 from pandrator.web.accounts.models import WorkspaceMembership
-from pandrator.web.models import (
+from pandrator.web.db.models import (
     ApiToken,
     Artifact,
     OutcomePlan,
@@ -27,8 +26,9 @@ from pandrator.web.models import (
     utcnow,
 )
 from pandrator.web.projects.models import Project, ProjectMembership
-from pandrator.web.sessions import SessionService
-from pandrator.web.source_library import SourceLibraryService
+from pandrator.web.sessions.sessions import SessionService
+from pandrator.web.sources import source_management as source
+from pandrator.web.sources.source_library import SourceLibraryService
 from tests.test_job_access_policy import _context
 from tests.test_job_access_policy import block_network_attempts as block_network_attempts
 from tests.test_job_access_policy import case as case

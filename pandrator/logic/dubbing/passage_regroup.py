@@ -271,7 +271,7 @@ def select_second_pass(
 
     The web run list passes snapshots narrowed to the keys read here; a new
     key read here must join ``COMPACT_RUN_SNAPSHOT_KEYS`` in
-    ``pandrator.web.generation_history_reads``.
+    ``pandrator.web.generation.generation_history_reads``.
     """
 
     wanted, skipped = _second_pass_decision(

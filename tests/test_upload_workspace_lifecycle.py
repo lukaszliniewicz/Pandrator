@@ -14,10 +14,12 @@ from alembic.config import Config
 from sqlalchemy import select
 
 from pandrator.runtime import DataPaths
-from pandrator.web import uploads as uploads_module
-from pandrator.web.artifacts import ArtifactService
-from pandrator.web.database import Database, sqlite_url
-from pandrator.web.models import (
+from pandrator.web.artifacts import uploads as uploads_module
+from pandrator.web.artifacts.artifacts import ArtifactService
+from pandrator.web.artifacts.upload_activity import UploadBusy, upload_activity
+from pandrator.web.artifacts.uploads import ChunkUploadService
+from pandrator.web.db.database import Database, sqlite_url
+from pandrator.web.db.models import (
     Artifact,
     SessionRecord,
     SourceAsset,
@@ -26,10 +28,8 @@ from pandrator.web.models import (
     utcnow,
 )
 from pandrator.web.projects.identity import initial_personal_workspace
-from pandrator.web.sessions import SessionService
-from pandrator.web.source_library import SourceLibraryService
-from pandrator.web.upload_activity import UploadBusy, upload_activity
-from pandrator.web.uploads import ChunkUploadService
+from pandrator.web.sessions.sessions import SessionService
+from pandrator.web.sources.source_library import SourceLibraryService
 from tests.web_test_support import prepare_web_test_data_root
 
 CHUNK_SIZE = 1024 * 1024

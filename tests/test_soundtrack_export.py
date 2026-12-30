@@ -15,10 +15,10 @@ from unittest.mock import patch
 
 from sqlalchemy import func, select
 
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.models import Artifact
-from pandrator.web.soundtrack_export import (
+from pandrator.web.db.models import Artifact
+from pandrator.web.exports.soundtrack_export import (
     ensure_soundtrack_master,
     export_soundtrack_file,
     probe_soundtrack_media,
@@ -134,7 +134,7 @@ class SoundtrackExportTests(unittest.TestCase):
         # The recording is an earlier export made from translation A and the
         # speech comes from B. A dubbed master plays only B's speech; a source
         # master plays only the recording, so it keeps A.
-        from pandrator.web.models import Artifact
+        from pandrator.web.db.models import Artifact
 
         def register_translation(name):
             path = self.services.paths.uploads / name
@@ -179,7 +179,7 @@ class SoundtrackExportTests(unittest.TestCase):
     def test_dubbed_master_does_not_fall_back_to_the_recording_translation(self):
         # The recording is an earlier export made from translation A and the
         # speech has no translation lineage: a dubbed or mixed master has none.
-        from pandrator.web.models import Artifact
+        from pandrator.web.db.models import Artifact
 
         path = self.services.paths.uploads / "earlier.srt"
         path.write_text("1\n00:00:00,000 --> 00:00:00,800\nHallo.\n", encoding="utf-8")
@@ -222,8 +222,8 @@ class SoundtrackExportTests(unittest.TestCase):
         the recording through a dub, and the recording stays a provenance
         ancestor of every media output.
         """
-        from pandrator.web.artifact_lineage import translation_lineage
-        from pandrator.web.models import ArtifactEdge
+        from pandrator.web.artifacts.artifact_lineage import translation_lineage
+        from pandrator.web.db.models import ArtifactEdge
 
         database = self.services.database
 
@@ -413,7 +413,7 @@ class SoundtrackExportTests(unittest.TestCase):
         self.assertFalse(real_video["hdr"])
 
     def test_probe_marks_hdr_video_for_the_standard_colour_depth_notice(self):
-        from pandrator.web.export_video import HDR_STANDARD_DEPTH_NOTE
+        from pandrator.web.exports.export_video import HDR_STANDARD_DEPTH_NOTE
 
         path = Path(self.temp.name) / "hdr.mkv"
         subprocess.run(
@@ -658,7 +658,7 @@ class SoundtrackExportTests(unittest.TestCase):
         self._assert_source_soundtrack(self.services.paths.managed_path(masters[0].relative_path))
 
     def test_legacy_master_key_is_not_reused_for_source_but_is_for_mixed_mp4(self):
-        from pandrator.web.soundtrack_export import MIX_KEYS, SAMPLE_RATE
+        from pandrator.web.exports.soundtrack_export import MIX_KEYS, SAMPLE_RATE
 
         samples = 3 * SAMPLE_RATE
         for mode in ("source", "mixed"):

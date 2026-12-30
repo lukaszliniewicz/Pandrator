@@ -4,17 +4,17 @@ import unittest
 from unittest import mock
 
 from pandrator.logic.llm_handler import ModelDiscoveryResult
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.accounts.identity import initial_personal_workspace
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.credentials import (
+from pandrator.web.credentials.credentials import (
     hydrate_stt_settings,
     secret_file_reference,
     shared_provider_credential_key,
     stt_service_credential_key,
 )
-from pandrator.web.models import StoredCredential
-from pandrator.web.provider_settings import build_llm_settings
+from pandrator.web.db.models import StoredCredential
+from pandrator.web.providers.provider_settings import build_llm_settings
 from tests.web_test_support import prepare_web_test_data_root
 
 

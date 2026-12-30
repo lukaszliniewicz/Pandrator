@@ -15,28 +15,28 @@ import pytest
 from sqlalchemy import event, select
 
 from pandrator.runtime import DataPaths
-from pandrator.web import upload_publication, uploads
 from pandrator.web.access.contracts import AccessDenied, ProjectAction
 from pandrator.web.access.upload_policy import (
     require_upload_lookup_workspace,
     require_upload_maintenance_access,
 )
+from pandrator.web.accounts.auth import AuthService
 from pandrator.web.accounts.auth_models import UserCredential
 from pandrator.web.accounts.credential_resources import CredentialResources
 from pandrator.web.accounts.execution_actor import HostActor, UserActor, execution_actor_scope
 from pandrator.web.accounts.identity import initial_personal_workspace
 from pandrator.web.accounts.models import User, Workspace, WorkspaceMembership
-from pandrator.web.artifacts import ArtifactService
-from pandrator.web.auth import AuthService
-from pandrator.web.database import Database
-from pandrator.web.job_execution import current_job_lease
-from pandrator.web.jobs import JobQueue
-from pandrator.web.model_base import new_id, utcnow
-from pandrator.web.models import ApiToken, Artifact, SourceAsset, UploadSessionRecord
+from pandrator.web.artifacts import upload_publication, uploads
+from pandrator.web.artifacts.artifacts import ArtifactService
+from pandrator.web.artifacts.uploads import ChunkUploadService
+from pandrator.web.db.database import Database
+from pandrator.web.db.job_execution import current_job_lease
+from pandrator.web.db.model_base import new_id, utcnow
+from pandrator.web.db.models import ApiToken, Artifact, SourceAsset, UploadSessionRecord
+from pandrator.web.jobs.jobs import JobQueue
 from pandrator.web.projects.models import ProjectMembership
-from pandrator.web.sessions import SessionService
-from pandrator.web.source_library import SourceLibraryService
-from pandrator.web.uploads import ChunkUploadService
+from pandrator.web.sessions.sessions import SessionService
+from pandrator.web.sources.source_library import SourceLibraryService
 from tests.web_test_support import prepare_web_test_data_root
 
 SCOPES = frozenset({"app.read", "app.write"})

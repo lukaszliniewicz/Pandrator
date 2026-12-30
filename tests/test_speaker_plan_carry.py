@@ -15,16 +15,12 @@ from unittest.mock import patch
 import pytest
 from sqlalchemy import select, text
 
-from pandrator.web import models as m
-from pandrator.web import (
-    performance_entries,
-    performance_plans,
-    plan_blocks,
-    speech_plan_context,
-)
-from pandrator.web.block_successors import own_blocks
-from pandrator.web.performance_validity import plan_validity
-from pandrator.web.speech_plan_context import plan_signature_parts
+from pandrator.web.cast import plan_blocks
+from pandrator.web.db import models as m
+from pandrator.web.plans import performance_entries, performance_plans, speech_plan_context
+from pandrator.web.plans.block_successors import own_blocks
+from pandrator.web.plans.performance_validity import plan_validity
+from pandrator.web.plans.speech_plan_context import plan_signature_parts
 from tests.test_performance_plans import adopt, create, get
 from tests.test_performance_plans import case as case  # noqa: F401
 

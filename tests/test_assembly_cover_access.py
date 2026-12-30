@@ -9,8 +9,8 @@ from pandrator.web.access.assembly_input_policy import require_assembly_cover
 from pandrator.web.access.contracts import AccessDenied
 from pandrator.web.accounts.execution_actor import execution_actor_scope
 from pandrator.web.accounts.models import User, WorkspaceMembership
-from pandrator.web.model_base import new_id
-from pandrator.web.models import Artifact
+from pandrator.web.db.model_base import new_id
+from pandrator.web.db.models import Artifact
 from pandrator.web.projects.models import Project
 from tests.test_generation_execution_policy import case as case
 from tests.test_generation_execution_policy import credential

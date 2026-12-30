@@ -14,8 +14,8 @@ from unittest.mock import patch
 import pytest
 from sqlalchemy import func, select
 
-from pandrator.web import models as m
-from pandrator.web import performance_plans as plans
+from pandrator.web.db import models as m
+from pandrator.web.plans import performance_plans as plans
 from tests.test_generation_cast_runtime import seed_cast
 from tests.test_performance_plans import case as performance_case
 
@@ -72,7 +72,7 @@ def _records(*, second_marked):
 
 def _generate(case, artifact, generated=None):
     """Run the live reviewable stage from the test's own source artifact."""
-    from pandrator.web.workflow_generation_start import run_reviewable_generation
+    from pandrator.web.generation.workflow_generation_start import run_reviewable_generation
 
     services = case["services"]
     handlers = services["workflow_handlers"]
@@ -175,7 +175,7 @@ def test_a_source_stored_from_new_text_is_refused_with_the_one_message(case):
 
 
 def test_the_reviewable_stage_refuses_a_split_of_the_adopted_revision(case):
-    from pandrator.web.workflow_generation_start import run_reviewable_generation
+    from pandrator.web.generation.workflow_generation_start import run_reviewable_generation
 
     adopted, _xml = seed_cast(case)
     services = case["services"]
@@ -226,14 +226,15 @@ def test_the_reviewable_stage_refuses_a_split_of_the_adopted_revision(case):
         pass
 
     with patch(
-        "pandrator.web.speech_plan_workspace.freeze_speech_snapshot", side_effect=PastTheGuard()
+        "pandrator.web.plans.speech_plan_workspace.freeze_speech_snapshot",
+        side_effect=PastTheGuard(),
     ):
         with pytest.raises(PastTheGuard):
             run({**SETTINGS, "casting_enabled": False})
 
 
 def test_the_stage_passes_once_the_revision_is_acknowledged(case):
-    from pandrator.web.workflow_generation_start import run_reviewable_generation
+    from pandrator.web.generation.workflow_generation_start import run_reviewable_generation
 
     adopted, _xml = seed_cast(case)
     services = case["services"]

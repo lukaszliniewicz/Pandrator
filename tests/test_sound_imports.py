@@ -13,15 +13,15 @@ from alembic.config import Config
 from sqlalchemy import select
 
 from pandrator.runtime import DataPaths
-from pandrator.web import audio_imports
-from pandrator.web.artifacts import ArtifactService
-from pandrator.web.database import Database, sqlite_url
-from pandrator.web.models import Artifact, SoundVariant
-from pandrator.web.sound_imports import (
+from pandrator.web.artifacts.artifacts import ArtifactService
+from pandrator.web.db.database import Database, sqlite_url
+from pandrator.web.db.models import Artifact, SoundVariant
+from pandrator.web.sounds.sound_imports import (
     cleanup_prepared_import,
     import_in_session,
     prepare_import,
 )
+from pandrator.web.voices import audio_imports
 
 
 @pytest.fixture

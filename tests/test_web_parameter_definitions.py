@@ -4,12 +4,12 @@ import json
 
 import pytest
 
-from pandrator.web.parameter_definitions import (
+from pandrator.web.settings.parameter_definitions import (
     DOCUMENTED_SECTIONS,
     PARAMETER_DEFINITIONS,
     describe_parameters,
 )
-from pandrator.web.settings_policy import BUILTIN_DEFAULTS, SETTING_SECTIONS
+from pandrator.web.settings.settings_policy import BUILTIN_DEFAULTS, SETTING_SECTIONS
 
 
 def _items(**filters):
@@ -154,10 +154,12 @@ def test_every_builtin_default_is_described_and_read():
     import ast
     from pathlib import Path
 
-    from pandrator.web.settings_policy import RUNTIME_SETTING_ALIASES
+    from pandrator.web.settings.settings_policy import RUNTIME_SETTING_ALIASES
 
     root = Path(__file__).resolve().parents[1]
-    source = ast.parse((root / "pandrator/web/settings_policy.py").read_text(encoding="utf-8"))
+    source = ast.parse(
+        (root / "pandrator/web/settings/settings_policy.py").read_text(encoding="utf-8")
+    )
     skip_ranges = []
     for node in source.body:
         target = getattr(node, "target", None) or (getattr(node, "targets", [None])[0])
@@ -168,7 +170,7 @@ def test_every_builtin_default_is_described_and_read():
     for path in sorted(root.glob("pandrator*/**/*.py")):
         relative = path.relative_to(root).as_posix()
         if (
-            relative == "pandrator/web/parameter_definitions.py"
+            relative == "pandrator/web/settings/parameter_definitions.py"
             or relative.startswith("tests/")
             or "/tests/" in relative
         ):
@@ -195,7 +197,7 @@ def test_every_builtin_default_is_described_and_read():
                 name = node.arg
             if not name:
                 continue
-            if relative == "pandrator/web/settings_policy.py" and any(
+            if relative == "pandrator/web/settings/settings_policy.py" and any(
                 start <= node.lineno <= end for start, end in skip_ranges
             ):
                 continue

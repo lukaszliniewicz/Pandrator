@@ -8,16 +8,16 @@ from sqlalchemy import event
 
 from pandrator.web.accounts.identity import initial_personal_workspace
 from pandrator.web.accounts.models import Workspace
-from pandrator.web.database import Database
-from pandrator.web.models import (
+from pandrator.web.db.database import Database
+from pandrator.web.db.models import (
     OutcomePlan,
     SessionRecord,
     SessionSetting,
     WorkspaceSetting,
 )
-from pandrator.web.sessions import SessionService
-from pandrator.web.settings_policy import BUILTIN_DEFAULTS, stable_hash
-from pandrator.web.workspace_settings import WorkspaceSettingsService
+from pandrator.web.sessions.sessions import SessionService
+from pandrator.web.settings.settings_policy import BUILTIN_DEFAULTS, stable_hash
+from pandrator.web.settings.workspace_settings import WorkspaceSettingsService
 from tests.test_settings_workspace_scope import (
     SettingsCase,
     seed_workspace_setting,

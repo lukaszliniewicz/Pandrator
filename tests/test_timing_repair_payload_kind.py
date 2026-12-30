@@ -7,10 +7,10 @@ from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest import mock
 
-from pandrator.web.generation_history_reads import GenerationHistoryReader
-from pandrator.web.generation_run_history import GenerationRunHistory
-from pandrator.web.usage import usage_summary
-from pandrator.web.workspace import GenerationService
+from pandrator.web.generation.generation_history_reads import GenerationHistoryReader
+from pandrator.web.generation.generation_run_history import GenerationRunHistory
+from pandrator.web.generation.workspace import GenerationService
+from pandrator.web.jobs.usage import usage_summary
 
 
 def _child(

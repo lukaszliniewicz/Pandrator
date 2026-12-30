@@ -17,16 +17,16 @@ from sqlalchemy import delete, event, select, update
 from sqlalchemy.orm import Session
 
 from pandrator.logic import tts_handler
-from pandrator.web import credentials
 from pandrator.web.accounts.models import Workspace
-from pandrator.web.database import Database
-from pandrator.web.generation_speech_connections import (
+from pandrator.web.credentials import credentials
+from pandrator.web.db.database import Database
+from pandrator.web.db.models import StoredCredential, WorkspaceSetting
+from pandrator.web.generation.generation_speech_connections import (
     GenerationSpeechConnection,
     capture_generation_speech_connection,
     require_generation_speech_connection,
 )
-from pandrator.web.models import StoredCredential, WorkspaceSetting
-from pandrator.web.tts_catalogue_service import TtsCatalogueService
+from pandrator.web.providers.tts_catalogue_service import TtsCatalogueService
 from tests.web_test_support import prepare_web_test_data_root
 
 MODEL = "gemini-3.8-flash-tts"

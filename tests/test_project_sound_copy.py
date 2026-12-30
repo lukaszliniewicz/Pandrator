@@ -10,15 +10,15 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import event, select
 
-from pandrator.web import models as m
 from pandrator.web.access.artifact_policy import require_artifact_access
 from pandrator.web.access.contracts import AccessContext, ProjectAction
 from pandrator.web.access.current_session_policy import require_current_session_access
 from pandrator.web.accounts.execution_actor import actor_from_principal, execution_actor_scope
-from pandrator.web.jobs import Worker
-from pandrator.web.projects import copy_jobs
-from pandrator.web.projects.copy_sound import COPIED_SOUND_KEY, SOUND_FAMILIES
-from pandrator.web.projects.copy_sound_capture import capture_current_sounds
+from pandrator.web.db import models as m
+from pandrator.web.jobs.jobs import Worker
+from pandrator.web.project_copy import copy_jobs
+from pandrator.web.project_copy.copy_sound import COPIED_SOUND_KEY, SOUND_FAMILIES
+from pandrator.web.project_copy.copy_sound_capture import capture_current_sounds
 from tests.project_copy_test_support import seed_copy_model
 from tests.test_account_authentication_integration import current_browser_principal
 from tests.test_evidence_access_routes import body, headers

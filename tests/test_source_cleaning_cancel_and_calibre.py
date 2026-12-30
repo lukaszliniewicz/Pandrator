@@ -18,9 +18,9 @@ import pytest
 
 from pandrator.logic import file_handler, source_cleaning
 from pandrator.logic.source_cleaning.models import PhaseResult, PipelineResult
-from pandrator.web import models as m
 from pandrator.web.accounts.execution_actor import execution_actor_scope
-from pandrator.web.workflow_source_cleaning import clean_source
+from pandrator.web.db import models as m
+from pandrator.web.sources.workflow_source_cleaning import clean_source
 from tests.test_account_authentication_integration import case as case  # noqa: F401
 from tests.test_provider_workspace_access import no_network as no_network  # noqa: F401
 from tests.test_source_cleaning_workspace_access import (
@@ -176,7 +176,7 @@ def test_agentic_cleaning_stores_a_pipeline_summary_not_tool_observations(librar
     )
     monkeypatch.setattr(source_cleaning, "run_cleaning_pipeline", Mock(return_value=pipeline))
     monkeypatch.setattr(
-        "pandrator.web.provider_settings.build_llm_settings",
+        "pandrator.web.providers.provider_settings.build_llm_settings",
         Mock(return_value=(SimpleNamespace(), "synthetic")),
     )
     with execution_actor_scope(None):

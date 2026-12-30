@@ -7,10 +7,10 @@ from pydantic import ValidationError
 
 from pandrator.logic import tts_handler
 from pandrator.logic.audiobook_chunking import audiobook_chunk_budget
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.generation_audio_identity import _material_settings
-from pandrator.web.schemas import TtsVoicePreviewRequest
+from pandrator.web.http.schemas import TtsVoicePreviewRequest
+from pandrator.web.plans.generation_audio_identity import _material_settings
 from pandrator_mcp.schemas.voice_lifecycle import AuditionVoiceInput
 from tests.web_test_support import prepare_web_test_data_root
 

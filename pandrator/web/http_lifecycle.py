@@ -25,12 +25,6 @@ from werkzeug.exceptions import HTTPException
 
 from pandrator.logic.model_acquisition import ModelAcquisitionDenied
 
-from .abandoned_requests import (
-    RequestAbandoned,
-    bind_disconnect_probe,
-    reset_disconnect_probe,
-    watches_disconnect,
-)
 from .access.artifact_policy import ArtifactNotFound
 from .access.contracts import AccessContext, AccessDenied, ProjectNotFound, WorkspaceNotFound
 from .access.local_tools_policy import sees_the_host
@@ -38,24 +32,30 @@ from .access.route_resources import is_project_route, require_route_access
 from .access.session_policy import SessionNotFound
 from .accounts.actor_authorization import ActorAuthorizationDenied
 from .accounts.administration import AdministratorRequired, require_administrator_actor
+from .accounts.auth import NetworkZone, Principal
 from .accounts.execution_actor import UserActor, actor_from_principal, current_execution_actor
 from .accounts.model_acquisition import model_acquisition_for_actor
 from .application_services import ApplicationServices
-from .auth import NetworkZone, Principal
-from .connection_fields import ConnectionScopeDenied
-from .credentials import contains_inline_secret
-from .database import current_write_scope, database_problem, is_sqlite_busy
-from .guest_run_choices import require_guest_run_choices
-from .host_details import HOST_DETAIL_ENDPOINTS, without_host_details
-from .inline_settings_reach import require_inline_session_reach
-from .public_links.contracts import ProjectLinkContext, PublicLinkError
-from .request_errors import (
+from .artifacts.upload_activity import InsufficientStorage, UploadBusy
+from .credentials.credentials import contains_inline_secret
+from .db.database import current_write_scope, database_problem, is_sqlite_busy
+from .http.abandoned_requests import (
+    RequestAbandoned,
+    bind_disconnect_probe,
+    reset_disconnect_probe,
+    watches_disconnect,
+)
+from .http.host_details import HOST_DETAIL_ENDPOINTS, without_host_details
+from .http.request_errors import (
     IMPOSSIBLE_RESPONSE_MESSAGE,
     not_found_response,
     validation_error_message,
 )
-from .review_holds import ReviewHoldActive
-from .upload_activity import InsufficientStorage, UploadBusy
+from .jobs.review_holds import ReviewHoldActive
+from .public_links.contracts import ProjectLinkContext, PublicLinkError
+from .settings.connection_fields import ConnectionScopeDenied
+from .settings.guest_run_choices import require_guest_run_choices
+from .workflow.inline_settings_reach import require_inline_session_reach
 
 ViewFunction = TypeVar("ViewFunction", bound=Callable[..., Any])
 # Flask reuses the app context (and therefore ``g``) for nested request
@@ -329,7 +329,7 @@ class ApiGuards:
             request.headers.get("X-Pandrator-Project-Link") is not None
             or "project_link_id" in request.args
         ):
-            from .public_link_http import selector
+            from .public_links.public_link_http import selector
 
             try:
                 link_id = selector(request)
@@ -341,7 +341,7 @@ class ApiGuards:
             if header:
                 g.principal = None
                 return None
-            from .public_link_http import cookie_name, request_allowed
+            from .public_links.public_link_http import cookie_name, request_allowed
 
             links = self.app.extensions.get("pandrator_public_links")
             raw = request.cookies.get(cookie_name(link_id), "")
@@ -575,7 +575,7 @@ class ApiGuards:
             PrivateWorkAction,
             private_job_visibility_clause,
         )
-        from .models import Job
+        from .db.models import Job
 
         action = PrivateWorkAction.READ
         if "app.run" in scopes:
@@ -665,7 +665,7 @@ class ApiGuards:
             }:
                 shared = getattr(g, "project_link_context", None)
                 if shared is not None:
-                    from .public_link_http import csrf_valid
+                    from .public_links.public_link_http import csrf_valid
 
                     if not csrf_valid(shared, request.headers.get("X-CSRF-Token", "")):
                         return self.error_response(

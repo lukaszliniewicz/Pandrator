@@ -20,10 +20,10 @@ from sqlalchemy import func, select
 
 from pandrator.runtime import DataPaths, startup_status
 
-from . import block_content as _block_content  # noqa: F401  (keeps each block's content hash)
-from .artifacts import ArtifactService
-from .database import SCHEMA_HEAD, Database, revision_known, upgrade_database
-from .models import (
+from .artifacts.artifacts import ArtifactService
+from .db import block_content as _block_content  # noqa: F401  (keeps each block's content hash)
+from .db.database import SCHEMA_HEAD, Database, revision_known, upgrade_database
+from .db.models import (
     Artifact,
     AudioTake,
     Document,
@@ -38,7 +38,7 @@ from .models import (
     new_id,
 )
 from .projects.identity import create_session_project
-from .sound_project_revisions import activate_speech_revision
+from .sounds.sound_project_revisions import activate_speech_revision
 
 MIGRATION_VERSION = 1
 GENERATION_PROMOTION_VERSION = 1

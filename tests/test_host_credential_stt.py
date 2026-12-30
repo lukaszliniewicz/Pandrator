@@ -8,8 +8,8 @@ from unittest.mock import MagicMock
 import pytest
 
 from pandrator.logic.dubbing import cloud_stt
-from pandrator.web import credentials
-from pandrator.web.credential_identity import credential_namespace
+from pandrator.web.credentials import credentials
+from pandrator.web.ownership.credential_identity import credential_namespace
 from tests.test_host_credential_policy import HostPolicyCase
 from tests.test_host_credential_policy import host_case as host_case
 

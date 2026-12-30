@@ -13,7 +13,8 @@ import pytest
 from flask import Flask, Request, request
 from sqlalchemy import func, select
 
-from pandrator.web.account_routes import register_account_routes
+from pandrator.web.accounts.account_routes import register_account_routes
+from pandrator.web.accounts.auth import LoginThrottle, check_sign_in_password
 from pandrator.web.accounts.auth_contracts import PrincipalKind
 from pandrator.web.accounts.auth_models import (
     BrowserAuthSession,
@@ -25,11 +26,10 @@ from pandrator.web.accounts.execution_actor import HostActor, current_execution_
 from pandrator.web.accounts.models import User, Workspace, WorkspaceMembership
 from pandrator.web.accounts.passwords import hash_password
 from pandrator.web.application_services import ApplicationServices
-from pandrator.web.auth import LoginThrottle, check_sign_in_password
+from pandrator.web.db.model_base import utcnow
+from pandrator.web.db.models import ApiIdempotency, ApiToken, AuditEvent
+from pandrator.web.http.route_context import RouteContext
 from pandrator.web.http_lifecycle import ApiGuards
-from pandrator.web.model_base import utcnow
-from pandrator.web.models import ApiIdempotency, ApiToken, AuditEvent
-from pandrator.web.route_context import RouteContext
 
 _ADMIN_SCOPES = frozenset({"app.admin"})
 _READ_SCOPES = frozenset({"app.read"})

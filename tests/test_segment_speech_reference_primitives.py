@@ -11,11 +11,30 @@ import pytest
 from sqlalchemy import event, func, insert, select
 from sqlalchemy.orm import Session
 
-from pandrator.web import plan_blocks, speech_inputs
-from pandrator.web import project_speech_reference_capture as capture_module
-from pandrator.web import project_speech_references as store
 from pandrator.web.access.contracts import AccessDenied
-from pandrator.web.models import (
+from pandrator.web.cast import plan_blocks, speech_inputs
+from pandrator.web.cast import project_speech_reference_capture as capture_module
+from pandrator.web.cast import project_speech_references as store
+from pandrator.web.cast.project_speech_reference_capture import (
+    ProjectSpeechReferenceCapture,
+    capture_project_speech_reference,
+    prepare_project_speech_reference,
+    publish_project_speech_reference,
+)
+from pandrator.web.cast.project_speech_references import (
+    clone_segment_speech_references,
+    get_project_speech_reference,
+    list_project_speech_references,
+    put_project_speech_reference,
+    segment_speech_reference_identity,
+    speech_reference_selector,
+    speech_reference_selector_hash,
+)
+from pandrator.web.cast.speech_input_contracts import (
+    SpeechInputError,
+    SpeechInputOwner,
+)
+from pandrator.web.db.models import (
     AppSetting,
     Artifact,
     ArtifactEdge,
@@ -27,28 +46,9 @@ from pandrator.web.models import (
     VoiceSample,
     Workspace,
 )
-from pandrator.web.project_speech_reference_capture import (
-    ProjectSpeechReferenceCapture,
-    capture_project_speech_reference,
-    prepare_project_speech_reference,
-    publish_project_speech_reference,
-)
-from pandrator.web.project_speech_references import (
-    clone_segment_speech_references,
-    get_project_speech_reference,
-    list_project_speech_references,
-    put_project_speech_reference,
-    segment_speech_reference_identity,
-    speech_reference_selector,
-    speech_reference_selector_hash,
-)
 from pandrator.web.projects.identity import create_session_project
 from pandrator.web.projects.speech_reference_models import ProjectSpeechReference
-from pandrator.web.settings_policy import RevisionConflict
-from pandrator.web.speech_input_contracts import (
-    SpeechInputError,
-    SpeechInputOwner,
-)
+from pandrator.web.settings.settings_policy import RevisionConflict
 from tests.test_retained_speech_inputs import Harness
 from tests.test_retained_speech_inputs import harness as harness
 

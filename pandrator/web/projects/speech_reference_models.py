@@ -16,7 +16,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
-from ..model_base import Base, utcnow
+from ..db.model_base import Base, utcnow
 
 
 class ProjectSpeechReference(Base):

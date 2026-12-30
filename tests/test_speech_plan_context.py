@@ -10,14 +10,14 @@ from __future__ import annotations
 import pytest
 from sqlalchemy import select
 
-from pandrator.web import models as m
-from pandrator.web.database import Database, upgrade_database
-from pandrator.web.projects.identity import create_session_project
-from pandrator.web.speech_plan_context import (
+from pandrator.web.db import models as m
+from pandrator.web.db.database import Database, upgrade_database
+from pandrator.web.plans.speech_plan_context import (
     context_sizes,
     semantic_context_units,
     semantic_context_window,
 )
+from pandrator.web.projects.identity import create_session_project
 
 # The ordinal of the block the revision removed, so its neighbours skip it.
 REMOVED = 3
@@ -235,7 +235,7 @@ def test_a_page_reads_its_window_in_a_fixed_number_of_selects(long_revision):
 
 
 def test_plan_signature_includes_an_edit_that_is_not_flushed_yet(revision):
-    from pandrator.web.speech_plan_context import plan_signature
+    from pandrator.web.plans.speech_plan_context import plan_signature
 
     session, revision_id = revision
     before = plan_signature(session, revision_id)

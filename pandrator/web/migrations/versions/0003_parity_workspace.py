@@ -3,8 +3,8 @@
 import sqlalchemy as sa
 from alembic import op
 
-from pandrator.web.block_table_history import BLOCK_TABLE, metadata_before_0090
-from pandrator.web.models import Base
+from pandrator.web.db.block_table_history import BLOCK_TABLE, metadata_before_0090
+from pandrator.web.db.models import Base
 
 revision = "0003_parity_workspace"
 down_revision = "0002_training_runs"

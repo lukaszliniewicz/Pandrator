@@ -21,7 +21,7 @@ from pandrator.logic.tts_service_catalogue import (
     get_service_config,
     resolve_openai_audio_endpoint,
 )
-from pandrator.web.tts_providers import AudioCppAdapter
+from pandrator.web.providers.tts_providers import AudioCppAdapter
 
 
 def _voice_id_values(family: str) -> list[str]:

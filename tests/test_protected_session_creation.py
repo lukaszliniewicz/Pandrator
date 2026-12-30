@@ -20,16 +20,16 @@ from sqlalchemy.orm import Session
 from werkzeug.test import TestResponse
 
 from pandrator.runtime import DataPaths
+from pandrator.web.accounts.auth import AuthService, BootstrapTokenStore
 from pandrator.web.accounts.auth_models import UserCredential
 from pandrator.web.accounts.credential_resources import CredentialResources
 from pandrator.web.accounts.identity import initial_personal_workspace
 from pandrator.web.accounts.models import User, Workspace, WorkspaceMembership
 from pandrator.web.accounts.resource_grant_models import ApiTokenWorkspaceGrant
 from pandrator.web.api import create_app
-from pandrator.web.auth import AuthService, BootstrapTokenStore
-from pandrator.web.database import Database
-from pandrator.web.model_base import new_id, utcnow
-from pandrator.web.models import (
+from pandrator.web.db.database import Database
+from pandrator.web.db.model_base import new_id, utcnow
+from pandrator.web.db.models import (
     ApiIdempotency,
     ApiToken,
     Artifact,
@@ -40,14 +40,14 @@ from pandrator.web.models import (
     TranslationProject,
     TranslationProjectBranch,
 )
-from pandrator.web.project_folders import (
+from pandrator.web.http.schemas import SessionCreate
+from pandrator.web.projects.models import Project, ProjectMembership
+from pandrator.web.projects.project_folders import (
     create_project_folder,
     delete_project_folder,
     replace_folder_projects,
     set_session_project_folders,
 )
-from pandrator.web.projects.models import Project, ProjectMembership
-from pandrator.web.schemas import SessionCreate
 from tests.web_test_support import prepare_web_test_data_root
 
 WRITE_SCOPES = frozenset({"app.read", "app.write", "app.run", "app.cancel"})
@@ -1625,7 +1625,7 @@ def test_directory_collision_rolls_back_without_removing_existing_empty_director
     before_storage = _storage_snapshot(creation_case)
     credential = _api_credential(creation_case, "manager", include_team=True)
     generated = iter((new_id(), collision_key))
-    monkeypatch.setattr("pandrator.web.session_routes.new_id", lambda: next(generated))
+    monkeypatch.setattr("pandrator.web.sessions.session_routes.new_id", lambda: next(generated))
     key = "existing-empty-directory-collision" if with_idempotency else None
 
     with pytest.raises(FileExistsError):

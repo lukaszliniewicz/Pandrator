@@ -5,15 +5,15 @@ from pathlib import Path
 import pytest
 from sqlalchemy import select
 
-from pandrator.web.agentic_runs import AgenticRunStore
-from pandrator.web.artifacts import ArtifactService
-from pandrator.web.database import Database
-from pandrator.web.jobs import JobQueue
-from pandrator.web.models import AgentRun, AgentStep, Job
-from pandrator.web.outcome_plans import OutcomePlanService
-from pandrator.web.sessions import SessionService
-from pandrator.web.subtitle_sources import adopt_subtitle_source_in_session
-from pandrator.web.workflows import WorkflowService
+from pandrator.web.artifacts.artifacts import ArtifactService
+from pandrator.web.db.database import Database
+from pandrator.web.db.models import AgentRun, AgentStep, Job
+from pandrator.web.jobs.agentic_runs import AgenticRunStore
+from pandrator.web.jobs.jobs import JobQueue
+from pandrator.web.sessions.sessions import SessionService
+from pandrator.web.settings.outcome_plans import OutcomePlanService
+from pandrator.web.subtitles.subtitle_sources import adopt_subtitle_source_in_session
+from pandrator.web.workflow.workflows import WorkflowService
 from tests.web_test_support import prepare_agent_resume, prepare_web_test_data_root
 
 

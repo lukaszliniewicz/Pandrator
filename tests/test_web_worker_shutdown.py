@@ -13,10 +13,10 @@ import unittest
 from pathlib import Path
 
 from pandrator.runtime import DataPaths
-from pandrator.web.database import Database
-from pandrator.web.jobs import JobQueue
+from pandrator.web.db.database import Database
+from pandrator.web.jobs.jobs import JobQueue
+from pandrator.web.jobs.process_guard import worker_liveness_dir
 from pandrator.web.legacy_migration import import_legacy_data
-from pandrator.web.process_guard import worker_liveness_dir
 
 REPO = Path(__file__).resolve().parents[1]
 
@@ -162,7 +162,7 @@ raise SystemExit(cli.main(sys.argv[1:]))
         # A signal callback must not reacquire a lock held by its own thread.
         script = """
 import json, signal, threading
-from pandrator.web.worker_shutdown import worker_termination
+from pandrator.web.jobs.worker_shutdown import worker_termination
 stopped = threading.Event()
 previous = signal.getsignal(signal.SIGTERM)
 with worker_termination(stopped.set) as termination_requested:

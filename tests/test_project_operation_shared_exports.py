@@ -13,16 +13,16 @@ from sqlalchemy import delete, text, update
 
 from pandrator.runtime import DataPaths
 from pandrator.web.access.contracts import AccessDenied, ProjectAction, ProjectNotFound
+from pandrator.web.accounts.auth import AuthService, Principal
 from pandrator.web.accounts.auth_contracts import USER_BROWSER_SCOPES
 from pandrator.web.accounts.auth_models import UserCredential
 from pandrator.web.accounts.credential_resources import CredentialResources
 from pandrator.web.accounts.execution_actor import UserActor, actor_from_principal
 from pandrator.web.accounts.models import User, Workspace, WorkspaceMembership
 from pandrator.web.accounts.resource_grant_models import ApiTokenWorkspaceGrant
-from pandrator.web.artifacts import ArtifactService
-from pandrator.web.auth import AuthService, Principal
-from pandrator.web.database import Database
-from pandrator.web.models import (
+from pandrator.web.artifacts.artifacts import ArtifactService
+from pandrator.web.db.database import Database
+from pandrator.web.db.models import (
     ApiToken,
     Job,
     TranslationProject,
@@ -31,12 +31,12 @@ from pandrator.web.models import (
     WorkflowExecutionPlan,
     utcnow,
 )
-from pandrator.web.project_operations import (
+from pandrator.web.languages.project_operations import (
     ProjectOperationError,
     TranslationProjectOperationService,
 )
 from pandrator.web.projects.models import ProjectMembership
-from pandrator.web.sessions import SessionService
+from pandrator.web.sessions.sessions import SessionService
 from tests.web_test_support import prepare_web_test_data_root
 
 TARGET_IDENTITY = {

@@ -9,7 +9,7 @@ from unittest.mock import patch
 import pytest
 from pydantic import ValidationError
 
-from pandrator.web.artifact_selection import choose_artifact, selected_artifacts
+from pandrator.web.artifacts.artifact_selection import choose_artifact, selected_artifacts
 from pandrator_mcp.clients.application import ApplicationClient
 from pandrator_mcp.errors import PandratorMcpError
 from pandrator_mcp.schemas.sessions import PatchSubtitleCuesInput, ReplaceSubtitleTextInput

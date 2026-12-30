@@ -12,14 +12,15 @@ from pandrator.logic.speech_performance import (
     compile_performance,
     validate_annotation,
 )
-from pandrator.web import plan_blocks, speech_selection
-from pandrator.web.generation_controls import save_generation_controls
-from pandrator.web.speech_selection import (
+from pandrator.web.cast import plan_blocks
+from pandrator.web.cast.generation_controls import save_generation_controls
+from pandrator.web.plans import speech_selection
+from pandrator.web.plans.speech_selection import (
     apply_speech_selection,
     get_speech_selection_context,
     preview_speech_selection,
 )
-from pandrator.web.speech_selection_schemas import SpeechSelectionDelivery
+from pandrator.web.plans.speech_selection_schemas import SpeechSelectionDelivery
 from pandrator_mcp.schemas.audiobook import SpeechSelectionDeliveryInput
 from tests.test_performance_plans import case as case  # noqa: PLC0414
 

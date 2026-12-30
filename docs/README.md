@@ -56,53 +56,8 @@ covers assistant connections, access permissions, and workflow operations.
 
 For comparison, tools panes and draft handling, see [Reviewing and previewing work](guides/review-and-preview.md).
 
-## Releases and documentation
+## Releases
 
-[GitHub Releases](https://github.com/lukaszliniewicz/Pandrator/releases) has the
-latest downloads, checksums, and release notes. Read the
-[0.22.4 release notes](release-notes-0.22.4.md) and their [detailed changes](release-changes-0.22.4.md) for the current release.
-The [next release notes](release-notes-next.md) track further development.
-Earlier changes are described in the [0.22.3 notes](release-notes-0.22.3.md)
-and [detailed changes](release-changes-0.22.3.md), the [0.22.2 notes](release-notes-0.22.2.md)
-and [detailed changes](release-changes-0.22.2.md), the [0.22.1 notes](release-notes-0.22.1.md)
-and [detailed changes](release-changes-0.22.1.md), the [0.22.0 notes](release-notes-0.22.0.md)
-and [detailed changes](release-changes-0.22.0.md), the [0.21.3 notes](release-notes-0.21.3.md)
-and [detailed changes](release-changes-0.21.3.md), the [0.21.2 notes](release-notes-0.21.2.md),
-the [0.21.1 notes](release-notes-0.21.1.md)
-and [detailed changes](release-changes-0.21.1.md), the [0.21.0 notes](release-notes-0.21.0.md)
-and [detailed changes](release-changes-0.21.0.md), the [0.20.8 notes](release-notes-0.20.8.md)
-and [detailed changes](release-changes-0.20.8.md), the [0.20.7 notes](release-notes-0.20.7.md)
-and [detailed changes](release-changes-0.20.7.md), the [0.20.6 notes](release-notes-0.20.6.md)
-and [detailed changes](release-changes-0.20.6.md), the [0.20.5 notes](release-notes-0.20.5.md)
-and [detailed changes](release-changes-0.20.5.md), the [0.20.4 notes](release-notes-0.20.4.md)
-and [detailed changes](release-changes-0.20.4.md), the [0.20.3 notes](release-notes-0.20.3.md)
-and [detailed changes](release-changes-0.20.3.md), the [0.20.2 notes](release-notes-0.20.2.md)
-and [detailed changes](release-changes-0.20.2.md), the [0.20.1 notes](release-notes-0.20.1.md)
-and [detailed changes](release-changes-0.20.1.md), the [0.20.0 notes](release-notes-0.20.0.md)
-and [detailed changes](release-changes-0.20.0.md), the [0.19.1 notes](release-notes-0.19.1.md)
-and [detailed changes](release-changes-0.19.1.md), the [0.19.0 notes](release-notes-0.19.0.md)
-and [detailed changes](release-changes-0.19.0.md), the [0.18.3 notes](release-notes-0.18.3.md)
-and [detailed changes](release-changes-0.18.3.md), the [0.18.2 notes](release-notes-0.18.2.md)
-and [detailed changes](release-changes-0.18.2.md), the [0.18.1 notes](release-notes-0.18.1.md)
-and [detailed changes](release-changes-0.18.1.md), the [0.18.0 notes](release-notes-0.18.0.md)
-and [detailed changes](release-changes-0.18.0.md), the [0.17.0 notes](release-notes-0.17.0.md)
-and [detailed changes](release-changes-0.17.0.md), the [0.16.2 notes](release-notes-0.16.2.md)
-and [detailed changes](release-changes-0.16.2.md), the [0.16.1 notes](release-notes-0.16.1.md)
-and [detailed changes](release-changes-0.16.1.md), the [0.16.0 notes](release-notes-0.16.0.md)
-and [detailed changes](release-changes-0.16.0.md), which include the upgrade from 0.15, the [0.15.1 notes](release-notes-0.15.1.md)
-and [detailed changes](release-changes-0.15.1.md), the [0.15.0 notes](release-notes-0.15.0.md)
-and [detailed changes](release-changes-0.15.0.md), the [0.14.5 notes](release-notes-0.14.5.md)
-and [detailed changes](release-changes-0.14.5.md), the [0.14.4 notes](release-notes-0.14.4.md)
-and [detailed changes](release-changes-0.14.4.md),
-[0.14.3 notes](release-notes-0.14.3.md)
-and [detailed changes](release-changes-0.14.3.md),
-[0.14.2 notes](release-notes-0.14.2.md)
-and [detailed changes](release-changes-0.14.2.md),
-[0.14.1 notes](release-notes-0.14.1.md)
-and [detailed changes](release-changes-0.14.1.md),
-[0.13.0](release-notes-0.13.0.md)
-and [detailed changes](release-changes-0.13.0.md),
-[0.12.0](release-notes-0.12.0.md),
-[0.11.0](release-notes-0.11.0.md),
-[0.10.1](release-notes-0.10.1.md), and
-[0.10.0](release-notes-0.10.0.md) notes.
+The [changelog](../CHANGELOG.md) says what changed in the last versions.
+[GitHub Releases](https://github.com/lukaszliniewicz/Pandrator/releases) has every version with its notes,
+downloads and checksums.

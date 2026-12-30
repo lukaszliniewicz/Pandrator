@@ -22,7 +22,7 @@ from pandrator.logic.dubbing.subtitle_finalization import (
     finalize_srt_file,
 )
 from pandrator.logic.dubbing.text_units import clean_text, join_fragments
-from pandrator.web.export_subtitles import subtitle_export_diagnostics
+from pandrator.web.subtitles.export_subtitles import subtitle_export_diagnostics
 
 
 def _srt(text: str, start: int = 0, end: int = 2000) -> str:

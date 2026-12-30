@@ -17,7 +17,6 @@ from unittest.mock import patch
 import pytest
 from sqlalchemy import event, func, select
 
-from pandrator.web import models as m
 from pandrator.web.access.contracts import AccessDenied, ProjectNotFound, WorkspaceNotFound
 from pandrator.web.access.job_policy import JobNotFound
 from pandrator.web.access.session_policy import (
@@ -38,14 +37,15 @@ from pandrator.web.accounts.resource_grant_models import (
     ApiTokenWorkspaceGrant,
     AutomationClientWorkspaceGrant,
 )
-from pandrator.web.jobs import Worker
-from pandrator.web.model_base import new_id
-from pandrator.web.projects import copy_jobs as domain
+from pandrator.web.db import models as m
+from pandrator.web.db.model_base import new_id
+from pandrator.web.db.storage_admission import StoragePressure
+from pandrator.web.jobs.jobs import Worker
+from pandrator.web.project_copy import copy_jobs as domain
+from pandrator.web.project_copy.copy_jobs import ProjectCopyService, ProjectCopyWorker
+from pandrator.web.project_copy.copy_publication import copy_identity
 from pandrator.web.projects.copy_contracts import PROJECT_COPY_JOB_KIND, ProjectCopyError
-from pandrator.web.projects.copy_jobs import ProjectCopyService, ProjectCopyWorker
-from pandrator.web.projects.copy_publication import copy_identity
-from pandrator.web.pronunciations import PronunciationLibrary
-from pandrator.web.storage_admission import StoragePressure
+from pandrator.web.voices.pronunciations import PronunciationLibrary
 from tests.project_copy_test_support import (
     cached_destination_connections,
     capture_with_connections,

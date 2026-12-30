@@ -16,8 +16,8 @@ import pytest
 
 from pandrator.logic.dubbing import video_muxing
 from pandrator.logic.ffprobe_answer import read_ffprobe_json
-from pandrator.web import export_video_commands as commands
-from pandrator.web import soundtrack_export
+from pandrator.web.exports import export_video_commands as commands
+from pandrator.web.exports import soundtrack_export
 from tests import test_export_video_cleanup as cleanup
 
 _REAL_PROBE = soundtrack_export.probe_soundtrack_media
@@ -79,9 +79,12 @@ def test_all_final_render_commands_omit_chapters(mode, fallback):
     effect = [subprocess.CalledProcessError(1, ["ffmpeg"]), mock.DEFAULT] if fallback else None
     with (
         mock.patch(
-            "pandrator.web.export_video_commands.run_cancellable", side_effect=effect
+            "pandrator.web.exports.export_video_commands.run_cancellable", side_effect=effect
         ) as run,
-        mock.patch("pandrator.web.capabilities.ffmpeg_video_encoder_ids", return_value={"libx264"}),
+        mock.patch(
+            "pandrator.web.providers.capabilities.ffmpeg_video_encoder_ids",
+            return_value={"libx264"},
+        ),
         mock.patch(
             "pandrator.logic.ffmpeg_subtitles.resolve_ffmpeg_for_burned_subtitles",
             return_value="ffmpeg",
@@ -236,7 +239,7 @@ def test_invalid_final_container_is_rejected_before_publication(export_case, mea
             "probe_soundtrack_media",
             side_effect=_final_probe(export_case, measured),
         ),
-        mock.patch("pandrator.web.export_video.publish_video_export") as publish,
+        mock.patch("pandrator.web.exports.export_video.publish_video_export") as publish,
     ):
         with pytest.raises(ValueError, match=error):
             export_case.export()
@@ -252,7 +255,7 @@ def test_cancel_during_final_probe_prevents_publication(export_case):
 
     with (
         mock.patch.object(soundtrack_export, "probe_soundtrack_media", side_effect=probe),
-        mock.patch("pandrator.web.export_video.publish_video_export") as publish,
+        mock.patch("pandrator.web.exports.export_video.publish_video_export") as publish,
     ):
         with pytest.raises(InterruptedError):
             export_case.export()
@@ -455,7 +458,8 @@ def test_native_final_copy_and_soft_container_metadata(native_media, export_case
         ),
         mock.patch.object(soundtrack_export, "probe_soundtrack_media", side_effect=measured_probe),
         mock.patch(
-            "pandrator.web.export_video_commands.run_cancellable", side_effect=native_command
+            "pandrator.web.exports.export_video_commands.run_cancellable",
+            side_effect=native_command,
         ),
         mock.patch.object(export_case.database, "immediate_session", side_effect=writer),
     ):

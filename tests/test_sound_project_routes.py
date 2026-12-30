@@ -11,7 +11,7 @@ import pytest
 from sqlalchemy import func, select
 
 from pandrator.web.api import create_app
-from pandrator.web.models import (
+from pandrator.web.db.models import (
     Artifact,
     AudioTake,
     GenerationPlan,
@@ -23,7 +23,7 @@ from pandrator.web.models import (
     SessionSetting,
     SoundVariant,
 )
-from pandrator.web.sound_project_models import ProjectSoundCue, ProjectSoundPlan
+from pandrator.web.sounds.sound_project_models import ProjectSoundCue, ProjectSoundPlan
 
 
 @pytest.fixture(scope="session")
@@ -274,11 +274,11 @@ def test_mix_and_resolution_http_admission_scopes_revisions_and_replays(case, mo
         assert client.post(render_path, json=render_body, headers=headers("run")).status_code == 400
     with monkeypatch.context() as no_stale_mix_audio_work:
         no_stale_mix_audio_work.setattr(
-            "pandrator.web.sound_mix_snapshot._base_geometry",
+            "pandrator.web.sounds.sound_mix_snapshot._base_geometry",
             lambda *_args, **_kwargs: pytest.fail("stale render request inspected audio geometry"),
         )
         no_stale_mix_audio_work.setattr(
-            "pandrator.web.sound_mix_snapshot.verify_prepared_files",
+            "pandrator.web.sounds.sound_mix_snapshot.verify_prepared_files",
             lambda *_args, **_kwargs: pytest.fail("stale render request hashed audio inputs"),
         )
         stale_mix = client.post(

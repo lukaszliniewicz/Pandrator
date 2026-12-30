@@ -14,13 +14,12 @@ from unittest.mock import patch
 import pytest
 from sqlalchemy import func, select
 
-from pandrator.web import audio_assembly, export_video, soundtrack_export, storage_admission
-from pandrator.web.artifacts import ArtifactService
-from pandrator.web.database import Database
-from pandrator.web.export_inputs import ExportInputs, MediaExportSelection
-from pandrator.web.job_execution import current_job_lease
-from pandrator.web.jobs import JobQueue, Worker
-from pandrator.web.models import (
+from pandrator.logic.media import audio_assembly
+from pandrator.web.artifacts.artifacts import ArtifactService
+from pandrator.web.db import storage_admission
+from pandrator.web.db.database import Database
+from pandrator.web.db.job_execution import current_job_lease
+from pandrator.web.db.models import (
     Artifact,
     AudioTake,
     GenerationSegment,
@@ -30,24 +29,27 @@ from pandrator.web.models import (
     StorageReservation,
     utcnow,
 )
-from pandrator.web.output_storage import (
-    estimated_pcm_bytes,
-    estimated_video_bytes,
-    reserve_output_space,
-    storage_effect_scope,
-)
-from pandrator.web.sessions import SessionService
-from pandrator.web.storage_admission import (
+from pandrator.web.db.storage_admission import (
     StorageAdmission,
     StorageJobLease,
     StoragePressure,
     StorageRequirement,
 )
-from pandrator.web.workflow_handlers import WorkflowHandlers
-from pandrator.web.workflow_output_context import OutputWorkflowContext
-from pandrator.web.workflows import WorkflowService
-from pandrator.web.workspace import GenerationService
-from pandrator.web.workspace_settings import WorkspaceSettingsService
+from pandrator.web.exports import export_video, soundtrack_export
+from pandrator.web.exports.export_inputs import ExportInputs, MediaExportSelection
+from pandrator.web.generation.workspace import GenerationService
+from pandrator.web.jobs.jobs import JobQueue, Worker
+from pandrator.web.jobs.output_storage import (
+    estimated_pcm_bytes,
+    estimated_video_bytes,
+    reserve_output_space,
+    storage_effect_scope,
+)
+from pandrator.web.jobs.workflow_output_context import OutputWorkflowContext
+from pandrator.web.sessions.sessions import SessionService
+from pandrator.web.settings.workspace_settings import WorkspaceSettingsService
+from pandrator.web.workflow.workflow_handlers import WorkflowHandlers
+from pandrator.web.workflow.workflows import WorkflowService
 from tests.web_test_support import prepare_web_test_data_root
 
 

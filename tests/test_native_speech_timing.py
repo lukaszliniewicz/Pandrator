@@ -9,13 +9,13 @@ from pydub import AudioSegment
 
 from pandrator.logic import tts_handler
 from pandrator.logic.speech_timing import elevenlabs_speech_timing
-from pandrator.web.generation_rendering import execute_render_parts
-from pandrator.web.tts_provider_contracts import (
+from pandrator.web.cast.generation_rendering import execute_render_parts
+from pandrator.web.providers.tts_provider_contracts import (
     TtsBatchItem,
     TtsSynthesisResult,
     synthesize_with_optional_timing,
 )
-from pandrator.web.tts_providers import TtsProviderRegistry
+from pandrator.web.providers.tts_providers import TtsProviderRegistry
 
 
 def alignment(text):

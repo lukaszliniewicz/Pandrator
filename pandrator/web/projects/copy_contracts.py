@@ -8,7 +8,7 @@ from typing import Any, Protocol
 
 from sqlalchemy.orm import Session
 
-from .copy_outputs import SAVED_SPEECH_ROLE
+from ..project_copy.copy_outputs import SAVED_SPEECH_ROLE
 
 PROJECT_COPY_JOB_KIND = "project.copy.current"
 COPY_STATE_VERSION = 17

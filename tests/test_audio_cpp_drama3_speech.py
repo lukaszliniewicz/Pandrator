@@ -13,7 +13,7 @@ from pandrator.logic.tts_provider_profiles import (
     AUDIO_CPP_MODEL_DEFAULT_VOICES,
     AUDIO_CPP_MODEL_PRESETS,
 )
-from pandrator.web.generation_rendering import build_render_parts
+from pandrator.web.cast.generation_rendering import build_render_parts
 from pandrator_manager.components.audiocpp import MODEL_PACKAGES
 
 MODEL = "fish_drama3_small_iq3_xxs"

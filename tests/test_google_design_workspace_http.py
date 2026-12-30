@@ -8,9 +8,9 @@ from typing import Any, cast
 import pytest
 from sqlalchemy import func, select
 
-from pandrator.web import google_voice_design_routes as routes
-from pandrator.web import models as m
-from pandrator.web import service_routes
+from pandrator.web.db import models as m
+from pandrator.web.providers import service_routes
+from pandrator.web.voices import google_voice_design_routes as routes
 from pandrator_mcp.clients.application_voices import ApplicationVoiceMethods
 from pandrator_mcp.context import McpRuntime
 from pandrator_mcp.schemas.voice_lifecycle import DesignGoogleVoiceInput

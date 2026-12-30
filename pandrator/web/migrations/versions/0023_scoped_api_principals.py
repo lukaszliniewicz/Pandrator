@@ -11,7 +11,7 @@ import json
 import sqlalchemy as sa
 from alembic import op
 
-from pandrator.web.models import Base
+from pandrator.web.db.models import Base
 
 revision = "0023_scoped_api_principals"
 down_revision = "0022_source_asset_backfill"

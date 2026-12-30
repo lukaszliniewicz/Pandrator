@@ -16,7 +16,6 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import event, func, select, text
 
-from pandrator.web import models as m
 from pandrator.web.access.contracts import AccessDenied
 from pandrator.web.access.session_policy import SessionNotFound
 from pandrator.web.access.source_preparation_policy import require_text_preparation_access
@@ -32,10 +31,11 @@ from pandrator.web.accounts.resource_grant_models import (
     ApiTokenProjectGrant,
     ApiTokenWorkspaceGrant,
 )
-from pandrator.web.job_execution import current_job_lease
-from pandrator.web.models import new_id
+from pandrator.web.db import models as m
+from pandrator.web.db.job_execution import current_job_lease
+from pandrator.web.db.models import new_id
 from pandrator.web.projects.models import ProjectMembership
-from pandrator.web.workflow_source import (
+from pandrator.web.workflow.workflow_source import (
     SourceWorkflowContext,
     _load_text_preparation_source,
     prepare_text,
@@ -378,7 +378,7 @@ def test_ordinary_source_markup_is_retained_and_uses_current_generation_controls
     library, monkeypatch
 ):
     from pandrator.logic import speech_markup
-    from pandrator.web.generation_controls import save_generation_controls
+    from pandrator.web.cast.generation_controls import save_generation_controls
 
     f, u = library, library.u
     target = _project(u.alice, u.ah, u.workspace_id)

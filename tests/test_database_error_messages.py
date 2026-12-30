@@ -9,16 +9,16 @@ import sqlite3
 from sqlalchemy import event, text
 from sqlalchemy.exc import OperationalError
 
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.database import (
+from pandrator.web.db.database import (
     DATABASE_DISK_FULL_CODE,
     DATABASE_DISK_FULL_MESSAGE,
     DATABASE_ERROR_CODE,
     Database,
     database_problem,
 )
-from pandrator.web.jobs import JobQueue, Worker
+from pandrator.web.jobs.jobs import JobQueue, Worker
 from tests.web_test_support import prepare_web_test_data_root
 
 PRIVATE = "Chapter one. My private diary entry. " * 200

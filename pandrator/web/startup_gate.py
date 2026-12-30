@@ -33,9 +33,9 @@ from werkzeug.wsgi import get_host
 from pandrator.runtime import startup_status
 from pandrator.version import PANDRATOR_VERSION
 
+from .accounts.auth import ALL_SCOPES, BOOTSTRAP_TOKEN_SECONDS
 from .api import DEFAULT_TRUSTED_HOSTS
-from .auth import ALL_SCOPES, BOOTSTRAP_TOKEN_SECONDS
-from .manager_credential import manager_credential_refusal
+from .credentials.manager_credential import manager_credential_refusal
 
 # What the app's error envelope says while the app itself cannot answer.
 STARTING_CODE = "starting"

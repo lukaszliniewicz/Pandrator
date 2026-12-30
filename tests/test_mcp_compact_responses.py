@@ -303,8 +303,8 @@ class MediaEditClaimTests(unittest.TestCase):
         self.assertNotIn("words", projected["batch"]["cues"][0])
 
     def test_backend_claim_evidence_omits_word_arrays(self):
-        from pandrator.web.media_edit_dispatch import MediaEditDispatchRunService
-        from pandrator.web.models import MediaEditPlanRevision
+        from pandrator.web.db.models import MediaEditPlanRevision
+        from pandrator.web.dispatch.media_edit_dispatch import MediaEditDispatchRunService
 
         row = MediaEditPlanRevision(
             plan_id="plan-1",

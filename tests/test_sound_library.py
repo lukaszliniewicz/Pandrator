@@ -12,16 +12,16 @@ from sqlalchemy import MetaData, Table, create_engine, event, inspect, select
 from pandrator.logic.audio_cpp_generation_models import get_model as get_audio_cpp_generation_model
 from pandrator.runtime import DataPaths
 from pandrator.web.accounts.identity import initial_personal_workspace
-from pandrator.web.artifacts import ArtifactService
-from pandrator.web.database import Database, sqlite_url
-from pandrator.web.job_identity import job_creation_ownership
-from pandrator.web.jobs import JobQueue
-from pandrator.web.models import Artifact, Job, SessionRecord, SoundItem, SoundVariant, utcnow
+from pandrator.web.artifacts.artifacts import ArtifactService
+from pandrator.web.db.database import Database, sqlite_url
+from pandrator.web.db.models import Artifact, Job, SessionRecord, SoundItem, SoundVariant, utcnow
+from pandrator.web.jobs.jobs import JobQueue
+from pandrator.web.ownership.job_identity import job_creation_ownership
 from pandrator.web.projects.identity import create_session_project
-from pandrator.web.settings_policy import RevisionConflict
-from pandrator.web.sound_library_queries import MAX_PAGE_SIZE, _provenance
-from pandrator.web.sound_project_models import ProjectSoundCue, ProjectSoundPlan
-from pandrator.web.sound_service import SoundService
+from pandrator.web.settings.settings_policy import RevisionConflict
+from pandrator.web.sounds.sound_library_queries import MAX_PAGE_SIZE, _provenance
+from pandrator.web.sounds.sound_project_models import ProjectSoundCue, ProjectSoundPlan
+from pandrator.web.sounds.sound_service import SoundService
 
 
 @pytest.fixture
@@ -390,11 +390,11 @@ def test_paged_queries_are_bounded_exact_tagged_and_compact(domain):
 
     with database.snapshot_session() as session:
         with pytest.raises(ValueError, match="cursor"):
-            from pandrator.web.sound_library_queries import list_candidates
+            from pandrator.web.sounds.sound_library_queries import list_candidates
 
             list_candidates(session, cursor="not a cursor")
         with pytest.raises(ValueError, match="at most 200"):
-            from pandrator.web.sound_library_queries import list_sounds
+            from pandrator.web.sounds.sound_library_queries import list_sounds
 
             list_sounds(session, query="x" * 201)
 

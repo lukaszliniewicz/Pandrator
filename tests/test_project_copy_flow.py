@@ -20,9 +20,7 @@ from werkzeug.test import TestResponse
 from pandrator.web.access.contracts import AccessContext
 from pandrator.web.accounts.actor_models import JobActorRecord
 from pandrator.web.accounts.execution_actor import actor_from_principal
-from pandrator.web.jobs import Worker
-from pandrator.web.knowledge import KnowledgeLedgerStore
-from pandrator.web.models import (
+from pandrator.web.db.models import (
     Artifact,
     Document,
     Job,
@@ -31,9 +29,11 @@ from pandrator.web.models import (
     SubtitleEvidence,
     TranslationProjectBranch,
 )
-from pandrator.web.projects.copy_publication import ProjectCopyResult
-from pandrator.web.projects.copy_snapshot import capture_current_project
+from pandrator.web.jobs.jobs import Worker
+from pandrator.web.project_copy.copy_publication import ProjectCopyResult
+from pandrator.web.project_copy.copy_snapshot import capture_current_project
 from pandrator.web.projects.models import ProjectMembership
+from pandrator.web.sources.knowledge import KnowledgeLedgerStore
 from tests.project_copy_test_support import seed_copy_model, snapshot_destination_connections
 from tests.test_account_authentication_integration import (
     AuthCase,
@@ -110,7 +110,7 @@ def _saved_evidence(case, client, csrf, session_id, artifact_id, text, monkeypat
         )
 
     monkeypatch.setattr(
-        "pandrator.web.subtitle_evidence.transcribe_source_file_with_metadata", recognize
+        "pandrator.web.subtitles.subtitle_evidence.transcribe_source_file_with_metadata", recognize
     )
     admitted = _body(
         client.post(

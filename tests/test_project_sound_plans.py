@@ -12,9 +12,9 @@ from pydantic import ValidationError
 from sqlalchemy import event, select
 from sqlalchemy.exc import IntegrityError
 
-from pandrator.web.artifacts import ArtifactService
-from pandrator.web.database import Database, upgrade_database
-from pandrator.web.models import (
+from pandrator.web.artifacts.artifacts import ArtifactService
+from pandrator.web.db.database import Database, upgrade_database
+from pandrator.web.db.models import (
     Artifact,
     GenerationPlan,
     GenerationPlanRevision,
@@ -23,12 +23,12 @@ from pandrator.web.models import (
     SoundVariant,
 )
 from pandrator.web.projects.identity import create_session_project, initial_personal_workspace
-from pandrator.web.settings_policy import RevisionConflict
-from pandrator.web.sound_project_models import ProjectSoundCue, ProjectSoundPlan  # noqa: F401
-from pandrator.web.sound_project_queries import cue_rows
-from pandrator.web.sound_project_revisions import clone_sound_plan, rebase_sound_plan
-from pandrator.web.sound_project_schemas import SoundAnchor, SoundPlayback
-from pandrator.web.sound_project_service import ProjectSoundService
+from pandrator.web.settings.settings_policy import RevisionConflict
+from pandrator.web.sounds.sound_project_models import ProjectSoundCue, ProjectSoundPlan  # noqa: F401
+from pandrator.web.sounds.sound_project_queries import cue_rows
+from pandrator.web.sounds.sound_project_revisions import clone_sound_plan, rebase_sound_plan
+from pandrator.web.sounds.sound_project_schemas import SoundAnchor, SoundPlayback
+from pandrator.web.sounds.sound_project_service import ProjectSoundService
 
 
 @pytest.fixture

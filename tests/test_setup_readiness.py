@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from pandrator.web.api import create_app
-from pandrator.web.readiness import (
+from pandrator.web.providers.readiness import (
     assess_transcription,
     language_model_readiness,
     speech_readiness,

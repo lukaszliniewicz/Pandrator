@@ -25,22 +25,10 @@ from unittest.mock import patch
 from sqlalchemy import event, func, select
 from sqlalchemy.orm import Session as OrmSession
 
-from pandrator.web import generation_history_reads as history_reads
-from pandrator.web import plan_blocks
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.generation_audio_identity import (
-    IDENTITY_KEY,
-    AudioIdentityContext,
-)
-from pandrator.web.generation_history_reads import (
-    COMPACT_RUN_SNAPSHOT_KEYS,
-    GenerationHistoryReader,
-    project_generation_run,
-)
-from pandrator.web.generation_review import revision_history
-from pandrator.web.job_identity import job_creation_ownership
-from pandrator.web.models import (
+from pandrator.web.cast import plan_blocks
+from pandrator.web.db.models import (
     Artifact,
     AudioTake,
     GenerationPlanRevision,
@@ -52,8 +40,20 @@ from pandrator.web.models import (
     UsageEvent,
     utcnow,
 )
+from pandrator.web.generation import generation_history_reads as history_reads
+from pandrator.web.generation.generation_history_reads import (
+    COMPACT_RUN_SNAPSHOT_KEYS,
+    GenerationHistoryReader,
+    project_generation_run,
+)
+from pandrator.web.generation.generation_review import revision_history
+from pandrator.web.ownership.job_identity import job_creation_ownership
+from pandrator.web.ownership.usage_identity import bind_usage_ownership
+from pandrator.web.plans.generation_audio_identity import (
+    IDENTITY_KEY,
+    AudioIdentityContext,
+)
 from pandrator.web.projects.artifact_identity import resolve_artifact_ownership
-from pandrator.web.usage_identity import bind_usage_ownership
 
 
 class SessionViewPerformanceTests(unittest.TestCase):
@@ -246,7 +246,7 @@ class SessionViewPerformanceTests(unittest.TestCase):
             self.assertEqual(1, len(set(counts)), (name, counts))
 
     def test_standalone_segment_reader_matches_facade_and_forwards_every_keyword(self):
-        from pandrator.web.generation_segment_reads import GenerationSegmentReader
+        from pandrator.web.generation.generation_segment_reads import GenerationSegmentReader
 
         session_id = self._create_session()
         self._plan(session_id, 2)
@@ -287,7 +287,7 @@ class SessionViewPerformanceTests(unittest.TestCase):
         with (
             patch.object(self.generation, "database", replacement_database),
             patch.object(self.generation, "settings", replacement_settings),
-            patch("pandrator.web.workspace.GenerationSegmentReader") as reader_class,
+            patch("pandrator.web.generation.workspace.GenerationSegmentReader") as reader_class,
         ):
             expected = {"items": []}
             reader_class.return_value.list_segments.return_value = expected
@@ -296,7 +296,7 @@ class SessionViewPerformanceTests(unittest.TestCase):
             reader_class.return_value.list_segments.assert_called_once_with(session_id, **options)
 
     def test_updated_segment_projection_reads_uncommitted_caller_state_without_session(self):
-        from pandrator.web.generation_segment_reads import updated_segment_payload
+        from pandrator.web.generation.generation_segment_reads import updated_segment_payload
 
         session_id = self._create_session()
         plan = self._plan(session_id, 1)
@@ -1680,7 +1680,7 @@ class SessionViewPerformanceTests(unittest.TestCase):
         }
 
     def test_revision_history_has_no_per_segment_queries_with_casting(self):
-        from pandrator.web.generation_controls import save_generation_controls
+        from pandrator.web.cast.generation_controls import save_generation_controls
 
         session_id = self._create_session()
         first = self._plan(session_id, 40)
@@ -1900,7 +1900,7 @@ class SessionViewPerformanceTests(unittest.TestCase):
         )
 
     def test_repair_state_hash_is_deterministic(self):
-        from pandrator.web import repair_batches as batches
+        from pandrator.web.repair import repair_batches as batches
 
         session_id = self._create_session()
         plan = self._plan(session_id, 6)

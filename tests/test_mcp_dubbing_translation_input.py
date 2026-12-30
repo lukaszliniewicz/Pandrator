@@ -15,11 +15,11 @@ import requests
 from mcp import Client
 from pydub import AudioSegment
 
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.accounts.execution_actor import HostActor, execution_actor_scope
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.jobs import Worker
-from pandrator.web.tts_providers import TtsBatchResult, TtsCapabilities
+from pandrator.web.jobs.jobs import Worker
+from pandrator.web.providers.tts_providers import TtsBatchResult, TtsCapabilities
 from pandrator_mcp.clients.application import ApplicationClient
 from pandrator_mcp.context import build_runtime
 from pandrator_mcp.credentials import CredentialResolver
@@ -129,11 +129,11 @@ def _speech_stand_in(extension):
         patch.object(handlers.tts_providers, "synthesize_batch", side_effect=synthesize_batch),
         patch.object(handlers.tts_providers, "synthesis_capabilities", return_value=capabilities),
         patch(
-            "pandrator.web.tts_providers.TtsCatalogueService.snapshot",
+            "pandrator.web.providers.tts_providers.TtsCatalogueService.snapshot",
             return_value=(CATALOG, 1),
         ),
         patch(
-            "pandrator.web.tts_providers.TtsCatalogueService.service_detail",
+            "pandrator.web.providers.tts_providers.TtsCatalogueService.service_detail",
             return_value=({"revision": 1, "service": CATALOG["services"][0]}, 1),
         ),
     ):

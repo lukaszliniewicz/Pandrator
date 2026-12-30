@@ -11,25 +11,25 @@ import requests
 
 from pandrator.logic import tts_handler
 from pandrator.logic.audio_cpp_speech_payload import left_out_speed_note
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.accounts.identity import initial_personal_workspace
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.generation_audio_identity import (
+from pandrator.web.db.models import GenerationSegment, SessionSetting, WorkspaceSetting
+from pandrator.web.generation.generation_provider_preflight import generation_provider_preflight
+from pandrator.web.plans.generation_audio_identity import (
     _material_settings,
     plan_audio_identities,
     settings_hash_matches,
 )
-from pandrator.web.generation_provider_preflight import generation_provider_preflight
-from pandrator.web.models import GenerationSegment, SessionSetting, WorkspaceSetting
-from pandrator.web.settings_policy import (
+from pandrator.web.plans.voice_conversion import new_recording_conversion
+from pandrator.web.settings.settings_policy import (
     BUILTIN_DEFAULTS,
     SETTING_SECTIONS,
     adapt_runtime_settings,
     merge_over,
     stable_hash,
 )
-from pandrator.web.voice_conversion import new_recording_conversion
-from pandrator.web.workspace_settings import branch_settings_hash
+from pandrator.web.settings.workspace_settings import branch_settings_hash
 from tests.web_test_support import prepare_web_test_data_root
 
 # name: (value set here, the built-in default of 0.22.2)

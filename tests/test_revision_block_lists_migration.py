@@ -13,8 +13,8 @@ from alembic import command
 from alembic.config import Config
 from sqlalchemy.engine import URL
 
-from pandrator.web import plan_blocks
-from pandrator.web.database import Database, upgrade_database
+from pandrator.web.cast import plan_blocks
+from pandrator.web.db.database import Database, upgrade_database
 
 ROOT = Path(__file__).resolve().parents[1]
 MIGRATIONS = ROOT / "pandrator/web/migrations"

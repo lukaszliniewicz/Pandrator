@@ -12,13 +12,13 @@ from pydub import AudioSegment
 from sqlalchemy import select
 
 from pandrator.logic import rvc_handler
-from pandrator.web import plan_blocks
-from pandrator.web import workflow_generation_execution as execution
 from pandrator.web.access.contracts import AccessDenied
-from pandrator.web.generation_summary import get_generation_summary
-from pandrator.web.jobs import Worker
-from pandrator.web.models import Artifact, AudioTake, GenerationRun, Job
-from pandrator.web.tts_providers import TtsCapabilities
+from pandrator.web.cast import plan_blocks
+from pandrator.web.db.models import Artifact, AudioTake, GenerationRun, Job
+from pandrator.web.generation import workflow_generation_execution as execution
+from pandrator.web.generation.generation_summary import get_generation_summary
+from pandrator.web.jobs.jobs import Worker
+from pandrator.web.providers.tts_providers import TtsCapabilities
 from tests import test_generation_edit_audio as edit_audio
 from tests.test_generation_edit_audio import page
 

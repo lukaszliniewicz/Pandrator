@@ -6,20 +6,20 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy import event, select
 
-from pandrator.web import models as m
-from pandrator.web import plan_blocks
 from pandrator.web.access.current_session_policy import require_current_session_access
 from pandrator.web.accounts.execution_actor import execution_actor_scope
-from pandrator.web.generation_audio_identity import AudioIdentityContext
-from pandrator.web.project_segment_speech import SegmentSpeechReferenceIndex
-from pandrator.web.project_speech_references import get_project_speech_reference
-from pandrator.web.settings_policy import stable_hash
-from pandrator.web.speech_plan_context import (
+from pandrator.web.cast import plan_blocks
+from pandrator.web.cast.project_segment_speech import SegmentSpeechReferenceIndex
+from pandrator.web.cast.project_speech_references import get_project_speech_reference
+from pandrator.web.db import models as m
+from pandrator.web.plans.generation_audio_identity import AudioIdentityContext
+from pandrator.web.plans.speech_plan_context import (
     CONTENT_FIELDS,
     SIGNATURE_FIELDS,
     legacy_plan_signature,
     plan_signature,
 )
+from pandrator.web.settings.settings_policy import stable_hash
 from tests.test_cast_retention_integration import admit, native_transport
 from tests.test_evidence_access_routes import body, headers
 from tests.test_project_tts_retention import case as case  # noqa: F401
@@ -153,7 +153,7 @@ def test_registered_segment_uses_retained_recording_after_library_fk_is_cleared(
             lambda *_a, **_k: pytest.fail("Saved segment reached the mutable library materializer"),
         )
         monkeypatch.setattr(
-            "pandrator.web.generation_audio_identity.voice_reference_index",
+            "pandrator.web.plans.generation_audio_identity.voice_reference_index",
             lambda *_a, **_k: pytest.fail("Saved segment built a mutable library index"),
         )
         assert g.worker.run_once()
@@ -272,11 +272,11 @@ def test_peer_reads_saved_segment_choice_after_original_is_removed(segment_proje
     c, r = segment_project, segment_project.r
     delete_original(c)
     monkeypatch.setattr(
-        "pandrator.web.speech_inputs.load_speech_input",
+        "pandrator.web.cast.speech_inputs.load_speech_input",
         lambda *_a, **_k: pytest.fail("Metadata inspection loaded reference bytes"),
     )
     monkeypatch.setattr(
-        "pandrator.web.generation_audio_identity.voice_reference_index",
+        "pandrator.web.plans.generation_audio_identity.voice_reference_index",
         lambda *_a, **_k: pytest.fail("Owned segment inspection indexed the origin library"),
     )
     response = body(r.f.users.bob.get(f"/api/v1/sessions/{c.p.source['id']}/generation-segments"))

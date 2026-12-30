@@ -20,10 +20,10 @@ from unittest.mock import patch
 
 from waitress import serve
 
+from pandrator.web.accounts.auth import AuthService
 from pandrator.web.api import create_app
-from pandrator.web.auth import AuthService
-from pandrator.web.jobs import JobQueue, Worker, noop_handler
-from pandrator.web.workflow_handlers import WorkflowHandlers
+from pandrator.web.jobs.jobs import JobQueue, Worker, noop_handler
+from pandrator.web.workflow.workflow_handlers import WorkflowHandlers
 from scripts import tone_speech_service
 from scripts.closed_speech_ports import close_speech_ports
 
@@ -41,7 +41,7 @@ def main() -> None:
     # Browser tests must not initialize GPU drivers on the host desktop. Tests
     # that need a hardware-specific UI state supply their own capability fixture.
     gpu_probe = patch(
-        "pandrator.web.capabilities.probe_gpu",
+        "pandrator.web.providers.capabilities.probe_gpu",
         return_value={
             "available": False,
             "devices": [],
@@ -77,8 +77,8 @@ def main() -> None:
     # Opt-in fixture for exercising the real Google creation route, durable worker,
     # SQLite readback and UI without cloud credentials or provider calls.
     if os.environ.get("PANDRATOR_GOOGLE_TTS_E2E_FIXTURE") == "1":
-        from pandrator.web.models import AppSetting
-        from pandrator.web.tts_provider_contracts import TtsHealth
+        from pandrator.web.db.models import AppSetting
+        from pandrator.web.providers.tts_provider_contracts import TtsHealth
 
         os.environ["PANDRATOR_E2E_GEMINI_KEY"] = "pandrator-browser-fixture-key"
         os.environ["PANDRATOR_E2E_VERTEX_JSON"] = json.dumps(
@@ -138,11 +138,11 @@ def main() -> None:
                 side_effect=create_fixture_google_voice,
             ),
             patch(
-                "pandrator.web.tts_providers.get_google_voice_catalog",
+                "pandrator.web.providers.tts_providers.get_google_voice_catalog",
                 side_effect=list_fixture_google_voices,
             ),
             patch(
-                "pandrator.web.tts_providers.GoogleTtsAdapter.health",
+                "pandrator.web.providers.tts_providers.GoogleTtsAdapter.health",
                 return_value=TtsHealth(True, True),
             ),
             patch(

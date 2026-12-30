@@ -15,15 +15,15 @@ from pydantic import ValidationError
 from sqlalchemy import select
 
 from pandrator.runtime import DataPaths
-from pandrator.web import jobs as jobs_module
-from pandrator.web import sound_generation_worker
-from pandrator.web.artifacts import ArtifactService
-from pandrator.web.database import Database, sqlite_url
-from pandrator.web.job_execution import current_job_lease
-from pandrator.web.jobs import JobQueue
-from pandrator.web.models import Artifact, Job, SoundVariant, utcnow
-from pandrator.web.sound_schemas import SoundGenerate
-from pandrator.web.sound_service import SoundService
+from pandrator.web.artifacts.artifacts import ArtifactService
+from pandrator.web.db.database import Database, sqlite_url
+from pandrator.web.db.job_execution import current_job_lease
+from pandrator.web.db.models import Artifact, Job, SoundVariant, utcnow
+from pandrator.web.jobs import jobs as jobs_module
+from pandrator.web.jobs.jobs import JobQueue
+from pandrator.web.sounds import sound_generation_worker
+from pandrator.web.sounds.sound_schemas import SoundGenerate
+from pandrator.web.sounds.sound_service import SoundService
 from tests.fake_programs import fake_program
 
 
@@ -149,7 +149,7 @@ def test_strict_request_and_seeded_admission_cache_and_resource_keys(domain, mon
         SoundGenerate.model_validate({"prompt": "rain", "duration_seconds": float("inf")})
 
     monkeypatch.setattr(
-        "pandrator.web.sound_generation_admission.secrets.randbits", lambda bits: 123
+        "pandrator.web.sounds.sound_generation_admission.secrets.randbits", lambda bits: 123
     )
     payload = {"prompt": "steady rain", "duration_seconds": 1.0}
     prepared = sounds.prepare_generation(payload)
@@ -277,7 +277,9 @@ def test_batch_omitted_seed_is_resolved_once(domain, monkeypatch):
         random_calls.append(bits)
         return 37
 
-    monkeypatch.setattr("pandrator.web.sound_generation_admission.secrets.randbits", random_seed)
+    monkeypatch.setattr(
+        "pandrator.web.sounds.sound_generation_admission.secrets.randbits", random_seed
+    )
     request = {"prompt": "rain", "candidate_count": 3}
     prepared = sounds.prepare_generation(request)
     receipt = _admit(database, sounds, request, prepared)
@@ -450,7 +452,7 @@ def test_a_sound_candidate_made_before_keeps_its_stored_model_identity(domain, m
             },
         )
         old.setattr(
-            "pandrator.web.sound_generation_worker.audio_cpp_sfx.generate_sound",
+            "pandrator.web.sounds.sound_generation_worker.audio_cpp_sfx.generate_sound",
             fake_generate,
         )
         receipt = _admit(database, sounds, request, sounds.prepare_generation(request))
@@ -507,7 +509,7 @@ def test_omitted_music_seed_uses_model_specific_seed_maximum(domain, monkeypatch
         "pandrator.logic.audio_cpp_sfx.seed_maximum", lambda requested_model: maximum
     )
     monkeypatch.setattr(
-        "pandrator.web.sound_generation_admission.secrets.randbelow",
+        "pandrator.web.sounds.sound_generation_admission.secrets.randbelow",
         lambda upper: upper - 1,
     )
     request = {"prompt": "Soft falling rain", "model_id": model_id}
@@ -577,7 +579,7 @@ def test_generation_publishes_audio_without_rewriting_and_recovers(
         return _write_wave(output_path, frames=sample_rate, sample_rate=sample_rate)
 
     monkeypatch.setattr(
-        "pandrator.web.sound_generation_worker.audio_cpp_sfx.generate_sound", fake_generate
+        "pandrator.web.sounds.sound_generation_worker.audio_cpp_sfx.generate_sound", fake_generate
     )
     result = _run_with_lease(sounds, payload, owner)
     assert result["status"] == "ready"
@@ -635,7 +637,7 @@ def test_stale_lease_cannot_publish_after_native_work(domain, monkeypatch):
         return _write_wave(output_path)
 
     monkeypatch.setattr(
-        "pandrator.web.sound_generation_worker.audio_cpp_sfx.generate_sound",
+        "pandrator.web.sounds.sound_generation_worker.audio_cpp_sfx.generate_sound",
         lose_lease_during_generation,
     )
     with pytest.raises(RuntimeError, match="lease or cancellation changed"):
@@ -660,7 +662,7 @@ def test_lease_lost_at_final_publication_fence_rolls_back_own_file(domain, monke
         return _write_wave(output_path)
 
     monkeypatch.setattr(
-        "pandrator.web.sound_generation_worker.audio_cpp_sfx.generate_sound",
+        "pandrator.web.sounds.sound_generation_worker.audio_cpp_sfx.generate_sound",
         fake_generate,
     )
     real_require_job = sound_generation_worker._require_job
@@ -703,7 +705,7 @@ def test_cancellation_and_runtime_identity_change_stop_before_publication(domain
 
     called = []
     monkeypatch.setattr(
-        "pandrator.web.sound_generation_worker.audio_cpp_sfx.generate_sound",
+        "pandrator.web.sounds.sound_generation_worker.audio_cpp_sfx.generate_sound",
         lambda *_args, **_kwargs: called.append(True),
     )
     canceled = threading.Event()

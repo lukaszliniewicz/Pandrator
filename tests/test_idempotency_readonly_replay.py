@@ -8,11 +8,15 @@ from typing import cast
 import pytest
 from sqlalchemy import Table, event, select
 
-from pandrator.web.auth import Principal
-from pandrator.web.credentials import SecretRedactor
-from pandrator.web.database import Database
-from pandrator.web.idempotency import IdempotencyConflict, IdempotencyInProgress, IdempotencyService
-from pandrator.web.models import ApiIdempotency, utcnow
+from pandrator.web.accounts.auth import Principal
+from pandrator.web.credentials.credentials import SecretRedactor
+from pandrator.web.db.database import Database
+from pandrator.web.db.models import ApiIdempotency, utcnow
+from pandrator.web.http.idempotency import (
+    IdempotencyConflict,
+    IdempotencyInProgress,
+    IdempotencyService,
+)
 
 PRINCIPAL = Principal(
     "synthetic", "api_token", frozenset({"app.read"}), None, "loopback", "synthetic"

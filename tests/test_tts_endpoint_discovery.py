@@ -638,7 +638,7 @@ class TTSEndpointDiscoveryTests(unittest.TestCase):
 
     def test_small_server_under_prefix_with_key_is_found_saved_used_and_priced(self):
         from pandrator.logic import tts_handler
-        from pandrator.web.settings_policy import adapt_runtime_settings
+        from pandrator.web.settings.settings_policy import adapt_runtime_settings
 
         output = io.BytesIO()
         with wave.open(output, "wb") as stream:

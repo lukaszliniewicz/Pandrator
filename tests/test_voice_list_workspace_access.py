@@ -5,13 +5,13 @@ import socket
 import pytest
 from sqlalchemy import event, func, select
 
-from pandrator.web import models as m
-from pandrator.web import voice_routes
 from pandrator.web.access.contracts import ProjectAction
 from pandrator.web.access.workspace_policy import WorkspaceAction
 from pandrator.web.accounts.auth_models import UserCredential
 from pandrator.web.accounts.credential_resources import CredentialResources
 from pandrator.web.accounts.models import Workspace
+from pandrator.web.db import models as m
+from pandrator.web.voices import voice_routes
 from tests.test_account_authentication_integration import AuthCase
 from tests.test_account_authentication_integration import case as case  # noqa: F401
 from tests.test_collaboration_authentication import PASSWORD, enable, new_account
@@ -321,7 +321,9 @@ def test_named_get_head_do_not_hydrate_and_workspace_policy_queries_do_not_scale
     monkeypatch.setattr(voice_routes, "ensure_bundled_voice", unexpected)
     monkeypatch.setattr(voice_routes, "package_metadata", unexpected)
     monkeypatch.setattr(voice_routes, "capture_voice_transcription_settings", unexpected)
-    monkeypatch.setattr("pandrator.web.credentials.resolve_provider_credential", unexpected)
+    monkeypatch.setattr(
+        "pandrator.web.credentials.credentials.resolve_provider_credential", unexpected
+    )
 
     def query_policy(client):
         statements: list[str] = []

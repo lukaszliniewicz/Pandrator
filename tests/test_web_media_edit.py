@@ -7,14 +7,9 @@ from copy import deepcopy
 from unittest.mock import patch
 
 from pandrator.runtime import DataPaths
-from pandrator.web.artifacts import ArtifactService
-from pandrator.web.database import SCHEMA_HEAD, Database, upgrade_database
-from pandrator.web.media_edit import (
-    MediaEditInputsChanged,
-    MediaEditRevisionConflict,
-    MediaEditService,
-)
-from pandrator.web.models import (
+from pandrator.web.artifacts.artifacts import ArtifactService
+from pandrator.web.db.database import SCHEMA_HEAD, Database, upgrade_database
+from pandrator.web.db.models import (
     Artifact,
     MediaEditPlan,
     MediaEditPlanRevision,
@@ -23,8 +18,13 @@ from pandrator.web.models import (
     SourceAsset,
     TranslationProject,
 )
+from pandrator.web.media_edit.media_edit import (
+    MediaEditInputsChanged,
+    MediaEditRevisionConflict,
+    MediaEditService,
+)
 from pandrator.web.projects.identity import create_session_project
-from pandrator.web.workflow_stages import matches_active_media_edit_revision
+from pandrator.web.settings.workflow_stages import matches_active_media_edit_revision
 
 
 def _long_span_native_transcript():
@@ -152,8 +152,8 @@ class MediaEditServiceTests(unittest.TestCase):
 
         if not shutil.which("ffmpeg"):
             self.skipTest("FFmpeg required")
-        from pandrator.web.media_edit import MediaEditService
-        from pandrator.web.media_process import probe_media_timeline
+        from pandrator.logic.media.media_process import probe_media_timeline
+        from pandrator.web.media_edit.media_edit import MediaEditService
 
         source = self.paths.root / "timed.mp4"
         subprocess.run(
@@ -277,9 +277,9 @@ class MediaEditServiceTests(unittest.TestCase):
     def test_render_http_rejects_incomplete_interior_cut_before_queueing(self):
         from sqlalchemy import select
 
+        from pandrator.web.accounts.auth import BootstrapTokenStore
         from pandrator.web.api import create_app
-        from pandrator.web.auth import BootstrapTokenStore
-        from pandrator.web.models import Job
+        from pandrator.web.db.models import Job
 
         bootstrap = BootstrapTokenStore()
         token = bootstrap.issue()
@@ -849,7 +849,7 @@ class MediaEditServiceTests(unittest.TestCase):
         )
 
         with patch(
-            "pandrator.web.media_edit.align_cues_to_words",
+            "pandrator.web.media_edit.media_edit.align_cues_to_words",
             side_effect=AssertionError("pre-aligned artifacts must not be projected again"),
         ):
             state = self._service().prepare(self.session_id)

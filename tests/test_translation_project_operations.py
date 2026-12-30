@@ -18,37 +18,37 @@ from alembic import command
 from alembic.config import Config
 from sqlalchemy import func, inspect, select
 
-from pandrator.web import models as m
-from pandrator.web import plan_blocks
+from pandrator.web.accounts.auth import BootstrapTokenStore, Principal
 from pandrator.web.accounts.execution_actor import actor_from_principal, execution_actor_scope
 from pandrator.web.api import create_app
 from pandrator.web.application_services import ApplicationServices
-from pandrator.web.auth import BootstrapTokenStore, Principal
-from pandrator.web.database import Database, sqlite_url
+from pandrator.web.cast import plan_blocks
+from pandrator.web.db import models as m
+from pandrator.web.db.database import Database, sqlite_url
+from pandrator.web.generation.workflow_generation_binding import _subtitle_plan_state
+from pandrator.web.http.route_context import RouteContext
 from pandrator.web.http_lifecycle import ApiGuards
-from pandrator.web.jobs import Worker
-from pandrator.web.project_operation_routes import (
+from pandrator.web.jobs.jobs import Worker
+from pandrator.web.languages.project_operation_routes import (
     PROJECT_OPERATION_SCHEMAS,
     project_operation_paths,
     register_project_operation_routes,
 )
-from pandrator.web.project_operations import (
+from pandrator.web.languages.project_operations import (
     ProjectOperationError,
     TranslationProjectOperationService,
 )
-from pandrator.web.project_readiness import enrich_project_payload
-from pandrator.web.route_context import RouteContext
-from pandrator.web.settings_policy import RevisionConflict
-from pandrator.web.speech_plan_context import plan_signature
-from pandrator.web.speech_plan_source import TIMING_ONLY_WARNING, source_signatures
-from pandrator.web.speech_plan_workspace import review_speech_plan, speech_plan_status
-from pandrator.web.translation_projects import (
+from pandrator.web.languages.project_readiness import enrich_project_payload
+from pandrator.web.languages.translation_projects import (
     create_branches_in_session,
     create_project_in_session,
     get_project,
 )
-from pandrator.web.tts_providers import TtsCapabilities
-from pandrator.web.workflow_generation_binding import _subtitle_plan_state
+from pandrator.web.plans.speech_plan_context import plan_signature
+from pandrator.web.plans.speech_plan_source import TIMING_ONLY_WARNING, source_signatures
+from pandrator.web.plans.speech_plan_workspace import review_speech_plan, speech_plan_status
+from pandrator.web.providers.tts_providers import TtsCapabilities
+from pandrator.web.settings.settings_policy import RevisionConflict
 from tests.web_test_support import prepare_web_test_data_root
 
 
@@ -260,7 +260,7 @@ def reviewed_plan(case, branch, *, reviewed=True):
 
 
 def _reusable_take_metadata(case, db, branch, segment, **metadata):
-    from pandrator.web.generation_audio_identity import (
+    from pandrator.web.plans.generation_audio_identity import (
         IDENTITY_KEY,
         AudioIdentityContext,
         identity_for_storage,
@@ -882,7 +882,7 @@ def test_export_cannot_claim_wrong_or_missing_artifact_completion(case, wrong):
 
 
 def _add_project_branches(case, languages):
-    from pandrator.web.translation_projects import create_branches_in_session
+    from pandrator.web.languages.translation_projects import create_branches_in_session
 
     directories: list[Path] = []
     try:
@@ -1020,7 +1020,7 @@ def test_cancelled_agent_run_ends_the_operation(case):
 
 
 def test_subtitle_export_for_a_mixed_voiceover_reads_as_completed(case):
-    from pandrator.web.jobs import Worker
+    from pandrator.web.jobs.jobs import Worker
 
     branch = case.branches[0]
     _voiceover_branch(case, branch)
@@ -1053,7 +1053,7 @@ def test_subtitle_export_for_a_mixed_voiceover_reads_as_completed(case):
 
 
 def test_worker_refuses_an_export_after_its_pinned_source_is_replaced(case):
-    from pandrator.web.jobs import Worker
+    from pandrator.web.jobs.jobs import Worker
 
     branch = case.branches[0]
     translation = artifact(case, branch)
@@ -1079,7 +1079,7 @@ def test_worker_refuses_an_export_after_its_pinned_source_is_replaced(case):
 def test_finished_export_receipt_does_not_walk_its_ancestry(case):
     from sqlalchemy import event
 
-    from pandrator.web.jobs import Worker
+    from pandrator.web.jobs.jobs import Worker
 
     branch = case.branches[0]
     artifact(case, branch)
@@ -1704,7 +1704,7 @@ def test_refresh_outputs_refusals_order_override_records_and_s7_outputs(case):
 
 
 def test_refresh_video_tail_policy_ask_refuses_dub_video_preview(case, monkeypatch):
-    from pandrator.web.workspace import OUTPUT_ASSEMBLY_ALGORITHM_VERSION
+    from pandrator.web.generation.workspace import OUTPUT_ASSEMBLY_ALGORITHM_VERSION
 
     branch = case.branches[0]
     revision_id, translated = reviewed_plan(case, branch, reviewed=True)
@@ -1781,7 +1781,7 @@ def test_refresh_video_tail_policy_ask_refuses_dub_video_preview(case, monkeypat
     )
     case.services.source_library.attach(branch["session_id"], asset.id, role="media")
     monkeypatch.setattr(
-        "pandrator.web.soundtrack_export.probe_soundtrack_media",
+        "pandrator.web.exports.soundtrack_export.probe_soundtrack_media",
         lambda *args, **kwargs: {
             "has_video": True,
             "video_duration": 1.0,
@@ -1812,7 +1812,7 @@ def test_refresh_video_tail_policy_ask_refuses_dub_video_preview(case, monkeypat
 def test_hold_between_preview_and_execute_blocks_only_that_child(case):
     selected = case.branches[:2]
     operation = preview(case, branches=selected)
-    from pandrator.web.review_holds import create_hold
+    from pandrator.web.jobs.review_holds import create_hold
 
     with case.database.immediate_session() as db:
         create_hold(
@@ -1913,7 +1913,7 @@ def test_refresh_hold_between_preview_and_execute_blocks_child_with_holds(case):
     preview_response = _refresh_preview(case, headers, body)
     assert preview_response.status_code == 201, preview_response.get_json()
     operation = preview_response.get_json()
-    from pandrator.web.review_holds import create_hold
+    from pandrator.web.jobs.review_holds import create_hold
 
     with case.database.immediate_session() as db:
         create_hold(
@@ -2016,7 +2016,7 @@ def test_refresh_retry_preflight_skips_retained_completed_children(case):
         failed.status = "failed"
         failed.error_code = "test_failed"
         failed.error_message = "test failure"
-    from pandrator.web.review_holds import create_hold
+    from pandrator.web.jobs.review_holds import create_hold
 
     with case.database.immediate_session() as db:
         create_hold(
@@ -2114,8 +2114,8 @@ def test_refresh_execute_requires_disclosed_external_provider_confirmations(case
 
 
 def test_refresh_timing_only_translation_stamps_captured_translation_lineage(case):
-    from pandrator.web import models as m
-    from pandrator.web.artifact_selection import choose_artifact
+    from pandrator.web.artifacts.artifact_selection import choose_artifact
+    from pandrator.web.db import models as m
 
     branch = case.branches[0]
     _voiceover_branch(case, branch)
@@ -2223,7 +2223,7 @@ def test_refresh_timing_only_translation_stamps_captured_translation_lineage(cas
 
 
 def test_zero_generation_refresh_exports_its_new_assembly_and_stales_superseded(case, monkeypatch):
-    from pandrator.web.workflow_output_context import publish_output
+    from pandrator.web.jobs.workflow_output_context import publish_output
 
     branch = case.branches[0]
     _revision_id, translated = reviewed_plan(case, branch, reviewed=True)
@@ -2245,7 +2245,7 @@ def test_zero_generation_refresh_exports_its_new_assembly_and_stales_superseded(
     )
     case.services.source_library.attach(branch["session_id"], asset.id, role="media")
     monkeypatch.setattr(
-        "pandrator.web.soundtrack_export.probe_soundtrack_media",
+        "pandrator.web.exports.soundtrack_export.probe_soundtrack_media",
         lambda *args, **kwargs: {
             "has_video": True,
             "video_duration": 100.0,
@@ -2357,7 +2357,7 @@ def test_zero_generation_refresh_exports_its_new_assembly_and_stales_superseded(
         )
 
     with patch(
-        "pandrator.web.workflow_export.render_video_export",
+        "pandrator.web.exports.workflow_export.render_video_export",
         side_effect=fake_video_export,
     ):
         while worker.run_once():
@@ -2404,7 +2404,7 @@ def _attach_video_media(case, branch, monkeypatch, *, duration=100.0):
     )
     case.services.source_library.attach(branch["session_id"], asset.id, role="media")
     monkeypatch.setattr(
-        "pandrator.web.soundtrack_export.probe_soundtrack_media",
+        "pandrator.web.exports.soundtrack_export.probe_soundtrack_media",
         lambda *args, **kwargs: {
             "has_video": True,
             "video_duration": duration,
@@ -2520,7 +2520,7 @@ def test_refresh_video_export_rechecks_actual_assembled_duration(case, monkeypat
     rendered = []
 
     def unexpected_render(*args, **kwargs):
-        from pandrator.web.soundtrack_export import VideoTailExtensionRequired
+        from pandrator.web.exports.soundtrack_export import VideoTailExtensionRequired
 
         rendered.append(True)
         raise VideoTailExtensionRequired("unhandled tail decision")
@@ -2542,7 +2542,7 @@ def test_refresh_video_export_rechecks_actual_assembled_duration(case, monkeypat
             return_value=TtsCapabilities(batch_synthesis=False, streaming_batch=False),
         ),
         patch(
-            "pandrator.web.workflow_export.render_video_export",
+            "pandrator.web.exports.workflow_export.render_video_export",
             side_effect=unexpected_render,
         ),
     ):
@@ -2689,7 +2689,7 @@ def test_refresh_video_tail_projection_ignores_silence_the_assembler_trims(case,
 
 
 def test_refresh_video_tail_reuses_cached_duration_only_for_current_takes(case, monkeypatch):
-    from pandrator.web.workspace import OUTPUT_ASSEMBLY_ALGORITHM_VERSION
+    from pandrator.web.generation.workspace import OUTPUT_ASSEMBLY_ALGORITHM_VERSION
 
     branch = case.branches[0]
     _voiceover_branch(case, branch)
@@ -2842,8 +2842,8 @@ def test_refresh_video_tail_reuses_cached_duration_only_for_current_takes(case, 
 
 
 def test_storage_deferred_refresh_resumes_from_completed_inline_generation(case, monkeypatch):
-    from pandrator.web import workflow_output_assembly
-    from pandrator.web.storage_admission import StoragePressure
+    from pandrator.web.db.storage_admission import StoragePressure
+    from pandrator.web.exports import workflow_output_assembly
 
     branch = case.branches[0]
     _revision_id, translated = reviewed_plan(case, branch, reviewed=True)
@@ -2974,7 +2974,7 @@ def test_refresh_dub_video_requires_a_video_target(case, monkeypatch):
 
 
 def test_refresh_dub_video_rejects_standalone_audio_as_video_output(case, monkeypatch):
-    from pandrator.web.workflow_output_context import publish_output
+    from pandrator.web.jobs.workflow_output_context import publish_output
 
     branch = case.branches[0]
     _revision_id, translated = reviewed_plan(case, branch, reviewed=True)
@@ -3045,7 +3045,7 @@ def test_refresh_dub_video_rejects_standalone_audio_as_video_output(case, monkey
             return_value=TtsCapabilities(batch_synthesis=False, streaming_batch=False),
         ),
         patch(
-            "pandrator.web.workflow_export.render_video_export",
+            "pandrator.web.exports.workflow_export.render_video_export",
             side_effect=fake_audio_export,
         ),
     ):
@@ -3084,8 +3084,8 @@ def _attach_media_file(case, branch, *, filename, kind="mp4", content=b"fake med
 
 
 def test_refresh_dub_video_probes_both_media_stream_cases_before_synthesis(case, monkeypatch):
-    from pandrator.web import soundtrack_export
-    from pandrator.web.workflow_output_context import publish_output
+    from pandrator.web.exports import soundtrack_export
+    from pandrator.web.jobs.workflow_output_context import publish_output
 
     branch = case.branches[0]
     _revision_id, translated = reviewed_plan(case, branch, reviewed=True)
@@ -3186,7 +3186,7 @@ def test_refresh_dub_video_probes_both_media_stream_cases_before_synthesis(case,
             return_value=TtsCapabilities(batch_synthesis=False, streaming_batch=False),
         ),
         patch(
-            "pandrator.web.workflow_export.render_video_export",
+            "pandrator.web.exports.workflow_export.render_video_export",
             side_effect=fake_video_export,
         ),
     ):
@@ -3256,7 +3256,7 @@ def test_refresh_video_tail_waits_for_a_scheduled_replacement_duration(case, mon
 def test_refresh_video_tail_projection_batches_take_and_artifact_reads(case):
     from sqlalchemy import event
 
-    from pandrator.web.translation_refresh import _projected_assembly_duration_ms
+    from pandrator.web.languages.translation_refresh import _projected_assembly_duration_ms
 
     branch = case.branches[0]
     _voiceover_branch(case, branch)
@@ -3347,7 +3347,7 @@ def test_refresh_video_tail_projection_batches_take_and_artifact_reads(case):
 
 
 def test_refresh_worker_reports_structured_hold_error_after_claim(case, monkeypatch):
-    from pandrator.web.review_holds import create_hold
+    from pandrator.web.jobs.review_holds import create_hold
 
     branch = case.branches[0]
     _revision_id, translated = reviewed_plan(case, branch, reviewed=True)
@@ -3416,9 +3416,9 @@ def test_refresh_worker_reports_structured_hold_error_after_claim(case, monkeypa
 
 
 def test_refresh_resume_rejects_settings_changed_after_completed_generation(case, monkeypatch):
-    from pandrator.web import workflow_output_assembly
-    from pandrator.web.storage_admission import StoragePressure
-    from pandrator.web.workflow_output_context import publish_output
+    from pandrator.web.db.storage_admission import StoragePressure
+    from pandrator.web.exports import workflow_output_assembly
+    from pandrator.web.jobs.workflow_output_context import publish_output
 
     branch = case.branches[0]
     _revision_id, translated = reviewed_plan(case, branch, reviewed=True)
@@ -3537,7 +3537,7 @@ def test_refresh_resume_rejects_settings_changed_after_completed_generation(case
             return_value=TtsCapabilities(batch_synthesis=False, streaming_batch=False),
         ),
         patch(
-            "pandrator.web.workflow_export.render_video_export",
+            "pandrator.web.exports.workflow_export.render_video_export",
             side_effect=fake_video_export,
         ),
     ):
@@ -3559,10 +3559,10 @@ def test_refresh_resume_rejects_settings_changed_after_completed_generation(case
 def test_refresh_resume_reuses_published_video_and_retries_subtitles(
     case, monkeypatch, pressure_call
 ):
-    from pandrator.web import workflow_export
-    from pandrator.web.output_storage import reserve_output_space
-    from pandrator.web.storage_admission import StoragePressure
-    from pandrator.web.workflow_output_context import publish_output
+    from pandrator.web.db.storage_admission import StoragePressure
+    from pandrator.web.exports import workflow_export
+    from pandrator.web.jobs.output_storage import reserve_output_space
+    from pandrator.web.jobs.workflow_output_context import publish_output
 
     branch = case.branches[0]
     _revision_id, translated = reviewed_plan(case, branch, reviewed=True)
@@ -3661,7 +3661,7 @@ def test_refresh_resume_reuses_published_video_and_retries_subtitles(
             return_value=TtsCapabilities(batch_synthesis=False, streaming_batch=False),
         ),
         patch(
-            "pandrator.web.workflow_export.render_video_export",
+            "pandrator.web.exports.workflow_export.render_video_export",
             side_effect=fake_video_export,
         ),
     ):
@@ -3697,7 +3697,7 @@ def test_refresh_resume_reuses_published_video_and_retries_subtitles(
             return_value=TtsCapabilities(batch_synthesis=False, streaming_batch=False),
         ),
         patch(
-            "pandrator.web.workflow_export.render_video_export",
+            "pandrator.web.exports.workflow_export.render_video_export",
             side_effect=fake_video_export,
         ),
     ):
@@ -3736,7 +3736,7 @@ def test_refresh_resume_reuses_published_video_and_retries_subtitles(
 
 
 def test_inline_staging_requires_the_live_parent_lease(case):
-    from pandrator.web.job_execution import current_job_lease
+    from pandrator.web.db.job_execution import current_job_lease
 
     branch = case.branches[0]
     revision_id, _translated = reviewed_plan(case, branch, reviewed=True)
@@ -3874,7 +3874,7 @@ def _receipt_stamp_setup(case):
 
 
 def test_refresh_execute_probes_video_target_before_writer_transaction(case, monkeypatch):
-    from pandrator.web import soundtrack_export
+    from pandrator.web.exports import soundtrack_export
 
     branch = case.branches[0]
     _revision_id, translated = reviewed_plan(case, branch, reviewed=True)
@@ -3919,7 +3919,7 @@ def test_refresh_execute_probes_video_target_before_writer_transaction(case, mon
 
 
 def _edit_global_output_audio_mode(case, session_id, mode):
-    from pandrator.web.settings_identity import settings_workspace_id
+    from pandrator.web.ownership.settings_identity import settings_workspace_id
 
     with case.database.immediate_session() as db:
         workspace_id = settings_workspace_id(db, session_id=session_id)
@@ -3940,8 +3940,8 @@ def _edit_global_output_audio_mode(case, session_id, mode):
 
 
 def test_refresh_preview_captures_settings_from_one_snapshot(case, monkeypatch):
-    from pandrator.web.translation_refresh import refresh_settings_fingerprint
-    from pandrator.web.workspace_settings import WorkspaceSettingsService
+    from pandrator.web.languages.translation_refresh import refresh_settings_fingerprint
+    from pandrator.web.settings.workspace_settings import WorkspaceSettingsService
 
     branch = case.branches[0]
     _revision_id, translated = reviewed_plan(case, branch, reviewed=True)
@@ -3977,8 +3977,8 @@ def test_refresh_preview_captures_settings_from_one_snapshot(case, monkeypatch):
 
 
 def test_refresh_export_receipt_requires_live_lease(case):
-    from pandrator.web.job_execution import current_job_lease
-    from pandrator.web.translation_refresh import _stamp_refresh_export_outputs
+    from pandrator.web.db.job_execution import current_job_lease
+    from pandrator.web.languages.translation_refresh import _stamp_refresh_export_outputs
 
     setup = _receipt_stamp_setup(case)
     token = current_job_lease.set(
@@ -4025,8 +4025,8 @@ def test_refresh_export_receipt_requires_live_lease(case):
 
 
 def test_refresh_export_receipt_requires_current_artifact(case):
-    from pandrator.web.job_execution import current_job_lease
-    from pandrator.web.translation_refresh import _stamp_refresh_export_outputs
+    from pandrator.web.db.job_execution import current_job_lease
+    from pandrator.web.languages.translation_refresh import _stamp_refresh_export_outputs
 
     setup = _receipt_stamp_setup(case)
     token = current_job_lease.set(
@@ -4080,7 +4080,7 @@ def _silent_speech(calls):
 
 
 def test_refresh_assembly_uses_validated_settings_snapshot(case, monkeypatch):
-    from pandrator.web.workspace import GenerationService
+    from pandrator.web.generation.workspace import GenerationService
 
     branch = case.branches[0]
     _revision_id, translated = reviewed_plan(case, branch, reviewed=True)
@@ -4145,8 +4145,8 @@ def test_refresh_assembly_uses_validated_settings_snapshot(case, monkeypatch):
 
 
 def test_refresh_export_uses_validated_settings_snapshot(case, monkeypatch):
-    from pandrator.web.workflow_output_context import publish_output
-    from pandrator.web.workflows import WorkflowService
+    from pandrator.web.jobs.workflow_output_context import publish_output
+    from pandrator.web.workflow.workflows import WorkflowService
 
     branch = case.branches[0]
     _revision_id, translated = reviewed_plan(case, branch, reviewed=True)
@@ -4234,7 +4234,7 @@ def test_refresh_export_uses_validated_settings_snapshot(case, monkeypatch):
             return_value=TtsCapabilities(batch_synthesis=False, streaming_batch=False),
         ),
         patch(
-            "pandrator.web.workflow_export.render_video_export",
+            "pandrator.web.exports.workflow_export.render_video_export",
             side_effect=fake_video_export,
         ),
     ):
@@ -4255,8 +4255,8 @@ def test_refresh_export_uses_validated_settings_snapshot(case, monkeypatch):
 
 
 def test_stage_snapshot_merges_overrides_like_live_resolution():
-    from pandrator.web.settings_policy import stable_hash
-    from pandrator.web.workflow_resolution import stage_settings_from_snapshot
+    from pandrator.web.settings.settings_policy import stable_hash
+    from pandrator.web.workflow.workflow_resolution import stage_settings_from_snapshot
 
     snapshot = {
         "output": {"format": "mp3", "bitrate": "192k"},
@@ -4279,7 +4279,7 @@ def test_stage_snapshot_merges_overrides_like_live_resolution():
 
 
 def test_generate_preview_counts_missing_blocks_and_all_mode_rebuilds(case):
-    from pandrator.web import plan_blocks
+    from pandrator.web.cast import plan_blocks
 
     branch = case.branches[0]
     revision_id, _translated = reviewed_plan(case, branch, reviewed=True)
@@ -4395,7 +4395,7 @@ def test_preview_storage_keeps_hashes_once_and_refuses_old_previews(case):
         assert len(json.dumps(stored).encode("utf-8")) < 20_000
         # Simulate an operation preview stored before the compact contract.
         row.preview_json = {**stored, "capture_version": 1}
-    from pandrator.web.project_operations import ProjectOperationError
+    from pandrator.web.languages.project_operations import ProjectOperationError
 
     with pytest.raises(ProjectOperationError, match="Make a new preview"):
         execute(case, operation, key="compact-preview-execute")
@@ -4410,7 +4410,7 @@ def test_preview_storage_keeps_hashes_once_and_refuses_old_previews(case):
 
 @pytest.mark.parametrize("section", ["tts", "stt"])
 def test_stage_snapshot_refuses_provider_overrides(section):
-    from pandrator.web.workflow_resolution import stage_settings_from_snapshot
+    from pandrator.web.workflow.workflow_resolution import stage_settings_from_snapshot
 
     with pytest.raises(ValueError, match="provider"):
         stage_settings_from_snapshot(

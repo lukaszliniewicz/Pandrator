@@ -5,11 +5,7 @@ from __future__ import annotations
 import pytest
 from sqlalchemy import event, func, select
 
-from pandrator.web.jobs import JobQueue
-from pandrator.web.logical_passages import attach_passages, stored_passages
-from pandrator.web.media_edit import MediaEditService
-from pandrator.web.media_edit_renders import settle_renders
-from pandrator.web.models import (
+from pandrator.web.db.models import (
     Artifact,
     ArtifactEdge,
     Document,
@@ -23,9 +19,13 @@ from pandrator.web.models import (
     SubtitleEvidence,
     TimedWord,
 )
-from pandrator.web.session_forks import SessionForkService
-from pandrator.web.workflows import WorkflowService
-from pandrator.web.workspace_settings import WorkspaceSettingsService
+from pandrator.web.jobs.jobs import JobQueue
+from pandrator.web.media_edit.media_edit import MediaEditService
+from pandrator.web.media_edit.media_edit_renders import settle_renders
+from pandrator.web.sessions.session_forks import SessionForkService
+from pandrator.web.settings.workspace_settings import WorkspaceSettingsService
+from pandrator.web.subtitles.logical_passages import attach_passages, stored_passages
+from pandrator.web.workflow.workflows import WorkflowService
 from tests import test_web_session_forks as legacy_forks_tests
 from tests.web_test_support import SubtitleReviewService
 

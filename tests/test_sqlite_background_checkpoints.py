@@ -10,7 +10,7 @@ from pathlib import Path
 
 from sqlalchemy import text
 
-from pandrator.web.database import BACKGROUND_AUTOCHECKPOINT_PAGES, Database
+from pandrator.web.db.database import BACKGROUND_AUTOCHECKPOINT_PAGES, Database
 
 # A single commit larger than SQLite's default 1000-page autocheckpoint threshold.
 LARGE_COMMIT_BYTES = 1200 * 4096

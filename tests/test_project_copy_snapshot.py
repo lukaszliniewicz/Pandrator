@@ -13,8 +13,6 @@ from unittest.mock import patch
 import pytest
 from sqlalchemy import event, text
 
-from pandrator.web import models as m
-from pandrator.web import performance_entries, plan_blocks
 from pandrator.web.access.contracts import (
     AccessContext,
     AccessDenied,
@@ -27,11 +25,14 @@ from pandrator.web.accounts.resource_grant_models import (
     ApiTokenProjectGrant,
     ApiTokenWorkspaceGrant,
 )
-from pandrator.web.model_base import new_id
-from pandrator.web.projects import copy_snapshot as capture_module
+from pandrator.web.cast import plan_blocks
+from pandrator.web.db import models as m
+from pandrator.web.db.model_base import new_id
+from pandrator.web.plans import performance_entries
+from pandrator.web.project_copy import copy_snapshot as capture_module
+from pandrator.web.project_copy.copy_snapshot import capture_current_project
 from pandrator.web.projects.copy_contracts import COPY_STATE_VERSION, ProjectCopyError
-from pandrator.web.projects.copy_snapshot import capture_current_project
-from pandrator.web.sound_project_models import ProjectSoundPlan
+from pandrator.web.sounds.sound_project_models import ProjectSoundPlan
 from tests.project_copy_test_support import capture_with_connections, seed_copy_model
 from tests.test_project_export_bundles import bundle_case as _bundle_case
 from tests.test_project_operation_access import _person, _remove

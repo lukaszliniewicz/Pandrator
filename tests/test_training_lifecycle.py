@@ -6,10 +6,10 @@ import io
 import tempfile
 import unittest
 
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.jobs import JobQueue, Worker
-from pandrator.web.models import Artifact, Job, TrainingRun
+from pandrator.web.db.models import Artifact, Job, TrainingRun
+from pandrator.web.jobs.jobs import JobQueue, Worker
 from tests.web_test_support import prepare_web_test_data_root
 
 

@@ -30,25 +30,19 @@ from pandrator.runtime import DataPaths, startup_status
 from pandrator.runtime.service_logging import configure_service_logging
 from pandrator.runtime.windows_paths import warn_if_data_root_too_long
 
-from .api import create_app, static_directory
-from .api_server import ApiShutdownIncomplete
-from .api_server import serve_api as waitress_serve
-from .artifacts import ArtifactService
-from .auth import (
+from .accounts.auth import (
     ALL_SCOPES,
     AuthService,
     BootstrapTokenStore,
     issue_manager_browser_token,
 )
-from .automation_enrollment import AutomationEnrollmentService
-from .bundles import SessionBundleService
-from .database import BACKGROUND_CHECKPOINT_SECONDS, WRITE_WAIT_MS, Database
-from .job_handler_domains import DELIVERY_LANE_JOB_KINDS
-from .job_inputs import artifact_job_ownership
-from .job_registry import JobHandlerRegistry
-from .jobs import JOB_WRITE_WAIT_MS, JobQueue, Worker, noop_handler
-from .legacy_migration import LibraryUpgradeRefusal, import_legacy_data
-from .models import (
+from .accounts.automation_enrollment import AutomationEnrollmentService
+from .api import create_app, static_directory
+from .api_server import ApiShutdownIncomplete
+from .api_server import serve_api as waitress_serve
+from .artifacts.artifacts import ArtifactService
+from .db.database import BACKGROUND_CHECKPOINT_SECONDS, WRITE_WAIT_MS, Database
+from .db.models import (
     Artifact,
     Provider,
     ProviderModel,
@@ -57,22 +51,28 @@ from .models import (
     VoiceSample,
     utcnow,
 )
+from .jobs.job_inputs import artifact_job_ownership
+from .jobs.job_registry import JobHandlerRegistry
+from .jobs.jobs import JOB_WRITE_WAIT_MS, JobQueue, Worker, noop_handler
+from .jobs.process_guard import another_live_worker, worker_liveness_dir
+from .jobs.worker_shutdown import worker_termination
+from .legacy_migration import LibraryUpgradeRefusal, import_legacy_data
 from .openapi import build_openapi_document
-from .process_guard import another_live_worker, worker_liveness_dir
-from .sessions import SessionService
-from .sound_project_service import ProjectSoundService
-from .sound_registration import register_sound_jobs
-from .sound_resolution_service import SoundResolutionService
-from .sound_service import SoundService
+from .providers.tts_providers import TtsProviderRegistry
+from .sessions.bundles import SessionBundleService
+from .sessions.sessions import SessionService
+from .settings.workflow_stage_types import stage_key_from_input
+from .settings.workspace_settings import WorkspaceSettingsService
+from .sounds.sound_project_service import ProjectSoundService
+from .sounds.sound_registration import register_sound_jobs
+from .sounds.sound_resolution_service import SoundResolutionService
+from .sounds.sound_service import SoundService
 from .startup_gate import StartupGate
-from .subtitle_review import SubtitleReviewService
-from .tts_providers import TtsProviderRegistry
-from .worker_shutdown import worker_termination
-from .workflow_handlers import WorkflowHandlers
-from .workflow_prerequisites import WorkflowPrerequisiteService
-from .workflow_stage_types import stage_key_from_input
-from .workflows import WorkflowService
-from .workspace_settings import WorkspaceSettingsService
+from .subtitles.subtitle_review import SubtitleReviewService
+from .workflow.job_handler_domains import DELIVERY_LANE_JOB_KINDS
+from .workflow.workflow_handlers import WorkflowHandlers
+from .workflow.workflow_prerequisites import WorkflowPrerequisiteService
+from .workflow.workflows import WorkflowService
 
 
 def _emit(value: Any, json_output: bool = False) -> None:
@@ -1099,7 +1099,7 @@ def command_provider_list(args) -> int:
     _, database = _database(args)
     try:
         with database.session() as session:
-            from .provider_identity import provider_namespace
+            from .ownership.provider_identity import provider_namespace
 
             namespace = provider_namespace(session)
             providers = list(
@@ -1146,7 +1146,7 @@ def command_voice_list(args) -> int:
     _, database = _database(args)
     try:
         with database.session() as session:
-            from .voice_queries import voices_in_workspace
+            from .ownership.voice_queries import voices_in_workspace
 
             voices = voices_in_workspace(session)
             payload = []

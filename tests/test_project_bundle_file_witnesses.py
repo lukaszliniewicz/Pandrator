@@ -15,11 +15,11 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy import select
 
-from pandrator.web import models as m
-from pandrator.web import project_export_bundles as bundle_module
 from pandrator.web.access.contracts import AccessDenied, ProjectNotFound
 from pandrator.web.accounts.actor_authorization import ActorAuthorizationDenied
-from pandrator.web.project_export_bundles import ProjectExportBundleError
+from pandrator.web.db import models as m
+from pandrator.web.languages import project_export_bundles as bundle_module
+from pandrator.web.languages.project_export_bundles import ProjectExportBundleError
 from tests.test_project_export_bundles import (
     _claim_bundle_job,
     _complete_exports,

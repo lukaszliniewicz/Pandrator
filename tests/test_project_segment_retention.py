@@ -10,15 +10,15 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import event, func, select
 
-from pandrator.web import models as m
-from pandrator.web import plan_blocks, speech_inputs
-from pandrator.web import project_segment_settings as writer
 from pandrator.web.accounts.execution_actor import execution_actor_scope
-from pandrator.web.project_speech_references import (
+from pandrator.web.cast import plan_blocks, speech_inputs
+from pandrator.web.cast import project_segment_settings as writer
+from pandrator.web.cast.project_speech_references import (
     StoredProjectSpeechReference,
     get_project_speech_reference,
     put_project_speech_reference,
 )
+from pandrator.web.db import models as m
 from tests.test_evidence_access_routes import body, headers
 from tests.test_project_cast_retention import narrator_project as narrator_project
 from tests.test_project_cast_retention import project as _cast_project
@@ -178,7 +178,7 @@ def test_alias_null_pin_never_changes_after_later_alias_and_omitted_fields_stay_
             }
         }
     monkeypatch.setattr(
-        "pandrator.web.project_speech_reference_capture.capture_speech_input", forbidden
+        "pandrator.web.cast.project_speech_reference_capture.capture_speech_input", forbidden
     )
     preserved = body(patch(p, {"voice_id": None}, revision=2))
     assert preserved["retained_voice"]["binding"]["voice"] == "future-reference"
@@ -209,7 +209,9 @@ def test_origin_deletion_peer_edit_and_exact_reselection_keep_null_fk_without_li
         "before_cursor_execute",
         lambda _c, _cu, statement, _p, _co, _e: statements.append(statement),
     )
-    monkeypatch.setattr("pandrator.web.project_speech_reference_capture.resolve_binding", forbidden)
+    monkeypatch.setattr(
+        "pandrator.web.cast.project_speech_reference_capture.resolve_binding", forbidden
+    )
     monkeypatch.setattr(writer, "prepare_project_speech_reference", forbidden)
     edit = body(
         patch(
@@ -368,7 +370,7 @@ def test_project_credential_reuses_and_clears_owned_choices_but_cannot_acquire_a
         r.f.case, r.f.users.alice_id, {"app.read", "app.write"}, project=p.source["project_id"]
     )
     monkeypatch.setattr(
-        "pandrator.web.project_speech_reference_capture.capture_speech_input", forbidden
+        "pandrator.web.cast.project_speech_reference_capture.capture_speech_input", forbidden
     )
     body(
         patch(p, {"voice_id": r.voice["id"]}, revision=2, auth=bearer, key="project-segment-owned")
@@ -679,7 +681,7 @@ def test_typed_plan_rejects_missing_or_mismatched_source_decisions_before_copy(
             [{"id": p.ids[0], "revision": 1, "changes": {"marked": True}}],
         )
         monkeypatch.setattr(
-            "pandrator.web.speech_plan_workspace.prepare_segment_edit_targets", forbidden
+            "pandrator.web.plans.speech_plan_workspace.prepare_segment_edit_targets", forbidden
         )
         with pytest.raises(ValueError, match="decisions do not match"):
             r.f.services.generation.update_segment_in_session(
@@ -769,7 +771,7 @@ def test_page_of_blocks_asks_once_whether_saved_voices_apply(cast_project, monke
     again for every block, which on a real book was 70 % of the page of
     blocks; a page of six now asks as often as a page of two.
     """
-    from pandrator.web import project_segment_speech
+    from pandrator.web.cast import project_segment_speech
 
     p = cast_project
     with execution_actor_scope(None):
