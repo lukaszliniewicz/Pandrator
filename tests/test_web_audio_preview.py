@@ -9,6 +9,7 @@ from unittest import mock
 from pydub.generators import Sine
 from sqlalchemy import select
 
+from pandrator.logic.media.media_process import run_media_process
 from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
 from pandrator.web.db.models import (
@@ -153,6 +154,38 @@ class AudioPreviewTests(unittest.TestCase):
         )
 
     @unittest.skipUnless(shutil.which("ffmpeg"), "FFmpeg qualification requires ffmpeg")
+    def test_audio_preview_reports_ffmpeg_progress(self):
+        source_path = self.session_dir / "progress-source.wav"
+        Sine(440).to_audio_segment(duration=1000).export(source_path, format="wav")
+        source = self.artifacts.register(
+            source_path,
+            kind="audio",
+            role="upload",
+            session_id=self.session.id,
+        )
+        reported: list[tuple[float, str | None]] = []
+        seen: dict[str, object] = {}
+        original = run_media_process
+
+        def capture(command, **kwargs):
+            seen["command"] = [str(part) for part in command]
+            callback = kwargs.get("progress_callback")
+            self.assertIsNotNone(callback)
+            callback({"out_time_us": "1000000"})
+            return original(command, **kwargs)
+
+        with mock.patch(
+            "pandrator.logic.media.media_process.run_media_process", side_effect=capture
+        ):
+            self.handlers.generate_audio_preview(
+                {"source_artifact_id": source.id},
+                lambda fraction, detail: reported.append((fraction, detail)),
+                threading.Event(),
+            )
+        self.assertIn("-progress", seen["command"])
+        self.assertTrue(any(fraction > 0.1 for fraction, _detail in reported))
+
+    @unittest.skipUnless(shutil.which("ffmpeg"), "FFmpeg qualification requires ffmpeg")
     def test_cancellation_and_failure_remove_temporary_preview(self):
         source = self._source()
         destination_dir = self.session_dir
@@ -178,7 +211,7 @@ class AudioPreviewTests(unittest.TestCase):
         destination = self.session_dir / f"audio-preview-v1-{source.id}.mp3"
         destination.write_bytes(b"previous-valid-preview")
 
-        def write_temporary(command, *, cancel_event):
+        def write_temporary(command, *, cancel_event, **_kwargs):
             del cancel_event
             with open(command[-1], "wb") as output:
                 output.write(b"replacement-preview")
@@ -220,7 +253,7 @@ class AudioPreviewTests(unittest.TestCase):
         )
         original_unlink = Path.unlink
 
-        def write_temporary(command, *, cancel_event):
+        def write_temporary(command, *, cancel_event, **_kwargs):
             del cancel_event
             Path(command[-1]).write_bytes(b"replacement-preview")
 
@@ -284,7 +317,7 @@ class AudioPreviewTests(unittest.TestCase):
         destination.write_bytes(b"previous-valid-preview")
         cancel_event = threading.Event()
 
-        def write_temporary(command, *, cancel_event):
+        def write_temporary(command, *, cancel_event, **_kwargs):
             del cancel_event
             with open(command[-1], "wb") as output:
                 output.write(b"replacement-preview")

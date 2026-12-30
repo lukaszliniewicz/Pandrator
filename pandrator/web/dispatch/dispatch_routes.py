@@ -13,7 +13,8 @@ from ..http.domain_blueprints import DomainBlueprints
 from ..http.http_idempotency import MutationIdempotency
 from ..http.idempotency import IdempotencyConflict, IdempotencyInProgress
 from ..http.route_context import RouteContext
-from ..http.schemas import (
+from .dispatch import DispatchError
+from .dispatch_schemas import (
     DispatchBatchClaimRequest,
     DispatchBatchReleaseRequest,
     DispatchBatchRenewRequest,
@@ -22,7 +23,6 @@ from ..http.schemas import (
     DispatchRunTerminationRequest,
     DispatchSplitBoundariesRequest,
 )
-from .dispatch import DispatchError
 
 
 def register_dispatch_routes(app: DomainBlueprints, context: RouteContext) -> None:

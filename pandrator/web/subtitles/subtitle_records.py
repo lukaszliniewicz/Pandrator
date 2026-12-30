@@ -15,7 +15,7 @@ from ..db.database import Database
 from ..db.models import Artifact, Document, DocumentRevision, Segment, TimedWord
 from .subtitle_sources import labels_left_in_text
 from .workflow_srt_documents import (
-    _dominant_speaker,
+    SpeakerTimes,
     _hash_segments,
     _structured_speaker,
     store_srt_document_in_session,
@@ -245,7 +245,9 @@ class SubtitleRecords:
                     )
                 )
 
-            segment_speaker_candidates = [item for item in transcript.segments if item.speaker]
+            transcript_speakers = SpeakerTimes(
+                [item for item in transcript.segments if item.speaker]
+            )
             for segment in segments:
                 if segment.start_ms is None or segment.end_ms is None:
                     continue
@@ -254,16 +256,12 @@ class SubtitleRecords:
                     == "model_reviewed"
                 ):
                     continue
-                speaker_candidates = (
-                    assigned_speakers.get(segment.id, []) if words else segment_speaker_candidates
+                speakers = (
+                    SpeakerTimes(assigned_speakers.get(segment.id, []))
+                    if words
+                    else transcript_speakers
                 )
-                if not speaker_candidates:
-                    continue
-                speaker = _dominant_speaker(
-                    segment.start_ms,
-                    segment.end_ms,
-                    speaker_candidates,
-                )
+                speaker = speakers.dominant(segment.start_ms, segment.end_ms)
                 if speaker:
                     segment.speaker = speaker
             revision = session.get(DocumentRevision, revision_id)

@@ -127,6 +127,7 @@ def test_local_wav_probe_silence_waveform_and_preview_use_restricted_inputs(
     assert 0.3 < max(peaks.points) < 0.5
 
     source_artifact = SimpleNamespace(
+        metadata_json={},
         id="source-audio",
         relative_path="sessions/fixture/source audio.wav",
         session_id="fixture",

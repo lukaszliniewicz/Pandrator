@@ -200,11 +200,7 @@ def test_new_journal_claim_overrides_claim_induced_revision_change(fixture, monk
             raise TimeoutError("Disposable preview was not released.")
         return original(session, record, activity_blockers=activity_blockers)
 
-    def forbidden_preflight(*_args):
-        raise AssertionError("A newly claimed purge must skip preview preflight.")
-
     monkeypatch.setattr(fixture.purge, "_inspect", paused_inspect)
-    monkeypatch.setattr(fixture.purge, "_preflight_delete", forbidden_preflight)
 
     def inspect_in_thread():
         try:

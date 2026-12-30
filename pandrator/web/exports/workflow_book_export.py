@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import shutil
+import time
 import wave
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -37,6 +38,7 @@ from ..jobs.workflow_output_context import (
     check_output_io,
     output_io_options,
     publish_output,
+    publish_outputs,
     require_output_access,
 )
 from ..sounds.sound_book_timing import rebase_book_words, take_base_bounds
@@ -361,6 +363,22 @@ def _assembled_timing(take: _FrozenTake, aligned: AlignedBookText, rate: int) ->
     )
 
 
+def _write_json_file(
+    context: OutputWorkflowContext,
+    path: Path,
+    value: dict,
+    cancel_event: Event,
+) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    check_output_io(context)
+    try:
+        path.write_text(json.dumps(value, ensure_ascii=False, allow_nan=False), encoding="utf-8")
+        _cancel(cancel_event)
+    except BaseException:
+        path.unlink(missing_ok=True)
+        raise
+
+
 def _write_json(
     context: OutputWorkflowContext,
     path: Path,
@@ -374,10 +392,7 @@ def _write_json(
 ) -> Artifact:
     registered = False
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        check_output_io(context)
-        path.write_text(json.dumps(value, ensure_ascii=False, allow_nan=False), encoding="utf-8")
-        _cancel(cancel_event)
+        _write_json_file(context, path, value, cancel_event)
         artifact = publish_output(
             context,
             path,
@@ -391,6 +406,58 @@ def _write_json(
         return artifact
     finally:
         if not registered:
+            path.unlink(missing_ok=True)
+
+
+@dataclass(frozen=True)
+class _NewTiming:
+    """A timing file that is written and not yet published."""
+
+    path: Path
+    options: dict[str, Any]
+
+
+class _TimingFiles:
+    """The timing files of a book's passages, published a part at a time.
+
+    An export that is cancelled keeps what was published, and the next one goes on
+    from there. One transaction for each of thousands of files would hold up others.
+    """
+
+    AT_ONCE = 100
+    SECONDS = 10.0
+
+    def __init__(self, context: OutputWorkflowContext) -> None:
+        self.context = context
+        self.ids: dict[int, str] = {}
+        self.waiting: list[tuple[int, Path, dict[str, Any]]] = []
+        self.published_at = time.monotonic()
+
+    def add(self, passage: int, timing: Artifact | _NewTiming) -> None:
+        if isinstance(timing, Artifact):
+            self.ids[passage] = timing.id
+            return
+        self.waiting.append((passage, timing.path, timing.options))
+        late = time.monotonic() - self.published_at >= self.SECONDS
+        if late or len(self.waiting) >= self.AT_ONCE:
+            self.publish()
+
+    def publish(self) -> None:
+        if self.waiting:
+            artifacts = publish_outputs(
+                self.context, [(path, options) for _passage, path, options in self.waiting]
+            )
+            for (passage, _path, _options), artifact in zip(self.waiting, artifacts, strict=True):
+                self.ids[passage] = artifact.id
+            self.waiting.clear()
+        self.published_at = time.monotonic()
+
+    def in_order(self) -> list[str]:
+        self.publish()
+        return [self.ids[passage] for passage in sorted(self.ids)]
+
+    def discard(self) -> None:
+        for _passage, path, _options in self.waiting:
             path.unlink(missing_ok=True)
 
 
@@ -409,20 +476,18 @@ def _timed(
     context: OutputWorkflowContext,
     take: _FrozenTake,
     settings: dict,
-    cache_inventory: list[Artifact],
+    cache_by_key: dict[str, list[Artifact]],
     work_dir: Path,
     cancel_event: Event,
     counters: dict,
-) -> tuple[AlignedBookText, Artifact]:
+) -> tuple[AlignedBookText, Artifact | _NewTiming]:
     native = _native(take) if settings.get("book_use_native_timings", True) else None
     identity = (
         {"native_source_hash": native[1]} if native else alignment_identity(settings, take.spoken)
     )
     key = _cache_key(take, identity)
 
-    for cached in cache_inventory:
-        if (cached.metadata_json or {}).get("cache_key") != key:
-            continue
+    for cached in cache_by_key.get(key, ()):
         _current, path = context._resolve_input(cached.id)
         check_output_io(context)
         try:
@@ -460,22 +525,21 @@ def _timed(
         identity = alignment_identity(settings, take.spoken)
         key = _cache_key(take, identity)
         counters["aligned"] += 1
-    cached = _write_json(
-        context,
-        context._session_dir(str(take.artifact.session_id)) / "timings" / f"{new_id()}.json",
-        aligned.as_dict(),
-        role="speech_timing",
-        session_id=str(take.artifact.session_id),
-        parents=[take.artifact.id],
-        metadata={
+    rendered = context._session_dir(str(take.artifact.session_id)) / "timings" / f"{new_id()}.json"
+    _write_json_file(context, rendered, aligned.as_dict(), cancel_event)
+    options = {
+        "kind": "json",
+        "role": "speech_timing",
+        "session_id": str(take.artifact.session_id),
+        "parent_ids": [take.artifact.id],
+        "metadata": {
             "cache_key": key,
             "version": CACHE_VERSION,
             "take_id": take.manifest["take_id"],
             "identity": identity,
         },
-        cancel_event=cancel_event,
-    )
-    return aligned, cached
+    }
+    return aligned, _NewTiming(rendered, options)
 
 
 def export_book(
@@ -550,9 +614,14 @@ def export_book(
     }
     work_dir = context._operation_dir(inputs.session_id, f"book-export-{new_id()}")
     work_dir.mkdir(parents=True, exist_ok=True)
+    timings = _TimingFiles(context)
     try:
+        cache_by_key: dict[str, list[Artifact]] = {}
+        for cached in cache_inventory:
+            cache_key = (cached.metadata_json or {}).get("cache_key")
+            if isinstance(cache_key, str) and cache_key:
+                cache_by_key.setdefault(cache_key, []).append(cached)
         passages = []
-        used_caches: list[str] = []
         chapters = sorted(
             (audio.metadata_json or {}).get("chapters") or [],
             key=lambda chapter: chapter["start_ms"],
@@ -572,12 +641,12 @@ def export_book(
                     context,
                     take,
                     settings,
-                    cache_inventory,
+                    cache_by_key,
                     work_dir / take.manifest["take_id"],
                     cancel_event,
                     counters,
                 )
-                used_caches.append(cached.id)
+                timings.add(index, cached)
                 if text_mode != "spoken":
                     mapped = map_original_text(aligned, take.original)
                     if mapped is None:
@@ -615,6 +684,8 @@ def export_book(
                 }
             )
             progress(0.1 + 0.55 * (index + 1) / max(1, len(selected)), "Preparing book timing")
+        _cancel(cancel_event)
+        timing_ids = timings.in_order()
         if counters["original_mapping_fallback_count"]:
             counters["warnings"].append(
                 {
@@ -650,9 +721,9 @@ def export_book(
             {"version": 1, "cues": cues_as_dict(cues)},
             role="book_cues",
             session_id=inputs.session_id,
-            parents=[audio.id, *dict.fromkeys(used_caches)],
+            parents=[audio.id, *dict.fromkeys(timing_ids)],
             metadata={
-                "timings": used_caches,
+                "timings": timing_ids,
                 "diagnostics": counters,
                 "output_settings": inputs.output_settings_snapshot,
                 "layout": layout.as_dict() if layout is not None else None,
@@ -668,7 +739,7 @@ def export_book(
             "output_settings": inputs.output_settings_snapshot,
             "cue_artifact_id": cue_artifact.id,
         }
-        parents = [audio.id, cue_artifact.id, *dict.fromkeys(used_caches)]
+        parents = [audio.id, cue_artifact.id, *dict.fromkeys(timing_ids)]
         name = export_file_stem(inputs.record.name, inputs.record.storage_key)
         if preview:
             name += "-preview"
@@ -733,4 +804,5 @@ def export_book(
             "book_timing_diagnostics": counters,
         }
     finally:
+        timings.discard()
         shutil.rmtree(work_dir, ignore_errors=True)

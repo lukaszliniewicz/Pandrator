@@ -11,7 +11,6 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     ForeignKey,
-    Index,
     Integer,
     String,
     UniqueConstraint,
@@ -39,7 +38,6 @@ class ProjectSoundPlan(Base):
     __table_args__ = (
         UniqueConstraint("session_id", "revision", name="uq_project_sound_plan_revision"),
         CheckConstraint("revision >= 1", name="ck_project_sound_plan_revision_positive"),
-        Index("ix_project_sound_plans_session_revision", "session_id", "revision"),
     )
 
 
@@ -64,7 +62,6 @@ class ProjectSoundCue(Base):
 
     __table_args__ = (
         UniqueConstraint("plan_id", "logical_id", name="uq_project_sound_cue_logical"),
-        Index("ix_project_sound_cues_plan_logical", "plan_id", "logical_id"),
         CheckConstraint(
             "placement_status IN ('ready', 'needs_placement')",
             name="ck_project_sound_cue_placement",

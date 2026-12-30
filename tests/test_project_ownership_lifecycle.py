@@ -343,7 +343,7 @@ def test_branch_purge_retains_checkpoint_used_by_a_surviving_branch(harness: Har
     assert _project_rows(harness) == before_preview
     with pytest.raises(IntegrityError):
         with harness.database.immediate_session() as db:
-            purge._preflight_delete(db, removed.id, set())
+            purge._delete_session_rows(db, removed.id)
     assert _project_rows(harness) == before_preview
     with pytest.raises(PurgeBlocked):
         purge.purge(removed.id, preview["revision"], preview["impact_token"])
@@ -398,7 +398,7 @@ def test_purge_preflight_checks_project_cleanup_before_removing_files(harness: H
     before_preview = _project_rows(harness)
     preview = purge.preview(record.id)
     assert not preview["can_purge"]
-    assert "delete_constraint:IntegrityError" in preview["blockers"]
+    assert "delete_constraint:upload_sessions.project_id" in preview["blockers"]
     assert _project_rows(harness) == before_preview
     with pytest.raises(PurgeBlocked):
         purge.purge(record.id, preview["revision"], preview["impact_token"])

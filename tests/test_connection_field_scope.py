@@ -24,13 +24,12 @@ from types import SimpleNamespace
 import pytest
 
 from pandrator.logic import tts_handler
-from pandrator.web import api_routes
 from pandrator.web.accounts.execution_actor import (
     HostActor,
     UserActor,
     execution_actor_scope,
 )
-from pandrator.web.generation import generation_routes, voice_previews
+from pandrator.web.generation import generation_routes
 from pandrator.web.settings.connection_fields import (
     CONNECTION_FIELD_KEYS,
     CONNECTION_FIELD_SUFFIXES,
@@ -45,7 +44,8 @@ from pandrator.web.settings.connection_fields import (
     require_stored_reach,
     same_value,
 )
-from pandrator.web.voices import voice_routes
+from pandrator.web.voices import rvc_routes, voice_routes
+from pandrator.web.workflow import workflow_handlers
 from pandrator_mcp.clients.application import ApplicationClient
 from tests.test_account_authentication_integration import case as case  # noqa: F401
 from tests.test_audio_cpp_contract_fixes import _inventory_path_option_names
@@ -883,7 +883,7 @@ def test_plain_token_run_still_resolves_the_stored_workspace_credential(case, mo
     admitted = f.services.jobs.get(queued["id"])
     assert admitted.status == "succeeded", admitted.error_message
     references = []
-    original = voice_previews.hydrate_tts_settings
+    original = workflow_handlers.hydrate_tts_settings
 
     def hydrate(database, paths, settings, **kwargs):
         references.extend(
@@ -893,7 +893,7 @@ def test_plain_token_run_still_resolves_the_stored_workspace_credential(case, mo
         )
         return original(database, paths, settings, **kwargs)
 
-    monkeypatch.setattr(voice_previews, "hydrate_tts_settings", hydrate)
+    monkeypatch.setattr(workflow_handlers, "hydrate_tts_settings", hydrate)
     calls = fake_post(monkeypatch)
     assert worker.run_once()
     job = f.services.jobs.get(admitted.result_json["job_id"])
@@ -1717,9 +1717,9 @@ def test_rvc_convert_connection_fields_need_the_workspace_manage_role(case, monk
     shared = _shared(case, monkeypatch)
     members = shared.members
     api = case.app.test_client()
-    monkeypatch.setattr(api_routes, "require_local_tool_inputs", lambda *args, **kwargs: None)
+    monkeypatch.setattr(rvc_routes, "require_local_tool_inputs", lambda *args, **kwargs: None)
     monkeypatch.setattr(
-        api_routes,
+        rvc_routes,
         "artifact_job_ownership",
         lambda *args, **kwargs: SimpleNamespace(workspace_id=members.workspace_id, project_id=None),
     )

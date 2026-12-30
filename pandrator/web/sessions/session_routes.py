@@ -2,16 +2,16 @@
 
 from __future__ import annotations
 
-import shutil
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any, cast
 
-from flask import current_app, g, jsonify, request
+from flask import Response, current_app, g, jsonify, request
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..access.contracts import AccessDenied, ProjectAction, WorkspaceNotFound
+from ..access.current_session_policy import require_current_session_access
 from ..access.folder_policy import (
     FolderNotFound,
     require_folder_inputs,
@@ -29,12 +29,18 @@ from ..db.database import Database
 from ..db.models import Job, SessionRecord, TranslationProject, TranslationProjectBranch, new_id
 from ..http.domain_blueprints import DomainBlueprints
 from ..http.http_idempotency import MutationIdempotency
-from ..http.idempotency import IdempotencyConflict, IdempotencyInProgress
+from ..http.idempotency import (
+    IdempotencyConflict,
+    IdempotencyInProgress,
+    IdempotencyReservation,
+)
 from ..http.route_context import RouteContext
 from ..http.schemas import SessionCreate, SessionForkRequest, SessionUpdate
 from ..projects.models import Project
 from ..projects.project_folders import set_session_project_folders
-from ..settings.settings_policy import RevisionConflict as FolderRevisionConflict
+from ..settings.settings_policy import RevisionConflict as SettingsRevisionConflict
+from .fork_file_preparation import _PreparedForkFiles
+from .session_payload import session_payload
 from .sessions import RevisionConflict
 
 
@@ -83,8 +89,6 @@ def session_project_memberships(
 def register_session_list_routes(
     app: DomainBlueprints,
     context: RouteContext,
-    *,
-    _session_payload: Callable[[SessionRecord], dict[str, Any]],
 ) -> None:
     database = context.services.database
     require_scope = context.guards.require_scope
@@ -102,7 +106,7 @@ def register_session_list_routes(
                 query=query,
                 workspace_id=request.args.get("workspace_id"),
             )
-            items = [_session_payload(item) for item in records]
+            items = [session_payload(item) for item in records]
             ids = [item["id"] for item in items]
             memberships = session_project_memberships(database, ids, db_session=db_session)
             metadata = (
@@ -121,7 +125,6 @@ def register_session_lifecycle_routes(
     context: RouteContext,
     *,
     idempotency: MutationIdempotency,
-    _session_payload: Callable[[SessionRecord], dict[str, Any]],
 ) -> None:
     services = context.services
     paths = services.paths
@@ -253,7 +256,7 @@ def register_session_lifecycle_routes(
                         "duplicate_session",
                         f'A project named "{existing.name}" already exists.',
                         409,
-                        {"existing_session": _session_payload(existing)},
+                        {"existing_session": session_payload(existing)},
                     )
 
                 if payload.overwrite_session_id is not None:
@@ -333,7 +336,7 @@ def register_session_lifecycle_routes(
                 new_directory = paths.sessions / record.storage_key
                 new_directory.mkdir(parents=True, exist_ok=False)
                 created_directory = new_directory
-                result = _session_payload(record)
+                result = session_payload(record)
                 if reservation is not None:
                     services.idempotency.complete(
                         db_session,
@@ -371,7 +374,7 @@ def register_session_lifecycle_routes(
                 except OSError:
                     pass
             return error_response("not_found", "Folder or project not found.", 404)
-        except FolderRevisionConflict as error:
+        except SettingsRevisionConflict as error:
             if created_directory is not None and created_directory.is_dir():
                 try:
                     created_directory.rmdir()
@@ -393,7 +396,7 @@ def register_session_lifecycle_routes(
         try:
             with database.snapshot_session() as db_session:
                 record = get_session_record(db_session, access, session_id)
-                payload = _session_payload(record)
+                payload = session_payload(record)
                 if services.auth.collaboration_enabled(db_session=db_session):
                     payload.update(
                         session_access_payloads(db_session, access, [session_id]).get(
@@ -417,36 +420,62 @@ def register_session_lifecycle_routes(
         idempotency_key, idempotency_error = mutation_idempotency_key()
         if idempotency_error is not None:
             return idempotency_error
-        created_directory: Path | None = None
-        try:
-            with database.immediate_session() as db_session:
-                reservation = None
-                request_payload = {
-                    "session_id": session_id,
-                    **payload.model_dump(mode="json"),
-                }
-                if idempotency_key is not None:
-                    try:
-                        reservation = services.idempotency.begin(
-                            db_session,
-                            principal=idempotency.principal(),
-                            operation_id="forkSession",
-                            idempotency_key=idempotency_key,
-                            payload=request_payload,
-                        )
-                    except (
-                        IdempotencyConflict,
-                        IdempotencyInProgress,
-                        ValueError,
-                    ) as error:
-                        return idempotency_failure(error)
-                    if reservation.response is not None:
-                        replayed, status_code = reservation.response
-                        response = jsonify(replayed)
-                        response.status_code = status_code
-                        response.headers["Idempotency-Replayed"] = "true"
-                        return response
+        request_payload = {"session_id": session_id, **payload.model_dump(mode="json")}
 
+        def replayed(reservation: IdempotencyReservation) -> Response:
+            assert reservation.response is not None
+            earlier, status_code = reservation.response
+            response = jsonify(earlier)
+            response.status_code = status_code
+            response.headers["Idempotency-Replayed"] = "true"
+            return response
+
+        prepared: _PreparedForkFiles | None = None
+        committed = False
+        try:
+            # A film has gigabytes to compare and perhaps to copy. That is done
+            # while others can save; the write lock is for the rows.
+            with database.snapshot_session() as db_session:
+                require_current_session_access(db_session, session_id, ProjectAction.EDIT)
+                if idempotency_key is not None:
+                    earlier = services.idempotency.replay_if_present(
+                        db_session,
+                        principal=idempotency.principal(),
+                        operation_id="forkSession",
+                        idempotency_key=idempotency_key,
+                        payload=request_payload,
+                    )
+                    if earlier is not None:
+                        return replayed(earlier)
+                session_forks.require_checkpoint(
+                    db_session,
+                    session_id,
+                    payload.checkpoint_artifact_id,
+                    expected_revision=payload.expected_revision,
+                )
+                prepared = _PreparedForkFiles.collect(
+                    db_session,
+                    session_forks,
+                    session_id,
+                    payload.checkpoint_artifact_id,
+                    1,
+                    carry_media_assets=payload.carry_media_assets,
+                )
+            prepared.materialize()
+            with database.immediate_session() as db_session:
+                require_current_session_access(db_session, session_id, ProjectAction.EDIT)
+                reservation = None
+                if idempotency_key is not None:
+                    reservation = services.idempotency.begin(
+                        db_session,
+                        principal=idempotency.principal(),
+                        operation_id="forkSession",
+                        idempotency_key=idempotency_key,
+                        payload=request_payload,
+                    )
+                    if reservation.response is not None:
+                        return replayed(reservation)
+                prepared.revalidate(db_session)
                 forked = session_forks.fork_in_session(
                     db_session,
                     session_id,
@@ -456,10 +485,10 @@ def register_session_lifecycle_routes(
                     expected_revision=payload.expected_revision,
                     carry_media_assets=payload.carry_media_assets,
                     target_language=payload.target_language,
+                    prepared_files=prepared,
                 )
-                created_directory = forked.directory
                 result = {
-                    **_session_payload(forked.record),
+                    **session_payload(forked.record),
                     "forked_from_session_id": session_id,
                     "checkpoint_artifact_id": forked.checkpoint_artifact_id,
                     "copied_stages": list(forked.copied_stages),
@@ -476,15 +505,24 @@ def register_session_lifecycle_routes(
                     )
                 g.audit_resource_kind = "session"
                 g.audit_resource_id = forked.record.id
+            committed = True
             response = jsonify(result)
             response.status_code = 201
             response.headers["ETag"] = f'"{result["revision"]}"'
             return response
+        except (IdempotencyConflict, IdempotencyInProgress) as error:
+            return idempotency_failure(error)
         except KeyError:
             return error_response(
                 "not_found",
                 "The project or selected checkpoint was not found.",
                 404,
+            )
+        except SettingsRevisionConflict:
+            return error_response(
+                "revision_conflict",
+                "The project changed while it was being copied. Please try again.",
+                409,
             )
         except RevisionConflict as error:
             return error_response("revision_conflict", str(error), 409)
@@ -499,10 +537,9 @@ def register_session_lifecycle_routes(
                 "The project copy could not be created. Reload the page and try again.",
                 409,
             )
-        except Exception:
-            if created_directory is not None:
-                shutil.rmtree(created_directory, ignore_errors=True)
-            raise
+        finally:
+            if prepared is not None:
+                prepared.cleanup(committed=committed)
 
     @app.patch("/api/v1/sessions/<session_id>")
     @require_scope("app.write")
@@ -588,7 +625,7 @@ def register_session_lifecycle_routes(
                         changes,
                         db_session=db_session,
                     )
-                    result = _session_payload(record)
+                    result = session_payload(record)
                     services.idempotency.complete(
                         db_session,
                         reservation,
@@ -632,7 +669,7 @@ def register_session_lifecycle_routes(
                     changes,
                     db_session=db_session,
                 )
-                result = _session_payload(record)
+                result = session_payload(record)
         except KeyError:
             return error_response("not_found", "Project not found.", 404)
         except RevisionConflict as error:
@@ -677,7 +714,7 @@ def register_session_lifecycle_routes(
                         409,
                     )
                 record = sessions.trash(session_id, revision, db_session=db_session)
-                result = _session_payload(record)
+                result = session_payload(record)
         except KeyError:
             return error_response("not_found", "Project not found.", 404)
         except RevisionConflict as error:
@@ -714,7 +751,7 @@ def register_session_lifecycle_routes(
                     revision,
                     db_session=db_session,
                 )
-                result = _session_payload(record)
+                result = session_payload(record)
         except KeyError:
             return error_response("not_found", "Project not found.", 404)
         except RevisionConflict as error:

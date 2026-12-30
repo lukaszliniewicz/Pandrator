@@ -13,7 +13,7 @@ from pandrator.web.dispatch.dispatch_context import (
     store_context_delta,
     wave_bounds,
 )
-from pandrator.web.http.schemas import (
+from pandrator.web.dispatch.dispatch_schemas import (
     DispatchContextCapsule,
     DispatchContextDelta,
     DispatchRunCreateRequest,

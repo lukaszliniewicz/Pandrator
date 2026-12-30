@@ -330,6 +330,44 @@ def _is_regular_non_symlink(path: Path) -> bool:
     return stat.S_ISREG(info.st_mode)
 
 
+def _wav_data_frames(path: Path, bytes_per_frame: int) -> int:
+    """Count PCM frames available in the data chunk from the header and file size."""
+
+    size = path.lstat().st_size
+    with path.open("rb") as stream:
+        header = stream.read(12)
+        if len(header) != 12 or header[:4] != b"RIFF" or header[8:12] != b"WAVE":
+            raise ValueError("Not a RIFF/WAVE file.")
+        while chunk := stream.read(8):
+            if len(chunk) != 8:
+                raise ValueError("The WAV file has no audio data.")
+            marker = chunk[:4]
+            chunk_size = int.from_bytes(chunk[4:], "little")
+            if marker == b"data":
+                data_start = stream.tell()
+                available = min(chunk_size, max(0, size - data_start))
+                return available // bytes_per_frame
+            stream.seek(chunk_size + chunk_size % 2, os.SEEK_CUR)
+    raise ValueError("The WAV file has no audio data.")
+
+
+def _matching_pcm_base(path: Path, *, rate: int, channels: int, frames: int) -> bool:
+    """Whether a PCM16 WAV base already matches the mix target without copying."""
+
+    try:
+        with wave.open(str(path), "rb") as reader:
+            if reader.getcomptype() != "NONE" or reader.getsampwidth() != PCM_SAMPLE_WIDTH_BYTES:
+                return False
+            if reader.getframerate() != rate or reader.getnchannels() != channels:
+                return False
+            if reader.getnframes() != frames:
+                return False
+        bytes_per_frame = channels * PCM_SAMPLE_WIDTH_BYTES
+        return _wav_data_frames(path, bytes_per_frame) >= frames
+    except (EOFError, OSError, ValueError, wave.Error):
+        return False
+
+
 def _wav_info(
     path: Path,
     *,
@@ -356,17 +394,12 @@ def _wav_info(
                 raise ValueError(f"{label} must not be empty.")
             if frames != expected_frames:
                 raise ValueError(f"{label} frame count does not match the mix plan.")
-            remaining = frames
             bytes_per_frame = expected_channels * PCM_SAMPLE_WIDTH_BYTES
-            while remaining:
-                if cancel_event is not None and cancel_event.is_set():
-                    raise MediaProcessCancelled("Sound-mix WAV validation was canceled.")
-                count = min(MAX_RENDER_BLOCK_FRAMES, remaining)
-                raw = reader.readframes(count)
-                _require_pcm_bytes(raw, count, bytes_per_frame, label)
-                remaining -= count
+            available = _wav_data_frames(path, bytes_per_frame)
     except (EOFError, OSError, wave.Error) as error:
         raise ValueError(f"{label} is not a valid PCM16 WAV file.") from error
+    if available < frames:
+        raise ValueError(f"{label} ended before its declared PCM frame count.")
     return frames
 
 

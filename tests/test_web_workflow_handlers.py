@@ -4396,6 +4396,7 @@ A single reviewed cue.
             run = GenerationRun(
                 session_id=self.session.id,
                 plan_revision_id=revision_id,
+                sequence_number=2,
                 status="queued",
                 settings_snapshot_json={
                     "text": {

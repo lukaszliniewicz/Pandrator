@@ -44,7 +44,8 @@ _APOSTROPHE_WORD_LANGUAGES = frozenset({"nl", "dutch", "af", "afrikaans", "fy"})
 
 
 def contains_cjk(text: str) -> bool:
-    return bool(_CJK.search(str(text or "")))
+    value = str(text or "")
+    return not value.isascii() and bool(_CJK.search(value))
 
 
 def infer_cjk_language(text: str) -> str:
@@ -74,9 +75,9 @@ def fragment_separator(left: str, right: str) -> str:
         return ""
     a, b = left[-1], right[0]
     # ASCII double quotes are symmetric: an odd count in the accumulated
-    # fragment means the next quote closes, and the last quote opens.
-    ascii_quote_open = left.count('"') % 2 == 1
-    if (a == '"' and ascii_quote_open) or (b == '"' and ascii_quote_open):
+    # fragment means the next quote closes, and the last quote opens. Counted
+    # only at a quote: the fragment can be a whole film's text.
+    if '"' in (a, b) and left.count('"') % 2 == 1:
         return ""
     if a in {"„", "‘"}:
         return ""

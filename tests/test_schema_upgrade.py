@@ -158,3 +158,84 @@ def test_a_forgotten_migration_is_found(databases: tuple[Path, Path]) -> None:
         "column artifacts forgotten",
         "index forgotten_index",
     ]
+
+
+# A project has thousands of these rows, and each looks for what refers to it when it goes.
+_MANY = {"artifacts", "audio_takes", "generation_segments", "performance_entries", "segments"}
+# These hold a row for each source, sample or training, not for each passage.
+_FEW = {
+    "exports.artifact_id",
+    "sound_variants.artifact_id",
+    "sources.artifact_id",
+    "stage_runs.artifact_id",
+    "training_runs.output_artifact_id",
+    "training_runs.source_artifact_id",
+    "training_runs.source_text_artifact_id",
+    "translation_project_branches.source_checkpoint_artifact_id",
+    "translation_projects.checkpoint_artifact_id",
+    "voice_samples.artifact_id",
+}
+
+
+def test_what_refers_to_a_deleted_passage_or_file_is_found_by_an_index(
+    databases: tuple[Path, Path],
+) -> None:
+    searched = set()
+    with closing(sqlite3.connect(databases[1])) as connection:
+        tables = connection.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
+        for (table,) in tables.fetchall():
+            leading = {
+                connection.execute(f'PRAGMA index_info("{index[1]}")').fetchone()[2]
+                for index in connection.execute(f'PRAGMA index_list("{table}")').fetchall()
+            }
+            for key in connection.execute(f'PRAGMA foreign_key_list("{table}")').fetchall():
+                if key[1] == 0 and key[2] in _MANY and key[3] not in leading:
+                    searched.add(f"{table}.{key[3]}")
+    assert searched == _FEW
+
+
+def _indexes(connection: sqlite3.Connection, table: str) -> dict[str, tuple[str, ...]]:
+    return {
+        index[1]: tuple(
+            column[2] for column in connection.execute(f'PRAGMA index_info("{index[1]}")')
+        )
+        for index in connection.execute(f'PRAGMA index_list("{table}")').fetchall()
+    }
+
+
+@pytest.mark.parametrize("constraint", [True, False])
+def test_the_order_of_runs_keeps_one_unique_index(constraint: bool, tmp_path: Path) -> None:
+    """A database older than 0010 has only the index, a newer one the constraint as well."""
+    path = tmp_path / "library.sqlite3"
+    with closing(sqlite3.connect(path)) as connection:
+        connection.executescript(TARGET.read_text(encoding="utf-8"))
+        connection.execute("DROP INDEX IF EXISTS uq_generation_run_sequence")
+        connection.execute(
+            "CREATE UNIQUE INDEX uq_generation_run_sequence"
+            " ON generation_runs (session_id, sequence_number)"
+        )
+        connection.execute("UPDATE alembic_version SET version_num = '0100_job_quick'")
+        connection.commit()
+        if not constraint:
+            (sql,) = connection.execute(
+                "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'generation_runs'"
+            ).fetchone()
+            older = re.sub(
+                r",\s*CONSTRAINT uq_generation_run_sequence UNIQUE \([^)]*\)", "", sql
+            ).replace("generation_runs", "older_runs", 1)
+            assert "uq_generation_run_sequence" not in older
+            connection.executescript(
+                f"PRAGMA foreign_keys = OFF; PRAGMA legacy_alter_table = ON; {older};"
+                "DROP TABLE generation_runs; ALTER TABLE older_runs RENAME TO generation_runs;"
+                "CREATE UNIQUE INDEX uq_generation_run_sequence"
+                " ON generation_runs (session_id, sequence_number);"
+            )
+        assert "uq_generation_run_sequence" in _indexes(connection, "generation_runs")
+    upgrade_database(path)
+    with closing(sqlite3.connect(path)) as connection:
+        found = _indexes(connection, "generation_runs")
+    order = [
+        name for name, columns in found.items() if columns == ("session_id", "sequence_number")
+    ]
+    assert len(order) == 1
+    assert (order == ["uq_generation_run_sequence"]) is not constraint

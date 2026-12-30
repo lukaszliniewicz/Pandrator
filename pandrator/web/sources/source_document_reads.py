@@ -28,12 +28,16 @@ def list_session_documents(database: Database, session_id: str) -> dict[str, Any
                 .order_by(Document.created_at)
             ).all()
         )
+        revision_id_expr = Artifact.metadata_json["revision_id"].as_string()
         revision_artifacts = {
-            str((item.metadata_json or {}).get("revision_id") or ""): item
-            for item in db_session.scalars(
-                select(Artifact).where(Artifact.session_id == session_id)
+            str(revision_id): item
+            for revision_id, item in db_session.execute(
+                select(revision_id_expr, Artifact).where(
+                    Artifact.session_id == session_id,
+                    revision_id_expr.is_not(None),
+                    revision_id_expr != "",
+                )
             ).all()
-            if (item.metadata_json or {}).get("revision_id")
         }
         revisions_by_document: dict[str, list[tuple[DocumentRevision, int, int]]] = {}
         if documents:

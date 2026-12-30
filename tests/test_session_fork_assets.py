@@ -722,3 +722,58 @@ def test_a_branch_gets_every_word_tied_to_its_own_captions(fork_case):
     # One statement for each copied revision, however long the recording is.
     word_inserts = [s for s in statements if s.startswith("INSERT INTO timed_words")]
     assert len(word_inserts) == copied_revisions
+
+
+def test_a_branch_reads_its_captions_once_and_not_for_each_check(fork_case):
+    """A long film can have a hundred words that were checked by ear."""
+    case = fork_case
+    _edited_fixture(case)
+
+    def reads_of_captions():
+        statements = []
+
+        def record(_connection, _cursor, statement, _parameters, _context, _many):
+            if statement.startswith("SELECT segments."):
+                statements.append(statement)
+
+        event.listen(case.database.engine, "before_cursor_execute", record)
+        try:
+            result = _fork(case)
+        finally:
+            event.remove(case.database.engine, "before_cursor_execute", record)
+        with case.database.session() as session:
+            copied = session.scalar(
+                select(func.count(SubtitleEvidence.id)).where(
+                    SubtitleEvidence.session_id == result.record.id
+                )
+            )
+        return copied, len(statements)
+
+    one, reads = reads_of_captions()
+    with case.database.session() as session:
+        checked = session.scalar(
+            select(SubtitleEvidence).where(SubtitleEvidence.session_id == case.record["id"])
+        )
+        more = [
+            SubtitleEvidence(
+                **{
+                    column.key: getattr(checked, column.key)
+                    for column in SubtitleEvidence.__table__.columns
+                    if column.key not in {"id", "resolution_json"}
+                },
+                resolution_json={"number": number},
+            )
+            for number in range(20)
+        ]
+        session.add_all(more)
+        session.flush()
+        correction = session.get(Artifact, case.correction.id)
+        segment = session.scalar(
+            select(Segment).where(Segment.revision_id == correction.metadata_json["revision_id"])
+        )
+        segment.metadata_json = {
+            **segment.metadata_json,
+            "evidence_ids": [checked.id, *(item.id for item in more)],
+        }
+
+    assert reads_of_captions() == (one + 20, reads)

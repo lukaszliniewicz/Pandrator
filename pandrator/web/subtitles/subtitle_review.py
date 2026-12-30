@@ -9,7 +9,6 @@ import mimetypes
 import os
 import tempfile
 from collections.abc import Mapping, Sequence
-from copy import deepcopy
 from dataclasses import dataclass, replace
 from itertools import pairwise
 from pathlib import Path
@@ -39,6 +38,7 @@ from ..artifacts.artifacts import ArtifactService, PreparedArtifactRegistration,
 from ..artifacts.document_roles import ARTIFACT_ROLE_TO_STAGE
 from ..artifacts.source_resolution import PrimarySourceResolution, resolve_primary_source
 from ..db.database import Database
+from ..db.json_values import copy_json
 from ..db.models import (
     Artifact,
     ArtifactEdge,
@@ -156,7 +156,11 @@ class PreparedSubtitleReview:
 
 
 def _record_values(record, fields: Sequence[str]) -> dict[str, Any]:
-    return {field: deepcopy(getattr(record, field)) for field in fields}
+    return {field: copy_json(getattr(record, field)) for field in fields}
+
+
+def _is_unchanged(record, stored: dict[str, Any]) -> bool:
+    return all(getattr(record, field) == value for field, value in stored.items())
 
 
 def _stat_witness(path: Path) -> tuple[int, ...]:
@@ -307,7 +311,7 @@ def _merge_prepared_canonical_rows(
         prepared = by_id[str(source["id"])]
         if prepared.get("_deleted") is True:
             continue
-        row = deepcopy(source)
+        row = copy_json(source)
         for key in (
             "text",
             "speaker",
@@ -681,9 +685,21 @@ def _review_passage_rows(
     by_passage = {row["id"]: row for row in source_rows}
     exact_segments: dict[tuple[int | None, int | None], list[Segment]] = {}
     source_owners: dict[str, list[Segment]] = {}
+    canonical_by_passage: dict[str, list[Segment]] = {}
+    canonical_owner_count: dict[str, int] = {}
+    cue_owner_count: dict[str, int] = {}
     for item in source_segments:
         exact_segments.setdefault((item.start_ms, item.end_ms), []).append(item)
         source_owners.setdefault(item.id, []).append(item)
+        metadata = item.metadata_json or {}
+        if metadata.get("canonical_passage_review"):
+            raw_ids = list(metadata.get("source_passage_ids") or [])
+            canonical_owner_count[item.id] = len(raw_ids)
+            for passage_id in dict.fromkeys(str(value) for value in raw_ids):
+                canonical_by_passage.setdefault(passage_id, []).append(item)
+    for row in source_rows:
+        for segment_id in set(row.get("source_cue_ids") or []):
+            cue_owner_count[segment_id] = cue_owner_count.get(segment_id, 0) + 1
     candidate_indexes = overlap_indexes(
         [(row["start_ms"], row["end_ms"]) for row in source_rows],
         [(row["start_ms"], row["end_ms"]) for row in reviewed],
@@ -907,10 +923,7 @@ def _review_passage_rows(
             canonical_rows[ordinal] = [mapped]
 
     def passages_owned_by(segment: Segment) -> int:
-        metadata = segment.metadata_json or {}
-        if metadata.get("canonical_passage_review"):
-            return len(metadata.get("source_passage_ids") or [])
-        return sum(segment.id in row.get("source_cue_ids", []) for row in source_rows)
+        return canonical_owner_count.get(segment.id, cue_owner_count.get(segment.id, 0))
 
     for row_id, stored in carried.items():
         source = by_passage[row_id]
@@ -921,16 +934,7 @@ def _review_passage_rows(
         stored.update(passage_review_metadata(reviews))
         # A published canonical cue names its passages; its passages' cue ids
         # may still name the segments it replaced.
-        direct = [
-            segment
-            for segment in source_segments
-            if (segment.metadata_json or {}).get("canonical_passage_review")
-            and row_id
-            in [
-                str(value)
-                for value in (segment.metadata_json or {}).get("source_passage_ids") or []
-            ]
-        ]
+        direct = canonical_by_passage.get(row_id, [])
         if not direct:
             direct_ids = set(source.get("source_cue_ids", []))
             direct = [
@@ -1006,7 +1010,7 @@ def _review_passage_rows(
     return output, canonical_rows
 
 
-def _translation_sources(session, artifacts: Sequence[Artifact]) -> dict[str, str]:
+def _translation_sources(session, artifacts: Sequence[Any]) -> dict[str, str]:
     """The transcription or correction that each translation was made from.
 
     A reviewed translation descends from the one before it, so the way up goes
@@ -1084,9 +1088,36 @@ class SubtitleReviewService:
         expected_revision: int,
         offset: int = 0,
         limit: int = 30,
+        *,
+        inspection_cache: dict[tuple[str, str, int, int], dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
         if offset < 0 or not 1 <= limit <= 100:
             raise ValueError("Invalid split boundary page.")
+        cache = inspection_cache
+        cache_key = (session_id, segment_id, offset, limit)
+        if cache is not None and cache_key in cache:
+            return cache[cache_key]
+        result = self._inspect_review_split_boundaries_once(
+            session_id,
+            source_artifact_id,
+            segment_id,
+            expected_revision,
+            offset=offset,
+            limit=limit,
+        )
+        if cache is not None:
+            cache[cache_key] = result
+        return result
+
+    def _inspect_review_split_boundaries_once(
+        self,
+        session_id: str,
+        source_artifact_id: str,
+        segment_id: str,
+        expected_revision: int,
+        offset: int = 0,
+        limit: int = 30,
+    ) -> dict[str, Any]:
         with self.database.session() as session:
             source = session.get(Artifact, source_artifact_id)
             if (
@@ -1426,7 +1457,7 @@ class SubtitleReviewService:
                     "revision_id": revision.id,
                     "revision": revision.revision_number,
                     "reviewed": revision.reviewed,
-                    "attribution": deepcopy(revision.attribution_json),
+                    "attribution": copy_json(revision.attribution_json),
                     "language": document.language,
                     "segments": [self._payload(item) for item in records],
                 }
@@ -1448,8 +1479,14 @@ class SubtitleReviewService:
         with self.database.session() as session:
             require_current_session_access(session, session_id, ProjectAction.READ)
             artifacts = list(
-                session.scalars(
-                    select(Artifact)
+                session.execute(
+                    select(
+                        Artifact.id,
+                        Artifact.role,
+                        Artifact.state,
+                        Artifact.created_at,
+                        Artifact.metadata_json["revision_id"].as_string().label("revision_id"),
+                    )
                     .where(
                         Artifact.session_id == session_id,
                         Artifact.role.in_(tuple(ARTIFACT_ROLE_TO_STAGE)),
@@ -1458,10 +1495,7 @@ class SubtitleReviewService:
                     .order_by(Artifact.created_at.asc(), Artifact.id.asc())
                 ).all()
             )
-            revision_ids = {
-                str((artifact.metadata_json or {}).get("revision_id") or "")
-                for artifact in artifacts
-            }
+            revision_ids = {str(row.revision_id or "") for row in artifacts}
             revision_ids.discard("")
             rows = (
                 list(
@@ -1489,7 +1523,7 @@ class SubtitleReviewService:
             items: list[dict[str, Any]] = []
             for artifact in artifacts:
                 role_versions[artifact.role] = role_versions.get(artifact.role, 0) + 1
-                revision_id = str((artifact.metadata_json or {}).get("revision_id") or "")
+                revision_id = str(artifact.revision_id or "")
                 revision_record = revision_by_id.get(revision_id)
                 if revision_record is None:
                     # An SRT without a materialized document cannot be aligned
@@ -1510,7 +1544,7 @@ class SubtitleReviewService:
                         "revision_id": revision.id,
                         "revision": revision.revision_number,
                         "reviewed": revision.reviewed,
-                        "attribution": deepcopy(revision.attribution_json),
+                        "attribution": copy_json(revision.attribution_json),
                         "language": document.language,
                         "segment_count": segment_count,
                         "source_artifact_id": sources.get(artifact.id),
@@ -1539,7 +1573,7 @@ class SubtitleReviewService:
             resolved_settings, composition_hash = WorkspaceSettingsService(
                 self.database
             ).resolve_in_session(session, session_id, sections=["subtitles"])
-            composition_settings = deepcopy(resolved_settings.get("subtitles") or {})
+            composition_settings = copy_json(resolved_settings.get("subtitles") or {})
             artifacts_by_id = {
                 artifact.id: artifact
                 for artifact in session.scalars(
@@ -1638,16 +1672,16 @@ class SubtitleReviewService:
                         "active_revision_id": document.active_revision_id,
                         "revision": revision.revision_number,
                         "reviewed": revision.reviewed,
-                        "attribution": deepcopy(revision.attribution_json),
+                        "attribution": copy_json(revision.attribution_json),
                         "language": document.language,
                         "composition_hash": composition_hash,
-                        "composition_settings": deepcopy(composition_settings),
+                        "composition_settings": copy_json(composition_settings),
                         "limits": _caption_limits(composition_settings, document.language, records),
                         "source_media_artifact_id": source_media_artifact_id,
                         "source_media_mime_type": source_media_mime_type,
                         "source_media_kind": source_media_kind,
                         "source_media_error": source_media_error,
-                        "logical_passages": deepcopy(passages),
+                        "logical_passages": copy_json(passages),
                         "segments": self._payloads_with_passages(records, passages),
                     }
                 )
@@ -1867,7 +1901,7 @@ class SubtitleReviewService:
                 resolved_settings, composition_hash = WorkspaceSettingsService(
                     self.database
                 ).resolve_in_session(session, session_id, sections=["subtitles"])
-                composition_settings = deepcopy(resolved_settings.get("subtitles") or {})
+                composition_settings = copy_json(resolved_settings.get("subtitles") or {})
                 if (
                     not _prepared_composition_hash
                     or composition_hash != _prepared_composition_hash
@@ -2027,6 +2061,7 @@ class SubtitleReviewService:
                 source_artifact is None or source_artifact.content_hash != expected_source_hash
             ):
                 raise RuntimeError("Subtitle source content hash changed.")
+            split_inspection_cache: dict[tuple[str, str, int, int], dict[str, Any]] = {}
             if source_artifact is not None:
                 source_rows = source_passages(session, source_artifact, segments=previous_segments)
                 if not source_rows:
@@ -2064,6 +2099,7 @@ class SubtitleReviewService:
                         expected_revision,
                         offset=0,
                         limit=100,
+                        inspection_cache=split_inspection_cache,
                     )
                     boundary = next(
                         (
@@ -2081,6 +2117,7 @@ class SubtitleReviewService:
                             expected_revision,
                             offset=inspection["next_offset"],
                             limit=100,
+                            inspection_cache=split_inspection_cache,
                         )
                         boundary = next(
                             (
@@ -2382,11 +2419,10 @@ class SubtitleReviewService:
                 )
                 .order_by(Artifact.created_at.desc())
             )
-            parent_values = (
-                _record_values(parent_artifact, _SOURCE_FIELDS)
-                if parent_artifact is not None
-                else None
-            )
+            if parent_artifact is source_artifact:
+                parent_values = source_values
+            else:
+                parent_values = _record_values(parent_artifact, _SOURCE_FIELDS)
             previous_values = (
                 _record_values(previous, _REVISION_FIELDS) if previous is not None else None
             )
@@ -2452,7 +2488,7 @@ class SubtitleReviewService:
             **(
                 {
                     "composition_hash": composition_hash,
-                    "composition_settings": deepcopy(composition_settings),
+                    "composition_settings": copy_json(composition_settings),
                 }
                 if _prepared_canonical is not None
                 else {}
@@ -2509,12 +2545,12 @@ class SubtitleReviewService:
                 revision_id=revision_id,
                 content_hash=_segments_hash(normalized),
                 children=children,
-                metadata=deepcopy(detached.metadata_json),
+                metadata=copy_json(detached.metadata_json),
                 settings=settings,
                 staged_path=staged,
                 destination=destination,
                 registration=registration,
-                attribution=deepcopy(stored_attribution),
+                attribution=copy_json(stored_attribution),
                 reviewed=revision_reviewed,
             )
         except BaseException:
@@ -2542,7 +2578,7 @@ class SubtitleReviewService:
             previous = session.get(
                 DocumentRevision, prepared.previous["id"], populate_existing=True
             )
-            if previous is None or _record_values(previous, _REVISION_FIELDS) != prepared.previous:
+            if previous is None or not _is_unchanged(previous, prepared.previous):
                 raise RuntimeError("Subtitle source revision changed.")
             _require_head_or_selected_revision(
                 session, document, previous, prepared.previous["revision_number"]
@@ -2585,7 +2621,7 @@ class SubtitleReviewService:
         source = None
         if prepared.source is not None:
             source = session.get(Artifact, prepared.source["id"], populate_existing=True)
-            if source is None or _record_values(source, _SOURCE_FIELDS) != prepared.source:
+            if source is None or not _is_unchanged(source, prepared.source):
                 raise RuntimeError("Subtitle source artifact changed; refresh the review.")
             try:
                 stat = _stat_witness(self.artifacts.paths.managed_path(source.relative_path))
@@ -2597,7 +2633,8 @@ class SubtitleReviewService:
             parent_artifact = session.get(Artifact, prepared.parent["id"], populate_existing=True)
             if (
                 parent_artifact is None
-                or _record_values(parent_artifact, _SOURCE_FIELDS) != prepared.parent
+                or prepared.parent is None
+                or not _is_unchanged(parent_artifact, prepared.parent)
             ):
                 raise RuntimeError("Subtitle parent artifact changed; refresh the review.")
         evidence = (
@@ -2643,7 +2680,7 @@ class SubtitleReviewService:
             content_hash=prepared.content_hash,
             reviewed=prepared.reviewed,
             settings_hash=prepared.composition_hash,
-            attribution_json=deepcopy(prepared.attribution),
+            attribution_json=copy_json(prepared.attribution),
         )
         session.add(revision)
         session.flush()
@@ -2681,11 +2718,11 @@ class SubtitleReviewService:
             session_id=prepared.session_id,
             parent_ids=[prepared.parent["id"]] if prepared.parent else [],
             settings=prepared.settings,
-            metadata=deepcopy(prepared.metadata),
+            metadata=copy_json(prepared.metadata),
             _prepared=prepared.registration,
         )
         if source is None:
-            metadata = deepcopy(artifact.metadata_json)
+            metadata = copy_json(artifact.metadata_json)
             metadata["logical_passages"]["source_artifact_id"] = artifact.id
             artifact.metadata_json = metadata
         return {
@@ -2694,7 +2731,7 @@ class SubtitleReviewService:
             "revision_id": revision.id,
             "revision": revision.revision_number,
             "reviewed": revision.reviewed,
-            "attribution": deepcopy(revision.attribution_json),
+            "attribution": copy_json(revision.attribution_json),
         }
 
     def prepare_passage_review(
@@ -2800,7 +2837,7 @@ class SubtitleReviewService:
         )
         if not expected_composition_hash or composition_hash != expected_composition_hash:
             raise RuntimeError("Subtitle composition settings changed; refresh the review.")
-        composition_settings = deepcopy(resolved.get("subtitles") or {})
+        composition_settings = copy_json(resolved.get("subtitles") or {})
 
         source_by_id = {str(row["id"]): row for row in source_rows}
         submitted_ids: list[str] = []
@@ -2851,7 +2888,7 @@ class SubtitleReviewService:
             if review_state not in {"clear", "uncertain"}:
                 raise ValueError(f"Passage {row_id} has an invalid review state.")
             speaker = str(raw.get("speaker") or "").strip()
-            edited = deepcopy(source_row)
+            edited = copy_json(source_row)
             edited.update(
                 text=text,
                 speaker=speaker,

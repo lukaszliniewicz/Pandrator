@@ -10,17 +10,17 @@ from ..accounts.auth import Principal
 from ..http.domain_blueprints import DomainBlueprints
 from ..http.idempotency import IdempotencyConflict, IdempotencyInProgress
 from ..http.route_context import RouteContext
-from ..http.schemas import (
-    DispatchBatchClaimRequest,
-    DispatchBatchReleaseRequest,
-    DispatchBatchRenewRequest,
-    EditingDispatchRunTerminationRequest,
-    SpeechOptimizationDispatchBatchSubmitRequest,
-    SpeechOptimizationDispatchRunCreateRequest,
-)
+from ..http.schemas import EditingDispatchRunTerminationRequest
 from ..jobs.dispatch_termination import terminate_editing_dispatch_run_in_session
 from ..settings.guest_run_choices import require_guest_run_choices
 from .dispatch import DispatchError
+from .dispatch_schemas import (
+    DispatchBatchClaimRequest,
+    DispatchBatchReleaseRequest,
+    DispatchBatchRenewRequest,
+    SpeechOptimizationDispatchBatchSubmitRequest,
+    SpeechOptimizationDispatchRunCreateRequest,
+)
 
 
 def register_speech_optimization_dispatch_routes(

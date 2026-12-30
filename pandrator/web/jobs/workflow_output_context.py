@@ -33,6 +33,7 @@ class OutputWorkflowContext:
     _before_io: Callable[[], None] | None = None
     _authorization_guard: Callable[[Session], None] | None = None
     _publish_output: Callable[..., Artifact] | None = None
+    _publish_outputs: Callable[[list[tuple[Path, dict[str, Any]]]], list[Artifact]] | None = None
     _output_destination: Callable[[Path], Path] | None = None
     _authorize_input: Callable[[Session, str], None] | None = None
 
@@ -89,6 +90,15 @@ def publish_output(context: OutputWorkflowContext, path: Path, **kwargs: Any) ->
     if callback is not None:
         return callback(path, **kwargs)
     return context.artifacts.register(path, **kwargs)
+
+
+def publish_outputs(
+    context: OutputWorkflowContext, files: list[tuple[Path, dict[str, Any]]]
+) -> list[Artifact]:
+    """Publish several finished files at once, all or none."""
+    if context._publish_outputs is not None:
+        return context._publish_outputs(files)
+    return [publish_output(context, path, **options) for path, options in files]
 
 
 def output_lineage_metadata(

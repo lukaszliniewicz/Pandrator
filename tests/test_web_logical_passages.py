@@ -924,7 +924,7 @@ def test_changed_source_file_does_not_silently_use_saved_passages(app_case):
 def test_translation_schemas_reject_ambiguous_and_boolean_ids():
     from pydantic import ValidationError
 
-    from pandrator.web.http.schemas import DispatchTranslationItem
+    from pandrator.web.dispatch.dispatch_schemas import DispatchTranslationItem
     from pandrator_mcp.schemas.dispatch import DispatchTranslationItemInput
 
     for schema in (DispatchTranslationItem, DispatchTranslationItemInput):

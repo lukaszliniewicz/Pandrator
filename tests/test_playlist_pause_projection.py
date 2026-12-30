@@ -35,8 +35,7 @@ from pandrator.web.settings.global_settings import GlobalSettingsService
 from pandrator_mcp.schemas.generation_fields import GenerationSegmentField
 from pandrator_mcp.tools.generation import _segment_projection
 from tests.test_performance_plans import adopt, create, edit
-
-pytest_plugins = ("tests.test_performance_plans",)
+from tests.test_performance_plans import case as case  # noqa: F401
 
 
 def _add_run(case, snapshot: dict, *, sequence_number: int) -> str:

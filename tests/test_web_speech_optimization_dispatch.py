@@ -19,11 +19,11 @@ from pandrator.web.db.models import (
     SpeechOptimizationDispatchRun,
     utcnow,
 )
-from pandrator.web.dispatch.speech_optimization_dispatch import _speakers_by_time
-from pandrator.web.http.schemas import (
+from pandrator.web.dispatch.dispatch_schemas import (
     SpeechOptimizationDispatchBatchClaimResponse,
     SpeechOptimizationDispatchBatchSubmitResponse,
 )
+from pandrator.web.dispatch.speech_optimization_dispatch import _speakers_by_time
 from tests.web_test_support import prepare_web_test_data_root
 
 

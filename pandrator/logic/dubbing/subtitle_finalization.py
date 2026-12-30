@@ -23,7 +23,13 @@ from .cjk_words import layout_units as cjk_layout_units
 from .cjk_words import word_boundaries as cjk_word_boundaries
 from .languages import normalize_language_code
 from .models import SubtitleSegment
-from .srt_utils import compose_exact_srt, compose_srt, parse_exact_srt, parse_srt
+from .srt_utils import (
+    compose_exact_srt,
+    compose_srt,
+    cues_without_time,
+    parse_exact_srt,
+    parse_srt,
+)
 from .subtitle_integrity import describe_text_difference, subtitle_text_integrity
 from .text_units import (
     clean_text,
@@ -830,30 +836,11 @@ def diagnose_srt_content(
     The parser normalizes nonpositive spans to 100 ms. Count these separately
     from the original timing lines so they cannot be mistaken for valid CPS.
     """
-    from .srt_utils import parse_srt_timestamp
-
     cues = parse_srt(content, infer_speakers=False)
     config = SubtitleFinalizationConfig.from_settings(
         settings, text=join_fragments(cue.text for cue in cues)
     )
-    invalid_ordinals: set[int] = set()
-    accepted_ordinal = 0
-    for block in re.split(r"\n\s*\n+", content.replace("\r\n", "\n").replace("\r", "\n")):
-        # Parse each block with the same acceptance rules as the full parser.
-        # Cue position, rather than normalized timestamps, distinguishes two
-        # cues that collapse to the same span after duration repair.
-        if not parse_srt(block, infer_speakers=False):
-            continue
-        block_lines = [line.rstrip() for line in block.splitlines() if line.strip()]
-        timing = next(line for line in block_lines if "-->" in line)
-        start, end = timing.split("-->", 1)
-        try:
-            start_ms, end_ms = parse_srt_timestamp(start), parse_srt_timestamp(end)
-            if end_ms <= start_ms:
-                invalid_ordinals.add(accepted_ordinal)
-        except ValueError:
-            pass
-        accepted_ordinal += 1
+    invalid_ordinals = cues_without_time(content)
     invalid_durations = len(invalid_ordinals)
     below_minimum_durations = 0
     above_maximum_durations = 0
@@ -910,11 +897,10 @@ def diagnose_srt_content(
             if duration_ms > config.max_duration_ms:
                 above_maximum_durations += 1
                 reasons.append("duration_above_maximum")
-            cps = config.character_count(cue.text) * 1000.0 / duration_ms
+            characters = config.character_count(cue.text)
+            cps = characters * 1000.0 / duration_ms
             maximum_cps = max(maximum_cps, cps)
-            too_fast = (
-                config.character_count(cue.text) * 1000 > config.max_chars_per_second * duration_ms
-            )
+            too_fast = characters * 1000 > config.max_chars_per_second * duration_ms
             speed_cues += too_fast
             if too_fast:
                 reasons.append("reading_speed")

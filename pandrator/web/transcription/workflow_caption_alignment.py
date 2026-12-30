@@ -250,6 +250,7 @@ def transcribe_media_edit_with_ctc(
             options,
             ffmpeg_executable=ffmpeg_executable,
             crispasr_executable=crispasr_executable,
+            progress_callback=lambda value, detail=None: progress(0.78 + 0.04 * value, detail),
             cancel_event=cancel_event,
             source_is_normalized=True,
         )

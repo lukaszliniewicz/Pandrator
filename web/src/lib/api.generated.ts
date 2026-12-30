@@ -14215,6 +14215,8 @@ export interface operations {
                 output_only?: boolean;
                 limit?: number;
                 offset?: number;
+                /** @description Deleted files too. */
+                include_deleted?: boolean;
             };
             header?: never;
             path?: never;
@@ -14701,7 +14703,11 @@ export interface operations {
     };
     listAuditEvents: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Only what this person or program did. */
+                principal_subject?: string;
+                limit?: number;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -14779,7 +14785,20 @@ export interface operations {
     };
     authorizeAutomationClient: {
         parameters: {
-            query?: never;
+            query: {
+                response_type: "code";
+                client_id: string;
+                /** @description The name shown to the person who is asked. */
+                client_name?: string;
+                redirect_uri: string;
+                /** @description The scopes asked for, with spaces between them. */
+                scope: string;
+                /** @description Given back unchanged with the answer. */
+                state?: string;
+                code_challenge: string;
+                code_challenge_method: "S256";
+                expires_in_days?: number;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -15163,7 +15182,10 @@ export interface operations {
     };
     getCapabilities: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Look again instead of using the last answer. */
+                refresh?: boolean;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -15529,7 +15551,10 @@ export interface operations {
     };
     streamEvents: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Only events later than this one. */
+                after?: number;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -15568,7 +15593,10 @@ export interface operations {
     };
     getGenerationOperation: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description With the passages still missing. */
+                include_coverage?: boolean;
+            };
             header?: never;
             path: {
                 operationId: string;
@@ -15746,7 +15774,9 @@ export interface operations {
     };
     getGenerationRunCoverage: {
         parameters: {
-            query?: never;
+            query?: {
+                audio_version_side?: "before" | "after";
+            };
             header?: never;
             path: {
                 runId: string;
@@ -15894,9 +15924,11 @@ export interface operations {
                 /** @description The speech-plan revision these edits are made through. An edit whose block is not in that revision is refused. */
                 plan_revision_id?: string;
             };
-            header?: {
+            header: {
                 /** @description Automation principals require it; browser writes may omit it. Use it for safe retries. */
                 "Idempotency-Key"?: string;
+                /** @description The current revision of the passage. */
+                "If-Match": string;
             };
             path: {
                 segmentId: string;
@@ -15921,9 +15953,11 @@ export interface operations {
     selectGenerationTake: {
         parameters: {
             query?: never;
-            header?: {
+            header: {
                 /** @description Automation principals require it; browser writes may omit it. Use it for safe retries. */
                 "Idempotency-Key"?: string;
+                /** @description The current revision of the passage. */
+                "If-Match": string;
             };
             path: {
                 segmentId: string;
@@ -16086,7 +16120,9 @@ export interface operations {
     };
     getJobLogs: {
         parameters: {
-            query?: never;
+            query?: {
+                limit?: number;
+            };
             header?: never;
             path: {
                 jobId: string;
@@ -16390,7 +16426,11 @@ export interface operations {
     };
     getManagerLogs: {
         parameters: {
-            query?: never;
+            query: {
+                service_id: string;
+                /** @description How much of the end of the log. */
+                bytes?: number;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -16665,7 +16705,10 @@ export interface operations {
     };
     getManagerUpdates: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Ask GitHub again instead of using the last answer. */
+                refresh?: "1";
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -17915,7 +17958,18 @@ export interface operations {
     };
     listPronunciations: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description The workspace to work in; without it, the person's own. */
+                workspace_id?: string;
+                /** @description Also the entries of this project. */
+                session_id?: string;
+                /** @description Words to look for. */
+                q?: string;
+                language?: string;
+                status?: string;
+                scope?: string;
+                limit?: number;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -17955,8 +18009,14 @@ export interface operations {
     };
     deletePronunciation: {
         parameters: {
-            query?: never;
-            header?: never;
+            query?: {
+                /** @description The workspace to work in; without it, the person's own. */
+                workspace_id?: string;
+            };
+            header: {
+                /** @description The current revision of the pronunciation. */
+                "If-Match": string;
+            };
             path: {
                 entryId: string;
             };
@@ -17976,7 +18036,10 @@ export interface operations {
     updatePronunciation: {
         parameters: {
             query?: never;
-            header?: never;
+            header: {
+                /** @description The current revision of the pronunciation. */
+                "If-Match": string;
+            };
             path: {
                 entryId: string;
             };
@@ -18099,7 +18162,10 @@ export interface operations {
                 /** @description Authorized active workspace; omitted scope uses the caller's personal workspace. */
                 workspace_id?: string;
             };
-            header?: never;
+            header: {
+                /** @description The current revision of the provider. */
+                "If-Match": string;
+            };
             path: {
                 providerId: string;
             };
@@ -18239,7 +18305,10 @@ export interface operations {
                 /** @description Authorized active workspace; omitted scope uses the caller's personal workspace. */
                 workspace_id?: string;
             };
-            header?: never;
+            header: {
+                /** @description The current revision of the model. */
+                "If-Match": string;
+            };
             path: {
                 providerId: string;
                 modelId: string;
@@ -19738,6 +19807,13 @@ export interface operations {
                 /** @description Filter sessions visible to this credential by workspace. */
                 workspace_id?: string;
                 include_trashed?: boolean;
+                /** @description Words of the title to look for. */
+                q?: string;
+                /**
+                 * @deprecated
+                 * @description The earlier name of q.
+                 */
+                query?: string;
             };
             header?: never;
             path?: never;
@@ -19863,7 +19939,9 @@ export interface operations {
     };
     listAgentRuns: {
         parameters: {
-            query?: never;
+            query?: {
+                kind?: string;
+            };
             header?: never;
             path: {
                 sessionId: string;
@@ -20291,7 +20369,9 @@ export interface operations {
     };
     listDispatchRuns: {
         parameters: {
-            query?: never;
+            query?: {
+                limit?: number;
+            };
             header?: never;
             path: {
                 sessionId: string;
@@ -21315,6 +21395,9 @@ export interface operations {
                 around_ordinal?: number;
                 source_cue_id?: string;
                 radius?: number;
+                status?: string;
+                /** @description Passages whose recording was checked with this result. */
+                verification?: string;
             };
             header?: never;
             path: {
@@ -21472,7 +21555,9 @@ export interface operations {
     };
     listMediaEditDispatchRuns: {
         parameters: {
-            query?: never;
+            query?: {
+                limit?: number;
+            };
             header?: never;
             path: {
                 sessionId: string;
@@ -21710,7 +21795,10 @@ export interface operations {
     putOutcomePlan: {
         parameters: {
             query?: never;
-            header?: never;
+            header: {
+                /** @description The current revision of the outcome plan. */
+                "If-Match": string;
+            };
             path: {
                 sessionId: string;
             };
@@ -23626,7 +23714,9 @@ export interface operations {
     };
     listSourceCleaningDispatchRuns: {
         parameters: {
-            query?: never;
+            query?: {
+                limit?: number;
+            };
             header?: never;
             path: {
                 sessionId: string;
@@ -24267,7 +24357,10 @@ export interface operations {
     detachSessionSource: {
         parameters: {
             query?: never;
-            header?: never;
+            header: {
+                /** @description The current revision of the attachment. */
+                "If-Match": string;
+            };
             path: {
                 sessionId: string;
                 attachmentId: string;
@@ -24287,7 +24380,9 @@ export interface operations {
     };
     listSpeechOptimizationDispatchRuns: {
         parameters: {
-            query?: never;
+            query?: {
+                limit?: number;
+            };
             header?: never;
             path: {
                 sessionId: string;
@@ -25700,7 +25795,10 @@ export interface operations {
                 /** @description Authorized workspace for workspace settings; omission uses the caller's personal home. Installation keys reject this query. */
                 workspace_id?: string;
             };
-            header?: never;
+            header?: {
+                /** @description The current revision of the setting. */
+                "If-Match"?: string;
+            };
             path: {
                 settingKey: string;
             };
@@ -26660,7 +26758,10 @@ export interface operations {
     trashSourceAsset: {
         parameters: {
             query?: never;
-            header?: never;
+            header: {
+                /** @description The current revision of the source. */
+                "If-Match": string;
+            };
             path: {
                 sourceAssetId: string;
             };
@@ -26680,7 +26781,10 @@ export interface operations {
     updateSourceAsset: {
         parameters: {
             query?: never;
-            header?: never;
+            header: {
+                /** @description The current revision of the source. */
+                "If-Match": string;
+            };
             path: {
                 sourceAssetId: string;
             };
@@ -26727,7 +26831,10 @@ export interface operations {
     restoreSourceAsset: {
         parameters: {
             query?: never;
-            header?: never;
+            header: {
+                /** @description The current revision of the source. */
+                "If-Match": string;
+            };
             path: {
                 sourceAssetId: string;
             };
@@ -27100,6 +27207,7 @@ export interface operations {
             query?: {
                 wait_seconds?: number;
                 response?: "json" | "raw";
+                format?: string;
             };
             header: {
                 "Idempotency-Key": string;
@@ -29549,6 +29657,8 @@ export interface operations {
             };
             header?: {
                 "Idempotency-Key"?: string;
+                /** @description The current revision of the voice. */
+                "If-Match"?: string;
             };
             path: {
                 voiceId: string;
@@ -29573,7 +29683,11 @@ export interface operations {
     };
     listWork: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Only the work of this project. */
+                session_id?: string;
+                limit?: number;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -29637,7 +29751,11 @@ export interface operations {
     };
     listWorkEvents: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Only events later than this one. */
+                after?: number;
+                limit?: number;
+            };
             header?: never;
             path: {
                 jobId: string;

@@ -54,6 +54,7 @@ class SoundMixService:
         before_io: Callable[[], None] | None = None,
         authorization_guard: Callable[[Session], None] | None = None,
         authorize_input: Callable[[Session, str], None] | None = None,
+        verify_hashes: bool = True,
     ) -> PreparedSoundMix:
         before_io, authorization_guard, authorize_input = sound_execution_callbacks(
             self.database,
@@ -75,6 +76,7 @@ class SoundMixService:
             before_io=before_io,
             authorization_guard=authorization_guard,
             authorize_input=authorize_input,
+            verify_hashes=verify_hashes,
         )
         if not prepared.has_cues:
             return prepared

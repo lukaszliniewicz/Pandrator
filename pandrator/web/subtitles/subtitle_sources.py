@@ -31,6 +31,7 @@ from ..db.models import (
     Segment,
     SessionRecord,
 )
+from ..sources.source_errors import SubtitleValidationError
 from .subtitle_attribution import attribution_from_actor
 
 _SUBTITLE_KINDS = {"srt", "vtt"}
@@ -97,10 +98,6 @@ def _publish_subtitle_derivative(destination: Path, content: str) -> None:
                 _write_new_file(destination, content)
     finally:
         temporary.unlink(missing_ok=True)
-
-
-class SubtitleValidationError(ValueError):
-    """The uploaded file is complete but does not contain valid timed cues."""
 
 
 def parse_subtitle_source(content: str, kind: str, *, read_labels: bool = True) -> list:

@@ -42,27 +42,41 @@ def project_subtitle_display(
     labels_expected = document_has_speaker_labels(values, timing_words)
     timeline_end = max(int(item["end_ms"]) for item in values)
 
+    layout_cache: dict[tuple[str, int, int, str], list[tuple[int, int, str]]] = {}
+
     def render(item: dict[str, Any]) -> list[dict[str, Any]]:
         source_start, source_end = int(item["start_ms"]), int(item["end_ms"])
-        cues = finalize_segments(
-            [
-                SubtitleSegment(
-                    0,
-                    source_start,
-                    source_end,
-                    str(item["text"]),
-                    str(item.get("speaker") or ""),
-                )
-            ],
-            config,
+        key = (
+            str(item["text"]),
+            source_start,
+            source_end,
+            str(item.get("speaker") or ""),
         )
-        result = []
-        for cue in cues:
-            end_ms = min(cue.end_ms, source_end)
-            if end_ms <= cue.start_ms:
-                raise ValueError("Edited text cannot fit within its subtitle interval.")
-            result.append({**item, "start_ms": cue.start_ms, "end_ms": end_ms, "text": cue.text})
-        return result
+        layout = layout_cache.get(key)
+        if layout is None:
+            cues = finalize_segments(
+                [
+                    SubtitleSegment(
+                        0,
+                        source_start,
+                        source_end,
+                        str(item["text"]),
+                        str(item.get("speaker") or ""),
+                    )
+                ],
+                config,
+            )
+            layout = []
+            for cue in cues:
+                end_ms = min(cue.end_ms, source_end)
+                if end_ms <= cue.start_ms:
+                    raise ValueError("Edited text cannot fit within its subtitle interval.")
+                layout.append((cue.start_ms, end_ms, cue.text))
+            layout_cache[key] = layout
+        return [
+            {**item, "start_ms": start_ms, "end_ms": end_ms, "text": text}
+            for start_ms, end_ms, text in layout
+        ]
 
     def quality(items: list[dict[str, Any]]) -> tuple[int, float, int]:
         deficits = []

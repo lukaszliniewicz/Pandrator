@@ -69,13 +69,14 @@ def _body_signature(text: str) -> str:
     closing_quotes: set[int] = set()
     ascii_open = False
     german_open = False
-    for index, char in enumerate(text):
+    for quote in re.finditer('["„“]', text):
+        index, char = quote.start(), quote.group()
         if char == '"':
             (closing_quotes if ascii_open else opening_quotes).add(index)
             ascii_open = not ascii_open
         elif char == "„":
             german_open = True
-        elif char == "“":
+        else:
             (closing_quotes if german_open else opening_quotes).add(index)
             german_open = False
 
@@ -89,7 +90,7 @@ def _body_signature(text: str) -> str:
             continue
         left, right = text[start - 1], text[end]
         if (
-            _UNSPACED_SCRIPT.search(left + right)
+            (not (left + right).isascii() and _UNSPACED_SCRIPT.search(left + right))
             or left in _CJK_PUNCTUATION
             or right in _CJK_PUNCTUATION
             or left in _OPENING

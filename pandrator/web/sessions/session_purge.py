@@ -7,14 +7,15 @@ import json
 import os
 import re
 import stat
+import time
+from collections.abc import Iterator
 from contextlib import ExitStack
 from copy import deepcopy
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import and_, delete, or_, select
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy import ForeignKey, Table, and_, delete, literal, or_, select
 from sqlalchemy.orm import Session
 
 from pandrator.runtime import DataPaths
@@ -40,6 +41,7 @@ from ..db.models import (
     Base,
     DispatchBatch,
     DispatchRun,
+    GenerationPlan,
     GenerationRun,
     Job,
     MediaEditDispatchBatch,
@@ -62,11 +64,13 @@ from ..db.models import (
     TranslationProjectOperation,
     UploadSessionRecord,
     VoiceSample,
+    generation_blocks_table,
     utcnow,
 )
 from ..plans.performance_entries import delete_plans as delete_performance_plan_entries
-from ..projects.identity import delete_empty_project
+from ..projects.identity import delete_empty_project, project_waits_for_upload
 from ..projects.models import Project
+from ..projects.speech_reference_models import ProjectSpeechReference
 from ..public_links.withdrawal import withdraw_links_to_session
 from ..settings.settings_policy import stable_hash
 from .sessions import RevisionConflict
@@ -99,9 +103,113 @@ _ASSISTANT_WORK = (
     (SpeechOptimizationDispatchRun, SpeechOptimizationDispatchBatch),
     (MediaEditDispatchRun, MediaEditDispatchBatch),
 )
-_NAMES_ITS_SOURCE = (SubtitleEvidence, *(run for run, _batch in _ASSISTANT_WORK), MediaEditPlan)
+_NAMES_ITS_SOURCE = (
+    SubtitleEvidence,
+    *(run for run, _batch in _ASSISTANT_WORK),
+    MediaEditPlan,
+    ProjectSpeechReference,
+    GenerationRun,
+)
 # The result of the last batch is written within the request that brought it.
 _FINALIZING = timedelta(minutes=10)
+_JUNCTION = 0xA0000003  # IO_REPARSE_TAG_MOUNT_POINT, which Python names on Windows only
+# A long book has tens of thousands of rows and thousands of files for its
+# passages. They go in parts, and others get the writer between two of them.
+_PASSAGES_AT_ONCE = 500
+_RECORDINGS_AT_ONCE = 250
+_TURN_FOR_OTHERS = 0.05
+_SINGLE_RECORDINGS = ("generation_take", "rvc_audio")
+
+
+class ManagedFiles:
+    """Managed files by their stored paths. A folder is checked once, not for each file in it."""
+
+    def __init__(self, root: Path):
+        self.root = root.resolve(strict=True)
+        self._folders: dict[tuple[str, ...], Path] = {(): self.root}
+
+    def _folder(self, parts: tuple[str, ...], relative: str) -> Path:
+        known = self._folders.get(parts)
+        if known is not None:
+            return known
+        path = self._folder(parts[:-1], relative) / parts[-1]
+        try:
+            info = path.lstat()
+        except FileNotFoundError:
+            pass
+        else:
+            if stat.S_ISLNK(info.st_mode):
+                raise ValueError(f"Symlink in managed path: {relative}")
+            # A junction of Windows leads elsewhere as well.
+            if getattr(info, "st_reparse_tag", 0) == _JUNCTION:
+                raise ValueError(f"Path escapes managed root: {relative}")
+        self._folders[parts] = path
+        return path
+
+    @staticmethod
+    def parts(relative: str) -> tuple[str, ...]:
+        """The path as stored, without "./" and doubled separators; never one that climbs."""
+        candidate = Path(relative)
+        if candidate.is_absolute() or not candidate.parts or ".." in candidate.parts:
+            raise ValueError(f"Unsafe managed path: {relative}")
+        return candidate.parts
+
+    def find(self, relative: str) -> tuple[Path, os.stat_result | None]:
+        """The file and what the disk says about it, or None for one that is not there.
+
+        Refuses traversal, symlinks at every step, and what is not a regular file.
+        """
+        parts = self.parts(relative)
+        path = self._folder(parts[:-1], relative) / parts[-1]
+        try:
+            info = path.lstat()
+        except FileNotFoundError:
+            return path, None
+        if stat.S_ISLNK(info.st_mode):
+            raise ValueError(f"Symlink in managed path: {relative}")
+        if not stat.S_ISREG(info.st_mode):
+            raise ValueError(f"Managed path is not a regular file: {relative}")
+        return path, info
+
+    def canonical(self, relative: str) -> str:
+        self.find(relative)
+        return "/".join(self.parts(relative))
+
+
+def _with_project(table: Table) -> tuple[Any, Any, Any]:
+    """The table, joined as far as the column that names its project, and that column."""
+    rows = table.alias()
+    if table is SessionRecord.__table__:
+        return rows, rows, rows.c.id
+    if "session_id" in table.c:
+        return rows, rows, rows.c.session_id
+    for key in table.foreign_keys:
+        owner = key.column.table
+        if key.ondelete == "CASCADE" and "session_id" in owner.c:
+            owners = owner.alias()
+            joined = rows.outerjoin(owners, rows.c[key.parent.name] == owners.c[key.column.name])
+            return rows, joined, owners.c.session_id
+    return rows, rows, None
+
+
+def _refers(kept: Any, key: ForeignKey, held: Any) -> Any:
+    return kept.c[key.parent.name] == held.c[key.column.name]
+
+
+def refusing_references() -> list[tuple[Table, ForeignKey]]:
+    """Every reference to a part of a project that keeps the database from deleting it.
+
+    The files of a voice's samples are missing on purpose: a deletion keeps them.
+    What refers to the project's own row is the subject of ``delete_empty_project``.
+    """
+    return [
+        (table, key)
+        for table in Base.metadata.sorted_tables
+        for key in sorted(table.foreign_keys, key=lambda item: item.parent.name)
+        if key.ondelete not in {"CASCADE", "SET NULL"}
+        and table is not VoiceSample.__table__
+        and _with_project(key.column.table)[2] is not None
+    ]
 
 
 class SessionPurgeService:
@@ -139,29 +247,7 @@ class SessionPurgeService:
 
     @staticmethod
     def _absolute(root: Path, relative: str) -> Path:
-        """Reject traversal, symlinks at every component, and nonregular files."""
-        candidate = Path(relative)
-        if (
-            candidate.is_absolute()
-            or not candidate.parts
-            or any(p in {"..", "."} for p in candidate.parts)
-        ):
-            raise ValueError(f"Unsafe managed path: {relative}")
-        root = root.resolve(strict=True)
-        path = root
-        for part in candidate.parts:
-            path = path / part
-            try:
-                mode = path.lstat().st_mode
-            except FileNotFoundError:
-                continue
-            if stat.S_ISLNK(mode):
-                raise ValueError(f"Symlink in managed path: {relative}")
-        if not path.resolve().is_relative_to(root):
-            raise ValueError(f"Path escapes managed root: {relative}")
-        if path.exists() and not path.is_file():
-            raise ValueError(f"Managed path is not a regular file: {relative}")
-        return path
+        return ManagedFiles(root).find(relative)[0]
 
     def _session_files(self, storage_key: str) -> list[str]:
         if not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", storage_key):
@@ -178,20 +264,18 @@ class SessionPurgeService:
         ):
             raise ValueError("Session directory is outside managed storage.")
         paths: list[str] = []
-        for directory, dirs, files in os.walk(base, followlinks=False):
-            for name in dirs:
-                if (Path(directory) / name).is_symlink():
-                    raise ValueError("Session directory contains a symlink.")
-            for name in files:
-                path = Path(directory) / name
-                if path.is_symlink() or not path.is_file():
-                    raise ValueError("Session directory contains an unsafe file.")
-                paths.append(path.relative_to(self.paths.root).as_posix())
+        folders = [f"sessions/{storage_key}"]
+        while folders:
+            folder = folders.pop()
+            with os.scandir(self.paths.root / folder) as entries:
+                for entry in entries:
+                    if entry.is_dir(follow_symlinks=False):
+                        folders.append(f"{folder}/{entry.name}")
+                    elif entry.is_file(follow_symlinks=False):
+                        paths.append(f"{folder}/{entry.name}")
+                    else:
+                        raise ValueError("Session directory contains an unsafe file.")
         return sorted(paths)
-
-    def _canonical_managed(self, relative: str) -> str:
-        path = self._absolute(self.paths.root, relative)
-        return path.relative_to(self.paths.root.resolve()).as_posix()
 
     def _upload_storage(self, upload: UploadSessionRecord) -> tuple[list[str], list[str]]:
         base = managed_upload_directory(self.paths, upload.id, upload.temporary_relative_path)
@@ -216,7 +300,7 @@ class SessionPurgeService:
                 files.append(path.relative_to(self.paths.root).as_posix())
         return files, directories
 
-    def _canonical_shared_path(self, raw: str) -> str | None:
+    def _canonical_shared_path(self, managed: ManagedFiles, raw: str) -> str | None:
         candidate = Path(raw)
         if ".." in candidate.parts:
             raise ValueError("Shared path traverses directories.")
@@ -231,15 +315,11 @@ class SessionPurgeService:
                 return None
         else:
             relative = candidate
-        return self._canonical_managed(str(relative))
+        return managed.canonical(str(relative))
 
     def _remove_managed_entry(self, relative: str, *, directory: bool = False) -> None:
         """Remove through no-follow directory descriptors where supported."""
-        path = (
-            self._absolute(self.paths.root, relative)
-            if not directory
-            else self.paths.root / relative
-        )
+        path = self.paths.root / relative
         if (
             os.open not in os.supports_dir_fd
             or (os.rmdir if directory else os.unlink) not in os.supports_dir_fd
@@ -673,13 +753,125 @@ class SessionPurgeService:
                 external_by_id.setdefault(parent_id, []).append("external_reference:artifact_edges")
         return shared_ids, external_by_id, retained_project_exports
 
+    @staticmethod
+    def _refusals(session: Session, record: SessionRecord) -> list[str]:
+        """References from outside the project that the database does not let go.
+
+        The database refuses to delete what such a row refers to. Asking for them
+        takes no write lock; trying the deletion did, for seconds with a long book.
+        Files that others use are not among them: they are kept.
+        """
+        refusals = []
+        for table, key in refusing_references():
+            kept, kept_from, kept_project = _with_project(table)
+            held, held_from, held_project = _with_project(key.column.table)
+            query = (
+                select(literal(1))
+                .select_from(held_from.join(kept_from, _refers(kept, key, held)))
+                .where(held_project == record.id)
+            )
+            if kept_project is not None:
+                query = query.where(or_(kept_project != record.id, kept_project.is_(None)))
+            if session.scalar(query.limit(1)) is not None:
+                refusals.append(f"delete_constraint:{table.name}.{key.parent.name}")
+        if project_waits_for_upload(session, record):
+            refusals.append("delete_constraint:upload_sessions.project_id")
+        return refusals
+
+    def _named_by_sources(
+        self, session: Session, managed: ManagedFiles, session_id: str
+    ) -> tuple[set[str], list[str]]:
+        """Managed files that a source names by path, without a file record.
+
+        Older versions wrote such rows. The file and its folder stay in place.
+        """
+        named: set[str] = set()
+        unsafe: list[str] = []
+        assets = select(SourceAsset.id, SourceAsset.external_path).where(
+            SourceAsset.external_path.is_not(None)
+        )
+        records = select(SourceRecord.id, SourceRecord.external_path).where(
+            SourceRecord.session_id != session_id, SourceRecord.external_path.is_not(None)
+        )
+        for kind, query in (("source_assets", assets), ("sources", records)):
+            for source_id, external_path in session.execute(query):
+                assert external_path is not None
+                try:
+                    relative = self._canonical_shared_path(managed, external_path)
+                except (OSError, ValueError):
+                    unsafe.append(f"unsafe_shared_path:{kind}:{source_id}")
+                    continue
+                if relative is not None:
+                    named.add(relative)
+        return named, unsafe
+
+    @staticmethod
+    def _named_by_others(
+        session: Session, managed: ManagedFiles, record: SessionRecord
+    ) -> set[str]:
+        """Files in this project's folder that belong to somebody else, in small letters."""
+        found: set[str] = set()
+        for path in session.scalars(
+            select(Artifact.relative_path).where(
+                Artifact.relative_path.contains(record.storage_key, autoescape=True),
+                or_(Artifact.session_id != record.id, Artifact.session_id.is_(None)),
+            )
+        ):
+            try:
+                found.add(managed.canonical(path).casefold())
+            except ValueError:
+                continue
+        return found
+
+    @staticmethod
+    def _files_of_others(
+        session: Session,
+        managed: ManagedFiles,
+        owned: list[Artifact],
+        roots: tuple[str, ...],
+        single_files: set[str],
+    ) -> Iterator[tuple[str, str]]:
+        """Other projects' files, id and path, that lie under these roots or are one of these.
+
+        Such a path names the folder of this project or upload, however it is spelt. The
+        database finds the name in its index of paths, so the rest of the library is
+        neither loaded nor looked up on the disk. Windows takes two spellings that differ
+        in capitals for one file, so they count as one here.
+        """
+        names = {root.rstrip("/").rsplit("/", 1)[-1] for root in roots}
+        names |= {relative.split("/")[1] for relative in single_files}
+        spelt = or_(*(Artifact.relative_path.contains(name, autoescape=True) for name in names))
+        own = {artifact.relative_path for artifact in owned}
+        others = [
+            path
+            for path in session.scalars(select(Artifact.relative_path).where(spelt))
+            if path not in own
+        ]
+        folded_roots = tuple(root.casefold() for root in roots)
+        folded_files = {relative.casefold() for relative in single_files}
+        for start in range(0, len(others), 500):
+            for other_id, other_path in session.execute(
+                select(Artifact.id, Artifact.relative_path)
+                .where(Artifact.relative_path.in_(others[start : start + 500]))
+                .order_by(Artifact.id)
+            ):
+                try:
+                    relative = managed.canonical(other_path)
+                except ValueError:
+                    continue
+                folded = relative.casefold()
+                if folded.startswith(folded_roots) or folded in folded_files:
+                    yield other_id, relative
+
     def _inspect(
         self, session: Session, record: SessionRecord, *, activity_blockers: list[str] | None = None
     ) -> dict[str, Any]:
         blockers = self._busy(session, record.id)
         blockers.extend(activity_blockers or [])
+        blockers.extend(self._refusals(session, record))
         if record.trashed_at is None or record.status not in {"trashed", "purging"}:
             blockers.append("not_trashed")
+        managed = ManagedFiles(self.paths.root)
         retained: set[str] = set()
         artifacts = list(
             session.scalars(select(Artifact).where(Artifact.session_id == record.id)).all()
@@ -764,7 +956,7 @@ class SessionPurgeService:
         for artifact in artifacts:
             blockers.extend(external_artifact_refs.get(artifact.id, []))
             try:
-                relative = self._canonical_managed(artifact.relative_path)
+                relative = managed.canonical(artifact.relative_path)
             except ValueError:
                 blockers.append(f"unsafe_artifact_path:{artifact.id}")
                 continue
@@ -800,54 +992,18 @@ class SessionPurgeService:
                 files.add(relative)
             else:
                 blockers.append(f"unmanaged_artifact:{artifact.id}")
-        # Legacy/shared source rows can carry a managed file path without an
-        # Artifact FK. Keep the file and its containing directory in place.
-        for source in session.scalars(
-            select(SourceAsset).where(SourceAsset.external_path.is_not(None))
-        ).all():
-            if source.external_path is None:
-                continue
-            try:
-                relative = self._canonical_shared_path(source.external_path)
-            except (OSError, ValueError):
-                blockers.append(f"unsafe_shared_path:source_assets:{source.id}")
-                continue
-            if relative is not None and relative in files:
-                retained.add(relative)
-        for source in session.scalars(
-            select(SourceRecord).where(
-                SourceRecord.session_id != record.id, SourceRecord.external_path.is_not(None)
-            )
-        ).all():
-            if source.external_path is None:
-                continue
-            try:
-                relative = self._canonical_shared_path(source.external_path)
-            except (OSError, ValueError):
-                blockers.append(f"unsafe_shared_path:sources:{source.id}")
-                continue
-            if relative is not None and relative in files:
-                retained.add(relative)
+        named, unsafe = self._named_by_sources(session, managed, record.id)
+        blockers.extend(unsafe)
+        retained |= named & files
         files -= retained
         # A different session may own an artifact physically stored under this
         # directory. Its row would survive deletion of the target session.
-        prefix = f"sessions/{record.storage_key}/"
-        for other_id, other_path in session.execute(
-            select(Artifact.id, Artifact.relative_path).where(
-                or_(Artifact.session_id != record.id, Artifact.session_id.is_(None))
-            )
+        roots = (f"sessions/{record.storage_key}/", *upload_prefixes)
+        for other_id, relative in self._files_of_others(
+            session, managed, artifacts, roots, legacy_subtitle_files
         ):
-            try:
-                relative = self._canonical_managed(other_path)
-            except ValueError:
-                continue
-            if (
-                relative.startswith(prefix)
-                or any(relative.startswith(root) for root in upload_prefixes)
-                or relative in legacy_subtitle_files
-            ):
-                retained.add(relative)
-                blockers.append(f"external_file_owner:{other_id}")
+            retained.add(relative)
+            blockers.append(f"external_file_owner:{other_id}")
         files -= retained
         if any(relative.startswith(prefix) for relative in retained for prefix in upload_prefixes):
             blockers.append("shared_upload_storage")
@@ -855,12 +1011,10 @@ class SessionPurgeService:
         freed_bytes = 0
         for relative in sorted(files):
             try:
-                path = self._absolute(self.paths.root, relative)
-                if path.exists():
-                    stat = path.stat()
-                    # A file another session still links to is not freed.
-                    if stat.st_nlink <= 1:
-                        freed_bytes += stat.st_size
+                _path, info = managed.find(relative)
+                # A file another session still links to is not freed.
+                if info is not None and info.st_nlink <= 1:
+                    freed_bytes += info.st_size
                 safe.append(relative)
             except ValueError:
                 blockers.append(f"unsafe_path:{relative}")
@@ -986,20 +1140,17 @@ class SessionPurgeService:
         session.execute(delete(SessionRecord).where(SessionRecord.id == session_id))
         delete_empty_project(session, project_id)
 
-    def _preflight_delete(self, session: Session, session_id: str, retained: set[str]) -> None:
-        """Rehearse session and project cleanup under a savepoint before unlink."""
-        savepoint = session.begin_nested()
-        try:
-            for artifact in session.scalars(
-                select(Artifact).where(Artifact.session_id == session_id)
-            ).all():
-                if self._canonical_managed(artifact.relative_path) in retained:
-                    artifact.session_id = None
-            session.flush()
-            self._delete_session_rows(session, session_id)
-            session.flush()
-        finally:
-            savepoint.rollback()
+    @staticmethod
+    def _keep_shared_files(session: Session, session_id: str, retained: set[str]) -> None:
+        """Take the files that others use out of the project before it goes."""
+        if not retained:
+            return
+        for artifact in session.scalars(
+            select(Artifact).where(Artifact.session_id == session_id)
+        ).all():
+            if "/".join(ManagedFiles.parts(artifact.relative_path)) in retained:
+                artifact.session_id = None
+        session.flush()
 
     def preview(self, session_id: str) -> dict[str, Any]:
         if current_execution_actor.get() is not None:
@@ -1023,32 +1174,21 @@ class SessionPurgeService:
                 raise KeyError(session_id)
             inspected_revision = record.revision
             result = self._inspect(session, record, activity_blockers=activity_blockers)
-            retained = set(result["_retained"])
+        # The inspection of a large project takes a while. What was claimed or
+        # changed meanwhile counts.
+        with self.database.snapshot_session() as session:
+            require_purge_inspection_access(session, session_id)
+            current = session.get(SessionRecord, session_id)
+            if current is None:
+                raise KeyError(session_id)
             journal = session.get(SessionPurge, session_id)
             if journal is not None and journal.state in {"purging", "failed"}:
                 result["revision"] = journal.expected_revision
                 result["impact_token"] = journal.impact_token
-                return {key: value for key, value in result.items() if not key.startswith("_")}
-        if result["can_purge"]:
-            with self.database.immediate_session() as session:
-                require_purge_inspection_access(session, session_id)
-                current = session.get(SessionRecord, session_id)
-                if current is None:
-                    raise KeyError(session_id)
-                journal = session.get(SessionPurge, session_id)
-                if journal is not None and journal.state in {"purging", "failed"}:
-                    result["revision"] = journal.expected_revision
-                    result["impact_token"] = journal.impact_token
-                    return {key: value for key, value in result.items() if not key.startswith("_")}
-                if current.revision != inspected_revision:
-                    raise RevisionConflict(
-                        "Session changed during purge inspection; refresh the preview."
-                    )
-                try:
-                    self._preflight_delete(session, session_id, retained)
-                except Exception as error:
-                    result["blockers"].append(f"delete_constraint:{type(error).__name__}")
-                    result["can_purge"] = False
+            elif current.revision != inspected_revision:
+                raise RevisionConflict(
+                    "Session changed during purge inspection; refresh the preview."
+                )
         return {key: value for key, value in result.items() if not key.startswith("_")}
 
     def purge(
@@ -1144,10 +1284,6 @@ class SessionPurgeService:
                     raise RevisionConflict("Purge impact changed; refresh the preview.")
                 if impact["blockers"]:
                     raise PurgeBlocked(impact["blockers"])
-                try:
-                    self._preflight_delete(session, session_id, impact["_retained"])
-                except IntegrityError as error:
-                    raise PurgeBlocked(["delete_constraint:IntegrityError"]) from error
                 journal = SessionPurge(
                     session_id=session_id,
                     state="purging",
@@ -1161,8 +1297,121 @@ class SessionPurgeService:
                 record.updated_at = utcnow()
         return self._finish_locked(session_id)
 
+    @staticmethod
+    def _claimed(session: Session, session_id: str) -> SessionRecord | None:
+        """The project, if it is being deleted. Nobody can restore it any more."""
+        record = session.get(SessionRecord, session_id)
+        return record if record is not None and record.status == "purging" else None
+
+    def _delete_passages(self, session_id: str) -> None:
+        """Remove the largest tables' rows of a claimed project, a part at a time.
+
+        Nothing outside the project refers to them. A part that is gone when this
+        stops needs no second look.
+        """
+        with self.database.snapshot_session() as session:
+            plans = session.scalars(
+                select(PerformancePlan.id).where(PerformancePlan.session_id == session_id)
+            ).all()
+        for plan_id in plans:
+            with self.database.immediate_session(durable=False) as session:
+                if self._claimed(session, session_id) is None:
+                    return
+                delete_performance_plan_entries(session, [plan_id])
+            time.sleep(_TURN_FOR_OTHERS)
+        blocks = generation_blocks_table
+        part = (
+            select(blocks.c.id)
+            .join(GenerationPlan, GenerationPlan.id == blocks.c.plan_id)
+            .where(GenerationPlan.session_id == session_id)
+            .limit(_PASSAGES_AT_ONCE)
+        )
+        while True:
+            with self.database.immediate_session(durable=False) as session:
+                if self._claimed(session, session_id) is None:
+                    return
+                passages = session.scalars(part).all()
+                if not passages:
+                    return
+                session.execute(delete(blocks).where(blocks.c.id.in_(passages)))
+            time.sleep(_TURN_FOR_OTHERS)
+
+    def _delete_recordings(self, session_id: str) -> None:
+        """Remove the single recordings with their files, a part at a time.
+
+        What somebody else uses stays for the last step, which knows what to do
+        with it. No reference can be added to a file while its part is removed.
+        """
+        after = ""
+        while True:
+            with self.database.immediate_session(durable=False) as session:
+                record = self._claimed(session, session_id)
+                if record is None:
+                    return
+                part = list(
+                    session.scalars(
+                        select(Artifact)
+                        .where(
+                            Artifact.session_id == session_id,
+                            Artifact.role.in_(_SINGLE_RECORDINGS),
+                            Artifact.id > after,
+                        )
+                        .order_by(Artifact.id)
+                        .limit(_RECORDINGS_AT_ONCE)
+                    )
+                )
+                if not part:
+                    return
+                after = part[-1].id
+                shared, external, _exports = self._artifact_reference_impacts(
+                    session, part, session_id
+                )
+                managed = ManagedFiles(self.paths.root)
+                named = self._named_by_sources(session, managed, session_id)[0]
+                named |= self._named_by_others(session, managed, record)
+                folder = f"sessions/{record.storage_key}/"
+                files = {
+                    item.id: relative
+                    for item in part
+                    if item.id not in shared
+                    and item.id not in external
+                    and (relative := managed.canonical(item.relative_path)).startswith(folder)
+                    and relative not in named
+                    and relative.casefold() not in named
+                }
+                session.execute(
+                    delete(Artifact).where(Artifact.id.in_(files)),
+                    execution_options={"synchronize_session": False},
+                )
+                self._remove_files(list(files.values()), set(), None)
+            time.sleep(_TURN_FOR_OTHERS)
+
+    def _remove_files(
+        self, manifest: list[str], upload_directories: set[str], base: Path | None
+    ) -> None:
+        managed = ManagedFiles(self.paths.root)
+        for relative in manifest:
+            if managed.find(relative)[1] is not None:
+                self._remove_managed_entry(relative)
+        # Every temporary directory of an upload is empty now, and goes.
+        for relative in sorted(upload_directories, key=lambda path: (-len(Path(path).parts), path)):
+            try:
+                self._remove_managed_entry(relative, directory=True)
+            except FileNotFoundError:
+                pass
+        # rmdir only empties; shared files keep their containing directory.
+        if base is not None and base.is_dir() and not base.is_symlink():
+            for directory, _dirs, _files in os.walk(base, topdown=False, followlinks=False):
+                try:
+                    relative = Path(directory).relative_to(self.paths.root).as_posix()
+                    self._remove_managed_entry(relative, directory=True)
+                except OSError:
+                    pass
+
     def _finish_locked(self, session_id: str) -> dict[str, Any]:
         try:
+            self._delete_passages(session_id)
+            self._delete_recordings(session_id)
             # Hold the writer reservation through reference checks and unlink;
             # a failed unlink leaves the durable claim available for retry.
             with self.database.immediate_session() as session:
@@ -1177,43 +1426,20 @@ class SessionPurgeService:
                 impact = self._inspect(session, record)
                 if impact["blockers"]:
                     raise PurgeBlocked(impact["blockers"])
-                self._preflight_delete(session, session_id, impact["_retained"])
                 manifest = sorted(set(journal.manifest_json) | set(impact["_files"]))
                 journal.manifest_json = manifest
-                session.flush()
                 for relative in manifest:
-                    path = self._absolute(self.paths.root, relative)
                     if relative in impact["_retained"]:
                         raise PurgeBlocked([f"new_shared_reference:{relative}"])
-                    if path.exists():
-                        self._remove_managed_entry(relative)
-                # Keep upload records until every temporary directory is empty
-                # and removed; failed cleanup retains their identities for retry.
-                for relative in sorted(
-                    impact["_upload_directories"], key=lambda path: (-len(Path(path).parts), path)
-                ):
-                    try:
-                        self._remove_managed_entry(relative, directory=True)
-                    except FileNotFoundError:
-                        pass
-                # rmdir only empties; shared files keep their containing directory.
                 base = self.paths.sessions / record.storage_key
-                if base.is_dir() and not base.is_symlink():
-                    for directory, _dirs, _files in os.walk(base, topdown=False, followlinks=False):
-                        try:
-                            relative = Path(directory).relative_to(self.paths.root).as_posix()
-                            self._remove_managed_entry(relative, directory=True)
-                        except OSError:
-                            pass
-                # Persist shared artifacts independently from the deleted session.
-                for artifact in session.scalars(
-                    select(Artifact).where(Artifact.session_id == session_id)
-                ).all():
-                    if self._canonical_managed(artifact.relative_path) in impact["_retained"]:
-                        artifact.session_id = None
+                # The rows go first. If one cannot go, no file has been touched; if
+                # a file cannot go, this transaction ends and the rows are back.
+                self._keep_shared_files(session, session_id, impact["_retained"])
                 self._scrub_project_operations(session, session_id)
                 session.flush()
                 self._delete_session_rows(session, session_id)
+                session.flush()
+                self._remove_files(manifest, impact["_upload_directories"], base)
                 journal.state = "complete"
                 journal.error_message = None
                 journal.updated_at = utcnow()

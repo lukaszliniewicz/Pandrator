@@ -120,8 +120,6 @@ export class GenerationStore {
   private runsDirty = false;
   private pagePromise?: Promise<GenerationLoadResult>;
   private historyControllers = new Map<string, AbortController>();
-  private historyPromise?: Promise<void>;
-  private historyController?: AbortController;
   private cacheEpoch = 0;
   private freshRows = new Map<string, number>();
   private controller?: AbortController;
@@ -204,11 +202,13 @@ export class GenerationStore {
 
   private async loadRuns(signal?: AbortSignal, force = false) {
     if (this.runsLoaded && !this.runsDirty && !force) return;
+    const every = this.historyComplete;
     const payload = await generationApi.runs(this.sessionId, signal, {
       view: 'compact',
-      ...(this.historyComplete ? {} : { limit: NEWEST_RUNS })
+      ...(every ? {} : { limit: NEWEST_RUNS })
     });
-    if (signal?.aborted) return;
+    // The newest runs were asked for, and the older ones are wanted meanwhile.
+    if (signal?.aborted || every !== this.historyComplete) return;
     const known = new Map(this.runs.map((run) => [run.id, run]));
     const ids = new Set(payload.items.map((run) => run.id));
     this.runs = [
@@ -225,8 +225,7 @@ export class GenerationStore {
   async ensureRun(id: string, signal?: AbortSignal) {
     if (!id) return;
     const existing = this.runs.find((run) => run.id === id);
-    if (existing?.settings_snapshot || (this.historyComplete && existing))
-      return;
+    if (existing?.settings_snapshot) return;
     const run = await generationApi.run(id, signal);
     if (signal?.aborted) return;
     this.runs = [run, ...this.runs.filter((item) => item.id !== id)].sort(
@@ -237,35 +236,19 @@ export class GenerationStore {
     );
   }
 
-  loadHistory(): Promise<void> {
-    if (this.historyPromise) return this.historyPromise;
-    if (this.historyComplete) return Promise.resolve();
+  /** Every run, not only the newest ones. */
+  async loadHistory() {
+    if (this.historyComplete) return;
+    this.historyComplete = true;
     this.historyLoading = true;
-    const controller = new AbortController();
-    this.historyController = controller;
-    const task = (async () => {
-      try {
-        const payload = await generationApi.runs(
-          this.sessionId,
-          controller.signal
-        );
-        if (controller.signal.aborted) return;
-        this.runs = payload.items;
-        this.historyComplete = true;
-        this.runsLoaded = true;
-      } catch (caught) {
-        if (!controller.signal.aborted) this.error = errorMessage(caught);
-      } finally {
-        this.historyLoading = false;
-        if (this.historyController === controller)
-          this.historyController = undefined;
-      }
-    })();
-    this.historyPromise = task;
-    void task.finally(() => {
-      if (this.historyPromise === task) this.historyPromise = undefined;
-    });
-    return task;
+    try {
+      await this.loadRuns(undefined, true);
+    } catch (caught) {
+      this.historyComplete = false;
+      this.error = errorMessage(caught);
+    } finally {
+      this.historyLoading = false;
+    }
   }
 
   /** The next page below the loaded rows. */
@@ -323,18 +306,21 @@ export class GenerationStore {
     this.status = previous.total ? 'stale' : 'loading';
     this.error = '';
     try {
-      await this.loadRuns(controller.signal);
-      if (options.selectedRunId) await this.historyPromise;
-      await this.ensureRun(options.selectedRunId, controller.signal);
-      await this.ensureRun(
-        options.selectedRunVersionId ?? '',
-        controller.signal
-      );
-      if (controller.signal.aborted)
-        return {
-          selectedRunId: options.selectedRunId,
-          discarded: true
-        };
+      const runs = this.loadRuns(controller.signal);
+      if (options.selectedRunId) {
+        // Which passages are shown depends on what the run is.
+        await runs;
+        await this.ensureRun(options.selectedRunId, controller.signal);
+        await this.ensureRun(
+          options.selectedRunVersionId ?? '',
+          controller.signal
+        );
+        if (controller.signal.aborted)
+          return {
+            selectedRunId: options.selectedRunId,
+            discarded: true
+          };
+      }
       const range =
         keep && previous.items.length ? options.visibleOrdinals : undefined;
       let cursor = range
@@ -357,7 +343,8 @@ export class GenerationStore {
       };
       const [rows, assembly] = await Promise.all([
         readRows(),
-        generationApi.latestAssembly(this.sessionId, controller.signal)
+        generationApi.latestAssembly(this.sessionId, controller.signal),
+        runs
       ]);
       let next = rows.page;
       cursor = rows.cursor;
@@ -786,7 +773,6 @@ export class GenerationStore {
       this.unsubscribe?.();
       this.unsubscribe = undefined;
       this.controller?.abort();
-      this.historyController?.abort();
       for (const controller of this.historyControllers.values())
         controller.abort();
       this.historyControllers.clear();
