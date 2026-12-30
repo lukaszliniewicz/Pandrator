@@ -170,8 +170,8 @@ _DESCRIPTIONS: dict[str, dict[str, str]] = {
         "stt_compute_device": "Selects the non-CPU local accelerator index passed to CrispASR sessions; it is ignored for auto/CPU execution and for remote cloud STT.",
         "whisper_prompt": "Provides an optional initial prompt to local CrispASR Whisper decoding to bias vocabulary and style; Parakeet, MOSS, Qwen3 ASR, and Azure cloud STT do not consume it.",
         "stt_threads": "Sets the local CrispASR and Qwen3 ASR worker-thread count; zero leaves thread selection to the runtime, and cloud STT does not use it.",
-        "stt_chunk_seconds": "Sets the local CrispASR audio window length before transcription; a non-positive value lets MOSS use its bounded 120-second context fallback, while Azure cloud chunking uses provider-specific settings.",
-        "stt_chunk_overlap_seconds": "Sets overlap between non-MOSS local CrispASR chunks so neighboring windows can be stitched; MOSS uses its separate overlap control and Azure cloud STT ignores this local setting.",
+        "stt_chunk_seconds": "Sets the longest piece of a recording that a local engine hears at once, in seconds; 0 leaves it to the engine. Whisper hears at most 28 seconds and Parakeet at most 120, so a larger value changes nothing for them, and MOSS falls back to 120. Azure cloud transcription has settings of its own.",
+        "stt_chunk_overlap_seconds": "Sets overlap between non-MOSS local CrispASR chunks so neighboring windows can be stitched; it is not used where Whisper and Parakeet are given pieces cut at pauses. MOSS uses its separate overlap control and Azure cloud STT has provider-specific chunk planning.",
         "stt_hotwords": "Provides comma- or line-separated terms. Whisper appends them to its prompt; Parakeet and Qwen3 ASR receive them as hotwords, and Azure uses them as a phrase list. MOSS ignores them. Empty input sends no vocabulary hints.",
         "stt_transcribe_style": "Chooses a readable or verbatim transcript from Azure Speech MAI-Transcribe. Local engines ignore this setting.",
         "stt_lid_backend": "Selects the local CrispASR language-identification backend; the default Whisper path is omitted from the command, and non-default backend names are passed through to CrispASR.",
@@ -183,13 +183,13 @@ _DESCRIPTIONS: dict[str, dict[str, str]] = {
         "moss_ctc_alignment_enabled": "Enables local forced alignment that attaches timed text units to native MOSS speaker turns. Qwen3 is non-autoregressive, not CTC; the setting name is retained for compatibility.",
         "moss_ctc_aligner_model": "Selects the forced aligner for native MOSS turns. Auto uses Qwen3 for Japanese/Chinese/Korean/Cantonese and Canary for other supported languages. Qwen3 requires audio.cpp and caches a verified 1.13 GB model once; failed turns retain native timing.",
         "moss_ctc_padding_seconds": "Adds an acoustic margin around each local MOSS turn before CTC alignment; the runtime bounds this provider-specific padding to zero through two seconds.",
-        "crispasr_vad_enabled": "Enables VAD for local CrispASR Whisper, Parakeet and Qwen3 transcription; MOSS uses moss_vad_enabled instead, and Azure cloud STT has its own remote chunking behavior.",
+        "crispasr_vad_enabled": "Looks for speech before local Whisper, Parakeet and Qwen3 transcription and cuts the recording at its pauses. Without it Whisper may repeat sentences in long recordings. MOSS uses moss_vad_enabled instead, and Azure cloud STT has its own remote chunking behavior.",
         "crispasr_vad_model": "Selects the VAD model used whenever local CrispASR VAD is enabled, including MOSS when moss_vad_enabled is on; the enable switch is engine-specific as described above.",
         "crispasr_vad_threshold": "Sets the local CrispASR VAD speech-confidence threshold used to classify audio as speech; the runtime clamps it to the provider's 0-to-1 range.",
         "crispasr_vad_min_speech_ms": "Sets the minimum local CrispASR speech run, in milliseconds, required for a VAD region; it is not an Azure cloud setting.",
-        "crispasr_vad_min_silence_ms": "Sets the minimum local CrispASR silence run, in milliseconds, required to close a VAD region; it is not used by Azure cloud STT.",
+        "crispasr_vad_min_silence_ms": "Sets how long a pause must be, in milliseconds, for a recording to be cut there. With 800, the default, Whisper and Parakeet are cut at pauses of 1.5 seconds, which gave them the best results; any other value is used as it is. It is not used by Azure cloud STT.",
         "crispasr_vad_speech_pad_ms": "Adds this many milliseconds of local CrispASR audio around each detected speech region so VAD does not trim word edges; Azure cloud STT does not consume it.",
-        "crispasr_vad_max_speech_seconds": "Sets the maximum local CrispASR VAD speech region before splitting. Qwen3 additionally caps it at its chunk length to stay within the decode token budget.",
+        "crispasr_vad_max_speech_seconds": "Sets the longest piece between two cuts, in seconds; a longer one is cut at its longest pause. Whisper hears at most 28 seconds and Parakeet at most 120, so a larger value changes nothing for them. Qwen3 also caps it at its chunk length.",
         "caption_alignment_method": "Selects caption-authoritative alignment: CTC, CTC with a post-CTC ASR fallback, or legacy ASR lexical projection.",
         "caption_alignment_ctc_model": "Selects the caption forced aligner. Auto uses Qwen3 through audio.cpp for Japanese/Chinese/Korean/Cantonese and Canary CTC otherwise. Explicit Qwen3 supports 11 languages and uses a verified 1.13 GB cache. Exact transcript/audio pairs are aligned locally in bounded groups; no ASR model is needed.",
         "caption_alignment_padding_ms": "Adds a bounded temporal margin around each caption cue for CTC alignment; the runtime clamps this value to 250 through 5000 milliseconds.",
@@ -565,7 +565,7 @@ _METADATA: dict[str, dict[str, dict[str, object]]] = {
             "applicability": "Local MOSS CTC alignment only.",
         },
         "crispasr_vad_enabled": {
-            "applicability": "Local Whisper and Parakeet only; MOSS uses moss_vad_enabled."
+            "applicability": "Local Whisper, Parakeet and Qwen3; MOSS uses moss_vad_enabled."
         },
         "crispasr_vad_model": {
             "choices": ["silero", "firered", "marblenet", "whisper-vad"],

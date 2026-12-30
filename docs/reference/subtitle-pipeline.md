@@ -66,8 +66,8 @@ selected STT engine. Engine-specific JSON is adapted to
 | `stt_compute_device` | `0` | Device index when the backend exposes more than one device. |
 | `stt_language` | `auto` | Fixed recognition language or automatic detection. |
 | `stt_threads` | `0` | Worker-thread override; zero lets the runtime decide. |
-| `stt_chunk_seconds` | `0` | General chunk duration; zero uses the engine policy. |
-| `stt_chunk_overlap_seconds` | `3.0` | Re-decoded overlap for non-MOSS chunk stitching. More overlap protects seams but costs time and can duplicate text. |
+| `stt_chunk_seconds` | `0` | Longest piece a local engine hears at once; zero uses the engine policy. Whisper hears at most 28 seconds, Parakeet at most 120. |
+| `stt_chunk_overlap_seconds` | `3.0` | Re-decoded overlap for non-MOSS chunk stitching. More overlap protects seams but costs time and can duplicate text. Not used for pieces that are cut at pauses. |
 | `stt_hotwords` | empty | **Names and terms**: words to spell right. MOSS ignores them. |
 | `stt_lid_backend` | `whisper` | Language-identification backend. |
 | `stt_beam_size` | `1` | Search breadth. Larger beams cost more and are not automatically better for every engine. |
@@ -80,12 +80,12 @@ selected STT engine. Engine-specific JSON is adapted to
 | `moss_ctc_alignment_enabled` | `true` | Adds word-level CTC alignment to MOSS segment output. Without timed words, cue composition falls back to timed segments. |
 | `moss_ctc_aligner_model` | `auto` | Selects the MOSS word aligner. |
 | `moss_ctc_padding_seconds` | `0.5` | Audio padding around a segment sent to the word aligner. |
-| `crispasr_vad_enabled` | `true` | Enables Silero VAD for engines using the shared CrispASR path. |
+| `crispasr_vad_enabled` | `true` | Finds the speech with Silero VAD and cuts the recording at its pauses. Whisper may repeat sentences in long recordings without it. |
 | `crispasr_vad_threshold` | `0.5` | Speech-probability cutoff. Higher is stricter. |
 | `crispasr_vad_min_speech_ms` | `250` | Rejects shorter detected speech islands. |
-| `crispasr_vad_min_silence_ms` | `800` | Silence needed to split a region. |
+| `crispasr_vad_min_silence_ms` | `800` | Pause at which a recording is cut. With the default, Whisper and Parakeet are cut at pauses of 1.5 seconds; any other value is used as it is, from 300 up. |
 | `crispasr_vad_speech_pad_ms` | `30` | Context added around detected speech. |
-| `crispasr_vad_max_speech_seconds` | `300` | Maximum VAD region before a forced split. |
+| `crispasr_vad_max_speech_seconds` | `300` | Longest piece between two cuts. A longer one is cut at its longest pause, or at its quietest spot where there is no pause. |
 
 Normalization also repairs implausible word spans and removes strong,
 time-aligned MOSS seam duplicates before cue composition.

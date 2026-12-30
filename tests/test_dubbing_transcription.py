@@ -15,6 +15,10 @@ import pytest
 
 from pandrator.logic.dubbing import crispasr, srt_utils, stt_backends, transcription
 
+# What a stand-in for CrispASR answers when it is asked for the pauses: the recording is
+# then given to the engine as it is.
+NO_SPEECH_FOUND = SimpleNamespace(stdout=b"", stderr=b"")
+
 SAMPLE_SRT = """1
 00:00:00,000 --> 00:00:01,000
 Hello friend
@@ -315,6 +319,8 @@ class CrispASRTranscriptionTests(unittest.TestCase):
 
         def fake_run(command, **_kwargs):
             commands.append(command)
+            if "--vad-export-raw" in command:
+                return NO_SPEECH_FOUND
             output_base = Path(command[command.index("-of") + 1])
             Path(f"{output_base}.srt").write_text(SAMPLE_SRT, encoding="utf-8")
             Path(f"{output_base}.json").write_text(
@@ -358,13 +364,11 @@ class CrispASRTranscriptionTests(unittest.TestCase):
                     run_func=fake_run,
                 )
 
-        self.assertEqual(len(commands), 1)
-        self.assertNotIn("--hf-repo", commands[0])
-        self.assertEqual(commands[0][commands[0].index("-m") + 1], str(model_path))
-        self.assertEqual(
-            commands[0][commands[0].index("--vad-model") + 1],
-            str(vad_model_path),
-        )
+        detector, recognition = commands
+        self.assertNotIn("--hf-repo", recognition)
+        self.assertEqual(recognition[recognition.index("-m") + 1], str(model_path))
+        for command in (detector, recognition):
+            self.assertEqual(command[command.index("--vad-model") + 1], str(vad_model_path))
 
     @pytest.mark.usefixtures("host_model_acquisition")
     def test_local_crispasr_honors_cancel_event(self):
@@ -938,6 +942,8 @@ class CrispASRTranscriptionTests(unittest.TestCase):
             if Path(command[0]).name.lower().startswith("ffmpeg"):
                 Path(command[-1]).write_bytes(b"wav")
                 return SimpleNamespace(stderr=b"")
+            if "--vad-export-raw" in command:
+                return NO_SPEECH_FOUND
             output_base = Path(command[command.index("-of") + 1])
             Path(f"{output_base}.srt").write_text(SAMPLE_SRT, encoding="utf-8")
             Path(f"{output_base}.json").write_text(
@@ -963,7 +969,8 @@ class CrispASRTranscriptionTests(unittest.TestCase):
             self.assertTrue(Path(result.word_timestamps_path).is_file())
             self.assertEqual(result.engine, "whisper")
             self.assertEqual(result.compute_backend, "cpu")
-            self.assertIn("-dtw", commands[1])
+            self.assertIn("--vad-export-raw", commands[1])
+            self.assertIn("-dtw", commands[2])
             segments = srt_utils.parse_srt(
                 Path(result.srt_path).read_text(encoding="utf-8")
             )
@@ -983,6 +990,8 @@ class CrispASRTranscriptionTests(unittest.TestCase):
                 code = "de" if window.endswith(("2", "3")) else "pl"
                 report = f"whisper_full_with_state: auto-detected language: {code} (p = 0.900000)\n"
                 return SimpleNamespace(stdout=b"", stderr=report.encode())
+            if "--vad-export-raw" in command:
+                return NO_SPEECH_FOUND
             output_base = Path(command[command.index("-of") + 1])
             Path(f"{output_base}.srt").write_text(SAMPLE_SRT, encoding="utf-8")
             Path(f"{output_base}.json").write_text(
@@ -1045,6 +1054,8 @@ class CrispASRTranscriptionTests(unittest.TestCase):
             if Path(command[0]).name.lower().startswith("ffmpeg"):
                 Path(command[-1]).write_bytes(b"wav")
                 return SimpleNamespace(stderr=b"")
+            if "--vad-export-raw" in command:
+                return NO_SPEECH_FOUND
             output_base = Path(command[command.index("-of") + 1])
             Path(f"{output_base}.srt").write_text(SAMPLE_SRT, encoding="utf-8")
             Path(f"{output_base}.json").write_text(
@@ -1120,6 +1131,8 @@ class CrispASRTranscriptionTests(unittest.TestCase):
             if Path(command[0]).name.lower().startswith("ffmpeg"):
                 Path(command[-1]).write_bytes(b"wav")
                 return SimpleNamespace(stderr=b"")
+            if "--vad-export-raw" in command:
+                return NO_SPEECH_FOUND
             events.append("recognition")
             output_base = Path(command[command.index("-of") + 1])
             Path(f"{output_base}.srt").write_text(SAMPLE_SRT, encoding="utf-8")
@@ -1203,6 +1216,8 @@ class CrispASRTranscriptionTests(unittest.TestCase):
             if Path(command[0]).name.lower().startswith("ffmpeg"):
                 Path(command[-1]).write_bytes(b"wav")
                 return SimpleNamespace(stderr=b"")
+            if "--vad-export-raw" in command:
+                return NO_SPEECH_FOUND
             output_base = Path(command[command.index("-of") + 1])
             Path(f"{output_base}.srt").write_text(SAMPLE_SRT, encoding="utf-8")
             Path(f"{output_base}.json").write_text(
@@ -1255,6 +1270,8 @@ class CrispASRTranscriptionTests(unittest.TestCase):
             if Path(command[0]).name.lower().startswith("ffmpeg"):
                 Path(command[-1]).write_bytes(b"wav")
                 return SimpleNamespace(stderr=b"")
+            if "--vad-export-raw" in command:
+                return NO_SPEECH_FOUND
             output_base = Path(command[command.index("-of") + 1])
             Path(f"{output_base}.srt").write_text(SAMPLE_SRT, encoding="utf-8")
             Path(f"{output_base}.json").write_text(
@@ -1312,6 +1329,8 @@ class CrispASRTranscriptionTests(unittest.TestCase):
             if Path(command[0]).name.lower().startswith("ffmpeg"):
                 Path(command[-1]).write_bytes(b"wav")
                 return SimpleNamespace(stderr=b"")
+            if "--vad-export-raw" in command:
+                return NO_SPEECH_FOUND
             output_base = Path(command[command.index("-of") + 1])
             Path(f"{output_base}.srt").write_text(SAMPLE_SRT, encoding="utf-8")
             Path(f"{output_base}.json").write_text(
@@ -1646,6 +1665,8 @@ class CrispASRTranscriptionTests(unittest.TestCase):
     @pytest.mark.usefixtures("host_model_acquisition")
     def test_missing_full_json_is_a_hard_failure(self):
         def fake_run(command, **_kwargs):
+            if "--vad-export-raw" in command:
+                return NO_SPEECH_FOUND
             output_base = Path(command[command.index("-of") + 1])
             Path(f"{output_base}.srt").write_text(SAMPLE_SRT, encoding="utf-8")
             return SimpleNamespace(stdout=b"", stderr=b"")
