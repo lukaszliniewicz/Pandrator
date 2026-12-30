@@ -886,8 +886,9 @@ test('phone generation controls and output actions stay inside their cards', asy
   });
   for (const name of ['Play playlist', 'Generate']) {
     const control = workspace.getByRole('button', { name, exact: true });
+    // Firefox gives 43.99997 for 44.
     await expect
-      .poll(async () => (await control.boundingBox())?.height ?? 0)
+      .poll(async () => Math.round((await control.boundingBox())?.height ?? 0))
       .toBeGreaterThanOrEqual(44);
   }
 });

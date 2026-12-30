@@ -202,6 +202,8 @@
     externalRevision = $state(0);
   // Something changed elsewhere while the page was loading or saving.
   let changedMeanwhile = $state(false);
+  /** A newer list waits until the open block is saved or discarded. */
+  let listWaits = false;
   let characters = $state<Character[]>([]),
     speaker = $state(''),
     category = $state('unspecified');
@@ -561,9 +563,11 @@
         ) {
           message =
             'The block you are editing is no longer in this list. Your draft is kept: save or discard it to see the new list.';
+          listWaits = true;
           return true;
         }
         const oldVersion = selected?.version;
+        listWaits = false;
         selected = result;
         offset = newOffset;
         if (
@@ -591,6 +595,12 @@
     } finally {
       if (alive && request === serial && !quietly) pending = false;
     }
+  }
+  function discardBlock() {
+    selectUnit(unitId);
+    if (!listWaits) return;
+    message = '';
+    void loadQuietly();
   }
   /** Something changed elsewhere: read again without taking the page away. */
   const loadQuietly = () => load(undefined, offset, true, true);
@@ -1656,8 +1666,7 @@
                 >{#if editorDirty}<button
                     class="btn btn-secondary"
                     disabled={blocked}
-                    onclick={() => selectUnit(unitId)}
-                    >Discard block changes</button
+                    onclick={discardBlock}>Discard block changes</button
                   >{/if}{/if}<button
                 class="btn btn-secondary"
                 disabled={blocked || !validWindows || Boolean(parseError)}

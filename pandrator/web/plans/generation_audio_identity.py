@@ -399,6 +399,7 @@ class AudioIdentityContext:
         _cast_segment_ids: Collection[str] | None = None,
         _semantic_contexts: dict[str, dict[str, str]] | None = None,
         _parsed_markup: ParsedMarkupMemo | None = None,
+        _plan_signature: str | None = None,
     ):
         from ..cast.generation_cast_runtime import filter_segment_tts_override
         from ..providers.tts_providers import TtsProviderRegistry
@@ -486,6 +487,9 @@ class AudioIdentityContext:
         # still execute for every segment.
         self._revision_plan_rows: dict[str, tuple[GenerationPlanRevision, GenerationPlan]] = {}
         self._segment_references = _segment_references
+        # Revision signature read by the caller in this transaction, so the
+        # performance freeze does not hash the whole plan again.
+        self._plan_signature = _plan_signature
         self.cache: dict[tuple[str, str, str, str, str], dict[str, Any]] = {}
 
     def _ensure_segment_workspace(self, segment: GenerationSegment) -> None:
@@ -840,6 +844,7 @@ class AudioIdentityContext:
                         else None,
                         _freeze_segment_ids=self._cast_segment_ids,
                         _parsed_markup=self._parsed_markup,
+                        _plan_signature=self._plan_signature,
                     )
                     # This copy was frozen from the live database, so its
                     # windows are not the caller's.

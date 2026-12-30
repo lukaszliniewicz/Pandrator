@@ -328,9 +328,11 @@ class ApplicationGenerationMethods(ApplicationRequests):
         expected_revision_id: str,
         operations: list[dict[str, Any]],
         idempotency_key: str,
+        view: str = "summary",
     ) -> dict[str, Any]:
         return self._request_json(
-            f"/api/v1/sessions/{quote(session_id, safe='')}/generation-plan/topology/batch",
+            f"/api/v1/sessions/{quote(session_id, safe='')}/generation-plan/topology/batch"
+            + ("?view=full" if view == "full" else ""),
             method="POST",
             body={"expected_revision_id": expected_revision_id, "operations": operations},
             if_match_revision=expected_revision_id,
@@ -370,6 +372,7 @@ class ApplicationGenerationMethods(ApplicationRequests):
         boundaries: list[int] | None = None,
         max_chars: int | None = None,
         idempotency_key: str | None = None,
+        view: str = "summary",
     ) -> dict[str, Any]:
         body: dict[str, Any] = {
             "expected_revision_id": expected_revision_id,
@@ -388,7 +391,8 @@ class ApplicationGenerationMethods(ApplicationRequests):
         }
         body.update({key: value for key, value in optional.items() if value is not None})
         return self._request_json(
-            f"/api/v1/sessions/{quote(session_id, safe='')}/generation-plan/topology",
+            f"/api/v1/sessions/{quote(session_id, safe='')}/generation-plan/topology"
+            + ("?view=full" if view == "full" else ""),
             method="POST",
             body=body,
             if_match_revision=expected_revision_id,

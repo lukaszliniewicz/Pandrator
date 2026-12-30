@@ -189,8 +189,8 @@ class GenerationPlanReviewTests(unittest.TestCase):
         self.assertEqual(response.status_code, 201, response.get_json())
         result = response.get_json()
         self.assertEqual(result["operation_count"], 3)
-        self.assertEqual(len(result["lineage"][self.segment_ids[0]]), 2)
-        self.assertEqual(len(result["lineage"][self.segment_ids[-1]]), 1)
+        self.assertEqual(len(result["changed_entries"][self.segment_ids[0]]), 2)
+        self.assertNotIn(self.segment_ids[-1], result["changed_entries"])
         rows = self.generation.list_segments(self.session_id)["items"]
         self.assertEqual(
             [row["text"] for row in rows[:2]],
@@ -267,7 +267,7 @@ class GenerationPlanReviewTests(unittest.TestCase):
         self.assertEqual(
             {rows[0]["id"], rows[1]["id"], rows[2]["id"]}, set(result["affected_segment_ids"])
         )
-        self.assertEqual(result["lineage"][self.segment_ids[1]], [rows[2]["id"]])
+        self.assertEqual(result["changed_entries"][self.segment_ids[1]], [rows[2]["id"]])
         self.assertEqual(rows[-1]["takes"][0]["status"], "completed")
 
         history = self.client.get(
@@ -297,7 +297,8 @@ class GenerationPlanReviewTests(unittest.TestCase):
             ]
         )
         self.assertEqual(201, response.status_code, response.get_json())
-        copy_id = response.get_json()["lineage"][self.segment_ids[-1]][0]
+        copy_id = self.segment_ids[-1]
+        self.assertNotIn(copy_id, response.get_json()["changed_entries"])
         with self.database.session() as session:
             # The revision keeps the block, so it keeps the status a run owns.
             self.assertEqual("running", plan_blocks.block_by_id(session, copy_id).status)
@@ -504,16 +505,22 @@ class GenerationPlanReviewTests(unittest.TestCase):
         self.assertEqual(200, response.status_code, response.get_json())
         self.assertEqual(self.revision_id, response.get_json()["plan_revision_id"])
 
-    def test_revision_history_lists_automatic_and_manual_with_reusable_counts(self):
+    def test_revision_history_lists_automatic_and_manual_without_reusable_counts(self):
         result = self.split()
         response = self.client.get(f"/api/v1/sessions/{self.session_id}/generation-plan/revisions")
         self.assertEqual(response.status_code, 200, response.get_json())
         history = response.get_json()
         self.assertEqual(history["active_revision_id"], result["plan_revision_id"])
         self.assertEqual([item["origin"] for item in history["items"]], ["manual", "automatic"])
-        self.assertEqual(history["items"][0]["reusable_segment_count"], 1)
-        self.assertEqual(history["items"][0]["stale_segment_count"], 3)
+        self.assertIsNone(history["items"][0]["reusable_segment_count"])
+        self.assertIsNone(history["items"][0]["stale_segment_count"])
         self.assertNotIn("lineage", json.dumps(history))
+        detail = self.client.get(
+            f"/api/v1/sessions/{self.session_id}/generation-plan/revisions/"
+            f"{result['plan_revision_id']}"
+        ).get_json()["revision"]
+        self.assertEqual(detail["reusable_segment_count"], 1)
+        self.assertEqual(detail["stale_segment_count"], 3)
 
     def test_explicit_revision_start_never_calls_plan_refresher(self):
         with patch.object(

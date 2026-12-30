@@ -95,7 +95,11 @@ def publish_output(context: OutputWorkflowContext, path: Path, **kwargs: Any) ->
 def publish_outputs(
     context: OutputWorkflowContext, files: list[tuple[Path, dict[str, Any]]]
 ) -> list[Artifact]:
-    """Publish several finished files at once, all or none."""
+    """Publish several finished files at once, all or none.
+
+    A context without a transaction of its own registers them one by one: there a
+    caller passes one file at a time if it has to know which ones are registered.
+    """
     if context._publish_outputs is not None:
         return context._publish_outputs(files)
     return [publish_output(context, path, **options) for path, options in files]

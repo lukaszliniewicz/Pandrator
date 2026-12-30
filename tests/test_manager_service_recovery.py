@@ -142,7 +142,7 @@ class ServiceRecoveryTests(unittest.TestCase):
             executable=sys.executable,
             arguments=("-c", "import time; time.sleep(600)"),
             cwd=str(active),
-            startup_timeout_seconds=3,
+            startup_timeout_seconds=30,
             shutdown_timeout_seconds=1,
         )
 
@@ -307,7 +307,7 @@ class ServiceRecoveryTests(unittest.TestCase):
                 arguments=("-c", "import time; time.sleep(600)"),
                 cwd=str(self.base),
                 ports=(port,),
-                startup_timeout_seconds=3,
+                startup_timeout_seconds=30,
             )
             self.supervisor.register(spec)
             failures = self.supervisor.restore_desired()

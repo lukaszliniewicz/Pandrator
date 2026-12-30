@@ -23,6 +23,7 @@ from pandrator.web.plans.speech_plan_audio_reuse import inherit_rebuilt_plan_aud
 from pandrator.web.plans.speech_plan_preparation import run_speech_preparation
 from pandrator.web.projects.artifact_identity import resolve_artifact_ownership
 from pandrator.web.providers.tts_optimization import OptimizationUsage
+from pandrator.web.voices.pronunciations import CONTEXT_KEY, PronunciationLibrary
 
 SRT = (
     "1\n00:00:01,000 --> 00:00:03,000\nFirst cue.\n\n"
@@ -1043,6 +1044,55 @@ class SpeechPlanAudioReuseTests(unittest.TestCase):
                     )
                 )
             )
+
+    def _reviewed_grandparent_take(self, case, *, language, backend, context_language):
+        """A reviewed respelling of one service/language spoken in a grandparent."""
+        PronunciationLibrary(self.database).create(
+            {
+                "source_form": "Mira",
+                "phonetic": "my-rah",
+                "language": language,
+                "backend": backend,
+                "status": "reviewed",
+                "scope": "global",
+            }
+        )
+        with self.database.session() as session:
+            target = plan_blocks.block_by_id(session, case["target_segment_ids"][0])
+            target.optimized_text = None
+            target.text = "Spoken wording Mira"
+            target.language = "en"
+            take = session.get(m.AudioTake, case["source_take_ids"][0])
+            artifact = session.get(m.Artifact, take.artifact_id)
+            artifact.metadata_json = {
+                **dict(artifact.metadata_json or {}),
+                "synthesized_text": "Spoken wording myrah",
+                CONTEXT_KEY: {
+                    "backend": backend,
+                    "language": context_language,
+                },
+            }
+        receipt = self._inherit(case)
+        self.assertEqual(1, receipt["reused_audio_count"])
+        self.assertEqual(1, receipt["reused_from_older_revisions"])
+        self.assertEqual({}, receipt["reason_counts"])
+
+    def test_grandparent_take_with_a_backend_specific_reviewed_entry_is_reused(self):
+        case = self._make_case(extra_ancestors=1, extra_takes=False)
+        self._reviewed_grandparent_take(
+            case, language="en", backend="audio_cpp", context_language="en"
+        )
+
+    def test_grandparent_take_with_another_context_language_is_reused(self):
+        case = self._make_case(extra_ancestors=1, extra_takes=False)
+        self._reviewed_grandparent_take(case, language="fr", backend="*", context_language="fr")
+
+    def test_walk_stops_when_no_pending_wording_was_ever_spoken(self):
+        case = self._make_case(extra_ancestors=20, extra_takes=False, changed_text_indexes=(0,))
+        receipt = self._inherit(case)
+        self.assertEqual(0, receipt["reused_audio_count"])
+        self.assertEqual(1, receipt["revisions_checked"])
+        self.assertEqual({"audio_unavailable": 1}, receipt["reason_counts"])
 
     def test_walk_stops_after_twenty_ancestors(self):
         case = self._make_case(extra_ancestors=20, extra_takes=False)

@@ -16,11 +16,12 @@ from tests.test_performance_plans import adopt, create, edit
 from tests.test_performance_plans import case as case
 
 
-def topology(case, revision, **operation):
+def topology(case, revision, *, full=False, **operation):
     if operation["action"] == "split":
         operation.setdefault("text_layer", "display")
-    return case["client"].post(
-        f"/api/v1/sessions/{case['session_id']}/generation-plan/topology",
+    response = case["client"].post(
+        f"/api/v1/sessions/{case['session_id']}/generation-plan/topology"
+        + ("?view=full" if full else ""),
         json={"expected_revision_id": revision, **operation},
         headers={
             **case["headers"],
@@ -28,6 +29,12 @@ def topology(case, revision, **operation):
             "Idempotency-Key": str(uuid.uuid4()),
         },
     )
+    if full:
+        assert response.status_code == 201, response.get_json()
+        assert response.headers["Idempotency-Replayed"] == "false"
+        assert response.headers["ETag"] == f'"{response.get_json()["plan_revision_id"]}"'
+        assert "lineage" in response.get_json()
+    return response
 
 
 def rows(case, revision):
@@ -48,6 +55,7 @@ def test_draft_resegment_then_adopt_keeps_text_lineage_and_historical_plan(case)
     response = topology(
         case,
         case["revision_id"],
+        full=True,
         action="resegment",
         segment_ids=case["segment_ids"][:2],
         boundaries=[11],
@@ -371,6 +379,7 @@ def test_adopting_a_draft_carries_the_plan_through_the_range(case):
     draft = topology(
         case,
         case["revision_id"],
+        full=True,
         action="resegment",
         segment_ids=[first],
         boundaries=[11],
@@ -379,6 +388,7 @@ def test_adopting_a_draft_carries_the_plan_through_the_range(case):
     restored = topology(
         case,
         case["revision_id"],
+        full=True,
         action="restore",
         target_revision_id=draft["plan_revision_id"],
     )

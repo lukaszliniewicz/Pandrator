@@ -252,6 +252,59 @@ class GenerationRunHistoryProjectionTests(unittest.TestCase):
             requests,
         )
 
+    def test_assembly_payload_omits_settings(self):
+        from datetime import datetime, timezone
+
+        from pandrator.web.generation.generation_history_reads import GenerationHistoryReader
+
+        now = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        settings = {"speech_boundaries": {"block": now.isoformat()}, "audio_version_side": "after"}
+        record = SimpleNamespace(
+            id="a1",
+            session_id="s1",
+            generation_run_id="r1",
+            job_id=None,
+            artifact_id="art",
+            status="completed",
+            settings_hash="hash",
+            error_message=None,
+            settings_json=settings,
+            created_at=now,
+            updated_at=now,
+        )
+        payload = GenerationHistoryReader._assembly_payload(record)
+        self.assertNotIn("settings", payload)
+        self.assertEqual("after", payload["audio_version_side"])
+
+    def test_compact_topology_receipt_keeps_only_changed_entries(self):
+        import json
+
+        from pandrator.web.plans.generation_topology import compact_topology_receipt
+
+        lineage = {f"block-{index}": [f"block-{index}"] for index in range(5000)}
+        lineage["block-7"] = ["block-7-a", "block-7-b"]
+        full = {
+            "id": "plan",
+            "plan_revision_id": "rev-2",
+            "lineage": lineage,
+            "unchanged_segment_ids": [f"block-{index}" for index in range(5000) if index != 7],
+            "segment_ids": [f"new-{index}" for index in range(5001)],
+            "operation_json": {"action": "split", "lineage": lineage},
+            "affected_segment_ids": ["block-7-a", "block-7-b"],
+            "review_required": {"performance": True, "changed_audio": 2},
+        }
+        compact = compact_topology_receipt(full)
+        self.assertEqual({"block-7": ["block-7-a", "block-7-b"]}, compact["changed_entries"])
+        self.assertEqual(1, compact["changed_entry_count"])
+        self.assertEqual(4999, compact["unchanged_count"])
+        self.assertEqual(5001, compact["segment_count"])
+        self.assertEqual({"action": "split"}, compact["operation_json"])
+        for omitted in ("lineage", "unchanged_segment_ids", "segment_ids"):
+            self.assertNotIn(omitted, compact)
+        self.assertLess(len(json.dumps(compact)), 500)
+        # The stored revision row keeps its full lineage.
+        self.assertEqual(5000, len(full["lineage"]))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -170,6 +170,11 @@ test('a list that changed starts again instead of showing voices twice', async (
       further += 1;
       body.cursor_reset = 'The catalog changed; showing the first page.';
       body.next_cursor = null;
+      body.items = body.items.map((item: { key: string }) => ({
+        ...item,
+        key: `${item.key}-new`,
+        name: `${name} renamed`
+      }));
     } else {
       body.next_cursor = 'older';
     }
@@ -182,6 +187,9 @@ test('a list that changed starts again instead of showing voices twice', async (
   await expect(
     page.getByText('The list changed, so it starts from the top again.')
   ).toBeVisible();
-  await expect(voice).toHaveCount(1);
+  await expect(
+    page.getByRole('button', { name: `${name} renamed`, exact: true })
+  ).toHaveCount(1);
+  await expect(voice).toHaveCount(0);
   expect(further).toBe(1);
 });

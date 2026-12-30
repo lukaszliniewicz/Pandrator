@@ -319,6 +319,15 @@ class SpeechPlanStartsTests(unittest.TestCase):
         self.assertEqual(202, response.status_code, response.get_json())
         return self.drain_jobs()
 
+    def _active_version(self) -> dict:
+        """The version in use, with the counts that only a single version is asked for."""
+        address = f"/api/v1/sessions/{self.session_id}/generation-plan/revisions"
+        history = self.client.get(address, headers=self.headers).get_json()
+        detail = self.client.get(
+            f"{address}/{history['active_revision_id']}", headers=self.headers
+        ).get_json()
+        return detail["revision"]
+
     def test_a_pronunciation_offers_exactly_the_passages_with_the_word(self):
         self.assertEqual(
             ["Siobhan paid the bill.", "The waiter thanked her."], self._speak_two_passages()
@@ -330,10 +339,7 @@ class SpeechPlanStartsTests(unittest.TestCase):
         self.assertEqual(1, preview["generate_count"])
         self.assertEqual(1, preview["reasons"]["pronunciation_changed"])
         self.assertEqual(["pronunciation_changed", "reusable"], self._reuse_reasons())
-        history = self.client.get(
-            f"/api/v1/sessions/{self.session_id}/generation-plan/revisions", headers=self.headers
-        ).get_json()
-        active = next(item for item in history["items"] if item["is_active"])
+        active = self._active_version()
         self.assertEqual(1, active["pronunciation_changed_segment_count"])
         self.assertEqual(0, active["identity_unknown_segment_count"])
         self.assertEqual(["shivawn paid the bill."], self._speak_what_changed())
@@ -399,12 +405,7 @@ class SpeechPlanStartsTests(unittest.TestCase):
         PronunciationLibrary(self.services["database"]).update(
             entry["id"], entry["revision"], {"phonetic": "shevon"}
         )
-        history = self.client.get(
-            f"/api/v1/sessions/{self.session_id}/generation-plan/revisions",
-            query_string={"generation_run_id": run_id},
-            headers=self.headers,
-        ).get_json()
-        active = next(item for item in history["items"] if item["is_active"])
+        active = self._active_version()
         self.assertEqual(1, active["pronunciation_changed_segment_count"], active)
 
     def test_recordings_from_before_the_marks_stay_current(self):

@@ -161,7 +161,7 @@ class _Range:
     text: str
 
 
-class _SourceWordIndex:
+class SourceWordIndex:
     """Speaker-sorted timing words with a prefix maximum end for window queries."""
 
     def __init__(self, timing_words: list[dict[str, Any]] | None) -> None:
@@ -594,8 +594,12 @@ def rebalance_display_cues(
     timing_words: list[dict[str, Any]] | None = None,
     match_source_words: bool = False,
     labels_expected: bool | None = None,
+    word_index: SourceWordIndex | None = None,
 ) -> list[dict[str, Any]]:
     """Repartition a bounded local run of display cues when it improves score.
+
+    Who calls this for every turn of a film passes ``word_index``, made once from
+    the same ``timing_words``.
 
     The input list is never mutated.  A failed or inapplicable window returns
     its normalized original cues, making the no-change path safe by default.
@@ -609,7 +613,6 @@ def rebalance_display_cues(
     cursor = 0
     all_intervals = [_interval(item) for item in values]
     interval_index = _IntervalIndex(all_intervals)
-    word_index = _SourceWordIndex(timing_words)
     while cursor < len(values):
         best: tuple[int, int, int, list[_Range], list[str], list[dict[str, Any]]] | None = None
         for count in (2, 3):
@@ -631,6 +634,8 @@ def rebalance_display_cues(
             ):
                 continue
             speaker = str(window[0].get("speaker"))
+            if word_index is None:
+                word_index = SourceWordIndex(timing_words)
             source_words = word_index.for_window(window_start, window_end, speaker)
             matched_times = (
                 _matched_token_times(
@@ -714,4 +719,4 @@ def rebalance_display_cues(
     return output
 
 
-__all__ = ["rebalance_display_cues"]
+__all__ = ["SourceWordIndex", "rebalance_display_cues"]

@@ -31,6 +31,7 @@ from ..http.schemas import (
     OutputMixPreviewRequest,
     TimingRepairRequest,
 )
+from ..plans.generation_topology import compact_topology_receipt
 from ..providers.installed_speech_model import SpeechVoiceNotChosen
 from ..settings.guest_run_choices import require_guest_run_choices
 from ..settings.project_settings_policy import (
@@ -190,14 +191,16 @@ def register_generation_routes(
                     payload.expected_revision_id,
                     operation,
                 )
+                stored = compact_topology_receipt(result)
                 services.idempotency.complete(
                     db_session,
                     reservation,
-                    response=result,
+                    response=stored,
                     status_code=201,
                     resource_kind="generation_plan_revision",
                     resource_id=result["plan_revision_id"],
                 )
+                shown = result if request.args.get("view") == "full" else stored
         except (IdempotencyConflict, IdempotencyInProgress, ValueError) as error:
             if isinstance(error, WorkspaceRevisionConflict):
                 return error_response("revision_conflict", str(error), 409)
@@ -208,7 +211,7 @@ def register_generation_routes(
                 "Project, generation plan or passage not found.",
                 404,
             )
-        response = public_response(result)
+        response = public_response(shown)
         response.status_code = 201
         response.headers["Idempotency-Replayed"] = "false"
         response.headers["ETag"] = f'"{result["plan_revision_id"]}"'
@@ -221,6 +224,9 @@ def register_generation_routes(
         from .generation_review import parse_summary_flag, revision_history
 
         try:
+            # Lists are always short; the legacy flag is still validated so
+            # malformed values answer 422 and older servers keep working.
+            parse_summary_flag(request.args.get("summary"))
             result = revision_history(
                 database,
                 session_id,
@@ -228,7 +234,6 @@ def register_generation_routes(
                 before_revision_number=int(request.args["before_revision_number"])
                 if "before_revision_number" in request.args
                 else None,
-                include_audio_reuse=not parse_summary_flag(request.args.get("summary")),
                 generation_run_id=request.args.get("generation_run_id") or None,
             )
         except KeyError:
@@ -303,14 +308,16 @@ def register_generation_routes(
                     payload.expected_revision_id,
                     [operation.model_dump(exclude_none=True) for operation in payload.operations],
                 )
+                stored = compact_topology_receipt(result)
                 services.idempotency.complete(
                     db_session,
                     reservation,
-                    response=result,
+                    response=stored,
                     status_code=201,
                     resource_kind="generation_plan_revision",
                     resource_id=result["plan_revision_id"],
                 )
+                shown = result if request.args.get("view") == "full" else stored
         except WorkspaceRevisionConflict as error:
             return error_response("revision_conflict", str(error), 409)
         except (IdempotencyConflict, IdempotencyInProgress, ValueError) as error:
@@ -319,8 +326,9 @@ def register_generation_routes(
             return error_response(
                 "not_found", "Project, generation plan or passage not found.", 404
             )
-        response = public_response(result)
+        response = public_response(shown)
         response.status_code = 201
+        response.headers["Idempotency-Replayed"] = "false"
         response.headers["ETag"] = f'"{result["plan_revision_id"]}"'
         return response
 
@@ -629,18 +637,14 @@ def register_generation_routes(
         include_repairs = request.args.get("include_repairs", "true")
         if include_repairs not in {"true", "false"}:
             return error_response("validation_error", "include_repairs must be true or false", 422)
+        runs = generation.list_runs(
+            session_id,
+            include_repairs=include_repairs == "true",
+            limit=limit,
+            view=view,
+        )
         return public_response(
-            {
-                "items": [
-                    project_generation_run(item, view=view)
-                    for item in generation.list_runs(
-                        session_id,
-                        include_repairs=include_repairs == "true",
-                        limit=limit,
-                        view=view,
-                    )
-                ]
-            }
+            {"items": [project_generation_run(item, view=view) for item in runs]}
         )
 
     @app.get("/api/v1/generation-runs/<run_id>")

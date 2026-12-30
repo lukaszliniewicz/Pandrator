@@ -762,6 +762,41 @@ def test_retry_proves_recorded_original_segment_before_response_or_digest_lookup
     )
 
 
+def test_bulk_voice_change_uses_one_capture_and_bounded_statements(project):
+    p, r = project, project.r
+    with execution_actor_scope(None):
+        plan = r.f.services.generation.create_plan(
+            p.source["id"],
+            source_revision_id=None,
+            settings={},
+            segments=[{"text": f"Sentence {index}."} for index in range(24)],
+        )
+        with r.f.case.database.snapshot_session() as session:
+            ids = list(
+                session.scalars(
+                    select(m.GenerationSegment.id)
+                    .where(m.GenerationSegment.plan_revision_id == plan["active_revision_id"])
+                    .order_by(m.GenerationSegment.ordinal)
+                )
+            )
+    statements: list[str] = []
+
+    def counted(_connection, _cursor, statement, *_rest):
+        statements.append(statement)
+
+    event.listen(r.f.case.database.engine, "before_cursor_execute", counted)
+    try:
+        response = batch(
+            p,
+            [{"id": identifier, "revision": 1, "changes": {"voice": "alba"}} for identifier in ids],
+        )
+    finally:
+        event.remove(r.f.case.database.engine, "before_cursor_execute", counted)
+    assert response.status_code == 200, response.get_json()
+    assert len(statements) < 250, len(statements)
+    assert all(reference(p, identifier).binding["voice"] == "alba" for identifier in ids[:3])
+
+
 def test_page_of_blocks_asks_once_whether_saved_voices_apply(cast_project, monkeypatch):
     """Whether saved per-block voices apply is one answer for a whole page.
 

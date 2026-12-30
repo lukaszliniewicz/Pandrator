@@ -316,7 +316,6 @@ def grouped_revision_history(
     *,
     limit=50,
     before_revision_number=None,
-    include_audio_reuse: bool = True,
     include_undo_eligibility: bool = True,
 ):
     limit = max(1, min(int(limit), 100))
@@ -329,7 +328,7 @@ def grouped_revision_history(
                 "total": 0,
                 "checkpoint_total": 0,
                 "next_before_revision_number": None,
-                "audio_reuse_checked": include_audio_reuse,
+                "audio_reuse_checked": False,
                 "undo_checked": include_undo_eligibility,
             }
         entries = _groups(plan, rows, roots)
@@ -364,13 +363,11 @@ def grouped_revision_history(
                     undo_checked=False,
                 )
             summaries[entry["entry_id"]] = summary
-    # Keep reuse/identity semantics identical to the original history endpoint.
     raw = revision_history(
         database,
         session_id,
         limit=100,
         revision_ids=list({entry["row"]["id"] for entry in entries}),
-        include_audio_reuse=include_audio_reuse,
     )
     details = {row["id"]: row for row in raw["items"]}
     items = []
@@ -399,7 +396,7 @@ def grouped_revision_history(
         "total": total,
         "checkpoint_total": len(rows),
         "next_before_revision_number": entries[-1]["sort_number"] if entries and has_more else None,
-        "audio_reuse_checked": include_audio_reuse,
+        "audio_reuse_checked": False,
         "undo_checked": include_undo_eligibility,
     }
 

@@ -10,6 +10,7 @@ from pandrator.web.voices.voice_catalog import (
     catalog_entries,
     model_modes,
     query_catalog,
+    safe_catalog_view,
 )
 from tests.web_test_support import prepare_web_test_data_root
 
@@ -238,6 +239,31 @@ def test_pagination_has_no_duplicates_and_rejects_changed_filters():
     assert [v["key"] for v in restarted["items"]] == [v["key"] for v in fresh["items"]]
     assert restarted["catalog_revision"] != first["catalog_revision"]
     assert "cursor_reset" in restarted
+
+
+def test_a_collection_that_changes_between_two_pages_starts_the_list_again():
+    entries = catalog_entries([_voice(f"voice-{i}") for i in range(3)], {}, [])
+    for entry in entries:
+        entry["collections"] = [{"id": "favourites", "name": "Favourites"}]
+    first = query_catalog(entries, VoiceCatalogQuery(collection_id="favourites", limit=1))
+    gone = first["items"][0]["key"]
+    changed = [{**entry, "collections": []} if entry["key"] == gone else entry for entry in entries]
+    second = query_catalog(
+        changed,
+        VoiceCatalogQuery(collection_id="favourites", limit=3, cursor=first["next_cursor"]),
+    )
+    assert "cursor_reset" in second
+    assert {item["key"] for item in second["items"]} == {
+        entry["key"] for entry in entries if entry["key"] != gone
+    }
+
+
+@pytest.mark.parametrize("described", [None, "a name", {}])
+def test_a_voice_without_a_readable_description_is_still_listed(described):
+    view = safe_catalog_view(
+        {"services": [{"id": "custom", "voice_catalogues": {"basic": {"speaker": described}}}]}
+    )
+    assert view["services"][0]["voice_catalogues"] == {"basic": [{"id": "speaker"}]}
 
 
 def test_query_catalog_filters_before_copying_and_survives_health_expiry():

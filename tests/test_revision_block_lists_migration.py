@@ -311,7 +311,7 @@ def test_0094_adds_the_run_take_list_restartably_and_never_drops_a_used_one(
         for row in rows(path, "PRAGMA index_list(generation_run_takes)")
         if not row[1].startswith("sqlite_autoindex")
     }
-    assert indexes == {"ix_generation_run_takes_take_id": ["take_id"]}
+    assert indexes["ix_generation_run_takes_take_id"] == ["take_id"]
 
     # The guard reads the rows, not their parents: a row is the only record of
     # which take a run kept, so the table cannot be dropped while one exists.

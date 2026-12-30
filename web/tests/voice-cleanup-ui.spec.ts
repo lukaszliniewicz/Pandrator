@@ -644,6 +644,43 @@ test('a recording stays with its voice, and a new voice has no language', async 
   expect(bodies).toEqual([{ name: next }]);
 });
 
+test('a microphone that cannot be used says so beside its button', async ({
+  page
+}) => {
+  await signIn(page);
+  await mockEmptyTtsCatalogue(page);
+  const name = uniqueName('Blocked microphone voice');
+  await createVoice(page, name);
+  await page.addInitScript(() => {
+    const devices = navigator.mediaDevices;
+    const open = devices.getUserMedia.bind(devices);
+    let asked = 0;
+    devices.getUserMedia = async (constraints) => {
+      asked += 1;
+      if (asked === 1)
+        throw new DOMException('Another program uses it.', 'NotReadableError');
+      return open(constraints);
+    };
+  });
+  await page.goto('/voices');
+  await page.getByRole('button', { name }).click();
+  await page
+    .getByRole('button', { name: 'Samples & setup', exact: true })
+    .click();
+  const enable = page.getByRole('button', { name: 'Enable microphone' });
+  await enable.click();
+  const reason = page.getByRole('alert');
+  await expect(reason).toHaveText(
+    'The microphone cannot be used. Another program uses it.'
+  );
+  await expect(reason).toBeInViewport();
+  await enable.click();
+  await expect(reason).toHaveCount(0);
+  await expect(
+    page.getByRole('button', { name: 'Record', exact: true })
+  ).toBeEnabled();
+});
+
 test('leaving while the microphone is being opened stops it', async ({
   page
 }) => {

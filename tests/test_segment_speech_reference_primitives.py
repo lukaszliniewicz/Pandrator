@@ -12,6 +12,9 @@ from sqlalchemy import event, func, insert, select
 from sqlalchemy.orm import Session
 
 from pandrator.web.access.contracts import AccessDenied
+from pandrator.web.access.generation_resource_policy import require_generation_content_write
+from pandrator.web.accounts.execution_actor import UserActor, execution_actor_scope
+from pandrator.web.accounts.models import User
 from pandrator.web.cast import plan_blocks, speech_inputs
 from pandrator.web.cast import project_speech_reference_capture as capture_module
 from pandrator.web.cast import project_speech_references as store
@@ -45,6 +48,7 @@ from pandrator.web.db.models import (
     Voice,
     VoiceSample,
     Workspace,
+    WorkspaceMembership,
 )
 from pandrator.web.projects.identity import create_session_project
 from pandrator.web.projects.speech_reference_models import ProjectSpeechReference
@@ -833,3 +837,100 @@ def test_revision_projection_contract_is_guarded_and_canonical(segments, invalid
             list_project_speech_references(
                 session, s.session_id, segment_revision_id=s.revision, authorization_guard=deny
             )
+
+
+@pytest.mark.parametrize(
+    "target", ["another_project", "another_plan_revision", "invisible_workspace"]
+)
+def test_prove_segment_targets_guards_one_session_with_one_header_query(segments, target):
+    """One header-only query proves the project of every target of a batch."""
+    s = segments
+    statements: list[str] = []
+
+    def counted(_connection, _cursor, statement, *_rest):
+        statements.append(statement)
+
+    with s.h.database.immediate_session() as session:
+        if target == "invisible_workspace":
+            user = User(display_name="Alice")
+            session.add(user)
+            session.flush()
+            session.add(
+                WorkspaceMembership(
+                    workspace_id=s.h.owner.workspace_id, user_id=user.id, role="owner"
+                )
+            )
+            foreign = SessionRecord(name="Unseen project", workflow_kind="audiobook")
+            create_session_project(session, foreign, workspace_id=s.h.other.workspace_id)
+            session.flush()
+            actor = UserActor(
+                user.id,
+                1,
+                "alice",
+                "owner_session",
+                frozenset({"app.read", "app.write", "app.run", "app.cancel", "app.admin"}),
+                browser_session_id="browser-1",
+            )
+
+            def guard(unit: Session) -> None:
+                require_generation_content_write(unit, "session", foreign.id)
+
+            event.listen(s.h.database.engine, "before_cursor_execute", counted)
+            try:
+                with execution_actor_scope(actor):
+                    with pytest.raises(AccessDenied):
+                        store.prove_segment_targets(
+                            session,
+                            foreign.id,
+                            [s.ids[0]],
+                            authorization_guard=guard,
+                        )
+            finally:
+                event.remove(s.h.database.engine, "before_cursor_execute", counted)
+            assert not any("FROM generation_segments" in sql for sql in statements)
+            return
+        if target == "another_plan_revision":
+            own_plan = session.scalar(
+                select(GenerationPlan).where(GenerationPlan.session_id == s.session_id)
+            )
+            other_revision = GenerationPlanRevision(
+                plan_id=own_plan.id, revision_number=2, content_hash="other-revision"
+            )
+            session.add(other_revision)
+            session.flush()
+            foreign = GenerationSegment(
+                plan_revision_id=other_revision.id, ordinal=99, text="Other revision segment"
+            )
+        else:
+            other_session = SessionRecord(name="Other project", workflow_kind="audiobook")
+            create_session_project(session, other_session, workspace_id=s.h.owner.workspace_id)
+            other_plan = GenerationPlan(session_id=other_session.id)
+            session.add(other_plan)
+            session.flush()
+            other_revision = GenerationPlanRevision(
+                plan_id=other_plan.id, revision_number=1, content_hash="other-plan"
+            )
+            session.add(other_revision)
+            session.flush()
+            foreign = GenerationSegment(
+                plan_revision_id=other_revision.id, ordinal=0, text="Other plan segment"
+            )
+        session.add(foreign)
+        session.flush()
+        event.listen(s.h.database.engine, "before_cursor_execute", counted)
+        try:
+            if target == "another_plan_revision":
+                owner = store.prove_segment_targets(
+                    session, s.session_id, [s.ids[0], foreign.id], authorization_guard=allow
+                )
+                assert owner.session_id == s.session_id
+            else:
+                with pytest.raises(KeyError):
+                    store.prove_segment_targets(
+                        session, s.session_id, [s.ids[0], foreign.id], authorization_guard=allow
+                    )
+        finally:
+            event.remove(s.h.database.engine, "before_cursor_execute", counted)
+    assert sum("generation_segments.id IN" in sql for sql in statements) == 1, statements
+    assert not any("generation_segments.text" in sql for sql in statements)
+    assert not any("FROM project_speech_references" in sql for sql in statements)

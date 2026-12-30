@@ -37,7 +37,6 @@ from pandrator.web.db.models import (
 )
 from pandrator.web.jobs.agentic_runs import AgenticRunStore
 from pandrator.web.jobs.jobs import JobQueue
-from pandrator.web.jobs.usage import usage_summary
 from pandrator.web.jobs.usage_records import tts_usage_event
 from pandrator.web.ownership.usage_identity import (
     UsageOwnership,
@@ -47,7 +46,7 @@ from pandrator.web.ownership.usage_identity import (
 from pandrator.web.sessions.session_purge import SessionPurgeService
 from pandrator.web.sessions.sessions import SessionService
 from pandrator.web.workflow.workflow_handlers import WorkflowHandlers
-from tests.web_test_support import prepare_web_test_data_root
+from tests.web_test_support import prepare_web_test_data_root, usage_summary
 
 
 @dataclass

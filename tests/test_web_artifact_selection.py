@@ -13,6 +13,30 @@ from pandrator.web.openapi import build_openapi_document
 from tests.web_test_support import prepare_web_test_data_root
 
 
+def _edges(session):
+    parents: dict[str, set[str]] = {}
+    children: dict[str, set[str]] = {}
+    for parent_id, child_id in session.execute(
+        select(ArtifactEdge.parent_artifact_id, ArtifactEdge.child_artifact_id)
+    ):
+        parents.setdefault(child_id, set()).add(parent_id)
+        children.setdefault(parent_id, set()).add(child_id)
+    return parents, children
+
+
+def _closure(seed: str, graph: dict[str, set[str]]) -> set[str]:
+    found: set[str] = set()
+    pending = [seed]
+    while pending:
+        current = pending.pop()
+        for related in graph.get(current, set()):
+            if related in found:
+                continue
+            found.add(related)
+            pending.append(related)
+    return found
+
+
 class WebArtifactSelectionTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
@@ -127,11 +151,9 @@ class WebArtifactSelectionTests(unittest.TestCase):
     @staticmethod
     def _full_graph_walk(session, start, *, upward):
         """The walk over every edge in the database that the selection save used to make."""
-        from pandrator.web.artifacts import artifact_selection
-
-        parents, children = artifact_selection._edges(session)
+        parents, children = _edges(session)
         graph = parents if upward else children
-        return graph, artifact_selection._closure(start, graph)
+        return graph, _closure(start, graph)
 
     def _choose(self, stage_key, artifact_id, *, full_graph=False, commit=False):
         from contextlib import nullcontext

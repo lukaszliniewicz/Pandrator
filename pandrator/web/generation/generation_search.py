@@ -47,9 +47,24 @@ def literal_matches(
 
     if not query or not text:
         return []
+    haystack = text if match_case else text.casefold()
+    needle = query if match_case else query.casefold()
+    if not needle or needle not in haystack:
+        return []
+    if text.isascii() and needle.isascii():
+        # Folding is the identity on ASCII, so folded positions, original
+        # character positions and UTF-16 offsets are all the same.
+        found: list[dict[str, int]] = []
+        cursor = haystack.find(needle)
+        while cursor >= 0:
+            end = cursor + len(needle)
+            if _word_boundaries(text, cursor, end, query, whole_word):
+                found.append({"start": cursor, "end": end})
+                cursor = haystack.find(needle, end)
+            else:
+                cursor = haystack.find(needle, cursor + 1)
+        return found
     if match_case:
-        haystack = text
-        needle = query
         folded_boundaries = list(range(len(text) + 1))
     else:
         folded_parts: list[str] = []
@@ -59,9 +74,6 @@ def literal_matches(
             folded_parts.append(folded)
             folded_boundaries.append(folded_boundaries[-1] + len(folded))
         haystack = "".join(folded_parts)
-        needle = query.casefold()
-    if not needle:
-        return []
     original_boundaries = {
         position: original for original, position in enumerate(folded_boundaries)
     }

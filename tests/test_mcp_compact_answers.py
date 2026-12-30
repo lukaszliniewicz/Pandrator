@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime
 from types import SimpleNamespace
 
 import pytest
@@ -34,7 +35,7 @@ def _segment_from_the_service() -> dict:
         duration_ms=900,
         is_active=True,
         revision=1,
-        created_at=SimpleNamespace(isoformat=lambda: "2027-01-01T00:00:00"),
+        created_at=datetime(2027, 1, 1),
     )
     block = SimpleNamespace(
         id="segment-1",

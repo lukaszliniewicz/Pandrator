@@ -270,7 +270,11 @@ def safe_catalog_view(catalog: dict[str, Any]) -> dict[str, Any]:
                     [_safe_voice_record(item) for item in items]
                     if isinstance(items, list)
                     else [
-                        {"id": voice, **_safe_voice_record(meta)} for voice, meta in items.items()
+                        {
+                            "id": voice,
+                            **(_safe_voice_record(meta) if isinstance(meta, dict) else {}),
+                        }
+                        for voice, meta in items.items()
                     ]
                     if isinstance(items, dict)
                     else []
@@ -827,7 +831,9 @@ def _digest(value: Any) -> str:
 def query_catalog(entries: list[dict[str, Any]], query: VoiceCatalogQuery) -> dict[str, Any]:
     params = query.model_dump(exclude={"cursor", "limit"})
     fingerprint = _digest(params)
-    revision = _digest([(i["key"], i["name"], i["revision"]) for i in entries])
+    revision = _digest(
+        [(i["key"], i["name"], i["revision"], [c["id"] for c in i["collections"]]) for i in entries]
+    )
     offset = 0
     cursor_reset = False
     if query.cursor:

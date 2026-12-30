@@ -204,7 +204,8 @@ def _controls_snapshot(
     *,
     before_data_access: Callable[[Session], None] | None = None,
 ) -> dict[str, Any]:
-    with database.immediate_session() as session:
+    # Only reads, so a snapshot avoids holding the database writer lock.
+    with database.snapshot_session() as session:
         if before_data_access is not None:
             before_data_access(session)
         return get_generation_controls(session, session_id)

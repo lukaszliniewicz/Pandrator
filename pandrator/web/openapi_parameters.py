@@ -37,7 +37,13 @@ _PARAMETERS: dict[tuple[str, str], tuple[dict, ...]] = {
         _query("client_name", "The name shown to the person who is asked."),
         _query("redirect_uri", required=True),
         _query("scope", "The scopes asked for, with spaces between them.", required=True),
-        _query("state", "Given back unchanged with the answer."),
+        _query(
+            "state",
+            "Given back unchanged with the answer.",
+            required=True,
+            minLength=1,
+            maxLength=200,
+        ),
         _query("code_challenge", required=True),
         _query("code_challenge_method", required=True, enum=["S256"]),
         _query("expires_in_days", type="integer", minimum=1, maximum=90, default=30),
@@ -90,6 +96,8 @@ _PARAMETERS: dict[tuple[str, str], tuple[dict, ...]] = {
     ("post", "/api/v1/transcriptions"): (_query("format"),),
     ("get", "/api/v1/work"): (
         _query("session_id", "Only the work of this project."),
+        _query("kind", "Only these kinds, with commas between them or repeated."),
+        _query("state", "Only these states, with commas between them or repeated."),
         _limit(50),
     ),
     ("get", "/api/v1/work/{jobId}/events"): (

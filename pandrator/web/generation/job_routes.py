@@ -36,11 +36,13 @@ def register_job_routes(app: DomainBlueprints, context: RouteContext) -> None:
                 request.args.get("limit", 100, type=int),
                 session_id=request.args.get("session_id"),
                 kind=request.args.get("kind"),
+                include_details=view != "compact",
             )
             waiting_for_jobs = work.waiting_for_jobs_in_session(
                 db_session, context.guards.access_context(), items
             )
             projects = job_projects(database, items, db_session=db_session)
+            run_ids = work.run_ids_in_session(db_session, items)
             return jsonify(
                 {
                     "items": [
@@ -49,6 +51,7 @@ def register_job_routes(app: DomainBlueprints, context: RouteContext) -> None:
                             include_details=view != "compact",
                             waiting_for_job=waiting_for_jobs.get(item.id),
                             project=projects.get(item.id),
+                            generation_run_id=run_ids.get(item.id),
                         )
                         for item in items
                     ]

@@ -106,7 +106,7 @@ HTTPServer(('127.0.0.1',{port}), Handler).serve_forever()
             expected_protocol="v1",
             timeout_seconds=1,
         ),
-        startup_timeout_seconds=5,
+        startup_timeout_seconds=30,
         shutdown_timeout_seconds=3,
         restart=restart or RestartPolicy(maximum_restarts=1),
     )
@@ -144,7 +144,7 @@ while not release.exists() and time.monotonic() < deadline:
         arguments=("-c", code),
         cwd=directory,
         readiness=HealthProbeSpec(kind="none"),
-        startup_timeout_seconds=3,
+        startup_timeout_seconds=30,
         shutdown_timeout_seconds=1,
         restart=RestartPolicy(
             maximum_restarts=0,

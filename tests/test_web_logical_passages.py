@@ -5,7 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import event, select
 
 from pandrator.logic.dubbing.subtitle_projection import project_subtitle_display
 from pandrator.web.db.models import (
@@ -16,6 +16,7 @@ from pandrator.web.db.models import (
     DocumentRevision,
     GenerationRun,
     Segment,
+    SegmentLineage,
     TimedWord,
 )
 from pandrator.web.repair.voiceover_repair import _load_groups
@@ -712,6 +713,96 @@ def test_fork_rebinds_passages_and_materializes_its_own_source(app_case):
         assert new_source_id != old_source_id
         revision = session.get(DocumentRevision, new_source_id)
         assert session.get(Document, revision.document_id).session_id == fork["id"]
+
+
+def test_materialize_speech_source_matches_scan_with_bounded_statements(app_case):
+    """Ragged passage windows produce the same lineage in one bounded write."""
+    case = app_case
+    session_id, _original, _ = source(case)
+    rows = [
+        {
+            "id": f"p{index}",
+            "start_ms": index * 100,
+            "end_ms": index * 100 + (0 if index % 11 == 0 else 250 if index % 3 == 0 else 120),
+            "text": f"Passage {index}.",
+            "speaker": "SPEAKER_00",
+        }
+        for index in range(60)
+    ]
+    rows.extend(
+        [
+            {
+                "id": "enclosed",
+                "start_ms": 100,
+                "end_ms": 200,
+                "text": "Enclosed.",
+                "speaker": "SPEAKER_00",
+            },
+            {
+                "id": "touching",
+                "start_ms": 200,
+                "end_ms": 300,
+                "text": "Touching.",
+                "speaker": "SPEAKER_00",
+            },
+            {
+                "id": "reversed",
+                "start_ms": 900,
+                "end_ms": 850,
+                "text": "Reversed.",
+                "speaker": "SPEAKER_00",
+            },
+        ]
+    )
+    managed, _ = register_rows(case, session_id, rows, name="ragged.srt")
+    database = case.extension["database"]
+    statements: list[str] = []
+
+    def counted(_connection, _cursor, statement, *_rest):
+        statements.append(statement)
+
+    event.listen(database.engine, "before_cursor_execute", counted)
+    try:
+        with database.immediate_session() as session:
+            artifact = session.get(Artifact, managed.id)
+            built = source_passages(session, artifact)
+            attach_passages(artifact, built, source=artifact)
+            _rows, revision_id = materialize_speech_source(session, artifact)
+            display = list(
+                session.scalars(
+                    select(Segment)
+                    .where(Segment.revision_id == artifact.metadata_json["revision_id"])
+                    .order_by(Segment.ordinal)
+                )
+            )
+            expected = []
+            for child in session.scalars(
+                select(Segment).where(Segment.revision_id == revision_id).order_by(Segment.ordinal)
+            ):
+                matches = [
+                    value.id
+                    for value in display
+                    if value.start_ms is not None
+                    and value.end_ms is not None
+                    and min(child.end_ms, value.end_ms) > max(child.start_ms, value.start_ms)
+                ]
+                expected.extend(
+                    (parent_id, child.id, sequence) for sequence, parent_id in enumerate(matches)
+                )
+            actual = [
+                (row.parent_segment_id, row.child_segment_id, row.sequence)
+                for row in session.scalars(
+                    select(SegmentLineage)
+                    .join(Segment, SegmentLineage.child_segment_id == Segment.id)
+                    .where(Segment.revision_id == revision_id)
+                    .order_by(SegmentLineage.child_segment_id, SegmentLineage.sequence)
+                )
+            ]
+    finally:
+        event.remove(database.engine, "before_cursor_execute", counted)
+    assert sorted(expected) == sorted(actual)
+    assert len(actual) > 60
+    assert len(statements) < 60, len(statements)
 
 
 def test_unlabelled_import_translates_whole_sentences(app_case):

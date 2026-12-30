@@ -41,17 +41,6 @@ DEFAULT_STAGE_HISTORY_LIMIT = 50
 MAX_STAGE_HISTORY_LIMIT = 100
 
 
-def _edges(session: Session) -> tuple[dict[str, set[str]], dict[str, set[str]]]:
-    parents: dict[str, set[str]] = {}
-    children: dict[str, set[str]] = {}
-    for parent_id, child_id in session.execute(
-        select(ArtifactEdge.parent_artifact_id, ArtifactEdge.child_artifact_id)
-    ):
-        parents.setdefault(child_id, set()).add(parent_id)
-        children.setdefault(parent_id, set()).add(child_id)
-    return parents, children
-
-
 _FRONTIER_CHUNK = 500
 
 
@@ -92,19 +81,6 @@ def _reachable(
                     following.append(far_id)
         frontier = following
     return graph, reached
-
-
-def _closure(seed: str, graph: dict[str, set[str]]) -> set[str]:
-    found: set[str] = set()
-    pending = [seed]
-    while pending:
-        current = pending.pop()
-        for related in graph.get(current, set()):
-            if related in found:
-                continue
-            found.add(related)
-            pending.append(related)
-    return found
 
 
 def _upsert(
@@ -444,13 +420,12 @@ def trash_stage_artifact(
     if artifact.role not in STAGE_OUTPUT_ROLES.get(stage_key, ()):
         raise ValueError(f"Artifact role '{artifact.role}' is not produced by stage '{stage_key}'.")
 
-    parents, children = _edges(session)
     selected = selected_artifacts(session, session_id)
     selected_path_stages = sorted(
         selected_stage
         for selected_stage, selected_artifact in selected.items()
         if selected_artifact.id == artifact.id
-        or artifact.id in _closure(selected_artifact.id, parents)
+        or artifact.id in _reachable(session, selected_artifact.id, upward=True)[1]
     )
     if selected_path_stages:
         raise ValueError(
@@ -458,7 +433,7 @@ def trash_stage_artifact(
             f"workflow path ({', '.join(selected_path_stages)})."
         )
 
-    descendant_ids = _closure(artifact.id, children)
+    descendant_ids = _reachable(session, artifact.id, upward=False)[1]
     live_descendants = (
         list(
             session.scalars(
@@ -512,8 +487,7 @@ def select_source_path(
         for row in rows:
             _mark_cleared(session, session_id, row.stage_key)
         return {"restored": {}, "cleared": [row.stage_key for row in rows]}
-    _parents, children = _edges(session)
-    descendant_ids = _closure(source_artifact_id, children)
+    _parents, descendant_ids = _reachable(session, source_artifact_id, upward=False)
     candidates = (
         [
             artifact
@@ -606,8 +580,7 @@ def rerun_impact(session: Session, session_id: str, stage_key: str) -> dict[str,
             "descendant_counts": {},
             "descendant_total": 0,
         }
-    _parents, children = _edges(session)
-    descendant_ids = _closure(selected_id, children)
+    _parents, descendant_ids = _reachable(session, selected_id, upward=False)
     dependent_selections = []
     for row in session.scalars(
         select(SessionStageSelection).where(SessionStageSelection.session_id == session_id)

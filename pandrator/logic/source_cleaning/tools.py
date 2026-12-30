@@ -3,9 +3,12 @@ from __future__ import annotations
 import os
 import posixpath
 import re
+import time
 from collections import Counter, defaultdict
 from typing import Any
 from urllib.parse import unquote
+
+import regex
 
 from .headings import (
     NUMBERED_HEADING_PATTERN,
@@ -15,6 +18,9 @@ from .headings import (
 )
 from .models import SearchHit, SourceBlock, SourceDocument
 from .selectors import blocks_matching_selector, selector_refusal, selector_supported_keys
+
+# A bounded regex search; a slow pattern must not hold up the whole server.
+REGEX_SEARCH_TIMEOUT_SECONDS = 1.0
 
 _UNNUMBERED_MAJOR_HEADING_RE = re.compile(
     r"^(?:acknowledg(?:e)?ments?|preface|foreword|introduction|prologue|epilogue|"
@@ -79,16 +85,30 @@ class SourceCleaningTools:
         scope: dict[str, Any] | None = None,
         max_hits: int = 50,
     ) -> list[dict[str, Any]]:
-        re_flags = re.MULTILINE
+        re_flags = regex.MULTILINE
         if "i" in str(flags or "").lower():
-            re_flags |= re.IGNORECASE
+            re_flags |= regex.IGNORECASE
         if "s" in str(flags or "").lower():
-            re_flags |= re.DOTALL
+            re_flags |= regex.DOTALL
 
-        compiled = re.compile(pattern, re_flags)
+        try:
+            compiled = regex.compile(pattern, re_flags)
+        except regex.error as error:
+            raise ValueError(f"The search pattern is invalid: {error}") from error
+        deadline = time.monotonic() + REGEX_SEARCH_TIMEOUT_SECONDS
         hits: list[SearchHit] = []
         for block in self._scoped_blocks(scope):
-            match = compiled.search(block.text)
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError(
+                    "The search pattern took too long; use a simpler expression or a narrower scope."
+                )
+            try:
+                match = compiled.search(block.text, timeout=remaining)
+            except TimeoutError as error:
+                raise TimeoutError(
+                    "The search pattern took too long; use a simpler expression or a narrower scope."
+                ) from error
             if not match:
                 continue
             hits.append(self._make_hit(block, match.group(0), len(hits) + 1))

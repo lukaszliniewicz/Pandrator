@@ -124,7 +124,7 @@ def register_account_routes(app: Any, context: RouteContext) -> None:
     @app.get("/api/v1/admin/users")
     @guards.require_scope("app.admin")
     def account_users_list():
-        with services.database.immediate_session() as session:
+        with services.database.snapshot_session() as session:
             _account_actor, _transport, _principal = authorize_admin(session)
             summaries = commands.list_users_in_session(session, _account_actor)
             payload = AccountListResponse(

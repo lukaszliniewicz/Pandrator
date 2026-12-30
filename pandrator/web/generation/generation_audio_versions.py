@@ -7,13 +7,16 @@ mutable active selection.
 
 from __future__ import annotations
 
+from collections import defaultdict
 from copy import deepcopy
-from typing import Any
+from typing import Any, cast
 
-from sqlalchemy import select
+from sqlalchemy import Table, insert, select
 from sqlalchemy.orm import Session
 
 from ..cast import plan_blocks
+from ..db.batches import in_batches, rows_by_id
+from ..db.model_base import new_id
 from ..db.models import (
     Artifact,
     AudioTake,
@@ -34,17 +37,20 @@ def _manifest(run: GenerationRun) -> dict[str, Any] | None:
     return value if value and value.get("version") == 1 and value.get("kind") == "recast" else None
 
 
+def take_is_available(take: AudioTake | None, artifact: Artifact | None) -> bool:
+    """Whether a take and its loaded artifact can be used as audio."""
+    return (
+        take is not None
+        and take.status in {"completed", "stale"}
+        and artifact is not None
+        and artifact.state == "current"
+        and bool(artifact.relative_path)
+    )
+
+
 def _available_artifact(session: Session, take: AudioTake | None) -> Artifact | None:
     artifact = session.get(Artifact, take.artifact_id) if take and take.artifact_id else None
-    if (
-        take is None
-        or take.status not in {"completed", "stale"}
-        or artifact is None
-        or artifact.state != "current"
-        or not artifact.relative_path
-    ):
-        return None
-    return artifact
+    return artifact if take_is_available(take, artifact) else None
 
 
 def initialize_audio_version(
@@ -59,42 +65,56 @@ def initialize_audio_version(
         raise ValueError("Audio versions require a new standalone generation run.")
     if len(set(target_segment_ids)) != len(target_segment_ids):
         raise ValueError("Recast target segments must be unique.")
+    required_ids = list(dict.fromkeys([*target_segment_ids, *baseline_take_ids]))
+    listed = plan_blocks.blocks_in_revision(session, run.plan_revision_id, required_ids)
     for segment_id in target_segment_ids:
-        segment = plan_blocks.block_in_revision(session, run.plan_revision_id, segment_id)
+        segment = listed.get(segment_id)
         if segment is None or segment.removed:
             raise ValueError("Every recast target must belong to this speech plan.")
+    takes: dict[str, AudioTake] = rows_by_id(session, AudioTake, baseline_take_ids.values())
+    artifacts: dict[str, Artifact] = rows_by_id(
+        session,
+        Artifact,
+        (take.artifact_id for take in takes.values() if take.artifact_id),
+    )
     sources: list[tuple[str, AudioTake]] = []
     for segment_id, take_id in baseline_take_ids.items():
-        segment = plan_blocks.block_in_revision(session, run.plan_revision_id, segment_id)
-        take = session.get(AudioTake, take_id)
+        segment = listed.get(segment_id)
+        take = takes.get(take_id)
+        artifact = artifacts.get(take.artifact_id) if take and take.artifact_id else None
         if (
             segment is None
             or segment.removed
             or take is None
             or take.generation_segment_id != segment_id
-            or _available_artifact(session, take) is None
+            or not take_is_available(take, artifact)
         ):
             raise ValueError(
                 "The selected baseline take is no longer available on this speech plan."
             )
         sources.append((segment_id, take))
     session.flush()
-    before: dict[str, str] = {}
-    for segment_id, source in sources:
-        clone = AudioTake(
-            generation_segment_id=segment_id,
-            generation_run_id=run.id,
-            artifact_id=source.artifact_id,
-            parent_take_id=source.id,
-            kind=source.kind,
-            status=source.status,
-            settings_hash=source.settings_hash,
-            duration_ms=source.duration_ms,
-            is_active=False,
-        )
-        session.add(clone)
-        session.flush()
-        before[segment_id] = clone.id
+    now = utcnow()
+    clones = [
+        {
+            "id": new_id(),
+            "generation_segment_id": segment_id,
+            "generation_run_id": run.id,
+            "artifact_id": source.artifact_id,
+            "parent_take_id": source.id,
+            "kind": source.kind,
+            "status": source.status,
+            "settings_hash": source.settings_hash,
+            "duration_ms": source.duration_ms,
+            "is_active": False,
+            "revision": 1,
+            "created_at": now,
+        }
+        for segment_id, source in sources
+    ]
+    if clones:
+        session.execute(insert(cast(Table, AudioTake.__table__)), clones)
+    before: dict[str, str] = {entry["generation_segment_id"]: entry["id"] for entry in clones}
     run.audio_version_json = {
         "version": 1,
         "kind": "recast",
@@ -208,31 +228,47 @@ def _undo_preview(
     }
     updates: list[tuple[str, str | None, int]] = []
     if manifest and not manifest["undone"]:
-        for segment_id, applied_id in sorted(manifest["applied_take_ids"].items()):
-            # The preview reports the recast run's own listing: comparing the
-            # block with the active revision's row would call every shared block
-            # another revision's.
-            segment = plan_blocks.block_in_revision(session, run.plan_revision_id, segment_id)
-            active = list(
-                session.scalars(
-                    select(AudioTake).where(
-                        AudioTake.generation_segment_id == segment_id,
-                        AudioTake.is_active.is_(True),
-                    )
+        applied = sorted(manifest["applied_take_ids"].items())
+        applied_ids = [segment_id for segment_id, _ in applied]
+        # The preview reports the recast run's own listing: comparing the
+        # block with the active revision's row would call every shared block
+        # another revision's.
+        segments = plan_blocks.blocks_in_revision(session, run.plan_revision_id, applied_ids)
+        active_by_segment: dict[str, list[AudioTake]] = defaultdict(list)
+        baseline_ids = sorted(
+            {
+                take_id
+                for segment_id in applied_ids
+                if (take_id := manifest["before_take_ids"].get(segment_id))
+            }
+        )
+        for group in in_batches(applied_ids):
+            for take in session.scalars(
+                select(AudioTake).where(
+                    AudioTake.generation_segment_id.in_(group),
+                    AudioTake.is_active.is_(True),
                 )
-            )
+            ).all():
+                active_by_segment[take.generation_segment_id].append(take)
+        baselines: dict[str, AudioTake] = rows_by_id(session, AudioTake, baseline_ids)
+        active_takes = (take for takes in active_by_segment.values() for take in takes)
+        artifacts: dict[str, Artifact] = rows_by_id(
+            session,
+            Artifact,
+            (take.artifact_id for take in [*baselines.values(), *active_takes] if take.artifact_id),
+            populate_existing=True,
+        )
+        for segment_id, applied_id in applied:
+            segment = segments.get(segment_id)
+            active = active_by_segment.get(segment_id, [])
             baseline_id = manifest["before_take_ids"].get(segment_id)
-            baseline = session.get(AudioTake, baseline_id) if baseline_id else None
+            baseline = baselines.get(baseline_id) if baseline_id else None
             artifact = (
-                session.get(Artifact, baseline.artifact_id)
-                if baseline and baseline.artifact_id
-                else None
+                artifacts.get(baseline.artifact_id) if baseline and baseline.artifact_id else None
             )
             active_evidence = []
             for take in sorted(active, key=lambda item: item.id):
-                active_artifact = (
-                    session.get(Artifact, take.artifact_id) if take.artifact_id else None
-                )
+                active_artifact = artifacts.get(take.artifact_id) if take.artifact_id else None
                 active_evidence.append(
                     {
                         "id": take.id,
@@ -276,7 +312,7 @@ def _undo_preview(
                 baseline is None
                 or baseline.generation_segment_id != segment_id
                 or baseline.generation_run_id != run.id
-                or _available_artifact(session, baseline) is None
+                or not take_is_available(baseline, artifact)
             ):
                 blocked = blocked or "The baseline audio is no longer available."
             else:

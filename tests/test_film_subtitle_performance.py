@@ -9,11 +9,11 @@ from unittest.mock import patch
 import pytest
 from sqlalchemy import event
 
-from pandrator.logic.dubbing import subtitle_projection
+from pandrator.logic.dubbing import subtitle_projection, subtitle_rebalancing
 from pandrator.logic.dubbing.subtitle_finalization import diagnose_srt_content
 from pandrator.logic.dubbing.subtitle_projection import project_subtitle_display
 from pandrator.logic.dubbing.subtitle_rebalancing import (
-    _SourceWordIndex,
+    SourceWordIndex,
 )
 from pandrator.web.db.models import Artifact
 from pandrator.web.subtitles.subtitle_media import resolve_subtitle_media
@@ -160,7 +160,7 @@ def test_source_word_window_excludes_words_ending_before_window_start():
         {"text": "long", "start_ms": 0, "end_ms": 1000, "speaker": "A"},
         {"text": "inside", "start_ms": 100, "end_ms": 200, "speaker": "A"},
     ]
-    assert [word.text for word in _SourceWordIndex(words).for_window(500, 900, "A")] == ["long"]
+    assert [word.text for word in SourceWordIndex(words).for_window(500, 900, "A")] == ["long"]
 
 
 def test_source_word_window_matches_brute_force_on_enclosed_words():
@@ -191,7 +191,7 @@ def test_source_word_window_matches_brute_force_on_enclosed_words():
             and word["start_ms"] < window_end
             and word["end_ms"] > window_start
         )
-        actual = _SourceWordIndex(words).for_window(window_start, window_end, speaker)
+        actual = SourceWordIndex(words).for_window(window_start, window_end, speaker)
         assert [(word.start_ms, word.end_ms, word.text) for word in actual] == expected
 
 
@@ -271,3 +271,31 @@ def test_earlier_versions_are_not_loaded_to_find_the_recording(case) -> None:
         event.remove(Artifact, "load", loaded)
     assert len(versions) == 5
     assert with_text == [saved["artifact_id"]]
+
+
+def test_the_words_of_a_film_are_sorted_once_and_not_for_every_turn(monkeypatch):
+    built = []
+    original = subtitle_projection.SourceWordIndex
+
+    def counted(words):
+        built.append(len(words))
+        return original(words)
+
+    monkeypatch.setattr(subtitle_projection, "SourceWordIndex", counted)
+    monkeypatch.setattr(subtitle_rebalancing, "SourceWordIndex", counted)
+    turns = [
+        {
+            "start_ms": index * 4000,
+            "end_ms": index * 4000 + 1900,
+            "text": text,
+            "speaker": f"Speaker {number % 3}",
+            "source_turn_id": f"turn-{number}",
+        }
+        for number in range(40)
+        for index, text in ((number * 2, "The tide comes in"), (number * 2 + 1, "and goes out."))
+    ]
+    words = [
+        {"start_ms": turn["start_ms"], "end_ms": turn["end_ms"], "text": "tide"} for turn in turns
+    ]
+    assert project_subtitle_display(turns, {}, timing_words=words)
+    assert built == [len(words)]

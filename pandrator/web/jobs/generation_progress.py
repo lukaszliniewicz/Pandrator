@@ -124,10 +124,6 @@ class JobProgressState:
         self.job_id = job_id
         self.retry = RetryTracker()
         self._lock = threading.Lock()
-        # A heartbeat holds this from collecting the pending values through
-        # writing and acknowledging them, so a concurrent heartbeat cannot
-        # acknowledge values that another one collected.
-        self.heartbeat_lock = threading.Lock()
         self._detail: str | None = None
         # The progress value that came with ``_detail``. The queue never moves
         # the bar back, so the text of an older value must not replace it.
@@ -192,24 +188,35 @@ class JobProgressState:
             self._has_pending_detail = True
             return True, composed
 
+    def _structured_state_locked(self, moment: datetime) -> dict[str, object]:
+        state: dict[str, object] = {}
+        if self._blocks_total is not None:
+            state["blocks_done"] = self._blocks_done or 0
+            state["blocks_total"] = self._blocks_total
+            if self._blocks_kept:
+                state["blocks_kept"] = self._blocks_kept
+        pending = self.retry.pending(moment)
+        if pending:
+            state["retry"] = {
+                "attempt_limit": max(entry.attempt_limit for entry in pending),
+                "provider": next((entry.provider for entry in pending if entry.provider), None),
+                "pending": [entry.payload() for entry in pending],
+            }
+        return state
+
+    def has_news(self, now: datetime | None = None) -> bool:
+        """Whether blocks were finished, or a retry began or ended, since the last write."""
+
+        moment = now or datetime.now(UTC)
+        with self._lock:
+            return repr(self._structured_state_locked(moment)) != self._reported_state
+
     def consume_state(self, now: datetime | None = None) -> tuple[bool, dict[str, object] | None]:
         """Return whether the structured state changed, and its new value."""
 
         moment = now or datetime.now(UTC)
         with self._lock:
-            state: dict[str, object] = {}
-            if self._blocks_total is not None:
-                state["blocks_done"] = self._blocks_done or 0
-                state["blocks_total"] = self._blocks_total
-                if self._blocks_kept:
-                    state["blocks_kept"] = self._blocks_kept
-            pending = self.retry.pending(moment)
-            if pending:
-                state["retry"] = {
-                    "attempt_limit": max(entry.attempt_limit for entry in pending),
-                    "provider": next((entry.provider for entry in pending if entry.provider), None),
-                    "pending": [entry.payload() for entry in pending],
-                }
+            state = self._structured_state_locked(moment)
             signature = repr(state)
             if signature == self._reported_state:
                 return False, None

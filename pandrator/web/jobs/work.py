@@ -8,7 +8,7 @@ from typing import Any, Literal, cast
 
 from pydantic import BaseModel, ConfigDict, Field, SerializerFunctionWrapHandler, model_serializer
 from sqlalchemy import case, exists, func, or_, select
-from sqlalchemy.orm import Session, load_only, object_session
+from sqlalchemy.orm import Session, defer, load_only, object_session
 
 from ..access.contracts import AccessContext
 from ..access.job_policy import (
@@ -18,6 +18,7 @@ from ..access.job_policy import (
     require_job_access,
 )
 from ..credentials.credentials import SecretRedactor
+from ..db.job_execution import RUN_JOB_KINDS
 from ..db.model_base import as_utc, utcnow
 from ..db.models import Job, JobEvent, SessionPurge
 from ..projects.copy_contracts import PROJECT_COPY_JOB_KIND, public_copy_job_result
@@ -941,6 +942,7 @@ class WorkService:
         *,
         session_id: str | None = None,
         kind: str | None = None,
+        include_details: bool = True,
     ) -> list[Job]:
         bounded_limit = max(1, min(int(limit), 500))
         with session.no_autoflush:
@@ -950,7 +952,22 @@ class WorkService:
             if kind is not None:
                 statement = statement.where(Job.kind == kind)
             statement = statement.order_by(Job.created_at.desc(), Job.id.asc()).limit(bounded_limit)
+            if not include_details:
+                # Either can hold megabytes: the texts of a project, the parts of a book.
+                statement = statement.options(defer(Job.payload_json), defer(Job.result_json))
             return list(session.scalars(statement).all())
+
+    @staticmethod
+    def run_ids_in_session(session: Session, records: list[Job]) -> dict[str, str]:
+        """The recording run each job belongs to, without the rest of its payload."""
+        run_id = Job.payload_json["generation_run_id"].as_string()
+        found = session.execute(
+            select(Job.id, run_id).where(
+                Job.id.in_([record.id for record in records if record.kind in RUN_JOB_KINDS]),
+                run_id.is_not(None),
+            )
+        )
+        return {job_id: value for job_id, value in found}
 
     def diagnostic_get_in_session(
         self,

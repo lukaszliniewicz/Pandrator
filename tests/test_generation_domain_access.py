@@ -125,7 +125,7 @@ def test_foreign_generation_reads_deny_before_protected_payload_queries(
 
     calls = (
         lambda: reader.list_segments(case.b.id),
-        lambda: revision_history(case.database, case.b.id, include_audio_reuse=False),
+        lambda: revision_history(case.database, case.b.id),
         lambda: revision_detail(case.database, case.b.id, foreign_revision_id),
         lambda: service.prepare_start(case.b.id),
         lambda: service.preview_selection(case.b.id),
@@ -153,7 +153,7 @@ def test_viewer_reads_but_cannot_edit_run_or_cancel(case: Any) -> None:
     with execution_actor_scope(viewer):
         listed = reader.list_segments(case.a.id, view="compact")
         assert listed["total"] == 1
-        assert revision_history(case.database, case.a.id, include_audio_reuse=False)["total"] == 1
+        assert revision_history(case.database, case.a.id)["total"] == 1
         assert (
             revision_detail(case.database, case.a.id, _plan_revision_id)["revision"]["id"]
             == _plan_revision_id

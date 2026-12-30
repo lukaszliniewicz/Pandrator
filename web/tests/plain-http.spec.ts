@@ -31,8 +31,13 @@ async function openOverPlainHttp(page: Page) {
     ])
   ).toEqual([false, 'undefined', 'undefined']);
   await page.getByLabel('Owner password').fill('pandrator-e2e');
-  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-  await expect(page.locator('.app-shell')).toBeVisible();
+  // Firefox may warn below a password field on such a page, and then the first
+  // click outside the warning only closes it.
+  await expect(async () => {
+    const signIn = page.getByRole('button', { name: 'Sign in', exact: true });
+    if (await signIn.isVisible()) await signIn.click({ timeout: 2000 });
+    await expect(page.locator('.app-shell')).toBeVisible({ timeout: 3000 });
+  }).toPass();
   const tour = page.getByRole('button', { name: 'Close tour' });
   if (await tour.isVisible()) await tour.click();
   const auth = await page.evaluate(async () =>

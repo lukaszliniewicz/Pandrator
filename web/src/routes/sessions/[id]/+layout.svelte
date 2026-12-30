@@ -328,11 +328,11 @@
       : `/sessions/${languageContextId}${suffix}${navigationSearch()}`;
   function switchLanguage(id: string) {
     if (!languageVersions.some((version) => version.id === id)) return;
-    // The page that was asked for last, also while it is still loading.
-    const suffix = (navigating.to?.url ?? page.url).pathname.replace(
-      /^\/sessions\/[^/]+/,
-      ''
-    );
+    // The page of this project that was asked for last, also while it is still loading.
+    const asked = navigating.to?.url.pathname ?? '';
+    const suffix = (
+      asked.startsWith('/sessions/') ? asked : page.url.pathname
+    ).replace(/^\/sessions\/[^/]+/, '');
     const version = languageVersions.find((item) => item.id === id);
     if (sharedSections.has(suffix)) {
       void goto(

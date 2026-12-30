@@ -335,7 +335,7 @@
             "type": "string"
           },
           "application_version": {
-            "default": "0.22.4",
+            "default": "0.23.0",
             "title": "Application Version",
             "type": "string"
           },
@@ -21406,11 +21406,13 @@
           },
           {
             "nativeOAuth": [
+              "app.admin",
               "app.credentials.write"
             ]
           }
         ],
         "x-required-scopes": [
+          "app.admin",
           "app.credentials.write"
         ]
       }
@@ -21504,7 +21506,10 @@
             "description": "Given back unchanged with the answer.",
             "in": "query",
             "name": "state",
+            "required": true,
             "schema": {
+              "maxLength": 200,
+              "minLength": 1,
               "type": "string"
             }
           },
@@ -31269,7 +31274,7 @@
             }
           },
           {
-            "description": "When true, skip audio-reuse inspection: reuse counts are null with audio_reuse_checked=false. Default full preserves the legacy payload.",
+            "description": "Accepted for older clients and ignored: the list is always short, with null reuse counts and audio_reuse_checked=false; use the single-revision detail for reuse counts.",
             "in": "query",
             "name": "summary",
             "schema": {
@@ -31514,6 +31519,19 @@
             }
           },
           {
+            "description": "When full, return the whole lineage and segment ID maps; default returns changed entries only.",
+            "in": "query",
+            "name": "view",
+            "schema": {
+              "default": "summary",
+              "enum": [
+                "summary",
+                "full"
+              ],
+              "type": "string"
+            }
+          },
+          {
             "in": "header",
             "name": "If-Match",
             "required": true,
@@ -31580,6 +31598,19 @@
             "name": "Idempotency-Key",
             "required": true,
             "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "When full, return the whole lineage and segment ID maps; default returns changed entries only.",
+            "in": "query",
+            "name": "view",
+            "schema": {
+              "default": "summary",
+              "enum": [
+                "summary",
+                "full"
+              ],
               "type": "string"
             }
           },
@@ -45544,6 +45575,22 @@
             "description": "Only the work of this project.",
             "in": "query",
             "name": "session_id",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only these kinds, with commas between them or repeated.",
+            "in": "query",
+            "name": "kind",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only these states, with commas between them or repeated.",
+            "in": "query",
+            "name": "state",
             "schema": {
               "type": "string"
             }

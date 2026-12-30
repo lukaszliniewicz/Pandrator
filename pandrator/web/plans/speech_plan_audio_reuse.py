@@ -8,7 +8,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from ..cast import plan_blocks
@@ -401,6 +401,66 @@ class _AncestorIndex:
     source_by_key: dict[tuple[Any, ...], list[m.GenerationSegment]]
     takes_by_segment: dict[str, list[m.AudioTake]]
     artifacts_by_id: dict[str, m.Artifact]
+
+
+def _spoken_in_plan(
+    session: Session,
+    plan: m.GenerationPlan,
+    pending: list[m.GenerationSegment],
+    *,
+    snapshot: Mapping[str, Any],
+    identity_context: Any,
+) -> list[m.GenerationSegment]:
+    """Keep only blocks whose wording some TTS take of this plan ever spoke.
+
+    A take can only be reused when its ``synthesized_text`` equals the words the
+    block would speak now. One query over the plan's takes rules out words that
+    were never spoken at all, so the ancestor walk stops instead of visiting
+    every old revision for a block that can never match.
+    """
+    spoken = set(
+        session.scalars(
+            select(func.json_extract(m.Artifact.metadata_json, "$.synthesized_text"))
+            .join(m.AudioTake, m.AudioTake.artifact_id == m.Artifact.id)
+            .join(
+                m.GenerationSegment,
+                m.GenerationSegment.id == m.AudioTake.generation_segment_id,
+            )
+            .join(
+                m.GenerationPlanRevision,
+                m.GenerationPlanRevision.id == m.GenerationSegment.plan_revision_id,
+            )
+            .where(
+                m.GenerationPlanRevision.plan_id == plan.id,
+                m.AudioTake.kind == "tts",
+                func.json_type(m.Artifact.metadata_json, "$.synthesized_text") == "text",
+            )
+            .distinct()
+        ).all()
+    )
+    if not spoken:
+        return []
+    cache = (
+        identity_pronunciation_cache(identity_context, plan.session_id)
+        if identity_context is not None
+        else ReviewedPronunciationCache(session, session_id=plan.session_id)
+    )
+    text_settings = adapt_runtime_settings("text", dict(snapshot.get("text") or {}))
+    reviewed = text_settings.get("apply_reviewed_pronunciations", True) is not False
+    result: list[m.GenerationSegment] = []
+    for target in pending:
+        if target.optimized_text:
+            expected = {target.optimized_text}
+        elif reviewed and cache.matches_any_reviewed_entry(target.text):
+            # A take's own backend and language decide which respellings apply,
+            # so any visible reviewed entry for these words keeps the block.
+            result.append(target)
+            continue
+        else:
+            expected = {target.text}
+        if expected & spoken:
+            result.append(target)
+    return result
 
 
 def _ancestor_index(
@@ -829,6 +889,16 @@ def inherit_rebuilt_plan_audio(
     for position, (ancestor, timing_tolerant, other_document) in enumerate(ancestors):
         if not pending:
             break
+        if position == 1:
+            pending = _spoken_in_plan(
+                session,
+                plan,
+                pending,
+                snapshot=snapshot,
+                identity_context=identity_context,
+            )
+            if not pending:
+                break
         document = (
             parent_document
             if position == 0

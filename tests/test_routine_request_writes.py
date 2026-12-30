@@ -416,10 +416,10 @@ def test_bearer_reads_through_the_app_open_no_token_write(case: ActorCase) -> No
             response = client.get("/api/v1/jobs", headers=headers)
             assert response.status_code == 200
     assert not _token_updates(statements)
-    # Sequential requests are one audit batch each; no token transaction remains.
+    # Ordinary successful GETs are not audited and take no writer.
     audit_inserts = [s for s in statements if s.startswith("insert into audit_events")]
-    assert len(audit_inserts) == 10
-    assert _begin_immediates(statements) == len(audit_inserts)
+    assert not audit_inserts
+    assert _begin_immediates(statements) == 0
 
 
 def test_ambient_reads_take_no_writer(case: ActorCase) -> None:
@@ -449,6 +449,64 @@ def test_a_failed_ambient_read_is_still_audited(case: ActorCase) -> None:
             )
         ).all()
     assert [tuple(row) for row in rows] == [("frontend_asset", "failed")]
+
+
+def test_ordinary_reads_are_not_audited_and_recorded_reads_skip_the_disk_sync(
+    case: ActorCase,
+) -> None:
+    _token, raw = case.auth.create_api_token("read audit policy")
+    client = case.app.test_client()
+    headers = {"Authorization": f"Bearer {raw}"}
+    assert client.get("/api/v1/auth/status", headers=headers).status_code == 200
+    # The first voice list seeds the built-in demo voice; warm that read so the
+    # statements below measure only routine polling.
+    assert client.get("/api/v1/voices", headers=headers).status_code == 200
+
+    frequent_reads = (
+        "/api/v1/auth/status",
+        "/api/v1/events/snapshot",
+        "/api/v1/jobs",
+        "/api/v1/health",
+        "/api/v1/sessions",
+        "/api/v1/capabilities",
+        "/api/v1/artifacts",
+        "/api/v1/voices",
+        "/api/v1/work",
+    )
+    with _capture_sql(case) as statements:
+        for path in frequent_reads:
+            assert client.get(path, headers=headers).status_code == 200
+    assert not [s for s in statements if s.startswith("insert into audit_events")]
+    assert _begin_immediates(statements) == 0
+
+    durable_flags: list[bool] = []
+    original = case.database.immediate_session
+
+    @contextmanager
+    def observe(*args: Any, **kwargs: Any) -> Iterator[Any]:
+        durable_flags.append(bool(kwargs.get("durable", True)))
+        with original(*args, **kwargs) as session:
+            yield session
+
+    _narrow, narrow_raw = case.auth.create_api_token("narrow reader", scopes=("app.read",))
+    with patch.object(case.database, "immediate_session", observe):
+        assert client.get("/api/v1/audit/events", headers=headers).status_code == 200
+        assert client.get("/api/v1/credentials", headers=headers).status_code == 200
+        assert client.get("/api/v1/auth/tokens", headers=headers).status_code == 200
+        assert (
+            client.get(
+                "/api/v1/audit/events",
+                headers={"Authorization": f"Bearer {narrow_raw}"},
+            ).status_code
+            == 403
+        )
+    assert durable_flags
+    assert all(flag is False for flag in durable_flags)
+    with case.database.snapshot_session() as session:
+        actions = sorted(
+            session.scalars(select(AuditEvent.action).where(AuditEvent.method == "GET")).all()
+        )
+    assert actions == ["audit_events", "audit_events", "credential_list", "token_list"]
 
 
 # --- Audit group commit -----------------------------------------------------

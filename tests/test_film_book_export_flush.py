@@ -192,9 +192,13 @@ def test_cancellation_after_150_passages_keeps_first_100_cached_timings(book):
             cancel.set()
         return _alignment(*args)
 
-    with mock.patch(
-        "pandrator.web.exports.workflow_book_export.align_book_text",
-        side_effect=cancelling_alignment,
+    with (
+        mock.patch(
+            "pandrator.web.exports.workflow_book_export.align_book_text",
+            side_effect=cancelling_alignment,
+        ),
+        # It also saves after some seconds, and a slow computer needs those for 100 passages.
+        mock.patch.object(workflow_book_export._TimingFiles, "SECONDS", float("inf")),
     ):
         with pytest.raises(InterruptedError):
             export_book(book.context, book.inputs, book.audio, {}, lambda *_args: None, cancel)
@@ -243,3 +247,24 @@ def test_slow_clock_flushes_pending_timings_before_100(book):
     assert result["book_timing_diagnostics"]["cache_hits"] == 0
     assert seen
     assert min(seen) < BATCH
+
+
+def test_a_failed_batch_removes_only_the_files_that_are_not_registered(tmp_path):
+    """Without a transaction of its own a context registers file by file."""
+    paths = [tmp_path / f"{index}.json" for index in range(4)]
+    for path in paths:
+        path.write_text("{}", encoding="utf-8")
+
+    def register(path, **_options):
+        if path == paths[2]:
+            raise OSError("The disk is full.")
+        return SimpleNamespace(id=path.stem)
+
+    context = SimpleNamespace(_publish_outputs=None, artifacts=SimpleNamespace(register=register))
+    files = workflow_book_export._TimingFiles(context)
+    files.waiting = [(index, path, {}) for index, path in enumerate(paths)]
+    with pytest.raises(OSError, match="disk is full"):
+        files.publish()
+    files.discard()
+    assert files.ids == {0: "0", 1: "1"}
+    assert [path.exists() for path in paths] == [True, True, False, False]

@@ -7,8 +7,8 @@ import logging
 import threading
 from pathlib import PurePosixPath
 
-from flask import jsonify, request, send_file
-from sqlalchemy import false, func, or_, select
+from flask import g, jsonify, request, send_file
+from sqlalchemy import and_, false, func, or_, select
 
 from ..access.artifact_policy import (
     ArtifactNotFound,
@@ -42,6 +42,7 @@ from ..http.http_serialization import model_payload as _model_dict
 from ..http.route_context import RouteContext
 from ..http.schemas import OptimizationReviewRequest
 from ..jobs.job_inputs import artifact_job_ownership
+from ..jobs.usage import sql_usage_summary, usage_summary_dict
 from .artifact_commands import can_run_artifact, require_artifact_run_access
 from .media_types import media_type
 from .video_previews import VideoPreviewService, VideoPreviewUnsupported
@@ -105,20 +106,6 @@ def register_artifact_routes(app: DomainBlueprints, context: RouteContext) -> No
                 value = request.args.get(field)
                 if value:
                     statement = statement.where(getattr(Artifact, field) == value)
-            recordings = None
-            if view != "compact" and not request.args.get("role"):
-                # A book has thousands of single recordings, which buried its
-                # source and exports. The compact list names each one's passage.
-                if requested_session:
-                    recordings = db_session.scalar(
-                        select(func.count()).select_from(
-                            statement.where(Artifact.role == SINGLE_RECORDING)
-                            .with_only_columns(Artifact.id, maintain_column_froms=True)
-                            .order_by(None)
-                            .subquery()
-                        )
-                    )
-                statement = statement.where(Artifact.role != SINGLE_RECORDING)
             if media_type:
                 kinds = (
                     (
@@ -156,6 +143,20 @@ def register_artifact_routes(app: DomainBlueprints, context: RouteContext) -> No
                         func.ltrim(func.lower(Artifact.kind), ".").in_(kinds),
                     )
                 )
+            recordings = None
+            if view != "compact" and not request.args.get("role"):
+                # A book has thousands of single recordings, which buried its
+                # source and exports. The compact list names each one's passage.
+                if requested_session:
+                    recordings = db_session.scalar(
+                        select(func.count()).select_from(
+                            statement.where(Artifact.role == SINGLE_RECORDING)
+                            .with_only_columns(Artifact.id, maintain_column_froms=True)
+                            .order_by(None)
+                            .subquery()
+                        )
+                    )
+                statement = statement.where(Artifact.role != SINGLE_RECORDING)
             try:
                 limit = max(1, min(500, int(request.args.get("limit") or 500)))
             except ValueError:
@@ -546,7 +547,7 @@ def register_artifact_routes(app: DomainBlueprints, context: RouteContext) -> No
                 if generation_run_id and artifact.session_id is not None
                 else None
             )
-            usage = select(UsageEvent).where(
+            usage_filter = and_(
                 visible_usage_event_clause(db_session, access),
                 or_(
                     UsageEvent.artifact_id.in_(usage_artifact_ids),
@@ -555,17 +556,13 @@ def register_artifact_routes(app: DomainBlueprints, context: RouteContext) -> No
                     else false(),
                 ),
             )
-            # A fixed order keeps the summed float costs reproducible whatever
-            # plan SQLite picks; the former IN-list plan also returned id order.
-            events = list(db_session.scalars(usage.order_by(UsageEvent.id)).all())
-            from ..jobs.usage import usage_summary
-
             return jsonify(
                 {
                     "artifact": _model_dict(artifact, fields),
                     "parents": [_model_dict(item, fields) for item in parents],
                     "children": [_model_dict(item, fields) for item in children],
-                    "usage": usage_summary(events),
+                    "usage": sql_usage_summary(db_session, extra_filter=usage_filter)
+                    or usage_summary_dict([]),
                 }
             )
 
@@ -581,6 +578,8 @@ def register_artifact_routes(app: DomainBlueprints, context: RouteContext) -> No
                 path = paths.managed_path(artifact.relative_path)
                 if not path.is_file():
                     return error_response("artifact_missing", "The artifact file is missing.", 410)
+                # Listening to a book passage by passage is thousands of files.
+                g.audit_routine_read = artifact.role == "generation_take"
                 return send_file(
                     path,
                     mimetype=artifact.mime_type or media_type(path.name),
@@ -651,7 +650,7 @@ def register_artifact_routes(app: DomainBlueprints, context: RouteContext) -> No
 
     def audio_preview_response(artifact_id: str, access: AccessContext):
         prepare = request.method == "POST"
-        with database.immediate_session() as db_session:
+        with database.immediate_session() if prepare else database.snapshot_session() as db_session:
             source = (
                 require_artifact_run_access(db_session, access, artifact_id)
                 if prepare

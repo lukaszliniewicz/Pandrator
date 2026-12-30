@@ -123,6 +123,7 @@ class ArtifactContent:
     mime_type: str | None
     content_hash: str | None
     state: str
+    role: str
 
 
 def require_artifact_content_access(
@@ -143,6 +144,7 @@ def require_artifact_content_access(
         Artifact.mime_type,
         Artifact.content_hash,
         Artifact.state,
+        Artifact.role,
     ).where(Artifact.id == artifact_id)
     with session.no_autoflush:
         row = session.execute(

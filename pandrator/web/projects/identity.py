@@ -165,12 +165,15 @@ def project_waits_for_upload(session: Session, record: SessionRecord) -> bool:
     """Whether this is the project's last session and an upload is still coming in.
 
     An upload that names no session belongs to the project itself, which can only
-    go when the upload is finished, cancelled or expired.
+    go when the upload is finished, cancelled or expired. A project that stays
+    anyway, because its costs are kept, does not wait for one.
     """
     others = select(SessionRecord.id).where(
         SessionRecord.project_id == record.project_id, SessionRecord.id != record.id
     )
     if session.scalar(others.limit(1)) is not None:
+        return False
+    if record.project_id is None or _has_receipts(session, record.project_id, record.id):
         return False
     uploads = select(UploadSessionRecord.id).where(
         UploadSessionRecord.project_id == record.project_id,
@@ -180,6 +183,18 @@ def project_waits_for_upload(session: Session, record: SessionRecord) -> bool:
         ),
     )
     return session.scalar(uploads.limit(1)) is not None
+
+
+def _has_receipts(session: Session, project_id: str, leaving_id: str | None = None) -> bool:
+    """Whether jobs or costs are kept that name this project, and so keep its root.
+
+    The jobs of ``leaving_id`` go with that session; what it cost stays.
+    """
+    jobs = select(Job.id).where(Job.project_id == project_id)
+    if leaving_id is not None:
+        jobs = jobs.where(or_(Job.session_id.is_(None), Job.session_id != leaving_id))
+    usage = select(UsageEvent.id).where(UsageEvent.project_id == project_id)
+    return any(session.scalar(query.limit(1)) is not None for query in (jobs, usage))
 
 
 def delete_empty_project(session: Session, project_id: str | None) -> None:
@@ -208,13 +223,7 @@ def delete_empty_project(session: Session, project_id: str | None) -> None:
     # job/usage receipts keep the minimal project root without retaining this cache.
     session.execute(delete(ResearchCacheEntry).where(ResearchCacheEntry.project_id == project.id))
 
-    has_retained_work = session.scalar(select(Job.id).where(Job.project_id == project.id).limit(1))
-    if has_retained_work is not None:
-        return
-    has_usage = session.scalar(
-        select(UsageEvent.id).where(UsageEvent.project_id == project.id).limit(1)
-    )
-    if has_usage is not None:
+    if _has_receipts(session, project.id):
         return
 
     session.delete(project)

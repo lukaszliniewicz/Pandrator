@@ -60,6 +60,10 @@
   let loading = $state(true);
   let busy = $state(false);
   let error = $state('');
+  /** The message of a reading that failed, while it is the one shown. */
+  // That reading failed is over when a later one succeeds; what went wrong
+  // with an action stays.
+  let loadError = $state('');
   let name = $state('');
   let languages = $state<string[]>([]);
   let checkpointOptions = $state<SubtitleReviewCatalogItem[]>([]);
@@ -194,9 +198,10 @@
               item.state === 'current'
           ) ?? [];
         if (!quietly) error = '';
+        loadError = '';
       }
     } catch (caught) {
-      if (current === request) error = errorMessage(caught);
+      if (current === request) loadError = errorMessage(caught);
     } finally {
       if (current === request) loading = false;
     }
@@ -250,6 +255,9 @@
         requestKey(body)
       );
       if (id === sessionId) {
+        // An answer from before the project existed must not take it away again.
+        request += 1;
+        loading = false;
         project = result.project;
         setupState = result.setup_state;
       }
@@ -422,11 +430,11 @@
       ><RefreshCw size={16} />Refresh</button
     >
   </div>
-  {#if error}<p
+  {#if error || loadError}<p
       role="alert"
       class="rounded-xl bg-[var(--danger-soft)] p-4 text-sm text-[var(--danger)]"
     >
-      {error}
+      {error || loadError}
     </p>{/if}
   {#if loading && !project}
     <p role="status" class="muted flex items-center gap-2">

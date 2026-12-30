@@ -1,8 +1,13 @@
 """Project files cannot acquire a visiting editor's application-origin authority."""
 
 import io
+import sqlite3
 import wave
+from contextlib import closing
 
+from sqlalchemy import func, select
+
+from pandrator.web.db.models import Artifact, AuditEvent
 from tests.test_account_authentication_integration import case as case  # noqa: F401
 from tests.test_provider_workspace_access import no_network as no_network  # noqa: F401
 
@@ -38,11 +43,70 @@ def test_artifact_document_navigation_has_an_opaque_origin_and_no_script_permiss
             part.strip() for part in policy.split(";") if part.strip().startswith("sandbox")
         )
         assert sandbox.split() == ["sandbox", "allow-downloads"]
-        assert "no-store" in response.headers["Cache-Control"]
+        assert "private, no-cache" in response.headers["Cache-Control"]
         assert response.mimetype == "text/html"
         assert response.data == (content if method == "get" else b"")
     # Application documents retain their normal script/bootstrap policy.
     assert "sandbox" not in case.client.get("/").headers["Content-Security-Policy"]
+
+
+def test_immutable_artifact_revalidates_and_checks_access_on_every_request(case):
+    content = b"disposable audio payload"
+    path = _upload(case, "take.mp3", content)
+    first = case.client.get(path)
+    assert first.status_code == 200
+    assert first.data == content
+    etag = first.headers.get("ETag")
+    assert etag
+    assert first.headers["Cache-Control"] == "private, no-cache"
+    second = case.client.get(path, headers={"If-None-Match": etag})
+    assert second.status_code == 304
+    artifact_id = path.rsplit("/", 2)[1]
+    with case.database.immediate_session() as session:
+        artifact = session.get(Artifact, artifact_id)
+        assert artifact is not None
+        artifact.state = "deleted"
+    denied = case.client.get(path, headers={"If-None-Match": etag})
+    assert denied.status_code == 404
+
+
+def test_listening_to_single_passages_does_not_fill_the_audit_log(case):
+    path = _upload(case, "take.mp3", b"disposable audio payload")
+
+    def read(**headers: str) -> int:
+        """How many entries reading the file adds."""
+        written = select(func.count(AuditEvent.id)).where(AuditEvent.action == "artifact_content")
+        with case.database.snapshot_session() as session:
+            before = session.scalar(written) or 0
+        response = case.client.get(path, headers=headers)
+        assert response.status_code == (304 if headers else 200)
+        with case.database.snapshot_session() as session:
+            return (session.scalar(written) or 0) - before
+
+    assert read() == 1
+    etag = case.client.get(path).headers["ETag"]
+    assert read(**{"If-None-Match": etag}) == 0
+    with case.database.immediate_session() as session:
+        artifact = session.get(Artifact, path.rsplit("/", 2)[1])
+        assert artifact is not None
+        artifact.role = "generation_take"
+    assert read() == 0
+
+
+def test_read_routes_answer_while_another_connection_holds_the_writer(case):
+    path = _upload(case, "take.mp3", b"disposable audio payload")
+    artifact_id = path.rsplit("/", 2)[1]
+    routes = {
+        "/api/v1/admin/users": 200,
+        f"/api/v1/artifacts/{artifact_id}/audio-preview": 409,
+        f"/api/v1/artifacts/{artifact_id}/waveform": 409,
+        path: 200,
+    }
+    with closing(sqlite3.connect(case.database.path)) as writer, writer:
+        writer.execute("BEGIN IMMEDIATE")
+        for route, expected in routes.items():
+            response = case.client.get(route)
+            assert response.status_code == expected, (route, response.status_code, response.data)
 
 
 def test_only_the_pdf_worker_may_compile_webassembly(case):

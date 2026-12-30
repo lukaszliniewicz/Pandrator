@@ -21,10 +21,10 @@ from ..db.models import (
     Job,
     OutputAssembly,
     SessionRecord,
-    UsageEvent,
     generation_blocks_table,
     generation_revision_blocks_table,
 )
+from ..jobs.usage import sql_usage_summary
 from ..plans.pronunciation_marks import MARK_KEY as PRONUNCIATION_MARK_KEY
 
 
@@ -92,109 +92,8 @@ def _generation_run_usage(
     db: Session, session_id: str, generation_run_id: str
 ) -> dict[str, Any] | None:
     """Aggregate only the selected run's compact usage fields in SQL."""
-    stage = func.coalesce(func.nullif(UsageEvent.stage, ""), "other")
-    commercial_flag = UsageEvent.raw_usage_json["commercial"].as_boolean()
-    estimated_flag = UsageEvent.raw_usage_json["estimated"].as_boolean()
-    rows = db.execute(
-        select(
-            stage.label("stage"),
-            UsageEvent.model_id.label("model_id"),
-            func.count(UsageEvent.id).label("event_count"),
-            func.sum(case((UsageEvent.cost_usd.is_not(None), 1), else_=0)).label(
-                "priced_event_count"
-            ),
-            func.sum(
-                case((UsageEvent.cost_usd.is_not(None), UsageEvent.cost_usd), else_=0.0)
-            ).label("cost_usd"),
-            func.sum(func.coalesce(UsageEvent.input_tokens, 0)).label("input_tokens"),
-            func.sum(func.coalesce(UsageEvent.cached_input_tokens, 0)).label("cached_input_tokens"),
-            func.sum(func.coalesce(UsageEvent.output_tokens, 0)).label("output_tokens"),
-            func.max(case((commercial_flag.is_(True), 1), else_=0)).label("commercial"),
-            func.max(
-                case(
-                    (
-                        and_(commercial_flag.is_(True), UsageEvent.cost_usd.is_(None)),
-                        1,
-                    ),
-                    else_=0,
-                )
-            ).label("has_unpriced_usage"),
-            func.max(case((estimated_flag.is_(True), 1), else_=0)).label("estimated"),
-        )
-        .where(
-            UsageEvent.session_id == session_id,
-            UsageEvent.generation_run_id == generation_run_id,
-        )
-        .group_by(stage, UsageEvent.model_id)
-    ).all()
-    if not rows:
-        return None
 
-    event_count = 0
-    priced_event_count = 0
-    total_cost_usd = 0.0
-    commercial = False
-    has_unpriced_usage = False
-    estimated = False
-    input_tokens = 0
-    cached_input_tokens = 0
-    output_tokens = 0
-    model_ids: set[str] = set()
-    stages: dict[str, dict[str, int | float]] = {}
-    for row in rows:
-        stage_name = str(row.stage or "other")
-        stage_summary = stages.setdefault(
-            stage_name,
-            {
-                "cost_usd": 0.0,
-                "event_count": 0,
-                "priced_event_count": 0,
-                "input_tokens": 0,
-                "cached_input_tokens": 0,
-                "output_tokens": 0,
-            },
-        )
-        row_event_count = int(row.event_count or 0)
-        row_priced_count = int(row.priced_event_count or 0)
-        row_cost = float(row.cost_usd or 0.0)
-        row_input_tokens = int(row.input_tokens or 0)
-        row_cached_input_tokens = int(row.cached_input_tokens or 0)
-        row_output_tokens = int(row.output_tokens or 0)
-        event_count += row_event_count
-        priced_event_count += row_priced_count
-        total_cost_usd += row_cost
-        input_tokens += row_input_tokens
-        cached_input_tokens += row_cached_input_tokens
-        output_tokens += row_output_tokens
-        commercial = commercial or bool(row.commercial)
-        has_unpriced_usage = has_unpriced_usage or bool(row.has_unpriced_usage)
-        estimated = estimated or bool(row.estimated)
-        model_id = str(row.model_id or "")
-        if model_id.strip():
-            model_ids.add(model_id)
-        stage_summary["cost_usd"] += row_cost
-        stage_summary["event_count"] += row_event_count
-        stage_summary["priced_event_count"] += row_priced_count
-        stage_summary["input_tokens"] += row_input_tokens
-        stage_summary["cached_input_tokens"] += row_cached_input_tokens
-        stage_summary["output_tokens"] += row_output_tokens
-
-    return {
-        "total_cost_usd": total_cost_usd if priced_event_count else None,
-        "event_count": event_count,
-        "priced_event_count": priced_event_count,
-        "has_unpriced_usage": has_unpriced_usage,
-        "commercial": commercial,
-        "estimated": estimated,
-        "input_tokens": input_tokens,
-        "cached_input_tokens": cached_input_tokens,
-        "output_tokens": output_tokens,
-        "total_tokens": input_tokens + output_tokens,
-        "model_ids": sorted(model_ids),
-        "stages": [
-            {"stage": stage_name, **values} for stage_name, values in sorted(stages.items())
-        ],
-    }
+    return sql_usage_summary(db, session_id=session_id, generation_run_id=generation_run_id)
 
 
 def _changed_after_recording(db: Session, plan_revision_id: str | None) -> int:

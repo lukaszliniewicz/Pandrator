@@ -323,6 +323,12 @@ class PreparedSourceChange:
 
     asset_id: str
     witness: tuple[int, int]
+    #: What the source was called and taken for: it decides how a file is checked.
+    described: tuple[str, str, str, str | None]
+
+
+def _described(asset: m.SourceAsset, artifact: m.Artifact) -> tuple[str, str, str, str | None]:
+    return asset.display_name, asset.kind, asset.mime_type or "", artifact.content_hash
 
 
 def prepare_source_change(
@@ -358,20 +364,14 @@ def prepare_source_change(
                 return None
             path = services.paths.managed_path(artifact.relative_path)
             before = _stat_witness(path)
-            values = (
-                asset.id,
-                asset.display_name,
-                asset.kind,
-                asset.mime_type or "",
-                artifact.content_hash,
-            )
+            values = (asset.id, *_described(asset, artifact))
         if before is None:
             return None
         _inspect_source_file(services, path, values[1], values[2], values[3], values[4], role)
         after = _stat_witness(path)
         if after is None or before != after:
             return None
-        return PreparedSourceChange(values[0], after)
+        return PreparedSourceChange(values[0], after, values[1:])
     except Exception:
         return None
 
@@ -381,6 +381,9 @@ def _validate_prepared_source(services, session, role: str, prepared: PreparedSo
     artifact = session.get(m.Artifact, asset.artifact_id) if asset and asset.artifact_id else None
     if asset is None or asset.state != "current" or artifact is None or artifact.state == "deleted":
         raise ValueError("Choose an available managed source before replacing the current input.")
+    if prepared.described != _described(asset, artifact):
+        # Renamed since then, so perhaps a film now and no longer a text: look again.
+        return _validate_source(services, session, prepared.asset_id, role)
     path = services.paths.managed_path(artifact.relative_path)
     if not path.is_file() or _stat_witness(path) != prepared.witness:
         raise ValueError(

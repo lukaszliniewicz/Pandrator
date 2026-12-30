@@ -411,28 +411,52 @@ def resolve_workflow_stage_in_session(
         if media_edit_plan is not None and media_edit_plan.active_revision_id
         else None
     )
+    from ..artifacts.artifact_selection import ROLE_TO_STAGE
+
+    primary_source = _workflow_primary_source(session, session_id)
+    attached_sources = [primary_source.artifact] if primary_source.artifact else []
+    # Whether the source is a subtitle file decides which stages there are. The
+    # attached source counts first: that of a language can belong to another project.
+    upload = session.scalar(
+        select(Artifact)
+        .where(
+            Artifact.session_id == session_id,
+            Artifact.role == "upload",
+            Artifact.state == "current",
+        )
+        .order_by(Artifact.created_at.desc())
+        .limit(1)
+    )
+    definition = next(
+        (
+            item
+            for item in definitions(record, [*attached_sources, *([upload] if upload else [])])
+            if item.key == stage_key
+        ),
+        None,
+    )
+    if definition is None or not definition.executable or not definition.job_kind:
+        raise ValueError(f"Stage '{stage_key}' cannot be run directly.")
+    prerequisite_roles = definition.prerequisite_roles
+    # Take and export artifacts cannot be this stage's input; only the upload,
+    # stage-output roles and this stage's own prerequisites are read.
+    relevant_roles = {*ROLE_TO_STAGE, *prerequisite_roles, "upload", "assembled_audio"}
     all_artifacts = list(
         session.scalars(
             select(Artifact)
-            .where(Artifact.session_id == session_id)
+            .where(
+                Artifact.session_id == session_id,
+                Artifact.role.in_(relevant_roles),
+            )
             .order_by(Artifact.created_at.desc())
         ).all()
     )
-    primary_source = _workflow_primary_source(session, session_id)
-    attached_sources = [primary_source.artifact] if primary_source.artifact else []
     attached_ids = {artifact.id for artifact in attached_sources}
     attached_source_ids = _attached_source_artifact_ids(session, session_id)
     all_artifacts = [
         *attached_sources,
         *(artifact for artifact in all_artifacts if artifact.id not in attached_ids),
     ]
-    definition = next(
-        (item for item in definitions(record, all_artifacts) if item.key == stage_key),
-        None,
-    )
-    if definition is None or not definition.executable or not definition.job_kind:
-        raise ValueError(f"Stage '{stage_key}' cannot be run directly.")
-    prerequisite_roles = definition.prerequisite_roles
     outcome = session.scalar(select(OutcomePlan).where(OutcomePlan.session_id == session_id))
     transformations = workflow_transformations(session, session_id, outcome, database)
     inputs = resolve_workflow_inputs(

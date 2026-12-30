@@ -73,6 +73,7 @@ class _PendingAudit:
 
     fields: dict[str, Any]
     actor: ExecutionActor | None
+    durable: bool = True
     done: bool = False
     committed: bool = False
     # The writer was busy: the request spools its own event once released, so a
@@ -172,6 +173,7 @@ class AuditService:
         resource_kind: str | None = None,
         resource_id: str | None = None,
         metadata: dict[str, Any] | None = None,
+        durable: bool = True,
     ) -> None:
         outcome = (
             "succeeded"
@@ -213,7 +215,7 @@ class AuditService:
             "metadata_json": safe_metadata,
             "created_at": utcnow(),
         }
-        entry = _PendingAudit(fields, actor)
+        entry = _PendingAudit(fields, actor, durable=durable)
         led = self._commit(entry)
         if entry.spool:
             self._spool_entry(entry)
@@ -324,7 +326,10 @@ class AuditService:
                 entry.committed = True
 
     def _insert(self, batch: list[_PendingAudit]) -> None:
-        with self.database.immediate_session(busy_timeout_ms=AUDIT_WRITE_TIMEOUT_MS) as session:
+        durable = any(entry.durable for entry in batch)
+        with self.database.immediate_session(
+            busy_timeout_ms=AUDIT_WRITE_TIMEOUT_MS, durable=durable
+        ) as session:
             events = [entry.event() for entry in batch]
             session.add_all(events)
             session.flush()

@@ -347,9 +347,11 @@ test("a project's files load in pages, say what is left out and survive a failur
   const { id } = await created.json();
   let answer: 'fail' | 'files' = 'fail';
   let release = () => {};
+  const names = Array.from({ length: 60 }, (_, index) => `source-${index}.txt`);
   await page.route('**/api/v1/artifacts?**', async (route) => {
     const params = new URL(route.request().url()).searchParams;
     const offset = Number(params.get('offset') ?? 0);
+    const limit = Number(params.get('limit'));
     if (answer === 'fail') {
       await new Promise<void>((resolve) => (release = resolve));
       return route.fulfill({
@@ -359,14 +361,14 @@ test("a project's files load in pages, say what is left out and survive a failur
     }
     return route.fulfill({
       json: {
-        total: 60,
+        total: names.length,
         single_recordings: 5000,
-        items: Array.from({ length: offset ? 10 : 50 }, (_, index) => ({
-          id: `file-${offset + index}`,
+        items: names.slice(offset, offset + limit).map((relative_path) => ({
+          id: relative_path,
           session_id: id,
           kind: 'text',
           role: 'source',
-          relative_path: `source-${offset + index}.txt`,
+          relative_path,
           state: 'current'
         }))
       }
@@ -390,8 +392,12 @@ test("a project's files load in pages, say what is left out and survive a failur
   await expect(
     page.getByText('5,000 recordings of single passages are')
   ).toBeVisible();
+  // Another file arrives before the next page: nothing is missed or shown twice.
+  names.unshift('arrived.txt');
   await page.getByRole('button', { name: 'Load more (50 of 60)' }).click();
   await expect(page.getByText('source-59.txt')).toBeVisible();
+  for (const shown of ['arrived.txt', 'source-49.txt', 'source-50.txt'])
+    await expect(page.getByText(shown)).toHaveCount(1);
   await expect(page.getByRole('button', { name: /^Load more/ })).toBeHidden();
 });
 

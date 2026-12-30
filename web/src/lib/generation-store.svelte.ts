@@ -442,6 +442,8 @@ export class GenerationStore {
           selectedRunId: options.selectedRunId,
           discarded: true
         };
+      // What was asked for beside it must not arrive after the next attempt.
+      controller.abort();
       this.error = errorMessage(caught);
       this.status = 'failed';
       throw caught;

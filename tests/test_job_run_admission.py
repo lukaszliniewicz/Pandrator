@@ -436,7 +436,7 @@ def test_revocation_before_worker_prevents_credential_and_provider_work(case, mo
     response = caller.client.post(PREVIEW, headers=headers, json=BODY)
     assert response.status_code == (404 if loss == "grant" else 401), response.get_json()
     assert counts(case) == before
-    import pandrator.web.workflow.workflow_handlers as module
+    import pandrator.web.generation.voice_previews as module
 
     hydrate = Mock(side_effect=AssertionError("Revoked worker loaded credentials"))
     monkeypatch.setattr(module, "hydrate_tts_settings", hydrate)
@@ -730,7 +730,7 @@ def test_preview_worker_rejects_payload_workspace_before_loading_credentials(cas
     with case.database.immediate_session() as session:
         row = session.get(Job, identifier)
         row.payload_json = {**row.payload_json, "workspace_id": case.personal[case.users["owner"]]}
-    import pandrator.web.workflow.workflow_handlers as module
+    import pandrator.web.generation.voice_previews as module
 
     hydrate = Mock(side_effect=AssertionError("Misrooted work loaded credentials"))
     monkeypatch.setattr(module, "hydrate_tts_settings", hydrate)

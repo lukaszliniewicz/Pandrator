@@ -685,6 +685,31 @@ class GenerationTopologyTests(unittest.TestCase):
         self.assertIn(HEADING_MERGE_REASON, str(batch.get_json()))
         self.assertIn("Heading at block 2.", str(batch.get_json()))
 
+    def test_batch_full_view_carries_the_same_response_headers(self):
+        response = self.client.post(
+            f"/api/v1/sessions/{self.session_id}/generation-plan/topology/batch?view=full",
+            json={
+                "expected_revision_id": self.initial_revision_id,
+                "operations": [
+                    {
+                        "action": "split",
+                        "segment_id": self.initial_segment_ids[0],
+                        "boundary": {"cursor": 2},
+                        "label": "first",
+                    },
+                ],
+            },
+            headers={
+                **self.headers,
+                "If-Match": f'"{self.initial_revision_id}"',
+                "Idempotency-Key": "batch-full-headers",
+            },
+        )
+        self.assertEqual(201, response.status_code, response.get_json())
+        self.assertEqual("false", response.headers["Idempotency-Replayed"])
+        self.assertEqual(f'"{response.get_json()["plan_revision_id"]}"', response.headers["ETag"])
+        self.assertIn("lineage", response.get_json())
+
     def test_splitting_a_heading_leaves_the_second_half_as_a_paragraph(self):
         with self.database.immediate_session() as session:
             first = plan_blocks.block_by_id(session, self.initial_segment_ids[0])

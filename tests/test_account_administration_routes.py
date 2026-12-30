@@ -564,21 +564,22 @@ def test_revoked_administrator_after_guard_preflight_cannot_reserve_or_create(
     owner_id = _owner_id(services)
     database = services.database
     original_immediate_session = database.immediate_session
-    immediate_calls = 0
+    original_snapshot_session = database.snapshot_session
+    snapshot_calls = 0
 
     @contextmanager
-    def revoke_after_guard_preflight(*args, **kwargs):
-        nonlocal immediate_calls
-        immediate_calls += 1
-        with original_immediate_session(*args, **kwargs) as session:
+    def revoke_after_guard_preflight():
+        nonlocal snapshot_calls
+        snapshot_calls += 1
+        with original_snapshot_session() as session:
             yield session
-        if immediate_calls == 2:
+        if snapshot_calls == 2:
             with original_immediate_session() as session:
-                credential = session.get(UserCredential, owner_id)
-                assert credential is not None
-                credential.auth_revision += 1
+                user = session.get(User, owner_id)
+                assert user is not None
+                user.is_instance_admin = False
 
-    monkeypatch.setattr(database, "immediate_session", revoke_after_guard_preflight)
+    monkeypatch.setattr(database, "snapshot_session", revoke_after_guard_preflight)
     response = client.post(
         "/api/v1/admin/users",
         headers=_headers(token, "race-account-0001"),

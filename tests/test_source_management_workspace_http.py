@@ -95,6 +95,28 @@ def test_foreign_selected_input_denies_before_impact_or_native_inspection(librar
 
 
 @pytest.mark.parametrize("operation", ["change", "start-new-session"])
+def test_a_repeated_request_does_not_read_the_file_again(library, monkeypatch, operation):
+    f, u = library, library.u
+    record = project(u.alice, u.ah, u.workspace_id)
+    root = f"/api/v1/sessions/{record['id']}/sources"
+    values = change_payload(u.alice, root, f.shared.id, u.ah)
+    read = []
+    original = source_management.sha256_file
+    monkeypatch.setattr(
+        source_management, "sha256_file", lambda path: read.append(path) or original(path)
+    )
+    url = f"{root}/{operation}"
+    keyless = u.alice.post(url, json=values, headers=u.ah)
+    assert keyless.status_code == 400 and read == []
+    request_headers = headers(u.ah, "source-once-" + operation)
+    first = body(u.alice.post(url, json=values, headers=request_headers))
+    assert len(read) == 1
+    again = u.alice.post(url, json=values, headers=request_headers)
+    assert body(again) == first and again.headers["Idempotency-Replayed"] == "true"
+    assert len(read) == 1
+
+
+@pytest.mark.parametrize("operation", ["change", "start-new-session"])
 def test_member_source_receipt_rechecks_scope_after_json(library, monkeypatch, operation):
     f, u = library, library.u
     record = project(u.alice, u.ah, u.workspace_id)
