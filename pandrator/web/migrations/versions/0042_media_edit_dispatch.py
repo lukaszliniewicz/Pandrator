@@ -14,10 +14,7 @@ depends_on = None
 def _indexes(connection: sa.Connection, table_name: str) -> set[str]:
     if table_name not in sa.inspect(connection).get_table_names():
         return set()
-    return {
-        str(index.get("name"))
-        for index in sa.inspect(connection).get_indexes(table_name)
-    }
+    return {str(index.get("name")) for index in sa.inspect(connection).get_indexes(table_name)}
 
 
 def upgrade() -> None:

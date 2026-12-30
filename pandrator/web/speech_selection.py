@@ -109,9 +109,7 @@ def _active_segment(
 ) -> tuple[m.GenerationPlan, m.GenerationPlanRevision, m.GenerationSegment]:
     if session.get(m.SessionRecord, session_id) is None:
         raise KeyError(session_id)
-    plan = session.scalar(
-        select(m.GenerationPlan).where(m.GenerationPlan.session_id == session_id)
-    )
+    plan = session.scalar(select(m.GenerationPlan).where(m.GenerationPlan.session_id == session_id))
     revision = session.get(m.GenerationPlanRevision, revision_id)
     if (
         plan is None
@@ -126,9 +124,7 @@ def _active_segment(
     if segment is None or segment.removed:
         raise KeyError(segment_id)
     if segment.revision != expected_revision:
-        raise RevisionConflict(
-            "The selected speech block changed. Refresh it before editing."
-        )
+        raise RevisionConflict("The selected speech block changed. Refresh it before editing.")
     return plan, revision, segment
 
 
@@ -154,12 +150,8 @@ def _current_adopted(
             selected_plan=selected_plan,
             base_signature=signature,
         )
-        if not signature_matches(
-            session, revision_id, adopted.base_signature, live=signature
-        ):
-            raise RevisionConflict(
-                "The adopted performance plan is stale after a speech edit."
-            )
+        if not signature_matches(session, revision_id, adopted.base_signature, live=signature):
+            raise RevisionConflict("The adopted performance plan is stale after a speech edit.")
     return adopted
 
 
@@ -243,12 +235,16 @@ def _candidate_markup(
         if values["start"] != 0 or values["end"] != len(text):
             raise ValueError("speech_xml requires the complete speech block range.")
         source = parse_speech_markup(
-            source_xml, expected_segment_id=segment.id,
-            expected_text=text, characters=characters,
+            source_xml,
+            expected_segment_id=segment.id,
+            expected_text=text,
+            characters=characters,
         )
         candidate = parse_speech_markup(
-            values["speech_xml"], expected_segment_id=segment.id,
-            expected_text=text, characters=characters,
+            values["speech_xml"],
+            expected_segment_id=segment.id,
+            expected_text=text,
+            characters=characters,
         )
         if candidate.boundary_after != source.boundary_after:
             raise ValueError(
@@ -326,17 +322,22 @@ def _transient_plan(
             "timing": {
                 key: provenance[key]
                 for key in (
-                    "start_ms", "end_ms", "target_duration_ms", "anchor_start_ms",
-                    "anchor_end_ms", "duration_ms", "start", "end", "budget_ms",
+                    "start_ms",
+                    "end_ms",
+                    "target_duration_ms",
+                    "anchor_start_ms",
+                    "anchor_end_ms",
+                    "duration_ms",
+                    "start",
+                    "end",
+                    "budget_ms",
                 )
                 if key in provenance
             },
         }
         raw_xml = (row.speech_plan_json or {}).get("speech_xml")
         unit["speech_xml"] = (
-            raw_xml
-            if isinstance(raw_xml, str) and raw_xml
-            else plain_speech_markup(row.id, spoken)
+            raw_xml if isinstance(raw_xml, str) and raw_xml else plain_speech_markup(row.id, spoken)
         )
         if row.id in targets:
             unit["speech_xml"] = targets[row.id]
@@ -439,8 +440,7 @@ def _resolve_state(
         runtime.get("performance_enabled") or values.get("enable_performance", False)
     )
     runtime["performance_allow_vocalizations"] = bool(
-        runtime.get("performance_allow_vocalizations")
-        or values.get("enable_vocalizations", False)
+        runtime.get("performance_allow_vocalizations") or values.get("enable_vocalizations", False)
     )
     guard = _selection_guard(
         revision_id=revision.id,
@@ -492,9 +492,7 @@ def _selection_spans(parsed, start: int, end: int) -> list[Any]:
         else:
             selected = [span for span in parsed.spans if span.start <= start < span.end]
     else:
-        selected = [
-            span for span in parsed.spans if span.start < end and span.end > start
-        ]
+        selected = [span for span in parsed.spans if span.start < end and span.end > start]
     if not selected:
         raise ValueError("The selected speech position does not overlap accepted text.")
     return selected
@@ -505,19 +503,18 @@ def _selection_current(parsed, start: int, end: int) -> dict[str, Any]:
     fields: dict[str, list[Any]] = {key: [] for key in _MIXED_FIELDS}
     for span in selected:
         speaker = (
-            "character" if span.speaker_id else
-            "narrator" if span.narrator or not span.dialogue else "dialogue"
+            "character"
+            if span.speaker_id
+            else "narrator"
+            if span.narrator or not span.dialogue
+            else "dialogue"
         )
         fields["speaker"].append((speaker, span.speaker_id))
         fields["voice"].append(span.voice)
-        fields["voice_category"].append(
-            span.voice_category if speaker == "dialogue" else None
-        )
+        fields["voice_category"].append(span.voice_category if speaker == "dialogue" else None)
         for field in _DELIVERY_FIELDS:
             value = span.delivery.get(field)
-            fields[field].append(
-                value if field == "emotion_intensity" else value or ""
-            )
+            fields[field].append(value if field == "emotion_intensity" else value or "")
     mixed = [key for key in _MIXED_FIELDS if len(set(fields[key])) > 1]
     common_speaker = fields["speaker"][0] if "speaker" not in mixed else ("mixed", None)
     return {
@@ -526,8 +523,7 @@ def _selection_current(parsed, start: int, end: int) -> dict[str, Any]:
         "voice_category": fields["voice_category"][0] if "voice_category" not in mixed else None,
         "voice": fields["voice"][0] if "voice" not in mixed else None,
         "delivery": {
-            field: fields[field][0] if field not in mixed else None
-            for field in _DELIVERY_FIELDS
+            field: fields[field][0] if field not in mixed else None for field in _DELIVERY_FIELDS
         },
         "mixed_fields": mixed,
     }
@@ -542,11 +538,15 @@ def get_speech_selection_context(
     """Inspect effective authored directions without creating an edit candidate."""
 
     model = (
-        request if isinstance(request, SpeechSelectionContextRequest)
+        request
+        if isinstance(request, SpeechSelectionContextRequest)
         else SpeechSelectionContextRequest.model_validate(request)
     )
     plan, revision, segment = _active_segment(
-        session, session_id, model.revision_id, model.segment_id,
+        session,
+        session_id,
+        model.revision_id,
+        model.segment_id,
         model.expected_segment_revision,
     )
     text = str(segment.optimized_text or segment.text or "")
@@ -557,33 +557,37 @@ def get_speech_selection_context(
     controls = get_generation_controls(session, session_id)
     characters = deepcopy(controls.get("characters") or [])
     signature = plan_signature(session, revision.id)
-    adopted = _current_adopted(
-        session, revision.id, signature, selected_plan=plan
-    )
-    annotations = (
-        performance_entries.annotations(session, adopted, [segment.id])
-        if adopted
-        else {}
-    )
+    adopted = _current_adopted(session, revision.id, signature, selected_plan=plan)
+    annotations = performance_entries.annotations(session, adopted, [segment.id]) if adopted else {}
     adopted_record = annotations.get(segment.id) if adopted else None
     legacy = bool(
-        adopted_record and not record_markup(adopted_record) and (
+        adopted_record
+        and not record_markup(adopted_record)
+        and (
             any((adopted_record.get("delivery") or {}).values())
-            or adopted_record.get("spans") or adopted_record.get("events")
+            or adopted_record.get("spans")
+            or adopted_record.get("events")
         )
     )
     if legacy:
         raw_xml = (segment.speech_plan_json or {}).get("speech_xml")
-        source_xml = raw_xml if isinstance(raw_xml, str) and raw_xml else plain_speech_markup(segment.id, text)
+        source_xml = (
+            raw_xml
+            if isinstance(raw_xml, str) and raw_xml
+            else plain_speech_markup(segment.id, text)
+        )
     else:
         source_xml = _source_markup(segment, adopted_record, characters, text)
     parsed = parse_speech_markup(
-        source_xml, expected_segment_id=segment.id, expected_text=text,
+        source_xml,
+        expected_segment_id=segment.id,
+        expected_text=text,
         characters=characters,
     )
     current = _selection_current(parsed, model.start, model.end)
     selected_ids = {
-        span.speaker_id for span in _selection_spans(parsed, model.start, model.end)
+        span.speaker_id
+        for span in _selection_spans(parsed, model.start, model.end)
         if span.speaker_id
     }
     inherited_characters = []
@@ -600,15 +604,17 @@ def get_speech_selection_context(
             }
         )
     workspace = _service(services, "workspace_settings")
-    resolved, _ = workspace.resolve_in_session(
-        session, session_id, sections=["audio", "tts"]
-    )
+    resolved, _ = workspace.resolve_in_session(session, session_id, sections=["audio", "tts"])
     runtime = _runtime_settings(resolved)
     try:
         preview = preview_speech_segment_in_session(
-            services, session, session_id,
-            revision_id=revision.id, segment_id=segment.id,
-            _resolved_settings=resolved, _controls=controls,
+            services,
+            session,
+            session_id,
+            revision_id=revision.id,
+            segment_id=segment.id,
+            _resolved_settings=resolved,
+            _controls=controls,
             _plan_reads=PlanReads(
                 session_id=session_id,
                 plan=plan,
@@ -632,21 +638,24 @@ def get_speech_selection_context(
         "revision_id": revision.id,
         "segment_id": segment.id,
         "segment_revision": segment.revision,
-        "selection": {"start": model.start, "end": model.end,
-                      "text": text[model.start:model.end]},
+        "selection": {
+            "start": model.start,
+            "end": model.end,
+            "text": text[model.start : model.end],
+        },
         "locked": bool((adopted_record or {}).get("locked")),
         "editable": not legacy,
         "edit_blocked_reason": (
             "This block has legacy structured directions that cannot be edited as speech XML."
-            if legacy else None
+            if legacy
+            else None
         ),
         "current": current,
         "speech_xml": None if legacy else parsed.xml,
         "markup_reference": speech_markup_reference(),
         "inherited": {
             "general_direction": str(
-                runtime.get("generation_prompt")
-                or runtime.get("openai_audio_instructions") or ""
+                runtime.get("generation_prompt") or runtime.get("openai_audio_instructions") or ""
             ).strip(),
             "characters": inherited_characters,
         },
@@ -780,9 +789,7 @@ def apply_speech_selection(
         workspace = _service(services, "workspace_settings")
         current = workspace.get_in_session(session, session_id, "tts")
         needed = {
-            key: value
-            for key, value in patch.items()
-            if current["effective"].get(key) is not True
+            key: value for key, value in patch.items() if current["effective"].get(key) is not True
         }
         if needed:
             workspace.patch_in_session(

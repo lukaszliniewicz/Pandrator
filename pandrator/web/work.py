@@ -73,8 +73,7 @@ def _bounded_json(value: Any, *, depth: int = 0) -> Any:
     if isinstance(value, dict):
         items = list(value.items())
         bounded = {
-            str(key)[:160]: _bounded_json(child, depth=depth + 1)
-            for key, child in items[:50]
+            str(key)[:160]: _bounded_json(child, depth=depth + 1) for key, child in items[:50]
         }
         if len(items) > 50:
             bounded["_truncated"] = len(items) - 50
@@ -263,9 +262,7 @@ class WorkService:
     ) -> WorkView:
         state = _work_state(job.status)
         safe_detail = (
-            self.redactor.redact(job.progress_detail)[:2_000]
-            if job.progress_detail
-            else None
+            self.redactor.redact(job.progress_detail)[:2_000] if job.progress_detail else None
         )
         # Older succeeded jobs can retain fields from a previous failed attempt.
         if state == "succeeded" and job.progress_detail == (
@@ -282,8 +279,12 @@ class WorkService:
                 source_result = {
                     key: source_result[key]
                     for key in (
-                        "revision", "can_purge", "owned_file_count", "owned_bytes",
-                        "retained_shared_count", "scheduled_delete_at",
+                        "revision",
+                        "can_purge",
+                        "owned_file_count",
+                        "owned_bytes",
+                        "retained_shared_count",
+                        "scheduled_delete_at",
                     )
                     if key in source_result
                 }
@@ -292,7 +293,8 @@ class WorkService:
             result = _bounded_json(self.redactor.redact_value(source_result))
         target_session_id = (
             str((job.payload_json or {}).get("target_session_id") or "") or None
-            if str(job.kind).startswith("maintenance.session_purge") else None
+            if str(job.kind).startswith("maintenance.session_purge")
+            else None
         )
         if purge_claimed is None and job.kind == "maintenance.session_purge" and target_session_id:
             with self.queue.database.session() as session:
@@ -301,14 +303,8 @@ class WorkService:
         error = None
         if state != "succeeded" and (job.error_code or job.error_message):
             error = WorkError(
-                code=(
-                    self.redactor.redact(job.error_code)[:160]
-                    if job.error_code
-                    else None
-                ),
-                message=self.redactor.redact(job.error_message or "The work failed.")[
-                    :2_000
-                ],
+                code=(self.redactor.redact(job.error_code)[:160] if job.error_code else None),
+                message=self.redactor.redact(job.error_message or "The work failed.")[:2_000],
             )
         return WorkView(
             id=job.id,
@@ -321,14 +317,26 @@ class WorkService:
             detail=safe_detail,
             cancellable=state not in TERMINAL_STATES and not purge_claimed,
             poll_after_ms=(
-                max(1_500, min(60_000, round((as_utc(job.available_at) - utcnow()).total_seconds() * 1000)))
-                if state == "queued" and job.error_code == "storage_pressure" and job.available_at is not None
-                else 0 if state in TERMINAL_STATES else 750 if state == "running" else 1_500
+                max(
+                    1_500,
+                    min(
+                        60_000, round((as_utc(job.available_at) - utcnow()).total_seconds() * 1000)
+                    ),
+                )
+                if state == "queued"
+                and job.error_code == "storage_pressure"
+                and job.available_at is not None
+                else 0
+                if state in TERMINAL_STATES
+                else 750
+                if state == "running"
+                else 1_500
             ),
             result_summary=result,
             external_effect=(
                 self.redactor.redact_value(voice_provider_effect_summary(job.external_effect_json))
-                if job.kind in {"voice.publish", "voice.unpublish", "voice.google_design"} else None
+                if job.kind in {"voice.publish", "voice.unpublish", "voice.google_design"}
+                else None
             ),
             error=error,
             created_at=as_utc(job.created_at) if job.created_at is not None else None,
@@ -402,9 +410,7 @@ class WorkService:
         if total < 1 or synthesized <= 0:
             return None
         # A reclaimed job measures its pace from this attempt's own start.
-        started_at = _stored_moment(source.get("attempt_started_at")) or as_utc(
-            job.started_at
-        )
+        started_at = _stored_moment(source.get("attempt_started_at")) or as_utc(job.started_at)
         elapsed = (utcnow() - started_at).total_seconds()
         if elapsed <= 0:
             return None
@@ -492,9 +498,7 @@ class WorkService:
             position = positions.get(job.id, 1)
             available = job.available_at is not None and as_utc(job.available_at) > now
             if available:
-                views[job.id] = WorkQueueView(
-                    position=position, lane=lane, reason="scheduled"
-                )
+                views[job.id] = WorkQueueView(position=position, lane=lane, reason="scheduled")
                 continue
             # The same rule as the claim fence: a beside job (evidence) waits
             # only for another beside job in its session.
@@ -504,10 +508,7 @@ class WorkService:
                     for row in running
                     if row.session_id is not None
                     and row.session_id == job.session_id
-                    and (
-                        str(job.kind) not in beside_kinds
-                        or str(row.kind) in beside_kinds
-                    )
+                    and (str(job.kind) not in beside_kinds or str(row.kind) in beside_kinds)
                 ),
                 None,
             )
@@ -556,9 +557,7 @@ class WorkService:
                 )
                 continue
             # Nothing observed is holding it: the worker has not reached it yet.
-            views[job.id] = WorkQueueView(
-                position=position, lane=lane, reason="worker_busy"
-            )
+            views[job.id] = WorkQueueView(position=position, lane=lane, reason="worker_busy")
         return views
 
     def _blocker(self, row: Any) -> WorkQueueBlocker:
@@ -620,9 +619,7 @@ class WorkService:
 
         bounded_limit = max(1, min(int(limit), 100))
         kind_filter = {str(value).strip() for value in kinds if str(value).strip()}
-        state_filter = {
-            _work_state(str(value)) for value in states if str(value).strip()
-        }
+        state_filter = {_work_state(str(value)) for value in states if str(value).strip()}
         normalized_status = func.lower(
             func.trim(func.coalesce(func.nullif(Job.status, ""), "queued"))
         )
@@ -665,21 +662,24 @@ class WorkService:
         if state_filter:
             statement = statement.where(public_state.in_(state_filter))
         if context is not None:
-            statement = statement.where(
-                job_visibility_clause(session, context)
-            )
+            statement = statement.where(job_visibility_clause(session, context))
         statement = statement.order_by(Job.created_at.desc()).limit(bounded_limit)
 
         with session.no_autoflush:
             jobs = session.scalars(statement).all()
             claimed_targets = self._purge_claimed_targets_in_session(session, jobs)
-            cancellation = {
-                row[0]: bool(row[1])
-                for row in session.execute(
-                    select(Job.id, job_cancellation_clause(session, context))
-                    .where(Job.id.in_([job.id for job in jobs]))
-                )
-            } if context is not None and jobs else {}
+            cancellation = (
+                {
+                    row[0]: bool(row[1])
+                    for row in session.execute(
+                        select(Job.id, job_cancellation_clause(session, context)).where(
+                            Job.id.in_([job.id for job in jobs])
+                        )
+                    )
+                }
+                if context is not None and jobs
+                else {}
+            )
             queues = self._queue_views(session, jobs, context=context)
             views = [
                 self._project(
@@ -722,13 +722,9 @@ class WorkService:
         )
 
     @staticmethod
-    def _purge_claimed_targets_in_session(
-        session: Session, jobs: Sequence[Job]
-    ) -> set[str]:
+    def _purge_claimed_targets_in_session(session: Session, jobs: Sequence[Job]) -> set[str]:
         purge_payload_ids = [
-            job.id
-            for job in jobs
-            if str(job.kind).startswith("maintenance.session_purge")
+            job.id for job in jobs if str(job.kind).startswith("maintenance.session_purge")
         ]
         if purge_payload_ids:
             session.scalars(
@@ -757,21 +753,19 @@ class WorkService:
         job = self.queue.get(job_id)
         return self._project(job, queue=self._queue_for_job(job))
 
-    def get_in_session(
-        self, session: Session, context: AccessContext, job_id: str
-    ) -> WorkView:
+    def get_in_session(self, session: Session, context: AccessContext, job_id: str) -> WorkView:
         job = self.diagnostic_get_in_session(session, context, job_id)
         view = self.project_job_in_session(session, job, context=context)
         with session.no_autoflush:
             may_cancel = session.scalar(
-                select(job_cancellation_clause(session, context)).select_from(Job).where(Job.id == job_id)
+                select(job_cancellation_clause(session, context))
+                .select_from(Job)
+                .where(Job.id == job_id)
             )
         view.cancellable = view.cancellable and bool(may_cancel)
         return view
 
-    def project_job(
-        self, job: Job, *, context: AccessContext | None = None
-    ) -> WorkView:
+    def project_job(self, job: Job, *, context: AccessContext | None = None) -> WorkView:
         """Project a job already loaded in the caller's transaction.
 
         A receipt returned to a caller must pass that caller's ``context``, so
@@ -811,9 +805,7 @@ class WorkService:
             )
             journal_state = (
                 session.scalar(
-                    select(SessionPurge.state).where(
-                        SessionPurge.session_id == target_session_id
-                    )
+                    select(SessionPurge.state).where(SessionPurge.session_id == target_session_id)
                 )
                 if job.kind == "maintenance.session_purge" and target_session_id
                 else None
@@ -933,7 +925,10 @@ class WorkService:
     # still pass through this facade so all queue-facing HTTP reads have one
     # application boundary while the new /work API stays payload-free.
     def waiting_for_jobs_in_session(
-        self, session: Session, context: AccessContext, records: list[Job],
+        self,
+        session: Session,
+        context: AccessContext,
+        records: list[Job],
     ) -> dict[str, dict[str, Any]]:
         visibility = job_visibility_clause(session, context)
         return self.queue.waiting_for_jobs_in_session(session, records, visibility=visibility)
@@ -949,16 +944,12 @@ class WorkService:
     ) -> list[Job]:
         bounded_limit = max(1, min(int(limit), 500))
         with session.no_autoflush:
-            statement = select(Job).where(
-                job_visibility_clause(session, context)
-            )
+            statement = select(Job).where(job_visibility_clause(session, context))
             if session_id is not None:
                 statement = statement.where(Job.session_id == session_id)
             if kind is not None:
                 statement = statement.where(Job.kind == kind)
-            statement = statement.order_by(
-                Job.created_at.desc(), Job.id.asc()
-            ).limit(bounded_limit)
+            statement = statement.order_by(Job.created_at.desc(), Job.id.asc()).limit(bounded_limit)
             return list(session.scalars(statement).all())
 
     def diagnostic_get_in_session(
@@ -991,4 +982,3 @@ class WorkService:
             )
         events.reverse()
         return events
-

@@ -30,18 +30,22 @@ def test_permanent_delete_requires_explicit_confirmation_and_preview_token():
     )
     assert valid.session_id == "session"
     with pytest.raises(ValidationError):
-        DeleteSessionPermanentlyInput.model_validate({
-            "session_id": "s",
-            "expected_revision": 4,
-            "impact_token": "a" * 64,
-        })
+        DeleteSessionPermanentlyInput.model_validate(
+            {
+                "session_id": "s",
+                "expected_revision": 4,
+                "impact_token": "a" * 64,
+            }
+        )
     with pytest.raises(ValidationError):
-        DeleteSessionPermanentlyInput.model_validate({
-            "session_id": "s",
-            "expected_revision": 4,
-            "impact_token": "a" * 64,
-            "confirm": False,
-        })
+        DeleteSessionPermanentlyInput.model_validate(
+            {
+                "session_id": "s",
+                "expected_revision": 4,
+                "impact_token": "a" * 64,
+                "confirm": False,
+            }
+        )
     with pytest.raises(ValidationError):
         DeleteSessionPermanentlyInput(
             session_id="s",
@@ -69,17 +73,13 @@ def test_purge_and_policy_client_routes_preserve_preconditions():
     client._request_json = Mock(return_value={"state": "complete"})
 
     client.preview_session_deletion("session/a")
-    assert client._request_json.call_args.args == (
-        "/api/v1/sessions/session%2Fa/purge-preview",
-    )
+    assert client._request_json.call_args.args == ("/api/v1/sessions/session%2Fa/purge-preview",)
     assert client._request_json.call_args.kwargs == {
         "request_timeout_seconds": 300.0,
         "request_timeout_limit_seconds": 1200.0,
     }
 
-    client.delete_session_permanently(
-        "session/a", expected_revision=9, impact_token="b" * 64
-    )
+    client.delete_session_permanently("session/a", expected_revision=9, impact_token="b" * 64)
     args, kwargs = client._request_json.call_args
     assert args == ("/api/v1/sessions/session%2Fa/purge",)
     assert kwargs == {
@@ -111,9 +111,7 @@ def test_purge_client_preserves_a_larger_configured_timeout_and_other_routes():
         "request_timeout_limit_seconds": 1200.0,
     }
 
-    client.delete_session_permanently(
-        "session", expected_revision=7, impact_token="d" * 64
-    )
+    client.delete_session_permanently("session", expected_revision=7, impact_token="d" * 64)
     assert client._request_json.call_args.kwargs == {
         "method": "POST",
         "body": {"expected_revision": 7, "impact_token": "d" * 64},
@@ -155,9 +153,10 @@ def test_purge_tools_pass_through_backend_state_and_strip_mcp_confirmation():
     application.delete_session_permanently.assert_called_once_with(
         "s", expected_revision=3, impact_token="c" * 64
     )
-    assert get_session_trash_policy(
-        runtime, GetSessionTrashPolicyInput()
-    ).result == {"revision": 0, "days": None}
+    assert get_session_trash_policy(runtime, GetSessionTrashPolicyInput()).result == {
+        "revision": 0,
+        "days": None,
+    }
     assert update_session_trash_policy(
         runtime, UpdateSessionTrashPolicyInput(expected_revision=0, days=30)
     ).result == {"revision": 1, "days": 30}

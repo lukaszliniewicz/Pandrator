@@ -66,9 +66,7 @@ class _SingleCredentialBackend:
 
     def resolve(self, reference: CredentialReference) -> SecretValue:
         if reference.reference != self.reference:
-            raise CredentialResolutionError(
-                "The in-memory enrollment credential is unavailable."
-            )
+            raise CredentialResolutionError("The in-memory enrollment credential is unavailable.")
         return self.value
 
 
@@ -78,9 +76,7 @@ def _observe_application_identity(
     reference: CredentialReference,
     raw_token: str,
 ) -> TargetIdentityExpectation:
-    updated_profile = profile.model_copy(
-        update={"application_credential": reference}
-    )
+    updated_profile = profile.model_copy(update={"application_credential": reference})
     registry = TargetRegistry((updated_profile,))
     resolver = CredentialResolver(
         (
@@ -100,9 +96,7 @@ def _observe_application_identity(
         application_instance_id=str(payload.get("instance_id") or ""),
         canonical_application_origin=str(payload.get("canonical_origin") or ""),
         manager_instance_id=(
-            str(payload["manager_instance_id"])
-            if payload.get("manager_instance_id")
-            else None
+            str(payload["manager_instance_id"]) if payload.get("manager_instance_id") else None
         ),
     )
 
@@ -132,9 +126,7 @@ class EnrollmentSummary:
             "credential_backend": self.credential_backend,
             "browser_flow": self.browser_flow,
             "credential_rotated": self.credential_rotated,
-            "next_step": (
-                "After a login, restart the MCP server so it uses the new credential."
-            ),
+            "next_step": ("After a login, restart the MCP server so it uses the new credential."),
         }
 
 
@@ -163,9 +155,7 @@ class ManagerEnrollmentSummary:
             "credential_backend": self.credential_backend,
             "browser_flow": self.browser_flow,
             "credential_rotated": self.credential_rotated,
-            "next_step": (
-                "After a login, restart the MCP server so it uses the new credential."
-            ),
+            "next_step": ("After a login, restart the MCP server so it uses the new credential."),
         }
 
 
@@ -176,9 +166,7 @@ class _CallbackHandler(BaseHTTPRequestHandler):
             self.send_error(404)
             return
         server = cast(_CallbackServer, self.server)
-        server.authorization_response = (
-            f"http://127.0.0.1:{server.server_port}{self.path}"
-        )
+        server.authorization_response = f"http://127.0.0.1:{server.server_port}{self.path}"
         body = (
             b"<!doctype html><title>Pandrator enrollment</title>"
             b"<h1>Enrollment received</h1>"
@@ -216,24 +204,16 @@ def _validate_token_response(
     access_token = str(payload.get("access_token") or "")
     returned_client = str(payload.get("client_id") or "")
     subject = str(payload.get("subject") or "")
-    target_instance_id = str(
-        payload.get("target_instance_id") or ""
-    )
+    target_instance_id = str(payload.get("target_instance_id") or "")
     try:
-        canonical_origin = normalize_origin(
-            str(payload.get("canonical_origin") or "")
-        )
+        canonical_origin = normalize_origin(str(payload.get("canonical_origin") or ""))
     except PandratorMcpError as error:
         raise PandratorMcpError(
             "target_identity_mismatch",
             "The enrollment response contains an invalid target origin.",
         ) from error
     returned_scopes = tuple(
-        sorted(
-            value
-            for value in str(payload.get("scope") or "").split()
-            if value
-        )
+        sorted(value for value in str(payload.get("scope") or "").split() if value)
     )
     if (
         token_type.lower() != "bearer"
@@ -246,8 +226,7 @@ def _validate_token_response(
     ):
         raise PandratorMcpError(
             "target_identity_mismatch",
-            "The enrollment response did not match the requested target, "
-            "client, or scopes.",
+            "The enrollment response did not match the requested target, client, or scopes.",
         )
     expires_in = payload.get("expires_in")
     expires_at = None
@@ -284,14 +263,12 @@ def enroll_target(
 
     if profile.mode == TargetMode.LOCAL_MANAGED:
         raise ValueError(
-            "Local managed targets use Manager bootstrap and do not require "
-            "remote enrollment."
+            "Local managed targets use Manager bootstrap and do not require remote enrollment."
         )
     client_id = str(profile.automation_client_id or "")
     if not client_id:
         raise ValueError(
-            "This profile has no automation client ID; re-add or update it "
-            "before enrollment."
+            "This profile has no automation client ID; re-add or update it before enrollment."
         )
     stored = profile.application_credential
     if stored is not None and stored.backend == credential_backend:
@@ -299,16 +276,10 @@ def enroll_target(
         credential_reference = credential_reference or stored.reference
     reference = CredentialReference(
         backend=credential_backend,
-        reference=(
-            credential_reference
-            or f"target:{client_id}:application"
-        ),
+        reference=(credential_reference or f"target:{client_id}:application"),
         audience="application",
     )
-    if (
-        profile.application_credential is not None
-        and profile.application_credential != reference
-    ):
+    if profile.application_credential is not None and profile.application_credential != reference:
         raise ValueError(
             "Changing an enrolled credential reference can orphan the old "
             "secret. Run target logout first or reuse the existing reference."
@@ -331,9 +302,7 @@ def enroll_target(
         redirect_uri = TTY_REDIRECT_URI
     else:
         callback_server = _CallbackServer()
-        redirect_uri = (
-            f"http://127.0.0.1:{callback_server.server_port}/callback"
-        )
+        redirect_uri = f"http://127.0.0.1:{callback_server.server_port}/callback"
         callback_thread = threading.Thread(
             target=callback_server.serve_forever,
             name="pandrator-mcp-oauth-callback",
@@ -369,13 +338,8 @@ def enroll_target(
         if target.application.proxy_origin
         else {}
     )
-    authorization_endpoint = (
-        f"{target.application.origin}"
-        "/api/v1/auth/automation/authorize"
-    )
-    token_endpoint = (
-        f"{target.application.origin}/api/v1/auth/automation/token"
-    )
+    authorization_endpoint = f"{target.application.origin}/api/v1/auth/automation/authorize"
+    token_endpoint = f"{target.application.origin}/api/v1/auth/automation/token"
     authorization_url, returned_state = oauth.create_authorization_url(
         authorization_endpoint,
         state=state,
@@ -410,9 +374,7 @@ def enroll_target(
                     "Timed out waiting for the trusted browser callback.",
                     retryable=True,
                 )
-            authorization_response = str(
-                callback_server.authorization_response or ""
-            )
+            authorization_response = str(callback_server.authorization_response or "")
         try:
             token = oauth.fetch_token(
                 token_endpoint,
@@ -451,9 +413,7 @@ def enroll_target(
             observed = TargetIdentityExpectation(
                 application_instance_id=instance_id,
                 canonical_application_origin=target.application.origin,
-                manager_instance_id=(
-                    profile.expected_identity.manager_instance_id
-                ),
+                manager_instance_id=(profile.expected_identity.manager_instance_id),
             )
         identity = merge_identity_pin(
             profile.expected_identity,
@@ -483,9 +443,7 @@ def enroll_target(
             expires_at=expires_at,
             credential_backend=reference.backend,
             browser_flow=not headless,
-            credential_rotated=(
-                profile.application_credential is not None
-            ),
+            credential_rotated=(profile.application_credential is not None),
         )
     finally:
         if callback_server is not None:
@@ -524,18 +482,13 @@ def enroll_manager_recovery(
 ) -> ManagerEnrollmentSummary:
     """Enroll the separate HTTPS Manager-recovery audience."""
 
-    client_id = str(
-        profile.manager_automation_client_id or uuid.uuid4()
-    )
+    client_id = str(profile.manager_automation_client_id or uuid.uuid4())
     stored = profile.manager_recovery_credential
     if stored is not None and stored.backend == credential_backend:
         credential_reference = credential_reference or stored.reference
     reference = CredentialReference(
         backend=credential_backend,
-        reference=(
-            credential_reference
-            or f"target:{client_id}:manager-recovery"
-        ),
+        reference=(credential_reference or f"target:{client_id}:manager-recovery"),
         audience="manager_recovery",
     )
     if (
@@ -550,28 +503,21 @@ def enroll_manager_recovery(
     target = binding.resolve()
     endpoint = target.manager_recovery
     if endpoint is None:
-        raise ValueError(
-            "This target has no Manager recovery origin."
-        )
+        raise ValueError("This target has no Manager recovery origin.")
     if endpoint.scheme != "https":
         raise PandratorMcpError(
             "network_policy_denied",
             "Manager recovery enrollment requires authenticated HTTPS.",
         )
     selected_scopes = tuple(dict.fromkeys(scopes))
-    if (
-        not selected_scopes
-        or set(selected_scopes) - MANAGER_RECOVERY_SCOPES
-    ):
+    if not selected_scopes or set(selected_scopes) - MANAGER_RECOVERY_SCOPES:
         raise ValueError(
             "Manager recovery scopes must be selected from manager.read, "
             "manager.runtime, and manager.mutate."
         )
     application = ApplicationClient(binding, credentials)
     application_identity = application.identity()
-    application_instance_id = str(
-        application_identity.get("instance_id") or ""
-    )
+    application_instance_id = str(application_identity.get("instance_id") or "")
     if not application_instance_id:
         raise PandratorMcpError(
             "target_identity_mismatch",
@@ -599,9 +545,7 @@ def enroll_manager_recovery(
         redirect_uri = MANAGER_TTY_REDIRECT_URI
     else:
         callback_server = _CallbackServer()
-        redirect_uri = (
-            f"http://127.0.0.1:{callback_server.server_port}/callback"
-        )
+        redirect_uri = f"http://127.0.0.1:{callback_server.server_port}/callback"
         callback_thread = threading.Thread(
             target=callback_server.serve_forever,
             name="pandrator-mcp-manager-callback",
@@ -611,9 +555,7 @@ def enroll_manager_recovery(
     state = generate_token(48)
     code_verifier = generate_token(64)
     challenge = create_s256_code_challenge(code_verifier)
-    identity_url = (
-        f"{endpoint.origin}/v1/automation/identity"
-    )
+    identity_url = f"{endpoint.origin}/v1/automation/identity"
     token_url = f"{endpoint.origin}/v1/automation/token"
     try:
         identity_status = 0
@@ -641,27 +583,21 @@ def enroll_manager_recovery(
         if (
             identity_status != 200
             or not isinstance(identity_payload, dict)
-            or identity_payload.get("service")
-            != "pandrator-manager"
+            or identity_payload.get("service") != "pandrator-manager"
             or not identity_payload.get("automation_enabled")
-            or identity_payload.get("canonical_recovery_origin")
-            != endpoint.origin
+            or identity_payload.get("canonical_recovery_origin") != endpoint.origin
         ):
             raise PandratorMcpError(
                 "target_identity_mismatch",
                 "The configured recovery endpoint does not expose compatible Manager automation.",
             )
-        manager_instance_id = str(
-            identity_payload.get("manager_instance_id") or ""
-        )
+        manager_instance_id = str(identity_payload.get("manager_instance_id") or "")
         if not manager_instance_id:
             raise PandratorMcpError(
                 "target_identity_mismatch",
                 "The Manager recovery identity omitted its stable instance ID.",
             )
-        expected_manager = (
-            profile.expected_identity.manager_instance_id
-        )
+        expected_manager = profile.expected_identity.manager_instance_id
         if expected_manager and not hmac.compare_digest(
             expected_manager,
             manager_instance_id,
@@ -673,31 +609,20 @@ def enroll_manager_recovery(
         query = urlencode(
             {
                 "client_id": client_id,
-                "client_name": (
-                    profile.manager_automation_client_name
-                ),
+                "client_name": (profile.manager_automation_client_name),
                 "subject": profile.enrolled_subject or "owner",
                 "application_instance_id": application_instance_id,
-                "canonical_application_origin": (
-                    target.application.origin
-                ),
+                "canonical_application_origin": (target.application.origin),
                 "canonical_recovery_origin": endpoint.origin,
                 "scope": " ".join(selected_scopes),
-                "expires_in_seconds": (
-                    max(1, min(int(expires_in_days), 30))
-                    * 24
-                    * 60
-                    * 60
-                ),
+                "expires_in_seconds": (max(1, min(int(expires_in_days), 30)) * 24 * 60 * 60),
                 "code_challenge": challenge,
                 "code_challenge_method": "S256",
                 "redirect_uri": redirect_uri,
                 "state": state,
             }
         )
-        authorization_url = (
-            f"{endpoint.origin}/v1/automation/authorize?{query}"
-        )
+        authorization_url = f"{endpoint.origin}/v1/automation/authorize?{query}"
         _present_authorization_url(
             "Open this trusted Manager recovery authorization URL "
             "in an already authorized recovery browser:",
@@ -719,17 +644,11 @@ def enroll_manager_recovery(
                     "Timed out waiting for the Manager recovery browser callback.",
                     retryable=True,
                 )
-            authorization_response = str(
-                callback_server.authorization_response or ""
-            )
+            authorization_response = str(callback_server.authorization_response or "")
         parsed = urlsplit(authorization_response)
         parameters = parse_qs(parsed.query)
-        returned_state = str(
-            (parameters.get("state") or [""])[0]
-        )
-        grant_code = str(
-            (parameters.get("code") or [""])[0]
-        )
+        returned_state = str((parameters.get("state") or [""])[0])
+        grant_code = str((parameters.get("code") or [""])[0])
         if (
             not hmac.compare_digest(returned_state, state)
             or not grant_code
@@ -776,33 +695,19 @@ def enroll_manager_recovery(
             )
         supplied_principal = token_payload.get("principal")
         principal = supplied_principal if isinstance(supplied_principal, dict) else {}
-        returned_scopes = tuple(
-            sorted(
-                str(item)
-                for item in principal.get("scopes", []) or []
-            )
-        )
-        access_token = str(
-            token_payload.get("access_token") or ""
-        )
+        returned_scopes = tuple(sorted(str(item) for item in principal.get("scopes", []) or []))
+        access_token = str(token_payload.get("access_token") or "")
         if (
             token_status != 200
-            or token_payload.get("audience")
-            != "pandrator-manager-recovery"
-            or str(token_payload.get("token_type") or "").lower()
-            != "bearer"
+            or token_payload.get("audience") != "pandrator-manager-recovery"
+            or str(token_payload.get("token_type") or "").lower() != "bearer"
             or not access_token.startswith("mrt_")
             or principal.get("client_id") != client_id
-            or principal.get("manager_instance_id")
-            != manager_instance_id
-            or principal.get("application_instance_id")
-            != application_instance_id
-            or principal.get("canonical_recovery_origin")
-            != endpoint.origin
-            or principal.get("canonical_application_origin")
-            != target.application.origin
-            or returned_scopes
-            != tuple(sorted(selected_scopes))
+            or principal.get("manager_instance_id") != manager_instance_id
+            or principal.get("application_instance_id") != application_instance_id
+            or principal.get("canonical_recovery_origin") != endpoint.origin
+            or principal.get("canonical_application_origin") != target.application.origin
+            or returned_scopes != tuple(sorted(selected_scopes))
         ):
             raise PandratorMcpError(
                 "target_identity_mismatch",
@@ -825,9 +730,7 @@ def enroll_manager_recovery(
             manager_recovery_credential=reference,
             automation_client_id=client_id,
             requested_scopes=selected_scopes,
-            enrolled_subject=str(
-                principal.get("subject") or "owner"
-            ),
+            enrolled_subject=str(principal.get("subject") or "owner"),
             credential_expires_at=expires_at or None,
         )
         return ManagerEnrollmentSummary(
@@ -840,9 +743,7 @@ def enroll_manager_recovery(
             expires_at=expires_at,
             credential_backend=reference.backend,
             browser_flow=not headless,
-            credential_rotated=(
-                profile.manager_recovery_credential is not None
-            ),
+            credential_rotated=(profile.manager_recovery_credential is not None),
         )
     finally:
         if callback_server is not None:

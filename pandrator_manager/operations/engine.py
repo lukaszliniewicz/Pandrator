@@ -76,10 +76,7 @@ class _TaskProgress:
             weights[record.task.id]
             for record in records
             if record.task.id != task_id
-            and (
-                record.state == TaskState.SUCCEEDED
-                or record.task.component_id in left_out
-            )
+            and (record.state == TaskState.SUCCEEDED or record.task.component_id in left_out)
         )
         self.base = done / total
         self.share = weights.get(task_id, 1) / total
@@ -148,10 +145,7 @@ class _TaskProgress:
             bounded_detail = detail[:300] if detail else None
             activity = (
                 fraction is not None
-                and (
-                    self._last_fraction is None
-                    or fraction > self._last_fraction
-                )
+                and (self._last_fraction is None or fraction > self._last_fraction)
             ) or bounded_detail != self._last_detail
             if fraction is not None:
                 self._last_fraction = max(
@@ -268,9 +262,7 @@ class OperationEngine:
         service_spec_factory=None,
         release_authority: ReleaseAuthority | None = None,
         lifecycle_lock: RLockType | None = None,
-        manager_handoff_callback: (
-            Callable[[OperationTaskContext, dict], None] | None
-        ) = None,
+        manager_handoff_callback: (Callable[[OperationTaskContext, dict], None] | None) = None,
         fault_injector=None,
     ) -> None:
         self.context = context
@@ -283,9 +275,7 @@ class OperationEngine:
         # The daemon passes ManagerApplication's lock here so durable
         # maintenance cannot interleave with direct runtime mutations.  A
         # private default keeps standalone/test callers backwards compatible.
-        self.lifecycle_lock = (
-            lifecycle_lock if lifecycle_lock is not None else threading.RLock()
-        )
+        self.lifecycle_lock = lifecycle_lock if lifecycle_lock is not None else threading.RLock()
         self.manager_handoff_callback = manager_handoff_callback
         self.fault_injector = fault_injector
         self._queue: queue.Queue[str | None] = queue.Queue()
@@ -439,9 +429,7 @@ class OperationEngine:
                 # This check is deliberately inside the existing rollback
                 # boundary.  A manager operation is durable before the app
                 # check, so any refusal leaves no task execution behind.
-                ensure_application_quiescent_for_model_maintenance(
-                    self.context.layout
-                )
+                ensure_application_quiescent_for_model_maintenance(self.context.layout)
             for original_record in task_records:
                 current_records = self.store.operation_tasks(operation.id)
                 task_record = next(
@@ -477,14 +465,11 @@ class OperationEngine:
                 results[task_record.task.id] = completed_record.result
                 execution.prior_results = results
                 self._update_progress(operation, task_records)
-                if (
-                    completed_record.result.get("manager_handoff_pending")
-                    or completed_record.result.get("external_handoff_pending")
-                ):
+                if completed_record.result.get(
+                    "manager_handoff_pending"
+                ) or completed_record.result.get("external_handoff_pending"):
                     if self.manager_handoff_callback is None:
-                        raise RuntimeError(
-                            "Manager handoff coordination is unavailable."
-                        )
+                        raise RuntimeError("Manager handoff coordination is unavailable.")
                     operation.state = OperationState.HANDOFF_PENDING
                     operation.current_task_id = task_record.task.id
                     operation.updated_at = self._now()
@@ -615,8 +600,7 @@ class OperationEngine:
             or desired is None
             or not desired.present
             or inspection is None
-            or inspection.state
-            not in {ComponentState.ABSENT, ComponentState.UNKNOWN}
+            or inspection.state not in {ComponentState.ABSENT, ComponentState.UNKNOWN}
         ):
             return False
         failed = {task.component_id}
@@ -625,9 +609,7 @@ class OperationEngine:
                 component_id
                 for component_id in plan.desired
                 if component_id not in failed
-                and failed.intersection(
-                    self.registry.definition(component_id).dependencies
-                )
+                and failed.intersection(self.registry.definition(component_id).dependencies)
             }
             if not dependents:
                 break
@@ -691,21 +673,15 @@ class OperationEngine:
         left_out: Collection[str] = (),
     ) -> None:
         states = {record.task.id: record.state for record in records}
-        waived = {
-            record.task.id
-            for record in records
-            if record.task.component_id in left_out
-        }
+        waived = {record.task.id for record in records if record.task.component_id in left_out}
         incomplete = [
             dependency
             for dependency in selected.task.dependencies
-            if states.get(dependency) != TaskState.SUCCEEDED
-            and dependency not in waived
+            if states.get(dependency) != TaskState.SUCCEEDED and dependency not in waived
         ]
         if incomplete:
             raise RuntimeError(
-                f"Task {selected.task.id} has incomplete dependencies: "
-                + ", ".join(incomplete)
+                f"Task {selected.task.id} has incomplete dependencies: " + ", ".join(incomplete)
             )
 
     def _run_task(
@@ -743,9 +719,7 @@ class OperationEngine:
             self.store.operation_tasks(operation.id),
             record.task.id,
             stall_seconds=(
-                PROGRESS_STALL_SECONDS
-                if record.task.kind in _STALL_WATCHED_KINDS
-                else None
+                PROGRESS_STALL_SECONDS if record.task.kind in _STALL_WATCHED_KINDS else None
             ),
         )
         execution.report_progress = progress
@@ -780,9 +754,7 @@ class OperationEngine:
         progress.close()
         operation.detail = None
         finished = self._now()
-        keep_installation = bool(
-            isinstance(result, dict) and result.get("keep_installation")
-        )
+        keep_installation = bool(isinstance(result, dict) and result.get("keep_installation"))
         self.store.update_operation_task(
             operation.id,
             record.task.id,
@@ -812,8 +784,7 @@ class OperationEngine:
         completed = sum(
             weights[record.task.id]
             for record in current
-            if record.state == TaskState.SUCCEEDED
-            or record.task.component_id in left_out
+            if record.state == TaskState.SUCCEEDED or record.task.component_id in left_out
         )
         operation.progress = max(operation.progress, min(1.0, completed / total))
         operation.updated_at = self._now()
@@ -869,9 +840,7 @@ class OperationEngine:
             if isinstance(result.get("release_activation"), dict)
         ]
         if len(release_activations) > 1:
-            raise RuntimeError(
-                "An operation cannot publish more than one product release."
-            )
+            raise RuntimeError("An operation cannot publish more than one product release.")
         self.store.commit_operation_success(
             operation,
             inspections=inspections,
@@ -879,9 +848,7 @@ class OperationEngine:
             expected_revision=execution.plan.expected_revision,
             claimed_owned_paths=claimed_owned_paths,
             released_owned_paths=released_owned_paths,
-            release_activation=(
-                release_activations[0] if release_activations else None
-            ),
+            release_activation=(release_activations[0] if release_activations else None),
         )
 
     def _resume_rollback(
@@ -901,9 +868,7 @@ class OperationEngine:
             details = persisted_details if isinstance(persisted_details, dict) else None
         else:
             code = (
-                operation.error_code
-                if operation.error_code is not None
-                else "manager_interrupted"
+                operation.error_code if operation.error_code is not None else "manager_interrupted"
             )
             message = (
                 operation.error_message
@@ -937,9 +902,7 @@ class OperationEngine:
         kept = {} if failure is None else {"failure": failure}
         operation.detail = None
         operation.state = OperationState.ROLLING_BACK
-        operation.error_code = (
-            "cancelled" if cancelled else str(error_payload["code"])
-        )
+        operation.error_code = "cancelled" if cancelled else str(error_payload["code"])
         operation.error_message = str(error_payload["message"])
         operation.recovery = {
             **operation.recovery,
@@ -959,9 +922,11 @@ class OperationEngine:
             # A task can change files before its terminal result is persisted.
             # Startup requeues interrupted tasks as PENDING with their prior
             # attempt count. Cancellation before retry must still undo them.
-            if record.state not in {TaskState.SUCCEEDED, TaskState.FAILED, TaskState.RUNNING} and not (
-                record.state == TaskState.PENDING and record.attempt > 0
-            ):
+            if record.state not in {
+                TaskState.SUCCEEDED,
+                TaskState.FAILED,
+                TaskState.RUNNING,
+            } and not (record.state == TaskState.PENDING and record.attempt > 0):
                 continue
             try:
                 self.task_handler.rollback(
@@ -1013,11 +978,7 @@ class OperationEngine:
         if rollback_errors:
             operation.state = OperationState.RECOVERY_REQUIRED
         else:
-            operation.state = (
-                OperationState.CANCELLED
-                if cancelled
-                else OperationState.FAILED
-            )
+            operation.state = OperationState.CANCELLED if cancelled else OperationState.FAILED
         self.store.update_operation(operation)
         self._event(
             operation,

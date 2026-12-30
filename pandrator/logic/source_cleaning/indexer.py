@@ -41,9 +41,7 @@ def build_cleaned_epub_source_document(
         )
         return document
 
-    document.metadata_candidates = (
-        structured.metadata_candidates or document.metadata_candidates
-    )
+    document.metadata_candidates = structured.metadata_candidates or document.metadata_candidates
     document.language = structured.language
     document.nav_titles = structured.nav_titles
     document.navigation_entries = structured.navigation_entries

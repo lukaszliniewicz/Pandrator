@@ -97,9 +97,7 @@ def register_media_edit_dispatch_routes(
 
     def idempotency_error(error: Exception):
         if isinstance(error, (IdempotencyConflict, IdempotencyInProgress)):
-            return error_response(
-                error.code, str(error), 409, {"retryable": error.retryable}
-            )
+            return error_response(error.code, str(error), 409, {"retryable": error.retryable})
         return error_response("idempotency_key_required", str(error), 400)
 
     @app.post("/api/v1/sessions/<session_id>/media-edit-dispatch-runs")
@@ -133,9 +131,7 @@ def register_media_edit_dispatch_routes(
                     replay = replay_response(reservation)
                     if replay is not None:
                         return replay
-                result = dispatch.create_in_session(
-                    db_session, session_id=session_id, **body
-                )
+                result = dispatch.create_in_session(db_session, session_id=session_id, **body)
                 if reservation is not None:
                     services.idempotency.complete(
                         db_session,
@@ -223,9 +219,7 @@ def register_media_edit_dispatch_routes(
     @app.post("/api/v1/media-edit-dispatch-runs/<run_id>/claim")
     @require_scope("app.run")
     def claim_media_edit_dispatch_batch(run_id: str):
-        payload = DispatchBatchClaimRequest.model_validate(
-            request.get_json(silent=True) or {}
-        )
+        payload = DispatchBatchClaimRequest.model_validate(request.get_json(silent=True) or {})
         key, key_error = request_key(required=True)
         if key_error is not None:
             return key_error
@@ -245,9 +239,7 @@ def register_media_edit_dispatch_routes(
     @app.post("/api/v1/media-edit-dispatch-batches/<batch_id>/renew")
     @require_scope("app.run")
     def renew_media_edit_dispatch_batch(batch_id: str):
-        payload = DispatchBatchRenewRequest.model_validate(
-            request.get_json(silent=True) or {}
-        )
+        payload = DispatchBatchRenewRequest.model_validate(request.get_json(silent=True) or {})
         key, key_error = request_key(required=False)
         if key_error is not None:
             return key_error
@@ -273,9 +265,7 @@ def register_media_edit_dispatch_routes(
                     replay = replay_response(reservation)
                     if replay is not None:
                         return replay
-                result = dispatch.renew_in_session(
-                    db_session, batch_id=batch_id, **body
-                )
+                result = dispatch.renew_in_session(db_session, batch_id=batch_id, **body)
                 if reservation is not None:
                     services.idempotency.complete(
                         db_session,
@@ -292,9 +282,7 @@ def register_media_edit_dispatch_routes(
     @app.post("/api/v1/media-edit-dispatch-batches/<batch_id>/release")
     @require_scope("app.run")
     def release_media_edit_dispatch_batch(batch_id: str):
-        payload = DispatchBatchReleaseRequest.model_validate(
-            request.get_json(silent=True) or {}
-        )
+        payload = DispatchBatchReleaseRequest.model_validate(request.get_json(silent=True) or {})
         key, key_error = request_key(required=False)
         if key_error is not None:
             return key_error
@@ -320,9 +308,7 @@ def register_media_edit_dispatch_routes(
                     replay = replay_response(reservation)
                     if replay is not None:
                         return replay
-                result = dispatch.release_in_session(
-                    db_session, batch_id=batch_id, **body
-                )
+                result = dispatch.release_in_session(db_session, batch_id=batch_id, **body)
                 if reservation is not None:
                     services.idempotency.complete(
                         db_session,

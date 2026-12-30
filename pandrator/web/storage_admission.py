@@ -43,8 +43,13 @@ class StoragePressure(Exception):
     code = "storage_pressure"
 
     def __init__(
-        self, *, label: str, estimated_bytes: int, free_bytes: int,
-        reserved_bytes: int, headroom_bytes: int,
+        self,
+        *,
+        label: str,
+        estimated_bytes: int,
+        free_bytes: int,
+        reserved_bytes: int,
+        headroom_bytes: int,
     ) -> None:
         self.label = label
         self.estimated_bytes = estimated_bytes
@@ -94,9 +99,8 @@ def _group_requirements(requirements: Sequence[StorageRequirement]) -> list[_Dev
         groups[key] = _DeviceRequirement(
             ancestor=previous.ancestor if previous else ancestor,
             filesystem_key=key,
-            estimated_bytes=requirement.estimated_bytes + (
-                previous.estimated_bytes if previous else 0
-            ),
+            estimated_bytes=requirement.estimated_bytes
+            + (previous.estimated_bytes if previous else 0),
             label=previous.label if previous else requirement.label,
         )
     return list(groups.values())
@@ -106,8 +110,11 @@ def _fact(group: _DeviceRequirement, free: int, reserved: int) -> dict[str, int 
     headroom = max(_MIN_HEADROOM_BYTES, (group.estimated_bytes + 19) // 20)
     if free < group.estimated_bytes + reserved + headroom:
         raise StoragePressure(
-            label=group.label, estimated_bytes=group.estimated_bytes, free_bytes=free,
-            reserved_bytes=reserved, headroom_bytes=headroom,
+            label=group.label,
+            estimated_bytes=group.estimated_bytes,
+            free_bytes=free,
+            reserved_bytes=reserved,
+            headroom_bytes=headroom,
         )
     return {
         "filesystem_key": group.filesystem_key,
@@ -126,10 +133,15 @@ def _measure(groups: Sequence[_DeviceRequirement]) -> list[tuple[_DeviceRequirem
 def _require_lease(unit: Session, lease: StorageJobLease) -> None:
     """Check the exact claim, never the clock: sleep must not revoke a live reservation."""
 
-    if unit.scalar(select(Job.id).where(
-        Job.id == lease.job_id,
-        job_lease_owned_filter(lease.owner_id, lease.generation),
-    )) is None:
+    if (
+        unit.scalar(
+            select(Job.id).where(
+                Job.id == lease.job_id,
+                job_lease_owned_filter(lease.owner_id, lease.generation),
+            )
+        )
+        is None
+    ):
         raise StorageLeaseLost()
 
 
@@ -138,8 +150,11 @@ class StorageAdmission:
         self._database = database
 
     def reserve(
-        self, lease: StorageJobLease | None, requirements: Sequence[StorageRequirement],
-        *, preserve_existing: bool = False,
+        self,
+        lease: StorageJobLease | None,
+        requirements: Sequence[StorageRequirement],
+        *,
+        preserve_existing: bool = False,
     ) -> list[dict[str, int | str]]:
         if not isinstance(preserve_existing, bool):
             raise TypeError("preserve_existing must be a boolean")
@@ -185,52 +200,69 @@ class StorageAdmission:
         _require_lease(unit, lease)
         facts = []
         for group, free in measured:
-            reserved = int(unit.scalar(
-                select(func.coalesce(func.sum(StorageReservation.reserved_bytes), 0))
-                .join(Job, Job.id == StorageReservation.job_id)
-                .where(
-                    StorageReservation.filesystem_key == group.filesystem_key,
-                    StorageReservation.job_id != lease.job_id,
-                    Job.status.in_(OWNED_JOB_STATUSES),
-                    Job.lease_owner == StorageReservation.lease_owner,
-                    Job.lease_generation == StorageReservation.lease_generation,
-                    Job.lease_expires_at.is_not(None),
+            reserved = int(
+                unit.scalar(
+                    select(func.coalesce(func.sum(StorageReservation.reserved_bytes), 0))
+                    .join(Job, Job.id == StorageReservation.job_id)
+                    .where(
+                        StorageReservation.filesystem_key == group.filesystem_key,
+                        StorageReservation.job_id != lease.job_id,
+                        Job.status.in_(OWNED_JOB_STATUSES),
+                        Job.lease_owner == StorageReservation.lease_owner,
+                        Job.lease_generation == StorageReservation.lease_generation,
+                        Job.lease_expires_at.is_not(None),
+                    )
                 )
-            ) or 0)
+                or 0
+            )
             facts.append(_fact(group, free, reserved))
             statement = insert(StorageReservation).values(
-                job_id=lease.job_id, filesystem_key=group.filesystem_key,
-                lease_owner=lease.owner_id, lease_generation=lease.generation,
-                reserved_bytes=group.estimated_bytes, created_at=now, updated_at=now,
+                job_id=lease.job_id,
+                filesystem_key=group.filesystem_key,
+                lease_owner=lease.owner_id,
+                lease_generation=lease.generation,
+                reserved_bytes=group.estimated_bytes,
+                created_at=now,
+                updated_at=now,
             )
-            unit.execute(statement.on_conflict_do_update(
-                index_elements=["job_id", "filesystem_key"],
-                set_={
-                    "lease_owner": lease.owner_id,
-                    "lease_generation": lease.generation,
-                    # Nested output work must not release its parent's envelope.
-                    # Admission still checks only the newly requested work above:
-                    # some of the parent estimate may already be materialized.
-                    "reserved_bytes": case(
-                        (and_(
-                            StorageReservation.lease_owner == lease.owner_id,
-                            StorageReservation.lease_generation == lease.generation,
-                        ), func.max(
-                            StorageReservation.reserved_bytes, group.estimated_bytes,
-                        )),
-                        else_=group.estimated_bytes,
-                    ) if preserve_existing else group.estimated_bytes,
-                    "updated_at": now,
-                },
-            ))
+            unit.execute(
+                statement.on_conflict_do_update(
+                    index_elements=["job_id", "filesystem_key"],
+                    set_={
+                        "lease_owner": lease.owner_id,
+                        "lease_generation": lease.generation,
+                        # Nested output work must not release its parent's envelope.
+                        # Admission still checks only the newly requested work above:
+                        # some of the parent estimate may already be materialized.
+                        "reserved_bytes": case(
+                            (
+                                and_(
+                                    StorageReservation.lease_owner == lease.owner_id,
+                                    StorageReservation.lease_generation == lease.generation,
+                                ),
+                                func.max(
+                                    StorageReservation.reserved_bytes,
+                                    group.estimated_bytes,
+                                ),
+                            ),
+                            else_=group.estimated_bytes,
+                        )
+                        if preserve_existing
+                        else group.estimated_bytes,
+                        "updated_at": now,
+                    },
+                )
+            )
         return facts
 
     def release(self, lease: StorageJobLease) -> None:
         def remove(unit: Session) -> None:
-            unit.execute(delete(StorageReservation).where(
-                StorageReservation.job_id == lease.job_id,
-                StorageReservation.lease_owner == lease.owner_id,
-                StorageReservation.lease_generation == lease.generation,
-            ))
+            unit.execute(
+                delete(StorageReservation).where(
+                    StorageReservation.job_id == lease.job_id,
+                    StorageReservation.lease_owner == lease.owner_id,
+                    StorageReservation.lease_generation == lease.generation,
+                )
+            )
 
         self._database.run_immediate(remove)

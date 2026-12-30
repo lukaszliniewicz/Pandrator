@@ -44,16 +44,23 @@ def _cover_bytes(*, palette: bool = False, kind: str = "") -> bytes:
     return buffer.getvalue()
 
 
-def _write_epub(path: Path, *, title: str, author: str, language: str, cover: bool = True, palette: bool = False, cover_bytes: bytes | None = None, cover_name: str = "images/cover.png") -> Path:
+def _write_epub(
+    path: Path,
+    *,
+    title: str,
+    author: str,
+    language: str,
+    cover: bool = True,
+    palette: bool = False,
+    cover_bytes: bytes | None = None,
+    cover_name: str = "images/cover.png",
+) -> Path:
     import zipfile
 
-    manifest = (
-        '<item id="c1" href="c1.xhtml" media-type="application/xhtml+xml"/>'
-        + (
-            f'<item id="cover" href="{cover_name}" media-type="image/png" properties="cover-image"/>'
-            if cover
-            else ""
-        )
+    manifest = '<item id="c1" href="c1.xhtml" media-type="application/xhtml+xml"/>' + (
+        f'<item id="cover" href="{cover_name}" media-type="image/png" properties="cover-image"/>'
+        if cover
+        else ""
     )
     with zipfile.ZipFile(path, "w") as archive:
         archive.writestr("mimetype", "application/epub+zip")
@@ -79,7 +86,10 @@ def _write_epub(path: Path, *, title: str, author: str, language: str, cover: bo
             "<p>The old train left the station before dawn.</p></body></html>",
         )
         if cover:
-            archive.writestr(cover_name, cover_bytes if cover_bytes is not None else _cover_bytes(palette=palette))
+            archive.writestr(
+                cover_name,
+                cover_bytes if cover_bytes is not None else _cover_bytes(palette=palette),
+            )
     return path
 
 
@@ -154,12 +164,12 @@ class TestEpubBookMetadata:
                 '<dc:creator id="i1" opf:role="ill">An Illustrator</dc:creator>'
                 "<dc:language>pl</dc:language>"
                 '<meta name="cover" content="cover-img"/></metadata>'
-                '<manifest>'
+                "<manifest>"
                 '<item id="c1" href="c1.xhtml" media-type="application/xhtml+xml"/>'
                 '<item id="cover-img" href="images/cover.jpg" media-type="image/jpeg"/>'
                 '<item id="discover" href="images/discover-more.png" media-type="image/png"/>'
                 '<item id="missing" href="images/missing.png" media-type="image/png"/>'
-                "</manifest><spine><itemref idref=\"c1\"/></spine></package>",
+                '</manifest><spine><itemref idref="c1"/></spine></package>',
             )
             archive.writestr("c1.xhtml", "<html><body><p>Opowieść o porcie.</p></body></html>")
             archive.writestr("images/cover.jpg", _cover_bytes())
@@ -174,7 +184,11 @@ class TestEpubBookMetadata:
         assert effective["cover_artifact_id"]
         with self.db.session() as session:
             cover = session.get(Artifact, effective["cover_artifact_id"])
-            assert cover.original_filename == "cover.jpg" if hasattr(cover, "original_filename") else True
+            assert (
+                cover.original_filename == "cover.jpg"
+                if hasattr(cover, "original_filename")
+                else True
+            )
 
     def test_damaged_epub_and_no_title_still_import(self, tmp_path):
         import zipfile
@@ -352,7 +366,9 @@ class TestEpubBookMetadata:
             ]
         for index, segment_id in enumerate(segment_ids):
             path = session_dir / f"take-{index}.wav"
-            Sine(440 + index * 110).to_audio_segment(duration=140).export(path, format="wav").close()
+            Sine(440 + index * 110).to_audio_segment(duration=140).export(
+                path, format="wav"
+            ).close()
             take = artifacts.register(
                 path, kind="audio", role="generation_take", session_id=session_id
             )
@@ -394,7 +410,9 @@ class TestEpubBookMetadata:
         assert probed_tags.get("title") == "The Late Train"
         assert probed_tags.get("artist") == "A. Writer"
 
-    @pytest.mark.parametrize("kind,ext", [("webp", "webp"), ("gif", "gif"), ("palette", "png"), ("cmyk_jpeg", "jpg")])
+    @pytest.mark.parametrize(
+        "kind,ext", [("webp", "webp"), ("gif", "gif"), ("palette", "png"), ("cmyk_jpeg", "jpg")]
+    )
     def test_every_cover_kind_end_in_a_playable_m4b(self, tmp_path, kind, ext):
         session_id = self._session()
         epub = _write_epub(
@@ -412,10 +430,13 @@ class TestEpubBookMetadata:
         assert "covr" in tags
         probe = subprocess.run(
             ["ffprobe", "-v", "error", "-show_streams", "-of", "json", str(output_path)],
-            check=True, capture_output=True, text=True,
+            check=True,
+            capture_output=True,
+            text=True,
         )
         assert any(
-            stream.get("codec_type") == "video" and stream.get("disposition", {}).get("attached_pic") == 1
+            stream.get("codec_type") == "video"
+            and stream.get("disposition", {}).get("attached_pic") == 1
             for stream in read_ffprobe_json(probe.stdout)["streams"]
         )
 
@@ -471,7 +492,11 @@ class TestEpubBookMetadata:
         # A book without a cover gets its title and author as well.
         plain_session = self._session()
         plain = _write_epub(
-            tmp_path / "plain.epub", title="No Cover", author="Plain Author", language="en", cover=False
+            tmp_path / "plain.epub",
+            title="No Cover",
+            author="Plain Author",
+            language="en",
+            cover=False,
         )
         plain_id = self._upload_epub(plain_session, plain)
         with self.db.immediate_session() as session:
@@ -580,7 +605,9 @@ class TestEpubBookMetadata:
         session_dir = self.paths.sessions / storage_key
         for index, segment_id in enumerate(segment_ids):
             path = session_dir / f"take-{index}.wav"
-            Sine(440 + index * 110).to_audio_segment(duration=140).export(path, format="wav").close()
+            Sine(440 + index * 110).to_audio_segment(duration=140).export(
+                path, format="wav"
+            ).close()
             take = artifacts.register(
                 path, kind="audio", role="generation_take", session_id=session_id
             )

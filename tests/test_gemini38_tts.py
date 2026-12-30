@@ -122,9 +122,7 @@ def test_native_38_request_has_verbatim_text_structured_style_and_exact_wav(
 ) -> None:
     monkeypatch.setenv("GEMINI38_FIXTURE_KEY", "fixture-key")
     monkeypatch.setenv("GEMINI_API_KEY", "")
-    original = settings(
-        provider, style=style, model=model, selected_model=prefix + model
-    )
+    original = settings(provider, style=style, model=model, selected_model=prefix + model)
     snapshot = deepcopy(original)
     calls: list[str] = []
     expected_url = GEMINI_URL if provider == "gemini" else vertex_url(model)
@@ -213,9 +211,7 @@ def test_native_38_request_has_verbatim_text_structured_style_and_exact_wav(
 
 @pytest.mark.parametrize("provider", ["gemini", "vertex_ai"])
 @pytest.mark.parametrize("model", MODELS)
-def test_38_performance_separates_unspoken_controls_and_context(
-    provider: str, model: str
-) -> None:
+def test_38_performance_separates_unspoken_controls_and_context(provider: str, model: str) -> None:
     config = settings(provider, style=STYLE, model=model)
     config.update(
         {
@@ -311,7 +307,14 @@ def test_google_defaults_saved_models_and_pricing_overrides_are_preserved() -> N
         for item in tts_handler.get_service_configs({"provider_configs": saved_configs})
     }
 
-    for provider, expected_models, saved_default, overridden_model, overridden_values, custom_rate in (
+    for (
+        provider,
+        expected_models,
+        saved_default,
+        overridden_model,
+        overridden_values,
+        custom_rate,
+    ) in (
         (
             "gemini",
             tts_handler.GEMINI_TTS_MODELS,
@@ -347,9 +350,7 @@ def test_google_defaults_saved_models_and_pricing_overrides_are_preserved() -> N
         }
 
     assert merged["custom-google-proxy"]["models"] == ["custom-proxy-only"]
-    merged["gemini"]["pricing"]["gemini-custom-priced"][
-        "input_cost_per_million_tokens"
-    ] = 99.0
+    merged["gemini"]["pricing"]["gemini-custom-priced"]["input_cost_per_million_tokens"] = 99.0
     assert saved_configs[0]["pricing"]["gemini-custom-priced"] == {
         "input_cost_per_million_tokens": 3.5,
         "own_price": True,
@@ -401,7 +402,9 @@ def test_38_pause_uses_documented_angle_tags_with_soft_duration(
 
 @pytest.mark.parametrize("provider, counts", [("gemini", (132, 103)), ("vertex_ai", (130, 101))])
 @pytest.mark.parametrize("model", MODELS)
-def test_38_language_evidence_is_model_and_route_specific(provider: str, counts: tuple[int, int], model: str) -> None:
+def test_38_language_evidence_is_model_and_route_specific(
+    provider: str, counts: tuple[int, int], model: str
+) -> None:
     from pandrator.logic.tts_language_preflight import validate_tts_language
 
     config = settings(provider, model=model)

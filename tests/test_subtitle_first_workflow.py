@@ -52,12 +52,18 @@ class SubtitleFirstWorkflowTests(unittest.TestCase):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
         bootstrap = BootstrapTokenStore()
-        self.app = create_app(data_root=self.temporary.name, testing=True, bootstrap_tokens=bootstrap)
+        self.app = create_app(
+            data_root=self.temporary.name, testing=True, bootstrap_tokens=bootstrap
+        )
         self.addCleanup(self.app.extensions["pandrator"]["database"].dispose)
         self.client = self.app.test_client()
         # Start token lifetime after potentially slow app setup.
         token = bootstrap.issue()
-        self.headers = {"X-CSRF-Token": self.client.post("/api/v1/auth/bootstrap", json={"token": token}).get_json()["csrf_token"]}
+        self.headers = {
+            "X-CSRF-Token": self.client.post(
+                "/api/v1/auth/bootstrap", json={"token": token}
+            ).get_json()["csrf_token"]
+        }
         self.services = self.app.extensions["pandrator"]
         self.database = self.services["database"]
 
@@ -68,12 +74,23 @@ class SubtitleFirstWorkflowTests(unittest.TestCase):
             return subtitle_source_status_in_session(session, session_id)
 
     def create_session(self, kind="voiceover"):
-        response = self.client.post("/api/v1/sessions", json={"name": f"Subtitle-first regression {uuid.uuid4().hex[:8]}", "workflow_kind": kind}, headers=self.headers)
+        response = self.client.post(
+            "/api/v1/sessions",
+            json={
+                "name": f"Subtitle-first regression {uuid.uuid4().hex[:8]}",
+                "workflow_kind": kind,
+            },
+            headers=self.headers,
+        )
         self.assertEqual(response.status_code, 201, response.get_json())
         return response.get_json()["id"]
 
     def upload(self, session_id, content=SRT, filename="source.srt"):
-        response = self.client.post("/api/v1/uploads", data={"session_id": session_id, "file": (io.BytesIO(content.encode()), filename)}, headers=self.headers)
+        response = self.client.post(
+            "/api/v1/uploads",
+            data={"session_id": session_id, "file": (io.BytesIO(content.encode()), filename)},
+            headers=self.headers,
+        )
         self.assertEqual(response.status_code, 201, response.get_json())
         return response.get_json()
 
@@ -98,9 +115,7 @@ class SubtitleFirstWorkflowTests(unittest.TestCase):
         canonical, canonical_path = self.services["artifacts"].resolve(adopted["artifact_id"])
         self.assertEqual(canonical.role, "transcription")
         self.assertEqual(canonical.kind, "srt")
-        self.assertTrue(
-            canonical.relative_path.endswith(f"imported-subtitles/{source_digest}.srt")
-        )
+        self.assertTrue(canonical.relative_path.endswith(f"imported-subtitles/{source_digest}.srt"))
         self.assertEqual(canonical_path.read_text(encoding="utf-8"), VTT_SRT)
 
         with self.database.session() as session:
@@ -145,7 +160,10 @@ class SubtitleFirstWorkflowTests(unittest.TestCase):
             observed["correction_input"] = Path(input_path).read_text(encoding="utf-8")
             self.assertEqual(settings["original_language"], "en")
             self.assertEqual(
-                [(cue.start_ms, cue.end_ms, cue.text) for cue in parse_subtitle_source(observed["correction_input"], "srt")],
+                [
+                    (cue.start_ms, cue.end_ms, cue.text)
+                    for cue in parse_subtitle_source(observed["correction_input"], "srt")
+                ],
                 [(1000, 3000, "First source cue."), (4000, 6000, "Second source cue.")],
             )
             path = write_result(operation_dir, "fixture-corrected.srt", CORRECTED_SRT)
@@ -158,7 +176,10 @@ class SubtitleFirstWorkflowTests(unittest.TestCase):
                 settings["target_language"],
             )
             self.assertEqual(
-                [(cue.start_ms, cue.end_ms, cue.text) for cue in parse_subtitle_source(observed["translation_input"], "srt")],
+                [
+                    (cue.start_ms, cue.end_ms, cue.text)
+                    for cue in parse_subtitle_source(observed["translation_input"], "srt")
+                ],
                 [(1000, 3000, "First corrected cue."), (4000, 6000, "Second corrected cue.")],
             )
             path = write_result(operation_dir, "fixture-translated.srt", TRANSLATED_SRT)
@@ -194,12 +215,8 @@ class SubtitleFirstWorkflowTests(unittest.TestCase):
             "web_research_enabled": False,
         }
 
-        correction_stage = workflows.resolve_stage(
-            session_id, "correct", correction_settings
-        )
-        self.assertEqual(
-            correction_stage.payload["source_artifact_id"], canonical_artifact_id
-        )
+        correction_stage = workflows.resolve_stage(session_id, "correct", correction_settings)
+        self.assertEqual(correction_stage.payload["source_artifact_id"], canonical_artifact_id)
         with (
             patch.object(handlers, "_with_database_llm_settings", side_effect=fixture_llm_settings),
             patch.object(handlers, "_run_stage_web_research", return_value=None),
@@ -218,9 +235,7 @@ class SubtitleFirstWorkflowTests(unittest.TestCase):
             with self.database.session() as session:
                 selected_correction = selected_artifacts(session, session_id)["correct"]
                 self.assertEqual(selected_correction.id, corrected["artifact_id"])
-                correction_selection = session.get(
-                    SessionStageSelection, (session_id, "correct")
-                )
+                correction_selection = session.get(SessionStageSelection, (session_id, "correct"))
                 correction_selection_revision = correction_selection.revision
                 correction_revision = session.get(
                     DocumentRevision,
@@ -284,11 +299,17 @@ class SubtitleFirstWorkflowTests(unittest.TestCase):
         translation_engine.assert_called_once()
         self.assertEqual(observed["translation_languages"], ("en", "de"))
         self.assertEqual(
-            [(cue.start_ms, cue.end_ms, cue.text) for cue in parse_subtitle_source(observed["correction_input"], "srt")],
+            [
+                (cue.start_ms, cue.end_ms, cue.text)
+                for cue in parse_subtitle_source(observed["correction_input"], "srt")
+            ],
             [(1000, 3000, "First source cue."), (4000, 6000, "Second source cue.")],
         )
         self.assertEqual(
-            [(cue.start_ms, cue.end_ms, cue.text) for cue in parse_subtitle_source(observed["translation_input"], "srt")],
+            [
+                (cue.start_ms, cue.end_ms, cue.text)
+                for cue in parse_subtitle_source(observed["translation_input"], "srt")
+            ],
             [(1000, 3000, "First corrected cue."), (4000, 6000, "Second corrected cue.")],
         )
         with self.database.session() as session:
@@ -297,9 +318,7 @@ class SubtitleFirstWorkflowTests(unittest.TestCase):
             self.assertFalse(
                 any(
                     "transcrib" in job.kind.casefold()
-                    for job in session.scalars(
-                        select(Job).where(Job.session_id == session_id)
-                    )
+                    for job in session.scalars(select(Job).where(Job.session_id == session_id))
                 )
             )
 
@@ -314,7 +333,13 @@ class SubtitleFirstWorkflowTests(unittest.TestCase):
                     document = session.get(Document, revision["document_id"])
                     self.assertEqual(document.stage, "transcription")
                     self.assertEqual(document.active_revision_id, revision["revision_id"])
-                    rows = list(session.scalars(select(Segment).where(Segment.revision_id == revision["revision_id"]).order_by(Segment.ordinal)))
+                    rows = list(
+                        session.scalars(
+                            select(Segment)
+                            .where(Segment.revision_id == revision["revision_id"])
+                            .order_by(Segment.ordinal)
+                        )
+                    )
                     self.assertEqual([row.start_ms for row in rows], [1000, 4000])
                     self.assertEqual(rows[0].text, "These meetings, these interfaith circles.")
                     self.assertEqual(session.get(Artifact, uploaded["artifact_id"]).role, "upload")
@@ -357,12 +382,24 @@ class SubtitleFirstWorkflowTests(unittest.TestCase):
         session_id = self.create_session()
         first = self.upload(session_id)
         second = self.upload(session_id)
-        self.assertEqual(first["attachment"]["subtitle_revision"]["revision_id"], second["attachment"]["subtitle_revision"]["revision_id"])
+        self.assertEqual(
+            first["attachment"]["subtitle_revision"]["revision_id"],
+            second["attachment"]["subtitle_revision"]["revision_id"],
+        )
         self.assertTrue(second["attachment"]["subtitle_revision"]["reused"])
         with self.database.session() as session:
-            count = session.scalar(select(func.count()).select_from(DocumentRevision).join(Document).where(Document.session_id == session_id))
+            count = session.scalar(
+                select(func.count())
+                .select_from(DocumentRevision)
+                .join(Document)
+                .where(Document.session_id == session_id)
+            )
             self.assertEqual(count, 1)
-        replay = self.client.post(f"/api/v1/sessions/{session_id}/sources/adopt-subtitles", json={"source_asset_id": second["source_asset_id"]}, headers=self.headers)
+        replay = self.client.post(
+            f"/api/v1/sessions/{session_id}/sources/adopt-subtitles",
+            json={"source_asset_id": second["source_asset_id"]},
+            headers=self.headers,
+        )
         self.assertEqual(replay.status_code, 200, replay.get_json())
         self.assertTrue(replay.get_json()["reused"])
 
@@ -370,7 +407,11 @@ class SubtitleFirstWorkflowTests(unittest.TestCase):
         owner = self.create_session()
         other = self.create_session()
         uploaded = self.upload(owner)
-        response = self.client.post(f"/api/v1/sessions/{other}/sources/adopt-subtitles", json={"source_asset_id": uploaded["source_asset_id"]}, headers=self.headers)
+        response = self.client.post(
+            f"/api/v1/sessions/{other}/sources/adopt-subtitles",
+            json={"source_asset_id": uploaded["source_asset_id"]},
+            headers=self.headers,
+        )
         self.assertEqual(response.status_code, 404)
 
     def test_rejects_cue_that_would_disappear_from_the_imported_srt(self):
@@ -425,7 +466,10 @@ class SubtitleFirstWorkflowTests(unittest.TestCase):
         self.assertEqual(missing.status_code, 409, missing.get_json())
         self.assertEqual(missing.get_json()["error"]["code"], "upload_incomplete")
         written = self.client.put(
-            f"{url}/chunks/0", data=data, content_type="application/octet-stream", headers=self.headers
+            f"{url}/chunks/0",
+            data=data,
+            content_type="application/octet-stream",
+            headers=self.headers,
         )
         self.assertEqual(written.status_code, 200, written.get_json())
         invalid = self.client.post(f"{url}/complete", headers=self.headers)
@@ -434,8 +478,12 @@ class SubtitleFirstWorkflowTests(unittest.TestCase):
         self.assertIn("empty or invalid", invalid.get_json()["error"]["message"])
 
     def test_vtt_short_timestamps_and_cue_settings_are_supported(self):
-        cues = parse_subtitle_source("WEBVTT\n\ncue-one\n00:01.000 --> 00:03.000 align:start\nHello, world!\n", "vtt")
-        self.assertEqual([(cue.start_ms, cue.end_ms, cue.text) for cue in cues], [(1000, 3000, "Hello, world!")])
+        cues = parse_subtitle_source(
+            "WEBVTT\n\ncue-one\n00:01.000 --> 00:03.000 align:start\nHello, world!\n", "vtt"
+        )
+        self.assertEqual(
+            [(cue.start_ms, cue.end_ms, cue.text) for cue in cues], [(1000, 3000, "Hello, world!")]
+        )
 
     def test_a_vtt_caption_keeps_an_arrow_and_the_words_before_a_colon(self):
         cues = parse_subtitle_source(
@@ -532,9 +580,7 @@ class SubtitleFirstWorkflowTests(unittest.TestCase):
             "WEBVTT\n\n00:01.000 --> 00:03.000\nValid cue.\n\n"
             "00:04.000 --> not-a-time\nMalformed cue.\n"
         )
-        uploaded = self.upload_legacy_subtitles(
-            session_id, malformed, "legacy-malformed.vtt"
-        )
+        uploaded = self.upload_legacy_subtitles(session_id, malformed, "legacy-malformed.vtt")
         _, source_path = self.services["artifacts"].resolve(uploaded["artifact_id"])
         source_bytes = malformed.encode()
         source_digest = hashlib.sha256(source_bytes).hexdigest()
@@ -548,13 +594,13 @@ class SubtitleFirstWorkflowTests(unittest.TestCase):
         self.assertEqual(adoption.status_code, 422, adoption.get_json())
         self.assertIn("invalid cue timestamp", adoption.get_json()["error"]["message"])
         self.assertEqual(source_path.read_bytes(), source_bytes)
-        self.assertEqual(
-            list(self.services["paths"].sessions.rglob(f"{source_digest}.srt")), []
-        )
+        self.assertEqual(list(self.services["paths"].sessions.rglob(f"{source_digest}.srt")), [])
         with self.database.session() as session:
             self.assertEqual(
                 session.scalar(
-                    select(func.count()).select_from(Artifact).where(
+                    select(func.count())
+                    .select_from(Artifact)
+                    .where(
                         Artifact.session_id == session_id,
                         Artifact.role == "transcription",
                     )
@@ -563,7 +609,9 @@ class SubtitleFirstWorkflowTests(unittest.TestCase):
             )
             self.assertEqual(
                 session.scalar(
-                    select(func.count()).select_from(Document).where(
+                    select(func.count())
+                    .select_from(Document)
+                    .where(
                         Document.session_id == session_id,
                         Document.stage == "transcription",
                     )
@@ -573,19 +621,22 @@ class SubtitleFirstWorkflowTests(unittest.TestCase):
             self.assertFalse(
                 any(
                     "transcrib" in job.kind.casefold()
-                    for job in session.scalars(
-                        select(Job).where(Job.session_id == session_id)
-                    )
+                    for job in session.scalars(select(Job).where(Job.session_id == session_id))
                 )
             )
 
     def test_partial_invalid_subtitle_import_is_refused(self):
         with self.assertRaises(ValueError):
-            parse_subtitle_source(SRT + "\n3\ninvalid --> invalid\nDo not silently drop me.\n", "srt")
-
+            parse_subtitle_source(
+                SRT + "\n3\ninvalid --> invalid\nDo not silently drop me.\n", "srt"
+            )
 
     def upload_media(self, filename="original.mp4"):
-        response = self.client.post("/api/v1/uploads", data={"file": (io.BytesIO(b"test-media-payload"), filename)}, headers=self.headers)
+        response = self.client.post(
+            "/api/v1/uploads",
+            data={"file": (io.BytesIO(b"test-media-payload"), filename)},
+            headers=self.headers,
+        )
         self.assertEqual(response.status_code, 201, response.get_json())
         return response.get_json()
 
@@ -613,9 +664,7 @@ class SubtitleFirstWorkflowTests(unittest.TestCase):
             segments=[{"text": "A preserved speech block.", "source_segment_ids": ["cue-1"]}],
         )
         with self.database.session() as session:
-            ownership = resolve_artifact_ownership(
-                session, session_id=session_id
-            )
+            ownership = resolve_artifact_ownership(session, session_id=session_id)
             segment = session.scalar(
                 select(GenerationSegment).where(
                     GenerationSegment.plan_revision_id == plan["active_revision_id"]
@@ -716,6 +765,7 @@ class SubtitleFirstWorkflowTests(unittest.TestCase):
             resolve_media_source,
             resolve_primary_source,
         )
+
         session_id = self.create_session()
         uploaded = self.upload(session_id)
         media = self.attach_media(session_id)
@@ -723,21 +773,34 @@ class SubtitleFirstWorkflowTests(unittest.TestCase):
         self.assertTrue(status["can_align"], status)
         self.assertTrue(status["has_video"], status)
         self.assertFalse(status["adoption_required"], status)
-        self.assertEqual(status["subtitle_revision_id"], uploaded["attachment"]["subtitle_revision"]["revision_id"])
+        self.assertEqual(
+            status["subtitle_revision_id"],
+            uploaded["attachment"]["subtitle_revision"]["revision_id"],
+        )
         with self.database.session() as session:
-            self.assertEqual(resolve_primary_source(session, session_id).artifact.id, uploaded["artifact_id"])
-            self.assertEqual(resolve_media_source(session, session_id).artifact.id, media["artifact_id"])
+            self.assertEqual(
+                resolve_primary_source(session, session_id).artifact.id, uploaded["artifact_id"]
+            )
+            self.assertEqual(
+                resolve_media_source(session, session_id).artifact.id, media["artifact_id"]
+            )
         replacement = self.attach_media(session_id, "replacement.wav")
         with self.database.session() as session:
-            self.assertEqual(resolve_media_source(session, session_id).artifact.id, replacement["artifact_id"])
-            self.assertEqual(resolve_primary_source(session, session_id).artifact.id, uploaded["artifact_id"])
+            self.assertEqual(
+                resolve_media_source(session, session_id).artifact.id, replacement["artifact_id"]
+            )
+            self.assertEqual(
+                resolve_primary_source(session, session_id).artifact.id, uploaded["artifact_id"]
+            )
 
     def test_alignment_requires_media_and_pins_authoritative_text(self):
         session_id = self.create_session()
         uploaded = self.upload(session_id)
         endpoint = f"/api/v1/sessions/{session_id}/sources/align-subtitles"
         status = self.subtitle_status(session_id)
-        missing = self.client.post(endpoint, json={"expected_revision": status["session_revision"]}, headers=self.headers)
+        missing = self.client.post(
+            endpoint, json={"expected_revision": status["session_revision"]}, headers=self.headers
+        )
         self.assertEqual(missing.status_code, 422, missing.get_json())
         self.attach_media(session_id)
         status = self.subtitle_status(session_id)
@@ -749,12 +812,24 @@ class SubtitleFirstWorkflowTests(unittest.TestCase):
         with self.database.session() as session:
             job = session.get(Job, response.get_json()["job_id"])
             payload = dict(job.payload_json)
-        self.assertEqual(payload["caption_artifact_id"], uploaded["attachment"]["subtitle_revision"]["artifact_id"])
+        self.assertEqual(
+            payload["caption_artifact_id"],
+            uploaded["attachment"]["subtitle_revision"]["artifact_id"],
+        )
         handlers = self.services["workflow_handlers"]
-        with patch.object(handlers, "_transcribe_media_edit_with_ctc", return_value={"word_count": 42}) as aligner, patch("pandrator.logic.dubbing.transcription.transcribe_source_file_with_metadata") as asr:
+        with (
+            patch.object(
+                handlers, "_transcribe_media_edit_with_ctc", return_value={"word_count": 42}
+            ) as aligner,
+            patch(
+                "pandrator.logic.dubbing.transcription.transcribe_source_file_with_metadata"
+            ) as asr,
+        ):
             result = handlers.transcribe(payload, lambda *args: None, threading.Event())
         self.assertEqual(result["word_count"], 42)
-        self.assertEqual(aligner.call_args.kwargs["caption_artifact"].id, payload["caption_artifact_id"])
+        self.assertEqual(
+            aligner.call_args.kwargs["caption_artifact"].id, payload["caption_artifact_id"]
+        )
         asr.assert_not_called()
 
     def test_media_replacement_stales_recording_outputs_and_preserves_text_and_takes(self):
@@ -841,11 +916,20 @@ class SubtitleFirstWorkflowTests(unittest.TestCase):
                 with self.database.session() as session:
                     from pandrator.web.source_resolution import resolve_media_source
 
-                    self.assertEqual(resolve_media_source(session, session_id).artifact.id, media_a["artifact_id"])
-                    self.assertEqual(session.get(Artifact, history["word_timing_id"]).state, "current")
-                    self.assertEqual(session.get(OutputAssembly, history["assembly_id"]).status, "completed")
+                    self.assertEqual(
+                        resolve_media_source(session, session_id).artifact.id,
+                        media_a["artifact_id"],
+                    )
+                    self.assertEqual(
+                        session.get(Artifact, history["word_timing_id"]).state, "current"
+                    )
+                    self.assertEqual(
+                        session.get(OutputAssembly, history["assembly_id"]).status, "completed"
+                    )
                     timing = session.get(SessionSetting, (session_id, "_recording_timing_review"))
-                    self.assertEqual((timing.revision, dict(timing.value_json or {})), timing_before)
+                    self.assertEqual(
+                        (timing.revision, dict(timing.value_json or {})), timing_before
+                    )
                     self.assertIsNone(
                         session.scalar(
                             select(SessionSource).where(
@@ -879,7 +963,9 @@ class SubtitleFirstWorkflowTests(unittest.TestCase):
 
         with self.database.session() as session:
             self.assertEqual(session.get(Artifact, history["word_timing_id"]).state, "current")
-            self.assertEqual(session.get(OutputAssembly, history["assembly_id"]).status, "completed")
+            self.assertEqual(
+                session.get(OutputAssembly, history["assembly_id"]).status, "completed"
+            )
             timing = session.get(SessionSetting, (session_id, "_recording_timing_review"))
             self.assertEqual((timing.revision, dict(timing.value_json or {})), timing_before)
 
@@ -892,10 +978,18 @@ class SubtitleFirstWorkflowTests(unittest.TestCase):
         media_c = self.upload_media("media-c.wav")
         endpoint = f"/api/v1/sessions/{session_id}/sources"
         headers = {**self.headers, "If-Match": f'"{revision}"'}
-        first = self.client.post(endpoint, headers=headers, json={"role": "media", "source_asset_id": media_b["source_asset_id"]})
+        first = self.client.post(
+            endpoint,
+            headers=headers,
+            json={"role": "media", "source_asset_id": media_b["source_asset_id"]},
+        )
         self.assertEqual(201, first.status_code, first.get_json())
         self.assertEqual(f'"{revision + 1}"', first.headers["ETag"])
-        second = self.client.post(endpoint, headers=headers, json={"role": "media", "source_asset_id": media_c["source_asset_id"]})
+        second = self.client.post(
+            endpoint,
+            headers=headers,
+            json={"role": "media", "source_asset_id": media_c["source_asset_id"]},
+        )
         self.assertEqual(409, second.status_code, second.get_json())
         status = self.subtitle_status(session_id)
         self.assertEqual(media_b["artifact_id"], status["media_artifact_id"])
@@ -977,9 +1071,17 @@ class SubtitleFirstWorkflowTests(unittest.TestCase):
         self.assertTrue(workflow["subtitle_source"]["adoption_required"])
         correction = next(stage for stage in workflow["stages"] if stage["key"] == "correct")
         self.assertEqual(correction["status"], "unavailable")
-        adopted = self.client.post(f"/api/v1/sessions/{session_id}/sources/adopt-subtitles", json={"source_asset_id": uploaded["source_asset_id"]}, headers=self.headers)
+        adopted = self.client.post(
+            f"/api/v1/sessions/{session_id}/sources/adopt-subtitles",
+            json={"source_asset_id": uploaded["source_asset_id"]},
+            headers=self.headers,
+        )
         self.assertEqual(adopted.status_code, 201, adopted.get_json())
-        self.assertFalse(self.client.get(f"/api/v1/sessions/{session_id}/workflow").get_json()["subtitle_source"]["adoption_required"])
+        self.assertFalse(
+            self.client.get(f"/api/v1/sessions/{session_id}/workflow").get_json()[
+                "subtitle_source"
+            ]["adoption_required"]
+        )
 
     def test_vtt_session_uses_imported_revision_without_transcription(self):
         session_id = self.create_session("subtitles")
@@ -1003,7 +1105,9 @@ class SubtitleFirstWorkflowTests(unittest.TestCase):
         updated = self.services["workflows"].resolve_stage(
             session_id, "export", {"export_mode": "media", "audio_mode": "preserve"}
         )
-        self.assertEqual(updated.payload["export_contract"]["source_artifact_id"], replacement["artifact_id"])
+        self.assertEqual(
+            updated.payload["export_contract"]["source_artifact_id"], replacement["artifact_id"]
+        )
         self.assertEqual(contract["source_artifact_id"], media["artifact_id"])
 
     def test_detached_media_is_not_recovered_from_old_uploads(self):
@@ -1014,10 +1118,13 @@ class SubtitleFirstWorkflowTests(unittest.TestCase):
         self.upload(session_id)
         self.attach_media(session_id)
         with self.database.session() as session:
-            attachment = session.scalar(select(SessionSource).where(
-                SessionSource.session_id == session_id,
-                SessionSource.role == "media", SessionSource.is_current.is_(True),
-            ))
+            attachment = session.scalar(
+                select(SessionSource).where(
+                    SessionSource.session_id == session_id,
+                    SessionSource.role == "media",
+                    SessionSource.is_current.is_(True),
+                )
+            )
             attachment_id, revision = attachment.id, attachment.revision
         self.services["source_library"].detach(session_id, attachment_id, revision)
         with self.database.session() as session:

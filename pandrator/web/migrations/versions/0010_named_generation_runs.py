@@ -15,10 +15,16 @@ def upgrade() -> None:
     run_columns = {column["name"] for column in inspector.get_columns("generation_runs")}
     if "sequence_number" not in run_columns:
         with op.batch_alter_table("generation_runs") as batch:
-            batch.add_column(sa.Column("sequence_number", sa.Integer(), nullable=False, server_default="1"))
+            batch.add_column(
+                sa.Column("sequence_number", sa.Integer(), nullable=False, server_default="1")
+            )
     if "operation" not in run_columns:
         with op.batch_alter_table("generation_runs") as batch:
-            batch.add_column(sa.Column("operation", sa.String(length=32), nullable=False, server_default="generate"))
+            batch.add_column(
+                sa.Column(
+                    "operation", sa.String(length=32), nullable=False, server_default="generate"
+                )
+            )
 
     # Preserve chronological order for existing sessions. SQLite supports the
     # correlated COUNT used here on every version supported by Pandrator.
@@ -55,7 +61,9 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    take_columns = {column["name"] for column in sa.inspect(op.get_bind()).get_columns("audio_takes")}
+    take_columns = {
+        column["name"] for column in sa.inspect(op.get_bind()).get_columns("audio_takes")
+    }
     if "generation_run_id" in take_columns:
         with op.batch_alter_table("audio_takes") as batch:
             batch.drop_index("ix_audio_takes_generation_run_id")
@@ -63,7 +71,9 @@ def downgrade() -> None:
     indexes = {item["name"] for item in sa.inspect(op.get_bind()).get_indexes("generation_runs")}
     if "uq_generation_run_sequence" in indexes:
         op.drop_index("uq_generation_run_sequence", table_name="generation_runs")
-    run_columns = {column["name"] for column in sa.inspect(op.get_bind()).get_columns("generation_runs")}
+    run_columns = {
+        column["name"] for column in sa.inspect(op.get_bind()).get_columns("generation_runs")
+    }
     with op.batch_alter_table("generation_runs") as batch:
         if "operation" in run_columns:
             batch.drop_column("operation")

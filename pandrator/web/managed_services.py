@@ -57,13 +57,7 @@ MANAGED_TTS_BINDINGS: dict[str, ManagedTtsBinding] = {
 
 
 def normalize_tts_provider_id(value: object) -> str:
-    normalized = (
-        str(value or "")
-        .strip()
-        .lower()
-        .replace("-", "_")
-        .replace(" ", "_")
-    )
+    normalized = str(value or "").strip().lower().replace("-", "_").replace(" ", "_")
     return {
         "audio.cpp": "audio_cpp",
         "audiocpp": "audio_cpp",
@@ -127,9 +121,7 @@ def effective_tts_connection_mode(
     if requested in {"external", "managed_local"}:
         return requested
 
-    provider_id = normalize_tts_provider_id(
-        service.get("id") or service.get("name")
-    )
+    provider_id = normalize_tts_provider_id(service.get("id") or service.get("name"))
     if (
         manager_configured
         and provider_id not in configured_provider_ids

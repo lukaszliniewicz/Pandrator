@@ -41,15 +41,22 @@ from tests.test_retained_preview_workspace import MODEL, transport
 def defaults(p, **overrides):
     settings = p.r.f.services.workspace_settings
     current = settings.get(p.source["id"], "tts")
-    return settings.update(p.source["id"], "tts", current["revision"],
-        {**current["override"], **overrides})
+    return settings.update(
+        p.source["id"], "tts", current["revision"], {**current["override"], **overrides}
+    )
 
 
 def segment_ids(g):
     with g.p.r.f.case.database.snapshot_session() as session:
-        return list(session.scalars(select(m.GenerationSegment.id).where(
-            m.GenerationSegment.plan_revision_id == g.revision,
-        ).order_by(m.GenerationSegment.ordinal)))
+        return list(
+            session.scalars(
+                select(m.GenerationSegment.id)
+                .where(
+                    m.GenerationSegment.plan_revision_id == g.revision,
+                )
+                .order_by(m.GenerationSegment.ordinal)
+            )
+        )
 
 
 def physical(g, choice):
@@ -77,8 +84,7 @@ def publish(g, prepared):
 
 def parts(prepared, identifier, text="A run-owned narration sentence."):
     snapshot = prepared["frozen_snapshot"]
-    return segment_render_parts(performance_runtime_settings(snapshot), snapshot, identifier,
-        text)
+    return segment_render_parts(performance_runtime_settings(snapshot), snapshot, identifier, text)
 
 
 @pytest.mark.parametrize("managed", [False, True])
@@ -95,7 +101,10 @@ def test_initial_physical_choice_is_retained_without_saved_row(run_project, mana
     publish(g, prepared)
     assert state(p) == before and len(input_paths(p)) == 2
     with p.r.f.case.database.snapshot_session() as session:
-        assert plan_audio_identities(session, g.revision, prepared["frozen_snapshot"]) == prepared["frozen_snapshot"]["generation_audio_identities"]
+        assert (
+            plan_audio_identities(session, g.revision, prepared["frozen_snapshot"])
+            == prepared["frozen_snapshot"]["generation_audio_identities"]
+        )
 
 
 @pytest.mark.parametrize("managed", [False, True])
@@ -107,24 +116,44 @@ def test_selected_identity_overrides_saved_segment_without_inheriting_pin(run_pr
     defaults(p, voice_mode_version=0)
     identifier = segment_ids(g)[0]
     with p.r.f.case.database.immediate_session() as session:
-        put_project_speech_reference(session, p.source["id"], f"segment:{identifier}",
-            selector={"voice": "old-choice"}, binding={"adapter": "audio_cpp", "model": MODEL,
-                "voice": "old-choice", "display_name": "Old"}, pin=None, expected_revision=0,
-            authorization_guard=lambda _s: None)
+        put_project_speech_reference(
+            session,
+            p.source["id"],
+            f"segment:{identifier}",
+            selector={"voice": "old-choice"},
+            binding={
+                "adapter": "audio_cpp",
+                "model": MODEL,
+                "voice": "old-choice",
+                "display_name": "Old",
+            },
+            pin=None,
+            expected_revision=0,
+            authorization_guard=lambda _s: None,
+        )
     override = {"voice_id": p.r.voice["id"]} if managed else {"voice": "workshop-reference"}
     prepared = freeze(g, selected_segment_override={"tts": override}, segment_ids=[identifier])
     selected = parts(prepared, identifier)[0]["settings"]
-    assert selected["voice"] == "workshop-reference" and selected[PROJECT_SPEECH_INPUT_KEY] is not None
-    assert prepared["frozen_snapshot"]["generation_control_snapshot"]["segments"][identifier]["voice_binding"].get("voice_id") == override.get("voice_id")
+    assert (
+        selected["voice"] == "workshop-reference" and selected[PROJECT_SPEECH_INPUT_KEY] is not None
+    )
+    assert prepared["frozen_snapshot"]["generation_control_snapshot"]["segments"][identifier][
+        "voice_binding"
+    ].get("voice_id") == override.get("voice_id")
     publish(g, prepared)
 
 
 def test_strict_single_ignores_alternate_identity(run_project):
     g = run_project
-    prepared = freeze(g, selected_segment_override={"tts": {"voice_id": "missing-managed", "voice": "other"}},
-        segment_ids=segment_ids(g))
+    prepared = freeze(
+        g,
+        selected_segment_override={"tts": {"voice_id": "missing-managed", "voice": "other"}},
+        segment_ids=segment_ids(g),
+    )
     assert prepared["frozen_snapshot"]["tts"]["voice"] == "workshop-reference"
-    assert not (prepared["frozen_snapshot"].get("generation_control_snapshot") or {}).get("resolved_bindings")
+    assert not (prepared["frozen_snapshot"].get("generation_control_snapshot") or {}).get(
+        "resolved_bindings"
+    )
     publish(g, prepared)
 
 
@@ -132,13 +161,21 @@ def second_reference(p):
     from tests.test_voice_crud_workspace_access import create, sample
 
     r = p.r
-    voice = body(create(r.f.users.alice, r.f.users.ah, "Second audible voice",
-        wid=r.f.users.workspace_id), 201)
+    voice = body(
+        create(r.f.users.alice, r.f.users.ah, "Second audible voice", wid=r.f.users.workspace_id),
+        201,
+    )
     sid, _aid, _path = sample(r.f.case, voice)
     with r.f.case.database.immediate_session() as session:
-        session.get_one(m.Voice, voice["id"]).metadata_json = {"providers": {"audio_cpp": {
-            "status": "ready", "resource_kind": "linked_reference", "voice_id": "second-reference",
-        }}}
+        session.get_one(m.Voice, voice["id"]).metadata_json = {
+            "providers": {
+                "audio_cpp": {
+                    "status": "ready",
+                    "resource_kind": "linked_reference",
+                    "voice_id": "second-reference",
+                }
+            }
+        }
         row = session.get_one(m.VoiceSample, sid)
         row.transcript, row.transcript_reviewed = "Second retained transcript.", True
     return voice
@@ -147,21 +184,30 @@ def second_reference(p):
 def cast_setup(g, *, fallback=False, two_sources=False):
     p = g.p
     defaults(p, casting_enabled=True, performance_enabled=False)
-    cast = {"characters": {"a": {"voice_id": p.r.voice["id"]},
-        "b": {"voice": "workshop-reference"}}}
+    cast = {
+        "characters": {"a": {"voice_id": p.r.voice["id"]}, "b": {"voice": "workshop-reference"}}
+    }
     if two_sources:
         second = second_reference(p)
         cast["characters"]["b"] = {"voice_id": second["id"]}
     with p.r.f.case.database.immediate_session() as session:
-        save_generation_controls(session, p.source["id"], expected_revision=0,
-            characters=[{"id": "a", "display_name": "A"}, {"id": "b", "display_name": "B"}], cast=cast)
+        save_generation_controls(
+            session,
+            p.source["id"],
+            expected_revision=0,
+            characters=[{"id": "a", "display_name": "A"}, {"id": "b", "display_name": "B"}],
+            cast=cast,
+        )
         identifier = segment_ids(g)[0]
         segment = plan_blocks.block_by_id(session, identifier)
         segment.text = "Alpha speaks. Beta replies." + (" Narrator closes." if fallback else "")
-        segment.speech_plan_json = {"speech_xml": f'<segment id="{identifier}">'
+        segment.speech_plan_json = {
+            "speech_xml": f'<segment id="{identifier}">'
             '<dialogue><speaker ref="a">Alpha speaks.</speaker></dialogue> '
             '<dialogue><speaker ref="b">Beta replies.</speaker></dialogue>'
-            + (' Narrator closes.' if fallback else '') + '</segment>'}
+            + (" Narrator closes." if fallback else "")
+            + "</segment>"
+        }
     return identifier
 
 
@@ -179,18 +225,28 @@ def test_same_material_across_cast_slots_deduplicates_and_fallback_is_local(run_
     assert len(input_paths(p)) == 2
     with p.r.f.case.database.snapshot_session() as session:
         run = session.get_one(m.GenerationRun, result["id"])
-        assert plan_audio_identities(session, g.revision, run.settings_snapshot_json) == snapshot["generation_audio_identities"]
+        assert (
+            plan_audio_identities(session, g.revision, run.settings_snapshot_json)
+            == snapshot["generation_audio_identities"]
+        )
 
 
-def test_narrator_fallback_of_one_segment_never_leaks_into_cast_only_sibling(run_project, monkeypatch):
+def test_narrator_fallback_of_one_segment_never_leaks_into_cast_only_sibling(
+    run_project, monkeypatch
+):
     from pandrator.web import generation_rendering
 
     g, p = run_project, run_project.p
     cast_setup(g)
-    plan = g.service.create_plan(p.source["id"], source_revision_id=None, settings={}, segments=[
-        {"text": "Alpha speaks. Beta replies. Narrator closes.", "language": "en"},
-        {"text": "Alpha speaks. Beta replies.", "language": "en"},
-    ])
+    plan = g.service.create_plan(
+        p.source["id"],
+        source_revision_id=None,
+        settings={},
+        segments=[
+            {"text": "Alpha speaks. Beta replies. Narrator closes.", "language": "en"},
+            {"text": "Alpha speaks. Beta replies.", "language": "en"},
+        ],
+    )
     g.revision = plan["active_revision_id"]
     first, second = segment_ids(g)
 
@@ -198,11 +254,16 @@ def test_narrator_fallback_of_one_segment_never_leaks_into_cast_only_sibling(run
         with p.r.f.case.database.immediate_session() as session:
             for identifier, narrator in ((first, first_narrator), (second, False)):
                 segment = plan_blocks.block_by_id(session, identifier)
-                segment.text = "Alpha speaks. Beta replies." + (" Narrator closes." if narrator else "")
-                segment.speech_plan_json = {"speech_xml": f'<segment id="{identifier}">'
+                segment.text = "Alpha speaks. Beta replies." + (
+                    " Narrator closes." if narrator else ""
+                )
+                segment.speech_plan_json = {
+                    "speech_xml": f'<segment id="{identifier}">'
                     '<dialogue><speaker ref="a">Alpha speaks.</speaker></dialogue> '
                     '<dialogue><speaker ref="b">Beta replies.</speaker></dialogue>'
-                    + (' Narrator closes.' if narrator else '') + '</segment>'}
+                    + (" Narrator closes." if narrator else "")
+                    + "</segment>"
+                }
 
     write(False)
     prepared = freeze(g)
@@ -213,9 +274,13 @@ def test_narrator_fallback_of_one_segment_never_leaks_into_cast_only_sibling(run
     # Controls each segment is rendered with, as the freeze loop hands them over.
     seen = {}
     original = generation_rendering.build_render_parts
+
     def spy(*args, **kwargs):
-        seen.setdefault(kwargs.get("segment_id"), "_base_voice_settings" in (kwargs.get("controls") or {}))
+        seen.setdefault(
+            kwargs.get("segment_id"), "_base_voice_settings" in (kwargs.get("controls") or {})
+        )
         return original(*args, **kwargs)
+
     with monkeypatch.context() as patch:
         patch.setattr(generation_rendering, "build_render_parts", spy)
         prepared = freeze(g)
@@ -233,17 +298,23 @@ def test_narrator_fallback_of_one_segment_never_leaks_into_cast_only_sibling(run
 def test_all_cast_never_captures_or_reads_unused_narrator(run_project, monkeypatch):
     g = run_project
     cast_setup(g)
-    defaults(g.p, casting_enabled=True, voice_id="missing-unused-narrator", voice="missing-unused-alias")
+    defaults(
+        g.p, casting_enabled=True, voice_id="missing-unused-narrator", voice="missing-unused-alias"
+    )
     original = preparation.capture_speech_selection
     calls = []
+
     def capture(session, paths, owner, selector, settings):
         assert selector.get("voice_id") != "missing-unused-narrator"
         assert settings.get("voice") != "missing-unused-alias"
         calls.append(selector)
         return original(session, paths, owner, selector, settings)
+
     monkeypatch.setattr(preparation, "capture_speech_selection", capture)
-    monkeypatch.setattr("pandrator.web.voice_library.resolve_audio_cpp_voice_reference",
-        lambda *_a, **_k: pytest.fail("unused narrator source read"))
+    monkeypatch.setattr(
+        "pandrator.web.voice_library.resolve_audio_cpp_voice_reference",
+        lambda *_a, **_k: pytest.fail("unused narrator source read"),
+    )
     prepared = freeze(g)
     assert calls and PROJECT_SPEECH_INPUT_KEY not in prepared["frozen_snapshot"]["tts"]
     publish(g, prepared)
@@ -253,15 +324,23 @@ def narration_plan(g, languages):
     """A cast book whose every block is narration, in the given languages."""
     p = g.p
     defaults(p, casting_enabled=True, performance_enabled=False)
-    plan = g.service.create_plan(p.source["id"], source_revision_id=None, settings={},
-        segments=[{"text": f"Narrated block {index}.", "language": language}
-                  for index, language in enumerate(languages, start=1)])
+    plan = g.service.create_plan(
+        p.source["id"],
+        source_revision_id=None,
+        settings={},
+        segments=[
+            {"text": f"Narrated block {index}.", "language": language}
+            for index, language in enumerate(languages, start=1)
+        ],
+    )
     g.revision = plan["active_revision_id"]
     return segment_ids(g)
 
 
 def narration_entry(snapshot, identifier):
-    return snapshot["generation_control_snapshot"]["segments"][identifier]["controls"]["_base_voice_settings"]
+    return snapshot["generation_control_snapshot"]["segments"][identifier]["controls"][
+        "_base_voice_settings"
+    ]
 
 
 def direct_binding(p, base, *, capture, carrier):
@@ -271,7 +350,9 @@ def direct_binding(p, base, *, capture, carrier):
     local = {"tts": deepcopy(base)}
     with p.r.f.case.database.snapshot_session() as session:
         bind_project_tts_reference(
-            session, p.source["id"], local,
+            session,
+            p.source["id"],
+            local,
             _missing_selection=(carrier.missing_audible_selection if capture else None),
             _resolve_missing_managed=not capture,
         )
@@ -303,7 +384,8 @@ def test_narrator_reference_is_bound_once_per_distinct_input(run_project, monkey
     # With a voice-change pause every block is frozen, and the kept ones bind
     # too: once without capture, beside the rendered blocks' one with it.
     prepared = freeze(
-        g, segment_ids=rendered,
+        g,
+        segment_ids=rendered,
         run_override={"audio": {"voice_change_silence_ms": 300}},
     )
     try:
@@ -313,10 +395,13 @@ def test_narrator_reference_is_bound_once_per_distinct_input(run_project, monkey
         g.service.cleanup_prepared_start(prepared)
 
 
-@pytest.mark.parametrize("languages", [
-    pytest.param(["en"] * 6, id="one-language"),
-    pytest.param(["en"] * 3 + ["de"] * 3, id="two-languages"),
-])
+@pytest.mark.parametrize(
+    "languages",
+    [
+        pytest.param(["en"] * 6, id="one-language"),
+        pytest.param(["en"] * 3 + ["de"] * 3, id="two-languages"),
+    ],
+)
 def test_narrator_entries_equal_a_direct_binding(run_project, languages):
     g, p = run_project, run_project.p
     identifiers = narration_plan(g, languages)
@@ -339,8 +424,9 @@ def test_narrator_entries_equal_a_direct_binding(run_project, languages):
                         base["voice"] = base["speaker"] = segment.voice
                     if segment.language:
                         base["language"] = segment.language
-                    expected = direct_binding(p, base, capture=identifier in rendered,
-                        carrier=carrier)
+                    expected = direct_binding(
+                        p, base, capture=identifier in rendered, carrier=carrier
+                    )
                     assert narration_entry(snapshot, identifier) == expected, identifier
         finally:
             g.service.cleanup_prepared_start(prepared)
@@ -350,7 +436,8 @@ def test_narrator_entries_equal_a_direct_binding(run_project, languages):
     # With a voice-change pause every block is frozen, kept ones included.
     compared(
         freeze(
-            g, segment_ids=rendered,
+            g,
+            segment_ids=rendered,
             run_override={"audio": {"voice_change_silence_ms": 300}},
         ),
         identifiers,
@@ -364,8 +451,7 @@ def test_narrator_entries_bound_from_one_input_share_no_object(run_project):
     try:
         snapshot = prepared["frozen_snapshot"]
         carrier = prepared["_speech_preparation"]
-        first, second, third = (narration_entry(snapshot, identifier)
-                                for identifier in identifiers)
+        first, second, third = (narration_entry(snapshot, identifier) for identifier in identifiers)
         assert first == second == third
         assert first[PROJECT_SPEECH_INPUT_KEY] is not None
         # Two entries bound later from the same input keep their own values.
@@ -383,7 +469,21 @@ def test_narrator_entries_bound_from_one_input_share_no_object(run_project):
         g.service.cleanup_prepared_start(prepared)
 
 
-@pytest.mark.parametrize("tamper", ["local", "fallback", "pending", "source", "service", "service_id", "preview_service_id", "preview_adapter", "alternate", "rollback"])
+@pytest.mark.parametrize(
+    "tamper",
+    [
+        "local",
+        "fallback",
+        "pending",
+        "source",
+        "service",
+        "service_id",
+        "preview_service_id",
+        "preview_adapter",
+        "alternate",
+        "rollback",
+    ],
+)
 def test_multi_selection_publication_rejects_tampering_and_cleans(run_project, monkeypatch, tamper):
     g, p = run_project, run_project.p
     identifier = cast_setup(g, fallback=True, two_sources=True)
@@ -394,13 +494,21 @@ def test_multi_selection_publication_rejects_tampering_and_cleans(run_project, m
         entry = snapshot["generation_control_snapshot"]["segments"][identifier]
         entry["resolved_bindings"] = {}
     elif tamper == "fallback":
-        snapshot["generation_control_snapshot"]["segments"][identifier]["controls"]["_base_voice_settings"][PROJECT_SPEECH_INPUT_KEY] = None
+        snapshot["generation_control_snapshot"]["segments"][identifier]["controls"][
+            "_base_voice_settings"
+        ][PROJECT_SPEECH_INPUT_KEY] = None
     elif tamper == "pending":
-        resolution = next(iter(snapshot["generation_control_snapshot"]["resolved_bindings"].values()))
+        resolution = next(
+            iter(snapshot["generation_control_snapshot"]["resolved_bindings"].values())
+        )
         resolution[PROJECT_SPEECH_INPUT_KEY]["content_hash"] = "0" * 64
         with p.r.f.case.database.snapshot_session() as session:
-            identity = plan_audio_identities(session, g.revision, snapshot,
-                _pending_proof=prepared["_speech_preparation"].pending_proof)
+            identity = plan_audio_identities(
+                session,
+                g.revision,
+                snapshot,
+                _pending_proof=prepared["_speech_preparation"].pending_proof,
+            )
             assert any(value.get("performance_error") for value in identity.values())
     elif tamper in {"service", "service_id", "preview_service_id", "preview_adapter"}:
         snapshot["tts"][tamper] = "gemini"
@@ -426,12 +534,19 @@ def test_subset_skips_missing_unrequested_choice_and_stores_the_rendered_identit
     defaults(p, voice_mode_version=0)
     second = second_reference(p)
     with p.r.f.case.database.immediate_session() as session:
-        for sample in session.scalars(select(m.VoiceSample).where(m.VoiceSample.voice_id == second["id"])):
+        for sample in session.scalars(
+            select(m.VoiceSample).where(m.VoiceSample.voice_id == second["id"])
+        ):
             session.delete(sample)
-    plan = g.service.create_plan(p.source["id"], source_revision_id=None, settings={}, segments=[
-        {"text": "Requested segment.", "voice": "workshop-reference"},
-        {"text": "Unrequested segment.", "voice_id": second["id"]},
-    ])
+    plan = g.service.create_plan(
+        p.source["id"],
+        source_revision_id=None,
+        settings={},
+        segments=[
+            {"text": "Requested segment.", "voice": "workshop-reference"},
+            {"text": "Unrequested segment.", "voice_id": second["id"]},
+        ],
+    )
     g.revision = plan["active_revision_id"]
     ids = segment_ids(g)
     prepared = freeze(g, segment_ids=[ids[0]])
@@ -446,12 +561,18 @@ def test_subset_skips_missing_unrequested_choice_and_stores_the_rendered_identit
 
 
 @pytest.mark.parametrize("creator_removed", [False, True])
-def test_project_only_fresh_denial_and_explicit_run_reuse_after_deletion(run_project, monkeypatch, creator_removed):
+def test_project_only_fresh_denial_and_explicit_run_reuse_after_deletion(
+    run_project, monkeypatch, creator_removed
+):
     g, p = run_project, run_project.p
     defaults(p, voice_mode_version=0)
     physical(g, {"voice_id": p.r.voice["id"]})
-    _token, bearer = scoped_token(p.r.f.case, p.r.f.users.alice_id,
-        {"app.read", "app.write", "app.run"}, project=p.source["project_id"])
+    _token, bearer = scoped_token(
+        p.r.f.case,
+        p.r.f.users.alice_id,
+        {"app.read", "app.write", "app.run"},
+        project=p.source["project_id"],
+    )
     path = f"/api/v1/sessions/{p.source['id']}/generation-runs"
     denied = p.r.f.users.alice.post(path, json={}, headers=headers(bearer, "fresh-audible-denied"))
     assert denied.status_code == 404
@@ -461,25 +582,51 @@ def test_project_only_fresh_denial_and_explicit_run_reuse_after_deletion(run_pro
         session.delete(session.get_one(m.Voice, p.r.voice["id"]))
         if creator_removed:
             session.get_one(m.User, p.r.f.users.alice_id).is_active = False
-            session.delete(session.get_one(m.WorkspaceMembership,
-                (p.r.f.users.workspace_id, p.r.f.users.alice_id)))
-    _peer_token, bearer = scoped_token(p.r.f.case, p.r.f.users.bob_id,
-        {"app.read", "app.write", "app.run"}, project=p.source["project_id"])
+            session.delete(
+                session.get_one(
+                    m.WorkspaceMembership, (p.r.f.users.workspace_id, p.r.f.users.alice_id)
+                )
+            )
+    _peer_token, bearer = scoped_token(
+        p.r.f.case,
+        p.r.f.users.bob_id,
+        {"app.read", "app.write", "app.run"},
+        project=p.source["project_id"],
+    )
     p.r.path.unlink()
-    monkeypatch.setattr(preparation, "capture_speech_selection", lambda *_a, **_k: pytest.fail("carried reread"))
-    result = body(p.r.f.users.bob.post(path, json={"settings_source": "run", "settings_source_run_id": first["id"]},
-        headers=headers(bearer, "carried-audible-reuse")), 202)
+    monkeypatch.setattr(
+        preparation, "capture_speech_selection", lambda *_a, **_k: pytest.fail("carried reread")
+    )
+    result = body(
+        p.r.f.users.bob.post(
+            path,
+            json={"settings_source": "run", "settings_source_run_id": first["id"]},
+            headers=headers(bearer, "carried-audible-reuse"),
+        ),
+        202,
+    )
     with p.r.f.case.database.snapshot_session() as session:
-        one, two = session.get_one(m.GenerationRun, first["id"]), session.get_one(m.GenerationRun, result["id"])
+        one, two = (
+            session.get_one(m.GenerationRun, first["id"]),
+            session.get_one(m.GenerationRun, result["id"]),
+        )
         one_cast = one.settings_snapshot_json["generation_control_snapshot"]
         two_cast = two.settings_snapshot_json["generation_control_snapshot"]
         assert two_cast["resolved_bindings"] == one_cast["resolved_bindings"]
         identifier = segment_ids(g)[0]
-        assert two_cast["segments"][identifier]["voice_binding"] == one_cast["segments"][identifier]["voice_binding"]
-        assert two.settings_snapshot_json["generation_audio_identities"] == one.settings_snapshot_json["generation_audio_identities"]
+        assert (
+            two_cast["segments"][identifier]["voice_binding"]
+            == one_cast["segments"][identifier]["voice_binding"]
+        )
+        assert (
+            two.settings_snapshot_json["generation_audio_identities"]
+            == one.settings_snapshot_json["generation_audio_identities"]
+        )
 
 
-def test_registered_worker_uses_retained_physical_choice_and_frozen_identity(run_project, monkeypatch):
+def test_registered_worker_uses_retained_physical_choice_and_frozen_identity(
+    run_project, monkeypatch
+):
     from pandrator.web.generation_audio_identity import IDENTITY_KEY
 
     g, p = run_project, run_project.p
@@ -491,29 +638,43 @@ def test_registered_worker_uses_retained_physical_choice_and_frozen_identity(run
         session.delete(session.get_one(m.Voice, p.r.voice["id"]))
     p.r.path.unlink()
     handlers = p.r.f.case.app.extensions["pandrator"]["workflow_handlers"]
-    monkeypatch.setattr(handlers, "prepare_audio_cpp_voice_reference", lambda *_a, **_k: pytest.fail("legacy source reader"))
+    monkeypatch.setattr(
+        handlers,
+        "prepare_audio_cpp_voice_reference",
+        lambda *_a, **_k: pytest.fail("legacy source reader"),
+    )
     calls = transport(monkeypatch)
     worker = Worker(p.r.f.services.jobs, "audible-input-worker", handlers.handlers())
     assert worker.run_once()
     with p.r.f.case.database.snapshot_session() as session:
         job = session.scalar(select(m.Job).where(m.Job.kind == "generation.run"))
-        assert job is not None and job.status == "succeeded", job.error_message if job else "missing"
+        assert job is not None and job.status == "succeeded", (
+            job.error_message if job else "missing"
+        )
         run = session.get_one(m.GenerationRun, result["id"])
         take = session.scalar(select(m.AudioTake).where(m.AudioTake.generation_run_id == run.id))
         assert take is not None
         artifact = session.get_one(m.Artifact, take.artifact_id)
-        assert artifact.metadata_json[IDENTITY_KEY] == identity_for_storage(run.settings_snapshot_json["generation_audio_identities"][take.generation_segment_id])
+        assert artifact.metadata_json[IDENTITY_KEY] == identity_for_storage(
+            run.settings_snapshot_json["generation_audio_identities"][take.generation_segment_id]
+        )
         assert "The selected original reference." in str(calls)
         assert session.scalar(select(func.count()).select_from(m.ProjectSpeechReference)) == 0
 
 
 @pytest.mark.parametrize("failure", ["prepare_second", "publish_second", "role", "lease"])
-def test_two_material_failure_is_atomic_and_cleans_every_owned_stage(run_project, monkeypatch, failure):
+def test_two_material_failure_is_atomic_and_cleans_every_owned_stage(
+    run_project, monkeypatch, failure
+):
     g, p = run_project, run_project.p
     cast_setup(g, two_sources=True)
     created = stages(monkeypatch)
-    prepare_original, publish_original = preparation.prepare_speech_input, preparation.publish_speech_input
+    prepare_original, publish_original = (
+        preparation.prepare_speech_input,
+        preparation.publish_speech_input,
+    )
     count = 0
+
     def prepare(*args, **kwargs):
         nonlocal count
         count += 1
@@ -522,11 +683,16 @@ def test_two_material_failure_is_atomic_and_cleans_every_owned_stage(run_project
         result = prepare_original(*args, **kwargs)
         if count == 2 and failure == "role":
             with p.r.f.case.database.immediate_session() as session:
-                session.delete(session.get_one(m.WorkspaceMembership,
-                    (p.r.f.users.workspace_id, p.r.f.users.alice_id)))
+                session.delete(
+                    session.get_one(
+                        m.WorkspaceMembership, (p.r.f.users.workspace_id, p.r.f.users.alice_id)
+                    )
+                )
         return result
+
     monkeypatch.setattr(preparation, "prepare_speech_input", prepare)
     publications = 0
+
     def publish_material(*args, **kwargs):
         nonlocal publications
         publications += 1
@@ -534,16 +700,22 @@ def test_two_material_failure_is_atomic_and_cleans_every_owned_stage(run_project
         if publications == 2 and failure == "publish_second":
             raise ValueError("synthetic second publication failure")
         return result
+
     monkeypatch.setattr(preparation, "publish_speech_input", publish_material)
     if failure == "role":
-        response = p.r.f.users.alice.post(f"/api/v1/sessions/{p.source['id']}/generation-runs",
-            json={}, headers=headers(p.r.f.users.ah, "second-input-role-loss"))
+        response = p.r.f.users.alice.post(
+            f"/api/v1/sessions/{p.source['id']}/generation-runs",
+            json={},
+            headers=headers(p.r.f.users.ah, "second-input-role-loss"),
+        )
         assert response.status_code == 404, response.get_json()
     else:
         lease_active = True
+
         def guard():
             if not lease_active:
                 raise RuntimeError("synthetic multi-input lease loss")
+
         if failure == "prepare_second":
             with pytest.raises(ValueError, match="second preparation"):
                 freeze(g, before_io=guard)
@@ -594,14 +766,25 @@ def test_v2_source_evidence_cannot_broaden_reuse(change):
     from tests.test_generation_run_speech_preparation import source_settings
 
     settings = source_settings()
-    evidence = {"version": 2, "pin": deepcopy(settings[PROJECT_SPEECH_INPUT_KEY]),
-        "binding": deepcopy(settings[PROJECT_SPEECH_BINDING_KEY]), "reference_identity": {
-            "sample_id": str(uuid4()), "artifact_id": str(uuid4()),
-            "content_hash": "a" * 64, "transcript_hash": "b" * 64}}
+    evidence = {
+        "version": 2,
+        "pin": deepcopy(settings[PROJECT_SPEECH_INPUT_KEY]),
+        "binding": deepcopy(settings[PROJECT_SPEECH_BINDING_KEY]),
+        "reference_identity": {
+            "sample_id": str(uuid4()),
+            "artifact_id": str(uuid4()),
+            "content_hash": "a" * 64,
+            "transcript_hash": "b" * 64,
+        },
+    }
     settings[PROJECT_SPEECH_SOURCE_KEY] = evidence
     assert source_voice_reference_hash(settings) is not None
-    selection = PreparedSpeechSelection("{}", canonical_json(settings[PROJECT_SPEECH_BINDING_KEY]),
-        canonical_json(settings[PROJECT_SPEECH_INPUT_KEY]), canonical_json(evidence))
+    selection = PreparedSpeechSelection(
+        "{}",
+        canonical_json(settings[PROJECT_SPEECH_BINDING_KEY]),
+        canonical_json(settings[PROJECT_SPEECH_INPUT_KEY]),
+        canonical_json(evidence),
+    )
     copied = selection.source
     assert copied is not None
     copied["reference_identity"]["sample_id"] = "changed-copy"
@@ -619,8 +802,12 @@ def test_v2_source_evidence_cannot_broaden_reuse(change):
     else:
         evidence["version"] = True
     assert source_voice_reference_hash(settings) is None
-    malformed = PreparedSpeechSelection(selection.selector_json, selection.binding_json,
-        selection.pin_json, canonical_json(evidence))
+    malformed = PreparedSpeechSelection(
+        selection.selector_json,
+        selection.binding_json,
+        selection.pin_json,
+        canonical_json(evidence),
+    )
     with pytest.raises(SpeechInputError, match="source identity"):
         _ = malformed.source
 
@@ -630,10 +817,15 @@ def test_partial_stale_generation_preserves_prior_take_and_stores_the_rendered_i
 ):
     g, p = run_project, run_project.p
     defaults(p, voice_mode_version=0)
-    plan = g.service.create_plan(p.source["id"], source_revision_id=None, settings={}, segments=[
-        {"text": "First audible sentence.", "voice": "workshop-reference"},
-        {"text": "Second audible sentence.", "voice": "workshop-reference"},
-    ])
+    plan = g.service.create_plan(
+        p.source["id"],
+        source_revision_id=None,
+        settings={},
+        segments=[
+            {"text": "First audible sentence.", "voice": "workshop-reference"},
+            {"text": "Second audible sentence.", "voice": "workshop-reference"},
+        ],
+    )
     g.revision = plan["active_revision_id"]
     ids = segment_ids(g)
     first = publish(g, freeze(g))
@@ -645,8 +837,11 @@ def test_partial_stale_generation_preserves_prior_take_and_stores_the_rendered_i
         run = session.get_one(m.GenerationRun, first["id"])
         assert run.status == "completed", run.status
         plan_blocks.block_by_id(session, ids[0]).status = "pending"
-        preserved = session.scalar(select(m.AudioTake).where(
-            m.AudioTake.generation_segment_id == ids[1], m.AudioTake.is_active.is_(True)))
+        preserved = session.scalar(
+            select(m.AudioTake).where(
+                m.AudioTake.generation_segment_id == ids[1], m.AudioTake.is_active.is_(True)
+            )
+        )
         assert preserved is not None
         preserved_id = preserved.id
     prepared = freeze(g, stale_only=True)
@@ -661,7 +856,9 @@ def test_partial_stale_generation_preserves_prior_take_and_stores_the_rendered_i
         assert set(run.settings_snapshot_json["generation_audio_identities"]) == {ids[0]}
         # Only the rendered block has a take of the run; the kept block's take
         # is listed, not copied.
-        takes = list(session.scalars(select(m.AudioTake).where(m.AudioTake.generation_run_id == run.id)))
+        takes = list(
+            session.scalars(select(m.AudioTake).where(m.AudioTake.generation_run_id == run.id))
+        )
         assert [ids[0]] == [take.generation_segment_id for take in takes]
         listed = list(
             session.execute(
@@ -674,13 +871,22 @@ def test_partial_stale_generation_preserves_prior_take_and_stores_the_rendered_i
         assert listed == [(ids[1], preserved_id)]
 
 
-@pytest.mark.parametrize("xml_body,text", [
-    ('<dialogue><speaker ref="a">Alpha.</speaker></dialogue> '
-     '<dialogue><speaker ref="b">Beta.</speaker></dialogue>', 'Alpha. Beta.'),
-    ('... <dialogue><speaker ref="a">Alpha.</speaker></dialogue> ...', '... Alpha. ...'),
-    ('<narrator>Start.</narrator> '
-     '<dialogue><speaker ref="a">Alpha.</speaker></dialogue> ...', 'Start. Alpha. ...'),
-])
+@pytest.mark.parametrize(
+    "xml_body,text",
+    [
+        (
+            '<dialogue><speaker ref="a">Alpha.</speaker></dialogue> '
+            '<dialogue><speaker ref="b">Beta.</speaker></dialogue>',
+            "Alpha. Beta.",
+        ),
+        ('... <dialogue><speaker ref="a">Alpha.</speaker></dialogue> ...', "... Alpha. ..."),
+        (
+            "<narrator>Start.</narrator> "
+            '<dialogue><speaker ref="a">Alpha.</speaker></dialogue> ...',
+            "Start. Alpha. ...",
+        ),
+    ],
+)
 def test_v2_separator_optimization_preserves_existing_primary_parts(xml_body, text):
     from uuid import uuid4
 
@@ -691,28 +897,67 @@ def test_v2_separator_optimization_preserves_existing_primary_parts(xml_body, te
     from pandrator.web.settings_policy import stable_hash as _hash
 
     identifier = str(uuid4())
-    settings = {"service": "gemini", "model": "gemini-2.5-flash-tts", "voice": "Narrator",
-        "casting_enabled": True, "performance_enabled": True,
-        "_subtitle_timed": False, "in_segment_voice_change_silence_ms": 0}
-    controls = {"characters": [{"id": "a", "display_name": "A"}, {"id": "b", "display_name": "B"}],
-        "cast": {"characters": {"a": {"voice": "Alpha"}, "b": {"voice": "Beta"}}}}
-    resolutions = {cast_resolution_key({"voice": voice}, f'cast:["characters","{character}"]', schema_version=2):
-        {"voice": voice} for character, voice in (("a", "Alpha"), ("b", "Beta"))}
+    settings = {
+        "service": "gemini",
+        "model": "gemini-2.5-flash-tts",
+        "voice": "Narrator",
+        "casting_enabled": True,
+        "performance_enabled": True,
+        "_subtitle_timed": False,
+        "in_segment_voice_change_silence_ms": 0,
+    }
+    controls = {
+        "characters": [{"id": "a", "display_name": "A"}, {"id": "b", "display_name": "B"}],
+        "cast": {"characters": {"a": {"voice": "Alpha"}, "b": {"voice": "Beta"}}},
+    }
+    resolutions = {
+        cast_resolution_key(
+            {"voice": voice}, f'cast:["characters","{character}"]', schema_version=2
+        ): {"voice": voice}
+        for character, voice in (("a", "Alpha"), ("b", "Beta"))
+    }
     xml = f'<segment id="{identifier}">{xml_body}</segment>'
-    old = build_render_parts(text, settings, speech_xml=xml, segment_id=identifier, controls=controls,
-        apply_binding_at_slot=lambda binding, base, slot: apply_resolved_binding(binding, base,
-            resolutions, slot_key=slot, schema_version=2))
-    snapshot = {"generation_control_snapshot": {"schema_version": 2, "plan_revision_id": str(uuid4()),
-        "controls": controls, "resolved_bindings": resolutions, "segments": {identifier: {
-            "text_hash": content_hash(text), "speech_xml": xml, "voice_binding": None,
-            "source_speaker": None, "subtitle_timed": False}}}}
+    old = build_render_parts(
+        text,
+        settings,
+        speech_xml=xml,
+        segment_id=identifier,
+        controls=controls,
+        apply_binding_at_slot=lambda binding, base, slot: apply_resolved_binding(
+            binding, base, resolutions, slot_key=slot, schema_version=2
+        ),
+    )
+    snapshot = {
+        "generation_control_snapshot": {
+            "schema_version": 2,
+            "plan_revision_id": str(uuid4()),
+            "controls": controls,
+            "resolved_bindings": resolutions,
+            "segments": {
+                identifier: {
+                    "text_hash": content_hash(text),
+                    "speech_xml": xml,
+                    "voice_binding": None,
+                    "source_speaker": None,
+                    "subtitle_timed": False,
+                }
+            },
+        }
+    }
     current = segment_render_parts(settings, snapshot, identifier, text)
+
     def primary(parts):
-        return [{"range": [part["start"], part["end"]], "text": part["text"],
-            "settings": _material_settings({"tts": part["settings"]}),
-            "references": [_hash(part["settings"]["voice"])],
-            "performance": compile_performance(part["text"], part["settings"]).fingerprint}
-            for part in parts]
+        return [
+            {
+                "range": [part["start"], part["end"]],
+                "text": part["text"],
+                "settings": _material_settings({"tts": part["settings"]}),
+                "references": [_hash(part["settings"]["voice"])],
+                "performance": compile_performance(part["text"], part["settings"]).fingerprint,
+            }
+            for part in parts
+        ]
+
     assert primary(current) == primary(old)
 
 
@@ -726,17 +971,30 @@ def test_two_cast_voices_and_fallback_preserve_ordered_alternate_reference_hash(
     snapshot = prepared["frozen_snapshot"]
     with g.p.r.f.case.database.snapshot_session() as session:
         segment = plan_blocks.block_by_id(session, identifier)
-        rendered = segment_render_parts(performance_runtime_settings(snapshot), snapshot, identifier, segment.text)
+        rendered = segment_render_parts(
+            performance_runtime_settings(snapshot), snapshot, identifier, segment.text
+        )
     assert len(rendered) == 3 and len(prepared["_speech_preparation"]._materials) == 2
     alternate = [[_hash(source_reference_identity(part["settings"]))] for part in rendered]
-    primary = [[_hash({"retained_content_hash": part["settings"][PROJECT_SPEECH_INPUT_KEY]["content_hash"]})]
-        for part in rendered]
+    primary = [
+        [
+            _hash(
+                {
+                    "retained_content_hash": part["settings"][PROJECT_SPEECH_INPUT_KEY][
+                        "content_hash"
+                    ]
+                }
+            )
+        ]
+        for part in rendered
+    ]
     identity = snapshot["generation_audio_identities"][identifier]
     assert identity["voice_reference_hash"] == _hash(primary)
     assert identity["source_voice_reference_hash"] == _hash(alternate)
-    assert identity["source_voice_reference_hash"] != _hash([alternate[1], alternate[0], alternate[2]])
+    assert identity["source_voice_reference_hash"] != _hash(
+        [alternate[1], alternate[0], alternate[2]]
+    )
     publish(g, prepared)
-
 
 
 def test_current_and_history_physical_reuse_tracks_changed_source(run_project, monkeypatch):
@@ -751,7 +1009,9 @@ def test_current_and_history_physical_reuse_tracks_changed_source(run_project, m
     current = g.service.list_segments(p.source["id"])["items"][0]
     history = g.service.list_segments(p.source["id"], generation_run_id=result["id"])["items"][0]
     assert current["has_reusable_take"] and history["has_reusable_take"], (
-        current["audio_reuse_reason"], history["audio_reuse_reason"])
+        current["audio_reuse_reason"],
+        history["audio_reuse_reason"],
+    )
     with p.r.f.case.database.immediate_session() as session:
         session.get_one(m.VoiceSample, p.r.sid).transcript = "Changed physical source transcript."
     current = g.service.list_segments(p.source["id"])["items"][0]
@@ -759,13 +1019,18 @@ def test_current_and_history_physical_reuse_tracks_changed_source(run_project, m
     assert not current["has_reusable_take"] and history["has_reusable_take"]
 
 
-@pytest.mark.parametrize("alternate,expected", [
-    ({"voice_id": "selected", "voice": " selected-alias ", "speaker": "unused"},
-     {"voice_id": "selected", "voice": "selected-alias"}),
-    ({"voice_id": " ", "voice": " ", "speaker": " speaker-alias "}, {"voice": "speaker-alias"}),
-    ({"voice": "selected-alias", "speaker": "unused"}, {"voice": "selected-alias"}),
-    ({}, {"voice_id": "persisted"}),
-])
+@pytest.mark.parametrize(
+    "alternate,expected",
+    [
+        (
+            {"voice_id": "selected", "voice": " selected-alias ", "speaker": "unused"},
+            {"voice_id": "selected", "voice": "selected-alias"},
+        ),
+        ({"voice_id": " ", "voice": " ", "speaker": " speaker-alias "}, {"voice": "speaker-alias"}),
+        ({"voice": "selected-alias", "speaker": "unused"}, {"voice": "selected-alias"}),
+        ({}, {"voice_id": "persisted"}),
+    ],
+)
 def test_selected_raw_voice_precedence_is_finite_and_sparse(alternate, expected):
     from pandrator.web.generation_cast_runtime import segment_voice_binding
 
@@ -774,18 +1039,25 @@ def test_selected_raw_voice_precedence_is_finite_and_sparse(alternate, expected)
     assert segment_voice_binding(segment, snapshot) == expected
 
 
-
 def test_metadata_preview_keeps_complete_cast_metadata_without_staging(run_project, monkeypatch):
     g, p = run_project, run_project.p
     defaults(p, voice_mode_version=0)
-    plan = g.service.create_plan(p.source["id"], source_revision_id=None, settings={}, segments=[
-        {"text": "First metadata choice.", "voice": "workshop-reference"},
-        {"text": "Second metadata choice.", "voice": "workshop-reference"},
-    ])
+    plan = g.service.create_plan(
+        p.source["id"],
+        source_revision_id=None,
+        settings={},
+        segments=[
+            {"text": "First metadata choice.", "voice": "workshop-reference"},
+            {"text": "Second metadata choice.", "voice": "workshop-reference"},
+        ],
+    )
     g.revision = plan["active_revision_id"]
     ids = segment_ids(g)
-    monkeypatch.setattr(preparation, "capture_speech_selection",
-        lambda *_a, **_k: pytest.fail("metadata preview captured"))
+    monkeypatch.setattr(
+        preparation,
+        "capture_speech_selection",
+        lambda *_a, **_k: pytest.fail("metadata preview captured"),
+    )
     # What ``project_operations`` prepares: a start of every block, no staged
     # speech inputs.
     prepared = freeze(g, retain_speech_inputs=False)
@@ -796,23 +1068,32 @@ def test_metadata_preview_keeps_complete_cast_metadata_without_staging(run_proje
     assert input_paths(p) == []
 
 
-
 @pytest.mark.parametrize("requested_index", [0, 1])
-def test_shared_cast_metadata_cannot_bypass_requested_capture(run_project, monkeypatch, requested_index):
+def test_shared_cast_metadata_cannot_bypass_requested_capture(
+    run_project, monkeypatch, requested_index
+):
     from pandrator.web.generation_audio_identity import IDENTITY_KEY
 
     g, p = run_project, run_project.p
     cast_setup(g)
-    plan = g.service.create_plan(p.source["id"], source_revision_id=None, settings={}, segments=[
-        {"text": "First shared character."}, {"text": "Second shared character."},
-    ])
+    plan = g.service.create_plan(
+        p.source["id"],
+        source_revision_id=None,
+        settings={},
+        segments=[
+            {"text": "First shared character."},
+            {"text": "Second shared character."},
+        ],
+    )
     g.revision = plan["active_revision_id"]
     ids = segment_ids(g)
     with p.r.f.case.database.immediate_session() as session:
         for identifier in ids:
             segment = plan_blocks.block_by_id(session, identifier)
-            segment.speech_plan_json = {"speech_xml": f'<segment id="{identifier}">'
-                f'<dialogue><speaker ref="a">{segment.text}</speaker></dialogue></segment>'}
+            segment.speech_plan_json = {
+                "speech_xml": f'<segment id="{identifier}">'
+                f'<dialogue><speaker ref="a">{segment.text}</speaker></dialogue></segment>'
+            }
     prepared = freeze(g, segment_ids=[ids[requested_index]])
     snapshot = prepared["frozen_snapshot"]
     carrier = prepared["_speech_preparation"]
@@ -832,13 +1113,14 @@ def test_shared_cast_metadata_cannot_bypass_requested_capture(run_project, monke
         # Only the rendered block has a stored identity; it is the one the job
         # compares, and the frozen pin keeps it equal after the live sources go.
         assert set(stored) == {ids[requested_index]}
-        whole = plan_audio_identities(
-            session, g.revision, snapshot, segment_ids=list(stored)
-        )
+        whole = plan_audio_identities(session, g.revision, snapshot, segment_ids=list(stored))
         assert {key: whole[key] for key in stored} == stored
     handlers = p.r.f.case.app.extensions["pandrator"]["workflow_handlers"]
-    monkeypatch.setattr(handlers, "prepare_audio_cpp_voice_reference",
-        lambda *_a, **_k: pytest.fail("shared cast used live source bytes"))
+    monkeypatch.setattr(
+        handlers,
+        "prepare_audio_cpp_voice_reference",
+        lambda *_a, **_k: pytest.fail("shared cast used live source bytes"),
+    )
     calls = transport(monkeypatch)
     worker = Worker(p.r.f.services.jobs, "shared-cast-ordering", handlers.handlers())
     assert worker.run_once()
@@ -846,10 +1128,14 @@ def test_shared_cast_metadata_cannot_bypass_requested_capture(run_project, monke
         run = session.get_one(m.GenerationRun, result["id"])
         job = session.get_one(m.Job, run.job_id)
         assert job.status == "succeeded", job.error_message
-        takes = list(session.scalars(select(m.AudioTake).where(m.AudioTake.generation_run_id == run.id)))
+        takes = list(
+            session.scalars(select(m.AudioTake).where(m.AudioTake.generation_run_id == run.id))
+        )
         assert len(takes) == 1 and takes[0].generation_segment_id == ids[requested_index]
         artifact = session.get_one(m.Artifact, takes[0].artifact_id)
-        assert artifact.metadata_json[IDENTITY_KEY] == identity_for_storage(snapshot["generation_audio_identities"][ids[requested_index]])
+        assert artifact.metadata_json[IDENTITY_KEY] == identity_for_storage(
+            snapshot["generation_audio_identities"][ids[requested_index]]
+        )
     assert len(calls) == 1
 
 
@@ -866,12 +1152,18 @@ def _carried_book(g, monkeypatch, *, texts=None, markups=None):
     defaults(p, casting_enabled=True, performance_enabled=False)
     with p.r.f.case.database.immediate_session() as session:
         save_generation_controls(
-            session, p.source["id"], expected_revision=0,
+            session,
+            p.source["id"],
+            expected_revision=0,
             characters=[{"id": "a", "display_name": "A"}, {"id": "b", "display_name": "B"}],
             # Both characters resolve the project's own linked reference, so the
             # offline transport answers either one; the pins stay per slot.
-            cast={"characters": {"a": {"voice_id": p.r.voice["id"]},
-                                 "b": {"voice": "workshop-reference"}}},
+            cast={
+                "characters": {
+                    "a": {"voice_id": p.r.voice["id"]},
+                    "b": {"voice": "workshop-reference"},
+                }
+            },
         )
     if texts is None:
         texts = [
@@ -886,9 +1178,12 @@ def _carried_book(g, monkeypatch, *, texts=None, markups=None):
             2: '<dialogue><speaker ref="b">Beta speaks alone.</speaker></dialogue>',
             3: '<dialogue><speaker ref="a">Alpha closes the chapter.</speaker></dialogue>',
         }
-    plan = g.service.create_plan(p.source["id"], source_revision_id=None, settings={}, segments=[
-        {"text": text, "language": "en"} for text in texts
-    ])
+    plan = g.service.create_plan(
+        p.source["id"],
+        source_revision_id=None,
+        settings={},
+        segments=[{"text": text, "language": "en"} for text in texts],
+    )
     g.revision = plan["active_revision_id"]
     ids = segment_ids(g)
     with p.r.f.case.database.immediate_session() as session:
@@ -959,7 +1254,9 @@ def _prepare_from(g, monkeypatch, source_id):
     with monkeypatch.context() as patch:
         patch.setattr(speech_plan_workspace, "freeze_speech_snapshot", spy)
         prepared = g.service.prepare_start(
-            g.p.source["id"], missing_only=True, settings_source_run_id=source_id,
+            g.p.source["id"],
+            missing_only=True,
+            settings_source_run_id=source_id,
         )
     assert prepared["settings_source_mode"] in {"legacy_run", "run", "matching_run"}
     assert seen.get("carried") is not None
@@ -992,17 +1289,29 @@ def _run(g, monkeypatch, prepared, name):
 _BREEZE = "breeze_tts_2_q8_0"
 
 
-@pytest.mark.parametrize(("model", "library", "narrator", "replaced"), [
-    pytest.param(_BREEZE, "reviewed", "alias", True, id="breeze"),
-    pytest.param(_BREEZE, "reviewed", "managed", True, id="breeze-managed-narrator"),
-    pytest.param(_BREEZE, "deleted", "alias", False, id="breeze-voice-deleted"),
-    pytest.param(_BREEZE, "unreadable", "alias", False, id="breeze-no-library-access"),
-    pytest.param(_BREEZE, "broken", "alias", False, id="breeze-recording-changed-on-disk"),
-    pytest.param(MODEL, "reviewed", "alias", False, id="model-that-clones-without-a-transcript"),
-    pytest.param("fish_audio_s2_pro_q8_0", "reviewed", "alias", False, id="transcript-typed-in-options"),
-])
+@pytest.mark.parametrize(
+    ("model", "library", "narrator", "replaced"),
+    [
+        pytest.param(_BREEZE, "reviewed", "alias", True, id="breeze"),
+        pytest.param(_BREEZE, "reviewed", "managed", True, id="breeze-managed-narrator"),
+        pytest.param(_BREEZE, "deleted", "alias", False, id="breeze-voice-deleted"),
+        pytest.param(_BREEZE, "unreadable", "alias", False, id="breeze-no-library-access"),
+        pytest.param(_BREEZE, "broken", "alias", False, id="breeze-recording-changed-on-disk"),
+        pytest.param(
+            MODEL, "reviewed", "alias", False, id="model-that-clones-without-a-transcript"
+        ),
+        pytest.param(
+            "fish_audio_s2_pro_q8_0", "reviewed", "alias", False, id="transcript-typed-in-options"
+        ),
+    ],
+)
 def test_voices_saved_before_their_transcript_was_reviewed_get_it_when_the_model_needs_it(
-    run_project, monkeypatch, model, library, narrator, replaced,
+    run_project,
+    monkeypatch,
+    model,
+    library,
+    narrator,
+    replaced,
 ):
     from pandrator.web import generation_cast_runtime, project_speech_reference_capture
     from pandrator.web.access.contracts import AccessDenied
@@ -1013,28 +1322,53 @@ def test_voices_saved_before_their_transcript_was_reviewed_get_it_when_the_model
 
     g, p = run_project, run_project.p
     users = p.r.f.users
-    services = body(users.owner.get("/api/v1/settings/services.tts", headers=users.oh,
-        query_string={"workspace_id": users.workspace_id}))
+    services = body(
+        users.owner.get(
+            "/api/v1/settings/services.tts",
+            headers=users.oh,
+            query_string={"workspace_id": users.workspace_id},
+        )
+    )
     services["value"]["provider_configs"][0]["models"] = [MODEL, model]
-    body(put(users.owner, users.oh, "services.tts", services["value"],
-        revision=services["revision"], workspace=users.workspace_id))
+    body(
+        put(
+            users.owner,
+            users.oh,
+            "services.tts",
+            services["value"],
+            revision=services["revision"],
+            workspace=users.workspace_id,
+        )
+    )
     with p.r.f.case.database.immediate_session() as session:
         sample = session.get_one(m.VoiceSample, p.r.sid)
         transcript = sample.transcript
         if narrator == "managed":
-            sample.transcript, sample.transcript_language = " ", "en"  # Reviewed while blank is no transcript either.
+            sample.transcript, sample.transcript_language = (
+                " ",
+                "en",
+            )  # Reviewed while blank is no transcript either.
         else:
             sample.transcript_reviewed = False
     renders = model != _BREEZE
     typed = {"audio_cpp_options": {"reference_text": "Typed words."}} if "fish" in model else {}
-    narration = {"service": "audio_cpp", "model": model, "voice": "workshop-reference",
-        "language": "en", "casting_enabled": True, "performance_enabled": False, **typed,
-        **({"voice_id": p.r.voice["id"]} if narrator == "managed" else {})}
+    narration = {
+        "service": "audio_cpp",
+        "model": model,
+        "voice": "workshop-reference",
+        "language": "en",
+        "casting_enabled": True,
+        "performance_enabled": False,
+        **typed,
+        **({"voice_id": p.r.voice["id"]} if narrator == "managed" else {}),
+    }
     body(save_narrator(p, narration))
     narrator_path = p.path
     p.path = f"/api/v1/sessions/{p.source['id']}/generation-controls"
-    cast = {"characters": [{"id": "a", "display_name": "A"}],
-        "cast": {"characters": {"a": {"voice_id": p.r.voice["id"]}}}}
+    cast = {
+        "characters": [{"id": "a", "display_name": "A"}],
+        "cast": {"characters": {"a": {"voice_id": p.r.voice["id"]}}},
+    }
     body(save_cast(p, cast))
     # A cast character and the narrator, with a voice written in the markup between
     # them. That one has no saved copy: every new start captures it afresh.
@@ -1043,17 +1377,23 @@ def test_voices_saved_before_their_transcript_was_reviewed_get_it_when_the_model
     with p.r.f.case.database.immediate_session() as session:
         segment = plan_blocks.block_by_id(session, identifier)
         segment.text = text
-        segment.speech_plan_json = {"speech_xml": f'<segment id="{identifier}"><dialogue>'
+        segment.speech_plan_json = {
+            "speech_xml": f'<segment id="{identifier}"><dialogue>'
             '<speaker ref="a">Alpha speaks.</speaker></dialogue> '
             + ('<span voice="workshop-reference">An aside.</span> ' if replaced else "")
-            + "Narrator closes.</segment>"}
+            + "Narrator closes.</segment>"
+        }
     saved = references(p)
     old = {slot: row.pin["content_hash"] for slot, row in saved.items()}
     assert set(old) == {"tts", "cast:" + json.dumps(["characters", "a"], separators=(",", ":"))}
 
     def pins(snapshot):
-        return {part["settings"][PROJECT_SPEECH_INPUT_KEY]["content_hash"] for part in segment_render_parts(
-            performance_runtime_settings(snapshot), snapshot, identifier, text)}
+        return {
+            part["settings"][PROJECT_SPEECH_INPUT_KEY]["content_hash"]
+            for part in segment_render_parts(
+                performance_runtime_settings(snapshot), snapshot, identifier, text
+            )
+        }
 
     # Not reviewed yet: the saved voices are all there is, and Breeze refuses them unsent.
     calls = transport(monkeypatch, transcript="Typed words." if typed else "")
@@ -1081,6 +1421,7 @@ def test_voices_saved_before_their_transcript_was_reviewed_get_it_when_the_model
     if library == "broken":
         p.r.path.write_bytes(p.r.path.read_bytes()[:-2])
     elif library == "unreadable":
+
         def denied(*_args, **_kwargs):
             raise AccessDenied
 
@@ -1099,8 +1440,14 @@ def test_voices_saved_before_their_transcript_was_reviewed_get_it_when_the_model
         with p.r.f.case.database.snapshot_session() as session:
             controls = get_generation_controls(session, p.source["id"])["revision"]
         body(save_cast(p, cast, revision=controls, key=f"cast-{suffix}"))
-        body(save_narrator(SimpleNamespace(r=p.r, path=narrator_path), narration,
-            revision=revision, key=f"narrator-{suffix}"))
+        body(
+            save_narrator(
+                SimpleNamespace(r=p.r, path=narrator_path),
+                narration,
+                revision=revision,
+                key=f"narrator-{suffix}",
+            )
+        )
 
     g.service.cleanup_prepared_start(carried)
     if narrator == "managed":
@@ -1108,21 +1455,34 @@ def test_voices_saved_before_their_transcript_was_reviewed_get_it_when_the_model
         # nothing while the project still holds the old copies, then from one that
         # captures the voice and leaves it in the project.
         for name in ("live-voice", "captured-voice"):
-            prepared = (freeze(g, retain_speech_inputs=False) if name == "live-voice"
-                else _prepare_from(g, monkeypatch, first["id"]))
-            assert [PROJECT_SPEECH_INPUT_KEY in part["settings"] for part in parts(
-                prepared, identifier, text)] == [name == "captured-voice"] * 3
+            prepared = (
+                freeze(g, retain_speech_inputs=False)
+                if name == "live-voice"
+                else _prepare_from(g, monkeypatch, first["id"])
+            )
+            assert [
+                PROJECT_SPEECH_INPUT_KEY in part["settings"]
+                for part in parts(prepared, identifier, text)
+            ] == [name == "captured-voice"] * 3
             transport(monkeypatch)
             _run(g, monkeypatch, prepared, name)
-            preview = body(p.r.f.users.alice.post(
-                f"/api/v1/sessions/{p.source['id']}/generation-recast/preview", json={},
-                headers=p.r.f.users.ah))
-            assert [item["changed_count"] for item in preview["selectors"]
-                if item["affected_count"]] == [0, 0], name
+            preview = body(
+                p.r.f.users.alice.post(
+                    f"/api/v1/sessions/{p.source['id']}/generation-recast/preview",
+                    json={},
+                    headers=p.r.f.users.ah,
+                )
+            )
+            assert [
+                item["changed_count"] for item in preview["selectors"] if item["affected_count"]
+            ] == [0, 0], name
             _set_missing(g, [identifier])
             kept = references(p)
-            assert kept == saved if name == "live-voice" else (
-                {row.pin["content_hash"] for row in kept.values()} == fresh)
+            assert (
+                kept == saved
+                if name == "live-voice"
+                else ({row.pin["content_hash"] for row in kept.values()} == fresh)
+            )
     save_both("after-review")
     after = references(p)
     assert {row.pin["content_hash"] for row in after.values()} == fresh
@@ -1131,7 +1491,9 @@ def test_voices_saved_before_their_transcript_was_reviewed_get_it_when_the_model
     # A copy with a transcript, or a model that needs none, never reads the library.
     with monkeypatch.context() as patch:
         for module in (generation_cast_runtime, project_speech_reference_capture):
-            patch.setattr(module, "capture_speech_input", lambda *_a, **_k: pytest.fail("library read"))
+            patch.setattr(
+                module, "capture_speech_input", lambda *_a, **_k: pytest.fail("library read")
+            )
         if library == "reviewed":
             save_both("again")
             assert references(p) == after
@@ -1142,8 +1504,10 @@ def test_voices_saved_before_their_transcript_was_reviewed_get_it_when_the_model
             session.delete(session.get_one(m.Voice, p.r.voice["id"]))
         carried = _prepare_from(g, monkeypatch, first["id"])
         spoken = parts(carried, identifier, text)
-        assert {part["settings"][PROJECT_SPEECH_INPUT_KEY]["content_hash"]
-            for part in (spoken[0], spoken[-1])} <= fresh
+        assert {
+            part["settings"][PROJECT_SPEECH_INPUT_KEY]["content_hash"]
+            for part in (spoken[0], spoken[-1])
+        } <= fresh
         g.service.cleanup_prepared_start(carried)
 
 
@@ -1155,9 +1519,13 @@ def _audio_reasons(g, ids):
 
 def _recast_changes(g):
     p = g.p
-    preview = body(p.r.f.users.alice.post(
-        f"/api/v1/sessions/{p.source['id']}/generation-recast/preview", json={},
-        headers=p.r.f.users.ah))
+    preview = body(
+        p.r.f.users.alice.post(
+            f"/api/v1/sessions/{p.source['id']}/generation-recast/preview",
+            json={},
+            headers=p.r.f.users.ah,
+        )
+    )
     return [item["changed_count"] for item in preview["selectors"] if item["affected_count"]]
 
 
@@ -1169,26 +1537,62 @@ def _saved_cast_book(g, model=MODEL):
 
     p, users = g.p, g.p.r.f.users
     if model != MODEL:
-        services = body(users.owner.get("/api/v1/settings/services.tts", headers=users.oh,
-            query_string={"workspace_id": users.workspace_id}))
+        services = body(
+            users.owner.get(
+                "/api/v1/settings/services.tts",
+                headers=users.oh,
+                query_string={"workspace_id": users.workspace_id},
+            )
+        )
         services["value"]["provider_configs"][0]["models"] = [MODEL, model]
-        body(put(users.owner, users.oh, "services.tts", services["value"],
-            revision=services["revision"], workspace=users.workspace_id))
-    body(save_narrator(p, {"service": "audio_cpp", "model": model, "voice": "workshop-reference",
-        "language": "en", "casting_enabled": True, "performance_enabled": False}))
+        body(
+            put(
+                users.owner,
+                users.oh,
+                "services.tts",
+                services["value"],
+                revision=services["revision"],
+                workspace=users.workspace_id,
+            )
+        )
+    body(
+        save_narrator(
+            p,
+            {
+                "service": "audio_cpp",
+                "model": model,
+                "voice": "workshop-reference",
+                "language": "en",
+                "casting_enabled": True,
+                "performance_enabled": False,
+            },
+        )
+    )
     p.path = f"/api/v1/sessions/{p.source['id']}/generation-controls"
-    body(save_cast(p, {"characters": [{"id": "a", "display_name": "A"}],
-        "cast": {"characters": {"a": {"voice_id": p.r.voice["id"]}}}}))
+    body(
+        save_cast(
+            p,
+            {
+                "characters": [{"id": "a", "display_name": "A"}],
+                "cast": {"characters": {"a": {"voice_id": p.r.voice["id"]}}},
+            },
+        )
+    )
     texts = ["Alpha speaks alone.", "The narrator speaks here."]
-    plan = g.service.create_plan(p.source["id"], source_revision_id=None, settings={},
-        segments=[{"text": text, "language": "en"} for text in texts])
+    plan = g.service.create_plan(
+        p.source["id"],
+        source_revision_id=None,
+        settings={},
+        segments=[{"text": text, "language": "en"} for text in texts],
+    )
     g.revision = plan["active_revision_id"]
     ids = segment_ids(g)
     spoken = (f'<dialogue><speaker ref="a">{texts[0]}</speaker></dialogue>', texts[1])
     with p.r.f.case.database.immediate_session() as session:
         for identifier, inner in zip(ids, spoken, strict=True):
             plan_blocks.block_by_id(session, identifier).speech_plan_json = {
-                "speech_xml": f'<segment id="{identifier}">{inner}</segment>'}
+                "speech_xml": f'<segment id="{identifier}">{inner}</segment>'
+            }
     return ids
 
 
@@ -1231,8 +1635,10 @@ def test_a_start_keeps_the_reviewed_voice_in_the_project(run_project, monkeypatc
     assert _audio_reasons(g, ids) == ["reusable", "reusable"]
     kept = references(g.p)
     assert kept.keys() == refused.keys()
-    spoken = {resolved[PROJECT_SPEECH_INPUT_KEY]["content_hash"]
-        for resolved in snapshot["resolved_bindings"].values()}
+    spoken = {
+        resolved[PROJECT_SPEECH_INPUT_KEY]["content_hash"]
+        for resolved in snapshot["resolved_bindings"].values()
+    }
     assert {row.pin["content_hash"] for row in kept.values()} == spoken
     assert all(row.revision == refused[slot].revision + 1 for slot, row in kept.items())
 
@@ -1261,9 +1667,16 @@ def test_a_queued_start_without_edit_rights_leaves_the_saved_copies(run_project,
     refused = references(p)
     _library_transcript(g, reviewed=True)
     _token, run_only = scoped_token(
-        p.r.f.case, users.alice_id, {"app.read", "app.run"}, workspace=users.workspace_id)
-    queued = body(users.alice.post(f"/api/v1/sessions/{p.source['id']}/generation-admissions",
-        json={}, headers={**run_only, "Idempotency-Key": "run-only-admission"}), 202)
+        p.r.f.case, users.alice_id, {"app.read", "app.run"}, workspace=users.workspace_id
+    )
+    queued = body(
+        users.alice.post(
+            f"/api/v1/sessions/{p.source['id']}/generation-admissions",
+            json={},
+            headers={**run_only, "Idempotency-Key": "run-only-admission"},
+        ),
+        202,
+    )
     handlers = p.r.f.case.app.extensions["pandrator"]["workflow_handlers"]
     transport(monkeypatch)
     worker = Worker(p.r.f.services.jobs, "run-only-admission", handlers.handlers())
@@ -1285,9 +1698,13 @@ def test_a_start_leaves_a_blocks_own_saved_voice_to_the_plan(run_project, monkey
     p, users = g.p, g.p.r.f.users
     _library_transcript(g, reviewed=False)
     ids = _saved_cast_book(g, _BREEZE)
-    body(users.alice.patch(f"/api/v1/generation-segments/{ids[1]}",
-        json={"voice_id": p.r.voice["id"]},
-        headers={**users.ah, "Idempotency-Key": "own-block-voice", "If-Match": '"1"'}))
+    body(
+        users.alice.patch(
+            f"/api/v1/generation-segments/{ids[1]}",
+            json={"voice_id": p.r.voice["id"]},
+            headers={**users.ah, "Idempotency-Key": "own-block-voice", "If-Match": '"1"'},
+        )
+    )
     refused = references(p)
     own = f"segment:{ids[1]}"
     assert own in refused
@@ -1300,7 +1717,9 @@ def test_a_start_leaves_a_blocks_own_saved_voice_to_the_plan(run_project, monkey
     assert kept[cast].revision == refused[cast].revision + 1
 
 
-def test_an_option_for_one_run_does_not_replace_a_voice_the_project_can_use(run_project, monkeypatch):
+def test_an_option_for_one_run_does_not_replace_a_voice_the_project_can_use(
+    run_project, monkeypatch
+):
     """VoxCPM2 needs the transcript for ultimate cloning alone, which this project does not use."""
     from tests.test_project_cast_retention import references
 
@@ -1316,8 +1735,12 @@ def test_an_option_for_one_run_does_not_replace_a_voice_the_project_can_use(run_
         assert session.get_one(m.GenerationRun, first["id"]).status == "completed"
     healthy = references(g.p)
     _library_transcript(g, reviewed=True)
-    prepared = freeze(g, segment_ids=ids[1:], operation="regenerate", run_override={
-        "tts": {"audio_cpp_model_settings": {model: {"ultimate_clone": True}}}})
+    prepared = freeze(
+        g,
+        segment_ids=ids[1:],
+        operation="regenerate",
+        run_override={"tts": {"audio_cpp_model_settings": {model: {"ultimate_clone": True}}}},
+    )
     _run(g, monkeypatch, prepared, "ultimate-cloning-once")
     assert references(g.p) == healthy
     assert _audio_reasons(g, ids)[0] == "reusable"
@@ -1333,9 +1756,14 @@ def _narration_book(g, monkeypatch):
     """
     texts = [f"Narrated block {index}." for index in range(1, 6)]
     texts.append("Alpha speaks alone.")
-    ids, run_id = _carried_book(g, monkeypatch, texts=texts, markups={
-        5: '<dialogue><speaker ref="a">Alpha speaks alone.</speaker></dialogue>',
-    })
+    ids, run_id = _carried_book(
+        g,
+        monkeypatch,
+        texts=texts,
+        markups={
+            5: '<dialogue><speaker ref="a">Alpha speaks alone.</speaker></dialogue>',
+        },
+    )
     with g.p.r.f.case.database.immediate_session() as session:
         stored = session.get(m.ProjectSpeechReference, (g.p.source["id"], "tts"))
         if stored is not None:
@@ -1344,7 +1772,8 @@ def _narration_book(g, monkeypatch):
 
 
 def test_a_carried_narration_block_without_a_pin_binds_the_project_reference(
-    run_project, monkeypatch,
+    run_project,
+    monkeypatch,
 ):
     """A kept narration block's recorded absent pins no longer refuse the start."""
     g, p = run_project, run_project.p
@@ -1355,7 +1784,10 @@ def test_a_carried_narration_block_without_a_pin_binds_the_project_reference(
     # With a voice-change pause the start freezes every block, so it stores an
     # entry for the block B renders as well as for the ones it renders itself.
     carried_a, run_a = _started_missing(
-        g, monkeypatch, "carried-absent-pin-a", _VOICE_CHANGE_PAUSE,
+        g,
+        monkeypatch,
+        "carried-absent-pin-a",
+        _VOICE_CHANGE_PAUSE,
     )
     # The shape this start depends on: A stored an entry for the block B will
     # render, and A never bound that block's narrator, so its four pin keys
@@ -1372,9 +1804,13 @@ def test_a_carried_narration_block_without_a_pin_binds_the_project_reference(
     assert isinstance(base[PROJECT_SPEECH_INPUT_KEY], dict)
     assert isinstance(base[PROJECT_SPEECH_BINDING_KEY], dict)
     with p.r.f.case.database.snapshot_session() as session:
-        takes = list(session.scalars(select(m.AudioTake).where(
-            m.AudioTake.generation_run_id == run_b,
-        )))
+        takes = list(
+            session.scalars(
+                select(m.AudioTake).where(
+                    m.AudioTake.generation_run_id == run_b,
+                )
+            )
+        )
     assert [take.generation_segment_id for take in takes] == [narration[3]]
 
 
@@ -1408,7 +1844,10 @@ def test_a_carried_start_raises_no_reference_binding_error(run_project, monkeypa
 
     _set_missing(g, [narration[1], narration[2]])
     carried_a, run_a = _started_missing(
-        g, monkeypatch, "carried-no-error-a", _VOICE_CHANGE_PAUSE,
+        g,
+        monkeypatch,
+        "carried-no-error-a",
+        _VOICE_CHANGE_PAUSE,
     )
     # B depends on this shape without saying so: A stored an entry for the
     # block B renders whose narrator was never bound.
@@ -1487,23 +1926,27 @@ def test_a_start_from_a_narrowed_run_does_not_carry_a_block_it_kept(run_project,
     try:
         _set_missing(g, [ids[1], ids[2]])
         prepared = g.service.prepare_start(
-            p.source["id"], missing_only=True, settings_source_run_id=source_id,
+            p.source["id"],
+            missing_only=True,
+            settings_source_run_id=source_id,
         )
         g.service.cleanup_prepared_start(prepared)
         with pytest.raises(ValueError, match="Carried cast text changed after freezing"):
             g.service.prepare_start(
-                p.source["id"], missing_only=True, settings_source_run_id=source_id,
+                p.source["id"],
+                missing_only=True,
+                settings_source_run_id=source_id,
                 run_override=_VOICE_CHANGE_PAUSE,
             )
         without_rendered = deepcopy(original)
         del without_rendered["generation_control_snapshot"]["segments"][ids[1]]
         with database.immediate_session() as session:
-            session.get_one(m.GenerationRun, source_id).settings_snapshot_json = (
-                without_rendered
-            )
+            session.get_one(m.GenerationRun, source_id).settings_snapshot_json = without_rendered
         with pytest.raises(ValueError, match="Carried cast text changed after freezing"):
             g.service.prepare_start(
-                p.source["id"], missing_only=True, settings_source_run_id=source_id,
+                p.source["id"],
+                missing_only=True,
+                settings_source_run_id=source_id,
             )
     finally:
         with database.immediate_session() as session:
@@ -1511,7 +1954,8 @@ def test_a_start_from_a_narrowed_run_does_not_carry_a_block_it_kept(run_project,
 
 
 def test_a_start_from_a_narrowed_run_renders_a_block_with_a_character_added_since(
-    run_project, monkeypatch,
+    run_project,
+    monkeypatch,
 ):
     """A block the source kept is frozen live, so a character added since speaks.
 
@@ -1528,13 +1972,16 @@ def test_a_start_from_a_narrowed_run_renders_a_block_with_a_character_added_sinc
     with database.immediate_session() as session:
         controls = get_generation_controls(session, p.source["id"])
         save_generation_controls(
-            session, p.source["id"], expected_revision=controls["revision"],
+            session,
+            p.source["id"],
+            expected_revision=controls["revision"],
             characters=[
                 *controls["characters"],
                 {"id": "c", "display_name": "C"},
             ],
-            cast={"characters": {**controls["cast"]["characters"],
-                                 "c": {"voice_id": p.r.voice["id"]}}},
+            cast={
+                "characters": {**controls["cast"]["characters"], "c": {"voice_id": p.r.voice["id"]}}
+            },
         )
         plan_blocks.block_by_id(session, ids[2]).speech_plan_json = {
             "speech_xml": (
@@ -1548,14 +1995,19 @@ def test_a_start_from_a_narrowed_run_renders_a_block_with_a_character_added_sinc
     entry = carried["segments"][ids[2]]
     assert 'speaker ref="c"' in entry["speech_xml"]
     with database.snapshot_session() as session:
-        takes = list(session.scalars(select(m.AudioTake).where(
-            m.AudioTake.generation_run_id == run_id,
-        )))
+        takes = list(
+            session.scalars(
+                select(m.AudioTake).where(
+                    m.AudioTake.generation_run_id == run_id,
+                )
+            )
+        )
     assert [take.generation_segment_id for take in takes] == [ids[2]]
 
 
 def test_a_start_from_a_run_of_some_blocks_carries_only_what_it_froze(
-    run_project, monkeypatch,
+    run_project,
+    monkeypatch,
 ):
     """Run B carries block 1 from run A and freezes block 2, which A kept.
 
@@ -1569,10 +2021,7 @@ def test_a_start_from_a_run_of_some_blocks_carries_only_what_it_froze(
 
     def pins(snapshot, identifier):
         resolutions = segment_cast_snapshot(snapshot, identifier)["resolved_bindings"] or {}
-        return {
-            key: value.get(PROJECT_SPEECH_INPUT_KEY)
-            for key, value in resolutions.items()
-        }
+        return {key: value.get(PROJECT_SPEECH_INPUT_KEY) for key, value in resolutions.items()}
 
     g, p = run_project, run_project.p
     ids, _source = _carried_book(g, monkeypatch)
@@ -1592,7 +2041,9 @@ def test_a_start_from_a_run_of_some_blocks_carries_only_what_it_froze(
     # the block it did not freeze.
     _set_missing(g, [ids[3]])
     preview = g.service.preview_selection(
-        p.source["id"], stale_only=True, settings_source_run_id=run_b,
+        p.source["id"],
+        stale_only=True,
+        settings_source_run_id=run_b,
     )
     assert preview["generate_count"] == 1
     started = freeze(g, stale_only=True, settings_source_run_id=run_b)
@@ -1620,13 +2071,18 @@ def test_apply_base_voice_settings_follows_a_recorded_entry():
 
     binding = {"adapter": "audio_cpp", "model": "recorded", "voice": "recorded-voice"}
     pin = {"version": 1, "artifact_id": "an-artifact", "content_hash": "0" * 64}
-    controls = {"_base_voice_settings": {
-        "voice": None, "speaker": "recorded-speaker", "model": "recorded",
-        "voice_id": None, "_cast_voice_id": {"nested": ["value"]},
-        PROJECT_SPEECH_INPUT_KEY: None,
-        PROJECT_SPEECH_BINDING_KEY: deepcopy(binding),
-        PROJECT_SPEECH_SELECTOR_KEY: "1" * 64,
-    }}
+    controls = {
+        "_base_voice_settings": {
+            "voice": None,
+            "speaker": "recorded-speaker",
+            "model": "recorded",
+            "voice_id": None,
+            "_cast_voice_id": {"nested": ["value"]},
+            PROJECT_SPEECH_INPUT_KEY: None,
+            PROJECT_SPEECH_BINDING_KEY: deepcopy(binding),
+            PROJECT_SPEECH_SELECTOR_KEY: "1" * 64,
+        }
+    }
     settings = {"voice": "inherited", "model": "inherited", "language": "en"}
     apply_base_voice_settings(settings, controls)
     # A recorded None removes the inherited key; a value replaces it.
@@ -1644,17 +2100,26 @@ def test_apply_base_voice_settings_follows_a_recorded_entry():
     settings[PROJECT_SPEECH_BINDING_KEY]["display_name"] = "Changed"
     assert "display_name" not in controls["_base_voice_settings"][PROJECT_SPEECH_BINDING_KEY]
     # A pinned entry records its pin, and a None binding removes that key too.
-    pinned = {"_base_voice_settings": {
-        **controls["_base_voice_settings"], PROJECT_SPEECH_INPUT_KEY: deepcopy(pin),
-    }}
+    pinned = {
+        "_base_voice_settings": {
+            **controls["_base_voice_settings"],
+            PROJECT_SPEECH_INPUT_KEY: deepcopy(pin),
+        }
+    }
     settings = {}
     apply_base_voice_settings(settings, pinned)
     assert settings[PROJECT_SPEECH_INPUT_KEY] == pin
-    unpinned = {"_base_voice_settings": {
-        PROJECT_SPEECH_INPUT_KEY: None, PROJECT_SPEECH_BINDING_KEY: None,
-    }}
-    settings = {"model": "inherited", PROJECT_SPEECH_INPUT_KEY: "inherited",
-                PROJECT_SPEECH_BINDING_KEY: "inherited"}
+    unpinned = {
+        "_base_voice_settings": {
+            PROJECT_SPEECH_INPUT_KEY: None,
+            PROJECT_SPEECH_BINDING_KEY: None,
+        }
+    }
+    settings = {
+        "model": "inherited",
+        PROJECT_SPEECH_INPUT_KEY: "inherited",
+        PROJECT_SPEECH_BINDING_KEY: "inherited",
+    }
     apply_base_voice_settings(settings, unpinned)
     assert PROJECT_SPEECH_INPUT_KEY not in settings
     assert PROJECT_SPEECH_BINDING_KEY not in settings
@@ -1728,9 +2193,7 @@ def test_a_cast_job_shares_the_frozen_catalogue_and_cannot_change_it(run_project
     from pandrator.logic import tts_service_catalogue as catalogue
 
     records = [
-        record
-        for built in list(catalogue._service_catalogue_memo.values())
-        for record in built
+        record for built in list(catalogue._service_catalogue_memo.values()) for record in built
     ]
     for field in before:
         assert any(record.get(field) is first[field] for record in records), field
@@ -1758,9 +2221,9 @@ def test_a_take_settings_hash_is_the_hash_of_the_thawed_settings(run_project, mo
     stored = recorded[0]
     from pandrator.logic.frozen import FrozenDict
 
-    assert isinstance(
-        stored["provider_configs"][0]["voice_metadata"], FrozenDict
-    ), "the take's settings share the catalogue"
+    assert isinstance(stored["provider_configs"][0]["voice_metadata"], FrozenDict), (
+        "the take's settings share the catalogue"
+    )
     thawed = deepcopy(stored)
     assert not isinstance(thawed["provider_configs"][0]["voice_metadata"], FrozenDict)
     expected = hashlib.sha256(

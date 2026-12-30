@@ -525,6 +525,7 @@ def test_native_registered_media_edit_call(tmp_path: Path, capsys, case: Case) -
     captured = capsys.readouterr()
     assert SENTINEL in captured.out
 
+
 @pytest.mark.parametrize("case", CASES, ids=lambda case: case.name)
 def test_native_registered_media_edit_invalid_input(tmp_path: Path, case: Case) -> None:
     asyncio.run(invoke_case(tmp_path, case, invalid=True))
@@ -536,11 +537,13 @@ def test_native_media_edit_extra_contract(tmp_path: Path, capsys, case: Case) ->
     captured = capsys.readouterr()
     assert SENTINEL in captured.out
 
+
 @pytest.mark.parametrize("case", [CASES[7], CASES[8]], ids=lambda case: case.name)
 def test_native_media_edit_enqueue_timeout(tmp_path: Path, capsys, case: Case) -> None:
     asyncio.run(invoke_case(tmp_path, case, timeout=True))
     captured = capsys.readouterr()
     assert SENTINEL in captured.out
+
 
 async def capture_contract(root: Path) -> dict[str, Any]:
     runtime, _, _ = fixture_runtime(root)

@@ -20,16 +20,11 @@ def upgrade() -> None:
     inspector = sa.inspect(connection)
     if "dispatch_runs" not in set(inspector.get_table_names()):
         return
-    columns = {
-        str(column["name"])
-        for column in inspector.get_columns("dispatch_runs")
-    }
+    columns = {str(column["name"]) for column in inspector.get_columns("dispatch_runs")}
     if "output_role" in columns:
         return
     with op.batch_alter_table("dispatch_runs") as batch:
-        batch.add_column(
-            sa.Column("output_role", sa.String(length=120), nullable=True)
-        )
+        batch.add_column(sa.Column("output_role", sa.String(length=120), nullable=True))
     connection.execute(
         sa.text("UPDATE dispatch_runs SET output_role = kind WHERE output_role IS NULL")
     )
@@ -46,10 +41,7 @@ def downgrade() -> None:
     inspector = sa.inspect(connection)
     if "dispatch_runs" not in set(inspector.get_table_names()):
         return
-    columns = {
-        str(column["name"])
-        for column in inspector.get_columns("dispatch_runs")
-    }
+    columns = {str(column["name"]) for column in inspector.get_columns("dispatch_runs")}
     if "output_role" not in columns:
         return
     with op.batch_alter_table("dispatch_runs") as batch:

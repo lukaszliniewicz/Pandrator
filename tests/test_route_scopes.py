@@ -65,9 +65,7 @@ def test_the_description_names_what_each_route_asks_for(asked):
             # A guest's own sign-in carries the scopes of its link.
             if not scopes or any("projectLinkSession" in entry for entry in security):
                 continue
-            stated = {
-                scope for entry in security for scope in entry.get("nativeOAuth", ())
-            }
+            stated = {scope for entry in security for scope in entry.get("nativeOAuth", ())}
             if not scopes <= stated:
                 missing[route] = sorted(scopes - stated)
     assert not missing, "Name these in the entries, or in pandrator/web/openapi_scopes.py"

@@ -68,9 +68,7 @@ def job_lease_owned_filter(
     )
 
 
-def job_lease_held(
-    session: Session, *, statuses: frozenset[str] = frozenset({"running"})
-) -> bool:
+def job_lease_held(session: Session, *, statuses: frozenset[str] = frozenset({"running"})) -> bool:
     """Whether the worker on this thread still holds its job's lease.
 
     Without a worker lease (a direct call outside the queue) there is nothing

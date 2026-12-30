@@ -355,10 +355,12 @@ def test_global_stt_migration_and_history_roll_back_with_replacement(route_case)
 
     def commit_failure(connection):
         if (
-            connection.scalar(select(WorkspaceSetting.revision).where(
-                WorkspaceSetting.workspace_id == workspace_id,
-                WorkspaceSetting.key == "defaults.stt",
-            ))
+            connection.scalar(
+                select(WorkspaceSetting.revision).where(
+                    WorkspaceSetting.workspace_id == workspace_id,
+                    WorkspaceSetting.key == "defaults.stt",
+                )
+            )
             == 2
         ):
             injected.append("commit")
@@ -372,12 +374,15 @@ def test_global_stt_migration_and_history_roll_back_with_replacement(route_case)
         failed.status_code == 422 and failed.get_json()["error"]["code"] == "credential_unavailable"
     )
     assert injected == ["commit"]
-    assert _counts(
-        case,
-        (WorkspaceSetting, WorkspaceSettingHistory),
-        workspace_id=workspace_id,
-        setting_key="defaults.stt",
-    ) == before
+    assert (
+        _counts(
+            case,
+            (WorkspaceSetting, WorkspaceSettingHistory),
+            workspace_id=workspace_id,
+            setting_key="defaults.stt",
+        )
+        == before
+    )
     with case.services.database.session() as session:
         record = session.get(WorkspaceSetting, (workspace_id, "defaults.stt"))
         assert record.revision == 1 and record.value_json == {
@@ -419,6 +424,13 @@ def test_direct_subtitle_service_preserves_commit_error_when_cleanup_fails(route
         patch.object(Path, "unlink", deny_owned_unlink),
     ):
         with pytest.raises(RuntimeError, match="primary direct commit error"):
-            command(case.services.subtitle_review, case.session.id, "correction", revision, values, **body)
+            command(
+                case.services.subtitle_review,
+                case.session.id,
+                "correction",
+                revision,
+                values,
+                **body,
+            )
     assert len(denied) == 1 and _is_review_publication(denied[0])
     assert _counts(case, (Artifact, DocumentRevision)) == before

@@ -66,9 +66,7 @@ class OperationCancelled(ProjectOperationError):
 
 # A finished or terminated dispatch run no longer owns a partial translation.
 # A failed run stays resumable and must still be answered before a new one.
-_DISPATCH_RUNS_NOT_RESUMED = tuple(
-    sorted(TERMINAL_DISPATCH_RUN_STATUSES - {"failed"})
-)
+_DISPATCH_RUNS_NOT_RESUMED = tuple(sorted(TERMINAL_DISPATCH_RUN_STATUSES - {"failed"}))
 
 
 def _aware(value: datetime) -> datetime:
@@ -212,9 +210,7 @@ class TranslationProjectOperationService:
                 revision_source_compatibility,
             )
 
-            compatibility = revision_source_compatibility(
-                db, frozen, source_artifact
-            )
+            compatibility = revision_source_compatibility(db, frozen, source_artifact)
             if (
                 not source.get("artifact_id")
                 or not source.get("content_hash")
@@ -269,9 +265,7 @@ class TranslationProjectOperationService:
             retain_speech_inputs=False,
         )
         generation_guard.update({key: prepared.get(key) for key in guard_fields})
-        generation_guard["resolved_settings_hash"] = stable_hash(
-            prepared["resolved_for_new"][0]
-        )
+        generation_guard["resolved_settings_hash"] = stable_hash(prepared["resolved_for_new"][0])
         return prepared, generation_guard
 
     def _refresh_preflight(
@@ -307,20 +301,14 @@ class TranslationProjectOperationService:
                             "The branch's selected translation is not the expected artifact.",
                             409,
                             details={
-                                "selected_translation": selected_translation_payload(
-                                    db, artifact
-                                )
+                                "selected_translation": selected_translation_payload(db, artifact)
                             },
                         )
                     selected[branch_id] = artifact
                 for branch_id in selected_branch_ids:
                     holds = live_holds_for_branch(db, branch_id)
-                    if not hold_overrides_cover(
-                        holds, override_hold_ids, override_note
-                    ):
-                        labels = "; ".join(
-                            str(hold.get("label") or "") for hold in holds
-                        )
+                    if not hold_overrides_cover(holds, override_hold_ids, override_note):
+                        labels = "; ".join(str(hold.get("label") or "") for hold in holds)
                         raise ProjectOperationError(
                             "review_hold_active",
                             f"A review hold is active on this branch: {labels}.",
@@ -329,9 +317,7 @@ class TranslationProjectOperationService:
                         )
                 for branch_id in selected_branch_ids:
                     branch = branches[branch_id]
-                    state = speech_plan_state(
-                        db, branch.session_id, selected[branch_id]
-                    )
+                    state = speech_plan_state(db, branch.session_id, selected[branch_id])
                     if not state["reviewed"] or not state["matches"]:
                         raise ProjectOperationError(
                             "speech_plan_review_required",
@@ -378,17 +364,12 @@ class TranslationProjectOperationService:
         if branch is None or branch.session_id != session_id:
             raise RevisionConflict("The branch for this refresh is no longer available.")
         artifact = selected_translation_artifact(db, branch)
-        if (
-            artifact is None
-            or artifact.id != refresh_capture["translation_artifact_id"]
-        ):
+        if artifact is None or artifact.id != refresh_capture["translation_artifact_id"]:
             raise ProjectOperationError(
                 "translation_moved",
                 "The branch's selected translation is not the expected artifact.",
                 409,
-                details={
-                    "selected_translation": selected_translation_payload(db, artifact)
-                },
+                details={"selected_translation": selected_translation_payload(db, artifact)},
             )
         holds = live_holds_for_branch(db, branch_id)
         if not hold_overrides_cover(
@@ -462,9 +443,7 @@ class TranslationProjectOperationService:
                         "The branch's selected translation is not the expected artifact.",
                         409,
                         details={
-                            "selected_translation": selected_translation_payload(
-                                db, artifact
-                            )
+                            "selected_translation": selected_translation_payload(db, artifact)
                         },
                     )
                 holds = live_holds_for_branch(db, branch_id)
@@ -496,20 +475,16 @@ class TranslationProjectOperationService:
                 from .export_contract import normalize_audio_mode
 
                 with self.database.snapshot_session() as settings_db:
-                    resolved_settings, settings_fingerprint = (
-                        capture_refresh_settings(
-                            self.services.workspace_settings,
-                            settings_db,
-                            guard["session_id"],
-                        )
+                    resolved_settings, settings_fingerprint = capture_refresh_settings(
+                        self.services.workspace_settings,
+                        settings_db,
+                        guard["session_id"],
                     )
                     output_settings = self.services.workspace_settings.get_in_session(
                         settings_db, guard["session_id"], "output"
                     )["effective"]
                 try:
-                    configured_audio_mode = normalize_audio_mode(
-                        output_settings.get("audio_mode")
-                    )
+                    configured_audio_mode = normalize_audio_mode(output_settings.get("audio_mode"))
                 except ValueError:
                     configured_audio_mode = "dubbing_only"
                 audio_mode = (
@@ -549,9 +524,7 @@ class TranslationProjectOperationService:
             from .generation_scheduling import generation_resource_keys
             from .plan_disclosures import is_external, speech_service
 
-            resource_locks = generation_resource_keys(
-                guard["session_id"], resolved_settings
-            )
+            resource_locks = generation_resource_keys(guard["session_id"], resolved_settings)
             selected_providers = [speech_service(resolved_settings.get("tts") or {})]
             external_services = [item for item in selected_providers if is_external(item)]
             required_confirmations = (
@@ -595,8 +568,15 @@ class TranslationProjectOperationService:
             return capture
 
     def _capture(
-        self, project_id, branch_id, action, export_kind, principal, target_identity,
-        refresh_request=None, mode="missing",
+        self,
+        project_id,
+        branch_id,
+        action,
+        export_kind,
+        principal,
+        target_identity,
+        refresh_request=None,
+        mode="missing",
     ):
         if action == "refresh_outputs" and refresh_request is not None:
             return self._refresh_capture(
@@ -614,9 +594,7 @@ class TranslationProjectOperationService:
                 ):
                     holds = live_holds_for_branch(db, branch_id)
                     if holds:
-                        labels = "; ".join(
-                            str(hold.get("label") or "") for hold in holds
-                        )
+                        labels = "; ".join(str(hold.get("label") or "") for hold in holds)
                         raise ProjectOperationError(
                             "review_hold_active",
                             f"A review hold is active on this branch: {labels}.",
@@ -624,7 +602,9 @@ class TranslationProjectOperationService:
                             details={"holds": holds},
                         )
                 dispatch = (
-                    self._partial_dispatch(db, guard["session_id"]) if action == "translate" else None
+                    self._partial_dispatch(db, guard["session_id"])
+                    if action == "translate"
+                    else None
                 )
                 if dispatch:
                     raise ProjectOperationError(
@@ -664,7 +644,10 @@ class TranslationProjectOperationService:
                     resource_locks=generation_resource_keys(guard["session_id"], snapshot),
                 )
                 if external:
-                    public["required_confirmations"] = ["external_provider", "estimated_cost_unknown"]
+                    public["required_confirmations"] = [
+                        "external_provider",
+                        "estimated_cost_unknown",
+                    ]
             else:
                 overrides = (
                     {"source_artifact_id": guard["checkpoint_artifact_id"]}
@@ -708,7 +691,12 @@ class TranslationProjectOperationService:
         mode: str = "missing",
         _retry_from: dict | None = None,
     ) -> dict:
-        if action not in {"translate", "generate", "export", "refresh_outputs"} or export_kind not in {
+        if action not in {
+            "translate",
+            "generate",
+            "export",
+            "refresh_outputs",
+        } or export_kind not in {
             "configured",
             "subtitles",
         }:
@@ -748,9 +736,7 @@ class TranslationProjectOperationService:
                     "Choose one or more unique refresh outputs from dub_audio, dub_video and subtitles."
                 )
             refresh_request = {
-                "expected_translation_artifact_ids": dict(
-                    expected_translation_artifact_ids
-                ),
+                "expected_translation_artifact_ids": dict(expected_translation_artifact_ids),
                 "outputs": list(outputs),
                 "override_hold_ids": override_ids,
                 "override_note": note,
@@ -900,13 +886,9 @@ class TranslationProjectOperationService:
                 except (PermissionError, ProjectNotFound):
                     raise
                 except TranslationLanguageConflict as error:
-                    raise ProjectOperationError(
-                        "validation_error", str(error), 422
-                    ) from error
+                    raise ProjectOperationError("validation_error", str(error), 422) from error
                 except (RevisionConflict, WorkflowPlanError, ValueError, KeyError) as error:
-                    if action == "refresh_outputs" and isinstance(
-                        error, ProjectOperationError
-                    ):
+                    if action == "refresh_outputs" and isinstance(error, ProjectOperationError):
                         raise
                     child.update(state="skipped", eligible=False, reason=str(error))
                     if isinstance(error, ProjectOperationError):
@@ -997,9 +979,7 @@ class TranslationProjectOperationService:
 
     def _validate_operation(self, db, operation, supplied_digest, target_identity):
         if int((operation.preview_json or {}).get("capture_version") or 0) < 2:
-            raise ProjectOperationError(
-                "preview_digest_mismatch", "Make a new preview."
-            )
+            raise ProjectOperationError("preview_digest_mismatch", "Make a new preview.")
         if not hmac.compare_digest(operation.preview_digest, str(supplied_digest or "")):
             raise ProjectOperationError(
                 "preview_digest_mismatch", "The preview digest does not match."
@@ -1051,7 +1031,9 @@ class TranslationProjectOperationService:
                     == _key(operation.id, child["branch_id"], child["attempt"]),
                 )
             )
-            result = (receipt.response_json or {}) if receipt and receipt.state == "completed" else {}
+            result = (
+                (receipt.response_json or {}) if receipt and receipt.state == "completed" else {}
+            )
             return {"job_id": result["job_id"]} if result.get("job_id") else {}
         if capture.get("plan"):
             job_id = db.scalar(
@@ -1127,6 +1109,7 @@ class TranslationProjectOperationService:
         fresh_prepared = None
         try:
             with execution_actor_scope(self._context(principal).actor):
+
                 def before_preparation_io() -> None:
                     with self.database.snapshot_session() as snapshot_db:
                         self._enqueue_guard(
@@ -1196,15 +1179,11 @@ class TranslationProjectOperationService:
                         guard = current_capture["generation_guard"]
                         sid = current_capture["guard"]["session_id"]
                         plan = db.scalar(
-                            select(m.GenerationPlan).where(
-                                m.GenerationPlan.session_id == sid
-                            )
+                            select(m.GenerationPlan).where(m.GenerationPlan.session_id == sid)
                         )
                         review = db.get(m.SpeechPlanReview, guard["revision_id"])
                         source = selected_text(self.services, sid) or {}
-                        source_artifact = db.get(
-                            m.Artifact, str(source.get("artifact_id") or "")
-                        )
+                        source_artifact = db.get(m.Artifact, str(source.get("artifact_id") or ""))
                         source = {
                             **source,
                             "content_hash": (
@@ -1216,15 +1195,14 @@ class TranslationProjectOperationService:
                             or plan.active_revision_id != guard["revision_id"]
                             or review is None
                             or not signature_matches(
-                                db, guard["revision_id"], review.content_hash,
+                                db,
+                                guard["revision_id"],
+                                review.content_hash,
                                 live=guard["content_signature"],
                             )
                             or plan_signature(db, guard["revision_id"])
                             != guard["content_signature"]
-                            or {
-                                key: source.get(key)
-                                for key in ("artifact_id", "content_hash")
-                            }
+                            or {key: source.get(key) for key in ("artifact_id", "content_hash")}
                             != guard["current_input"]
                         ):
                             raise RevisionConflict(
@@ -1254,9 +1232,7 @@ class TranslationProjectOperationService:
             if fresh_prepared is not None:
                 self.services.generation.cleanup_prepared_start(fresh_prepared)
 
-    def _start_refresh_child(
-        self, operation_id, child, capture, principal, target_identity
-    ):
+    def _start_refresh_child(self, operation_id, child, capture, principal, target_identity):
         branch_id = child["branch_id"]
         child_key = _key(operation_id, branch_id, child["attempt"])
         with execution_actor_scope(self._context(principal).actor):
@@ -1269,9 +1245,7 @@ class TranslationProjectOperationService:
                 )
                 approved_fingerprint = refresh_capture.get("settings_fingerprint")
                 if approved_fingerprint and current_fingerprint != approved_fingerprint:
-                    raise RevisionConflict(
-                        "The refresh settings changed after preview."
-                    )
+                    raise RevisionConflict("The refresh settings changed after preview.")
             selection = refresh_selection_view(
                 self.services,
                 capture["guard"]["session_id"],
@@ -1289,9 +1263,7 @@ class TranslationProjectOperationService:
                         video_db, capture["guard"]["session_id"]
                     )
             with self.database.immediate_session() as db:
-                self._owned(
-                    db, operation_id, principal, target_identity, ProjectAction.RUN
-                )
+                self._owned(db, operation_id, principal, target_identity, ProjectAction.RUN)
                 reservation = self.services.idempotency.begin(
                     db,
                     principal=principal,
@@ -1331,21 +1303,15 @@ class TranslationProjectOperationService:
                             note=note,
                             attribution=attribution,
                         )
-                snapshot, _settings_hash = (
-                    self.services.workspace_settings.resolve_in_session(
-                        db, session_id
-                    )
+                snapshot, _settings_hash = self.services.workspace_settings.resolve_in_session(
+                    db, session_id
                 )
                 current_settings_fingerprint = refresh_settings_fingerprint(
                     self.services.workspace_settings, db, session_id
                 )
-                approved_settings_fingerprint = str(
-                    refresh_capture["settings_fingerprint"]
-                )
+                approved_settings_fingerprint = str(refresh_capture["settings_fingerprint"])
                 if current_settings_fingerprint != approved_settings_fingerprint:
-                    raise RevisionConflict(
-                        "The refresh settings changed after preview."
-                    )
+                    raise RevisionConflict("The refresh settings changed after preview.")
                 job = self.services.jobs.enqueue_in_session(
                     db,
                     "outputs.refresh",
@@ -1353,25 +1319,15 @@ class TranslationProjectOperationService:
                         "session_id": session_id,
                         "branch_id": branch_id,
                         "operation_id": operation_id,
-                        "translation_artifact_id": refresh_capture[
-                            "translation_artifact_id"
-                        ],
-                        "speech_plan_revision_id": refresh_capture[
-                            "speech_plan_revision_id"
-                        ],
-                        "speech_plan_signature": refresh_capture[
-                            "speech_plan_signature"
-                        ],
+                        "translation_artifact_id": refresh_capture["translation_artifact_id"],
+                        "speech_plan_revision_id": refresh_capture["speech_plan_revision_id"],
+                        "speech_plan_signature": refresh_capture["speech_plan_signature"],
                         "selection_hash": refresh_capture["selection_hash"],
                         "settings_fingerprint": approved_settings_fingerprint,
-                        "video_target": dict(
-                            refresh_capture.get("video_target") or {}
-                        ),
+                        "video_target": dict(refresh_capture.get("video_target") or {}),
                         "outputs": list(refresh_capture["outputs"]),
                         "audio_mode": refresh_capture["audio_mode"],
-                        "override_hold_ids": list(
-                            refresh_capture["override_hold_ids"]
-                        ),
+                        "override_hold_ids": list(refresh_capture["override_hold_ids"]),
                         "override_note": refresh_capture["override_note"],
                     },
                     session_id=session_id,
@@ -1553,14 +1509,9 @@ class TranslationProjectOperationService:
             else None
         )
         if error_view is not None and isinstance(result, dict):
-            if (
-                job.error_code == "translation_moved"
-                and "selected_translation" in result
-            ):
+            if job.error_code == "translation_moved" and "selected_translation" in result:
                 error_view["details"] = result
-            elif job.error_code == "review_hold_active" and isinstance(
-                result.get("holds"), list
-            ):
+            elif job.error_code == "review_hold_active" and isinstance(result.get("holds"), list):
                 error_view["details"] = {"holds": result["holds"]}
                 child["holds"] = result["holds"]
         child["error"] = error_view
@@ -1600,13 +1551,8 @@ class TranslationProjectOperationService:
             if dispatch.status == "failed":
                 child["state"] = "failed"
                 return child
-            if (
-                dispatch.status in _DISPATCH_RUNS_NOT_RESUMED
-                and dispatch.status != "completed"
-            ):
-                child["state"] = (
-                    "canceled" if dispatch.status == "cancelled" else "failed"
-                )
+            if dispatch.status in _DISPATCH_RUNS_NOT_RESUMED and dispatch.status != "completed":
+                child["state"] = "canceled" if dispatch.status == "cancelled" else "failed"
                 child["manual_resume_required"] = False
                 if dispatch.status == "superseded":
                     child["reason"] = "The translation agent run was superseded."
@@ -1917,22 +1863,16 @@ class TranslationProjectOperationService:
         idempotency_key: object,
     ) -> dict:
         with self.database.session() as db:
-            stored = self._owned(
-                db, operation_id, principal, target_identity, ProjectAction.RUN
-            )
+            stored = self._owned(db, operation_id, principal, target_identity, ProjectAction.RUN)
             refresh_request = (stored.preview_json or {}).get("refresh_request")
             stored_mode = (stored.preview_json or {}).get("mode") or "missing"
         previous = self.get(operation_id, principal=principal, target_identity=target_identity)
         surviving_branch_ids = [
-            child["branch_id"]
-            for child in previous["children"]
-            if not child.get("session_deleted")
+            child["branch_id"] for child in previous["children"] if not child.get("session_deleted")
         ]
         # "Everything again" stays that when the ones that failed are tried again.
         extra: dict = {"mode": stored_mode}
-        if previous["action"] == "refresh_outputs" and isinstance(
-            refresh_request, dict
-        ):
+        if previous["action"] == "refresh_outputs" and isinstance(refresh_request, dict):
             expected_translations = refresh_request["expected_translation_artifact_ids"]
             extra |= {
                 "expected_translation_artifact_ids": {

@@ -169,10 +169,7 @@ class MediaEditTranscriptionHandlerTests(unittest.TestCase):
         caption = self._artifact(
             "captions.srt",
             "captions",
-            (
-                "1\n00:00:01,000 --> 00:00:02,000\n"
-                "Alice: Hello, world!\n"
-            ),
+            ("1\n00:00:01,000 --> 00:00:02,000\nAlice: Hello, world!\n"),
             "srt",
         )
         if attach_caption:
@@ -215,7 +212,20 @@ class MediaEditTranscriptionHandlerTests(unittest.TestCase):
 
     @staticmethod
     def _pinned_isolation():
-        return {"method": "htdemucs", "status": "isolated", "model": "htdemucs_q8_0", "model_id": "htdemucs_q8_0", "family": "htdemucs", "cli_family": "htdemucs", "revision": "pin", "sha256": "f" * 64, "size_bytes": 61940768, "requested_backend": "cpu", "backend": "cpu", "threads": 2}
+        return {
+            "method": "htdemucs",
+            "status": "isolated",
+            "model": "htdemucs_q8_0",
+            "model_id": "htdemucs_q8_0",
+            "family": "htdemucs",
+            "cli_family": "htdemucs",
+            "revision": "pin",
+            "sha256": "f" * 64,
+            "size_bytes": 61940768,
+            "requested_backend": "cpu",
+            "backend": "cpu",
+            "threads": 2,
+        }
 
     def test_caption_asr_preserves_resolved_language_route_request_and_isolation(self):
         source, _caption = self._source_and_caption()
@@ -223,17 +233,49 @@ class MediaEditTranscriptionHandlerTests(unittest.TestCase):
             with self.subTest(requested=requested):
                 result_stub = self._mock_transcription(self.paths.root / "source.mp4")
                 result_stub.resolved_language = resolved
-                result_stub.routing = {"requested_language": requested, "resolved_language": resolved, "engine": "test-asr"}
+                result_stub.routing = {
+                    "requested_language": requested,
+                    "resolved_language": resolved,
+                    "engine": "test-asr",
+                }
                 raw_path = Path(result_stub.word_timestamps_path)
                 raw_payload = json.loads(raw_path.read_text())
                 raw_payload["language"] = resolved
-                raw_payload["metadata"] = {"stt_routing": result_stub.routing, "vocal_isolation": {**self._pinned_isolation(), "vocal_isolation_model": "htdemucs_q8_0", "original_audio_retained": "/private/audio/source.wav"}}
+                raw_payload["metadata"] = {
+                    "stt_routing": result_stub.routing,
+                    "vocal_isolation": {
+                        **self._pinned_isolation(),
+                        "vocal_isolation_model": "htdemucs_q8_0",
+                        "original_audio_retained": "/private/audio/source.wav",
+                    },
+                }
                 raw_path.write_text(json.dumps(raw_payload))
-                settings = {"caption_alignment_method": "asr", "stt_engine": "auto", "stt_language": requested, "provider_configs": [{"id": "fixture", "api_key": "caption-secret"}]}
-                with patch("pandrator.logic.dubbing.transcription.transcribe_source_file_with_metadata", return_value=result_stub):
-                    result = self.handlers.transcribe({"session_id": self.session.id, "source_artifact_id": source.id, "settings": settings}, self.progress, threading.Event())
+                settings = {
+                    "caption_alignment_method": "asr",
+                    "stt_engine": "auto",
+                    "stt_language": requested,
+                    "provider_configs": [{"id": "fixture", "api_key": "caption-secret"}],
+                }
+                with patch(
+                    "pandrator.logic.dubbing.transcription.transcribe_source_file_with_metadata",
+                    return_value=result_stub,
+                ):
+                    result = self.handlers.transcribe(
+                        {
+                            "session_id": self.session.id,
+                            "source_artifact_id": source.id,
+                            "settings": settings,
+                        },
+                        self.progress,
+                        threading.Event(),
+                    )
                 with self.database.session() as session:
-                    for key in ("artifact_id", "word_timestamps_artifact_id", "raw_asr_srt_artifact_id", "raw_asr_word_timestamps_artifact_id"):
+                    for key in (
+                        "artifact_id",
+                        "word_timestamps_artifact_id",
+                        "raw_asr_srt_artifact_id",
+                        "raw_asr_word_timestamps_artifact_id",
+                    ):
                         metadata = session.get(Artifact, result[key]).metadata_json
                         self.assertEqual(resolved, metadata["language"])
                         self.assertEqual(requested, metadata["requested_language"])
@@ -242,61 +284,139 @@ class MediaEditTranscriptionHandlerTests(unittest.TestCase):
                         for field, value in self._pinned_isolation().items():
                             stored_field = "vocal_isolation_model" if field == "model" else field
                             self.assertEqual(value, metadata["vocal_isolation"][stored_field])
-                        self.assertEqual("source.wav", metadata["vocal_isolation"]["original_audio_retained"])
+                        self.assertEqual(
+                            "source.wav", metadata["vocal_isolation"]["original_audio_retained"]
+                        )
                     revision = session.get(DocumentRevision, result["revision_id"])
                     self.assertEqual(resolved, session.get(Document, revision.document_id).language)
                 self.assertNotIn("word_timestamps_path", result)
-                aligned = json.loads(self.artifacts.resolve(result["word_timestamps_artifact_id"])[1].read_text())
+                aligned = json.loads(
+                    self.artifacts.resolve(result["word_timestamps_artifact_id"])[1].read_text()
+                )
                 self.assertEqual(resolved, aligned["language"])
                 self.assertEqual(result_stub.routing, aligned["metadata"]["stt_routing"])
-                self.assertEqual(result_stub.routing, json.loads(raw_path.read_text())["metadata"]["stt_routing"])
+                self.assertEqual(
+                    result_stub.routing, json.loads(raw_path.read_text())["metadata"]["stt_routing"]
+                )
                 self.assertNotIn("/private/", raw_path.read_text())
                 self.assertNotIn("/private/", json.dumps(aligned))
 
     def test_caption_ctc_and_hybrid_preserve_language_provenance_and_full_isolation_pins(self):
         source, _caption = self._source_and_caption()
-        for method, requested, resolved in (("ctc", "pl", "pl"), ("ctc", "auto", "auto"), ("ctc_asr_fallback", "pl", "pl"), ("ctc_asr_fallback", "auto", "pl"), ("ctc_asr_fallback", "ja", "ja")):
+        for method, requested, resolved in (
+            ("ctc", "pl", "pl"),
+            ("ctc", "auto", "auto"),
+            ("ctc_asr_fallback", "pl", "pl"),
+            ("ctc_asr_fallback", "auto", "pl"),
+            ("ctc_asr_fallback", "ja", "ja"),
+        ):
             with self.subTest(method=method, requested=requested):
                 result_stub = self._mock_transcription(self.paths.root / "source.mp4")
                 result_stub.resolved_language = resolved
-                result_stub.routing = {"requested_language": requested, "resolved_language": resolved, "engine": "test-asr", "language_source": "detected" if requested == "auto" else "declared"}
+                result_stub.routing = {
+                    "requested_language": requested,
+                    "resolved_language": resolved,
+                    "engine": "test-asr",
+                    "language_source": "detected" if requested == "auto" else "declared",
+                }
                 raw_path = Path(result_stub.word_timestamps_path)
                 raw_payload = json.loads(raw_path.read_text())
-                raw_payload["metadata"] = {"vocal_isolation": {"vocal_isolation_model": "htdemucs_q8_0", **{key: value for key, value in self._pinned_isolation().items() if key != "model"}, "original_audio_retained": "/private/audio/source.wav"}}
+                raw_payload["metadata"] = {
+                    "vocal_isolation": {
+                        "vocal_isolation_model": "htdemucs_q8_0",
+                        **{
+                            key: value
+                            for key, value in self._pinned_isolation().items()
+                            if key != "model"
+                        },
+                        "original_audio_retained": "/private/audio/source.wav",
+                    }
+                }
                 raw_path.write_text(json.dumps(raw_payload))
+
                 def isolate(audio, *_args, **_kwargs):
                     return str(audio), dict(self._pinned_isolation())
-                settings = {"caption_alignment_method": method, "stt_engine": "auto", "stt_language": requested, "crispasr_vad_enabled": False, "provider_configs": [{"id": "fixture", "api_key": "caption-secret"}]}
+
+                settings = {
+                    "caption_alignment_method": method,
+                    "stt_engine": "auto",
+                    "stt_language": requested,
+                    "crispasr_vad_enabled": False,
+                    "provider_configs": [{"id": "fixture", "api_key": "caption-secret"}],
+                }
                 with (
-                    patch("pandrator.logic.dubbing.transcription.extract_audio", side_effect=_fake_extract_audio),
-                    patch("pandrator.logic.dubbing.transcription.apply_vocal_isolation", side_effect=isolate),
-                    patch("pandrator.logic.dubbing.crispasr.run_ctc_alignment", return_value=[{"word": "Hello,", "start": 1.1, "end": 1.3}, {"word": "world!", "start": 1.5, "end": 1.9}] if method == "ctc" else []),
+                    patch(
+                        "pandrator.logic.dubbing.transcription.extract_audio",
+                        side_effect=_fake_extract_audio,
+                    ),
+                    patch(
+                        "pandrator.logic.dubbing.transcription.apply_vocal_isolation",
+                        side_effect=isolate,
+                    ),
+                    patch(
+                        "pandrator.logic.dubbing.crispasr.run_ctc_alignment",
+                        return_value=[
+                            {"word": "Hello,", "start": 1.1, "end": 1.3},
+                            {"word": "world!", "start": 1.5, "end": 1.9},
+                        ]
+                        if method == "ctc"
+                        else [],
+                    ),
                     patch("pandrator.logic.dubbing.qwen_alignment.run_batch", return_value=[[]]),
-                    patch("pandrator.logic.dubbing.transcription.transcribe_source_file_with_metadata", return_value=result_stub),
+                    patch(
+                        "pandrator.logic.dubbing.transcription.transcribe_source_file_with_metadata",
+                        return_value=result_stub,
+                    ),
                 ):
-                    result = self.handlers.transcribe({"session_id": self.session.id, "source_artifact_id": source.id, "settings": settings}, self.progress, threading.Event())
+                    result = self.handlers.transcribe(
+                        {
+                            "session_id": self.session.id,
+                            "source_artifact_id": source.id,
+                            "settings": settings,
+                        },
+                        self.progress,
+                        threading.Event(),
+                    )
                     self.assertNotIn("word_timestamps_path", result)
-                aligned = json.loads(self.artifacts.resolve(result["word_timestamps_artifact_id"])[1].read_text())
+                aligned = json.loads(
+                    self.artifacts.resolve(result["word_timestamps_artifact_id"])[1].read_text()
+                )
                 self.assertEqual(resolved, aligned["language"])
-                self.assertEqual("explicit" if requested != "auto" else "unresolved", aligned["metadata"]["alignment_language_resolution"]["source"])
+                self.assertEqual(
+                    "explicit" if requested != "auto" else "unresolved",
+                    aligned["metadata"]["alignment_language_resolution"]["source"],
+                )
                 if method == "ctc_asr_fallback":
                     self.assertEqual(result_stub.routing, aligned["metadata"]["stt_routing"])
                     self.assertEqual("asr", aligned["metadata"]["language_resolution"]["source"])
-                    raw_asr = json.loads(self.artifacts.resolve(result["raw_asr_word_timestamps_artifact_id"])[1].read_text())
+                    raw_asr = json.loads(
+                        self.artifacts.resolve(result["raw_asr_word_timestamps_artifact_id"])[
+                            1
+                        ].read_text()
+                    )
                     self.assertEqual(result_stub.routing, raw_asr["metadata"]["stt_routing"])
                     self.assertEqual(requested, raw_asr["metadata"]["requested_language"])
-                    self.assertEqual("source.wav", raw_asr["metadata"]["vocal_isolation"]["original_audio_retained"])
+                    self.assertEqual(
+                        "source.wav",
+                        raw_asr["metadata"]["vocal_isolation"]["original_audio_retained"],
+                    )
                     self.assertNotIn("/private/", json.dumps(raw_asr))
                 else:
                     self.assertNotIn("stt_routing", aligned["metadata"])
-                diagnostics_path = self.artifacts.resolve(result["alignment_diagnostics_artifact_id"])[1]
+                diagnostics_path = self.artifacts.resolve(
+                    result["alignment_diagnostics_artifact_id"]
+                )[1]
                 diagnostic_payload = json.loads(diagnostics_path.read_text())
                 for field, value in self._pinned_isolation().items():
                     stored_field = "vocal_isolation_model" if field == "model" else field
                     self.assertEqual(value, aligned["metadata"]["vocal_isolation"][stored_field])
                     self.assertEqual(value, diagnostic_payload["vocal_isolation"][stored_field])
                 with self.database.session() as session:
-                    for key in ("artifact_id", "word_timestamps_artifact_id", "alignment_diagnostics_artifact_id"):
+                    for key in (
+                        "artifact_id",
+                        "word_timestamps_artifact_id",
+                        "alignment_diagnostics_artifact_id",
+                    ):
                         metadata = session.get(Artifact, result[key]).metadata_json
                         self.assertNotIn("caption-secret", json.dumps(metadata))
                         self.assertNotIn(str(self.paths.root), json.dumps(metadata))
@@ -323,9 +443,7 @@ class MediaEditTranscriptionHandlerTests(unittest.TestCase):
         self.assertIn("word_timestamps_artifact_id", result)
         with self.database.session() as session:
             transcription = session.get(Artifact, result["artifact_id"])
-            word_artifact = session.get(
-                Artifact, result["word_timestamps_artifact_id"]
-            )
+            word_artifact = session.get(Artifact, result["word_timestamps_artifact_id"])
             roles = {
                 item.role: item
                 for item in session.scalars(
@@ -342,9 +460,7 @@ class MediaEditTranscriptionHandlerTests(unittest.TestCase):
             )
             timed_words = list(
                 session.scalars(
-                    select(TimedWord).where(
-                        TimedWord.revision_id == result["revision_id"]
-                    )
+                    select(TimedWord).where(TimedWord.revision_id == result["revision_id"])
                 )
             )
             edges = set(
@@ -398,12 +514,15 @@ class MediaEditTranscriptionHandlerTests(unittest.TestCase):
             encoding="utf-8",
         )
         fake_result = self._mock_transcription(self.paths.root / "source.mp4")
-        with patch(
-            "pandrator.logic.dubbing.transcription.transcribe_source_file_with_metadata",
-            return_value=fake_result,
-        ), self.assertRaisesRegex(
-            ValueError,
-            r"coverage is 0\.000000.*no aligned transcription was promoted",
+        with (
+            patch(
+                "pandrator.logic.dubbing.transcription.transcribe_source_file_with_metadata",
+                return_value=fake_result,
+            ),
+            self.assertRaisesRegex(
+                ValueError,
+                r"coverage is 0\.000000.*no aligned transcription was promoted",
+            ),
         ):
             self.handlers.transcribe(
                 {
@@ -535,22 +654,14 @@ class MediaEditTranscriptionHandlerTests(unittest.TestCase):
             revision = session.get(DocumentRevision, result["revision_id"])
             words = list(
                 session.scalars(
-                    select(TimedWord).where(
-                        TimedWord.revision_id == result["revision_id"]
-                    )
+                    select(TimedWord).where(TimedWord.revision_id == result["revision_id"])
                 )
             )
         self.assertEqual("transcription", transcription.role)
         self.assertEqual(["Hello,", "world!"], [word.text for word in words])
-        self.assertEqual(
-            "ctc_cue_alignment", transcription.metadata_json["alignment_method"]
-        )
-        self.assertEqual(
-            result["revision_id"], transcription.metadata_json.get("revision_id")
-        )
-        self.assertEqual(
-            revision.document_id, transcription.metadata_json.get("document_id")
-        )
+        self.assertEqual("ctc_cue_alignment", transcription.metadata_json["alignment_method"])
+        self.assertEqual(result["revision_id"], transcription.metadata_json.get("revision_id"))
+        self.assertEqual(revision.document_id, transcription.metadata_json.get("document_id"))
         self.assertEqual("transcription", transcription.metadata_json.get("stage"))
         self.assertTrue(transcription.metadata_json.get("has_speaker_metadata"))
         self.assertEqual(1, transcription.metadata_json.get("speaker_count"))
@@ -571,7 +682,8 @@ class MediaEditTranscriptionHandlerTests(unittest.TestCase):
 
         with (
             patch(
-                "pandrator.logic.dubbing.transcription.extract_audio", side_effect=_fake_extract_audio
+                "pandrator.logic.dubbing.transcription.extract_audio",
+                side_effect=_fake_extract_audio,
             ),
             patch("pandrator.logic.dubbing.crispasr.run_vad_export", side_effect=_fake_vad_export),
             patch(
@@ -794,20 +906,14 @@ class MediaEditTranscriptionHandlerTests(unittest.TestCase):
             revision = session.get(DocumentRevision, result["revision_id"])
             words = list(
                 session.scalars(
-                    select(TimedWord).where(
-                        TimedWord.revision_id == result["revision_id"]
-                    )
+                    select(TimedWord).where(TimedWord.revision_id == result["revision_id"])
                 )
             )
         self.assertEqual(["Hello,", "Missing"], [word.text for word in words])
         self.assertEqual(1100, words[0].start_ms)
         self.assertEqual(1600, words[1].start_ms)
-        self.assertEqual(
-            result["revision_id"], transcription.metadata_json.get("revision_id")
-        )
-        self.assertEqual(
-            revision.document_id, transcription.metadata_json.get("document_id")
-        )
+        self.assertEqual(result["revision_id"], transcription.metadata_json.get("revision_id"))
+        self.assertEqual(revision.document_id, transcription.metadata_json.get("document_id"))
         self.assertEqual("transcription", transcription.metadata_json.get("stage"))
 
     def test_media_edit_transcription_rejects_exact_half_matches_without_words(self):
@@ -823,12 +929,15 @@ class MediaEditTranscriptionHandlerTests(unittest.TestCase):
             encoding="utf-8",
         )
         fake_result = self._mock_transcription(self.paths.root / "source.mp4")
-        with patch(
-            "pandrator.logic.dubbing.transcription.transcribe_source_file_with_metadata",
-            return_value=fake_result,
-        ), self.assertRaisesRegex(
-            ValueError,
-            r"coverage is 0\.000000.*no aligned transcription was promoted",
+        with (
+            patch(
+                "pandrator.logic.dubbing.transcription.transcribe_source_file_with_metadata",
+                return_value=fake_result,
+            ),
+            self.assertRaisesRegex(
+                ValueError,
+                r"coverage is 0\.000000.*no aligned transcription was promoted",
+            ),
         ):
             self.handlers.transcribe(
                 {
@@ -891,15 +1000,25 @@ class MediaEditTranscriptionHandlerTests(unittest.TestCase):
         raw = json.dumps(transcript.to_dict())
         timing_path.write_text(raw)
         caption_path = self.paths.root / "long-spans.srt"
-        with patch("pandrator.logic.dubbing.subtitle_finalization.sentence_segmenter.predict_boundaries", return_value=None):
-            caption_path.write_text(compose_srt(compose_transcript_segments_with_ownership(transcript).segments))
+        with patch(
+            "pandrator.logic.dubbing.subtitle_finalization.sentence_segmenter.predict_boundaries",
+            return_value=None,
+        ):
+            caption_path.write_text(
+                compose_srt(compose_transcript_segments_with_ownership(transcript).segments)
+            )
         cues, _evidence = self.handlers.media_edit._parse_editorial(
             caption_path, timing_path, 40000, external=False
         )
         for keep_ranges, expected_words in (
             ([{"id": "full", "start_ms": 0, "end_ms": 40000}], 16),
-            ([{"id": "left", "start_ms": 0, "end_ms": 9000},
-              {"id": "right", "start_ms": 19000, "end_ms": 40000}], 12),
+            (
+                [
+                    {"id": "left", "start_ms": 0, "end_ms": 9000},
+                    {"id": "right", "start_ms": 19000, "end_ms": 40000},
+                ],
+                12,
+            ),
         ):
             with self.subTest(kept=keep_ranges):
                 result, _subtitle, _words = self._assert_subtitle_timing_render(cues, keep_ranges)
@@ -909,14 +1028,31 @@ class MediaEditTranscriptionHandlerTests(unittest.TestCase):
 
     def test_mixed_partial_and_wordless_render_preserves_text_and_reports_fallback(self):
         cues = [
-            {"id": "complete", "start_ms": 0, "end_ms": 800, "text": "Hello world.",
-             "words": [{"text": "Hello", "start_ms": 0, "end_ms": 300},
-                       {"text": "world.", "start_ms": 400, "end_ms": 800}]},
-            {"id": "partial", "start_ms": 2000, "end_ms": 4000,
-             "text": "leading middle trailing", "timing_source": "asr_alignment",
-             "words": [{"text": "middle", "start_ms": 2500, "end_ms": 3000}]},
-            {"id": "wordless", "start_ms": 5000, "end_ms": 6000,
-             "text": "Caption without words", "words": []},
+            {
+                "id": "complete",
+                "start_ms": 0,
+                "end_ms": 800,
+                "text": "Hello world.",
+                "words": [
+                    {"text": "Hello", "start_ms": 0, "end_ms": 300},
+                    {"text": "world.", "start_ms": 400, "end_ms": 800},
+                ],
+            },
+            {
+                "id": "partial",
+                "start_ms": 2000,
+                "end_ms": 4000,
+                "text": "leading middle trailing",
+                "timing_source": "asr_alignment",
+                "words": [{"text": "middle", "start_ms": 2500, "end_ms": 3000}],
+            },
+            {
+                "id": "wordless",
+                "start_ms": 5000,
+                "end_ms": 6000,
+                "text": "Caption without words",
+                "words": [],
+            },
         ]
         result, subtitle, words = self._assert_subtitle_timing_render(
             cues, [{"id": "keep", "start_ms": 0, "end_ms": 7000}]
@@ -933,18 +1069,30 @@ class MediaEditTranscriptionHandlerTests(unittest.TestCase):
     def test_worker_rejects_incomplete_cut_before_resolving_media_or_creating_outputs(self):
         from pandrator.logic.media_edit import MediaEditWordCoverageError
 
-        revision = {"reviewed": True,
-                    "keep_ranges": [{"id": "cut", "start_ms": 1500, "end_ms": 5000}],
-                    "cues": [{"id": "wordless", "start_ms": 1000, "end_ms": 2000,
-                              "text": "must remain whole", "words": []}]}
+        revision = {
+            "reviewed": True,
+            "keep_ranges": [{"id": "cut", "start_ms": 1500, "end_ms": 5000}],
+            "cues": [
+                {
+                    "id": "wordless",
+                    "start_ms": 1000,
+                    "end_ms": 2000,
+                    "text": "must remain whole",
+                    "words": [],
+                }
+            ],
+        }
         with (
             patch.object(self.handlers.media_edit, "revision", return_value=revision),
             patch.object(self.handlers, "_resolve_input") as resolve,
             patch.object(self.handlers, "_operation_dir") as operation,
             self.assertRaises(MediaEditWordCoverageError),
         ):
-            self.handlers.media_edit_render({"session_id": self.session.id, "revision": 1,
-                                             "subtitles_only": True}, self.progress, threading.Event())
+            self.handlers.media_edit_render(
+                {"session_id": self.session.id, "revision": 1, "subtitles_only": True},
+                self.progress,
+                threading.Event(),
+            )
         resolve.assert_not_called()
         operation.assert_not_called()
 
@@ -953,24 +1101,45 @@ class MediaEditTranscriptionHandlerTests(unittest.TestCase):
         from pandrator.logic.media_edit import KeepRange, caption_to_srt, retime_cues
 
         source = self._artifact("timing-render.mp4", "upload", "media", "video")
-        revision = {"reviewed": True, "plan_id": "timing-plan", "revision_id": "timing-revision",
-                    "source_media_artifact": {"id": source.id}, "keep_ranges": keep_ranges,
-                    "cues": cues}
-        expected_cues = retime_cues(tuple(self.handlers.media_edit._cue_from_payload(cue) for cue in cues),
-                                   tuple(KeepRange(item["id"], item["start_ms"], item["end_ms"]) for item in keep_ranges))
+        revision = {
+            "reviewed": True,
+            "plan_id": "timing-plan",
+            "revision_id": "timing-revision",
+            "source_media_artifact": {"id": source.id},
+            "keep_ranges": keep_ranges,
+            "cues": cues,
+        }
+        expected_cues = retime_cues(
+            tuple(self.handlers.media_edit._cue_from_payload(cue) for cue in cues),
+            tuple(KeepRange(item["id"], item["start_ms"], item["end_ms"]) for item in keep_ranges),
+        )
         with (
             patch.object(self.handlers.media_edit, "revision", return_value=revision),
-            patch("pandrator.logic.dubbing.subtitle_finalization.sentence_segmenter.predict_boundaries", return_value=None),
+            patch(
+                "pandrator.logic.dubbing.subtitle_finalization.sentence_segmenter.predict_boundaries",
+                return_value=None,
+            ),
             patch("pandrator.web.media_process.run_media_process") as encode,
         ):
             result = self.handlers.media_edit_render(
-                {"session_id": self.session.id, "revision": 1, "subtitles_only": True,
-                 "settings": {}, "settings_hash": "fixture"}, self.progress, threading.Event()
+                {
+                    "session_id": self.session.id,
+                    "revision": 1,
+                    "subtitles_only": True,
+                    "settings": {},
+                    "settings_hash": "fixture",
+                },
+                self.progress,
+                threading.Event(),
             )
         encode.assert_not_called()
         subtitle, subtitle_path = self.artifacts.resolve(result["subtitle_artifact_id"])
         words_path = self.artifacts.resolve(result["word_timestamps_artifact_id"])[1]
-        self.assertTrue(subtitle_text_integrity(caption_to_srt(expected_cues), subtitle_path.read_text())["matches"])
+        self.assertTrue(
+            subtitle_text_integrity(caption_to_srt(expected_cues), subtitle_path.read_text())[
+                "matches"
+            ]
+        )
         return result, subtitle, json.loads(words_path.read_text())
 
     def test_composed_overlapping_words_keep_their_cues_and_reviewed_speakers(self):
@@ -1033,18 +1202,12 @@ class MediaEditTranscriptionHandlerTests(unittest.TestCase):
                         compose_srt(composition.segments),
                         "srt",
                     )
-                    speakers = (
-                        ["Reviewed Alice", "Reviewed Bob"]
-                        if reviewed
-                        else ["Alice", "Bob"]
-                    )
+                    speakers = ["Reviewed Alice", "Reviewed Bob"] if reviewed else ["Alice", "Bob"]
                     _, revision_id = self.handlers._store_srt_document(
                         self.session.id,
                         artifact,
                         "media_edit_subtitles",
-                        speaker_overrides={1: speakers[0], 2: speakers[1]}
-                        if reviewed
-                        else None,
+                        speaker_overrides={1: speakers[0], 2: speakers[1]} if reviewed else None,
                     )
                     ownership = (
                         {"segment_by_word_ordinal": composition.word_segment_ordinals}
@@ -1067,12 +1230,8 @@ class MediaEditTranscriptionHandlerTests(unittest.TestCase):
                                 .order_by(TimedWord.ordinal)
                             )
                         )
-                        self.assertEqual(
-                            speakers, [segment.speaker for segment in segments]
-                        )
-                        self.assertEqual(
-                            ["alpha", "beta"], [word.text for word in words]
-                        )
+                        self.assertEqual(speakers, [segment.speaker for segment in segments])
+                        self.assertEqual(["alpha", "beta"], [word.text for word in words])
                         self.assertEqual(
                             [segment.id for segment in segments],
                             [word.segment_id for word in words],
@@ -1098,22 +1257,16 @@ class MediaEditTranscriptionHandlerTests(unittest.TestCase):
                             "text": "duplicate",
                             "start_ms": 0,
                             "end_ms": 500,
-                            "words": [
-                                {"text": "duplicate", "start_ms": 0, "end_ms": 500}
-                            ],
+                            "words": [{"text": "duplicate", "start_ms": 0, "end_ms": 500}],
                         }
                     ],
                 }
             ),
             encoding="utf-8",
         )
-        self.handlers._store_timed_words(
-            revision_id, metadata, segment_by_word_ordinal={}
-        )
+        self.handlers._store_timed_words(revision_id, metadata, segment_by_word_ordinal={})
         with self.database.session() as session:
-            word = session.scalar(
-                select(TimedWord).where(TimedWord.revision_id == revision_id)
-            )
+            word = session.scalar(select(TimedWord).where(TimedWord.revision_id == revision_id))
             self.assertIsNone(word.segment_id)
 
     def _assert_media_edit_render(self, *, subtitles_only):
@@ -1121,16 +1274,15 @@ class MediaEditTranscriptionHandlerTests(unittest.TestCase):
         source = self._artifact("render-source.mp4", "upload", "media", "video")
         existing_media = (
             self._artifact("already-rendered.mp4", "media_edit_media", "media", "video")
-            if subtitles_only else None
+            if subtitles_only
+            else None
         )
         revision = {
             "reviewed": True,
             "plan_id": "plan-1",
             "revision_id": "revision-1",
             "source_media_artifact": {"id": source.id},
-            "keep_ranges": [
-                {"id": "keep", "start_ms": 500, "end_ms": 3500}
-            ],
+            "keep_ranges": [{"id": "keep", "start_ms": 500, "end_ms": 3500}],
             "cues": [
                 {
                     "id": "cue-1",
@@ -1267,9 +1419,7 @@ class MediaEditTranscriptionHandlerTests(unittest.TestCase):
             self.assertTrue(any("2.0s / 3.0s" in detail for _, detail in progress_updates))
 
         with self.database.session() as session:
-            word_artifact = session.get(
-                Artifact, result["media_edit_word_timestamps_artifact_id"]
-            )
+            word_artifact = session.get(Artifact, result["media_edit_word_timestamps_artifact_id"])
             subtitle = session.get(Artifact, result["subtitle_artifact_id"])
             edges = set(
                 session.execute(
@@ -1314,15 +1464,12 @@ class MediaEditTranscriptionHandlerTests(unittest.TestCase):
             ),
             edges,
         )
-        self.assertEqual(["Alice", "Alice", "Bob", "Bob"], [
-            word.speaker for word in timed_words
-        ])
-        self.assertEqual([600, 900, 1400, 1900], [
-            word.start_ms for word in timed_words
-        ])
-        self.assertEqual([segments[0].id, segments[0].id, segments[1].id, segments[1].id], [
-            word.segment_id for word in timed_words
-        ])
+        self.assertEqual(["Alice", "Alice", "Bob", "Bob"], [word.speaker for word in timed_words])
+        self.assertEqual([600, 900, 1400, 1900], [word.start_ms for word in timed_words])
+        self.assertEqual(
+            [segments[0].id, segments[0].id, segments[1].id, segments[1].id],
+            [word.segment_id for word in timed_words],
+        )
         self.assertEqual(["Alice", "Bob"], [segment.speaker for segment in segments])
         payload = json.loads(
             self.artifacts.resolve(word_artifact.id)[1].read_text(encoding="utf-8")
@@ -1334,9 +1481,14 @@ class MediaEditTranscriptionHandlerTests(unittest.TestCase):
             self.assertNotIn("media_artifact_id", result)
             with self.database.session() as session:
                 self.assertEqual("current", session.get(Artifact, existing_media.id).state)
-                self.assertEqual([existing_media.id], list(session.scalars(
-                    select(Artifact.id).where(Artifact.role == "media_edit_media")
-                )))
+                self.assertEqual(
+                    [existing_media.id],
+                    list(
+                        session.scalars(
+                            select(Artifact.id).where(Artifact.role == "media_edit_media")
+                        )
+                    ),
+                )
 
     def test_media_edit_render_failure_keeps_materialized_subtitles_and_words(self):
         source = self._artifact("failed-render-source.mp4", "upload", "media", "video")
@@ -1448,9 +1600,7 @@ class MediaEditTranscriptionHandlerTests(unittest.TestCase):
             self.assertIsNotNone(document_revision)
             timed_words = list(
                 session.scalars(
-                    select(TimedWord).where(
-                        TimedWord.revision_id == document_revision.id
-                    )
+                    select(TimedWord).where(TimedWord.revision_id == document_revision.id)
                 )
             )
             self.assertEqual(2, len(timed_words))

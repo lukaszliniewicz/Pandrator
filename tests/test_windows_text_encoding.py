@@ -126,9 +126,7 @@ class SubprocessTextEncodingTests(unittest.TestCase):
                 "run",
                 side_effect=_windows_like_run(subprocess.run),
             ):
-                payload = video_tail_fast._run_probe(
-                    str(ffprobe), [], threading.Event()
-                )
+                payload = video_tail_fast._run_probe(str(ffprobe), [], threading.Event())
         self.assertEqual("日本語", payload["format"]["tags"]["title"])
 
 

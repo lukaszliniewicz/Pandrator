@@ -5,9 +5,7 @@ import pytest
 from pandrator.logic.tts_provider_switch import prepare_tts_provider_switch
 
 
-@pytest.mark.parametrize(
-    "service", ["Qwen3 TTS", "FishS2", "VoxCPM", "Chatterbox", "Magpie"]
-)
+@pytest.mark.parametrize("service", ["Qwen3 TTS", "FishS2", "VoxCPM", "Chatterbox", "Magpie"])
 def test_existing_provider_is_not_changed(service):
     old = {
         "service": service,

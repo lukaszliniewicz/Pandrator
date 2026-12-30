@@ -45,17 +45,13 @@ def register_source_passage_routes(app: DomainBlueprints, context: RouteContext)
     def source_passage_status(session_id: str, artifact_id: str):
         try:
             with database.session() as session:
-                return jsonify(
-                    passage_status(session, session_id, artifact_id)
-                )
+                return jsonify(passage_status(session, session_id, artifact_id))
         except KeyError:
             return error_response("not_found", "Project or source not found.", 404)
         except PassageIneligibleSource as error:
             return error_response("ineligible_source", str(error), 422)
 
-    @app.post(
-        "/api/v1/sessions/<session_id>/sources/<artifact_id>/passages/preview"
-    )
+    @app.post("/api/v1/sessions/<session_id>/sources/<artifact_id>/passages/preview")
     @require_scope("app.read")
     def source_passage_preview(session_id: str, artifact_id: str):
         try:
@@ -84,9 +80,7 @@ def register_source_passage_routes(app: DomainBlueprints, context: RouteContext)
         except (TypeError, ValueError) as error:
             return error_response("validation_error", error_message(error), 422)
 
-    @app.post(
-        "/api/v1/sessions/<session_id>/sources/<artifact_id>/passages/rebuild"
-    )
+    @app.post("/api/v1/sessions/<session_id>/sources/<artifact_id>/passages/rebuild")
     @require_scope("app.run")
     def source_passage_rebuild(session_id: str, artifact_id: str):
         try:
@@ -130,9 +124,7 @@ def register_source_passage_routes(app: DomainBlueprints, context: RouteContext)
                         return response
 
                 def _write_artifact_file(relative_path: str, text: str) -> None:
-                    destination = services.artifacts.paths.managed_path(
-                        relative_path
-                    )
+                    destination = services.artifacts.paths.managed_path(relative_path)
                     destination.parent.mkdir(parents=True, exist_ok=True)
                     if not destination.exists():
                         destination.write_text(text, encoding="utf-8")
@@ -142,9 +134,7 @@ def register_source_passage_routes(app: DomainBlueprints, context: RouteContext)
                     session_id,
                     artifact_id,
                     expected_source_revision_id=payload.expected_source_revision_id,
-                    expected_source_content_hash=(
-                        payload.expected_source_content_hash
-                    ),
+                    expected_source_content_hash=(payload.expected_source_content_hash),
                     expected_settings_revision=payload.expected_settings_revision,
                     expected_settings_hash=payload.expected_settings_hash,
                     override=dict(payload.source_passages or {}),

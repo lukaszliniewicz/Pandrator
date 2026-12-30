@@ -25,9 +25,9 @@ class XttsModelUploadApiTests(unittest.TestCase):
             bootstrap_tokens=bootstrap,
         )
         self.client = self.app.test_client()
-        csrf = self.client.post(
-            "/api/v1/auth/bootstrap", json={"token": token}
-        ).get_json()["csrf_token"]
+        csrf = self.client.post("/api/v1/auth/bootstrap", json={"token": token}).get_json()[
+            "csrf_token"
+        ]
         self.headers = {"X-CSRF-Token": csrf}
         self.catalogue = self.app.extensions["pandrator"]["tts_catalogue"]
 
@@ -173,7 +173,9 @@ class XttsModelUploadApiTests(unittest.TestCase):
         bundle["model_id"] = "custom/acme-voice"
         with (
             mock.patch.object(self.catalogue, "snapshot", return_value=self._catalogue()),
-            mock.patch("pandrator.web.service_routes.requests.post", return_value=wrapper_response) as post,
+            mock.patch(
+                "pandrator.web.service_routes.requests.post", return_value=wrapper_response
+            ) as post,
         ):
             response = self.client.post(
                 XTTS_MODEL_ENDPOINT,
@@ -212,9 +214,7 @@ class XttsModelUploadApiTests(unittest.TestCase):
             "xtts_model_upload_unsupported",
             response.get_json()["error"]["code"],
         )
-        self.assertIn(
-            "Update the XTTS component", response.get_json()["error"]["message"]
-        )
+        self.assertIn("Update the XTTS component", response.get_json()["error"]["message"])
 
     def test_preserves_safe_wrapper_validation_message_and_status(self):
         wrapper_response = mock.Mock(status_code=409)
@@ -245,9 +245,7 @@ class XttsModelUploadApiTests(unittest.TestCase):
             )
 
         self.assertEqual(409, response.status_code)
-        self.assertEqual(
-            "xtts_model_upload_rejected", response.get_json()["error"]["code"]
-        )
+        self.assertEqual("xtts_model_upload_rejected", response.get_json()["error"]["code"])
         self.assertEqual(
             "A model with this ID is already installed.",
             response.get_json()["error"]["message"],
@@ -273,9 +271,7 @@ class XttsModelUploadApiTests(unittest.TestCase):
             )
 
         self.assertEqual(503, response.status_code)
-        self.assertEqual(
-            "xtts_service_unavailable", response.get_json()["error"]["code"]
-        )
+        self.assertEqual("xtts_service_unavailable", response.get_json()["error"]["code"])
 
     def test_list_preserves_lifecycle_metadata_and_normalizes_old_wrapper(self):
         lifecycle_response = mock.Mock(status_code=200)
@@ -350,7 +346,9 @@ class XttsModelUploadApiTests(unittest.TestCase):
         }
         with (
             mock.patch.object(self.catalogue, "snapshot", return_value=self._catalogue()),
-            mock.patch("pandrator.web.service_routes.requests.delete", return_value=wrapper_response) as delete,
+            mock.patch(
+                "pandrator.web.service_routes.requests.delete", return_value=wrapper_response
+            ) as delete,
         ):
             response = self.client.delete(
                 f"{XTTS_MODEL_ENDPOINT}/custom/acme-voice", headers=self.headers

@@ -25,9 +25,7 @@ import hashlib
 import json
 from typing import Any
 
-READ_ONLY_MESSAGE = (
-    "This catalogue record is read-only; copy.deepcopy() it to change it."
-)
+READ_ONLY_MESSAGE = "This catalogue record is read-only; copy.deepcopy() it to change it."
 
 
 def _read_only() -> TypeError:

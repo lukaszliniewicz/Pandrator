@@ -66,10 +66,6 @@ def report_share(share: float, message: str) -> None:
     """Say how much of the text is done, at most once for every hundredth."""
 
     control = _ACTIVE.get()
-    if (
-        control is not None
-        and control.report is not None
-        and share - control.share >= 0.01
-    ):
+    if control is not None and control.report is not None and share - control.share >= 0.01:
         control.share = share
         control.report(message, share)

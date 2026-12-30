@@ -31,9 +31,7 @@ from pandrator_mcp.settings import McpSettings
 from pandrator_mcp.targets import TargetStore
 
 
-@unittest.skipIf(
-    TestClient is None, "The standalone MCP HTTP dependencies are unavailable."
-)
+@unittest.skipIf(TestClient is None, "The standalone MCP HTTP dependencies are unavailable.")
 class McpHttpTransportTests(unittest.IsolatedAsyncioTestCase):
     token = "t" * 43
 

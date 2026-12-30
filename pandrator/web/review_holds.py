@@ -96,9 +96,7 @@ def _live_clause(now: datetime):
     )
 
 
-def live_holds_for_branch(
-    session: Session, branch_id: str
-) -> list[dict[str, Any]]:
+def live_holds_for_branch(session: Session, branch_id: str) -> list[dict[str, Any]]:
     rows = session.scalars(
         select(TranslationBranchHold)
         .where(
@@ -113,15 +111,11 @@ def live_holds_for_branch(
 def holds_for_branch(
     session: Session, branch_id: str, *, include_all: bool = False
 ) -> list[dict[str, Any]]:
-    statement = select(TranslationBranchHold).where(
-        TranslationBranchHold.branch_id == branch_id
-    )
+    statement = select(TranslationBranchHold).where(TranslationBranchHold.branch_id == branch_id)
     if not include_all:
         statement = statement.where(_live_clause(utcnow()))
     rows = session.scalars(
-        statement.order_by(
-            TranslationBranchHold.created_at, TranslationBranchHold.id
-        )
+        statement.order_by(TranslationBranchHold.created_at, TranslationBranchHold.id)
     ).all()
     return [hold_payload(row) for row in rows]
 
@@ -147,9 +141,7 @@ def live_holds_by_branch(
     return grouped
 
 
-def live_holds_for_session(
-    session: Session, session_id: str
-) -> list[dict[str, Any]]:
+def live_holds_for_session(session: Session, session_id: str) -> list[dict[str, Any]]:
     rows = session.scalars(
         select(TranslationBranchHold)
         .join(
@@ -244,9 +236,7 @@ def require_job_allowed_under_review_holds(
     raise ReviewHoldActive(holds)
 
 
-def open_work_for_session(
-    session: Session, session_id: str
-) -> dict[str, list[dict[str, Any]]]:
+def open_work_for_session(session: Session, session_id: str) -> dict[str, list[dict[str, Any]]]:
     """Open dispatch runs and queued or running jobs on one session."""
     runs: list[tuple[datetime, str, dict[str, Any]]] = []
 

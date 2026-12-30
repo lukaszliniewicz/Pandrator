@@ -40,14 +40,17 @@ def performance_action(runtime: McpRuntime, action: str, arguments) -> ToolOutco
     if (action == "create" and arguments.mode == "passive") or action == "submit":
         claim_identity = json.dumps(
             [arguments.session_id, plan_id, arguments.idempotency_key],
-            ensure_ascii=False, separators=(",", ":"),
+            ensure_ascii=False,
+            separators=(",", ":"),
         ).encode("utf-8")
         next_actions.append(
             NextAction(
                 tool="pandrator_claim_performance_batch",
                 arguments={
-                    "session_id": arguments.session_id, "plan_id": plan_id,
-                    "idempotency_key": "performance-claim:" + hashlib.sha256(claim_identity).hexdigest(),
+                    "session_id": arguments.session_id,
+                    "plan_id": plan_id,
+                    "idempotency_key": "performance-claim:"
+                    + hashlib.sha256(claim_identity).hexdigest(),
                 },
                 reason="Claim a bounded batch. The target supplies the selected XML or pSSML contract, read-only context and immutable actionable text.",
             )

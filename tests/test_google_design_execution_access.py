@@ -595,7 +595,9 @@ def test_concurrent_direct_hosts_have_one_creation_winner_and_replay_without_sec
     try:
         for thread in threads:
             thread.join(timeout=30)
-        assert all(not thread.is_alive() for thread in threads), "Host race exceeded its bounded joins"
+        assert all(not thread.is_alive() for thread in threads), (
+            "Host race exceeded its bounded joins"
+        )
     finally:
         response_release.set()
     assert f.calls == ["create"] and len(results) == len(errors) == 1

@@ -438,7 +438,9 @@ def test_a_failed_transcription_still_reports_failure_after_cleanup(case, monkey
     [
         (
             subprocess.CalledProcessError(
-                1, ["ffmpeg", "-i", "/private/a.mp4"], stderr=b"Output file does not contain any stream"
+                1,
+                ["ffmpeg", "-i", "/private/a.mp4"],
+                stderr=b"Output file does not contain any stream",
             ),
             "no_audio_track",
             "no sound track",
@@ -478,7 +480,9 @@ def _status_error(status):
     ("fault", "code", "words", "forbidden"),
     [
         (
-            TranscriptionError("media_too_long", "Quick transcription supports media up to two hours."),
+            TranscriptionError(
+                "media_too_long", "Quick transcription supports media up to two hours."
+            ),
             "media_too_long",
             "two hours",
             None,

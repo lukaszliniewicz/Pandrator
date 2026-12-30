@@ -81,9 +81,7 @@ def _project_count(database: Path) -> int | None:
     if not database.is_file():
         return None
     try:
-        connection = sqlite3.connect(
-            f"{database.resolve().as_uri()}?mode=ro", uri=True, timeout=1
-        )
+        connection = sqlite3.connect(f"{database.resolve().as_uri()}?mode=ro", uri=True, timeout=1)
         try:
             # The web interface calls a session a project.
             return int(connection.execute("SELECT COUNT(*) FROM sessions").fetchone()[0])
@@ -120,9 +118,7 @@ def _tree_size(
         nonlocal total, files
         if refuse_links:
             raise ManagerError(
-                "unsafe_data_export"
-                if purpose == "export"
-                else "unsafe_data_deletion",
+                "unsafe_data_export" if purpose == "export" else "unsafe_data_deletion",
                 f"Pandrator cannot {purpose} a folder that contains a link: "
                 f"{selected}. Remove the link yourself; what it leads to "
                 "is left alone.",
@@ -219,17 +215,13 @@ class LifecyclePlanner:
         )
         legacy_inventory = legacy_data_inventory(self.context.layout)
         reconcile_legacy = bool(
-            legacy_inventory.items
-            and (not purge_data or destination is not None)
+            legacy_inventory.items and (not purge_data or destination is not None)
         )
         preflight: list[PreflightCheck] = [
             PreflightCheck(
                 code="uninstall.external_helper",
                 status="pass",
-                message=(
-                    "A stable cleanup runtime can operate outside the managed "
-                    "installation."
-                ),
+                message=("A stable cleanup runtime can operate outside the managed installation."),
                 details={
                     "mode": cleanup_runtime.mode,
                     "executable": str(cleanup_runtime.executable),
@@ -242,11 +234,7 @@ class LifecyclePlanner:
             # size plus a bounded margin rather than assuming compression.
             required = (
                 data_bytes
-                + (
-                    legacy_inventory.size_bytes
-                    if reconcile_legacy
-                    else 0
-                )
+                + (legacy_inventory.size_bytes if reconcile_legacy else 0)
                 + 64 * 1024 * 1024
             )
             if free < required:
@@ -269,12 +257,7 @@ class LifecyclePlanner:
                         "destination": str(destination),
                         "data_bytes": data_bytes,
                         "file_count": (
-                            data_files
-                            + (
-                                legacy_inventory.file_count
-                                if reconcile_legacy
-                                else 0
-                            )
+                            data_files + (legacy_inventory.file_count if reconcile_legacy else 0)
                         ),
                         "free_bytes": free,
                     },
@@ -311,12 +294,7 @@ class LifecyclePlanner:
                 dependencies=(previous,),
                 resource_locks=("data:pandrator", "lifecycle:uninstall"),
                 estimated_disk_bytes=(
-                    data_bytes
-                    + (
-                        legacy_inventory.size_bytes
-                        if reconcile_legacy
-                        else 0
-                    )
+                    data_bytes + (legacy_inventory.size_bytes if reconcile_legacy else 0)
                 ),
                 inputs={
                     "destination": str(destination),
@@ -333,9 +311,7 @@ class LifecyclePlanner:
             resource_locks=("lifecycle:uninstall",),
             inputs={
                 "purge_data": bool(purge_data),
-                "export_data": (
-                    str(destination) if destination is not None else None
-                ),
+                "export_data": (str(destination) if destination is not None else None),
             },
         )
         tasks.append(handoff)
@@ -371,16 +347,10 @@ class LifecyclePlanner:
                 "data_path": str(self.context.layout.data),
                 "purge_data": bool(purge_data),
                 "preserve_data": not purge_data,
-                "export_data": (
-                    str(destination) if destination is not None else None
-                ),
+                "export_data": (str(destination) if destination is not None else None),
                 "data_bytes": data_bytes,
                 "data_files": data_files,
-                "legacy_data": (
-                    legacy_inventory.as_dict()
-                    if legacy_inventory.items
-                    else None
-                ),
+                "legacy_data": (legacy_inventory.as_dict() if legacy_inventory.items else None),
                 "legacy_data_reconciled": reconcile_legacy,
                 "package_distribution_retained": True,
             }
@@ -401,12 +371,9 @@ class LifecyclePlanner:
             "desired": {},
             "inspections": {},
             "tasks": [task.model_dump(mode="json") for task in tasks],
-            "preflight": [
-                check.model_dump(mode="json") for check in preflight
-            ],
+            "preflight": [check.model_dump(mode="json") for check in preflight],
             "confirmations": [
-                confirmation.model_dump(mode="json")
-                for confirmation in confirmations
+                confirmation.model_dump(mode="json") for confirmation in confirmations
             ],
             "warnings": [],
             "impacts": impacts,

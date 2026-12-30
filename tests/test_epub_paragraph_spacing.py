@@ -63,9 +63,7 @@ class EpubParagraphSpacingTests(unittest.TestCase):
         epub_path = self._write_epub()
         structure = unpack_epub_structure(epub_path)
         chapter_blocks = structure["parsed_documents"]["chapter.xhtml"]["blocks"]
-        self.assertTrue(
-            any(not block["text"].strip() and block["id"] for block in chapter_blocks)
-        )
+        self.assertTrue(any(not block["text"].strip() and block["id"] for block in chapter_blocks))
 
         extracted = extract_clean_epub(epub_path)
 

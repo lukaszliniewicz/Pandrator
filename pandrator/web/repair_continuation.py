@@ -226,9 +226,7 @@ def _chain_to_root(
     return chain
 
 
-def _resume_after(
-    session: Session, root: GenerationRun
-) -> str | None:
+def _resume_after(session: Session, root: GenerationRun) -> str | None:
     """The block of the root's revision after which this pass resumes.
 
     Each attempt stages one revision that records the ordinal of the block it
@@ -247,11 +245,8 @@ def _resume_after(
         select(GenerationPlanRevision.operation_json)
         .where(
             GenerationPlanRevision.plan_id == revision.plan_id,
-            GenerationPlanRevision.operation_json["reason"].as_string()
-            == EARLY_REPAIR_REASON,
-            GenerationPlanRevision.operation_json[
-                "source_generation_run_id"
-            ].as_string()
+            GenerationPlanRevision.operation_json["reason"].as_string() == EARLY_REPAIR_REASON,
+            GenerationPlanRevision.operation_json["source_generation_run_id"].as_string()
             == root.id,
         )
         .order_by(GenerationPlanRevision.revision_number.desc())
@@ -279,9 +274,7 @@ def _resume_after(
 
 #: Statuses after which a workflow continuation job has stopped running its own
 #: automatic passes, so an explicit timing repair may queue behind it.
-WORKFLOW_JOB_FINISHED_STATUSES = frozenset(
-    {"succeeded", "failed", "canceled", "interrupted"}
-)
+WORKFLOW_JOB_FINISHED_STATUSES = frozenset({"succeeded", "failed", "canceled", "interrupted"})
 
 
 def repair_root_refusal(session: Session, root: GenerationRun) -> str | None:
@@ -310,8 +303,7 @@ def repair_root_refusal(session: Session, root: GenerationRun) -> str | None:
                 "repair once the workflow has finished."
             )
     return (
-        "Timing repair can only be requested for a voiceover generated directly "
-        "or by a workflow."
+        "Timing repair can only be requested for a voiceover generated directly or by a workflow."
     )
 
 
@@ -372,9 +364,7 @@ def interrupted_repair_pass(session: Session, run_id: str) -> InterruptedPass | 
     if not chain:
         return None
     repair_jobs = _jobs_of_kind(session, root.session_id, REPAIR_JOB_KIND, root.id)
-    generation_jobs = _jobs_of_kind(
-        session, root.session_id, GENERATION_JOB_KIND, root.id
-    )
+    generation_jobs = _jobs_of_kind(session, root.session_id, GENERATION_JOB_KIND, root.id)
     # The root's own job may be a workflow continuation, whose receipt sits in
     # its stage list and which names no generation run in its payload.
     root_job = session.get(Job, root.job_id) if root.job_id else None
@@ -398,9 +388,7 @@ def interrupted_repair_pass(session: Session, run_id: str) -> InterruptedPass | 
         # guess where the pass stopped.
         return None
     thresholds = (
-        _thresholds(repair_jobs[-1].payload_json.get("repair_thresholds"))
-        if repair_jobs
-        else None
+        _thresholds(repair_jobs[-1].payload_json.get("repair_thresholds")) if repair_jobs else None
     )
     return InterruptedPass(
         root_id=root.id,

@@ -195,9 +195,7 @@ def _selected_artifact(case: ProjectionCase, *, metadata_run_id: str | None = No
             created_at=timestamp,
             updated_at=timestamp,
         )
-        ownership = resolve_artifact_ownership(
-            session, session_id=case.session_id
-        )
+        ownership = resolve_artifact_ownership(session, session_id=case.session_id)
         artifact.workspace_id = ownership.workspace_id
         artifact.project_id = ownership.project_id
         session.add(artifact)

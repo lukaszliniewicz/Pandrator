@@ -44,9 +44,7 @@ class SoundBookAudioExportDomain:
         self.paths = prepare_web_test_data_root(root / "data")
         self.database = Database(self.paths.database)
         self.artifacts = ArtifactService(self.database, self.paths)
-        self.record = SessionService(self.database).create(
-            "Mixed book", workflow_kind="audiobook"
-        )
+        self.record = SessionService(self.database).create("Mixed book", workflow_kind="audiobook")
         self.session_dir = self.paths.sessions / self.record.storage_key
         self.session_dir.mkdir(parents=True, exist_ok=True)
         self.context = OutputWorkflowContext(
@@ -333,14 +331,10 @@ def test_active_lease_identity_is_checked_before_publishing(
         session.add(job)
         session.flush()
         job_id = job.id
-    token = current_job_lease.set(
-        {"job_id": job_id, "owner_id": "worker-b", "lease_generation": 4}
-    )
+    token = current_job_lease.set({"job_id": job_id, "owner_id": "worker-b", "lease_generation": 4})
     try:
         with pytest.raises(InterruptedError, match="lease is no longer current"):
-            domain.call(
-                payload={"_job_id": job_id, "_lease_generation": 4}
-            )
+            domain.call(payload={"_job_id": job_id, "_lease_generation": 4})
     finally:
         current_job_lease.reset(token)
     assert not (domain.session_dir / "exports" / "audio").exists()
@@ -377,9 +371,7 @@ def test_publication_helper_rechecks_job_claim_after_preflight(
         return real_publish(*args, **kwargs)
 
     monkeypatch.setattr(export_module, "publish_video_export", revoke_then_publish)
-    token = current_job_lease.set(
-        {"job_id": job_id, "owner_id": "worker-a", "lease_generation": 5}
-    )
+    token = current_job_lease.set({"job_id": job_id, "owner_id": "worker-a", "lease_generation": 5})
     try:
         with pytest.raises(InterruptedError, match="lease is no longer current"):
             domain.call(payload={"_job_id": job_id, "_lease_generation": 5})

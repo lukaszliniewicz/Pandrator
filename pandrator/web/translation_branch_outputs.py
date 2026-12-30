@@ -37,9 +37,7 @@ def _dubbed_video(metadata: object) -> bool:
     return mode in {"dubbing_only", "mixed"}
 
 
-def output_kind_for_role(
-    role: str | None, metadata: dict[str, Any] | None = None
-) -> str | None:
+def output_kind_for_role(role: str | None, metadata: dict[str, Any] | None = None) -> str | None:
     """Map an artifact role to the S7 output kind it represents."""
     value = str(role or "")
     if value.startswith("export_subtitle_"):
@@ -61,9 +59,7 @@ def _recorded_int(value: object) -> int | None:
     return value
 
 
-def _audio_parent_lineage(
-    db: Session, artifact: Artifact
-) -> tuple[str | None, int | None]:
+def _audio_parent_lineage(db: Session, artifact: Artifact) -> tuple[str | None, int | None]:
     """Lineage from an unstamped dub video's audio parents only."""
     parent_ids = list(
         db.scalars(
@@ -75,9 +71,7 @@ def _audio_parent_lineage(
     if not parent_ids:
         return None, None
     audio_roles = _DUB_AUDIO_ROLES | _DUB_AUDIO_EXPORT_ROLES | {"soundtrack_master"}
-    parents = list(
-        db.scalars(select(Artifact).where(Artifact.id.in_(parent_ids))).all()
-    )
+    parents = list(db.scalars(select(Artifact).where(Artifact.id.in_(parent_ids))).all())
     for parent in parents:
         if parent.kind != "audio" and parent.role not in audio_roles:
             continue

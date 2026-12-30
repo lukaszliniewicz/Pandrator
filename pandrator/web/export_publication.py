@@ -20,31 +20,50 @@ logger = logging.getLogger(__name__)
 
 
 def _require_video_claim(
-    session: Session, cancel_event: threading.Event, *, session_id: str,
-    job_id: str | None, lease_generation: int | None,
+    session: Session,
+    cancel_event: threading.Event,
+    *,
+    session_id: str,
+    job_id: str | None,
+    lease_generation: int | None,
 ) -> None:
     check_video_cancelled(cancel_event)
     # Direct invocations have no durable job; workers always supply both fields.
     if job_id is None and lease_generation is None:
         return
-    current = session.scalar(select(Job.id).where(
-        Job.id == job_id,
-        Job.session_id == session_id,
-        Job.kind.in_(("export.create", "export.variant", "outputs.refresh")),
-        Job.status == "running",
-        Job.lease_owner.is_not(None),
-        Job.lease_generation == lease_generation,
-        Job.lease_expires_at.is_not(None),
-    )) if job_id is not None and lease_generation is not None else None
+    current = (
+        session.scalar(
+            select(Job.id).where(
+                Job.id == job_id,
+                Job.session_id == session_id,
+                Job.kind.in_(("export.create", "export.variant", "outputs.refresh")),
+                Job.status == "running",
+                Job.lease_owner.is_not(None),
+                Job.lease_generation == lease_generation,
+                Job.lease_expires_at.is_not(None),
+            )
+        )
+        if job_id is not None and lease_generation is not None
+        else None
+    )
     if current is None:
-        raise InterruptedError("Video export was canceled or its worker lease is no longer current.")
+        raise InterruptedError(
+            "Video export was canceled or its worker lease is no longer current."
+        )
 
 
 def publish_video_export(
-    context: OutputWorkflowContext, rendered: Path, requested_destination: Path, *,
-    session_id: str, parent_ids: list[str], settings: dict[str, Any],
-    metadata: dict[str, Any], cancel_event: threading.Event,
-    job_id: str | None = None, lease_generation: int | None = None,
+    context: OutputWorkflowContext,
+    rendered: Path,
+    requested_destination: Path,
+    *,
+    session_id: str,
+    parent_ids: list[str],
+    settings: dict[str, Any],
+    metadata: dict[str, Any],
+    cancel_event: threading.Event,
+    job_id: str | None = None,
+    lease_generation: int | None = None,
 ) -> Artifact:
     """Publish one rendered file, retaining committed output after late cancellation.
 
@@ -54,26 +73,51 @@ def publish_video_export(
     """
     if getattr(context, "_publish_output", None) is not None:
         return publish_output(
-            context, rendered, requested_destination=requested_destination,
-            kind="export", role="export", session_id=session_id,
-            parent_ids=parent_ids, settings=settings, metadata=metadata,
+            context,
+            rendered,
+            requested_destination=requested_destination,
+            kind="export",
+            role="export",
+            session_id=session_id,
+            parent_ids=parent_ids,
+            settings=settings,
+            metadata=metadata,
         )
     prepared = context.artifacts.prepare_registration(rendered, settings=settings)
     destination: Path | None = None
     committed = False
     try:
         with context.database.immediate_session() as session:
-            _require_video_claim(session, cancel_event, session_id=session_id,
-                                 job_id=job_id, lease_generation=lease_generation)
+            _require_video_claim(
+                session,
+                cancel_event,
+                session_id=session_id,
+                job_id=job_id,
+                lease_generation=lease_generation,
+            )
             destination = context.artifacts.next_available_path(requested_destination)
             os.replace(rendered, destination)
-            prepared = replace(prepared, relative_path=context.paths.relative_managed_path(destination))
-            artifact = context.artifacts.register_in_session(
-                session, destination, kind="export", role="export", session_id=session_id,
-                parent_ids=parent_ids, settings=settings, metadata=metadata, _prepared=prepared,
+            prepared = replace(
+                prepared, relative_path=context.paths.relative_managed_path(destination)
             )
-            _require_video_claim(session, cancel_event, session_id=session_id,
-                                 job_id=job_id, lease_generation=lease_generation)
+            artifact = context.artifacts.register_in_session(
+                session,
+                destination,
+                kind="export",
+                role="export",
+                session_id=session_id,
+                parent_ids=parent_ids,
+                settings=settings,
+                metadata=metadata,
+                _prepared=prepared,
+            )
+            _require_video_claim(
+                session,
+                cancel_event,
+                session_id=session_id,
+                job_id=job_id,
+                lease_generation=lease_generation,
+            )
         committed = True
         return artifact
     finally:

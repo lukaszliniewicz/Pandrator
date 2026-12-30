@@ -34,10 +34,13 @@ class SpeechPlanPreparationTests(unittest.TestCase):
         self.addCleanup(self.services.database.dispose)
         self.client = self.app.test_client()
         token = bootstrap.issue()
-        csrf = self.client.post("/api/v1/auth/bootstrap", json={"token": token}).get_json()["csrf_token"]
+        csrf = self.client.post("/api/v1/auth/bootstrap", json={"token": token}).get_json()[
+            "csrf_token"
+        ]
         self.headers = {"X-CSRF-Token": csrf}
         self.sid = self.client.post(
-            "/api/v1/sessions", json={"name": "Final speech preparation", "workflow_kind": "voiceover"},
+            "/api/v1/sessions",
+            json={"name": "Final speech preparation", "workflow_kind": "voiceover"},
             headers=self.headers,
         ).get_json()["id"]
         upload = self.client.post(
@@ -51,7 +54,10 @@ class SpeechPlanPreparationTests(unittest.TestCase):
             if outcome is None:
                 outcome = m.OutcomePlan(session_id=self.sid, value_json={})
                 session.add(outcome)
-            outcome.value_json = {**dict(outcome.value_json or {}), "inputs": {"generation": "source"}}
+            outcome.value_json = {
+                **dict(outcome.value_json or {}),
+                "inputs": {"generation": "source"},
+            }
 
     def _set_optimization(self, enabled):
         with self.services.database.session() as session:
@@ -64,7 +70,8 @@ class SpeechPlanPreparationTests(unittest.TestCase):
             outcome = session.get(m.OutcomePlan, self.sid)
             value = dict(outcome.value_json or {})
             value["transformations"] = {
-                **dict(value.get("transformations") or {}), "llm_tts_optimization": enabled,
+                **dict(value.get("transformations") or {}),
+                "llm_tts_optimization": enabled,
             }
             outcome.value_json = value
 
@@ -82,11 +89,15 @@ class SpeechPlanPreparationTests(unittest.TestCase):
 
     @staticmethod
     def _model(*args, **kwargs):
-        return SimpleNamespace(provider_configs=[], default_model="fake/model", request_timeout_seconds=1), "fake/model"
+        return SimpleNamespace(
+            provider_configs=[], default_model="fake/model", request_timeout_seconds=1
+        ), "fake/model"
 
     def _queue(self):
         self._set_optimization(True)
-        with patch("pandrator.web.speech_plan_preparation.build_llm_settings", side_effect=self._model):
+        with patch(
+            "pandrator.web.speech_plan_preparation.build_llm_settings", side_effect=self._model
+        ):
             response = self._prepare()
         self.assertEqual(response.status_code, 200, response.get_json())
         result = response.get_json()
@@ -109,9 +120,14 @@ class SpeechPlanPreparationTests(unittest.TestCase):
         ):
             with self.subTest(api_base=api_base):
                 settings = SimpleNamespace(
-                    provider_configs=[{
-                        "id": "fake", "provider": "openai", "api_base": api_base, "is_custom": True,
-                    }]
+                    provider_configs=[
+                        {
+                            "id": "fake",
+                            "provider": "openai",
+                            "api_base": api_base,
+                            "is_custom": True,
+                        }
+                    ]
                 )
                 self._set_optimization(True)
                 with patch(
@@ -129,11 +145,13 @@ class SpeechPlanPreparationTests(unittest.TestCase):
         from pandrator.web.speech_plan_preparation import _model_runs_here
 
         local, remote = "http://localhost:1234/v1", "https://api.example.invalid/v1"
-        settings = SimpleNamespace(provider_configs=[
-            {"id": "mine", "provider": "openai", "api_base": remote, "is_custom": True},
-            {"id": "openai", "provider": "openai", "api_base": local},
-            {"id": "there", "provider": "openai", "api_base": local, "is_custom": True},
-        ])
+        settings = SimpleNamespace(
+            provider_configs=[
+                {"id": "mine", "provider": "openai", "api_base": remote, "is_custom": True},
+                {"id": "openai", "provider": "openai", "api_base": local},
+                {"id": "there", "provider": "openai", "api_base": local, "is_custom": True},
+            ]
+        )
         # A built-in selector skips the custom configurations created before it.
         self.assertTrue(_model_runs_here(settings, "openai/model"))
         self.assertFalse(_model_runs_here(settings, "custom:mine/model"))
@@ -144,8 +162,11 @@ class SpeechPlanPreparationTests(unittest.TestCase):
 
         def moved(*args, **kwargs):
             return SimpleNamespace(
-                provider_configs=[{"id": "ollama", "provider": "ollama", "api_base": "http://localhost:11434"}],
-                default_model="fake/model", request_timeout_seconds=1,
+                provider_configs=[
+                    {"id": "ollama", "provider": "ollama", "api_base": "http://localhost:11434"}
+                ],
+                default_model="fake/model",
+                request_timeout_seconds=1,
             ), "ollama/model"
 
         payload["model"] = payload["settings"]["tts_optimization_model"] = "ollama/model"
@@ -154,7 +175,9 @@ class SpeechPlanPreparationTests(unittest.TestCase):
             patch("pandrator.web.tts_optimization.optimize_texts") as optimize,
             self.assertRaisesRegex(RevisionConflict, "language model changed while the job waited"),
         ):
-            run_speech_preparation(self.services.workflow_handlers, payload, lambda *_: None, Event())
+            run_speech_preparation(
+                self.services.workflow_handlers, payload, lambda *_: None, Event()
+            )
         optimize.assert_not_called()
 
     def test_optimizes_before_selecting_new_plan_and_keeps_source_fields(self):
@@ -170,24 +193,43 @@ class SpeechPlanPreparationTests(unittest.TestCase):
             self.assertEqual(len(kwargs["voice_languages"]), len(texts))
             self.assertIsNotNone(kwargs["known_pronunciation_resolver"])
             with self.services.database.session() as session:
-                plan = session.scalar(select(m.GenerationPlan).where(m.GenerationPlan.session_id == self.sid))
+                plan = session.scalar(
+                    select(m.GenerationPlan).where(m.GenerationPlan.session_id == self.sid)
+                )
                 self.assertEqual(plan.active_revision_id, initial["selected_revision_id"])
             return [f"Spoken: {text}" for text in texts], OptimizationUsage(
                 cost=0.01, response_count=1, usage={"prompt_tokens": 10}, cost_sources=["test"]
             )
 
-        with patch("pandrator.web.speech_plan_preparation.build_llm_settings", side_effect=self._model), patch(
-            "pandrator.web.tts_optimization.optimize_texts", side_effect=optimize
+        with (
+            patch(
+                "pandrator.web.speech_plan_preparation.build_llm_settings", side_effect=self._model
+            ),
+            patch("pandrator.web.tts_optimization.optimize_texts", side_effect=optimize),
         ):
             result = self.services.workflow_handlers.handler_registry["speech.prepare"](
                 payload, lambda *_: None, Event()
             )
         self.assertTrue(seen)
         with self.services.database.session() as session:
-            plan = session.scalar(select(m.GenerationPlan).where(m.GenerationPlan.session_id == self.sid))
+            plan = session.scalar(
+                select(m.GenerationPlan).where(m.GenerationPlan.session_id == self.sid)
+            )
             self.assertEqual(plan.active_revision_id, result["selected_revision_id"])
-            original = list(session.scalars(select(m.GenerationSegment).where(m.GenerationSegment.plan_revision_id == initial["selected_revision_id"]).order_by(m.GenerationSegment.ordinal)))
-            revised = list(session.scalars(select(m.GenerationSegment).where(m.GenerationSegment.plan_revision_id == result["selected_revision_id"]).order_by(m.GenerationSegment.ordinal)))
+            original = list(
+                session.scalars(
+                    select(m.GenerationSegment)
+                    .where(m.GenerationSegment.plan_revision_id == initial["selected_revision_id"])
+                    .order_by(m.GenerationSegment.ordinal)
+                )
+            )
+            revised = list(
+                session.scalars(
+                    select(m.GenerationSegment)
+                    .where(m.GenerationSegment.plan_revision_id == result["selected_revision_id"])
+                    .order_by(m.GenerationSegment.ordinal)
+                )
+            )
             self.assertEqual(len(original), len(revised))
             for old, new in zip(original, revised, strict=True):
                 self.assertEqual(new.text, old.text)
@@ -199,11 +241,15 @@ class SpeechPlanPreparationTests(unittest.TestCase):
             self.assertFalse(revision.settings_json["llm_tts_optimization"])
             self.assertTrue(revision.settings_json["_prepared_for_review"])
             self.assertEqual(revision.settings_json["_final_unit_optimization_model"], "fake/model")
-            usage = session.scalar(select(m.UsageEvent).where(m.UsageEvent.job_id == payload["job_id"]))
+            usage = session.scalar(
+                select(m.UsageEvent).where(m.UsageEvent.job_id == payload["job_id"])
+            )
             self.assertIsNotNone(usage)
             self.assertEqual(usage.input_tokens, 10)
             session.get(m.Job, payload["job_id"]).status = "completed"
-        generation = self.services.generation.start(self.sid, speech_plan_revision_id=result["selected_revision_id"])
+        generation = self.services.generation.start(
+            self.sid, speech_plan_revision_id=result["selected_revision_id"]
+        )
         with self.services.database.session() as session:
             snapshot = session.get(m.GenerationRun, generation["id"]).settings_snapshot_json
             self.assertFalse(snapshot["text"]["llm_tts_optimization"])
@@ -215,23 +261,44 @@ class SpeechPlanPreparationTests(unittest.TestCase):
         def fails_after_one_unit(_texts, *_args, **kwargs):
             kwargs["on_unit_completed"](
                 "unit-1",
-                {"cost": 0.02, "response_count": 1, "usage": {"prompt_tokens": 7}, "cost_sources": ["test"]},
+                {
+                    "cost": 0.02,
+                    "response_count": 1,
+                    "usage": {"prompt_tokens": 7},
+                    "cost_sources": ["test"],
+                },
             )
             raise RuntimeError("LLM failed")
 
-        with patch("pandrator.web.speech_plan_preparation.build_llm_settings", side_effect=self._model), patch(
-            "pandrator.web.tts_optimization.optimize_texts", side_effect=fails_after_one_unit
+        with (
+            patch(
+                "pandrator.web.speech_plan_preparation.build_llm_settings", side_effect=self._model
+            ),
+            patch(
+                "pandrator.web.tts_optimization.optimize_texts", side_effect=fails_after_one_unit
+            ),
         ):
             with self.assertRaisesRegex(RuntimeError, "LLM failed"):
-                run_speech_preparation(self.services.workflow_handlers, payload, lambda *_: None, Event())
+                run_speech_preparation(
+                    self.services.workflow_handlers, payload, lambda *_: None, Event()
+                )
         with self.services.database.session() as session:
-            plan = session.scalar(select(m.GenerationPlan).where(m.GenerationPlan.session_id == self.sid))
+            plan = session.scalar(
+                select(m.GenerationPlan).where(m.GenerationPlan.session_id == self.sid)
+            )
             self.assertEqual(plan.active_revision_id, initial["selected_revision_id"])
-            usage = session.scalar(select(m.UsageEvent).where(m.UsageEvent.job_id == payload["job_id"]))
+            usage = session.scalar(
+                select(m.UsageEvent).where(m.UsageEvent.job_id == payload["job_id"])
+            )
             self.assertEqual(usage.input_tokens, 7)
         cancelled = Event()
         cancelled.set()
-        self.assertEqual(run_speech_preparation(self.services.workflow_handlers, payload, lambda *_: None, cancelled), {})
+        self.assertEqual(
+            run_speech_preparation(
+                self.services.workflow_handlers, payload, lambda *_: None, cancelled
+            ),
+            {},
+        )
 
     def test_failed_optimizer_records_spent_usage_before_raising(self):
         from pandrator.logic.llm_handler import ChatCompletionResult, LLMRequestError
@@ -248,18 +315,17 @@ class SpeechPlanPreparationTests(unittest.TestCase):
             cost=0.04,
             cost_source="fixture",
         )
-        refused = LLMRequestError(
-            "provider refused", status_code=401, result=partial
-        )
+        refused = LLMRequestError("provider refused", status_code=401, result=partial)
 
         def fails(*_args, **_kwargs):
             raise refused
 
-        with patch(
-            "pandrator.web.speech_plan_preparation.build_llm_settings",
-            side_effect=self._model,
-        ), patch(
-            "pandrator.web.tts_optimization.optimize_texts", side_effect=fails
+        with (
+            patch(
+                "pandrator.web.speech_plan_preparation.build_llm_settings",
+                side_effect=self._model,
+            ),
+            patch("pandrator.web.tts_optimization.optimize_texts", side_effect=fails),
         ):
             with self.assertRaises(LLMRequestError):
                 run_speech_preparation(
@@ -286,9 +352,7 @@ class SpeechPlanPreparationTests(unittest.TestCase):
         response = self._prepare()
         self.assertEqual(200, response.status_code, response.get_json())
         result = response.get_json()
-        status = self.client.get(
-            f"/api/v1/sessions/{self.sid}/generation-plan/status"
-        ).get_json()
+        status = self.client.get(f"/api/v1/sessions/{self.sid}/generation-plan/status").get_json()
         with self.services.database.session() as session:
             revision = session.get(m.GenerationPlanRevision, result["selected_revision_id"])
             settings = revision.settings_json
@@ -301,9 +365,14 @@ class SpeechPlanPreparationTests(unittest.TestCase):
     def test_changed_settings_rejected_before_model_call(self):
         payload = self._queue()
         self._set_optimization(False)
-        with patch("pandrator.web.speech_plan_preparation.build_llm_settings", side_effect=AssertionError("model selected")):
+        with patch(
+            "pandrator.web.speech_plan_preparation.build_llm_settings",
+            side_effect=AssertionError("model selected"),
+        ):
             with self.assertRaises(RevisionConflict):
-                run_speech_preparation(self.services.workflow_handlers, payload, lambda *_: None, Event())
+                run_speech_preparation(
+                    self.services.workflow_handlers, payload, lambda *_: None, Event()
+                )
 
     def test_marked_text_is_refused_before_the_first_paid_request(self):
         from pandrator.web import speech_plan_preparation as preparation
@@ -313,30 +382,40 @@ class SpeechPlanPreparationTests(unittest.TestCase):
 
         def marked(*args, **kwargs):
             prepared = prepare(*args, **kwargs)
-            prepared["records"][-1]["speech_xml"] = "<segment><dialogue>Second.</dialogue></segment>"
+            prepared["records"][-1]["speech_xml"] = (
+                "<segment><dialogue>Second.</dialogue></segment>"
+            )
             return prepared
 
-        with patch.object(preparation, "prepare_speech_plan_data", side_effect=marked), patch.object(
-            preparation, "build_llm_settings", side_effect=self._model
-        ), patch("pandrator.web.tts_optimization.optimize_texts") as optimize:
+        with (
+            patch.object(preparation, "prepare_speech_plan_data", side_effect=marked),
+            patch.object(preparation, "build_llm_settings", side_effect=self._model),
+            patch("pandrator.web.tts_optimization.optimize_texts") as optimize,
+        ):
             with self.assertRaisesRegex(ValueError, "speech markup"):
-                run_speech_preparation(self.services.workflow_handlers, payload, lambda *_: None, Event())
+                run_speech_preparation(
+                    self.services.workflow_handlers, payload, lambda *_: None, Event()
+                )
         optimize.assert_not_called()
 
     def test_a_passage_longer_than_the_limit_can_be_spoken(self):
         plan = self.services.generation.create_plan(
-            self.sid, source_revision_id=None, settings={},
+            self.sid,
+            source_revision_id=None,
+            settings={},
             segments=[
                 {"text": "Short."},
                 {"text": "In 1789 and 1848.", "optimized_text": "In seventeen eighty-nine " * 12},
             ],
         )
         with self.services.database.session() as session:
-            rows = list(session.scalars(
-                select(m.GenerationSegment)
-                .where(m.GenerationSegment.plan_revision_id == plan["active_revision_id"])
-                .order_by(m.GenerationSegment.ordinal)
-            ))
+            rows = list(
+                session.scalars(
+                    select(m.GenerationSegment)
+                    .where(m.GenerationSegment.plan_revision_id == plan["active_revision_id"])
+                    .order_by(m.GenerationSegment.ordinal)
+                )
+            )
             rows[1].optimized_text = "In seventeen eighty-nine " * 12
         status = self.client.get(f"/api/v1/sessions/{self.sid}/generation-plan/status").get_json()
         self.assertIn("Passage 2 has 300 characters", status["warning"])
@@ -351,13 +430,20 @@ class SpeechPlanPreparationTests(unittest.TestCase):
             self._set_optimization(False)
             return [f"Spoken: {text}" for text in texts], SimpleNamespace()
 
-        with patch("pandrator.web.speech_plan_preparation.build_llm_settings", side_effect=self._model), patch(
-            "pandrator.web.tts_optimization.optimize_texts", side_effect=optimize
+        with (
+            patch(
+                "pandrator.web.speech_plan_preparation.build_llm_settings", side_effect=self._model
+            ),
+            patch("pandrator.web.tts_optimization.optimize_texts", side_effect=optimize),
         ):
             with self.assertRaises(RevisionConflict):
-                run_speech_preparation(self.services.workflow_handlers, payload, lambda *_: None, Event())
+                run_speech_preparation(
+                    self.services.workflow_handlers, payload, lambda *_: None, Event()
+                )
         with self.services.database.session() as session:
-            plan = session.scalar(select(m.GenerationPlan).where(m.GenerationPlan.session_id == self.sid))
+            plan = session.scalar(
+                select(m.GenerationPlan).where(m.GenerationPlan.session_id == self.sid)
+            )
             self.assertEqual(plan.active_revision_id, initial["selected_revision_id"])
 
     def test_document_and_final_optimization_cannot_queue_together(self):
@@ -372,9 +458,15 @@ class SpeechPlanPreparationTests(unittest.TestCase):
             outcome = session.get(m.OutcomePlan, self.sid)
             outcome.value_json = {
                 **outcome.value_json,
-                "transformations": {**outcome.value_json["transformations"], "llm_tts_document_optimization": True},
+                "transformations": {
+                    **outcome.value_json["transformations"],
+                    "llm_tts_document_optimization": True,
+                },
             }
-        with patch("pandrator.web.speech_plan_preparation.build_llm_settings", side_effect=AssertionError("model selected")):
+        with patch(
+            "pandrator.web.speech_plan_preparation.build_llm_settings",
+            side_effect=AssertionError("model selected"),
+        ):
             response = self._prepare(source_artifact_id)
         self.assertEqual(response.status_code, 422, response.get_json())
         self.assertIn("Document and final-unit", str(response.get_json()))
@@ -385,9 +477,15 @@ class SpeechPlanPreparationTests(unittest.TestCase):
             outcome = session.get(m.OutcomePlan, self.sid)
             outcome.value_json = {
                 **outcome.value_json,
-                "transformations": {"llm_tts_optimization": False, "llm_tts_document_optimization": False},
+                "transformations": {
+                    "llm_tts_optimization": False,
+                    "llm_tts_document_optimization": False,
+                },
             }
-        with patch("pandrator.web.speech_plan_preparation.build_llm_settings", side_effect=AssertionError("No LLM should be selected")):
+        with patch(
+            "pandrator.web.speech_plan_preparation.build_llm_settings",
+            side_effect=AssertionError("No LLM should be selected"),
+        ):
             response = self._prepare()
         self.assertEqual(200, response.status_code, response.get_json())
         self.assertIn("selected_revision_id", response.get_json())
@@ -396,23 +494,31 @@ class SpeechPlanPreparationTests(unittest.TestCase):
     def test_legacy_inline_rejects_xml_before_provider_and_preserves_it(self):
         revision_id = self._prepare().get_json()["selected_revision_id"]
         with self.services.database.session() as session:
-            segments = list(session.scalars(select(m.GenerationSegment).where(
-                m.GenerationSegment.plan_revision_id == revision_id
-            ).order_by(m.GenerationSegment.ordinal)))
+            segments = list(
+                session.scalars(
+                    select(m.GenerationSegment)
+                    .where(m.GenerationSegment.plan_revision_id == revision_id)
+                    .order_by(m.GenerationSegment.ordinal)
+                )
+            )
             original = dict(segments[0].speech_plan_json or {})
             xml = '<segment id="1"><span>Hello, world.</span></segment>'
             segments[0].speech_plan_json = {**original, "speech_xml": xml}
             ids = [segment.id for segment in segments]
             texts = [segment.text for segment in segments]
         with patch.object(
-            self.services.workflow_handlers, "_with_database_llm_settings",
+            self.services.workflow_handlers,
+            "_with_database_llm_settings",
             side_effect=AssertionError("provider must not be resolved"),
         ):
             with self.assertRaisesRegex(ValueError, "Speech XML"):
                 self.services.workflow_handlers._optimize_generation_texts(
-                    self.sid, ids, texts,
+                    self.sid,
+                    ids,
+                    texts,
                     {"llm_tts_optimization": True, "service": "XTTS"},
-                    Event(), lambda *_: None,
+                    Event(),
+                    lambda *_: None,
                 )
         with self.services.database.session() as session:
             segment = plan_blocks.block_by_id(session, ids[0])
@@ -423,9 +529,11 @@ class SpeechPlanPreparationTests(unittest.TestCase):
     def test_unannotated_legacy_inline_still_optimizes(self):
         revision_id = self._prepare().get_json()["selected_revision_id"]
         with self.services.database.session() as session:
-            segment = session.scalar(select(m.GenerationSegment).where(
-                m.GenerationSegment.plan_revision_id == revision_id
-            ).order_by(m.GenerationSegment.ordinal))
+            segment = session.scalar(
+                select(m.GenerationSegment)
+                .where(m.GenerationSegment.plan_revision_id == revision_id)
+                .order_by(m.GenerationSegment.ordinal)
+            )
             segment_id, source_text = segment.id, segment.text
         settings = {
             "llm_tts_optimization": True,
@@ -437,13 +545,24 @@ class SpeechPlanPreparationTests(unittest.TestCase):
             "service": "XTTS",
             "apply_reviewed_pronunciations": False,
         }
-        with patch.object(
-            self.services.workflow_handlers, "_with_database_llm_settings", return_value=settings
-        ), patch("pandrator.web.tts_optimization.optimize_texts", return_value=(
-            [f"Spoken: {source_text}"], OptimizationUsage()
-        )):
+        with (
+            patch.object(
+                self.services.workflow_handlers,
+                "_with_database_llm_settings",
+                return_value=settings,
+            ),
+            patch(
+                "pandrator.web.tts_optimization.optimize_texts",
+                return_value=([f"Spoken: {source_text}"], OptimizationUsage()),
+            ),
+        ):
             revised, model = self.services.workflow_handlers._optimize_generation_texts(
-                self.sid, [segment_id], [source_text], settings, Event(), lambda *_: None,
+                self.sid,
+                [segment_id],
+                [source_text],
+                settings,
+                Event(),
+                lambda *_: None,
             )
         self.assertEqual(revised, [f"Spoken: {source_text}"])
         self.assertEqual(model, "fake/model")
@@ -451,28 +570,38 @@ class SpeechPlanPreparationTests(unittest.TestCase):
     def test_legacy_inline_rejects_document_optimized_source_and_setting(self):
         revision_id = self._prepare().get_json()["selected_revision_id"]
         with self.services.database.session() as session:
-            segment = session.scalar(select(m.GenerationSegment).where(
-                m.GenerationSegment.plan_revision_id == revision_id
-            ))
+            segment = session.scalar(
+                select(m.GenerationSegment).where(
+                    m.GenerationSegment.plan_revision_id == revision_id
+                )
+            )
             revision = session.get(m.GenerationPlanRevision, revision_id)
             source_id = revision.settings_json["_source_artifact_id"]
             segment_id, source_text = segment.id, segment.text
             session.get(m.Artifact, source_id).role = "tts_optimized"
         with patch.object(
-            self.services.workflow_handlers, "_with_database_llm_settings",
+            self.services.workflow_handlers,
+            "_with_database_llm_settings",
             side_effect=AssertionError("provider must not be resolved"),
         ):
             with self.assertRaisesRegex(ValueError, "document-level optimization"):
                 self.services.workflow_handlers._optimize_generation_texts(
-                    self.sid, [segment_id], [source_text],
-                    {"llm_tts_optimization": True}, Event(), lambda *_: None,
+                    self.sid,
+                    [segment_id],
+                    [source_text],
+                    {"llm_tts_optimization": True},
+                    Event(),
+                    lambda *_: None,
                     source_artifact_id=source_id,
                 )
             with self.assertRaisesRegex(ValueError, "Document-level speech optimization"):
                 self.services.workflow_handlers._optimize_generation_texts(
-                    self.sid, [segment_id], [source_text],
+                    self.sid,
+                    [segment_id],
+                    [source_text],
                     {"llm_tts_optimization": True, "llm_tts_document_optimization": True},
-                    Event(), lambda *_: None,
+                    Event(),
+                    lambda *_: None,
                 )
 
 

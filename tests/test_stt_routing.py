@@ -19,38 +19,66 @@ from pandrator.logic.dubbing.stt_backends import CrispASRRuntimeStatus, normaliz
 from pandrator.logic.dubbing.stt_routing import STTRoutingError, resolve_stt_route
 from pandrator.web.stt_resources import stt_resource_keys
 
-READY = {key: {"installed": True, "version": "0.8.40", "cached": False} for key in ("parakeet", "qwen3", "whisper")}
+READY = {
+    key: {"installed": True, "version": "0.8.40", "cached": False}
+    for key in ("parakeet", "qwen3", "whisper")
+}
 RUNTIME = CrispASRRuntimeStatus(True, "fake-crispasr", "0.8.40", ("cpu",), "ready")
 
 
-@pytest.mark.parametrize("language,engine,alignment", [
-    ("en", "parakeet", "native"), ("pl", "parakeet", "native"),
-    ("ja", "qwen3", "qwen3_forced_aligner"), ("zh", "qwen3", "qwen3_forced_aligner"),
-    ("ar", "whisper", "dtw"), ("th", "whisper", "dtw"),
-])
+@pytest.mark.parametrize(
+    "language,engine,alignment",
+    [
+        ("en", "parakeet", "native"),
+        ("pl", "parakeet", "native"),
+        ("ja", "qwen3", "qwen3_forced_aligner"),
+        ("zh", "qwen3", "qwen3_forced_aligner"),
+        ("ar", "whisper", "dtw"),
+        ("th", "whisper", "dtw"),
+    ],
+)
 def test_timed_auto_language_order(language, engine, alignment):
-    route = resolve_stt_route({"stt_engine": "auto", "stt_language": language}, runtime_statuses=READY)
+    route = resolve_stt_route(
+        {"stt_engine": "auto", "stt_language": language}, runtime_statuses=READY
+    )
     assert (route.engine, route.alignment_route) == (engine, alignment)
     assert route.require_word_timestamps
 
 
 @pytest.mark.parametrize("language", ["ar", "th"])
 def test_untimed_qwen_has_full_recognizer_coverage(language):
-    route = resolve_stt_route({"stt_engine": "auto", "stt_language": language}, runtime_statuses=READY, require_word_timestamps=False)
+    route = resolve_stt_route(
+        {"stt_engine": "auto", "stt_language": language},
+        runtime_statuses=READY,
+        require_word_timestamps=False,
+    )
     assert (route.engine, route.alignment_route) == ("qwen3", "none")
 
 
-@pytest.mark.parametrize("qwen", [None, {"installed": False}, {"installed": True, "version": "0.8.35"}])
+@pytest.mark.parametrize(
+    "qwen", [None, {"installed": False}, {"installed": True, "version": "0.8.35"}]
+)
 def test_missing_or_old_qwen_falls_to_whisper(qwen):
     statuses = {**READY, "qwen3": qwen}
-    route = resolve_stt_route({"stt_engine": "auto", "stt_language": "ja"}, runtime_statuses=statuses)
+    route = resolve_stt_route(
+        {"stt_engine": "auto", "stt_language": "ja"}, runtime_statuses=statuses
+    )
     assert route.engine == "whisper"
     assert "qwen_runtime_unavailable" in route.fallback_reason
 
 
-@pytest.mark.parametrize("confidence,reason", [(0.69, "low_confidence"), (None, "invalid_confidence"), (float("nan"), "invalid_confidence")])
+@pytest.mark.parametrize(
+    "confidence,reason",
+    [(0.69, "low_confidence"), (None, "invalid_confidence"), (float("nan"), "invalid_confidence")],
+)
 def test_detection_confidence_is_conservative(confidence, reason):
-    route = resolve_stt_route({"stt_engine": "auto"}, resolved_language="en", language_source="detected", confidence=confidence, runtime_statuses=READY)
+    route = resolve_stt_route(
+        {"stt_engine": "auto"},
+        resolved_language="en",
+        language_source="detected",
+        confidence=confidence,
+        runtime_statuses=READY,
+    )
     assert (route.engine, route.resolved_language) == ("whisper", "auto")
     assert reason in route.fallback_reason
 
@@ -84,15 +112,21 @@ def test_qwen3_still_refuses_an_unresolved_language():
 
 
 def test_detector_failure_and_unknown_language_do_not_need_tiny_for_fallback():
-    route = resolve_stt_route({"stt_engine": "auto"}, detection_reason="tiny_unavailable", runtime_statuses=READY)
+    route = resolve_stt_route(
+        {"stt_engine": "auto"}, detection_reason="tiny_unavailable", runtime_statuses=READY
+    )
     assert route.engine == "whisper"
-    route = resolve_stt_route({"stt_engine": "auto", "stt_language": "unknown"}, runtime_statuses=READY)
+    route = resolve_stt_route(
+        {"stt_engine": "auto", "stt_language": "unknown"}, runtime_statuses=READY
+    )
     assert route.resolved_language == "auto"
     with pytest.raises(STTRoutingError, match="explicit source language"):
         resolve_stt_route({"stt_engine": "auto"}, runtime_statuses={})
 
 
-@pytest.mark.parametrize("engine", ["whisper", "parakeet", "qwen3", "moss", "azure_mai_transcribe_2"])
+@pytest.mark.parametrize(
+    "engine", ["whisper", "parakeet", "qwen3", "moss", "azure_mai_transcribe_2"]
+)
 def test_explicit_choice_ignores_other_engines_availability(engine):
     route = resolve_stt_route({"stt_engine": engine, "stt_language": "en"}, runtime_statuses={})
     assert route.engine == engine
@@ -150,13 +184,17 @@ def test_regional_tag_preserved_in_route_and_copy_is_detached():
     assert normalize_stt_backend(None) == "whisper"
 
 
-@pytest.mark.parametrize("output", [
-    "", "whisper_full_with_state: auto-detected language: xx (p = 0.99)",
-    "whisper_full_with_state: auto-detected language: en (p = nan)",
-    "whisper_full_with_state: auto-detected language: en (p = 1.01)",
-    "whisper_full_with_state: auto-detected language: en (p = 0.91)\nwhisper_full_with_state: auto-detected language: pl (p = 0.95)",
-    "whisper_full_with_state: auto-detected language: en (p = 0.91)\nwhisper_full_with_state: auto-detected language: en (p = 0.91)",
-])
+@pytest.mark.parametrize(
+    "output",
+    [
+        "",
+        "whisper_full_with_state: auto-detected language: xx (p = 0.99)",
+        "whisper_full_with_state: auto-detected language: en (p = nan)",
+        "whisper_full_with_state: auto-detected language: en (p = 1.01)",
+        "whisper_full_with_state: auto-detected language: en (p = 0.91)\nwhisper_full_with_state: auto-detected language: pl (p = 0.95)",
+        "whisper_full_with_state: auto-detected language: en (p = 0.91)\nwhisper_full_with_state: auto-detected language: en (p = 0.91)",
+    ],
+)
 def test_detector_rejects_missing_unknown_invalid_and_duplicate_reports(output):
     with pytest.raises(detection.LanguageDetectionError):
         detection.parse_language_detection(output)
@@ -171,21 +209,34 @@ def write_wave(path, seconds):
 
 
 @pytest.mark.parametrize("seconds,expected_ms", [(1, 1000), (3.5, 3500), (25, 15000)])
-def test_detector_sample_cpu_flags_watchdog_and_cleanup(tmp_path, monkeypatch, seconds, expected_ms):
+def test_detector_sample_cpu_flags_watchdog_and_cleanup(
+    tmp_path, monkeypatch, seconds, expected_ms
+):
     audio = tmp_path / "source.wav"
     write_wave(audio, seconds)
     seen = {}
+
     def excerpt(_audio, scratch, _name, start, end, **_kwargs):
         seen.update(scratch=scratch, start=start, end=end)
         return str(Path(scratch) / "sample.wav")
+
     def run(command, **kwargs):
         seen.update(command=command, kwargs=kwargs)
-        return SimpleNamespace(stdout=b"", stderr=b"whisper_full_with_state: auto-detected language: pl (p = 0.920000)\n")
+        return SimpleNamespace(
+            stdout=b"",
+            stderr=b"whisper_full_with_state: auto-detected language: pl (p = 0.920000)\n",
+        )
+
     monkeypatch.setattr(transcription, "extract_audio_excerpt", excerpt)
-    monkeypatch.setattr(detection.crispasr_qwen_assets, "ensure_asset", lambda *a, **k: tmp_path / "ggml-tiny.bin")
+    monkeypatch.setattr(
+        detection.crispasr_qwen_assets, "ensure_asset", lambda *a, **k: tmp_path / "ggml-tiny.bin"
+    )
     from pandrator.logic.dubbing import qwen_asr
+
     monkeypatch.setattr(qwen_asr, "_run_tool", run)
-    result = detection.detect_source_language(audio, settings={}, excerpt_func=excerpt, runtime_status=RUNTIME)
+    result = detection.detect_source_language(
+        audio, settings={}, excerpt_func=excerpt, runtime_status=RUNTIME
+    )
     assert result == detection.LanguageDetectionResult("pl", 0.92)
     assert (seen["start"], seen["end"]) == (0, expected_ms)
     assert "--detect-language" in seen["command"]
@@ -200,7 +251,12 @@ def test_detector_old_runtime_does_not_acquire_asset(tmp_path, monkeypatch):
     acquire = Mock(side_effect=AssertionError("download must not run"))
     monkeypatch.setattr(detection.crispasr_qwen_assets, "ensure_asset", acquire)
     with pytest.raises(detection.LanguageDetectionError, match="0.8.40"):
-        detection.detect_source_language(tmp_path / "audio.wav", settings={}, excerpt_func=Mock(), runtime_status=CrispASRRuntimeStatus(True, "fake", "0.8.36", (), "ready"))
+        detection.detect_source_language(
+            tmp_path / "audio.wav",
+            settings={},
+            excerpt_func=Mock(),
+            runtime_status=CrispASRRuntimeStatus(True, "fake", "0.8.36", (), "ready"),
+        )
     acquire.assert_not_called()
 
 
@@ -212,13 +268,17 @@ def test_detector_cancellation_never_becomes_fallback(tmp_path, monkeypatch, dur
     seen = {}
     if not during:
         event.set()
+
     def excerpt(_audio, scratch, *_args, **_kwargs):
         seen["scratch"] = scratch
         event.set()
         return str(Path(scratch) / "sample.wav")
+
     monkeypatch.setattr(transcription, "extract_audio_excerpt", excerpt)
     with pytest.raises(ProcessCancelled):
-        detection.detect_source_language(audio, settings={}, excerpt_func=excerpt, runtime_status=RUNTIME, cancel_event=event)
+        detection.detect_source_language(
+            audio, settings={}, excerpt_func=excerpt, runtime_status=RUNTIME, cancel_event=event
+        )
     assert "scratch" not in seen or not Path(seen["scratch"]).exists()
 
 
@@ -272,21 +332,33 @@ def test_language_check_windows_never_overlap():
 
 def test_window_detection_verifies_the_asset_once_for_several_windows(tmp_path, monkeypatch):
     acquired = []
+
     def ensure(*_args, **_kwargs):
         acquired.append(1)
         return tmp_path / "ggml-tiny.bin"
+
     monkeypatch.setattr(detection.crispasr_qwen_assets, "ensure_asset", ensure)
     excerpts = []
+
     def excerpt(_audio, scratch, name, start, end, **_kwargs):
         excerpts.append((name, start, end))
         return str(Path(scratch) / f"{name}.wav")
+
     def run(_command, **_kwargs):
-        return SimpleNamespace(stdout=b"", stderr=b"whisper_full_with_state: auto-detected language: pl (p = 0.920000)\n")
+        return SimpleNamespace(
+            stdout=b"",
+            stderr=b"whisper_full_with_state: auto-detected language: pl (p = 0.920000)\n",
+        )
+
     from pandrator.logic.dubbing import qwen_asr
+
     monkeypatch.setattr(qwen_asr, "_run_tool", run)
     results = detection.detect_window_languages(
-        tmp_path / "source.wav", [(0, 10_000), (20_000, 30_000)],
-        settings={}, excerpt_func=excerpt, runtime_status=RUNTIME,
+        tmp_path / "source.wav",
+        [(0, 10_000), (20_000, 30_000)],
+        settings={},
+        excerpt_func=excerpt,
+        runtime_status=RUNTIME,
     )
     assert len(acquired) == 1
     assert excerpts == [("window-0", 0, 10_000), ("window-1", 20_000, 30_000)]
@@ -295,20 +367,31 @@ def test_window_detection_verifies_the_asset_once_for_several_windows(tmp_path, 
 
 def test_window_detection_records_a_failed_window_and_continues(tmp_path, monkeypatch):
     monkeypatch.setattr(
-        detection.crispasr_qwen_assets, "ensure_asset",
+        detection.crispasr_qwen_assets,
+        "ensure_asset",
         lambda *_args, **_kwargs: tmp_path / "ggml-tiny.bin",
     )
+
     def excerpt(_audio, scratch, name, *_args, **_kwargs):
         return str(Path(scratch) / f"{name}.wav")
+
     def run(command, **_kwargs):
         if "window-0" in " ".join(command):
             return SimpleNamespace(stdout=b"", stderr=b"no report here\n")
-        return SimpleNamespace(stdout=b"", stderr=b"whisper_full_with_state: auto-detected language: de (p = 0.800000)\n")
+        return SimpleNamespace(
+            stdout=b"",
+            stderr=b"whisper_full_with_state: auto-detected language: de (p = 0.800000)\n",
+        )
+
     from pandrator.logic.dubbing import qwen_asr
+
     monkeypatch.setattr(qwen_asr, "_run_tool", run)
     results = detection.detect_window_languages(
-        tmp_path / "source.wav", [(0, 10_000), (20_000, 30_000)],
-        settings={}, excerpt_func=excerpt, runtime_status=RUNTIME,
+        tmp_path / "source.wav",
+        [(0, 10_000), (20_000, 30_000)],
+        settings={},
+        excerpt_func=excerpt,
+        runtime_status=RUNTIME,
     )
     assert [(item.language, item.confidence) for item in results] == [(None, None), ("de", 0.8)]
 
@@ -318,7 +401,8 @@ def test_window_detection_stops_when_its_time_budget_runs_out(tmp_path, monkeypa
     # the 10 s left and the fourth window is never started, so a stalled
     # detector cannot hold a finished transcript back for long.
     monkeypatch.setattr(
-        detection.crispasr_qwen_assets, "ensure_asset",
+        detection.crispasr_qwen_assets,
+        "ensure_asset",
         lambda *_args, **_kwargs: tmp_path / "ggml-tiny.bin",
     )
     now = [0.0]
@@ -330,15 +414,22 @@ def test_window_detection_stops_when_its_time_budget_runs_out(tmp_path, monkeypa
     def run(_command, **kwargs):
         timeouts.append(kwargs["timeout"])
         now[0] += 25.0
-        return SimpleNamespace(stdout=b"", stderr=b"whisper_full_with_state: auto-detected language: pl (p = 0.920000)\n")
+        return SimpleNamespace(
+            stdout=b"",
+            stderr=b"whisper_full_with_state: auto-detected language: pl (p = 0.920000)\n",
+        )
 
     from pandrator.logic.dubbing import qwen_asr
+
     monkeypatch.setattr(qwen_asr, "_run_tool", run)
     results = detection.detect_window_languages(
         tmp_path / "source.wav",
         [(0, 10_000), (20_000, 30_000), (40_000, 50_000), (60_000, 70_000)],
-        settings={}, excerpt_func=excerpt, runtime_status=RUNTIME,
-        budget_seconds=60.0, clock=lambda: now[0],
+        settings={},
+        excerpt_func=excerpt,
+        runtime_status=RUNTIME,
+        budget_seconds=60.0,
+        clock=lambda: now[0],
     )
     assert timeouts == [60.0, 35.0, 10.0]
     assert [item.start_ms for item in results] == [0, 20_000, 40_000]
@@ -349,7 +440,8 @@ def test_a_stalled_excerpt_ends_the_check_within_its_budget(tmp_path, monkeypatc
     # not finish in time ends the check, and its window and the rest are left
     # out, as when a detection uses up the budget.
     monkeypatch.setattr(
-        detection.crispasr_qwen_assets, "ensure_asset",
+        detection.crispasr_qwen_assets,
+        "ensure_asset",
         lambda *_args, **_kwargs: tmp_path / "ggml-tiny.bin",
     )
     now = [0.0]
@@ -364,15 +456,22 @@ def test_a_stalled_excerpt_ends_the_check_within_its_budget(tmp_path, monkeypatc
 
     def run(_command, **_kwargs):
         now[0] += 25.0
-        return SimpleNamespace(stdout=b"", stderr=b"whisper_full_with_state: auto-detected language: pl (p = 0.920000)\n")
+        return SimpleNamespace(
+            stdout=b"",
+            stderr=b"whisper_full_with_state: auto-detected language: pl (p = 0.920000)\n",
+        )
 
     from pandrator.logic.dubbing import qwen_asr
+
     monkeypatch.setattr(qwen_asr, "_run_tool", run)
     results = detection.detect_window_languages(
         tmp_path / "source.wav",
         [(0, 10_000), (20_000, 30_000), (40_000, 50_000)],
-        settings={}, excerpt_func=excerpt, runtime_status=RUNTIME,
-        budget_seconds=60.0, clock=lambda: now[0],
+        settings={},
+        excerpt_func=excerpt,
+        runtime_status=RUNTIME,
+        budget_seconds=60.0,
+        clock=lambda: now[0],
     )
     assert excerpt_timeouts == [60.0, 35.0]
     assert [item.start_ms for item in results] == [0]
@@ -395,8 +494,13 @@ def test_a_stalled_excerpt_is_stopped_at_its_timeout(tmp_path):
         return SimpleNamespace(stderr=b"")
 
     transcription.extract_audio_excerpt(
-        tmp_path / "source.wav", tmp_path, "window-0", 0, 10_000,
-        run_func=run, timeout=12.5,
+        tmp_path / "source.wav",
+        tmp_path,
+        "window-0",
+        0,
+        10_000,
+        run_func=run,
+        timeout=12.5,
     )
     assert seen["timeout"] == 12.5
 
@@ -418,7 +522,9 @@ def test_a_child_that_finishes_at_its_deadline_is_not_timed_out(monkeypatch):
     monkeypatch.setattr(cancellable_process.subprocess, "Popen", lambda *_a, **_k: Child())
     monkeypatch.setattr(cancellable_process.time, "monotonic", lambda: next(clock))
     stopped = []
-    monkeypatch.setattr(cancellable_process, "_stop_process", lambda process: stopped.append(process))
+    monkeypatch.setattr(
+        cancellable_process, "_stop_process", lambda process: stopped.append(process)
+    )
     completed = cancellable_process.run_cancellable(
         ["child"], cancel_event=threading.Event(), timeout=1.0
     )
@@ -456,20 +562,26 @@ def test_a_cancellation_at_the_deadline_is_reported_as_cancelled(monkeypatch):
 def test_preparing_the_detector_checks_the_runtime_before_any_download(tmp_path, monkeypatch):
     calls = []
     monkeypatch.setattr(
-        detection.crispasr_qwen_assets, "cached_path",
+        detection.crispasr_qwen_assets,
+        "cached_path",
         lambda *_args, **_kwargs: calls.append("cached") or None,
     )
     monkeypatch.setattr(
-        detection.crispasr_qwen_assets, "ensure_asset",
+        detection.crispasr_qwen_assets,
+        "ensure_asset",
         lambda *_args, **_kwargs: calls.append("download") or tmp_path / "ggml-tiny.bin",
     )
     old = CrispASRRuntimeStatus(True, "fake", "0.8.36", (), "ready")
     with pytest.raises(detection.LanguageDetectionError, match="0.8.40"):
-        detection.prepare_detector({}, runtime_status=old, on_download=lambda: calls.append("announce"))
+        detection.prepare_detector(
+            {}, runtime_status=old, on_download=lambda: calls.append("announce")
+        )
     assert calls == []
 
     runtime, model = detection.prepare_detector(
-        {}, runtime_status=RUNTIME, on_download=lambda: calls.append("announce"),
+        {},
+        runtime_status=RUNTIME,
+        on_download=lambda: calls.append("announce"),
     )
     assert (runtime, model) == (RUNTIME, tmp_path / "ggml-tiny.bin")
     assert calls == ["cached", "announce", "download"]
@@ -477,33 +589,49 @@ def test_preparing_the_detector_checks_the_runtime_before_any_download(tmp_path,
 
 def test_a_cached_detector_is_used_without_a_download(tmp_path, monkeypatch):
     cached = tmp_path / "ggml-tiny.bin"
-    monkeypatch.setattr(detection.crispasr_qwen_assets, "cached_path", lambda *_args, **_kwargs: cached)
     monkeypatch.setattr(
-        detection.crispasr_qwen_assets, "ensure_asset",
+        detection.crispasr_qwen_assets, "cached_path", lambda *_args, **_kwargs: cached
+    )
+    monkeypatch.setattr(
+        detection.crispasr_qwen_assets,
+        "ensure_asset",
         Mock(side_effect=AssertionError("a cached model must not be fetched")),
     )
     announced = Mock()
-    assert detection.prepare_detector({}, runtime_status=RUNTIME, on_download=announced) == (RUNTIME, cached)
+    assert detection.prepare_detector({}, runtime_status=RUNTIME, on_download=announced) == (
+        RUNTIME,
+        cached,
+    )
     announced.assert_not_called()
 
 
 def test_window_detection_uses_the_model_it_is_given(tmp_path, monkeypatch):
     monkeypatch.setattr(
-        detection.crispasr_qwen_assets, "ensure_asset",
+        detection.crispasr_qwen_assets,
+        "ensure_asset",
         Mock(side_effect=AssertionError("the prepared model must be used")),
     )
     models = []
 
     def run(command, **_kwargs):
         models.append(command[command.index("-m") + 1])
-        return SimpleNamespace(stdout=b"", stderr=b"whisper_full_with_state: auto-detected language: pl (p = 0.920000)\n")
+        return SimpleNamespace(
+            stdout=b"",
+            stderr=b"whisper_full_with_state: auto-detected language: pl (p = 0.920000)\n",
+        )
 
     from pandrator.logic.dubbing import qwen_asr
+
     monkeypatch.setattr(qwen_asr, "_run_tool", run)
     results = detection.detect_window_languages(
-        tmp_path / "source.wav", [(0, 10_000), (20_000, 30_000)], settings={},
-        excerpt_func=lambda _audio, scratch, name, *_args, **_kwargs: str(Path(scratch) / f"{name}.wav"),
-        runtime_status=RUNTIME, model=tmp_path / "prepared.bin",
+        tmp_path / "source.wav",
+        [(0, 10_000), (20_000, 30_000)],
+        settings={},
+        excerpt_func=lambda _audio, scratch, name, *_args, **_kwargs: str(
+            Path(scratch) / f"{name}.wav"
+        ),
+        runtime_status=RUNTIME,
+        model=tmp_path / "prepared.bin",
     )
     assert [item.language for item in results] == ["pl", "pl"]
     assert models == [str(tmp_path / "prepared.bin")] * 2
@@ -515,14 +643,19 @@ def test_window_detection_cancellation_propagates(tmp_path, during):
     names = []
     if not during:
         event.set()
+
     def excerpt(_audio, scratch, name, *_args, **_kwargs):
         names.append(name)
         event.set()
         return str(Path(scratch) / f"{name}.wav")
+
     with pytest.raises(ProcessCancelled):
         detection.detect_window_languages(
-            tmp_path / "source.wav", [(0, 10_000), (20_000, 30_000)],
-            settings={}, excerpt_func=excerpt, runtime_status=RUNTIME,
+            tmp_path / "source.wav",
+            [(0, 10_000), (20_000, 30_000)],
+            settings={},
+            excerpt_func=excerpt,
+            runtime_status=RUNTIME,
             cancel_event=event,
         )
     assert names == ([] if not during else ["window-0"])
@@ -545,7 +678,10 @@ def test_language_check_summary_flags_mixed_languages_and_names_them():
         "MAI-Transcribe-2.5 detects the language of each segment."
     )
     assert block["windows"][2] == {
-        "start_ms": 20_000, "end_ms": 30_000, "language": "pl", "confidence": 0.40,
+        "start_ms": 20_000,
+        "end_ms": 30_000,
+        "language": "pl",
+        "confidence": 0.40,
     }
 
 
@@ -576,29 +712,60 @@ def test_language_check_summary_needs_two_windows_per_language():
 
 
 def test_auto_resources_claim_native_and_gpu_unless_cpu():
-    assert {"service:tts:audio_cpp", "gpu:default"} <= set(stt_resource_keys({"stt_engine": "auto"}))
-    assert stt_resource_keys({"stt_engine": "auto", "stt_compute_backend": "cpu"}) == ["service:stt", "service:tts:audio_cpp"]
+    assert {"service:tts:audio_cpp", "gpu:default"} <= set(
+        stt_resource_keys({"stt_engine": "auto"})
+    )
+    assert stt_resource_keys({"stt_engine": "auto", "stt_compute_backend": "cpu"}) == [
+        "service:stt",
+        "service:tts:audio_cpp",
+    ]
 
 
 def fake_transcript(tmp_path):
     words = tmp_path / "words.json"
-    words.write_text(json.dumps({"crispasr": {"language": "en"}, "transcription": [{"text": "Hello", "offsets": {"from": 0, "to": 1000}, "words": [{"text": "Hello", "offsets": {"from": 0, "to": 1000}}]}]}))
-    return crispasr.CrispASRTranscriptionResult(str(tmp_path / "result.srt"), str(words), "parakeet", "cpu")
+    words.write_text(
+        json.dumps(
+            {
+                "crispasr": {"language": "en"},
+                "transcription": [
+                    {
+                        "text": "Hello",
+                        "offsets": {"from": 0, "to": 1000},
+                        "words": [{"text": "Hello", "offsets": {"from": 0, "to": 1000}}],
+                    }
+                ],
+            }
+        )
+    )
+    return crispasr.CrispASRTranscriptionResult(
+        str(tmp_path / "result.srt"), str(words), "parakeet", "cpu"
+    )
 
 
-def test_shared_freezes_metadata_before_composition_and_uses_resolved_language(tmp_path, monkeypatch):
+def test_shared_freezes_metadata_before_composition_and_uses_resolved_language(
+    tmp_path, monkeypatch
+):
     source = tmp_path / "source.wav"
     write_wave(source, 1)
     stub = fake_transcript(tmp_path)
     dispatch = Mock(return_value=stub)
     monkeypatch.setattr(transcription, "transcribe", dispatch)
+
     def compose(path, settings, **_kwargs):
         payload = json.loads(Path(path).read_text())
         assert payload["metadata"]["stt_routing"]["engine"] == "parakeet"
         assert payload["language"] == settings["stt_language"] == "pl"
         return "1\n00:00:00,000 --> 00:00:01,000\nCześć\n"
+
     monkeypatch.setattr(transcription, "compose_from_transcript_json", compose)
-    result = transcription.transcribe_source_file_with_metadata(tmp_path, source, {"stt_engine": "auto"}, source_is_normalized=True, runtime_statuses=READY, language_detector=lambda *a, **k: detection.LanguageDetectionResult("pl", 0.95))
+    result = transcription.transcribe_source_file_with_metadata(
+        tmp_path,
+        source,
+        {"stt_engine": "auto"},
+        source_is_normalized=True,
+        runtime_statuses=READY,
+        language_detector=lambda *a, **k: detection.LanguageDetectionResult("pl", 0.95),
+    )
     assert result.resolved_language == "pl"
     assert result.routing["language_source"] == "detected"
     assert dispatch.call_args.kwargs["settings"]["stt_engine"] == "parakeet"
@@ -610,21 +777,34 @@ def test_recognition_failure_does_not_trigger_fallback(tmp_path, monkeypatch):
     dispatch = Mock(side_effect=subprocess.CalledProcessError(1, "fake"))
     monkeypatch.setattr(transcription, "transcribe", dispatch)
     with pytest.raises(subprocess.CalledProcessError):
-        transcription.transcribe_source_file_with_metadata(tmp_path, source, {"stt_engine": "auto", "stt_language": "en"}, source_is_normalized=True, runtime_statuses=READY)
+        transcription.transcribe_source_file_with_metadata(
+            tmp_path,
+            source,
+            {"stt_engine": "auto", "stt_language": "en"},
+            source_is_normalized=True,
+            runtime_statuses=READY,
+        )
     dispatch.assert_called_once()
 
 
 def test_tiny_asset_is_concretely_pinned():
     asset = detection.crispasr_qwen_assets.ASSETS[detection.DETECTOR_ASSET_KEY]
     assert (asset.repository, asset.revision, asset.filename, asset.size, asset.sha256) == (
-        "ggerganov/whisper.cpp", "5359861c739e955e79d9a303bcbc70fb988958b1", "ggml-tiny.bin", 77691713,
+        "ggerganov/whisper.cpp",
+        "5359861c739e955e79d9a303bcbc70fb988958b1",
+        "ggml-tiny.bin",
+        77691713,
         "be07e048e1e599ad46341c8d2a135645097a538221678b7acdd1b1919c6e1b21",
     )
 
 
 @pytest.mark.parametrize("language", ["fil", "fil-PH"])
 def test_untimed_filipino_uses_qwen_even_though_whisper_uses_different_code(language):
-    route = resolve_stt_route({"stt_engine": "auto", "stt_language": language}, runtime_statuses=READY, require_word_timestamps=False)
+    route = resolve_stt_route(
+        {"stt_engine": "auto", "stt_language": language},
+        runtime_statuses=READY,
+        require_word_timestamps=False,
+    )
     assert route.engine == "qwen3"
     assert route.resolved_language == "fil"
     assert route.requested_language == language
@@ -639,17 +819,27 @@ def test_explicit_qwen_timed_unsupported_fails_before_normalization(tmp_path, mo
     normalize = Mock(side_effect=AssertionError("costly extraction must not start"))
     monkeypatch.setattr(transcription, "extract_audio", normalize)
     with pytest.raises(RuntimeError, match="unsupported_qwen_timestamps"):
-        transcription.transcribe_source_file_with_metadata(tmp_path, tmp_path / "source.mp4", {"stt_engine": "qwen3", "stt_language": "ar"})
+        transcription.transcribe_source_file_with_metadata(
+            tmp_path, tmp_path / "source.mp4", {"stt_engine": "qwen3", "stt_language": "ar"}
+        )
     normalize.assert_not_called()
 
 
 def test_shared_untimed_qwen_passes_false_and_detected_language(tmp_path, monkeypatch):
     from pandrator.logic.dubbing import qwen_asr
+
     source = tmp_path / "source.wav"
     write_wave(source, 1)
     dispatch = Mock(return_value=fake_transcript(tmp_path))
     monkeypatch.setattr(qwen_asr, "transcribe", dispatch)
-    result = transcription.transcribe_source_file_with_metadata(tmp_path, source, {"stt_engine": "qwen3", "stt_language": "auto"}, source_is_normalized=True, require_word_timestamps=False, language_detector=lambda *a, **k: detection.LanguageDetectionResult("ar", 0.99))
+    result = transcription.transcribe_source_file_with_metadata(
+        tmp_path,
+        source,
+        {"stt_engine": "qwen3", "stt_language": "auto"},
+        source_is_normalized=True,
+        require_word_timestamps=False,
+        language_detector=lambda *a, **k: detection.LanguageDetectionResult("ar", 0.99),
+    )
     assert dispatch.call_args.kwargs["require_word_timestamps"] is False
     assert dispatch.call_args.kwargs["settings"]["stt_language"] == "ar"
     assert result.resolved_language == "ar"
@@ -662,11 +852,21 @@ def test_shared_cancellation_prevents_detection_or_dispatch(tmp_path, monkeypatc
     event = threading.Event()
     if not during:
         event.set()
+
     def detector(*_args, **_kwargs):
         event.set()
         raise ValueError("detector stopped after cancellation")
+
     dispatch = Mock(side_effect=AssertionError("ASR must not run"))
     monkeypatch.setattr(transcription, "transcribe", dispatch)
     with pytest.raises(ProcessCancelled):
-        transcription.transcribe_source_file_with_metadata(tmp_path, source, {"stt_engine": "auto"}, source_is_normalized=True, runtime_statuses=READY, cancel_event=event, language_detector=detector)
+        transcription.transcribe_source_file_with_metadata(
+            tmp_path,
+            source,
+            {"stt_engine": "auto"},
+            source_is_normalized=True,
+            runtime_statuses=READY,
+            cancel_event=event,
+            language_detector=detector,
+        )
     dispatch.assert_not_called()

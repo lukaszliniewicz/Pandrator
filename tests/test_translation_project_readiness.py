@@ -280,7 +280,8 @@ def test_copied_effective_limits_and_target_settings_mismatch(project_case):
         db.add(
             WorkspaceSetting(
                 workspace_id=workspace_id,
-                key="defaults.subtitles", value_json={"max_chars_per_line": 42, "max_cps": 15}
+                key="defaults.subtitles",
+                value_json={"max_chars_per_line": 42, "max_cps": 15},
             )
         )
     branches = _branches(project_case, carry=True)
@@ -389,9 +390,7 @@ def test_invalid_stored_tts_language_keeps_readiness(project_case):
 
     with services.database.session() as db:
         payload = get_project(db, project_case[-1]["id"])
-    readiness = enrich_project_payload(services, payload)["project"]["branches"][0][
-        "readiness"
-    ]
+    readiness = enrich_project_payload(services, payload)["project"]["branches"][0]["readiness"]
     assert readiness["voice"]["status"] == "blocked"
     assert readiness["tts_route"]["language_support"] == "unverified"
     assert readiness["tts_route"]["language_support_language"] is None

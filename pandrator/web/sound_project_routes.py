@@ -29,12 +29,13 @@ def register_project_sound_routes(app: DomainBlueprints, context: RouteContext) 
         status: int = 200,
     ):
         def authorize(session: Session) -> None:
-            require_generation_resource_access(
-                session, "session", session_id, ProjectAction.EDIT
-            )
+            require_generation_resource_access(session, "session", session_id, ProjectAction.EDIT)
 
         return mutations.mutate(
-            operation, body, action, status,
+            operation,
+            body,
+            action,
+            status,
             authorize=authorize,
         )
 

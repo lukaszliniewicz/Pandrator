@@ -104,12 +104,19 @@ class SessionService:
             raise ValueError("Project name is required.")
         if interface_mode not in ("simple", "advanced"):
             raise ValueError("Interface mode must be 'simple' or 'advanced'.")
-        setup = MultilingualSetup.model_validate(multilingual_setup) if multilingual_setup is not None else None
+        setup = (
+            MultilingualSetup.model_validate(multilingual_setup)
+            if multilingual_setup is not None
+            else None
+        )
         stages = stage_keys_from_input(included_stages or [])
         if setup is not None:
             stages = validate_source(
-                setup, workflow_kind=workflow_kind, source_language=source_language,
-                target_language=target_language, included_stages=stages,
+                setup,
+                workflow_kind=workflow_kind,
+                source_language=source_language,
+                target_language=target_language,
+                included_stages=stages,
             )
         record = SessionRecord(
             **({"id": record_id} if record_id else {}),
@@ -128,14 +135,24 @@ class SessionService:
             )
             if setup is not None:
                 write_setup(db_session, record.id, setup)
-                db_session.add(OutcomePlan(
-                    session_id=record.id,
-                    value_json=deferred_source_outcome(
-                        derive_legacy_outcome(record), workflow_kind=record.workflow_kind,
-                    ),
-                ))
+                db_session.add(
+                    OutcomePlan(
+                        session_id=record.id,
+                        value_json=deferred_source_outcome(
+                            derive_legacy_outcome(record),
+                            workflow_kind=record.workflow_kind,
+                        ),
+                    )
+                )
             if seed_voice_mode and workflow_kind in {"audiobook", "voiceover"}:
-                db_session.add(SessionSetting(session_id=record.id, section="tts", value_json={"voice_mode_version": 1}, revision=0))
+                db_session.add(
+                    SessionSetting(
+                        session_id=record.id,
+                        section="tts",
+                        value_json={"voice_mode_version": 1},
+                        revision=0,
+                    )
+                )
             if seed_voice_mode:
                 db_session.add(_new_project_audio(record.id))
             return record
@@ -145,14 +162,24 @@ class SessionService:
             )
             if setup is not None:
                 write_setup(session, record.id, setup)
-                session.add(OutcomePlan(
-                    session_id=record.id,
-                    value_json=deferred_source_outcome(
-                        derive_legacy_outcome(record), workflow_kind=record.workflow_kind,
-                    ),
-                ))
+                session.add(
+                    OutcomePlan(
+                        session_id=record.id,
+                        value_json=deferred_source_outcome(
+                            derive_legacy_outcome(record),
+                            workflow_kind=record.workflow_kind,
+                        ),
+                    )
+                )
             if seed_voice_mode and workflow_kind in {"audiobook", "voiceover"}:
-                session.add(SessionSetting(session_id=record.id, section="tts", value_json={"voice_mode_version": 1}, revision=0))
+                session.add(
+                    SessionSetting(
+                        session_id=record.id,
+                        section="tts",
+                        value_json={"voice_mode_version": 1},
+                        revision=0,
+                    )
+                )
             if seed_voice_mode:
                 session.add(_new_project_audio(record.id))
             session.expunge(record)
@@ -207,27 +234,33 @@ class SessionService:
             raise ValueError("Interface mode must be 'simple' or 'advanced'.")
         record = SessionService._locked_current(session, session_id)
         if record.revision != revision:
-            raise RevisionConflict(
-                f"Expected revision {revision}, found {record.revision}."
-            )
+            raise RevisionConflict(f"Expected revision {revision}, found {record.revision}.")
         if record.status == "purging":
             raise ValueError("Project deletion has already started.")
         if changes.get("status") == "purging":
             raise ValueError("Purging is a reserved project state.")
         current_setup = read_setup(session, record.id)
         setup_changed = "multilingual_setup" in changes
-        workflow_change_requested = (
-            "workflow_kind" in changes or "included_stages_json" in changes
-        )
+        workflow_change_requested = "workflow_kind" in changes or "included_stages_json" in changes
         if setup_changed and (
-            session.scalar(select(TranslationProject.id).where(TranslationProject.source_session_id == record.id))
-            or session.scalar(select(TranslationProjectBranch.id).where(TranslationProjectBranch.session_id == record.id))
+            session.scalar(
+                select(TranslationProject.id).where(
+                    TranslationProject.source_session_id == record.id
+                )
+            )
+            or session.scalar(
+                select(TranslationProjectBranch.id).where(
+                    TranslationProjectBranch.session_id == record.id
+                )
+            )
         ):
             raise ValueError("A project source or branch cannot change multilingual setup.")
         setup = (
             MultilingualSetup.model_validate(changes["multilingual_setup"])
             if setup_changed and changes["multilingual_setup"] is not None
-            else None if setup_changed else current_setup
+            else None
+            if setup_changed
+            else current_setup
         )
         effective_kind = changes.get("workflow_kind", record.workflow_kind)
         effective_source = changes.get("source_language", record.source_language)
@@ -239,12 +272,17 @@ class SessionService:
                     changes["included_stages_json"] or []
                 ),
             }
-        effective_stages = list(changes.get("included_stages_json", record.included_stages_json) or [])
+        effective_stages = list(
+            changes.get("included_stages_json", record.included_stages_json) or []
+        )
         if setup is not None:
             changes = dict(changes)
             changes["included_stages_json"] = validate_source(
-                setup, workflow_kind=effective_kind, source_language=effective_source,
-                target_language=effective_target, included_stages=effective_stages,
+                setup,
+                workflow_kind=effective_kind,
+                source_language=effective_source,
+                target_language=effective_target,
+                included_stages=effective_stages,
             )
         for key, value in changes.items():
             if key in allowed:
@@ -253,17 +291,17 @@ class SessionService:
             raise ValueError("Project name is required.")
         if "name" in changes:
             sync_project_name(session, record.id)
-        if setup is not None and (
-            current_setup is None
-            or workflow_change_requested
-        ):
+        if setup is not None and (current_setup is None or workflow_change_requested):
             plan = session.get(OutcomePlan, record.id)
             current_value = dict(plan.value_json or {}) if plan else derive_legacy_outcome(record)
             deferred = deferred_source_outcome(current_value, workflow_kind=record.workflow_kind)
             if plan is None or deferred != current_value:
                 OutcomePlanService.update_in_session(
-                    session, record.id, plan.revision if plan else 0,
-                    deferred, sync_session=False,
+                    session,
+                    record.id,
+                    plan.revision if plan else 0,
+                    deferred,
+                    sync_session=False,
                 )
         record.revision += 1
         record.updated_at = utcnow()
@@ -302,9 +340,7 @@ class SessionService:
     ) -> SessionRecord:
         record = SessionService._locked_current(session, session_id)
         if record.revision != revision:
-            raise RevisionConflict(
-                f"Expected revision {revision}, found {record.revision}."
-            )
+            raise RevisionConflict(f"Expected revision {revision}, found {record.revision}.")
         if record.status == "purging":
             raise ValueError("Project deletion has already started.")
         trashed_at = utcnow()

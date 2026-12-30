@@ -83,9 +83,7 @@ def set_source_reference(case, revision_id, *, value=None, include=True):
     services, _, _ = case
     with services.database.session() as db:
         revision = db.get(m.GenerationPlanRevision, revision_id)
-        revision.settings_json = (
-            {"_source_artifact_id": value} if include else {}
-        )
+        revision.settings_json = {"_source_artifact_id": value} if include else {}
 
 
 def add_run(case, revision_id, *, status="running", sequence=1, session_id=None):
@@ -96,14 +94,20 @@ def add_run(case, revision_id, *, status="running", sequence=1, session_id=None)
         job = m.Job(
             workspace_id=ownership.workspace_id,
             project_id=ownership.project_id,
-            session_id=session_id, kind="generation.run", status=status,
-            progress=0.4, progress_detail="Generating block 2",
+            session_id=session_id,
+            kind="generation.run",
+            status=status,
+            progress=0.4,
+            progress_detail="Generating block 2",
         )
         db.add(job)
         db.flush()
         run = m.GenerationRun(
-            session_id=session_id, plan_revision_id=revision_id, job_id=job.id,
-            sequence_number=sequence, status=status,
+            session_id=session_id,
+            plan_revision_id=revision_id,
+            job_id=job.id,
+            sequence_number=sequence,
+            status=status,
         )
         db.add(run)
         db.flush()
@@ -113,9 +117,7 @@ def add_run(case, revision_id, *, status="running", sequence=1, session_id=None)
 def run_job_id(case, run_id):
     services, _, _ = case
     with services.database.session() as db:
-        return db.scalar(
-            select(m.GenerationRun.job_id).where(m.GenerationRun.id == run_id)
-        )
+        return db.scalar(select(m.GenerationRun.job_id).where(m.GenerationRun.id == run_id))
 
 
 def add_usage_event(
@@ -164,10 +166,14 @@ def read(case):
 def test_no_plan_and_empty_plan(summary_case):
     services, _, session_id = summary_case
     assert read(summary_case) == {
-        "session_id": session_id, "plan_revision_id": None,
-        "plan_source_role": None, "total": 0, "included_total": 0,
+        "session_id": session_id,
+        "plan_revision_id": None,
+        "plan_source_role": None,
+        "total": 0,
+        "included_total": 0,
         "changed_after_recording": 0,
-        "active_run": None, "assembly": None,
+        "active_run": None,
+        "assembly": None,
     }
     revision_id, _ = add_plan(summary_case)
     with services.database.session() as db:
@@ -184,9 +190,7 @@ def test_no_plan_and_empty_plan(summary_case):
             )
         )
         db.execute(
-            m.generation_blocks_table.delete().where(
-                m.generation_blocks_table.c.id.in_(block_ids)
-            )
+            m.generation_blocks_table.delete().where(m.generation_blocks_table.c.id.in_(block_ids))
         )
     result = read(summary_case)
     assert result["plan_revision_id"] == revision_id
@@ -197,9 +201,7 @@ def test_no_plan_and_empty_plan(summary_case):
 def test_active_plan_source_role_is_resolved_from_same_session_artifact(summary_case, role):
     services, _, session_id = summary_case
     revision_id, _ = add_plan(summary_case)
-    artifact_id = add_source_artifact(
-        summary_case, session_id, role=role
-    )
+    artifact_id = add_source_artifact(summary_case, session_id, role=role)
     set_source_reference(summary_case, revision_id, value=artifact_id)
 
     result = read(summary_case)
@@ -211,9 +213,7 @@ def test_active_plan_source_role_is_resolved_from_same_session_artifact(summary_
         assert artifact.role == role
 
 
-@pytest.mark.parametrize(
-    "reference_kind", ["missing", "malformed", "unmatched", "cross_session"]
-)
+@pytest.mark.parametrize("reference_kind", ["missing", "malformed", "unmatched", "cross_session"])
 def test_invalid_or_foreign_active_plan_source_has_no_role(summary_case, reference_kind):
     services, _, session_id = summary_case
     revision_id, _ = add_plan(summary_case)
@@ -254,7 +254,8 @@ def test_active_plan_counts_preserve_segment_total_semantics(summary_case):
     with services.database.session() as db:
         old_revision = m.GenerationPlanRevision(
             plan_id=db.get(m.GenerationPlanRevision, revision_id).plan_id,
-            revision_number=2, content_hash="inactive",
+            revision_number=2,
+            content_hash="inactive",
         )
         db.add(old_revision)
         db.flush()
@@ -263,9 +264,10 @@ def test_active_plan_counts_preserve_segment_total_semantics(summary_case):
     assert result["plan_revision_id"] == revision_id
     assert result["total"] == 2
     assert result["included_total"] == 1
-    assert result["total"] == client.get(
-        f"/api/v1/sessions/{session_id}/generation-segments"
-    ).get_json()["total"]
+    assert (
+        result["total"]
+        == client.get(f"/api/v1/sessions/{session_id}/generation-segments").get_json()["total"]
+    )
 
 
 @pytest.mark.parametrize("status", ["running", "pausing", "pause_requested", "cancel_requested"])
@@ -274,13 +276,19 @@ def test_worker_run_precedes_newer_queued_run(summary_case, status):
     worker_id = add_run(summary_case, revision_id, status=status)
     add_run(summary_case, revision_id, status="queued", sequence=2)
     assert read(summary_case)["active_run"] == {
-        "id": worker_id, "status": status, "progress": 0.4,
+        "id": worker_id,
+        "status": status,
+        "progress": 0.4,
         "progress_detail": "Generating block 2",
         "job_id": run_job_id(summary_case, worker_id),
         "usage": None,
-        "failed_count": 0, "failed_segment_ids": [], "failed_ordinals": [],
-        "kept_previous_count": 0, "kept_previous_segment_ids": [],
-        "kept_previous_ordinals": [], "error_message": None,
+        "failed_count": 0,
+        "failed_segment_ids": [],
+        "failed_ordinals": [],
+        "kept_previous_count": 0,
+        "kept_previous_segment_ids": [],
+        "kept_previous_ordinals": [],
+        "error_message": None,
     }
 
 
@@ -409,9 +417,7 @@ def test_active_run_usage_matches_usage_summary_and_refreshes(summary_case):
         commercial=False,
         estimated=False,
     )
-    unrelated_run_id = add_run(
-        summary_case, revision_id, status="completed", sequence=2
-    )
+    unrelated_run_id = add_run(summary_case, revision_id, status="completed", sequence=2)
     add_usage_event(
         summary_case,
         session_id=session_id,
@@ -429,9 +435,7 @@ def test_active_run_usage_matches_usage_summary_and_refreshes(summary_case):
         foreign_session = m.SessionRecord(name="Foreign usage session")
         create_session_project(db, foreign_session)
         foreign_session_id = foreign_session.id
-    foreign_revision_id, _ = add_plan(
-        summary_case, session_id=foreign_session_id
-    )
+    foreign_revision_id, _ = add_plan(summary_case, session_id=foreign_session_id)
     foreign_run_id = add_run(
         summary_case,
         foreign_revision_id,
@@ -515,6 +519,7 @@ def test_usage_aggregate_query_runs_only_for_an_active_run(summary_case):
 
     def captured_read():
         statements = []
+
         def statement(_conn, _cursor, sql, _parameters, _context, _many):
             statements.append(sql)
 
@@ -530,9 +535,7 @@ def test_usage_aggregate_query_runs_only_for_an_active_run(summary_case):
 
     add_run(summary_case, revision_id)
     with_active_run = captured_read()
-    usage_queries = [
-        sql for sql in with_active_run if "usage_events" in sql.lower()
-    ]
+    usage_queries = [sql for sql in with_active_run if "usage_events" in sql.lower()]
     assert len(usage_queries) == 1
 
 
@@ -542,17 +545,26 @@ def test_workflow_keeps_usage_flags_on_reload_and_completion(summary_case):
     run_id = add_run(summary_case, revision_id)
     for cost in (0.01, None):
         add_usage_event(
-            summary_case, session_id=session_id, generation_run_id=run_id,
-            stage="tts", model_id="gemini-3.8-flash-tts", cost_usd=cost,
-            input_tokens=10, cached_input_tokens=0, output_tokens=25,
-            commercial=True, estimated=True,
+            summary_case,
+            session_id=session_id,
+            generation_run_id=run_id,
+            stage="tts",
+            model_id="gemini-3.8-flash-tts",
+            cost_usd=cost,
+            input_tokens=10,
+            cached_input_tokens=0,
+            output_tokens=25,
+            commercial=True,
+            estimated=True,
         )
     for status in ("running", "completed"):
         with services.database.session() as db:
             db.get(m.GenerationRun, run_id).status = status
         response = client.get(f"/api/v1/sessions/{session_id}/workflow")
         assert response.status_code == 200
-        stage = next(item for item in response.get_json()["stages"] if item["key"] == "generate_audio")
+        stage = next(
+            item for item in response.get_json()["stages"] if item["key"] == "generate_audio"
+        )
         assert stage["usage"]["estimated"] is True
         assert stage["usage"]["has_unpriced_usage"] is True
         assert stage["usage"]["cost_usd"] == pytest.approx(0.01)
@@ -565,9 +577,11 @@ def test_verified_repair_child_reports_actual_worker_progress(summary_case):
     with services.database.session() as db:
         child_revision = m.GenerationPlanRevision(
             plan_id=db.get(m.GenerationPlanRevision, revision_id).plan_id,
-            revision_number=2, content_hash="repair-child",
+            revision_number=2,
+            content_hash="repair-child",
             operation_json={
-                "reason": "early_timing_repair", "source_generation_run_id": parent_id,
+                "reason": "early_timing_repair",
+                "source_generation_run_id": parent_id,
                 "repair_status": "pending",
             },
         )
@@ -581,17 +595,24 @@ def test_verified_repair_child_reports_actual_worker_progress(summary_case):
         child.settings_snapshot_json = {"early_repair_parent_run_id": parent_id}
     add_run(summary_case, revision_id, status="queued", sequence=3)
     full_runs = services.generation.list_runs(summary_case[2])
-    assert next(run for run in full_runs if run["id"] == child_id)[
-        "early_repair_parent_run_id"
-    ] == parent_id
+    assert (
+        next(run for run in full_runs if run["id"] == child_id)["early_repair_parent_run_id"]
+        == parent_id
+    )
     assert read(summary_case)["active_run"] == {
-        "id": child_id, "status": "running", "progress": 0.4,
+        "id": child_id,
+        "status": "running",
+        "progress": 0.4,
         "progress_detail": "Generating block 2",
         "job_id": run_job_id(summary_case, child_id),
         "usage": None,
-        "failed_count": 0, "failed_segment_ids": [], "failed_ordinals": [],
-        "kept_previous_count": 0, "kept_previous_segment_ids": [],
-        "kept_previous_ordinals": [], "error_message": None,
+        "failed_count": 0,
+        "failed_segment_ids": [],
+        "failed_ordinals": [],
+        "kept_previous_count": 0,
+        "kept_previous_segment_ids": [],
+        "kept_previous_ordinals": [],
+        "error_message": None,
     }
 
 
@@ -608,8 +629,11 @@ def test_latest_assembly_and_cross_session_isolation(summary_case):
         other_job = m.Job(
             workspace_id=other_ownership.workspace_id,
             project_id=other_ownership.project_id,
-            session_id=other_id, kind="generation.assemble", status="running",
-            progress=0.9, progress_detail="Private progress",
+            session_id=other_id,
+            kind="generation.assemble",
+            status="running",
+            progress=0.9,
+            progress_detail="Private progress",
         )
         db.add(other_job)
         db.flush()
@@ -620,37 +644,63 @@ def test_latest_assembly_and_cross_session_isolation(summary_case):
         now = m.utcnow()
         older = m.OutputAssembly(session_id=session_id, status="completed", created_at=now)
         newest = m.OutputAssembly(
-            session_id=session_id, job_id=other_job.id, status="running",
+            session_id=session_id,
+            job_id=other_job.id,
+            status="running",
             created_at=now + timedelta(seconds=1),
         )
-        db.add_all([older, newest, m.OutputAssembly(
-            session_id=other_id, status="completed", created_at=now + timedelta(days=1)
-        )])
+        db.add_all(
+            [
+                older,
+                newest,
+                m.OutputAssembly(
+                    session_id=other_id, status="completed", created_at=now + timedelta(days=1)
+                ),
+            ]
+        )
         db.flush()
         newest_id = newest.id
     other_revision, _ = add_plan(summary_case, session_id=other_id)
     add_run(summary_case, other_revision, sequence=100, session_id=other_id)
     result = read(summary_case)
     assert result["active_run"] == {
-        "id": run_id, "status": "running", "progress": 0.0, "progress_detail": None,
-        "job_id": None, "usage": None,
-        "failed_count": 0, "failed_segment_ids": [], "failed_ordinals": [],
-        "kept_previous_count": 0, "kept_previous_segment_ids": [],
-        "kept_previous_ordinals": [], "error_message": None,
+        "id": run_id,
+        "status": "running",
+        "progress": 0.0,
+        "progress_detail": None,
+        "job_id": None,
+        "usage": None,
+        "failed_count": 0,
+        "failed_segment_ids": [],
+        "failed_ordinals": [],
+        "kept_previous_count": 0,
+        "kept_previous_segment_ids": [],
+        "kept_previous_ordinals": [],
+        "error_message": None,
     }
     assert result["assembly"] == {
-        "id": newest_id, "status": "running", "progress": 0.0, "progress_detail": None,
-        "job_id": None, "usage": None,
-        "failed_count": 0, "failed_segment_ids": [], "failed_ordinals": [],
-        "kept_previous_count": 0, "kept_previous_segment_ids": [],
-        "kept_previous_ordinals": [], "error_message": None,
+        "id": newest_id,
+        "status": "running",
+        "progress": 0.0,
+        "progress_detail": None,
+        "job_id": None,
+        "usage": None,
+        "failed_count": 0,
+        "failed_segment_ids": [],
+        "failed_ordinals": [],
+        "kept_previous_count": 0,
+        "kept_previous_segment_ids": [],
+        "kept_previous_ordinals": [],
+        "error_message": None,
     }
     with services.database.session() as db:
         ownership = job_creation_ownership(db, session_id=session_id)
         job = m.Job(
             workspace_id=ownership.workspace_id,
             project_id=ownership.project_id,
-            session_id=session_id, kind="generation.assemble", progress=0.65,
+            session_id=session_id,
+            kind="generation.assemble",
+            progress=0.65,
             progress_detail="Writing output",
         )
         db.add(job)
@@ -667,9 +717,12 @@ def test_latest_assembly_and_cross_session_isolation(summary_case):
 def test_missing_trashed_and_authentication(summary_case):
     services, client, session_id = summary_case
     assert client.get("/api/v1/sessions/missing/generation/summary").status_code == 404
-    assert client.application.test_client().get(
-        f"/api/v1/sessions/{session_id}/generation/summary"
-    ).status_code == 401
+    assert (
+        client.application.test_client()
+        .get(f"/api/v1/sessions/{session_id}/generation/summary")
+        .status_code
+        == 401
+    )
     with services.database.session() as db:
         db.get(m.SessionRecord, session_id).trashed_at = m.utcnow()
     assert client.get(f"/api/v1/sessions/{session_id}/generation/summary").status_code == 404
@@ -694,10 +747,12 @@ def test_queries_and_model_hydration_are_constant_with_1000_runs_30000_takes(sum
         event.listen(services.database.engine, "before_cursor_execute", statement)
         event.listen(Session, "loaded_as_persistent", loaded)
         try:
-            with patch.object(services.generation, "list_segments", side_effect=AssertionError), \
-                 patch.object(services.generation, "list_runs", side_effect=AssertionError), \
-                 patch.object(services.generation, "latest_run", side_effect=AssertionError), \
-                 patch.object(services.generation, "latest_assembly", side_effect=AssertionError):
+            with (
+                patch.object(services.generation, "list_segments", side_effect=AssertionError),
+                patch.object(services.generation, "list_runs", side_effect=AssertionError),
+                patch.object(services.generation, "latest_run", side_effect=AssertionError),
+                patch.object(services.generation, "latest_assembly", side_effect=AssertionError),
+            ):
                 result = get_generation_summary(services.database, session_id)
         finally:
             event.remove(services.database.engine, "before_cursor_execute", statement)
@@ -719,7 +774,8 @@ def test_queries_and_model_hydration_are_constant_with_1000_runs_30000_takes(sum
         assert "json_extract" in usage_projection
         assert "select usage_events.raw_usage_json" not in usage_projection
         assert all(
-            "_json" not in sql or "settings_json" in sql.lower()
+            "_json" not in sql
+            or "settings_json" in sql.lower()
             or sql in usage_queries
             or "audio_takes" in sql
             or "jobs.result_json" in sql
@@ -730,17 +786,31 @@ def test_queries_and_model_hydration_are_constant_with_1000_runs_30000_takes(sum
 
     initial, small_queries = measured_read()
     with services.database.session() as db:
-        db.execute(insert(m.GenerationRun), [
-            {"id": f"history-{index}", "session_id": session_id,
-             "plan_revision_id": revision_id, "sequence_number": index + 2,
-             "status": "completed", "settings_snapshot_json": {"large": "x" * 1000}}
-            for index in range(999)
-        ])
-        db.execute(insert(m.AudioTake), [
-            {"id": f"take-{index}", "generation_segment_id": segment_id,
-             "generation_run_id": run_id}
-            for index in range(30000)
-        ])
+        db.execute(
+            insert(m.GenerationRun),
+            [
+                {
+                    "id": f"history-{index}",
+                    "session_id": session_id,
+                    "plan_revision_id": revision_id,
+                    "sequence_number": index + 2,
+                    "status": "completed",
+                    "settings_snapshot_json": {"large": "x" * 1000},
+                }
+                for index in range(999)
+            ],
+        )
+        db.execute(
+            insert(m.AudioTake),
+            [
+                {
+                    "id": f"take-{index}",
+                    "generation_segment_id": segment_id,
+                    "generation_run_id": run_id,
+                }
+                for index in range(30000)
+            ],
+        )
     expanded, large_queries = measured_read()
     assert initial == expanded
     assert small_queries == large_queries
@@ -755,5 +825,10 @@ def test_openapi_declares_compact_response():
         "$ref": "#/components/schemas/GenerationSummary"
     }
     assert set(document["components"]["schemas"]["GenerationSummary"]["required"]) == {
-        "session_id", "plan_revision_id", "total", "included_total", "active_run", "assembly"
+        "session_id",
+        "plan_revision_id",
+        "total",
+        "included_total",
+        "active_run",
+        "assembly",
     }

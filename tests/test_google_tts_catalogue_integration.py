@@ -122,11 +122,7 @@ def _provider_payload(provider: str) -> dict[str, object]:
         "sampleAudio": "must-not-leak",
         "unknownSecret": {"token": "must-not-leak"},
     }
-    voice = (
-        {"id": VOICE_ID, **common}
-        if provider == "gemini"
-        else {"voiceId": VOICE_ID, **common}
-    )
+    voice = {"id": VOICE_ID, **common} if provider == "gemini" else {"voiceId": VOICE_ID, **common}
     return {"voices": [voice]}
 
 
@@ -196,6 +192,7 @@ def test_registry_discovers_only_structured_model_voices_with_safe_metadata(
 
     monkeypatch.setattr(google_tts_catalogue_http.requests, "get", get)
     if provider == "vertex_ai":
+
         def access_token(config: dict[str, Any]) -> tuple[str, str]:
             token_calls.append(config)
             return VERTEX_TOKEN, VERTEX_PROJECT
@@ -227,9 +224,10 @@ def test_registry_discovers_only_structured_model_voices_with_safe_metadata(
         **expected_metadata,
         "model": MODELS[1],
     }
-    assert metadata[f"{old_models[0]}:saved-3.1-voice"] == original["voice_metadata"][
-        f"{old_models[0]}:saved-3.1-voice"
-    ]
+    assert (
+        metadata[f"{old_models[0]}:saved-3.1-voice"]
+        == original["voice_metadata"][f"{old_models[0]}:saved-3.1-voice"]
+    )
     assert "must-not-leak" not in repr(changes)
     assert "unknownSecret" not in repr(changes)
     assert service == original
@@ -275,6 +273,7 @@ def test_google_discovery_errors_are_sanitized_and_do_not_disable_availability(
         monkeypatch.setattr(tts_providers, "get_google_voice_catalog", fail_helper)
         api_key = secret
     else:
+
         def fail_token(config: dict[str, Any]) -> tuple[str, str]:
             raise RuntimeError(f"{secret} private-project")
 
@@ -294,9 +293,7 @@ def test_google_discovery_errors_are_sanitized_and_do_not_disable_availability(
 def test_native_discovery_cache_identity_tracks_credentials_project_and_settings() -> None:
     service = _google_service("vertex_ai")
     settings = {
-        "provider_configs": [
-            {"id": "vertex_ai", "vertex_project": "project-one"}
-        ],
+        "provider_configs": [{"id": "vertex_ai", "vertex_project": "project-one"}],
         "catalogue_setting": "first",
     }
     baseline = TtsCatalogueService._native_discovery_key(
@@ -310,9 +307,7 @@ def test_native_discovery_cache_identity_tracks_credentials_project_and_settings
     assert baseline != TtsCatalogueService._native_discovery_key(
         service,
         {
-            "provider_configs": [
-                {"id": "vertex_ai", "vertex_project": "project-two"}
-            ],
+            "provider_configs": [{"id": "vertex_ai", "vertex_project": "project-two"}],
             "catalogue_setting": "first",
         },
         "fixture-credential-one",
@@ -320,9 +315,7 @@ def test_native_discovery_cache_identity_tracks_credentials_project_and_settings
     assert baseline != TtsCatalogueService._native_discovery_key(
         service,
         {
-            "provider_configs": [
-                {"id": "vertex_ai", "vertex_project": "project-one"}
-            ],
+            "provider_configs": [{"id": "vertex_ai", "vertex_project": "project-one"}],
             "catalogue_setting": "second",
         },
         "fixture-credential-one",
@@ -367,12 +360,17 @@ def test_snapshot_caches_successful_google_discovery_without_writing_settings(
     assert refreshed_service["available"] is True
     assert refreshed_service["live_voices"] == [VOICE_ID]
     assert VOICE_ID in refreshed_service["voice_catalogues"][MODELS[0]]
-    assert calls == [(GEMINI_VOICES_ENDPOINT, {
-        "headers": {"x-goog-api-key": api_key},
-        "params": {"page_size": 1000},
-        "timeout": 15,
-        "allow_redirects": False,
-    })]
+    assert calls == [
+        (
+            GEMINI_VOICES_ENDPOINT,
+            {
+                "headers": {"x-goog-api-key": api_key},
+                "params": {"page_size": 1000},
+                "timeout": 15,
+                "allow_redirects": False,
+            },
+        )
+    ]
 
     cached, _ = catalogue.snapshot(
         service_ids=("gemini",),
@@ -408,9 +406,7 @@ def test_snapshot_does_not_cache_google_discovery_errors(
     def get(_endpoint: str, **_options: object) -> FakeResponse:
         calls.append(len(calls) + 1)
         if len(calls) == 1:
-            return FakeResponse(
-                {"error": {"message": "fixture-private-token"}}, status_code=503
-            )
+            return FakeResponse({"error": {"message": "fixture-private-token"}}, status_code=503)
         return FakeResponse(_provider_payload("gemini"))
 
     monkeypatch.setattr(google_tts_catalogue_http.requests, "get", get)
@@ -488,9 +484,7 @@ def test_vertex_adc_credentials_are_decorated_without_refreshing(
     )
 
     assert service["credential_configured"] is expected
-    assert service["credential_source"] == (
-        "application_default" if expected else "none"
-    )
+    assert service["credential_source"] == ("application_default" if expected else "none")
     if expected:
         assert service["credential_origin"] == "application_default"
         assert service["_google_project"] == (configured_project or detected_project)
@@ -502,9 +496,7 @@ def test_vertex_adc_credentials_are_decorated_without_refreshing(
         assert "fixture-adc-secret" not in repr(service)
     assert len(default_calls) == 1
     assert set(default_calls[0]) == {"scopes", "request"}
-    assert default_calls[0]["scopes"] == [
-        "https://www.googleapis.com/auth/cloud-platform"
-    ]
+    assert default_calls[0]["scopes"] == ["https://www.googleapis.com/auth/cloud-platform"]
     request = default_calls[0]["request"]
     assert callable(request)
     request_attempts: list[tuple[tuple[Any, ...], dict[str, Any]]] = []
@@ -513,9 +505,7 @@ def test_vertex_adc_credentials_are_decorated_without_refreshing(
         request_attempts.append((args, kwargs))
         return request(*args, **kwargs)
 
-    with pytest.raises(
-        DefaultCredentialsError, match="disabled for passive catalogue reads"
-    ):
+    with pytest.raises(DefaultCredentialsError, match="disabled for passive catalogue reads"):
         _metadata.ping(counted_request)
     assert len(request_attempts) == 1
     assert request_attempts[0][1]["method"] == "GET"
@@ -560,8 +550,6 @@ def test_vertex_adc_refresh_keeps_default_transport_network_capable(
     assert service["available"] is True
     assert service["catalogue"]["source"] == "runtime"
     assert service["catalogue"]["complete"] is True
-    assert default_calls == [
-        {"scopes": ["https://www.googleapis.com/auth/cloud-platform"]}
-    ]
+    assert default_calls == [{"scopes": ["https://www.googleapis.com/auth/cloud-platform"]}]
     health.assert_called_once()
     enrichment.assert_called_once()

@@ -89,8 +89,7 @@ def test_profile_defaults_and_normalization() -> None:
         {"tags": [f"tag-{index}" for index in range(25)]},
         {
             "evidence": {
-                str(index): {"source": "user", "status": "described"}
-                for index in range(33)
+                str(index): {"source": "user", "status": "described"} for index in range(33)
             }
         },
         {"pitch": "unknown"},

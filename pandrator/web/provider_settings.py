@@ -467,8 +467,7 @@ def build_llm_settings(
             # An unreadable key must not displace another connection with the same id.
             credential = None
             credential_failures[provider.id] = (
-                f"The credential for provider '{provider.label}' could not be read: "
-                f"{error}"
+                f"The credential for provider '{provider.label}' could not be read: {error}"
             )
         if credential is not None:
             records = [_model_record(row) for row in rows]
@@ -481,7 +480,9 @@ def build_llm_settings(
                         credential_payload = json.loads(credential_value)
                     except (TypeError, ValueError):
                         credential_payload = {}
-                    if isinstance(credential_payload, dict) and credential_payload.get("project_id"):
+                    if isinstance(credential_payload, dict) and credential_payload.get(
+                        "project_id"
+                    ):
                         request_options.setdefault(
                             "vertex_project", str(credential_payload["project_id"])
                         )
@@ -502,9 +503,7 @@ def build_llm_settings(
                 }
             )
         default_row = next((row for row in rows if row.is_default), None)
-        model_selector = (
-            f"custom:{provider_id}/" if is_custom else f"{provider.provider_key}/"
-        )
+        model_selector = f"custom:{provider_id}/" if is_custom else f"{provider.provider_key}/"
         matching_row = next(
             (
                 row
@@ -514,9 +513,7 @@ def build_llm_settings(
             ),
             None,
         )
-        if matching_row is not None and (
-            credential is not None or not selected_provider_id
-        ):
+        if matching_row is not None and (credential is not None or not selected_provider_id):
             selected_model = (
                 f"custom:{provider_id}/{matching_row.model_id}"
                 if is_custom

@@ -24,6 +24,4 @@ class GoogleVoiceDesignCreate(BaseModel):
     name: str = Field(min_length=1, max_length=255)
     prompt: str = Field(min_length=1, max_length=4000)
     language: str = Field(default="en", max_length=40, pattern=_LANGUAGE_TAG)
-    voice_category: Literal[
-        "male", "female", "androgynous", "unspecified"
-    ] = "unspecified"
+    voice_category: Literal["male", "female", "androgynous", "unspecified"] = "unspecified"

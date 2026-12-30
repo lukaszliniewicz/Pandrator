@@ -195,7 +195,9 @@ def _denied() -> PublicLinkError:
     return PublicLinkError("link_operation_denied", 403)
 
 
-def _unsafe_keys(value: Any, *, allow_lease_token: bool = False, allow_impact_token: bool = False) -> bool:
+def _unsafe_keys(
+    value: Any, *, allow_lease_token: bool = False, allow_impact_token: bool = False
+) -> bool:
     pending = [value]
     count = 0
     while pending:
@@ -216,10 +218,13 @@ def _unsafe_keys(value: Any, *, allow_lease_token: bool = False, allow_impact_to
                     "endpoint",
                     "credential_id",
                 } or lowered.endswith(("_path", "_url", "_token")):
-                    if not (current is value and (
-                        (allow_lease_token and key == "lease_token")
-                        or (allow_impact_token and key == "impact_token")
-                    )):
+                    if not (
+                        current is value
+                        and (
+                            (allow_lease_token and key == "lease_token")
+                            or (allow_impact_token and key == "impact_token")
+                        )
+                    ):
                         return True
                 if isinstance(child, (dict, list)):
                     pending.append(child)
@@ -450,9 +455,7 @@ _PROVED_BODIES = frozenset(
 )
 
 
-def _prove_body(
-    session: Session, context: ProjectLinkContext, session_id: str, body: Any
-) -> None:
+def _prove_body(session: Session, context: ProjectLinkContext, session_id: str, body: Any) -> None:
     """Every identifier in the request belongs to the project the link was given for."""
     if not isinstance(body, dict):
         return
@@ -607,9 +610,15 @@ def request_allowed(request: Any, link_context: ProjectLinkContext, db: Database
                 and "/performance-plans/<plan_id>/batches/<batch_id>/" in rule
             )
             if (
-                _unsafe_keys(body, allow_lease_token=lease_route, allow_impact_token=(
-                    rule == _SESSION_PREFIX + "/sources/change" and method == "POST" and primary_session is not None
-                ))
+                _unsafe_keys(
+                    body,
+                    allow_lease_token=lease_route,
+                    allow_impact_token=(
+                        rule == _SESSION_PREFIX + "/sources/change"
+                        and method == "POST"
+                        and primary_session is not None
+                    ),
+                )
                 or _unsafe_keys(dict(form))
                 or _unsafe_keys(dict(request.args))
             ):

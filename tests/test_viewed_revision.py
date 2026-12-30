@@ -36,9 +36,7 @@ def case():
 
 
 def listing(case) -> dict[str, Any]:
-    response = case.client.get(
-        f"/api/v1/sessions/{case.session_id}/generation-segments"
-    )
+    response = case.client.get(f"/api/v1/sessions/{case.session_id}/generation-segments")
     assert response.status_code == 200, response.get_json()
     return response.get_json()
 
@@ -173,9 +171,7 @@ def block_loads(database, block_id: str) -> Iterator[list[list[Any]]]:
         if "generation_revision_blocks" not in statement.lower():
             return
         values = (
-            list(parameters.values())
-            if isinstance(parameters, dict)
-            else list(parameters or ())
+            list(parameters.values()) if isinstance(parameters, dict) else list(parameters or ())
         )
         if block_id in values:
             captured.append(values)
@@ -197,9 +193,7 @@ def test_run_verification_marks_the_block_the_runs_revision_lists(case) -> None:
         assert block is not None
         # A second revision lists the same block; a bare ID now resolves to it.
         plan = session.get(m.GenerationPlan, block.plan_id)
-        second = m.GenerationPlanRevision(
-            plan_id=plan.id, revision_number=2, content_hash="second"
-        )
+        second = m.GenerationPlanRevision(plan_id=plan.id, revision_number=2, content_hash="second")
         session.add(second)
         session.flush()
         session.execute(
@@ -224,9 +218,7 @@ def test_run_verification_marks_the_block_the_runs_revision_lists(case) -> None:
             session_id=case.session_id,
             kind="audio",
             relative_path=f"verification/{block_id}.wav",
-            metadata_json={
-                "audio_verification": {"mode": "signal", "status": "passed"}
-            },
+            metadata_json={"audio_verification": {"mode": "signal", "status": "passed"}},
         )
         session.add(artifact)
         session.flush()
@@ -252,8 +244,7 @@ def test_run_verification_marks_the_block_the_runs_revision_lists(case) -> None:
     assert marked == 1
     assert loads, "the run verification did not load the block"
     assert all(
-        run_revision_id in values and active_revision_id not in values
-        for values in loads
+        run_revision_id in values and active_revision_id not in values for values in loads
     ), loads
     with case.database.snapshot_session() as session:
         stored = plan_blocks.block_in_revision(session, run_revision_id, block_id)

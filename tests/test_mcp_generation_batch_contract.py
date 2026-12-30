@@ -72,8 +72,9 @@ class GenerationBatchTransportContractTests(unittest.IsolatedAsyncioTestCase):
                 }
             )
         for invalid_changes in ({"text": " \t "}, {"removed": None}):
-            with self.subTest(changes=invalid_changes), self.assertRaises(
-                JsonSchemaValidationError
+            with (
+                self.subTest(changes=invalid_changes),
+                self.assertRaises(JsonSchemaValidationError),
             ):
                 Draft202012Validator(batch_schema).validate(
                     {
@@ -92,9 +93,7 @@ class GenerationBatchTransportContractTests(unittest.IsolatedAsyncioTestCase):
         spec = ACTION_CATALOG.get("pandrator_update_generation_segments")
         self.assertEqual(RiskClass.WRITE, spec.risk)
         self.assertEqual("PATCH", spec.method)
-        self.assertEqual(
-            "/api/v1/sessions/{sessionId}/generation-segments", spec.path
-        )
+        self.assertEqual("/api/v1/sessions/{sessionId}/generation-segments", spec.path)
         self.assertTrue(spec.requires_idempotency)
 
     async def test_topology_batch_operations_are_discoverable(self):

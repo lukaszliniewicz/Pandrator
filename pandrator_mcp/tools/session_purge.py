@@ -29,12 +29,18 @@ def preview_session_deletion(
         return ToolOutcome(result=application.preview_session_deletion(arguments.session_id))
     key = arguments.idempotency_key or f"purge-inspection:{uuid.uuid4()}"
     result = application.admit_session_purge_inspection(
-        arguments.session_id, idempotency_key=key,
+        arguments.session_id,
+        idempotency_key=key,
     )
     return ToolOutcome(
         result={**result, "idempotency_key": key},
         work=application_work_reference(result),
-        next_actions=[follow_work(result["job_id"], reason="Wait for completion, then call pandrator_get_session_purge_inspection with this job ID.")],
+        next_actions=[
+            follow_work(
+                result["job_id"],
+                reason="Wait for completion, then call pandrator_get_session_purge_inspection with this job ID.",
+            )
+        ],
     )
 
 
@@ -44,14 +50,20 @@ def delete_session_permanently(
 ) -> ToolOutcome:
     application = runtime.require_application()
     if not arguments.admission:
-        return ToolOutcome(result=application.delete_session_permanently(
-            arguments.session_id,
-            expected_revision=arguments.expected_revision,
-            impact_token=arguments.impact_token,
-        ))
-    key = arguments.idempotency_key or "purge-delete:" + hashlib.sha256(
-        f"{arguments.session_id}:{arguments.expected_revision}:{arguments.impact_token.lower()}".encode()
-    ).hexdigest()
+        return ToolOutcome(
+            result=application.delete_session_permanently(
+                arguments.session_id,
+                expected_revision=arguments.expected_revision,
+                impact_token=arguments.impact_token,
+            )
+        )
+    key = (
+        arguments.idempotency_key
+        or "purge-delete:"
+        + hashlib.sha256(
+            f"{arguments.session_id}:{arguments.expected_revision}:{arguments.impact_token.lower()}".encode()
+        ).hexdigest()
+    )
     result = application.admit_session_purge(
         arguments.session_id,
         expected_revision=arguments.expected_revision,
@@ -61,7 +73,12 @@ def delete_session_permanently(
     return ToolOutcome(
         result={**result, "idempotency_key": key},
         work=application_work_reference(result),
-        next_actions=[follow_work(result["job_id"], reason="Monitor irreversible deletion through its durable work receipt.")],
+        next_actions=[
+            follow_work(
+                result["job_id"],
+                reason="Monitor irreversible deletion through its durable work receipt.",
+            )
+        ],
     )
 
 
@@ -75,7 +92,9 @@ def get_session_purge_inspection(
     return ToolOutcome(
         result=result,
         work=application_work_reference(result),
-        next_actions=[follow_work(arguments.job_id, reason="Continue monitoring the durable inspection.")],
+        next_actions=[
+            follow_work(arguments.job_id, reason="Continue monitoring the durable inspection.")
+        ],
     )
 
 
@@ -97,8 +116,19 @@ def update_session_trash_policy(
     return ToolOutcome(result=result)
 
 
-def _register_tool(server, runtime, validated_call, *, model, handler, name, title,
-                   description, annotations, response=None) -> None:
+def _register_tool(
+    server,
+    runtime,
+    validated_call,
+    *,
+    model,
+    handler,
+    name,
+    title,
+    description,
+    annotations,
+    response=None,
+) -> None:
     def invoke(**values) -> dict[str, Any]:
         mode = values.pop("response_mode", "standard")
         result = validated_call(handler, runtime, model, values)
@@ -113,19 +143,19 @@ def _register_tool(server, runtime, validated_call, *, model, handler, name, tit
                 field_name,
                 inspect.Parameter.KEYWORD_ONLY,
                 annotation=annotations_map[field_name],
-                default=(
-                    inspect.Parameter.empty
-                    if field.is_required()
-                    else field.default
-                ),
+                default=(inspect.Parameter.empty if field.is_required() else field.default),
             )
         )
     if response is not None:
         annotations_map["response_mode"] = Literal["standard", "structured"]
-        parameters.append(inspect.Parameter(
-            "response_mode", inspect.Parameter.KEYWORD_ONLY,
-            default="standard", annotation=annotations_map["response_mode"],
-        ))
+        parameters.append(
+            inspect.Parameter(
+                "response_mode",
+                inspect.Parameter.KEYWORD_ONLY,
+                default="standard",
+                annotation=annotations_map["response_mode"],
+            )
+        )
     invoke.__name__ = name
     invoke.__doc__ = description
     invoke.__annotations__ = annotations_map
@@ -161,7 +191,8 @@ def register_session_purge_tools(
             "revision-bound impact token for a trashed session. Requires "
             "workspace Manager authority."
         ),
-        annotations=read_only, response=response,
+        annotations=read_only,
+        response=response,
     )
     _register_tool(
         server,
@@ -172,7 +203,8 @@ def register_session_purge_tools(
         name="pandrator_get_session_purge_inspection",
         title="Get session purge inspection",
         description="Read the completed durable inspection and its original impact token.",
-        annotations=read_only, response=response,
+        annotations=read_only,
+        response=response,
     )
     _register_tool(
         server,
@@ -187,7 +219,8 @@ def register_session_purge_tools(
             "current revision, matching impact token, explicit confirm=true, "
             "and workspace Manager authority."
         ),
-        annotations=destructive_action, response=response,
+        annotations=destructive_action,
+        response=response,
     )
     _register_tool(
         server,
@@ -198,7 +231,8 @@ def register_session_purge_tools(
         name="pandrator_get_session_trash_policy",
         title="Inspect session trash retention",
         description="Read automatic retention days for future session trash events.",
-        annotations=read_only, response=response,
+        annotations=read_only,
+        response=response,
     )
     _register_tool(
         server,
@@ -213,7 +247,8 @@ def register_session_purge_tools(
             "revision. Use days=null to disable automatic cleanup. Only an "
             "installation Administrator with write access may change this policy."
         ),
-        annotations=revisioned_write_action, response=response,
+        annotations=revisioned_write_action,
+        response=response,
     )
 
 

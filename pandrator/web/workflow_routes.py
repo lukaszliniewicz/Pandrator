@@ -33,17 +33,24 @@ RouteResponse = Response | tuple[Response, int]
 
 def workflow_summary(payload: dict[str, Any]) -> dict[str, Any]:
     """Keep status and history, excluding artifact bodies before HTTP encoding."""
+
     def artifact_summary(item: Any) -> Any:
         if not isinstance(item, dict):
             return item
-        return {key: value for key, value in item.items()
-                if key not in {"metadata_json", "metadata", "path", "relative_path"}}
+        return {
+            key: value
+            for key, value in item.items()
+            if key not in {"metadata_json", "metadata", "path", "relative_path"}
+        }
 
     return {
         **payload,
         "stages": [
-            {**stage, "artifact": artifact_summary(stage.get("artifact")),
-             "artifacts": [artifact_summary(item) for item in stage.get("artifacts", [])]}
+            {
+                **stage,
+                "artifact": artifact_summary(stage.get("artifact")),
+                "artifacts": [artifact_summary(item) for item in stage.get("artifacts", [])],
+            }
             for stage in payload.get("stages", [])
         ],
     }
@@ -51,14 +58,23 @@ def workflow_summary(payload: dict[str, Any]) -> dict[str, Any]:
 
 class ErrorResponder(Protocol):
     def __call__(
-        self, code: str, message: str, status: int, details: Any = None,
+        self,
+        code: str,
+        message: str,
+        status: int,
+        details: Any = None,
     ) -> RouteResponse: ...
 
 
 class StageHistoryReader(Protocol):
     def __call__(
-        self, session: Session, session_id: str, stage_key: str, *,
-        limit: int = 50, before_version: int | None = None,
+        self,
+        session: Session,
+        session_id: str,
+        stage_key: str,
+        *,
+        limit: int = 50,
+        before_version: int | None = None,
     ) -> dict[str, Any]: ...
 
 
@@ -87,7 +103,8 @@ class WorkflowRouteContext:
 
 
 def register_workflow_session_routes(
-    app: DomainBlueprints, context: WorkflowRouteContext,
+    app: DomainBlueprints,
+    context: WorkflowRouteContext,
 ) -> None:
     database = context.database
     workflows = context.workflows
@@ -132,9 +149,7 @@ def register_workflow_session_routes(
         except ValueError as error:
             return error_response("stage_unavailable", str(error), 409)
 
-    @app.delete(
-        "/api/v1/sessions/<session_id>/stages/<stage_key>/artifacts/<artifact_id>"
-    )
+    @app.delete("/api/v1/sessions/<session_id>/stages/<stage_key>/artifacts/<artifact_id>")
     @require_scope("app.write")
     def workflow_stage_artifact_delete(
         session_id: str,
@@ -144,7 +159,9 @@ def register_workflow_session_routes(
         stage_key = stage_key_from_input(stage_key)
         try:
             with database.immediate_session() as db_session:
-                require_session_access(db_session, context.access_context(), session_id, ProjectAction.TRASH)
+                require_session_access(
+                    db_session, context.access_context(), session_id, ProjectAction.TRASH
+                )
                 return context.jsonify(
                     context.trash_stage_artifact(
                         db_session,
@@ -212,7 +229,9 @@ def register_workflow_session_routes(
             )
         try:
             with database.immediate_session() as db_session:
-                require_session_access(db_session, context.access_context(), session_id, ProjectAction.EDIT)
+                require_session_access(
+                    db_session, context.access_context(), session_id, ProjectAction.EDIT
+                )
                 history = context.stage_history(db_session, session_id, stage_key)
                 if int(history["revision"]) != expected:
                     return error_response(
@@ -245,9 +264,7 @@ def register_workflow_session_routes(
             return error_response("not_found", "Project not found.", 404)
         settings = context.request().get_json(silent=True) or {}
         if not isinstance(settings, dict):
-            return error_response(
-                "validation_error", "Stage settings must be an object.", 422
-            )
+            return error_response("validation_error", "Stage settings must be an object.", 422)
         if rejected := inline_credential_error(settings):
             return rejected
         if rejected := context.connection_scope_error(
@@ -261,7 +278,10 @@ def register_workflow_session_routes(
         ask_about_voice = settings.pop("ask_about_voice", False) is True
         try:
             job = workflows.run_stage_for_user(
-                context.access_context(), session_id, stage_key, settings,
+                context.access_context(),
+                session_id,
+                stage_key,
+                settings,
                 ask_about_voice=ask_about_voice,
             )
         except KeyError:
@@ -270,7 +290,10 @@ def register_workflow_session_routes(
             return error_response(error.code, str(error), 409)
         except StageAlreadyRunning as error:
             return error_response(
-                error.code, str(error), 409, {"job_id": error.job_id, "stage_key": error.stage_key},
+                error.code,
+                str(error),
+                409,
+                {"job_id": error.job_id, "stage_key": error.stage_key},
             )
         except SpeechVoiceNotChosen as error:
             return error_response(error.code, str(error), 409, error.details)
@@ -283,9 +306,9 @@ def register_workflow_session_routes(
         return context.jsonify(context.job_payload(job)), 202
 
 
-
 def register_workflow_job_routes(
-    app: DomainBlueprints, context: WorkflowRouteContext,
+    app: DomainBlueprints,
+    context: WorkflowRouteContext,
 ) -> None:
     workflows = context.workflows
     require_scope = context.require_scope
@@ -298,7 +321,9 @@ def register_workflow_job_routes(
         if not isinstance(body, dict) or body.get("action") not in ("stop", "extend"):
             return error_response("validation_error", "Choose stop or extend.", 422)
         try:
-            job = workflows.decide_video_tail_for_user(context.access_context(), job_id, body["action"])
+            job = workflows.decide_video_tail_for_user(
+                context.access_context(), job_id, body["action"]
+            )
         except KeyError:
             return error_response("not_found", "Job not found.", 404)
         except ValueError as error:

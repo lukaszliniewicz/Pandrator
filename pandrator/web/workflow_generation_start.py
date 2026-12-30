@@ -43,9 +43,7 @@ def run_settings_snapshot(
 ) -> dict[str, Any]:
     """The settings a workflow run records with, before its plan is frozen into them."""
 
-    snapshot = (
-        deepcopy(resolved_snapshot) if isinstance(resolved_snapshot, dict) else {}
-    )
+    snapshot = deepcopy(resolved_snapshot) if isinstance(resolved_snapshot, dict) else {}
     snapshot = redact_inline_secrets(secret_free(snapshot))
     # The resolved sections are the immutable source of truth. Merge the
     # flattened stage values as compatibility aliases so direct Run Now
@@ -56,9 +54,7 @@ def run_settings_snapshot(
     snapshot["text"] = {
         **dict(snapshot.get("text") or {}),
         "llm_tts_optimization": bool(settings.get("llm_tts_optimization")),
-        "apply_reviewed_pronunciations": settings.get(
-            "apply_reviewed_pronunciations", True
-        ),
+        "apply_reviewed_pronunciations": settings.get("apply_reviewed_pronunciations", True),
         "use_existing_speech_plans": source_artifact.role == "tts_optimized",
     }
     snapshot["source_artifact_id"] = source_artifact.id
@@ -97,9 +93,9 @@ def count_recorded_with_other_settings(
         identities = plan_audio_identities(
             session, plan_revision_id, snapshot, segment_ids=list(preserve_take_ids)
         )
-        return len(recorded_with_other_settings(
-            session, preserve_take_ids, identities, stopped_run_id
-        ))
+        return len(
+            recorded_with_other_settings(session, preserve_take_ids, identities, stopped_run_id)
+        )
 
 
 def run_reviewable_generation(
@@ -113,12 +109,12 @@ def run_reviewable_generation(
 ) -> dict[str, Any]:
     """Create/resolve the segment plan and generate takes without assembly.
 
-        The workflow card and the generation drawer must describe the same
-        operation.  The former compatibility path generated a combined WAV in
-        the workflow job, leaving no GenerationRun for the drawer to observe.
-        This boundary deliberately stops after immutable per-segment takes;
-        output assembly remains an explicit review action.
-        """
+    The workflow card and the generation drawer must describe the same
+    operation.  The former compatibility path generated a combined WAV in
+    the workflow job, leaving no GenerationRun for the drawer to observe.
+    This boundary deliberately stops after immutable per-segment takes;
+    output assembly remains an explicit review action.
+    """
     session_id = str(payload.get("session_id") or "")
     source_artifact, source_path = context._resolve_input(
         str(payload.get("source_artifact_id") or "")
@@ -126,12 +122,8 @@ def run_reviewable_generation(
     settings = dict(payload.get("settings") or {})
     language = context._generation_language(session_id, source_artifact, settings)
     settings = {**settings, "language": language, "target_language": language}
-    top_level_revision_id = str(
-        payload.get("speech_plan_revision_id") or ""
-    ).strip()
-    settings_revision_id = str(
-        settings.get("speech_plan_revision_id") or ""
-    ).strip()
+    top_level_revision_id = str(payload.get("speech_plan_revision_id") or "").strip()
+    settings_revision_id = str(settings.get("speech_plan_revision_id") or "").strip()
     from .settings_policy import RevisionConflict
     from .speech_plan_source import revision_source_compatibility
 
@@ -146,11 +138,7 @@ def run_reviewable_generation(
     expected_revision_id = top_level_revision_id or settings_revision_id
 
     def assert_current_revision(session, revision_id: str):
-        plan = session.scalar(
-            select(GenerationPlan).where(
-                GenerationPlan.session_id == session_id
-            )
-        )
+        plan = session.scalar(select(GenerationPlan).where(GenerationPlan.session_id == session_id))
         revision = session.get(GenerationPlanRevision, revision_id)
         if (
             plan is None
@@ -162,13 +150,9 @@ def run_reviewable_generation(
                 "The selected speech plan revision is no longer available in this session."
             )
         revision_settings = (
-            revision.settings_json
-            if isinstance(revision.settings_json, dict)
-            else {}
+            revision.settings_json if isinstance(revision.settings_json, dict) else {}
         )
-        planned_source_id = str(
-            revision_settings.get("_source_artifact_id") or ""
-        )
+        planned_source_id = str(revision_settings.get("_source_artifact_id") or "")
         if (
             planned_source_id
             and planned_source_id != source_artifact.id
@@ -205,9 +189,7 @@ def run_reviewable_generation(
         # artifact, however, is a new source and therefore a new plan.
         with context.database.session() as session:
             plan = session.scalar(
-                select(GenerationPlan).where(
-                    GenerationPlan.session_id == session_id
-                )
+                select(GenerationPlan).where(GenerationPlan.session_id == session_id)
             )
             if plan is not None and (
                 source_artifact.role == "prepared_text" or expected_revision_id
@@ -215,10 +197,7 @@ def run_reviewable_generation(
                 active_revision_id = str(plan.active_revision_id or "")
                 if active_revision_id:
                     assert_current_revision(session, active_revision_id)
-                    if (
-                        expected_revision_id
-                        and active_revision_id != expected_revision_id
-                    ):
+                    if expected_revision_id and active_revision_id != expected_revision_id:
                         raise RevisionConflict(
                             "The selected speech plan revision changed before JSON narration reuse."
                         )
@@ -238,14 +217,10 @@ def run_reviewable_generation(
                 source_artifact_id=source_artifact.id,
             )
     else:
-        raise ValueError(
-            "Audio generation requires subtitle cues or segmented narration."
-        )
+        raise ValueError("Audio generation requires subtitle cues or segmented narration.")
 
     if not plan_revision_id:
-        raise ValueError(
-            "Create generation segments before starting audio generation."
-        )
+        raise ValueError("Create generation segments before starting audio generation.")
 
     snapshot = run_settings_snapshot(
         context._secret_free_tts_settings,
@@ -255,9 +230,7 @@ def run_reviewable_generation(
         plan_revision_id=plan_revision_id,
     )
     missing_only = bool(payload.get("missing_only"))
-    completes_generation_run_id = str(
-        payload.get("completes_generation_run_id") or ""
-    )
+    completes_generation_run_id = str(payload.get("completes_generation_run_id") or "")
     if missing_only:
         # A continuation of an interrupted voiceover speaks only what is
         # missing and completes the run that stopped.
@@ -292,7 +265,9 @@ def run_reviewable_generation(
         freeze_speech_snapshot(
             session, plan_revision_id, snapshot, guard_revision=bool(expected_revision_id)
         )
-        snapshot["generation_audio_identities"] = plan_audio_identities(session, plan_revision_id, snapshot)
+        snapshot["generation_audio_identities"] = plan_audio_identities(
+            session, plan_revision_id, snapshot
+        )
     with context.database.immediate_session() as session:
         if cancel_event.is_set():
             # Stop before the run exists, so a cancel during the pass leaves no
@@ -314,9 +289,7 @@ def run_reviewable_generation(
                 recorded_with_other_settings,
             )
 
-            selection = compute_selection(
-                session, plan_revision_id, snapshot, "missing"
-            )
+            selection = compute_selection(session, plan_revision_id, snapshot, "missing")
             # A recording made with another voice or settings is made again
             # with the missing ones, so that the voiceover has one voice.
             wanted = set(selection["generate_segment_ids"]) | recorded_with_other_settings(
@@ -332,15 +305,12 @@ def run_reviewable_generation(
                 # A run that speaks nothing has a use only where it finishes the
                 # voiceover that stopped: its status and its timing repair.
                 raise ValueError(
-                    selection["blocked_reason"]
-                    or "There are no speech blocks to generate."
+                    selection["blocked_reason"] or "There are no speech blocks to generate."
                 )
         # Hash the frozen snapshot only after its selection guards and request
         # ids are recorded, in the same order as the generation workspace.
         frozen_hash = hashlib.sha256(
-            json.dumps(
-                snapshot, ensure_ascii=False, sort_keys=True, default=str
-            ).encode("utf-8")
+            json.dumps(snapshot, ensure_ascii=False, sort_keys=True, default=str).encode("utf-8")
         ).hexdigest()
         sequence_number = (
             int(

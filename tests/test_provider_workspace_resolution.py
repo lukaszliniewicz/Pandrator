@@ -334,9 +334,7 @@ def test_an_unreadable_connection_cannot_replace_a_working_one(provider_case):
     assert selected == "openai/working-model"
     assert [config["id"] for config in settings.provider_configs] == ["openai"]
     assert settings.provider_configs[0]["api_key"] == "synthetic-working"
-    assert [item["id"] for item in settings.provider_configs[0]["models"]] == [
-        "working-model"
-    ]
+    assert [item["id"] for item in settings.provider_configs[0]["models"]] == ["working-model"]
 
     with pytest.raises(ValueError, match="could not be read"):
         build_llm_settings(
@@ -370,9 +368,7 @@ def test_no_other_provider_takes_the_place_of_an_unreadable_default(provider_cas
 
 
 @pytest.mark.parametrize("broken_first", (True, False))
-def test_a_model_both_connections_offer_runs_on_the_one_that_works(
-    provider_case, broken_first
-):
+def test_a_model_both_connections_offer_runs_on_the_one_that_works(provider_case, broken_first):
     case = provider_case
     workspace = case.workspaces["personal"]
     shared = model("shared-model", default=False)
@@ -542,7 +538,9 @@ def test_null_and_inactive_workspace_rows_are_not_selected(
     # Missing ownership is only representable before the mandatory-root migration.
     # Exercise current-schema archive behavior before entering that legacy fixture.
     config = Config()
-    config.set_main_option("script_location", str(Path(__file__).parents[1] / "pandrator/web/migrations"))
+    config.set_main_option(
+        "script_location", str(Path(__file__).parents[1] / "pandrator/web/migrations")
+    )
     config.set_main_option("sqlalchemy.url", sqlite_url(case.database.path))
     command.downgrade(config, "0074_actor_attribution")
     null_provider_id = add_provider(

@@ -88,9 +88,7 @@ def _generation_source_artifact_ids(session: Session, artifact: Artifact) -> lis
     if isinstance(assembly_id, str) and assembly_id:
         assembly = session.get(OutputAssembly, assembly_id)
         if assembly is not None:
-            settings = (
-                assembly.settings_json if isinstance(assembly.settings_json, dict) else {}
-            )
+            settings = assembly.settings_json if isinstance(assembly.settings_json, dict) else {}
             plan_id = settings.get("plan_revision_id")
             if isinstance(plan_id, str) and plan_id:
                 plan_revision_ids.append(plan_id)
@@ -142,9 +140,7 @@ def _walk(session: Session, starts: Iterable[str]) -> tuple[str, int | None] | N
             if isinstance(stamped_revision, bool) or not isinstance(stamped_revision, int):
                 target = session.get(Artifact, stamped_id)
                 stamped_revision = (
-                    _artifact_revision_number(session, target)
-                    if target is not None
-                    else None
+                    _artifact_revision_number(session, target) if target is not None else None
                 )
             return stamped_id, stamped_revision
         assembly_id = metadata.get("output_assembly_id")
@@ -177,9 +173,7 @@ def _walk(session: Session, starts: Iterable[str]) -> tuple[str, int | None] | N
     return None
 
 
-def _plan_lineage_for_source(
-    session: Session, source_id: str
-) -> tuple[str, int | None] | None:
+def _plan_lineage_for_source(session: Session, source_id: str) -> tuple[str, int | None] | None:
     source = session.get(Artifact, source_id)
     if source is None or source.state == "deleted":
         return None

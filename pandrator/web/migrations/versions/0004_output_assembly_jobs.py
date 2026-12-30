@@ -17,18 +17,29 @@ def upgrade() -> None:
     with op.batch_alter_table("output_assemblies") as batch:
         if "job_id" not in columns:
             batch.add_column(sa.Column("job_id", sa.String(length=36), nullable=True))
-            batch.create_foreign_key("fk_output_assemblies_job_id", "jobs", ["job_id"], ["id"], ondelete="SET NULL")
+            batch.create_foreign_key(
+                "fk_output_assemblies_job_id", "jobs", ["job_id"], ["id"], ondelete="SET NULL"
+            )
             batch.create_index("ix_output_assemblies_job_id", ["job_id"])
         if "settings_hash" not in columns:
             batch.add_column(sa.Column("settings_hash", sa.String(length=128), nullable=True))
         if "error_message" not in columns:
             batch.add_column(sa.Column("error_message", sa.Text(), nullable=True))
         if "updated_at" not in columns:
-            batch.add_column(sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.current_timestamp()))
+            batch.add_column(
+                sa.Column(
+                    "updated_at",
+                    sa.DateTime(timezone=True),
+                    nullable=False,
+                    server_default=sa.func.current_timestamp(),
+                )
+            )
     training_columns = {column["name"] for column in inspector.get_columns("training_runs")}
     if "source_text_artifact_id" not in training_columns:
         with op.batch_alter_table("training_runs") as batch:
-            batch.add_column(sa.Column("source_text_artifact_id", sa.String(length=36), nullable=True))
+            batch.add_column(
+                sa.Column("source_text_artifact_id", sa.String(length=36), nullable=True)
+            )
             batch.create_foreign_key(
                 "fk_training_runs_source_text_artifact_id_artifacts",
                 "artifacts",

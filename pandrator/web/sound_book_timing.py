@@ -46,8 +46,7 @@ def _frame_plan(metadata: Mapping[str, Any]) -> dict[str, Any] | None:
         raise ValueError("Mixed book metadata has no audio timeline.")
     if (
         _integer(timeline.get("sample_rate_hz"), "audio sample rate", minimum=1) != rate
-        or _integer(timeline.get("total_frames"), "audio frame count", minimum=1)
-        != total_frames
+        or _integer(timeline.get("total_frames"), "audio frame count", minimum=1) != total_frames
     ):
         raise ValueError("Mixed book audio timeline does not match its frame plan.")
 
@@ -56,8 +55,7 @@ def _frame_plan(metadata: Mapping[str, Any]) -> dict[str, Any] | None:
         if not isinstance(base_timeline, Mapping):
             raise ValueError("Mixed book base audio timeline must be an object.")
         if (
-            _integer(base_timeline.get("sample_rate_hz"), "base sample rate", minimum=1)
-            != rate
+            _integer(base_timeline.get("sample_rate_hz"), "base sample rate", minimum=1) != rate
             or _integer(base_timeline.get("total_frames"), "base audio frame count", minimum=1)
             != base_frames
         ):

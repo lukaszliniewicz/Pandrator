@@ -265,9 +265,7 @@ def _quote_changed(old: str, new: str) -> bool:
         if (
             _quotation_marks(old, start + i1, start + i2)
             or _quotation_marks(new, start + j1, start + j2)
-            or _quote_role_changes(
-                old, new, start + i1, start + i2, start + j1, j2 - j1
-            )
+            or _quote_role_changes(old, new, start + i1, start + i2, start + j1, j2 - j1)
         ):
             return True
     return False
@@ -356,9 +354,7 @@ def _text_slots(
             return
         if element.tag == "narrator":
             voiced = "voice" in element.attrib
-        elif element.tag in _DIALOGUE_TAGS or (
-            element.tag == "span" and "voice" in element.attrib
-        ):
+        elif element.tag in _DIALOGUE_TAGS or (element.tag == "span" and "voice" in element.attrib):
             voiced = True
         else:
             voiced = inherited
@@ -370,9 +366,7 @@ def _text_slots(
             add(child, "tail", child.tail, voiced)
 
     walk(root, False)
-    transcript = "".join(
-        str(getattr(owner, attribute)) for owner, attribute, *_rest in slots
-    )
+    transcript = "".join(str(getattr(owner, attribute)) for owner, attribute, *_rest in slots)
     return transcript, slots, markers
 
 
@@ -398,9 +392,7 @@ def _fit_markup(xml: str, old: str, new: str, segment_id: str) -> str | None:
         # a span or event boundary.
         if (start in markers or end in markers) and len(replacement) > end - start:
             return None
-        matches = [
-            index for index, slot in enumerate(slots) if slot[2] <= start and end <= slot[3]
-        ]
+        matches = [index for index, slot in enumerate(slots) if slot[2] <= start and end <= slot[3]]
         if len(matches) != 1 or chosen not in (None, matches[0]):
             return None
         chosen = matches[0]
@@ -605,9 +597,7 @@ def judge_block(
     if unit is None:
         # Blank when the plan was made, spoken now.
         return REVIEW, None
-    if any(
-        field not in unit or unit[field] != structure[field] for field in STRUCTURE_FIELDS
-    ):
+    if any(field not in unit or unit[field] != structure[field] for field in STRUCTURE_FIELDS):
         return REVIEW, None
     if unit.get("text_hash") == content_hash(spoken_text):
         return UNCHANGED, record
@@ -705,8 +695,15 @@ def _whole_validity(
     candidates: list[int] = []
     seen: set[str] = set()
     for index, (
-        segment_id, _ordinal, text, optimized_text, removed,
-        speaker, language, node_kind, provenance,
+        segment_id,
+        _ordinal,
+        text,
+        optimized_text,
+        removed,
+        speaker,
+        language,
+        node_kind,
+        provenance,
     ) in enumerate(rows):
         unit = scalars.get(segment_id)
         if unit is not None:
@@ -747,17 +744,20 @@ def _whole_validity(
             else performance_entries.annotations(
                 session,
                 plan,
-                [
-                    block_id
-                    for block_id in candidate_ids
-                    if scalars[block_id].has_record
-                ],
+                [block_id for block_id in candidate_ids if scalars[block_id].has_record],
             )
         )
         for index in candidates:
             (
-                segment_id, _ordinal, text, optimized_text, removed,
-                speaker, language, node_kind, provenance,
+                segment_id,
+                _ordinal,
+                text,
+                optimized_text,
+                removed,
+                speaker,
+                language,
+                node_kind,
+                provenance,
             ) = rows[index]
             judged[segment_id] = judge_block(
                 units.get(segment_id),
@@ -776,8 +776,15 @@ def _whole_validity(
     changed: list[str] = []
     review: list[tuple[int, str]] = []
     for index, (
-        segment_id, ordinal, text, optimized_text, _removed,
-        _speaker, _language, _node_kind, _provenance,
+        segment_id,
+        ordinal,
+        text,
+        optimized_text,
+        _removed,
+        _speaker,
+        _language,
+        _node_kind,
+        _provenance,
     ) in enumerate(rows):
         spoken = optimized_text or text or ""
         row_state = settled[index]
@@ -828,9 +835,7 @@ def plan_validity(
     ``_whole_validity``).
     """
 
-    wanted = (
-        None if block_ids is None else list(dict.fromkeys(str(v) for v in block_ids))
-    )
+    wanted = None if block_ids is None else list(dict.fromkeys(str(v) for v in block_ids))
     characters = plan_characters(plan)
     statement = select(
         m.GenerationSegment.id,
@@ -863,8 +868,15 @@ def plan_validity(
     review: list[tuple[int, str]] = []
     seen: set[str] = set()
     for (
-        segment_id, ordinal, text, optimized_text, removed,
-        speaker, language, node_kind, provenance,
+        segment_id,
+        ordinal,
+        text,
+        optimized_text,
+        removed,
+        speaker,
+        language,
+        node_kind,
+        provenance,
     ) in rows:
         unit = units.get(segment_id)
         if unit is not None:

@@ -19,9 +19,7 @@ def upgrade() -> None:
             sa.Column("id", sa.String(36), primary_key=True),
             sa.Column("name", sa.String(255), nullable=False, unique=True),
             sa.Column("description", sa.Text(), nullable=True),
-            sa.Column(
-                "revision", sa.Integer(), nullable=False, server_default=sa.text("1")
-            ),
+            sa.Column("revision", sa.Integer(), nullable=False, server_default=sa.text("1")),
             sa.Column(
                 "created_at",
                 sa.DateTime(timezone=True),
@@ -72,9 +70,7 @@ def upgrade() -> None:
             sa.Column("description", sa.Text(), nullable=True),
             sa.Column("voice_category", sa.String(20), nullable=True),
             sa.Column("profile_json", sa.JSON(), nullable=True),
-            sa.Column(
-                "revision", sa.Integer(), nullable=False, server_default=sa.text("1")
-            ),
+            sa.Column("revision", sa.Integer(), nullable=False, server_default=sa.text("1")),
             sa.Column(
                 "created_at",
                 sa.DateTime(timezone=True),

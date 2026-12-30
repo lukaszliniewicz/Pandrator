@@ -467,10 +467,7 @@ def test_repeated_short_anchor_between_two_replacements_keeps_original_spelling(
     assert mapped.text == expected
     assert mapped.words[0].start_ms == original.words[0].start_ms
     assert mapped.words[-1].end_ms == original.words[-1].end_ms
-    assert all(
-        display[word.start_char : word.end_char] == word.text
-        for word in mapped.words
-    )
+    assert all(display[word.start_char : word.end_char] == word.text for word in mapped.words)
 
 
 @pytest.mark.parametrize(

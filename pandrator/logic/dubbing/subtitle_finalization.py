@@ -48,24 +48,94 @@ _SPACE_RE = re.compile(r"\s+")
 _NO_SPACE_BEFORE = set(",.!?:;%)]}…")
 _NO_SPACE_AFTER = set("([{£€$")
 _PREFERRED_BEFORE = {
-    "and", "but", "or", "because", "although", "while", "if", "when", "that",
-    "for", "from", "with", "without", "into", "onto", "before", "after", "of",
+    "and",
+    "but",
+    "or",
+    "because",
+    "although",
+    "while",
+    "if",
+    "when",
+    "that",
+    "for",
+    "from",
+    "with",
+    "without",
+    "into",
+    "onto",
+    "before",
+    "after",
+    "of",
 }
 _SENTENCE_END_CHARS = set(".!?\u2026\u3002\uff01\uff1f")
 _CLAUSE_PUNCTUATION = set(",;:\u2013\u2014\u3001\uff0c\uff1b\uff1a")
-_TRAILING_MARKS = set("\"')]}\u201d\u2019\u00bb\u203a\u300d\u300f\uff09\u3011\uff5d\uff3d\u3009\u300b")
+_TRAILING_MARKS = set(
+    "\"')]}\u201d\u2019\u00bb\u203a\u300d\u300f\uff09\u3011\uff5d\uff3d\u3009\u300b"
+)
 _CLAUSE_STARTERS = {
-    "and", "but", "or", "because", "although", "though", "while", "if",
-    "when", "so", "then", "which", "who", "that", "whereas", "unless",
-    "ale", "oraz", "lub", "poniewaz", "poniewa\u017c", "chociaz", "chocia\u017c",
-    "gdy", "kiedy", "ktory", "kt\u00f3ry", "ktora", "kt\u00f3ra", "ktore", "kt\u00f3re",
+    "and",
+    "but",
+    "or",
+    "because",
+    "although",
+    "though",
+    "while",
+    "if",
+    "when",
+    "so",
+    "then",
+    "which",
+    "who",
+    "that",
+    "whereas",
+    "unless",
+    "ale",
+    "oraz",
+    "lub",
+    "poniewaz",
+    "poniewa\u017c",
+    "chociaz",
+    "chocia\u017c",
+    "gdy",
+    "kiedy",
+    "ktory",
+    "kt\u00f3ry",
+    "ktora",
+    "kt\u00f3ra",
+    "ktore",
+    "kt\u00f3re",
 }
 _WEAK_CUE_STARTS = {
-    "a", "an", "the", "of", "to", "from", "with", "without", "into", "onto",
+    "a",
+    "an",
+    "the",
+    "of",
+    "to",
+    "from",
+    "with",
+    "without",
+    "into",
+    "onto",
 }
 _WEAK_CUE_ENDS = {
-    "a", "an", "the", "of", "to", "for", "from", "with", "without", "and",
-    "or", "but", "because", "although", "though", "if", "when", "that",
+    "a",
+    "an",
+    "the",
+    "of",
+    "to",
+    "for",
+    "from",
+    "with",
+    "without",
+    "and",
+    "or",
+    "but",
+    "because",
+    "although",
+    "though",
+    "if",
+    "when",
+    "that",
 }
 
 logger = logging.getLogger(__name__)
@@ -96,28 +166,48 @@ class SubtitleFinalizationConfig:
 
     @classmethod
     def from_settings(
-        cls, settings: dict[str, Any] | None, *, language: str = "", text: str = "",
+        cls,
+        settings: dict[str, Any] | None,
+        *,
+        language: str = "",
+        text: str = "",
     ) -> SubtitleFinalizationConfig:
         values = dict(settings or {})
-        supplied_language = language or values.get("subtitle_language") or values.get("target_language") or values.get("language") or values.get("stt_language")
+        supplied_language = (
+            language
+            or values.get("subtitle_language")
+            or values.get("target_language")
+            or values.get("language")
+            or values.get("stt_language")
+        )
         code = normalize_language_code(str(supplied_language or ""), default="")
         if code in {"", "auto", "und", "unknown"}:
             code = infer_cjk_language(text)
         # Source-preserving caption presets, not delivery-format certification.
         # Japanese translation-only delivery can use custom 13 chars / 4 CPS.
-        chars, cps = {"ja": (16, 7.0), "zh": (16, 9.0), "ko": (16, 12.0)}.get(code.split("-")[0], (60, 20.0))
-        automatic = values.get("subtitle_language_defaults", values.get("language_defaults")) is True
+        chars, cps = {"ja": (16, 7.0), "zh": (16, 9.0), "ko": (16, 12.0)}.get(
+            code.split("-")[0], (60, 20.0)
+        )
+        automatic = (
+            values.get("subtitle_language_defaults", values.get("language_defaults")) is True
+        )
+
         def value(name: str, default: Any) -> Any:
             configured = values.get(name)
             return default if configured is None or configured == "" else configured
 
         return cls(
             language=code,
-            max_chars_per_line=max(8, min(100, int(chars if automatic else value("subtitle_max_chars_per_line", chars)))),
+            max_chars_per_line=max(
+                8,
+                min(100, int(chars if automatic else value("subtitle_max_chars_per_line", chars))),
+            ),
             max_lines=max(1, min(3, int(value("subtitle_max_lines", 2)))),
             min_duration_ms=max(250, min(3000, int(value("subtitle_min_duration_ms", 833)))),
             max_duration_ms=max(1000, min(15000, int(value("subtitle_max_duration_ms", 7000)))),
-            max_chars_per_second=max(1.0, min(40.0, float(cps if automatic else value("subtitle_max_cps", cps)))),
+            max_chars_per_second=max(
+                1.0, min(40.0, float(cps if automatic else value("subtitle_max_cps", cps)))
+            ),
             min_gap_ms=max(0, min(500, int(value("subtitle_min_gap_ms", 80)))),
             phrase_gap_ms=max(100, min(3000, int(value("subtitle_phrase_gap_ms", 900)))),
             hard_gap_ms=max(250, min(5000, int(value("subtitle_hard_gap_ms", 1500)))),
@@ -253,19 +343,38 @@ def _wrap_cjk_text(text: str, config: SubtitleFinalizationConfig) -> str:
             left, right = join(units[:index]), join(units[index:])
             a, b = config.character_count(left), config.character_count(right)
             if a <= config.max_chars_per_line and b <= config.max_chars_per_line:
-                punctuation_bonus = 2 if left.endswith(tuple(_SENTENCE_END_CHARS | _CLAUSE_PUNCTUATION)) else 0
+                punctuation_bonus = (
+                    2 if left.endswith(tuple(_SENTENCE_END_CHARS | _CLAUSE_PUNCTUATION)) else 0
+                )
                 if config.language.split("-")[0] in {"ja", "zh"}:
                     last = _last_syntactic_char(left)
-                    punctuation_bonus = 8 if last in _SENTENCE_END_CHARS else 6 if last in _CLAUSE_PUNCTUATION else 0
+                    punctuation_bonus = (
+                        8
+                        if last in _SENTENCE_END_CHARS
+                        else 6
+                        if last in _CLAUSE_PUNCTUATION
+                        else 0
+                    )
                 seam_penalty = 20 if _poor_cjk_seam(left, right) else 0
-                candidates.append((abs(a - b) + (1 if a > b else 0) - punctuation_bonus + seam_penalty, index, left, right))
+                candidates.append(
+                    (
+                        abs(a - b) + (1 if a > b else 0) - punctuation_bonus + seam_penalty,
+                        index,
+                        left,
+                        right,
+                    )
+                )
         if candidates:
             _score, _index, left, right = min(candidates)
             return left + "\n" + right
     lines: list[str] = []
     current = ""
     for unit in units:
-        if current and config.character_count((current + unit).strip()) > config.max_chars_per_line and len(lines) < config.max_lines - 1:
+        if (
+            current
+            and config.character_count((current + unit).strip()) > config.max_chars_per_line
+            and len(lines) < config.max_lines - 1
+        ):
             lines.append(current.rstrip(" \t"))
             current = unit.lstrip(" \t")
         else:
@@ -284,7 +393,8 @@ def wrap_subtitle_text(text: str, config: SubtitleFinalizationConfig) -> str:
     words = split_words(cleaned)
     if config.max_lines == 2:
         candidates = [
-            index for index in range(1, len(words))
+            index
+            for index in range(1, len(words))
             if len(" ".join(words[:index])) <= config.max_chars_per_line
             and len(" ".join(words[index:])) <= config.max_chars_per_line
         ]
@@ -328,8 +438,10 @@ def _split_words_to_capacity(
     cleaned = _clean_text(text)
     cjk = contains_cjk(cleaned) or config.language.split("-")[0] in {"ja", "zh", "ko"}
     words = _layout_units(cleaned, config) if cjk else split_words(cleaned)
+
     def join_words(parts: list[str]) -> str:
         return ("" if cjk else " ").join(parts).strip(" \t\r\n")
+
     if not words:
         return []
 
@@ -338,10 +450,18 @@ def _split_words_to_capacity(
     prefix_lengths: list[float] = [0]
     for index, word in enumerate(words):
         prefix_lengths.append(
-            prefix_lengths[-1] + (display_length(word, cjk=True) if cjk else len(word) + (1 if index else 0))
+            prefix_lengths[-1]
+            + (display_length(word, cjk=True) if cjk else len(word) + (1 if index else 0))
         )
 
-    trailing_widths = [display_length(word, cjk=True) - display_length(word.rstrip(" \t"), cjk=True) for word in words] if cjk else []
+    trailing_widths = (
+        [
+            display_length(word, cjk=True) - display_length(word.rstrip(" \t"), cjk=True)
+            for word in words
+        ]
+        if cjk
+        else []
+    )
     max_trailing_width = max(trailing_widths, default=0)
 
     def range_length(start: int, end: int) -> float:
@@ -354,7 +474,15 @@ def _split_words_to_capacity(
         # avoids re-tokenizing/re-wrapping every overlapping candidate range.
         cursor = start
         for _line in range(config.max_lines):
-            boundary = bisect_right(prefix_lengths, prefix_lengths[cursor] + config.max_chars_per_line + max_trailing_width, cursor + 1, end + 1) - 1
+            boundary = (
+                bisect_right(
+                    prefix_lengths,
+                    prefix_lengths[cursor] + config.max_chars_per_line + max_trailing_width,
+                    cursor + 1,
+                    end + 1,
+                )
+                - 1
+            )
             while boundary > cursor and range_length(cursor, boundary) > config.max_chars_per_line:
                 boundary -= 1
             if boundary <= cursor:
@@ -386,10 +514,7 @@ def _split_words_to_capacity(
     minimum_counts[0] = 0
     for end in range(1, word_count + 1):
         minimum_counts[end] = min(
-            (
-                minimum_counts[start] + 1
-                for start in feasible_starts[end]
-            ),
+            (minimum_counts[start] + 1 for start in feasible_starts[end]),
             default=word_count + 1,
         )
     minimum_count = minimum_counts[word_count]
@@ -415,7 +540,8 @@ def _split_words_to_capacity(
             for word in words:
                 offsets.append(offsets[-1] + len(word))
             scores = _sentence_boundary_scores(
-                cleaned, [(end - 1, end + 1) for end in offsets[1:-1]],
+                cleaned,
+                [(end - 1, end + 1) for end in offsets[1:-1]],
                 config.sentence_boundary_threshold,
             )
             sentence_scores = dict(enumerate(scores, start=1))
@@ -434,13 +560,20 @@ def _split_words_to_capacity(
         while cursor < word_count:
             remaining = target_count - len(chunks)
             preferred_length = range_length(cursor, word_count) / remaining
-            options = [end for end in feasible_ends[cursor]
-                       if suffix_minimum[end] <= remaining - 1 <= word_count - end]
-            boundary = min(options, key=lambda end: (
-                abs(range_length(cursor, end) - preferred_length)
-                - (3.0 if word_aware else 0.75) * punctuation_preference(end)
-                - (8.0 * sentence_scores.get(end, 0.0)), end,
-            ))
+            options = [
+                end
+                for end in feasible_ends[cursor]
+                if suffix_minimum[end] <= remaining - 1 <= word_count - end
+            ]
+            boundary = min(
+                options,
+                key=lambda end: (
+                    abs(range_length(cursor, end) - preferred_length)
+                    - (3.0 if word_aware else 0.75) * punctuation_preference(end)
+                    - (8.0 * sentence_scores.get(end, 0.0)),
+                    end,
+                ),
+            )
             chunks.append(join_words(words[cursor:boundary]))
             cursor = boundary
         return chunks
@@ -464,9 +597,11 @@ def _split_words_to_capacity(
                     previous[1] + punctuation_preference(end),
                     (*previous[2], end),
                 )
-                if best is None or (
-                    candidate[0], -candidate[1], candidate[2]
-                ) < (best[0], -best[1], best[2]):
+                if best is None or (candidate[0], -candidate[1], candidate[2]) < (
+                    best[0],
+                    -best[1],
+                    best[2],
+                ):
                     best = candidate
             if best is not None:
                 dynamic[count][end] = best
@@ -477,15 +612,14 @@ def _split_words_to_capacity(
         # this is defensive only for malformed configuration values.
         return words
     boundaries = (0, *solution[2])
-    return [
-        join_words(words[start:end])
-        for start, end in pairwise(boundaries)
-    ]
+    return [join_words(words[start:end]) for start, end in pairwise(boundaries)]
 
 
 def _split_segment(
-    segment: SubtitleSegment, config: SubtitleFinalizationConfig,
-    *, preserve_timing: bool = False,
+    segment: SubtitleSegment,
+    config: SubtitleFinalizationConfig,
+    *,
+    preserve_timing: bool = False,
 ) -> list[SubtitleSegment]:
     text = _clean_text(segment.text)
     if not text:
@@ -515,20 +649,14 @@ def _split_segment(
     max_gap_ms = max(0, int(config.min_gap_ms))
     min_duration_ms = max(1, int(config.min_duration_ms))
     reading_durations = [
-        ceil(
-            config.character_count(chunk)
-            / max(float(config.max_chars_per_second), 0.001)
-            * 1000
-        )
+        ceil(config.character_count(chunk) / max(float(config.max_chars_per_second), 0.001) * 1000)
         for chunk in chunks
     ]
     minimum_durations = [
         min(max_duration_ms, max(1, min_duration_ms, reading_duration))
         for reading_duration in reading_durations
     ]
-    minimum_floor_durations = [
-        min(max_duration_ms, min_duration_ms) for _ in chunks
-    ]
+    minimum_floor_durations = [min(max_duration_ms, min_duration_ms) for _ in chunks]
 
     if chunk_count > 1:
         max_gap_for_minimums = max(
@@ -650,14 +778,20 @@ def _adjust_durations(
 
 
 def finalize_segments(
-    segments: list[SubtitleSegment], config: SubtitleFinalizationConfig,
-    *, preserve_timing: bool = False,
+    segments: list[SubtitleSegment],
+    config: SubtitleFinalizationConfig,
+    *,
+    preserve_timing: bool = False,
 ) -> list[SubtitleSegment]:
     output: list[SubtitleSegment] = []
     for segment in segments:
         for item in _split_segment(segment, config, preserve_timing=preserve_timing):
             next_start = item.start_ms
-            next_end = item.end_ms if preserve_timing else min(item.end_ms, next_start + config.max_duration_ms)
+            next_end = (
+                item.end_ms
+                if preserve_timing
+                else min(item.end_ms, next_start + config.max_duration_ms)
+            )
             output.append(
                 SubtitleSegment(
                     index=0,
@@ -673,17 +807,23 @@ def finalize_segments(
 
 
 def finalize_srt_content(
-    content: str, settings: dict[str, Any] | None = None,
-    *, preserve_timing: bool = False,
+    content: str,
+    settings: dict[str, Any] | None = None,
+    *,
+    preserve_timing: bool = False,
 ) -> str:
     segments = parse_srt(content, infer_speakers=False)
-    config = SubtitleFinalizationConfig.from_settings(settings, text=join_fragments(cue.text for cue in segments))
+    config = SubtitleFinalizationConfig.from_settings(
+        settings, text=join_fragments(cue.text for cue in segments)
+    )
     return compose_srt(finalize_segments(segments, config, preserve_timing=preserve_timing))
 
 
 def diagnose_srt_content(
-    content: str, settings: dict[str, Any] | None = None,
-    *, detail_limit: int = 20,
+    content: str,
+    settings: dict[str, Any] | None = None,
+    *,
+    detail_limit: int = 20,
 ) -> dict[str, Any]:
     """Count delivery-limit observations without changing cue composition.
 
@@ -772,15 +912,24 @@ def diagnose_srt_content(
                 reasons.append("duration_above_maximum")
             cps = config.character_count(cue.text) * 1000.0 / duration_ms
             maximum_cps = max(maximum_cps, cps)
-            too_fast = config.character_count(cue.text) * 1000 > config.max_chars_per_second * duration_ms
+            too_fast = (
+                config.character_count(cue.text) * 1000 > config.max_chars_per_second * duration_ms
+            )
             speed_cues += too_fast
             if too_fast:
                 reasons.append("reading_speed")
         if reasons:
             issue_count += 1
             if len(issues) < detail_limit:
-                issues.append({"ordinal": ordinal + 1, "start_ms": cue.start_ms,
-                               "end_ms": cue.end_ms, "cps": cps, "reasons": reasons})
+                issues.append(
+                    {
+                        "ordinal": ordinal + 1,
+                        "start_ms": cue.start_ms,
+                        "end_ms": cue.end_ms,
+                        "cps": cps,
+                        "reasons": reasons,
+                    }
+                )
     return {
         "cue_count": len(cues),
         "line_length_violating_cues": line_cues,
@@ -802,7 +951,8 @@ def diagnose_srt_content(
 
 
 def _clamp_overlaps(
-    segments: list[SubtitleSegment], config: SubtitleFinalizationConfig,
+    segments: list[SubtitleSegment],
+    config: SubtitleFinalizationConfig,
 ) -> tuple[list[SubtitleSegment], int, int]:
     """Trim overlapping cue ends to the next start minus the minimum gap.
 
@@ -835,16 +985,17 @@ def clamp_overlaps_enabled(settings: dict[str, Any] | None) -> bool:
 
 
 def clamp_cue_overlaps(
-    content: str, settings: dict[str, Any] | None = None, *, exact: bool = False,
+    content: str,
+    settings: dict[str, Any] | None = None,
+    *,
+    exact: bool = False,
 ) -> tuple[str, int, int]:
     """Return overlap-clamped SRT content with the clamped and unresolved counts.
 
     ``exact`` keeps the text of approved captions to the letter.
     """
 
-    segments = (
-        parse_exact_srt(content) if exact else parse_srt(content, infer_speakers=False)
-    )
+    segments = parse_exact_srt(content) if exact else parse_srt(content, infer_speakers=False)
     config = SubtitleFinalizationConfig.from_settings(
         settings, text=join_fragments(cue.text for cue in segments)
     )
@@ -860,7 +1011,8 @@ def finalize_srt_file(
     source: str | Path,
     destination: str | Path,
     settings: dict[str, Any] | None = None,
-    *, preserve_timing: bool = True,
+    *,
+    preserve_timing: bool = True,
     report: dict[str, int] | None = None,
     keep_captions: bool = False,
 ) -> str:
@@ -918,7 +1070,9 @@ def _sanitize_timed_words(words: list[_TimedWord]) -> list[_TimedWord]:
 
     if not words:
         return []
-    plausible = [word.end_ms - word.start_ms for word in words if 20 <= word.end_ms - word.start_ms <= 2000]
+    plausible = [
+        word.end_ms - word.start_ms for word in words if 20 <= word.end_ms - word.start_ms <= 2000
+    ]
     typical_duration = int(median(plausible)) if plausible else 160
     word_duration_cap = max(800, min(1600, typical_duration * 8))
     output: list[_TimedWord] = []
@@ -1002,8 +1156,7 @@ def _deduplicate_moss_overlap_words(words: list[_TimedWord]) -> list[_TimedWord]
             matcher = SequenceMatcher(None, left_tokens, right_tokens, autojunk=False)
             for match in matcher.get_matching_blocks():
                 visible_chars = sum(
-                    len(right_words[match.b + offset].text)
-                    for offset in range(match.size)
+                    len(right_words[match.b + offset].text) for offset in range(match.size)
                 )
                 offsets = [
                     abs(
@@ -1029,15 +1182,11 @@ def _deduplicate_moss_overlap_words(words: list[_TimedWord]) -> list[_TimedWord]
                 # and remove the earlier duplicate suffix so a speaker change
                 # happens once, at the start of the repeated phrase. Other
                 # duplicate shapes retain the earlier stream.
-                suffix_prefix_overlap = (
-                    match.a + match.size >= len(left_words) - 1
-                    and match.b <= 1
-                )
+                suffix_prefix_overlap = match.a + match.size >= len(left_words) - 1 and match.b <= 1
                 duplicate_words = left_words if suffix_prefix_overlap else right_words
                 duplicate_start = match.a if suffix_prefix_overlap else match.b
                 dropped.update(
-                    id(duplicate_words[duplicate_start + offset])
-                    for offset in range(match.size)
+                    id(duplicate_words[duplicate_start + offset]) for offset in range(match.size)
                 )
 
                 if suffix_prefix_overlap:
@@ -1059,9 +1208,7 @@ def _deduplicate_moss_overlap_words(words: list[_TimedWord]) -> list[_TimedWord]
                             for word in prefix_tail
                         )
                     ):
-                        speaker_overrides.update(
-                            {id(word): right_speaker for word in prefix_tail}
-                        )
+                        speaker_overrides.update({id(word): right_speaker for word in prefix_tail})
 
     if not dropped:
         return words
@@ -1102,9 +1249,7 @@ def _timed_words(
             if canonical_ordinals is not None:
                 canonical_ordinal = canonical_ordinals[flat_index]
             else:
-                canonical_ordinal = canonical_order_by_occurrence[
-                    (segment_index, word_index)
-                ]
+                canonical_ordinal = canonical_order_by_occurrence[(segment_index, word_index)]
             result.append(
                 _TimedWord(
                     index=len(result),
@@ -1201,7 +1346,10 @@ def _sat_boundary_probabilities(
         return []
     return _sentence_boundary_scores(
         source_text,
-        [(current.char_end - 1, following.char_start + 1) for current, following in pairwise(words)],
+        [
+            (current.char_end - 1, following.char_start + 1)
+            for current, following in pairwise(words)
+        ],
         threshold,
     )
 
@@ -1218,7 +1366,9 @@ def _sentence_boundary_scores(
             threshold=threshold,
         )
     except Exception as exc:  # noqa: BLE001 - optional model failures must retain the deterministic fallback
-        logger.warning("SaT boundary prediction failed; using deterministic boundary evidence: %s", exc)
+        logger.warning(
+            "SaT boundary prediction failed; using deterministic boundary evidence: %s", exc
+        )
         prediction = None
     if not prediction:
         return [0.0] * len(spans)
@@ -1359,7 +1509,9 @@ def _cue_cost(
     elif scoring_chars < 28:
         cost += (28 - scoring_chars) * 1.2
 
-    target_chars = min(68 * short_scale, max(36 * short_scale, round(config.max_event_chars * 0.72)))
+    target_chars = min(
+        68 * short_scale, max(36 * short_scale, round(config.max_event_chars * 0.72))
+    )
     if visible_chars > target_chars:
         cost += (visible_chars - target_chars) * 0.35
     if raw_duration < config.min_duration_ms:
@@ -1398,7 +1550,8 @@ def _compose_semantic_cues(
     evidence = _boundary_evidence(words, probabilities, config)
     lexical_ends = (
         cjk_word_boundaries(source_text, config.language.split("-")[0])
-        if config.language.split("-")[0] in {"ja", "zh"} else None
+        if config.language.split("-")[0] in {"ja", "zh"}
+        else None
     )
     word_count = len(words)
     costs = [float("inf")] * (word_count + 1)
@@ -1422,14 +1575,18 @@ def _compose_semantic_cues(
             pathological_single_word = end == start + 1
             if duration > config.max_duration_ms and not pathological_single_word:
                 break
-            if (
-                not pathological_single_word
-                and (config.character_count(text) > config.max_event_chars or not _fits_layout(text, config))
+            if not pathological_single_word and (
+                config.character_count(text) > config.max_event_chars
+                or not _fits_layout(text, config)
             ):
                 break
 
             candidate_cost = costs[start] + _cue_cost(words, start, end, text, evidence, config)
-            if lexical_ends is not None and end < word_count and words[end - 1].char_end not in lexical_ends:
+            if (
+                lexical_ends is not None
+                and end < word_count
+                and words[end - 1].char_end not in lexical_ends
+            ):
                 # ASR may label individual characters as words. Penalize a
                 # display cut inside a lexical word without inventing acoustic
                 # subword timestamps or changing canonical word ownership.
@@ -1439,7 +1596,9 @@ def _compose_semantic_cues(
                 previous[end] = start
 
     if previous[word_count] is None:
-        logger.warning("Global subtitle composition found no valid path; using individual word cues")
+        logger.warning(
+            "Global subtitle composition found no valid path; using individual word cues"
+        )
         return [
             _ComposedCue(
                 SubtitleSegment(
@@ -1473,9 +1632,7 @@ def _compose_semantic_cues(
                 speaker=words[start].speaker,
             ),
             tuple(
-                word.canonical_ordinal
-                for word in words[start:end]
-                if word.canonical_ordinal >= 0
+                word.canonical_ordinal for word in words[start:end] if word.canonical_ordinal >= 0
             ),
         )
         for index, (start, end) in enumerate(ranges, start=1)
@@ -1503,9 +1660,7 @@ def _coalesce_semantic_cues(
         gap_ms = cue.cue.start_ms - previous.cue.end_ms
         combined_text = join_words((previous.cue.text, cue.cue.text), config.language)
         combined_duration = cue.cue.end_ms - previous.cue.start_ms
-        combined_cps = config.character_count(combined_text) / max(
-            0.1, combined_duration / 1000.0
-        )
+        combined_cps = config.character_count(combined_text) / max(0.1, combined_duration / 1000.0)
         can_merge = (
             previous.cue.speaker == cue.cue.speaker
             and gap_ms >= 0
@@ -1549,7 +1704,11 @@ def compose_transcript_segments_with_ownership(
         if isinstance(metadata_path_or_normalized_transcript, (str, Path))
         else normalize_transcript(metadata_path_or_normalized_transcript)
     )
-    config = SubtitleFinalizationConfig.from_settings(settings, language=transcript.language or "auto", text=join_fragments(segment.text for segment in transcript.segments))
+    config = SubtitleFinalizationConfig.from_settings(
+        settings,
+        language=transcript.language or "auto",
+        text=join_fragments(segment.text for segment in transcript.segments),
+    )
     output: list[_ComposedCue] = []
     timed_run: list[tuple[int, TimedSegment]] = []
 
@@ -1599,8 +1758,10 @@ def compose_transcript_segments_with_ownership(
                     # Split display timing only; retain the original acoustic
                     # word and give it one canonical owner, never fake subwords.
                     pieces = _split_segment(item.cue, config)
-                    output.extend(_ComposedCue(piece, item.word_ordinals if index == 0 else ())
-                                  for index, piece in enumerate(pieces))
+                    output.extend(
+                        _ComposedCue(piece, item.word_ordinals if index == 0 else ())
+                        for index, piece in enumerate(pieces)
+                    )
                 else:
                     output.append(item)
         timed_run = []
@@ -1633,9 +1794,7 @@ def compose_transcript_segments_with_ownership(
     previous_start: int | None = None
     for item in output:
         start = (
-            item.cue.start_ms
-            if previous_start is None
-            else max(item.cue.start_ms, previous_start)
+            item.cue.start_ms if previous_start is None else max(item.cue.start_ms, previous_start)
         )
         if start != item.cue.start_ms:
             item = _ComposedCue(

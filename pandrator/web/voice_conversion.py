@@ -51,11 +51,7 @@ def recordings_to_convert(
     chosen: dict[str, str] = {}
     if source_run_id:
         run = session.get(GenerationRun, source_run_id)
-        if (
-            run is None
-            or run.session_id != session_id
-            or run.plan_revision_id != plan_revision_id
-        ):
+        if run is None or run.session_id != session_id or run.plan_revision_id != plan_revision_id:
             raise ValueError("The selected source generation run is unavailable.")
         chosen = resolve_generation_run_take_ids(session, run, segment_ids=segment_ids)
     else:
@@ -136,6 +132,5 @@ def _as_spoken(session: Session, chosen: dict[str, str]) -> dict[str, str]:
         if not made_from:
             return chosen
         chosen = {
-            segment_id: made_from.get(take_id, take_id)
-            for segment_id, take_id in chosen.items()
+            segment_id: made_from.get(take_id, take_id) for segment_id, take_id in chosen.items()
         }

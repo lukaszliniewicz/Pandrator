@@ -17,10 +17,7 @@ depends_on = None
 
 def upgrade() -> None:
     connection = op.get_bind()
-    columns = {
-        column["name"]
-        for column in sa.inspect(connection).get_columns("generation_runs")
-    }
+    columns = {column["name"] for column in sa.inspect(connection).get_columns("generation_runs")}
     if "source_generation_run_id" in columns:
         return
     with op.batch_alter_table("generation_runs") as batch:
@@ -40,10 +37,7 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     connection = op.get_bind()
-    columns = {
-        column["name"]
-        for column in sa.inspect(connection).get_columns("generation_runs")
-    }
+    columns = {column["name"] for column in sa.inspect(connection).get_columns("generation_runs")}
     if "source_generation_run_id" not in columns:
         return
     with op.batch_alter_table("generation_runs") as batch:

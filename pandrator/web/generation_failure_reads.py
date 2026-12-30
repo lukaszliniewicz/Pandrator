@@ -70,7 +70,8 @@ def classify_failures(
     if not isinstance(failed_segments, list) or not failed_segments:
         return [], []
     entries = [
-        entry for entry in failed_segments
+        entry
+        for entry in failed_segments
         if isinstance(entry, dict) and isinstance(entry.get("segment_id"), str)
     ]
     if not entries:
@@ -182,9 +183,7 @@ def _receipts_for_passages(session_id: str, wanted: set[str]):
     )
     staged = entries_of(only_objects(stage, stage.c.value), "stage_entry")
     receipts = union_all(select_from(direct), select_from(staged, stage)).subquery()
-    return select(receipts.c.entry).order_by(
-        receipts.c.created_at.desc(), receipts.c.job_id.desc()
-    )
+    return select(receipts.c.entry).order_by(receipts.c.created_at.desc(), receipts.c.job_id.desc())
 
 
 def standing_failures_for_segments(
@@ -207,10 +206,7 @@ def standing_failures_for_segments(
     failed, kept = classify_failures(
         session, list(latest.values()), plan_revision_id=plan_revision_id
     )
-    return {
-        str(entry["segment_id"]): failure_payload(entry)
-        for entry in [*failed, *kept]
-    }
+    return {str(entry["segment_id"]): failure_payload(entry) for entry in [*failed, *kept]}
 
 
 def failure_message(failed_count: int, ordinals: list[int]) -> str:
@@ -285,20 +281,20 @@ def run_failure_fields(
             str(entry["segment_id"]) for entry in failed_entries[:MAX_REPORTED_IDS]
         ],
         "failed_ordinals": [
-            int(entry.get("ordinal") or 0)
-            for entry in failed_entries[:MAX_REPORTED_IDS]
+            int(entry.get("ordinal") or 0) for entry in failed_entries[:MAX_REPORTED_IDS]
         ],
         "kept_previous_count": len(kept_entries),
         "kept_previous_segment_ids": [
             str(entry["segment_id"]) for entry in kept_entries[:MAX_REPORTED_IDS]
         ],
         "kept_previous_ordinals": [
-            int(entry.get("ordinal") or 0)
-            for entry in kept_entries[:MAX_REPORTED_IDS]
+            int(entry.get("ordinal") or 0) for entry in kept_entries[:MAX_REPORTED_IDS]
         ],
         "error_message": (
             " ".join(sentences)
             if sentences
-            else job_error_message if run_status == "failed" else None
+            else job_error_message
+            if run_status == "failed"
+            else None
         ),
     }

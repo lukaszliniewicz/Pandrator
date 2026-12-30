@@ -95,12 +95,8 @@ def run_cancellable(
         process = subprocess.Popen(
             normalized,
             stdin=kwargs.pop("stdin", subprocess.DEVNULL),
-            stdout=stdout_file
-            if capture_output
-            else kwargs.pop("stdout", subprocess.DEVNULL),
-            stderr=stderr_file
-            if capture_output
-            else kwargs.pop("stderr", subprocess.DEVNULL),
+            stdout=stdout_file if capture_output else kwargs.pop("stdout", subprocess.DEVNULL),
+            stderr=stderr_file if capture_output else kwargs.pop("stderr", subprocess.DEVNULL),
             creationflags=creationflags,
             start_new_session=start_new_session,
             **kwargs,

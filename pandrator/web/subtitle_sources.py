@@ -130,7 +130,7 @@ def parse_subtitle_source(content: str, kind: str, *, read_labels: bool = True) 
                     raise SubtitleValidationError("WebVTT contains an invalid cue timestamp.")
                 hours, minutes, seconds, milliseconds = match.groups()
                 timestamps.append(f"{hours or '00'}:{minutes}:{seconds},{milliseconds}")
-            body = "\n".join(lines[timing_index + 1:]).strip()
+            body = "\n".join(lines[timing_index + 1 :]).strip()
             speaker, body = clean_caption_markup(body)
             # Keep a WebVTT voice annotation as structured speaker metadata.
             if speaker:
@@ -153,10 +153,14 @@ def parse_subtitle_source(content: str, kind: str, *, read_labels: bool = True) 
         ]
     # Reject a second label with no caption before compose_srt can drop the
     # cue and shift the numbers relative to the stored revision.
-    if not cues or len(cues) != timed_count or any(
-        not split_speaker_label(cue.text)[1] for cue in cues
+    if (
+        not cues
+        or len(cues) != timed_count
+        or any(not split_speaker_label(cue.text)[1] for cue in cues)
     ):
-        raise SubtitleValidationError("The subtitle source contains empty or invalid timed cues; correct it before importing.")
+        raise SubtitleValidationError(
+            "The subtitle source contains empty or invalid timed cues; correct it before importing."
+        )
     if len(cues) > 100_000:
         raise SubtitleValidationError("Subtitle sources are limited to 100,000 cues.")
     return cues
@@ -190,23 +194,29 @@ def adopt_subtitle_source_in_session(
         raise ValueError("Subtitle source files must be 32 MiB or smaller.")
     digest = sha256_file(path)
     existing = session.scalar(
-        select(Artifact).where(
+        select(Artifact)
+        .where(
             Artifact.session_id == session_id,
             Artifact.role == "transcription",
             Artifact.state != "deleted",
             Artifact.metadata_json["imported_source_hash"].as_string() == digest,
-        ).order_by(Artifact.created_at.asc())
+        )
+        .order_by(Artifact.created_at.asc())
     )
     if existing is not None:
         metadata = dict(existing.metadata_json or {})
         revision = session.get(DocumentRevision, metadata.get("revision_id"))
         if revision is not None:
-            edge = session.scalar(select(ArtifactEdge).where(
-                ArtifactEdge.parent_artifact_id == source.id,
-                ArtifactEdge.child_artifact_id == existing.id,
-            ))
+            edge = session.scalar(
+                select(ArtifactEdge).where(
+                    ArtifactEdge.parent_artifact_id == source.id,
+                    ArtifactEdge.child_artifact_id == existing.id,
+                )
+            )
             if edge is None:
-                session.add(ArtifactEdge(parent_artifact_id=source.id, child_artifact_id=existing.id))
+                session.add(
+                    ArtifactEdge(parent_artifact_id=source.id, child_artifact_id=existing.id)
+                )
                 session.flush()
             return {
                 "artifact_id": existing.id,
@@ -225,8 +235,13 @@ def adopt_subtitle_source_in_session(
     content = compose_srt(cues)
     # An immutable content-addressed derivative avoids duplicate uploads, makes
     # interrupted imports retryable and never overwrites a user's reviewed file.
-    destination = artifacts.paths.managed_path(f"sessions/{record.storage_key}/imported-subtitles/{digest}.srt")
-    if destination.exists() and destination.read_text(encoding="utf-8", errors="replace") != content:
+    destination = artifacts.paths.managed_path(
+        f"sessions/{record.storage_key}/imported-subtitles/{digest}.srt"
+    )
+    if (
+        destination.exists()
+        and destination.read_text(encoding="utf-8", errors="replace") != content
+    ):
         # Left by a version that read captions differently, or changed by hand: it stays.
         own = hashlib.sha256(content.encode("utf-8")).hexdigest()[:12]
         destination = destination.with_name(f"{digest}-{own}.srt")
@@ -252,20 +267,22 @@ def adopt_subtitle_source_in_session(
     session.add(revision)
     session.flush()
     for ordinal, cue in enumerate(cues):
-        session.add(Segment(
-            revision_id=revision.id,
-            ordinal=ordinal,
-            start_ms=cue.start_ms,
-            end_ms=cue.end_ms,
-            text=cue.text,
-            speaker=cue.speaker or None,
-            metadata_json={
-                "text_origin": "imported_subtitles",
-                "timing_origin": "imported_subtitles",
-                "source_artifact_id": source.id,
-                "source_cue_id": cue.index,
-            },
-        ))
+        session.add(
+            Segment(
+                revision_id=revision.id,
+                ordinal=ordinal,
+                start_ms=cue.start_ms,
+                end_ms=cue.end_ms,
+                text=cue.text,
+                speaker=cue.speaker or None,
+                metadata_json={
+                    "text_origin": "imported_subtitles",
+                    "timing_origin": "imported_subtitles",
+                    "source_artifact_id": source.id,
+                    "source_cue_id": cue.index,
+                },
+            )
+        )
     document.active_revision_id = revision.id
     metadata = {
         "document_id": document.id,
@@ -287,8 +304,13 @@ def adopt_subtitle_source_in_session(
     if recording is not None and recording.id != source.id:
         metadata["source_artifact_id"] = recording.id
     artifact = artifacts.register_in_session(
-        session, destination, kind="srt", role="transcription",
-        session_id=session_id, parent_ids=[source.id], metadata=metadata,
+        session,
+        destination,
+        kind="srt",
+        role="transcription",
+        session_id=session_id,
+        parent_ids=[source.id],
+        metadata=metadata,
         settings={"imported_source_hash": digest},
     )
     return {
@@ -324,18 +346,45 @@ def subtitle_source_status_in_session(
     revision = None
     imported = None
     if supported and primary.artifact:
-        imported = session.scalar(select(Artifact).where(
-            Artifact.session_id == session_id, Artifact.role == "transcription", Artifact.state != "deleted",
-            Artifact.metadata_json["imported_source_hash"].as_string() == primary.artifact.content_hash,
-        ).order_by(Artifact.created_at.desc()).limit(1))
+        imported = session.scalar(
+            select(Artifact)
+            .where(
+                Artifact.session_id == session_id,
+                Artifact.role == "transcription",
+                Artifact.state != "deleted",
+                Artifact.metadata_json["imported_source_hash"].as_string()
+                == primary.artifact.content_hash,
+            )
+            .order_by(Artifact.created_at.desc())
+            .limit(1)
+        )
         if imported:
-            revision = session.get(DocumentRevision, (imported.metadata_json or {}).get("revision_id"))
-    aligned = session.scalar(select(Artifact).where(
-        Artifact.session_id == session_id, Artifact.role == "transcription", Artifact.state == "current",
-        Artifact.metadata_json["authoritative_transcript_artifact_id"].as_string() == (imported.id if imported else ""),
-        Artifact.metadata_json["source_artifact_id"].as_string() == (media.artifact.id if media.artifact else ""),
-    ).order_by(Artifact.created_at.desc()).limit(1)) if imported else None
-    word_timing_id = (aligned.metadata_json or {}).get("aligned_word_timestamps_artifact_id") if aligned else None
+            revision = session.get(
+                DocumentRevision, (imported.metadata_json or {}).get("revision_id")
+            )
+    aligned = (
+        session.scalar(
+            select(Artifact)
+            .where(
+                Artifact.session_id == session_id,
+                Artifact.role == "transcription",
+                Artifact.state == "current",
+                Artifact.metadata_json["authoritative_transcript_artifact_id"].as_string()
+                == (imported.id if imported else ""),
+                Artifact.metadata_json["source_artifact_id"].as_string()
+                == (media.artifact.id if media.artifact else ""),
+            )
+            .order_by(Artifact.created_at.desc())
+            .limit(1)
+        )
+        if imported
+        else None
+    )
+    word_timing_id = (
+        (aligned.metadata_json or {}).get("aligned_word_timestamps_artifact_id")
+        if aligned
+        else None
+    )
     word_timing = session.get(Artifact, word_timing_id) if word_timing_id else None
     if word_timing is None or word_timing.state != "current":
         word_timing_id = None
@@ -354,5 +403,7 @@ def subtitle_source_status_in_session(
         "has_video": media.has_video,
         "can_align": supported and media.has_audio,
         "word_timing_artifact_id": word_timing_id,
-        "alignment_note": None if media.has_audio else "Attach the original audio or video to align words. Subtitle editing and audio-only generation do not require media.",
+        "alignment_note": None
+        if media.has_audio
+        else "Attach the original audio or video to align words. Subtitle editing and audio-only generation do not require media.",
     }

@@ -22,15 +22,19 @@ def polling_runtime(monkeypatch, state_at):
         calls.append(elapsed[0])
         state, progress = state_at(elapsed[0])
         return {
-            "id": "work-1", "state": state, "progress": progress,
-            "detail": "Generating audio", "poll_after_ms": 750,
+            "id": "work-1",
+            "state": state,
+            "progress": progress,
+            "detail": "Generating audio",
+            "poll_after_ms": 750,
         }
 
     monkeypatch.setattr(work_tools.time, "monotonic", lambda: elapsed[0])
     monkeypatch.setattr(work_tools.time, "sleep", sleep)
     runtime = SimpleNamespace(
         require_application=lambda: SimpleNamespace(get_work=inspect),
-        manager=SimpleNamespace(operation=inspect), application=None,
+        manager=SimpleNamespace(operation=inspect),
+        application=None,
     )
     return runtime, calls, sleeps, elapsed
 
@@ -38,10 +42,12 @@ def polling_runtime(monkeypatch, state_at):
 @pytest.mark.parametrize("kind", ["job", "manager_operation"])
 def test_unchanged_wait_bounds_reads_and_obeys_deadline(monkeypatch, kind):
     runtime, calls, sleeps, elapsed = polling_runtime(
-        monkeypatch, lambda _time: ("running", 0.5),
+        monkeypatch,
+        lambda _time: ("running", 0.5),
     )
     outcome = work_tools.get_work(
-        runtime, GetWorkInput(work_id="work-1", work_type=kind, wait_seconds=25),
+        runtime,
+        GetWorkInput(work_id="work-1", work_type=kind, wait_seconds=25),
     )
     assert outcome.work.state == "running"
     assert outcome.result["timed_out"] is True
@@ -147,7 +153,9 @@ def test_generation_admission_wait_keeps_parent_receipt_and_reads_child_once(
     }
     assert outcome.next_actions[0].tool == "pandrator_get_work"
     assert outcome.next_actions[0].arguments == {
-        "work_id": "generation-job-1", "work_type": "job", "wait_seconds": 25
+        "work_id": "generation-job-1",
+        "work_type": "job",
+        "wait_seconds": 25,
     }
 
 
@@ -201,5 +209,7 @@ def test_generation_admission_child_lookup_failure_is_marked_pending():
     assert outcome.result["followup_work_lookup_pending"] is True
     assert outcome.result["generation_run_id"] == "run-1"
     assert outcome.next_actions[0].arguments == {
-        "work_id": "generation-job-1", "work_type": "job", "wait_seconds": 25
+        "work_id": "generation-job-1",
+        "work_type": "job",
+        "wait_seconds": 25,
     }

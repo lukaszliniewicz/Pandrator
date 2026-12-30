@@ -27,9 +27,7 @@ def _response(description: str) -> dict:
     return {
         "description": description,
         "content": {
-            "application/json": {
-                "schema": {"type": "object", "additionalProperties": True}
-            }
+            "application/json": {"schema": {"type": "object", "additionalProperties": True}}
         },
     }
 
@@ -85,9 +83,7 @@ def speech_selection_paths() -> dict:
             "required": True,
             "content": {
                 "application/json": {
-                    "schema": {
-                        "$ref": "#/components/schemas/SpeechSelectionApplyRequest"
-                    }
+                    "schema": {"$ref": "#/components/schemas/SpeechSelectionApplyRequest"}
                 }
             },
         },
@@ -107,9 +103,11 @@ def speech_selection_paths() -> dict:
                 "parameters": [_session_parameter()],
                 "requestBody": {
                     "required": True,
-                    "content": {"application/json": {"schema": {
-                        "$ref": "#/components/schemas/SpeechSelectionContextRequest"
-                    }}},
+                    "content": {
+                        "application/json": {
+                            "schema": {"$ref": "#/components/schemas/SpeechSelectionContextRequest"}
+                        }
+                    },
                 },
                 "responses": {
                     "200": _response("Current selection and XML authoring reference."),
@@ -117,9 +115,7 @@ def speech_selection_paths() -> dict:
                 },
             },
         },
-        "/api/v1/sessions/{sessionId}/speech-plan/selection-preview": {
-            "post": preview
-        },
+        "/api/v1/sessions/{sessionId}/speech-plan/selection-preview": {"post": preview},
         "/api/v1/sessions/{sessionId}/speech-plan/selection": {"post": apply},
         "/api/v1/sessions/{sessionId}/speech-plan/selection-batch-preview": {
             "post": {
@@ -131,9 +127,14 @@ def speech_selection_paths() -> dict:
                 ),
                 "security": _security("app.read"),
                 "parameters": [_session_parameter()],
-                "requestBody": {"required": True, "content": {"application/json": {
-                    "schema": {"$ref": "#/components/schemas/SpeechSelectionBatchRequest"}
-                }}},
+                "requestBody": {
+                    "required": True,
+                    "content": {
+                        "application/json": {
+                            "schema": {"$ref": "#/components/schemas/SpeechSelectionBatchRequest"}
+                        }
+                    },
+                },
                 "responses": {"200": _response("Compilation-only batch preview."), **errors},
             },
         },
@@ -148,12 +149,23 @@ def speech_selection_paths() -> dict:
                 "security": _security("app.write"),
                 "parameters": [
                     _session_parameter(),
-                    {"name": "Idempotency-Key", "in": "header", "required": True,
-                     "schema": {"type": "string", "minLength": 8, "maxLength": 200}},
+                    {
+                        "name": "Idempotency-Key",
+                        "in": "header",
+                        "required": True,
+                        "schema": {"type": "string", "minLength": 8, "maxLength": 200},
+                    },
                 ],
-                "requestBody": {"required": True, "content": {"application/json": {
-                    "schema": {"$ref": "#/components/schemas/SpeechSelectionBatchApplyRequest"}
-                }}},
+                "requestBody": {
+                    "required": True,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/SpeechSelectionBatchApplyRequest"
+                            }
+                        }
+                    },
+                },
                 "responses": {"200": _response("Adopted atomic selection batch."), **errors},
             },
         },

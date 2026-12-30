@@ -17,9 +17,7 @@ from pandrator_manager.audio_cpp_packages import AudioCppModelPackage
 
 
 def _payload(model: str, **settings: object) -> dict:
-    return _build_audio_cpp_audio_payload(
-        "The quick brown fox.", {"model": model, **settings}, {}
-    )
+    return _build_audio_cpp_audio_payload("The quick brown fox.", {"model": model, **settings}, {})
 
 
 def test_refreshed_inventory_counts_and_new_speech_families_are_projected():
@@ -145,9 +143,7 @@ def test_lfm_english_checkpoint_rejects_japanese_preflight_language():
 
 def test_native_parameter_descriptors_retain_documented_controls():
     kugel_spec = family_metadata("kugelaudio")
-    kugel_native_names = {
-        item["name"] for item in kugel_spec["options"]["request"]
-    }
+    kugel_native_names = {item["name"] for item in kugel_spec["options"]["request"]}
     kugel_parameters = request_parameters_for_family("kugelaudio")
     assert "text_chunk_mode" in kugel_native_names
     assert kugel_parameters["text_chunk_mode"]["type"] == "string"
@@ -159,9 +155,7 @@ def test_native_parameter_descriptors_retain_documented_controls():
     ]
 
     kitten_spec = family_metadata("kitten_tts2")
-    kitten_native_names = {
-        item["name"] for item in kitten_spec["options"]["request"]
-    }
+    kitten_native_names = {item["name"] for item in kitten_spec["options"]["request"]}
     kitten_parameters = request_parameters_for_family("kitten_tts2")
     assert "preset" in kitten_native_names
     assert kitten_parameters["preset"]["type"] == "string"
@@ -174,9 +168,7 @@ def test_native_parameter_descriptors_retain_documented_controls():
 
 def test_lfm_manager_projection_selects_the_backbone_and_keeps_sibling_files():
     inventory_lfm_ids = {
-        row["id"]
-        for row in inventory()["packages"]
-        if row["family"] == "lfm2_audio"
+        row["id"] for row in inventory()["packages"] if row["family"] == "lfm2_audio"
     }
     assert inventory_lfm_ids == {*_LFM_ENGLISH_MODELS, *_LFM_JAPANESE_MODELS}
 
@@ -206,9 +198,7 @@ def test_lfm_package_constructor_preserves_selected_quantization_with_siblings()
         task="tts",
         precision="q4_0",
     )
-    assert package.config_path == (
-        "models/LFM2.5-Audio-1.5B-GGUF/LFM2.5-Audio-1.5B-Q4_0.gguf"
-    )
+    assert package.config_path == ("models/LFM2.5-Audio-1.5B-GGUF/LFM2.5-Audio-1.5B-Q4_0.gguf")
     assert package.precision == "q4_0"
     assert package.files[0] == selected_backbone
     assert len(package.files) == 4

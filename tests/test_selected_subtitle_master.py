@@ -69,30 +69,49 @@ def case(tmp_path):
         session.add(plan)
         session.flush()
         revision = GenerationPlanRevision(
-            plan_id=plan.id, revision_number=1, content_hash="song-amen-master",
+            plan_id=plan.id,
+            revision_number=1,
+            content_hash="song-amen-master",
             settings_json={"_source_artifact_id": master.id},
         )
         session.add(revision)
         session.flush()
         plan.active_revision_id = revision.id
-        session.add_all([
-            GenerationSegment(
-                plan_revision_id=revision.id, ordinal=0, node_kind="subtitle_cue",
-                text="[Song: Spirit of Life]", optimized_text="", removed=True,
-                source_segment_ids_json=[1],
-            ),
-            GenerationSegment(
-                plan_revision_id=revision.id, ordinal=1, node_kind="subtitle_cue",
-                text="Amen.", optimized_text="", removed=False,
-                source_segment_ids_json=[2],
-            ),
-        ])
+        session.add_all(
+            [
+                GenerationSegment(
+                    plan_revision_id=revision.id,
+                    ordinal=0,
+                    node_kind="subtitle_cue",
+                    text="[Song: Spirit of Life]",
+                    optimized_text="",
+                    removed=True,
+                    source_segment_ids_json=[1],
+                ),
+                GenerationSegment(
+                    plan_revision_id=revision.id,
+                    ordinal=1,
+                    node_kind="subtitle_cue",
+                    text="Amen.",
+                    optimized_text="",
+                    removed=False,
+                    source_segment_ids_json=[2],
+                ),
+            ]
+        )
         revision_id = revision.id
     try:
         yield SimpleNamespace(
-            database=database, artifacts=artifacts, queue=queue, settings=settings,
-            record=record, master=master, translation=translation, artifact=artifact,
-            revision_id=revision_id, workflow=WorkflowService(database, queue),
+            database=database,
+            artifacts=artifacts,
+            queue=queue,
+            settings=settings,
+            record=record,
+            master=master,
+            translation=translation,
+            artifact=artifact,
+            revision_id=revision_id,
+            workflow=WorkflowService(database, queue),
             handlers=WorkflowHandlers(database, paths),
             generation=GenerationService(database, queue, settings, artifacts),
         )
@@ -106,24 +125,36 @@ def test_selected_artifact_settings_and_mcp_acceptance(case):
         case.record.id, "output", 0, {"subtitle_text_source": "selected_artifact"}
     )
     assert updated["effective"]["subtitle_text_source"] == "selected_artifact"
-    assert PlanExportVariantInput(
-        session_id=case.record.id, subtitle_text_source="selected_artifact"
-    ).subtitle_text_source == "selected_artifact"
-    assert PlanOrchestratedWorkflowInput(
-        session_id=case.record.id, goal="Export captions", subtitle_text_source="selected_artifact"
-    ).subtitle_text_source == "selected_artifact"
+    assert (
+        PlanExportVariantInput(
+            session_id=case.record.id, subtitle_text_source="selected_artifact"
+        ).subtitle_text_source
+        == "selected_artifact"
+    )
+    assert (
+        PlanOrchestratedWorkflowInput(
+            session_id=case.record.id,
+            goal="Export captions",
+            subtitle_text_source="selected_artifact",
+        ).subtitle_text_source
+        == "selected_artifact"
+    )
 
 
 def test_registered_mcp_tools_advertise_selected_artifact(tmp_path):
     async def probe():
-        runtime = build_runtime(McpSettings(
-            target_name="unconfigured", configuration_path=tmp_path / "missing-targets.json"
-        ))
+        runtime = build_runtime(
+            McpSettings(
+                target_name="unconfigured", configuration_path=tmp_path / "missing-targets.json"
+            )
+        )
         async with Client(build_server(runtime), mode="auto", raise_exceptions=True) as client:
             tools = {tool.name: tool for tool in (await client.list_tools()).tools}
             for name in ("pandrator_plan_export_variant", "pandrator_plan_orchestrated_workflow"):
                 assert tools[name].input_schema["properties"]["subtitle_text_source"]["enum"] == [
-                    "current", "generation_run", "selected_artifact",
+                    "current",
+                    "generation_run",
+                    "selected_artifact",
                 ]
 
     asyncio.run(probe())
@@ -150,10 +181,17 @@ def test_selected_capture_does_not_load_any_plan_or_unused_run(case):
         event.listen(session.bind, "before_cursor_execute", capture)
         try:
             with patch.object(session, "get", side_effect=AssertionError("loaded row")):
-                assert capture_display_subtitle_snapshot(session, case.record.id, {
-                    "subtitle_text_source": "selected_artifact",
-                    "generation_run_id": "unused-nonexistent-run",
-                }) is None
+                assert (
+                    capture_display_subtitle_snapshot(
+                        session,
+                        case.record.id,
+                        {
+                            "subtitle_text_source": "selected_artifact",
+                            "generation_run_id": "unused-nonexistent-run",
+                        },
+                    )
+                    is None
+                )
         finally:
             event.remove(session.bind, "before_cursor_execute", capture)
     assert statements == []
@@ -161,14 +199,26 @@ def test_selected_capture_does_not_load_any_plan_or_unused_run(case):
 
 def _plan_and_takes(case):
     with case.database.session() as session:
-        rows = list(session.scalars(select(GenerationSegment).where(
-            GenerationSegment.plan_revision_id == case.revision_id
-        ).order_by(GenerationSegment.ordinal)))
+        rows = list(
+            session.scalars(
+                select(GenerationSegment)
+                .where(GenerationSegment.plan_revision_id == case.revision_id)
+                .order_by(GenerationSegment.ordinal)
+            )
+        )
         return (
             [(row.id, row.text, row.optimized_text, row.removed, row.revision) for row in rows],
-            [(take.id, take.generation_segment_id, take.generation_run_id, take.artifact_id,
-              take.status, take.is_active)
-             for take in session.scalars(select(AudioTake).order_by(AudioTake.id))],
+            [
+                (
+                    take.id,
+                    take.generation_segment_id,
+                    take.generation_run_id,
+                    take.artifact_id,
+                    take.status,
+                    take.is_active,
+                )
+                for take in session.scalars(select(AudioTake).order_by(AudioTake.id))
+            ],
         )
 
 
@@ -177,19 +227,28 @@ def test_selected_master_freezes_both_tracks_and_preserves_caption_windows(case,
     before = _plan_and_takes(case)
     _, source_path = case.artifacts.resolve(case.master.id)
     source_bytes = source_path.read_bytes()
-    job = case.workflow.run_stage(case.record.id, "export", {
-        "export_mode": "subtitles", "subtitle_format": format_name,
-        "subtitle_selection": "dual", "subtitle_text_source": "selected_artifact",
-    })
+    job = case.workflow.run_stage(
+        case.record.id,
+        "export",
+        {
+            "export_mode": "subtitles",
+            "subtitle_format": format_name,
+            "subtitle_selection": "dual",
+            "subtitle_text_source": "selected_artifact",
+        },
+    )
     payload = case.queue.get(job.id).payload_json
     assert payload["settings"]["subtitle_text_source"] == "selected_artifact"
     assert payload["display_subtitle_snapshot"] is None
     tracks = payload["subtitle_track_snapshot"]["tracks"]
     assert {track["artifact_id"] for track in tracks} == {case.master.id, case.translation.id}
-    assert next(track for track in tracks if track["artifact_id"] == case.master.id)[
-        "content_hash"
-    ] == hashlib.sha256(source_bytes).hexdigest()
-    later_master = case.artifact("later-master.srt", MASTER.replace("Amen.", "Later edit."), "correction")
+    assert (
+        next(track for track in tracks if track["artifact_id"] == case.master.id)["content_hash"]
+        == hashlib.sha256(source_bytes).hexdigest()
+    )
+    later_master = case.artifact(
+        "later-master.srt", MASTER.replace("Amen.", "Later edit."), "correction"
+    )
     later_translation = case.artifact(
         "later-translation.srt", TRANSLATION.replace("Amen.", "Later translation."), "translation"
     )
@@ -203,9 +262,13 @@ def test_selected_master_freezes_both_tracks_and_preserves_caption_windows(case,
         )
         assert output.metadata_json["subtitle_diagnostics"]["text_integrity"]["matches"] is True
     with case.database.session() as session:
-        parents = set(session.scalars(select(ArtifactEdge.parent_artifact_id).where(
-            ArtifactEdge.child_artifact_id.in_(result["artifact_ids"])
-        )))
+        parents = set(
+            session.scalars(
+                select(ArtifactEdge.parent_artifact_id).where(
+                    ArtifactEdge.child_artifact_id.in_(result["artifact_ids"])
+                )
+            )
+        )
     assert parents == {case.master.id, case.translation.id}
     assert parents.isdisjoint({later_master.id, later_translation.id})
     assert source_path.read_bytes() == source_bytes
@@ -213,10 +276,18 @@ def test_selected_master_freezes_both_tracks_and_preserves_caption_windows(case,
 
 
 def test_current_mode_still_omits_only_removed_song_label(case):
-    resolved = case.workflow.resolve_stage(case.record.id, "export", {
-        "export_mode": "subtitles", "subtitle_selection": "source", "subtitle_text_source": "current",
-    })
-    assert [row["removed"] for row in resolved.payload["display_subtitle_snapshot"]["segments"]] == [True, False]
+    resolved = case.workflow.resolve_stage(
+        case.record.id,
+        "export",
+        {
+            "export_mode": "subtitles",
+            "subtitle_selection": "source",
+            "subtitle_text_source": "current",
+        },
+    )
+    assert [
+        row["removed"] for row in resolved.payload["display_subtitle_snapshot"]["segments"]
+    ] == [True, False]
     result = case.handlers.export(resolved.payload, lambda *_: None, threading.Event())
     _, path = case.artifacts.resolve(result["artifact_ids"][0])
     assert [(cue.text, cue.start_ms, cue.end_ms) for cue in parse_srt(path.read_text())] == [
@@ -231,16 +302,26 @@ def test_real_generation_start_and_handler_request_only_spoken_amen(case):
         requested.append(text)
         return AudioSegment.silent(duration=20)
 
-    with patch.object(case.handlers.tts_providers, "synthesize", side_effect=synthesize), patch.object(
-        case.handlers.tts_providers, "synthesis_capabilities",
-        return_value=TtsCapabilities(batch_synthesis=False, streaming_batch=False),
+    with (
+        patch.object(case.handlers.tts_providers, "synthesize", side_effect=synthesize),
+        patch.object(
+            case.handlers.tts_providers,
+            "synthesis_capabilities",
+            return_value=TtsCapabilities(batch_synthesis=False, streaming_batch=False),
+        ),
     ):
         run = case.generation.start(
-            case.record.id, speech_plan_revision_id=case.revision_id,
-            run_override={"tts": {
-                "service": "openai", "model": "test-model", "voice": "test-voice",
-                "language": "en", "tts_batch_size": 1,
-            }},
+            case.record.id,
+            speech_plan_revision_id=case.revision_id,
+            run_override={
+                "tts": {
+                    "service": "openai",
+                    "model": "test-model",
+                    "voice": "test-voice",
+                    "language": "en",
+                    "tts_batch_size": 1,
+                }
+            },
         )
         result = case.handlers.run_generation(
             {"generation_run_id": run["id"]}, lambda *_: None, threading.Event()
@@ -250,12 +331,18 @@ def test_real_generation_start_and_handler_request_only_spoken_amen(case):
     assert requested == ["Amen."]
     rows, _takes = _plan_and_takes(case)
     assert [(row[1], row[2], row[3]) for row in rows] == [
-        ("[Song: Spirit of Life]", "", True), ("Amen.", "", False),
+        ("[Song: Spirit of Life]", "", True),
+        ("Amen.", "", False),
     ]
     before_export = _plan_and_takes(case)
-    job = case.workflow.run_stage(case.record.id, "export", {
-        "export_mode": "subtitles", "subtitle_selection": "source",
-        "subtitle_text_source": "selected_artifact",
-    })
+    job = case.workflow.run_stage(
+        case.record.id,
+        "export",
+        {
+            "export_mode": "subtitles",
+            "subtitle_selection": "source",
+            "subtitle_text_source": "selected_artifact",
+        },
+    )
     case.handlers.export(case.queue.get(job.id).payload_json, lambda *_: None, threading.Event())
     assert _plan_and_takes(case) == before_export

@@ -38,9 +38,7 @@ def test_plan_override_for_a_finished_prerequisite_translates_again(case):
         target_stage="generate_audio",
         overrides={"translation": {"target_language": "de"}},
     )
-    translate = next(
-        step for step in plan["ordered_steps"] if step["stage"] == "translate"
-    )
+    translate = next(step for step in plan["ordered_steps"] if step["stage"] == "translate")
     assert translate["decision"] == "run"
 
 
@@ -54,9 +52,18 @@ def test_two_plans_for_the_same_stage_cannot_both_execute(case):
             "target_language": "en",
         },
     )
-    first = workflow_plans.WorkflowExecutionPlanTests._plan(case, sid, target_stage="generate_audio")
-    second = workflow_plans.WorkflowExecutionPlanTests._plan(case, sid, target_stage="generate_audio")
-    assert workflow_plans.WorkflowExecutionPlanTests._execute(case, first, key="fence-first").status_code == 202
+    first = workflow_plans.WorkflowExecutionPlanTests._plan(
+        case, sid, target_stage="generate_audio"
+    )
+    second = workflow_plans.WorkflowExecutionPlanTests._plan(
+        case, sid, target_stage="generate_audio"
+    )
+    assert (
+        workflow_plans.WorkflowExecutionPlanTests._execute(
+            case, first, key="fence-first"
+        ).status_code
+        == 202
+    )
     conflict = workflow_plans.WorkflowExecutionPlanTests._execute(case, second, key="fence-second")
     assert conflict.status_code == 409, conflict.get_json()
     payload = conflict.get_json()
@@ -81,7 +88,9 @@ def test_execution_during_maintenance_names_the_maintenance(case):
             "Cannot enqueue Pandrator work while audio.cpp model maintenance is active."
         ),
     ):
-        response = workflow_plans.WorkflowExecutionPlanTests._execute(case, plan, key="fence-maintenance")
+        response = workflow_plans.WorkflowExecutionPlanTests._execute(
+            case, plan, key="fence-maintenance"
+        )
     assert response.status_code == 409, response.get_json()
     assert response.get_json()["error"]["code"] == "maintenance_active"
 
@@ -102,11 +111,13 @@ def test_plan_with_target_translate_shows_translate_running(case):
         target_stage="translate",
         overrides={"translation": {"target_language": "de"}},
     )
-    assert workflow_plans.WorkflowExecutionPlanTests._execute(case, plan, key="fence-translate").status_code == 202, plan
+    assert (
+        workflow_plans.WorkflowExecutionPlanTests._execute(
+            case, plan, key="fence-translate"
+        ).status_code
+        == 202
+    ), plan
     snapshot = case.extension["services"].workflows.snapshot(sid)
-    by_stage = {
-        str(item.get("key") or ""): item
-        for item in snapshot.get("stages") or []
-    }
+    by_stage = {str(item.get("key") or ""): item for item in snapshot.get("stages") or []}
     assert by_stage["translate"].get("job_id")
     assert not by_stage["generate_audio"].get("job_id")

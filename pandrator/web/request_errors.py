@@ -29,17 +29,14 @@ def validation_error_message(error: ValidationError) -> str:
     parts: list[str] = []
     for item in error.errors(include_input=False, include_context=False):
         loc = item.get("loc") or ()
-        place = ".".join(
-            str(part + 1) if isinstance(part, int) else str(part)
-            for part in loc
-        )
+        place = ".".join(str(part + 1) if isinstance(part, int) else str(part) for part in loc)
         reason = str(item.get("msg") or "Invalid value.").strip()
         if reason.startswith(_VALUE_ERROR_PREFIX):
-            reason = reason[len(_VALUE_ERROR_PREFIX):].strip()
+            reason = reason[len(_VALUE_ERROR_PREFIX) :].strip()
         else:
             for prefix in _PREFIXES:
                 if reason.startswith(prefix):
-                    reason = reason[len(prefix):].strip()
+                    reason = reason[len(prefix) :].strip()
                     break
         parts.append(f"{place}: {reason}" if place else reason)
         if len(parts) >= _MAX_PARTS:

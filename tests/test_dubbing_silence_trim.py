@@ -32,9 +32,7 @@ def _silence_bytes(milliseconds: int) -> bytes:
 
 
 def _tone_bytes(milliseconds: int) -> bytes:
-    return Sine(440, sample_rate=SAMPLE_RATE).to_audio_segment(
-        duration=milliseconds
-    ).raw_data
+    return Sine(440, sample_rate=SAMPLE_RATE).to_audio_segment(duration=milliseconds).raw_data
 
 
 def _padded_take(path: Path) -> None:
@@ -49,9 +47,7 @@ def _padded_take(path: Path) -> None:
 class SpeechEdgesTests(unittest.TestCase):
     def test_silence_runs_are_measured_within_one_frame(self):
         raw = (
-            _silence_bytes(TAKE_LEAD_MS)
-            + _tone_bytes(TAKE_TONE_MS)
-            + _silence_bytes(TAKE_TAIL_MS)
+            _silence_bytes(TAKE_LEAD_MS) + _tone_bytes(TAKE_TONE_MS) + _silence_bytes(TAKE_TAIL_MS)
         )
 
         lead_ms, tail_ms = audio_sync.speech_edges_ms(
@@ -101,9 +97,7 @@ class SpeechEdgesTests(unittest.TestCase):
 
     def test_trim_keeps_the_configured_margins(self):
         raw = (
-            _silence_bytes(TAKE_LEAD_MS)
-            + _tone_bytes(TAKE_TONE_MS)
-            + _silence_bytes(TAKE_TAIL_MS)
+            _silence_bytes(TAKE_LEAD_MS) + _tone_bytes(TAKE_TONE_MS) + _silence_bytes(TAKE_TAIL_MS)
         )
 
         trimmed, lead_cut_ms, tail_cut_ms = audio_sync._trim_pcm_bytes(
@@ -127,17 +121,9 @@ class SpeechEdgesSampleRateTests(unittest.TestCase):
     """
 
     def _edges(self, sample_rate: int, silent_samples: int) -> tuple[int, int]:
-        tone = Sine(440, sample_rate=sample_rate).to_audio_segment(
-            duration=270
-        ).raw_data
-        raw = (
-            b"\x00\x00" * silent_samples
-            + tone
-            + b"\x00\x00" * (sample_rate // 2)
-        )
-        return audio_sync.speech_edges_ms(
-            raw, sample_rate=sample_rate, channels=1, sample_width=2
-        )
+        tone = Sine(440, sample_rate=sample_rate).to_audio_segment(duration=270).raw_data
+        raw = b"\x00\x00" * silent_samples + tone + b"\x00\x00" * (sample_rate // 2)
+        return audio_sync.speech_edges_ms(raw, sample_rate=sample_rate, channels=1, sample_width=2)
 
     def test_22050_hz_edges_never_exceed_the_measured_silence(self):
         sample_rate = 22_050
@@ -165,24 +151,16 @@ class TrimSettingTests(unittest.TestCase):
     def test_missing_setting_trims_and_explicit_false_does_not(self):
         self.assertTrue(audio_sync.trim_silence_enabled_from_settings({}))
         self.assertTrue(
-            audio_sync.trim_silence_enabled_from_settings(
-                {"synchronization_trim_silence": None}
-            )
+            audio_sync.trim_silence_enabled_from_settings({"synchronization_trim_silence": None})
         )
         self.assertTrue(
-            audio_sync.trim_silence_enabled_from_settings(
-                {"synchronization_trim_silence": True}
-            )
+            audio_sync.trim_silence_enabled_from_settings({"synchronization_trim_silence": True})
         )
         self.assertFalse(
-            audio_sync.trim_silence_enabled_from_settings(
-                {"synchronization_trim_silence": False}
-            )
+            audio_sync.trim_silence_enabled_from_settings({"synchronization_trim_silence": False})
         )
         self.assertFalse(
-            audio_sync.trim_silence_enabled_from_settings(
-                {"synchronization_trim_silence": "off"}
-            )
+            audio_sync.trim_silence_enabled_from_settings({"synchronization_trim_silence": "off"})
         )
 
 
@@ -222,18 +200,12 @@ class SilenceTrimAssemblyTests(unittest.TestCase):
                 TAKE_MS - detail["trimmed_lead_ms"] - detail["trimmed_tail_ms"],
                 detail["original_audio_ms"],
             )
-            self.assertEqual(
-                detail["original_audio_ms"], detail["processed_audio_ms"]
-            )
+            self.assertEqual(detail["original_audio_ms"], detail["processed_audio_ms"])
 
     def test_padded_block_fitting_its_cue_no_longer_needs_speed_up(self):
         with tempfile.TemporaryDirectory() as temp_dir:
-            _untrimmed_output, untrimmed = self._align(
-                temp_dir, trim_silence=False
-            )
-            _trimmed_output, trimmed = self._align(
-                temp_dir, trim_silence=True
-            )
+            _untrimmed_output, untrimmed = self._align(temp_dir, trim_silence=False)
+            _trimmed_output, trimmed = self._align(temp_dir, trim_silence=True)
 
             # The whole take overruns the 700 ms cue, so it is sped up.
             self.assertEqual(TAKE_MS, untrimmed["original_audio_ms"])
@@ -242,17 +214,13 @@ class SilenceTrimAssemblyTests(unittest.TestCase):
             # Without the padding the same speech fits as generated.
             self.assertEqual(1.0, trimmed["requested_speed_factor"])
             self.assertFalse(trimmed["speed_adjusted"])
-            self.assertLess(
-                trimmed["processed_audio_ms"], untrimmed["processed_audio_ms"]
-            )
+            self.assertLess(trimmed["processed_audio_ms"], untrimmed["processed_audio_ms"])
             self.assertLessEqual(trimmed["processed_audio_ms"], 700)
 
     def test_disabled_trim_matches_the_unchanged_default(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             default_output, default_detail = self._align(temp_dir)
-            disabled_output, disabled_detail = self._align(
-                temp_dir, trim_silence=False
-            )
+            disabled_output, disabled_detail = self._align(temp_dir, trim_silence=False)
 
             self.assertEqual(0, default_detail["trimmed_lead_ms"])
             self.assertEqual(0, default_detail["trimmed_tail_ms"])

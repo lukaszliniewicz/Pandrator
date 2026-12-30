@@ -41,12 +41,11 @@ def select_workflow_input(
 
 
 def configure_speech_optimization(
-    runtime: McpRuntime, arguments: ConfigureSpeechOptimizationInput,
+    runtime: McpRuntime,
+    arguments: ConfigureSpeechOptimizationInput,
 ) -> dict[str, Any]:
     """Atomically synchronize canonical speech optimization and text controls."""
-    return runtime.require_application().configure_speech_optimization(
-        **arguments.model_dump()
-    )
+    return runtime.require_application().configure_speech_optimization(**arguments.model_dump())
 
 
 __all__ = ["get_workflow_inputs", "select_workflow_input", "configure_speech_optimization"]

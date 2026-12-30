@@ -52,16 +52,78 @@ def _exists(paths: DataPaths, *candidates: str) -> bool:
 
 
 BURN_VIDEO_ENCODER_PROFILES = (
-    {"id": "libx264", "label": "H.264 software (most compatible)", "hardware": False, "codec": "h264"},
-    {"id": "libx265", "label": "H.265 software (smaller, limited browser support)", "hardware": False, "codec": "hevc"},
-    {"id": "h264_vaapi", "label": "H.264 VA-API (AMD / Intel GPU)", "hardware": True, "codec": "h264", "vendors": {"AMD", "Intel"}, "platform": "linux"},
-    {"id": "hevc_vaapi", "label": "H.265 VA-API (AMD / Intel GPU)", "hardware": True, "codec": "hevc", "vendors": {"AMD", "Intel"}, "platform": "linux"},
-    {"id": "h264_amf", "label": "H.264 AMD AMF", "hardware": True, "codec": "h264", "vendors": {"AMD"}, "platform": "windows"},
-    {"id": "hevc_amf", "label": "H.265 AMD AMF", "hardware": True, "codec": "hevc", "vendors": {"AMD"}, "platform": "windows"},
-    {"id": "h264_nvenc", "label": "H.264 NVIDIA NVENC", "hardware": True, "codec": "h264", "vendors": {"NVIDIA"}},
-    {"id": "hevc_nvenc", "label": "H.265 NVIDIA NVENC", "hardware": True, "codec": "hevc", "vendors": {"NVIDIA"}},
-    {"id": "h264_qsv", "label": "H.264 Intel Quick Sync", "hardware": True, "codec": "h264", "vendors": {"Intel"}},
-    {"id": "hevc_qsv", "label": "H.265 Intel Quick Sync", "hardware": True, "codec": "hevc", "vendors": {"Intel"}},
+    {
+        "id": "libx264",
+        "label": "H.264 software (most compatible)",
+        "hardware": False,
+        "codec": "h264",
+    },
+    {
+        "id": "libx265",
+        "label": "H.265 software (smaller, limited browser support)",
+        "hardware": False,
+        "codec": "hevc",
+    },
+    {
+        "id": "h264_vaapi",
+        "label": "H.264 VA-API (AMD / Intel GPU)",
+        "hardware": True,
+        "codec": "h264",
+        "vendors": {"AMD", "Intel"},
+        "platform": "linux",
+    },
+    {
+        "id": "hevc_vaapi",
+        "label": "H.265 VA-API (AMD / Intel GPU)",
+        "hardware": True,
+        "codec": "hevc",
+        "vendors": {"AMD", "Intel"},
+        "platform": "linux",
+    },
+    {
+        "id": "h264_amf",
+        "label": "H.264 AMD AMF",
+        "hardware": True,
+        "codec": "h264",
+        "vendors": {"AMD"},
+        "platform": "windows",
+    },
+    {
+        "id": "hevc_amf",
+        "label": "H.265 AMD AMF",
+        "hardware": True,
+        "codec": "hevc",
+        "vendors": {"AMD"},
+        "platform": "windows",
+    },
+    {
+        "id": "h264_nvenc",
+        "label": "H.264 NVIDIA NVENC",
+        "hardware": True,
+        "codec": "h264",
+        "vendors": {"NVIDIA"},
+    },
+    {
+        "id": "hevc_nvenc",
+        "label": "H.265 NVIDIA NVENC",
+        "hardware": True,
+        "codec": "hevc",
+        "vendors": {"NVIDIA"},
+    },
+    {
+        "id": "h264_qsv",
+        "label": "H.264 Intel Quick Sync",
+        "hardware": True,
+        "codec": "h264",
+        "vendors": {"Intel"},
+    },
+    {
+        "id": "hevc_qsv",
+        "label": "H.265 Intel Quick Sync",
+        "hardware": True,
+        "codec": "hevc",
+        "vendors": {"Intel"},
+    },
 )
 
 
@@ -112,7 +174,9 @@ def probe_burn_video_encoders(executable: str | None, gpu: dict[str, Any]) -> li
             continue
         if source.get("platform") == "windows" and not sys.platform.startswith("win"):
             continue
-        profiles.append({key: value for key, value in source.items() if key not in {"vendors", "platform"}})
+        profiles.append(
+            {key: value for key, value in source.items() if key not in {"vendors", "platform"}}
+        )
     return profiles
 
 
@@ -135,21 +199,12 @@ def crispasr_install_preferences(paths: DataPaths) -> dict[str, Any]:
             config = loaded
             break
 
-    environment_engine = str(
-        os.environ.get("CRISPASR_DEFAULT_ENGINE") or ""
-    ).strip()
-    environment_quantization = str(
-        os.environ.get("CRISPASR_DEFAULT_QUANTIZATION") or ""
-    ).strip()
-    raw_engine = str(
-        environment_engine
-        or config.get("crispasr_engine")
-        or "whisper-large-v3"
-    )
+    environment_engine = str(os.environ.get("CRISPASR_DEFAULT_ENGINE") or "").strip()
+    environment_quantization = str(os.environ.get("CRISPASR_DEFAULT_QUANTIZATION") or "").strip()
+    raw_engine = str(environment_engine or config.get("crispasr_engine") or "whisper-large-v3")
     engine = normalize_engine(raw_engine)
     quantization = normalize_model_quantization(
-        environment_quantization
-        or config.get("crispasr_model_quantization"),
+        environment_quantization or config.get("crispasr_model_quantization"),
         engine,
     )
     return {
@@ -161,10 +216,7 @@ def crispasr_install_preferences(paths: DataPaths) -> dict[str, Any]:
 
 def _crispasr_model_cached(paths: DataPaths, engine: str, quantization: str) -> bool:
     filename = MODELS[engine].filename_for(quantization)
-    cache_dir = Path(
-        os.environ.get("CRISPASR_CACHE_DIR")
-        or paths.root / "cache" / "crispasr"
-    )
+    cache_dir = Path(os.environ.get("CRISPASR_CACHE_DIR") or paths.root / "cache" / "crispasr")
     if not cache_dir.is_dir():
         return False
     return any(cache_dir.rglob(filename))
@@ -200,7 +252,9 @@ def probe_stable_capabilities(paths: DataPaths) -> dict[str, Any]:
 
     runtime_version = re.match(r"v?(\d+)\.(\d+)\.(\d+)", crispasr.version)
     detector_available = bool(
-        crispasr.installed and ffmpeg and runtime_version
+        crispasr.installed
+        and ffmpeg
+        and runtime_version
         and tuple(map(int, runtime_version.groups())) >= DETECTOR_MIN_RUNTIME_VERSION
     )
     detector_asset = crispasr_qwen_assets.ASSETS[DETECTOR_ASSET_KEY]
@@ -216,7 +270,9 @@ def probe_stable_capabilities(paths: DataPaths) -> dict[str, Any]:
     }
     model_capabilities: dict[str, Any] = {}
     for engine, model in MODELS.items():
-        preferred_quantization = default_quantization if engine == installer_engine else model.default_quantization
+        preferred_quantization = (
+            default_quantization if engine == installer_engine else model.default_quantization
+        )
         cached = _crispasr_model_cached(paths, engine, preferred_quantization)
         languages = supported_stt_languages(engine)
         model_capabilities[engine] = {
@@ -233,19 +289,22 @@ def probe_stable_capabilities(paths: DataPaths) -> dict[str, Any]:
             "precision": preferred_quantization,
             "word_timing": model.word_timing,
             "diarization": "native" if engine == "moss" else "optional-external",
-            "supported_languages": (
-                list(languages)
-                if languages is not None
-                else None
-            ),
-            "language_detection": crispasr.installed if engine == "whisper" else detector_available if engine in {"parakeet", "qwen3"} else False,
+            "supported_languages": (list(languages) if languages is not None else None),
+            "language_detection": crispasr.installed
+            if engine == "whisper"
+            else detector_available
+            if engine in {"parakeet", "qwen3"}
+            else False,
             "language_support": support_record(
-                provider_id="crispasr", model_id=model.filename_for(preferred_quantization),
+                provider_id="crispasr",
+                model_id=model.filename_for(preferred_quantization),
                 model_revision=f"legacy-model-enum:{model.filename_for(preferred_quantization)}",
-                operation="asr", native_route=f"crispasr:{engine}",
+                operation="asr",
+                native_route=f"crispasr:{engine}",
                 languages=languages,
                 coverage="exact" if languages is not None else "unknown",
-                source_urls=sources[engine], runtime_requirement="CrispASR runtime",
+                source_urls=sources[engine],
+                runtime_requirement="CrispASR runtime",
                 note="Legacy model selection does not pin a model repository revision.",
             ),
         }
@@ -291,33 +350,42 @@ def probe_stable_capabilities(paths: DataPaths) -> dict[str, Any]:
         "supported_languages": list(qwen_recognizer.QWEN3_ASR_LANGUAGE_CODES),
         "recognizer_languages": list(qwen_recognizer.QWEN3_ASR_LANGUAGE_CODES),
         "alignment_languages": list(qwen_recognizer.alignment_languages()),
-        "timed_supported_languages": list(
-            qwen_recognizer.timed_supported_languages()
-        ),
-        "transcript_only_languages": list(
-            qwen_recognizer.transcript_only_languages()
-        ),
+        "timed_supported_languages": list(qwen_recognizer.timed_supported_languages()),
+        "transcript_only_languages": list(qwen_recognizer.transcript_only_languages()),
         "requires_explicit_language_for_timestamps": False,
         "requires_resolved_language_for_timestamps": True,
         "timing_fallback": qwen_recognizer.TIMING_FALLBACK,
         "language_detection": detector_available,
         "reason": qwen_problem or str(qwen_caps.get("reason") or ""),
         "language_support": support_record(
-            provider_id="crispasr", model_id=qwen_recognizer.DEFAULT_QWEN3_ASR_MODEL,
-            model_revision=crispasr_qwen_assets.ASSETS[qwen_recognizer.DEFAULT_QWEN3_ASR_MODEL].revision,
-            operation="asr", native_route="crispasr:qwen3",
-            languages=qwen_recognizer.QWEN3_ASR_LANGUAGE_CODES, coverage="exact",
-            source_urls=sources["qwen3"], runtime_requirement="CrispASR >=0.8.36",
+            provider_id="crispasr",
+            model_id=qwen_recognizer.DEFAULT_QWEN3_ASR_MODEL,
+            model_revision=crispasr_qwen_assets.ASSETS[
+                qwen_recognizer.DEFAULT_QWEN3_ASR_MODEL
+            ].revision,
+            operation="asr",
+            native_route="crispasr:qwen3",
+            languages=qwen_recognizer.QWEN3_ASR_LANGUAGE_CODES,
+            coverage="exact",
+            source_urls=sources["qwen3"],
+            runtime_requirement="CrispASR >=0.8.36",
         ),
     }
     aligner_capabilities = {
-        **qwen_alignment.capabilities(), "kind": "forced_aligner",
+        **qwen_alignment.capabilities(),
+        "kind": "forced_aligner",
         "language_support": support_record(
-            provider_id="audio_cpp", model_id=qwen_alignment.MODEL_ID,
-            model_revision=qwen_alignment.MODEL_REVISION, operation="alignment",
+            provider_id="audio_cpp",
+            model_id=qwen_alignment.MODEL_ID,
+            model_revision=qwen_alignment.MODEL_REVISION,
+            operation="alignment",
             native_route="audio_cpp:qwen3_forced_aligner",
-            languages=tuple(qwen_alignment.LANGUAGES), coverage="exact",
-            source_urls=["https://huggingface.co/Qwen/Qwen3-ForcedAligner-0.6B", qwen_alignment.MODEL_URL],
+            languages=tuple(qwen_alignment.LANGUAGES),
+            coverage="exact",
+            source_urls=[
+                "https://huggingface.co/Qwen/Qwen3-ForcedAligner-0.6B",
+                qwen_alignment.MODEL_URL,
+            ],
             runtime_requirement="audio.cpp forced-alignment runtime",
         ),
     }
@@ -332,7 +400,9 @@ def probe_stable_capabilities(paths: DataPaths) -> dict[str, Any]:
         "models": model_capabilities,
         "policies": {
             "auto": {
-                "id": "auto", "kind": "policy", "default": True,
+                "id": "auto",
+                "kind": "policy",
+                "default": True,
                 "available": any(value["available"] for value in model_capabilities.values()),
                 "strategy": ["parakeet", "qwen3", "whisper"],
                 "requires_supported_language": True,
@@ -343,11 +413,13 @@ def probe_stable_capabilities(paths: DataPaths) -> dict[str, Any]:
             },
         },
         "language_detector": {
-            "id": DETECTOR_ASSET_KEY, "available": detector_available,
+            "id": DETECTOR_ASSET_KEY,
+            "available": detector_available,
             "runtime_requirement": "CrispASR >=0.8.40",
             "max_sample_ms": DETECTOR_MAX_SAMPLE_MS,
             "timeout_seconds": DETECTOR_TIMEOUT_SECONDS,
-            "compute_backend": "cpu", "detector_only": True,
+            "compute_backend": "cpu",
+            "detector_only": True,
             "confidence_threshold": LANGUAGE_DETECTION_CONFIDENCE_THRESHOLD,
             "confidence_threshold_provisional": True,
             "model": dict(detector_asset.__dict__),

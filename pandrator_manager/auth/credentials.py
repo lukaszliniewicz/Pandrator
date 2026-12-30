@@ -130,9 +130,7 @@ class RecoverySessionManager:
 
     def _prune(self, now: float, *, force: bool = False) -> None:
         self._launch_tokens = {
-            digest: expires
-            for digest, expires in self._launch_tokens.items()
-            if expires > now
+            digest: expires for digest, expires in self._launch_tokens.items() if expires > now
         }
         if not force and now < self._next_prune_at:
             return
@@ -211,15 +209,9 @@ class RecoverySessionManager:
                 return None
             session_id = secrets.token_urlsafe(32)
             token_digest = self._digest(session_id)
-            idle_ttl = (
-                self.remembered_idle_ttl_seconds
-                if remember
-                else self.session_ttl_seconds
-            )
+            idle_ttl = self.remembered_idle_ttl_seconds if remember else self.session_ttl_seconds
             absolute_ttl = (
-                self.remembered_absolute_ttl_seconds
-                if remember
-                else self.session_ttl_seconds
+                self.remembered_absolute_ttl_seconds if remember else self.session_ttl_seconds
             )
             record = {
                 "session_id": secrets.token_urlsafe(18),

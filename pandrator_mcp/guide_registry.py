@@ -56,9 +56,7 @@ _TOPIC_ALIASES = {
 def normalize_guide_topic(value: str) -> str:
     """Resolve a human topic phrase to one canonical packaged guide name."""
 
-    supplied = " ".join(
-        str(value).strip().lower().replace("_", " ").replace("/", " ").split()
-    )
+    supplied = " ".join(str(value).strip().lower().replace("_", " ").replace("/", " ").split())
     hyphenated = supplied.replace(" ", "-")
     if hyphenated in GUIDE_TOPICS:
         return hyphenated
@@ -92,9 +90,7 @@ class GuideRegistry:
         if len(self._entries) != len(entries):
             raise RuntimeError("Packaged Pandrator guide topics must be unique.")
         if set(self._entries) != set(GUIDE_TOPICS):
-            raise RuntimeError(
-                "Packaged Pandrator guide topics and the MCP tool schema differ."
-            )
+            raise RuntimeError("Packaged Pandrator guide topics and the MCP tool schema differ.")
 
     def list(self) -> tuple[GuideEntry, ...]:
         return tuple(self._entries[name] for name in sorted(self._entries))

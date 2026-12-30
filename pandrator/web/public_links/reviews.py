@@ -65,9 +65,7 @@ class PublicTranslationReviewService:
         self.database = database
         self.subtitle_review = subtitle_review
         self.audit = audit
-        self.idempotency = idempotency or IdempotencyService(
-            database, SecretRedactor(database)
-        )
+        self.idempotency = idempotency or IdempotencyService(database, SecretRedactor(database))
 
     @staticmethod
     def _ordinary(context: AccessContext) -> None:
@@ -339,8 +337,7 @@ class PublicTranslationReviewService:
             select(ProjectLinkSubmission).where(
                 ProjectLinkSubmission.id == submission_id,
                 ProjectLinkSubmission.link_id == link_id,
-                ProjectLinkSubmission.browser_session_id
-                == context.actor.browser_session_id,
+                ProjectLinkSubmission.browser_session_id == context.actor.browser_session_id,
             )
         )
         if row is None:
@@ -364,16 +361,13 @@ class PublicTranslationReviewService:
         try:
             column = self._column(context, link)
             by_id = {
-                item["id"]: (index, item)
-                for index, item in enumerate(column["logical_passages"])
+                item["id"]: (index, item) for index, item in enumerate(column["logical_passages"])
             }
         except (KeyError, ValueError, PublicLinkError):
             by_id = {}
         with self.database.snapshot_session() as session:
             self._own_submission(session, context, link_id, submission_id)
-        source_unavailable = any(
-            change["segment_id"] not in by_id for change in changes_json
-        )
+        source_unavailable = any(change["segment_id"] not in by_id for change in changes_json)
         changes = []
         for change in changes_json[offset : offset + limit]:
             ordinal, original = (
@@ -876,9 +870,7 @@ class PublicTranslationReviewService:
                 )
                 if self._decision(row, "accepted", expected_revision):
                     response = self._summary(row, link)
-                    return self._complete_idempotency(
-                        session, reservation, response, row.id
-                    )
+                    return self._complete_idempotency(session, reservation, response, row.id)
                 self._source(session, link)
                 token = current_execution_actor.set(context.actor)
                 try:
@@ -897,9 +889,7 @@ class PublicTranslationReviewService:
                 row.revision += 1
                 self._audit(session, context, row)
                 response = self._summary(row, link)
-                canonical = self._complete_idempotency(
-                    session, reservation, response, row.id
-                )
+                canonical = self._complete_idempotency(session, reservation, response, row.id)
             return canonical
         except BaseException:
             # A context manager may raise after a successful commit. Never unlink
@@ -941,9 +931,7 @@ class PublicTranslationReviewService:
                 return reservation.response[0]
             if self._decision(row, "rejected", expected_revision):
                 response = self._summary(row, link)
-                return self._complete_idempotency(
-                    session, reservation, response, row.id
-                )
+                return self._complete_idempotency(session, reservation, response, row.id)
             row.status = "rejected"
             row.rejection_note = rejection_note
             row.reviewed_at = utcnow()

@@ -32,26 +32,81 @@ from .pdf_text_adapter import _front_matter_metadata, _metadata_from_filename
 
 ProgressCallback = Callable[[str], None]
 _LATIN_V6_LANGUAGES = {
-    "auto", "latin", "en", "af", "az", "bs", "ca", "cs", "cy", "da", "de", "es",
-    "et", "eu", "fi", "fr", "ga", "gl", "hr", "hu", "id", "is", "it", "ku", "la",
-    "lb", "lt", "lv", "mi", "ms", "mt", "nl", "no", "oc", "pl", "pt", "qu", "rm",
-    "ro", "rs_latin", "sk", "sl", "sq", "sv", "sw", "tl", "tr", "uz", "vi",
-    "french", "german", "ch", "chinese_cht", "japan",
+    "auto",
+    "latin",
+    "en",
+    "af",
+    "az",
+    "bs",
+    "ca",
+    "cs",
+    "cy",
+    "da",
+    "de",
+    "es",
+    "et",
+    "eu",
+    "fi",
+    "fr",
+    "ga",
+    "gl",
+    "hr",
+    "hu",
+    "id",
+    "is",
+    "it",
+    "ku",
+    "la",
+    "lb",
+    "lt",
+    "lv",
+    "mi",
+    "ms",
+    "mt",
+    "nl",
+    "no",
+    "oc",
+    "pl",
+    "pt",
+    "qu",
+    "rm",
+    "ro",
+    "rs_latin",
+    "sk",
+    "sl",
+    "sq",
+    "sv",
+    "sw",
+    "tl",
+    "tr",
+    "uz",
+    "vi",
+    "french",
+    "german",
+    "ch",
+    "chinese_cht",
+    "japan",
 }
+
+
 class PaddleOCRMediumEngine:
     """Lazy CPU ONNX OCR engine. PP-OCRv6 medium is used whenever it supports the script."""
 
     def __init__(self):
         self._engines: dict[tuple[str, str], Any] = {}
 
-    def recognize(self, page: Any, language: str, dpi: int) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    def recognize(
+        self, page: Any, language: str, dpi: int
+    ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
         import numpy as np
         import pymupdf as fitz
 
         engine, engine_name = self._get_engine(language)
         pixmap = page.get_pixmap(dpi=dpi, colorspace=fitz.csRGB, alpha=False)
         channels = pixmap.n
-        image = np.frombuffer(pixmap.samples, dtype=np.uint8).reshape(pixmap.height, pixmap.width, channels)
+        image = np.frombuffer(pixmap.samples, dtype=np.uint8).reshape(
+            pixmap.height, pixmap.width, channels
+        )
         if channels == 4:
             image = image[:, :, :3]
         result = next(iter(engine.predict(image)))
@@ -149,9 +204,7 @@ def build_source_document(
 
     resolved = (config or PDFIngestionConfig()).normalized()
     normalized_path = os.path.abspath(pdf_path)
-    cache_path = (
-        os.path.join(artifact_dir, "source_document.json") if artifact_dir else ""
-    )
+    cache_path = os.path.join(artifact_dir, "source_document.json") if artifact_dir else ""
     source_fingerprint = _source_fingerprint(normalized_path)
     if resolved.use_cache and cache_path:
         cached = _load_cached_document(cache_path, source_fingerprint, resolved)
@@ -182,9 +235,7 @@ def build_source_document(
             with open(provenance_path, "r", encoding="utf-8") as file_handle:
                 document.attributes["pycroppdf_provenance"] = json.load(file_handle)
         except (OSError, ValueError) as error:
-            document.warnings.append(
-                f"Could not read PyCropPDF provenance manifest: {error}"
-            )
+            document.warnings.append(f"Could not read PyCropPDF provenance manifest: {error}")
     engine = ocr_engine or PaddleOCRMediumEngine()
     missing_ocr: ImportError | None = None
     pages_without_ocr: list[int] = []
@@ -276,9 +327,7 @@ def build_source_document(
                         "source_lines": payload.get("source_lines", 1),
                         "reading_order": payload.get("reading_order", "top_to_bottom"),
                         "direction": payload.get("direction", [1.0, 0.0]),
-                        "native_block_indexes": payload.get(
-                            "native_block_indexes", []
-                        ),
+                        "native_block_indexes": payload.get("native_block_indexes", []),
                         "first_line_bbox": payload.get("first_line_bbox"),
                         "last_line_bbox": payload.get("last_line_bbox"),
                         "role_evidence": {},
@@ -321,8 +370,7 @@ def build_source_document(
         block.role_score("layout_continuation") >= 0.92 for block in document.blocks
     )
     ocr_page_count = sum(
-        page.get("source_method") == "ocr"
-        for page in document.attributes["pdf_ingestion"]["pages"]
+        page.get("source_method") == "ocr" for page in document.attributes["pdf_ingestion"]["pages"]
     )
     recommendations: list[str] = []
     if repeated_marginal_count >= 3:
@@ -336,8 +384,7 @@ def build_source_document(
     document.attributes["pdf_ingestion"]["summary"] = {
         "page_count": len(document.attributes["pdf_ingestion"]["pages"]),
         "ocr_page_count": ocr_page_count,
-        "native_page_count": len(document.attributes["pdf_ingestion"]["pages"])
-        - ocr_page_count,
+        "native_page_count": len(document.attributes["pdf_ingestion"]["pages"]) - ocr_page_count,
         "block_count": len(document.blocks),
         "repeated_marginal_block_count": repeated_marginal_count,
         "page_continuation_count": page_continuation_count,
@@ -371,10 +418,7 @@ def _native_text_is_better(
     if not recognized:
         return native > 0
     # Damaged text may be longer than what the page really says.
-    return (
-        diagnostics["decision_reasons"] == ["too_little_native_text"]
-        and recognized < native
-    )
+    return diagnostics["decision_reasons"] == ["too_little_native_text"] and recognized < native
 
 
 def propose_deterministic_operations(
@@ -396,26 +440,39 @@ def propose_deterministic_operations(
             )
         ]
         if repeated:
-            deletion_groups.append(("high-confidence repeated margins and page numbers", repeated, 0.98))
+            deletion_groups.append(
+                ("high-confidence repeated margins and page numbers", repeated, 0.98)
+            )
         boilerplate = [
             block.block_id for block in document.blocks if block.role_score("boilerplate") >= 0.98
         ]
         if boilerplate:
-            deletion_groups.append(("high-confidence front-matter publishing boilerplate", boilerplate, 0.98))
+            deletion_groups.append(
+                ("high-confidence front-matter publishing boilerplate", boilerplate, 0.98)
+            )
     if remove_toc:
         toc = [block.block_id for block in document.blocks if block.role_score("toc") >= 0.92]
         if toc:
             deletion_groups.append(("high-confidence table of contents", toc, 0.94))
     if remove_footnotes:
-        notes = [block.block_id for block in document.blocks if block.role_score("footnote") >= 0.92]
+        notes = [
+            block.block_id for block in document.blocks if block.role_score("footnote") >= 0.92
+        ]
         if notes:
             deletion_groups.append(("high-confidence footnotes", notes, 0.93))
     for reason, block_ids, confidence in deletion_groups:
         operations.append(
-            {"op": "delete_blocks", "block_ids": block_ids, "reason": reason, "confidence": confidence}
+            {
+                "op": "delete_blocks",
+                "block_ids": block_ids,
+                "reason": reason,
+                "confidence": confidence,
+            }
         )
     chapter_ids = [
-        block.block_id for block in document.blocks if block.role_score("deterministic_chapter") >= 0.85
+        block.block_id
+        for block in document.blocks
+        if block.role_score("deterministic_chapter") >= 0.85
     ]
     for block_id in chapter_ids:
         operations.append(

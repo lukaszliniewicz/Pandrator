@@ -143,9 +143,7 @@ def prepare_translation_import(
     dry_run: bool = False,
     attribution: dict[str, Any] | None = None,
 ) -> PreparedTranslationImport | dict[str, Any]:
-    stored_attribution = (
-        validate_attribution(attribution) if attribution is not None else None
-    )
+    stored_attribution = validate_attribution(attribution) if attribution is not None else None
     captions = _exact_captions(values)
     with review.database.snapshot_session() as session:
         require_current_session_access(session, session_id, ProjectAction.EDIT)
@@ -218,9 +216,7 @@ def prepare_translation_import(
                     "source_passage_ids": [str(row["id"]) for row in linked],
                     "source_cue_ids": list(
                         dict.fromkeys(
-                            cue_id
-                            for row in linked
-                            for cue_id in row.get("source_cue_ids") or []
+                            cue_id for row in linked for cue_id in row.get("source_cue_ids") or []
                         )
                     ),
                 }
@@ -239,9 +235,7 @@ def prepare_translation_import(
         )
         current = previous.revision_number if previous is not None else 0
         if current != expected_revision:
-            raise RuntimeError(
-                f"Subtitle revision changed from {expected_revision} to {current}."
-            )
+            raise RuntimeError(f"Subtitle revision changed from {expected_revision} to {current}.")
         # A translation into another language keeps its own document.
         if document is None or document.language != language:
             document, previous = None, None

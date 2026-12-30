@@ -24,39 +24,67 @@ from pandrator.logic.tts_provider_profiles import (
 from pandrator_manager.components.audiocpp import MODEL_PACKAGES, server_config
 
 
-@pytest.mark.parametrize(("language", "voice", "native"), [
-    ("en", "bf_emma", "en-gb"), ("en_GB", "bf_emma", "en-gb"),
-    ("en", "af_heart", "en-us"), ("fr-FR", "ff_siwis", "fr"),
-    ("en", "bf_emma(0.6)+bm_george(0.4)", "en-gb"),
-])
+@pytest.mark.parametrize(
+    ("language", "voice", "native"),
+    [
+        ("en", "bf_emma", "en-gb"),
+        ("en_GB", "bf_emma", "en-gb"),
+        ("en", "af_heart", "en-us"),
+        ("fr-FR", "ff_siwis", "fr"),
+        ("en", "bf_emma(0.6)+bm_george(0.4)", "en-gb"),
+    ],
+)
 def test_kokoro_keeps_the_selected_voice_phonemizer_language(language, voice, native):
-    payload = _build_audio_cpp_audio_payload("A short passage.", {
-        "model": "kokoro_82m_q8_0", "language": language, "voice": voice,
-    }, {})
+    payload = _build_audio_cpp_audio_payload(
+        "A short passage.",
+        {
+            "model": "kokoro_82m_q8_0",
+            "language": language,
+            "voice": voice,
+        },
+        {},
+    )
     assert payload["voice"] == voice
     assert payload["language"] == native
 
 
-@pytest.mark.parametrize(("language", "voice", "native"), [
-    ("en-GB", "bf_emma", "en-gb"), ("fr", "ff_siwis", "fr"),
-])
+@pytest.mark.parametrize(
+    ("language", "voice", "native"),
+    [
+        ("en-GB", "bf_emma", "en-gb"),
+        ("fr", "ff_siwis", "fr"),
+    ],
+)
 def test_kokoro_uses_a_language_matching_default_when_no_voice_is_selected(language, voice, native):
-    payload = _build_audio_cpp_audio_payload("A short passage.", {
-        "model": "kokoro_82m_q8_0", "language": language,
-    }, {})
+    payload = _build_audio_cpp_audio_payload(
+        "A short passage.",
+        {
+            "model": "kokoro_82m_q8_0",
+            "language": language,
+        },
+        {},
+    )
     assert payload["voice"] == voice
     assert payload["language"] == native
 
 
 def test_kokoro_preserves_explicit_voice_and_rejects_cross_language_mismatch():
     model = "kokoro_82m_q8_0"
-    payload = _build_audio_cpp_audio_payload("A short passage.", {
-        "model": model, "language": "en", "voice": "bf_emma",
-    }, {"default_voices": {model: "af_heart"}})
+    payload = _build_audio_cpp_audio_payload(
+        "A short passage.",
+        {
+            "model": model,
+            "language": "en",
+            "voice": "bf_emma",
+        },
+        {"default_voices": {model: "af_heart"}},
+    )
     assert payload["voice"] == "bf_emma"
     assert payload["language"] == "en-gb"
     with pytest.raises(ValueError, match="Kokoro voice matching"):
-        _build_audio_cpp_audio_payload("Bonjour.", {"model": model, "voice": "af_heart", "language": "fr"}, {})
+        _build_audio_cpp_audio_payload(
+            "Bonjour.", {"model": model, "voice": "af_heart", "language": "fr"}, {}
+        )
 
 
 @pytest.mark.parametrize("precision", ["q8_0", "bf16"])
@@ -66,16 +94,29 @@ def test_voxtral_presets_contract_and_language_metadata(precision):
     assert metadata["voice_mode"] == "prebuilt"
     assert metadata["license"]["commercial_use"] == "noncommercial"
     assert set(metadata["supported_languages"]) == {
-        "en", "fr", "es", "de", "it", "pt", "nl", "ar", "hi"
+        "en",
+        "fr",
+        "es",
+        "de",
+        "it",
+        "pt",
+        "nl",
+        "ar",
+        "hi",
     }
     assert len(AUDIO_CPP_MODEL_PRESETS[model]) == 20
     assert AUDIO_CPP_MODEL_DEFAULT_VOICES[model] == "casual_male"
     payload = _build_audio_cpp_audio_payload(
         "Bonjour à tous.",
-        {"model": model, "speaker": "fr_female", "language": "fr",
-         "generation_prompt": "Whisper.", "speed": 1,
-         "audio_cpp_voice_ref": {"type": "base64", "data": "data:audio/wav;base64,ZmFrZQ=="},
-         "audio_cpp_reference_text": "A stale transcript."},
+        {
+            "model": model,
+            "speaker": "fr_female",
+            "language": "fr",
+            "generation_prompt": "Whisper.",
+            "speed": 1,
+            "audio_cpp_voice_ref": {"type": "base64", "data": "data:audio/wav;base64,ZmFrZQ=="},
+            "audio_cpp_reference_text": "A stale transcript.",
+        },
         {},
     )
     assert payload["voice"] == "fr_female"
@@ -147,15 +188,23 @@ def test_configured_chunk_hint_reduces_automatic_policy_but_empty_map_is_authori
     assert audiobook_chunk_budget({}, base)["target_chars"] == 1152
 
 
-@pytest.mark.parametrize("family", [
-    "chatterbox", "chatterbox_turbo", "pocket_tts", "confucius4_tts",
-    "irodori_tts", "voxtral_tts", "omnivoice", "lfm2_audio",
-])
+@pytest.mark.parametrize(
+    "family",
+    [
+        "chatterbox",
+        "chatterbox_turbo",
+        "pocket_tts",
+        "confucius4_tts",
+        "irodori_tts",
+        "voxtral_tts",
+        "omnivoice",
+        "lfm2_audio",
+    ],
+)
 def test_native_request_keeps_the_complete_segment(family):
     text = "First sentence. Second sentence. " * 25
     has_mode = any(
-        item["name"] == "text_chunk_mode"
-        for item in family_metadata(family)["options"]["request"]
+        item["name"] == "text_chunk_mode" for item in family_metadata(family)["options"]["request"]
     )
     supplied = {"text_chunk_size": 100}
     if has_mode:
@@ -177,7 +226,9 @@ def test_voxtral_word_recommendation_is_applied_without_losing_text_or_paragraph
     assert " ".join(part["original_sentence"] for part in parts) == source
     assert parts[-1]["paragraph"] == "yes"
     assert all(part["paragraph"] == "no" for part in parts[:-1])
-    budget = audiobook_chunk_budget({}, {"service": "audio_cpp", "model": "voxtral_4b_tts_2603_q8_0"})
+    budget = audiobook_chunk_budget(
+        {}, {"service": "audio_cpp", "model": "voxtral_4b_tts_2603_q8_0"}
+    )
     assert budget["target_words"] == 240
 
 
@@ -186,7 +237,9 @@ def test_voxtral_output_frames_are_not_reported_as_text_or_input_limits():
         service="audio_cpp", model="voxtral_4b_tts_2603_q8_0", family="voxtral_tts"
     )
     assert result["runtime_output_budget"] == {
-        "value": 2048, "unit": "audio_frames", "frame_duration_ms": 80
+        "value": 2048,
+        "unit": "audio_frames",
+        "frame_duration_ms": 80,
     }
     assert result["runtime_chunk_characters"] == 300
     assert not {"input_characters", "input_tokens"} & result.keys()
@@ -205,9 +258,13 @@ def test_voxtral_rejects_unsupported_speed_and_legacy_instruction_options():
         )
 
 
-@pytest.mark.parametrize("family,model", [
-    ("f5_tts", "habibi_unified"), ("outetts", "outetts_1_0_1b_q8_0"),
-])
+@pytest.mark.parametrize(
+    "family,model",
+    [
+        ("f5_tts", "habibi_unified"),
+        ("outetts", "outetts_1_0_1b_q8_0"),
+    ],
+)
 def test_models_without_native_split_override_remain_available_with_honest_metadata(family, model):
     text = "One sentence. Another sentence. " * 12
     supplied = {"temperature": 0.7}
@@ -220,11 +277,16 @@ def test_models_without_native_split_override_remain_available_with_honest_metad
         assert result == supplied
     metadata = package_metadata(model)
     assert metadata["package_availability"]["status"] == "installable"
-    assert any("Native sub-splits are not reported" in note
-               for note in metadata["pandrator_features"]["capability_notes"])
-    assert generation_limit_metadata(service="audio_cpp", model=model, family=family)[
-        "single_segment_supported"
-    ] is False
+    assert any(
+        "Native sub-splits are not reported" in note
+        for note in metadata["pandrator_features"]["capability_notes"]
+    )
+    assert (
+        generation_limit_metadata(service="audio_cpp", model=model, family=family)[
+            "single_segment_supported"
+        ]
+        is False
+    )
 
 
 def test_soprano_splitter_is_disabled_at_the_managed_session_boundary():
@@ -258,7 +320,9 @@ def test_korean_chatterbox_uses_its_shorter_output_budget():
         service="audio_cpp", model="chatterbox_q8_0", family="chatterbox"
     )
     assert limits["runtime_output_budget"] == {
-        "value": 384, "unit": "speech_tokens", "multilingual_token_duration_ms": 40,
+        "value": 384,
+        "unit": "speech_tokens",
+        "multilingual_token_duration_ms": 40,
     }
 
 

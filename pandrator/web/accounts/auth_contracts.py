@@ -22,8 +22,13 @@ ALL_SCOPES = frozenset(
 
 USER_BROWSER_SCOPES = frozenset(
     {
-        "app.read", "app.write", "app.run", "app.cancel",
-        "app.credentials.read", "app.credentials.write", "app.workspaces.enroll",
+        "app.read",
+        "app.write",
+        "app.run",
+        "app.cancel",
+        "app.credentials.read",
+        "app.credentials.write",
+        "app.workspaces.enroll",
     }
 )
 

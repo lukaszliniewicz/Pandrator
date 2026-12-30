@@ -113,9 +113,7 @@ class SpeechPlanningTests(unittest.TestCase):
                         ]
                     }
                 )
-            payload = json.loads(
-                content.split("Plan this single speech sentence:\n", 1)[1]
-            )
+            payload = json.loads(content.split("Plan this single speech sentence:\n", 1)[1])
             return json.dumps(
                 {
                     "case_id": payload["case_id"],
@@ -136,16 +134,12 @@ class SpeechPlanningTests(unittest.TestCase):
         )
 
         self.assertEqual(2, len(result.results))
-        self.assertEqual(
-            ["valid", "valid"], [item.plan["status"] for item in result.results]
-        )
+        self.assertEqual(["valid", "valid"], [item.plan["status"] for item in result.results])
         self.assertEqual(2, len(calls))
 
     def test_batch_planning_keeps_paid_usage_when_validation_is_interrupted(self):
         def complete(*, messages, **_kwargs):
-            payload = json.loads(
-                messages[-1]["content"].split("Plan these speech units:\n", 1)[1]
-            )
+            payload = json.loads(messages[-1]["content"].split("Plan these speech units:\n", 1)[1])
             item = payload["items"][0]
             return ChatCompletionResult(
                 content=json.dumps(
@@ -191,9 +185,7 @@ class SpeechPlanningTests(unittest.TestCase):
         def complete(*, messages, **kwargs):
             captured.append((messages, kwargs))
             payload = json.loads(
-                messages[-1]["content"].split("Plan this single speech sentence:\n", 1)[
-                    1
-                ]
+                messages[-1]["content"].split("Plan this single speech sentence:\n", 1)[1]
             )
             return json.dumps(
                 {
@@ -235,9 +227,7 @@ class SpeechPlanningTests(unittest.TestCase):
         def complete(*, messages, **kwargs):
             captured_kwargs.append(kwargs)
             payload = json.loads(
-                messages[-1]["content"].split("Plan this single speech sentence:\n", 1)[
-                    1
-                ]
+                messages[-1]["content"].split("Plan this single speech sentence:\n", 1)[1]
             )
             return json.dumps(
                 {
@@ -281,16 +271,12 @@ class SpeechPlanningTests(unittest.TestCase):
 
         def complete(*, messages, **_kwargs):
             payload = json.loads(
-                messages[-1]["content"].split("Plan this single speech sentence:\n", 1)[
-                    1
-                ]
+                messages[-1]["content"].split("Plan this single speech sentence:\n", 1)[1]
             )
             return json.dumps(
                 {
                     "case_id": payload["case_id"],
-                    "decisions": [
-                        _decision_for(item) for item in payload["unresolved_candidates"]
-                    ],
+                    "decisions": [_decision_for(item) for item in payload["unresolved_candidates"]],
                     "discoveries": [],
                 }
             )
@@ -322,17 +308,13 @@ class SpeechPlanningTests(unittest.TestCase):
 
         def complete(*, messages, **_kwargs):
             payload = json.loads(
-                messages[-1]["content"].split("Plan this single speech sentence:\n", 1)[
-                    1
-                ]
+                messages[-1]["content"].split("Plan this single speech sentence:\n", 1)[1]
             )
             flexible = "contextual speech-text editor" in messages[0]["content"]
             attempted_modes.append("flexible" if flexible else "guarded")
             response = {
                 "case_id": payload["case_id"],
-                "decisions": [
-                    _decision_for(item) for item in payload["unresolved_candidates"]
-                ],
+                "decisions": [_decision_for(item) for item in payload["unresolved_candidates"]],
                 "discoveries": [],
             }
             if flexible:
@@ -361,18 +343,14 @@ class SpeechPlanningTests(unittest.TestCase):
         def complete(*, messages, **_kwargs):
             calls.append(messages)
             payload = json.loads(
-                messages[1]["content"].split("Plan this single speech sentence:\n", 1)[
-                    1
-                ]
+                messages[1]["content"].split("Plan this single speech sentence:\n", 1)[1]
             )
             if len(calls) == 1:
                 return "{}"
             return json.dumps(
                 {
                     "case_id": payload["case_id"],
-                    "decisions": [
-                        _decision_for(item) for item in payload["unresolved_candidates"]
-                    ],
+                    "decisions": [_decision_for(item) for item in payload["unresolved_candidates"]],
                     "discoveries": [],
                 }
             )
@@ -397,9 +375,7 @@ class SpeechPlanningTests(unittest.TestCase):
 
         def complete(*, messages, **_kwargs):
             payload = json.loads(
-                messages[-1]["content"].split("Plan this single speech sentence:\n", 1)[
-                    1
-                ]
+                messages[-1]["content"].split("Plan this single speech sentence:\n", 1)[1]
             )
             seen_payload.update(payload)
             return json.dumps(
@@ -446,9 +422,7 @@ class SpeechPlanningTests(unittest.TestCase):
     def test_unicode_pronunciation_decision_is_validated_and_compiled(self):
         def complete(*, messages, **_kwargs):
             payload = json.loads(
-                messages[-1]["content"].split("Plan this single speech sentence:\n", 1)[
-                    1
-                ]
+                messages[-1]["content"].split("Plan this single speech sentence:\n", 1)[1]
             )
             decisions = []
             for item in payload["unresolved_candidates"]:
@@ -456,9 +430,7 @@ class SpeechPlanningTests(unittest.TestCase):
                     {
                         "span_id": item["id"],
                         "action": "pronounce",
-                        "spoken": "łys-kon-syn"
-                        if item["text"] == "Imaoka"
-                        else "ee-mah-oh-kah",
+                        "spoken": "łys-kon-syn" if item["text"] == "Imaoka" else "ee-mah-oh-kah",
                         "confidence": "high",
                     }
                 )
@@ -486,9 +458,7 @@ class SpeechPlanningTests(unittest.TestCase):
     def test_unicode_pronunciation_discovery_is_validated_and_compiled(self):
         def complete(*, messages, **_kwargs):
             payload = json.loads(
-                messages[-1]["content"].split("Plan this single speech sentence:\n", 1)[
-                    1
-                ]
+                messages[-1]["content"].split("Plan this single speech sentence:\n", 1)[1]
             )
             return json.dumps(
                 {
@@ -523,9 +493,7 @@ class SpeechPlanningTests(unittest.TestCase):
     def test_model_rejects_uncased_or_unsafe_pronunciation_output(self):
         def complete(*, messages, **_kwargs):
             payload = json.loads(
-                messages[-1]["content"].split("Plan this single speech sentence:\n", 1)[
-                    1
-                ]
+                messages[-1]["content"].split("Plan this single speech sentence:\n", 1)[1]
             )
             return json.dumps(
                 {
@@ -534,9 +502,7 @@ class SpeechPlanningTests(unittest.TestCase):
                         {
                             "span_id": item["id"],
                             "action": "pronounce",
-                            "spoken": "Łys-kon-syn"
-                            if item["text"] == "Imaoka"
-                            else "łys--kon",
+                            "spoken": "Łys-kon-syn" if item["text"] == "Imaoka" else "łys--kon",
                             "confidence": "high",
                         }
                         for item in payload["unresolved_candidates"]

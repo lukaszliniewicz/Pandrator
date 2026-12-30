@@ -39,9 +39,12 @@ class SpeechPlanReviewListTests(unittest.TestCase):
         self.addCleanup(services["database"].dispose)
         self.client = app.test_client()
         token = bootstrap.issue()
-        csrf = self.client.post("/api/v1/auth/bootstrap", json={"token": token}).get_json()["csrf_token"]
+        csrf = self.client.post("/api/v1/auth/bootstrap", json={"token": token}).get_json()[
+            "csrf_token"
+        ]
         self.session_id = self.client.post(
-            "/api/v1/sessions", json={"name": "Review list", "workflow_kind": "voiceover"},
+            "/api/v1/sessions",
+            json={"name": "Review list", "workflow_kind": "voiceover"},
             headers={"X-CSRF-Token": csrf},
         ).get_json()["id"]
         self.generation = services["generation"]
@@ -80,8 +83,13 @@ class SpeechPlanReviewListTests(unittest.TestCase):
                 block("and finish it here, at last.", (2500, 5000), reason="internal_gap_limit"),
                 block("Then a long pause follows inside.", (7000, 8000), (9300, 11000)),
                 block("Yes.", (11500, 11900)),
-                block("Somebody else answers in full.", (20000, 23000), speaker="B",
-                      reason="speaker_boundary", flags=["timing_overlap"]),
+                block(
+                    "Somebody else answers in full.",
+                    (20000, 23000),
+                    speaker="B",
+                    reason="speaker_boundary",
+                    flags=["timing_overlap"],
+                ),
                 block("Nothing doubtful about this one.", (40000, 43000), speaker="B"),
             ]
         )
@@ -90,22 +98,41 @@ class SpeechPlanReviewListTests(unittest.TestCase):
 
         self.assertEqual(
             {
-                "ordinal", "id", "revision", "start_ms", "end_ms", "text",
-                "pause_before_ms", "longest_pause_inside_ms", "pause_after_ms",
-                "starts_because", "doubts",
+                "ordinal",
+                "id",
+                "revision",
+                "start_ms",
+                "end_ms",
+                "text",
+                "pause_before_ms",
+                "longest_pause_inside_ms",
+                "pause_after_ms",
+                "starts_because",
+                "doubts",
             },
             set(items[0]),
         )
         self.assertEqual(
-            (None, 0, 500), tuple(items[0][key] for key in (
-                "pause_before_ms", "longest_pause_inside_ms", "pause_after_ms"))
+            (None, 0, 500),
+            tuple(
+                items[0][key]
+                for key in ("pause_before_ms", "longest_pause_inside_ms", "pause_after_ms")
+            ),
         )
-        self.assertEqual((7000, 11000, 1300), tuple(items[2][key] for key in (
-            "start_ms", "end_ms", "longest_pause_inside_ms")))
+        self.assertEqual(
+            (7000, 11000, 1300),
+            tuple(items[2][key] for key in ("start_ms", "end_ms", "longest_pause_inside_ms")),
+        )
         self.assertEqual(["first block", "long pause"], [i["starts_because"] for i in items[:2]])
         self.assertEqual(
-            [[], ["cut_inside_sentence"], ["long_pause_inside"], ["very_short"],
-             ["timing_overlap"], []],
+            [
+                [],
+                ["cut_inside_sentence"],
+                ["long_pause_inside"],
+                ["very_short"],
+                ["timing_overlap"],
+                [],
+            ],
             [item["doubts"] for item in items],
         )
 

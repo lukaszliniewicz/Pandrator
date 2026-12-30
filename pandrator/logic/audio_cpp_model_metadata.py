@@ -107,4 +107,3 @@ def _audio_cpp_model_metadata(
     if mode:
         return {"id": model, "family": family, "voice_mode": mode}
     return {"id": model, "family": family, "voice_mode": inferred_mode}
-

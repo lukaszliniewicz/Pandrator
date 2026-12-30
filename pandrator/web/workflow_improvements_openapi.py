@@ -29,14 +29,21 @@ def workflow_improvements_paths():
         }
         result["parameters"] = list(parameters or [])
         if write:
-            result["parameters"].append({
-                "name": "Idempotency-Key", "in": "header", "required": True,
-                "schema": {"type": "string", "minLength": 8, "maxLength": 200},
-            })
+            result["parameters"].append(
+                {
+                    "name": "Idempotency-Key",
+                    "in": "header",
+                    "required": True,
+                    "schema": {"type": "string", "minLength": 8, "maxLength": 200},
+                }
+            )
         if model:
-            result["requestBody"] = {"required": True, "content": {
-                "application/json": {"schema": {"$ref": f"#/components/schemas/{model}"}}
-            }}
+            result["requestBody"] = {
+                "required": True,
+                "content": {
+                    "application/json": {"schema": {"$ref": f"#/components/schemas/{model}"}}
+                },
+            }
         return result
 
     def query(name, schema):
@@ -45,51 +52,102 @@ def workflow_improvements_paths():
     return {
         "/api/v1/sessions/{sessionId}/workflow-inputs": {
             "get": operation("getWorkflowInputs", "app.read"),
-            "put": operation("selectWorkflowInput", "app.write", model="WorkflowInputSelection", write=True),
+            "put": operation(
+                "selectWorkflowInput", "app.write", model="WorkflowInputSelection", write=True
+            ),
         },
         "/api/v1/sessions/{sessionId}/workflow-inputs/speech-optimization": {
-            "post": operation("configureSpeechOptimization", "app.write", model="SpeechOptimizationConfiguration", write=True),
+            "post": operation(
+                "configureSpeechOptimization",
+                "app.write",
+                model="SpeechOptimizationConfiguration",
+                write=True,
+            ),
         },
         "/api/v1/sessions/{sessionId}/sources/{artifactId}/left-out": {
-            "get": operation("listLeftOutPassages", "app.read", parameters=[
-                query("reason", {"type": "string"}),
-                query("offset", {"type": "integer", "minimum": 0, "default": 0}),
-                query("limit", {"type": "integer", "minimum": 1, "maximum": 500, "default": 100}),
-            ]),
+            "get": operation(
+                "listLeftOutPassages",
+                "app.read",
+                parameters=[
+                    query("reason", {"type": "string"}),
+                    query("offset", {"type": "integer", "minimum": 0, "default": 0}),
+                    query(
+                        "limit", {"type": "integer", "minimum": 1, "maximum": 500, "default": 100}
+                    ),
+                ],
+            ),
         },
         "/api/v1/sessions/{sessionId}/sources/{artifactId}/left-out/restore": {
-            "post": operation("putBackLeftOutPassages", "app.run", model="LeftOutPutBackRequest", parameters=[
-                {"name": "Idempotency-Key", "in": "header", "required": False,
-                 "schema": {"type": "string", "minLength": 8, "maxLength": 200}},
-            ]),
+            "post": operation(
+                "putBackLeftOutPassages",
+                "app.run",
+                model="LeftOutPutBackRequest",
+                parameters=[
+                    {
+                        "name": "Idempotency-Key",
+                        "in": "header",
+                        "required": False,
+                        "schema": {"type": "string", "minLength": 8, "maxLength": 200},
+                    },
+                ],
+            ),
         },
         "/api/v1/subtitle-evidence/routes": {
-            "get": operation("listSubtitleEvidenceRoutes", "app.read", parameters=[
-                query("session_id", {"type": "string", "minLength": 1, "maxLength": 80}),
-                query("language", {"type": "string", "maxLength": 40}),
-                query("include_languages", {"type": "boolean", "default": False}),
-            ]),
+            "get": operation(
+                "listSubtitleEvidenceRoutes",
+                "app.read",
+                parameters=[
+                    query("session_id", {"type": "string", "minLength": 1, "maxLength": 80}),
+                    query("language", {"type": "string", "maxLength": 40}),
+                    query("include_languages", {"type": "boolean", "default": False}),
+                ],
+            ),
         },
         "/api/v1/sessions/{sessionId}/subtitles/split-boundaries": {
-            "post": operation("inspectReviewSplitBoundaries", "app.read", model="ReviewSplitInspection"),
+            "post": operation(
+                "inspectReviewSplitBoundaries", "app.read", model="ReviewSplitInspection"
+            ),
         },
         "/api/v1/dispatch-runs/{runId}/terminate": {
-            "post": operation("terminateDispatchRun", "app.run", model="DispatchRunTerminationRequest", write=True),
+            "post": operation(
+                "terminateDispatchRun", "app.run", model="DispatchRunTerminationRequest", write=True
+            ),
         },
         "/api/v1/media-edit-dispatch-runs/{runId}/terminate": {
-            "post": operation("terminateMediaEditDispatchRun", "app.run", model="EditingDispatchRunTerminationRequest", write=True),
+            "post": operation(
+                "terminateMediaEditDispatchRun",
+                "app.run",
+                model="EditingDispatchRunTerminationRequest",
+                write=True,
+            ),
         },
         "/api/v1/source-cleaning-dispatch-runs/{runId}/terminate": {
-            "post": operation("terminateSourceCleaningDispatchRun", "app.run", model="EditingDispatchRunTerminationRequest", write=True),
+            "post": operation(
+                "terminateSourceCleaningDispatchRun",
+                "app.run",
+                model="EditingDispatchRunTerminationRequest",
+                write=True,
+            ),
         },
         "/api/v1/speech-optimization-dispatch-runs/{runId}/terminate": {
-            "post": operation("terminateSpeechOptimizationDispatchRun", "app.run", model="EditingDispatchRunTerminationRequest", write=True),
+            "post": operation(
+                "terminateSpeechOptimizationDispatchRun",
+                "app.run",
+                model="EditingDispatchRunTerminationRequest",
+                write=True,
+            ),
         },
         "/api/v1/dispatch-runs/{runId}/preview": {
-            "get": operation("getDispatchPreview", "app.read", parameters=[
-                query("batch_ordinal", {"type": "integer", "minimum": 1}),
-                query("offset", {"type": "integer", "minimum": 0, "default": 0}),
-                query("limit", {"type": "integer", "minimum": 1, "maximum": 100, "default": 20}),
-            ]),
+            "get": operation(
+                "getDispatchPreview",
+                "app.read",
+                parameters=[
+                    query("batch_ordinal", {"type": "integer", "minimum": 1}),
+                    query("offset", {"type": "integer", "minimum": 0, "default": 0}),
+                    query(
+                        "limit", {"type": "integer", "minimum": 1, "maximum": 100, "default": 20}
+                    ),
+                ],
+            ),
         },
     }

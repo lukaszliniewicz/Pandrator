@@ -97,13 +97,9 @@ def _session_workspace_id(
     session: Session, session_id: str, *, workspace_id: str | None = None
 ) -> str:
     try:
-        return settings_workspace_id(
-            session, session_id=session_id, workspace_id=workspace_id
-        )
+        return settings_workspace_id(session, session_id=session_id, workspace_id=workspace_id)
     except ValueError as error:
-        if session.scalar(
-            select(SessionRecord.id).where(SessionRecord.id == session_id)
-        ) is None:
+        if session.scalar(select(SessionRecord.id).where(SessionRecord.id == session_id)) is None:
             raise KeyError(session_id) from error
         raise
 
@@ -153,9 +149,7 @@ def migrate_legacy_subtitle_settings(
         actual_workspace_id = (
             _session_workspace_id(session, session_id, workspace_id=workspace_id)
             if session_id is not None
-            else settings_workspace_id(
-                session, workspace_id=workspace_id
-            )
+            else settings_workspace_id(session, workspace_id=workspace_id)
         )
     except Exception:
         session.rollback()
@@ -163,9 +157,7 @@ def migrate_legacy_subtitle_settings(
     record = (
         session.get(SessionSetting, (session_id, "subtitles"))
         if session_id is not None
-        else workspace_setting_in_workspace(
-            session, actual_workspace_id, "defaults.subtitles"
-        )
+        else workspace_setting_in_workspace(session, actual_workspace_id, "defaults.subtitles")
     )
     stored = dict(record.value_json or {}) if record else {}
     migrated = {**legacy, **stored}
@@ -173,7 +165,9 @@ def migrate_legacy_subtitle_settings(
         return
     if record is None:
         record = (
-            SessionSetting(session_id=session_id, section="subtitles", value_json=migrated, revision=1)
+            SessionSetting(
+                session_id=session_id, section="subtitles", value_json=migrated, revision=1
+            )
             if session_id is not None
             else WorkspaceSetting(
                 workspace_id=actual_workspace_id,
@@ -185,7 +179,12 @@ def migrate_legacy_subtitle_settings(
         session.add(record)
     else:
         history = (
-            SessionSettingHistory(session_id=session_id, section="subtitles", value_json=stored, revision=record.revision)
+            SessionSettingHistory(
+                session_id=session_id,
+                section="subtitles",
+                value_json=stored,
+                revision=record.revision,
+            )
             if session_id is not None
             else WorkspaceSettingHistory(
                 workspace_id=actual_workspace_id,
@@ -202,7 +201,9 @@ def migrate_legacy_subtitle_settings(
 
 
 def subtitle_settings_provenance(
-    snapshot: dict[str, Any], *, structured: dict[str, Any] | None = None,
+    snapshot: dict[str, Any],
+    *,
+    structured: dict[str, Any] | None = None,
     flat: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Trace only finalizer settings through the actual resolution layers."""
@@ -223,12 +224,14 @@ def subtitle_settings_provenance(
         causes = [
             {"field": key, "origin": fields[key]["origin"]}
             for key in ("max_chars_per_line", "max_cps")
-            if key in explicit and explicit[key] is not None
+            if key in explicit
+            and explicit[key] is not None
             and explicit[key] != BUILTIN_DEFAULTS["subtitles"][key]
         ]
         if causes:
             fields["language_defaults"] = {
-                "origin": "derived_from_custom_limits", "supplied": False,
+                "origin": "derived_from_custom_limits",
+                "supplied": False,
                 "causes": causes,
             }
     for origin, values, runtime in (
@@ -247,7 +250,8 @@ def subtitle_settings_provenance(
         ]
         if flag not in values and causes:
             fields["language_defaults"] = {
-                "origin": "derived_from_custom_limits", "supplied": False,
+                "origin": "derived_from_custom_limits",
+                "supplied": False,
                 "causes": causes,
             }
     return {"fields": fields}
@@ -371,48 +375,45 @@ def _setting_layer(value: Mapping[str, Any] | None) -> dict[str, Any]:
     }
 
 
-_VIDEO_FILE_OUTPUT_KEYS = frozenset({
-    "subtitle_mode",
-    "video_transcode",
-    "video_tail_extension_policy",
-    "burn_video_encoder",
-    "burn_video_resolution",
-    "burn_video_quality",
-    "burn_video_speed",
-    "burn_audio_codec",
-    "burn_audio_bitrate",
-})
-_SOURCE_AUDIO_OUTPUT_KEYS = frozenset({
-    "audio_mode",
-    "mix_source_gain_db",
-    "mix_voice_gain_db",
-    "mix_voice_lufs",
-    "mix_ducking",
-    "mix_attack_ms",
-    "mix_release_ms",
-})
+_VIDEO_FILE_OUTPUT_KEYS = frozenset(
+    {
+        "subtitle_mode",
+        "video_transcode",
+        "video_tail_extension_policy",
+        "burn_video_encoder",
+        "burn_video_resolution",
+        "burn_video_quality",
+        "burn_video_speed",
+        "burn_audio_codec",
+        "burn_audio_bitrate",
+    }
+)
+_SOURCE_AUDIO_OUTPUT_KEYS = frozenset(
+    {
+        "audio_mode",
+        "mix_source_gain_db",
+        "mix_voice_gain_db",
+        "mix_voice_lufs",
+        "mix_ducking",
+        "mix_attack_ms",
+        "mix_release_ms",
+    }
+)
 
 
-def _output_keys_without_use(
-    context: Mapping[str, Any], export_mode: object
-) -> frozenset[str]:
+def _output_keys_without_use(context: Mapping[str, Any], export_mode: object) -> frozenset[str]:
     """The project's own output choices that its recording and target leave unused."""
 
     renders_video = (
-        bool(context["has_source_video"])
-        and str(export_mode or "media").lower() == "media"
+        bool(context["has_source_video"]) and str(export_mode or "media").lower() == "media"
     )
-    unused = (
-        frozenset({"format", "bitrate"}) if renders_video else _VIDEO_FILE_OUTPUT_KEYS
-    )
+    unused = frozenset({"format", "bitrate"}) if renders_video else _VIDEO_FILE_OUTPUT_KEYS
     if not context["has_source_audio"]:
         unused |= _SOURCE_AUDIO_OUTPUT_KEYS
     return unused
 
 
-def _stt_provider_record(
-    connection_value: Mapping[str, Any], engine: str
-) -> dict[str, Any] | None:
+def _stt_provider_record(connection_value: Mapping[str, Any], engine: str) -> dict[str, Any] | None:
     selected = next(
         (
             item
@@ -492,8 +493,13 @@ def _speech_layers(
     layers: list[dict[str, Any]] = [
         dict(layer or {})
         for layer in (
-            builtin, global_value, connection_value, {},
-            session_context, override_value, run_override,
+            builtin,
+            global_value,
+            connection_value,
+            {},
+            session_context,
+            override_value,
+            run_override,
         )
     ]
     if section == "tts":
@@ -575,9 +581,7 @@ def _tts_service_defaults(
     if not isinstance(model_language_defaults, dict):
         model_language_defaults = {}
     language = (
-        str(effective.get("language") or effective.get("target_language") or "")
-        .strip()
-        .lower()
+        str(effective.get("language") or effective.get("target_language") or "").strip().lower()
     )
     if selected_id == "kokoro":
         language = tts_handler.normalize_kokoro_language_code(language)
@@ -806,16 +810,23 @@ class WorkspaceSettingsService:
             if subtitle_tracks:
                 display_revision = session.scalar(
                     select(GenerationPlanRevision)
-                    .join(GenerationPlan, GenerationPlan.active_revision_id == GenerationPlanRevision.id)
+                    .join(
+                        GenerationPlan,
+                        GenerationPlan.active_revision_id == GenerationPlanRevision.id,
+                    )
                     .where(GenerationPlan.session_id == session_record.id)
                 )
                 if display_revision is not None:
-                    display_id = str((display_revision.settings_json or {}).get("_source_artifact_id") or "")
+                    display_id = str(
+                        (display_revision.settings_json or {}).get("_source_artifact_id") or ""
+                    )
                     pinned_ids = {item["artifact_id"] for item in subtitle_tracks}
                     if display_id not in pinned_ids and display_id:
                         speech_source = session.get(Artifact, display_id)
                         if speech_source is not None and speech_source.role == "tts_optimized":
-                            display_id = str((speech_source.metadata_json or {}).get("source_artifact_id") or "")
+                            display_id = str(
+                                (speech_source.metadata_json or {}).get("source_artifact_id") or ""
+                            )
                     if display_id in pinned_ids:
                         subtitle_display_revision = {
                             "revision_id": display_revision.id,
@@ -829,7 +840,9 @@ class WorkspaceSettingsService:
             "source_mime_type": source_mime_type,
             "source_artifact_id": source_artifact.id if source_artifact else None,
             "source_content_hash": source_artifact.content_hash if source_artifact else None,
-            "source_revision_id": (source_artifact.metadata_json or {}).get("revision_id") if source_artifact else None,
+            "source_revision_id": (source_artifact.metadata_json or {}).get("revision_id")
+            if source_artifact
+            else None,
             "source_resolution": source_resolution,
             "has_source_video": has_source_video,
             "has_source_audio": has_source_audio,
@@ -963,21 +976,16 @@ class WorkspaceSettingsService:
             raise KeyError(session_id)
         outcome = session.get(OutcomePlan, session_id)
         outcome_value = (
-            outcome.value_json
-            if outcome and isinstance(outcome.value_json, dict)
-            else {}
+            outcome.value_json if outcome and isinstance(outcome.value_json, dict) else {}
         )
         return _SettingsReadContext(
             session_id=session_id,
             workspace_id=workspace_id,
             session_record=session_record,
             workspace_defaults={
-                record.key.removeprefix("defaults."): record
-                for record in default_records
+                record.key.removeprefix("defaults."): record for record in default_records
             },
-            session_overrides={
-                record.section: record for record in override_records
-            },
+            session_overrides={record.section: record for record in override_records},
             outcome_value=outcome_value,
         )
 
@@ -995,8 +1003,7 @@ class WorkspaceSettingsService:
         """Resolve one section inside an already validated workspace."""
         section = cls._validate_section(section)
         if _read_context is not None and (
-            _read_context.session_id != session_id
-            or _read_context.workspace_id != workspace_id
+            _read_context.session_id != session_id or _read_context.workspace_id != workspace_id
         ):
             raise ValueError(
                 "Settings read context does not match the requested session and workspace."
@@ -1047,10 +1054,12 @@ class WorkspaceSettingsService:
             legacy_global = read_context.workspace_defaults.get("stt")
             legacy_override = read_context.session_overrides.get("stt")
             _, global_subtitles = split_legacy_stt_settings(
-                dict(legacy_global.value_json or {}) if legacy_global else {}, reject_conflicts=False,
+                dict(legacy_global.value_json or {}) if legacy_global else {},
+                reject_conflicts=False,
             )
             _, override_subtitles = split_legacy_stt_settings(
-                dict(legacy_override.value_json or {}) if legacy_override else {}, reject_conflicts=False,
+                dict(legacy_override.value_json or {}) if legacy_override else {},
+                reject_conflicts=False,
             )
             global_value = {**global_subtitles, **global_value}
             override_value = {**override_subtitles, **override_value}
@@ -1059,9 +1068,7 @@ class WorkspaceSettingsService:
         if read_context is None:
             outcome = session.get(OutcomePlan, session_id)
             outcome_value = (
-                outcome.value_json
-                if outcome and isinstance(outcome.value_json, dict)
-                else {}
+                outcome.value_json if outcome and isinstance(outcome.value_json, dict) else {}
             )
         else:
             outcome_value = read_context.outcome_value
@@ -1073,16 +1080,12 @@ class WorkspaceSettingsService:
             if read_context is not None:
                 if read_context.generation_input is None:
                     read_context.generation_input = (
-                        "translation"
-                        if _has_current_translation(session, session_id)
-                        else "source"
+                        "translation" if _has_current_translation(session, session_id) else "source"
                     )
                 generation_input = read_context.generation_input
             else:
                 generation_input = (
-                    "translation"
-                    if _has_current_translation(session, session_id)
-                    else "source"
+                    "translation" if _has_current_translation(session, session_id) else "source"
                 )
         speech_language = (
             target_language
@@ -1155,9 +1158,7 @@ class WorkspaceSettingsService:
                     "export_mode": "media",
                     "audio_mode": "preserve",
                     "subtitle_selection": "source",
-                    "subtitle_mode": (
-                        "soft" if output_context["has_source_video"] else "none"
-                    ),
+                    "subtitle_mode": ("soft" if output_context["has_source_video"] else "none"),
                 }
             elif session_record.workflow_kind == "voiceover":
                 subtitle_first = bool(
@@ -1214,7 +1215,8 @@ class WorkspaceSettingsService:
             # snapshots may adopt automatic language profiles without a DB rewrite.
             explicit = {**global_value, **override_value}
             if "language_defaults" not in explicit and any(
-                key in explicit and explicit[key] is not None
+                key in explicit
+                and explicit[key] is not None
                 and explicit[key] != BUILTIN_DEFAULTS["subtitles"][key]
                 for key in ("max_chars_per_line", "max_cps")
             ):
@@ -1343,8 +1345,7 @@ class WorkspaceSettingsService:
                 _read_context=read_context,
             )
             if target_language or any(
-                translation[layer].get("target_language")
-                for layer in ("global", "override")
+                translation[layer].get("target_language") for layer in ("global", "override")
             ):
                 target_language = str(translation["effective"].get("target_language") or "")
             target_language_origin = "effective_translation_settings"
@@ -1353,13 +1354,19 @@ class WorkspaceSettingsService:
             result["subtitle_settings_provenance"] = provenance
             result["subtitle_profiles"] = {
                 "source": subtitle_profile(
-                    runtime, provenance, language=source_language,
+                    runtime,
+                    provenance,
+                    language=source_language,
                     language_origin="session_source_language",
                 ),
                 "target": subtitle_profile(
-                    runtime, provenance, language=target_language,
+                    runtime,
+                    provenance,
+                    language=target_language,
                     language_origin=target_language_origin,
-                ) if target_language else None,
+                )
+                if target_language
+                else None,
             }
             result["subtitle_profile_scope"] = "source_target_alternatives"
             # Resolve previews using the same finalizer as export, even while
@@ -1367,13 +1374,19 @@ class WorkspaceSettingsService:
             automatic_runtime = {**runtime, "subtitle_language_defaults": True}
             result["subtitle_automatic_profiles"] = {
                 "source": subtitle_profile(
-                    automatic_runtime, provenance, language=source_language,
+                    automatic_runtime,
+                    provenance,
+                    language=source_language,
                     language_origin="session_source_language",
                 ),
                 "target": subtitle_profile(
-                    automatic_runtime, provenance, language=target_language,
+                    automatic_runtime,
+                    provenance,
+                    language=target_language,
                     language_origin=target_language_origin,
-                ) if target_language else None,
+                )
+                if target_language
+                else None,
             }
         return result
 
@@ -1576,7 +1589,12 @@ class WorkspaceSettingsService:
             validate_stt_settings(value)
             # Keep recognized aliases until the write migrates them in the same
             # transaction. Unknown old fields remain in the merged override.
-            value.update({RUNTIME_SETTING_ALIASES["subtitles"][key]: item for key, item in submitted_subtitles.items()})
+            value.update(
+                {
+                    RUNTIME_SETTING_ALIASES["subtitles"][key]: item
+                    for key, item in submitted_subtitles.items()
+                }
+            )
             existing = normalize_stt_engine_aliases(
                 existing if isinstance(existing, dict) else {},
                 reject_conflicts=False,
@@ -1624,7 +1642,9 @@ class WorkspaceSettingsService:
         before = self._guest_section(session, session_id, section)
         value = dict(value)
         if session_record.status == "purging":
-            raise RevisionConflict("Session deletion has started; its settings can no longer change.")
+            raise RevisionConflict(
+                "Session deletion has started; its settings can no longer change."
+            )
         if section == "translation":
             value.pop("source_artifact_id", None)
         if section == "audio":
@@ -1646,7 +1666,8 @@ class WorkspaceSettingsService:
             )
             stored = session.get(SessionSetting, (session_id, section))
             previous_stt, previous_subtitles = split_legacy_stt_settings(
-                dict(stored.value_json or {}) if stored else {}, reject_conflicts=False,
+                dict(stored.value_json or {}) if stored else {},
+                reject_conflicts=False,
             )
             if not _stt_fields_validated:
                 validate_stt_replacement(value, previous_stt)
@@ -1677,14 +1698,10 @@ class WorkspaceSettingsService:
 
             unknown = set(value) - set(SOURCE_PASSAGE_DEFAULTS)
             if unknown:
-                raise ValueError(
-                    f"Unknown source_passages keys: {sorted(unknown)}"
-                )
+                raise ValueError(f"Unknown source_passages keys: {sorted(unknown)}")
             # PUT replaces the override, including {} to restore inheritance.
             # Validate the effective candidate without storing inherited values.
-            snapshot = self._get_in_workspace(
-                session, session_id, section, workspace_id
-            )
+            snapshot = self._get_in_workspace(session, session_id, section, workspace_id)
             candidate = {
                 **snapshot["builtin"],
                 **snapshot["global"],
@@ -1734,9 +1751,7 @@ class WorkspaceSettingsService:
             }
         if record is None:
             if expected_revision != 0:
-                raise RevisionConflict(
-                    "Session settings were created in another client."
-                )
+                raise RevisionConflict("Session settings were created in another client.")
             record = SessionSetting(
                 session_id=session_id,
                 section=section,
@@ -1850,8 +1865,10 @@ class WorkspaceSettingsService:
             current_tts = snapshots["tts"]
             current_tts["override"] = candidate
             current_tts["effective"] = _merge(
-                current_tts["builtin"], current_tts["global"],
-                current_tts.get("session_context", {}), candidate,
+                current_tts["builtin"],
+                current_tts["global"],
+                current_tts.get("session_context", {}),
+                candidate,
             )
             # The layers no longer describe the candidate, so its origin report
             # is dropped rather than left naming the stored selection.
@@ -1861,7 +1878,8 @@ class WorkspaceSettingsService:
             section: _merge(
                 snapshots[section]["effective"],
                 normalize_subtitle_limit_override(override.get(section, {}))
-                if section == "subtitles" else override.get(section, {}),
+                if section == "subtitles"
+                else override.get(section, {}),
             )
             for section in requested
         }
@@ -1898,9 +1916,7 @@ class WorkspaceSettingsService:
                 resolved["tts"].update(
                     kept_speech_model(session, session_id, resolved["tts"], selected)
                 )
-                for key, value in _tts_service_defaults(
-                    resolved["tts"], selected
-                ).items():
+                for key, value in _tts_service_defaults(resolved["tts"], selected).items():
                     if value:
                         resolved["tts"][key] = value
                 if resolved["tts"].get("model") and "xtts_model" in resolved["tts"]:

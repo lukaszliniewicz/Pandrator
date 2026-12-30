@@ -60,9 +60,7 @@ def selection_case(tmp_path: Path) -> Iterator[SelectionCase]:
         clients = (app.test_client(), app.test_client())
         authenticated_headers: list[dict[str, str]] = []
         for client in clients:
-            response = client.post(
-                "/api/v1/auth/bootstrap", json={"token": bootstrap.issue()}
-            )
+            response = client.post("/api/v1/auth/bootstrap", json={"token": bootstrap.issue()})
             assert response.status_code == 200, _json_object(response)
             csrf = _json_object(response)["csrf_token"]
             assert isinstance(csrf, str)
@@ -86,9 +84,7 @@ def selection_case(tmp_path: Path) -> Iterator[SelectionCase]:
             )
             artifact_ids.append(artifact.id)
             artifact_paths.append(path)
-        history_response = clients[0].get(
-            f"/api/v1/sessions/{session_id}/stages/correct/artifacts"
-        )
+        history_response = clients[0].get(f"/api/v1/sessions/{session_id}/stages/correct/artifacts")
         assert history_response.status_code == 200, _json_object(history_response)
         history = _json_object(history_response)
         revision = history["revision"]
@@ -114,9 +110,7 @@ def _rows(database: Database, table: FromClause) -> list[dict[str, object]]:
         return [dict(row) for row in db_session.execute(statement).mappings()]
 
 
-def _race(
-    case: SelectionCase, monkeypatch: pytest.MonkeyPatch, *, clear_second: bool
-) -> None:
+def _race(case: SelectionCase, monkeypatch: pytest.MonkeyPatch, *, clear_second: bool) -> None:
     before_artifacts = _rows(case.database, Artifact.__table__)
     before_edges = _rows(case.database, ArtifactEdge.__table__)
     before_selections = _rows(case.database, SessionStageSelection.__table__)

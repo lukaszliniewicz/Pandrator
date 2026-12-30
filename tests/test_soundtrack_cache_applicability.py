@@ -44,11 +44,7 @@ class SoundtrackCacheApplicabilityTests(unittest.TestCase):
 
         def operation_dir(_session_id: str, stage_key: str) -> Path:
             self.operation_count += 1
-            destination = (
-                self.session_dir
-                / "stage-runs"
-                / f"{stage_key}-{self.operation_count}"
-            )
+            destination = self.session_dir / "stage-runs" / f"{stage_key}-{self.operation_count}"
             destination.mkdir(parents=True)
             return destination
 

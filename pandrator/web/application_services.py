@@ -139,16 +139,19 @@ class ApplicationServices:
             if stt_preferences["configured"]:
                 with database.immediate_session() as settings_session:
                     workspace_id = settings_workspace_id(settings_session)
-                    if workspace_setting_in_workspace(settings_session, workspace_id, "defaults.stt") is None:
+                    if (
+                        workspace_setting_in_workspace(
+                            settings_session, workspace_id, "defaults.stt"
+                        )
+                        is None
+                    ):
                         settings_session.add(
                             WorkspaceSetting(
                                 workspace_id=workspace_id,
                                 key="defaults.stt",
                                 value_json={
                                     "stt_engine": "auto",
-                                    "stt_model_quantization": stt_preferences[
-                                        "quantization"
-                                    ],
+                                    "stt_model_quantization": stt_preferences["quantization"],
                                 },
                             )
                         )
@@ -156,9 +159,7 @@ class ApplicationServices:
             auth = AuthService(database)
             automation_enrollment = AutomationEnrollmentService(database, auth)
             login_throttle = LoginThrottle()
-            account_login_throttle = LoginThrottle(
-                max_attempts=20, initial_block_seconds=30
-            )
+            account_login_throttle = LoginThrottle(max_attempts=20, initial_block_seconds=30)
             capabilities = CapabilityService(
                 paths,
                 ttl_seconds=capability_ttl_seconds,
@@ -307,7 +308,9 @@ class ApplicationServices:
                 sound_resolution=sound_resolution,
                 global_settings=GlobalSettingsService(database, paths),
                 agent_runs=AgentRunCommands(database, jobs, artifacts),
-                subtitle_mutations=SubtitleReviewMutationService(database, idempotency, subtitle_review),
+                subtitle_mutations=SubtitleReviewMutationService(
+                    database, idempotency, subtitle_review
+                ),
                 workflows=workflows,
                 workflow_plans=workflow_plans,
                 workflow_handlers=workflow_handlers,

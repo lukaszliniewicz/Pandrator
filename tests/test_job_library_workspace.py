@@ -102,9 +102,7 @@ def library_case(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         # team is reached through the real owner membership and request scope.
         for identifier in (workspace_id, other_workspace_id):
             session.add(
-                WorkspaceMembership(
-                    workspace_id=identifier, user_id=owner.id, role="owner"
-                )
+                WorkspaceMembership(workspace_id=identifier, user_id=owner.id, role="owner")
             )
     monkeypatch.setattr(jobs_module, "ensure_app_job_allowed", lambda _path: None)
 

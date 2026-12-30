@@ -266,12 +266,8 @@ def _reusable_take_metadata(case, db, branch, segment, **metadata):
         identity_for_storage,
     )
 
-    snapshot, _ = case.services.workspace_settings.resolve_in_session(
-        db, branch["session_id"]
-    )
-    identity = identity_for_storage(
-        AudioIdentityContext(db, snapshot).for_segment(segment)
-    )
+    snapshot, _ = case.services.workspace_settings.resolve_in_session(db, branch["session_id"])
+    identity = identity_for_storage(AudioIdentityContext(db, snapshot).for_segment(segment))
     return {**metadata, IDENTITY_KEY: identity}
 
 
@@ -416,8 +412,7 @@ def test_plan_source_compatibility_agrees_across_status_readiness_start_and_run(
                     _subtitle_plan_state(db, branch["session_id"], retimed.id, "")
             else:
                 assert (
-                    _subtitle_plan_state(db, branch["session_id"], retimed.id, "")[1]
-                    == revision_id
+                    _subtitle_plan_state(db, branch["session_id"], retimed.id, "")[1] == revision_id
                 )
         operation = preview(
             case,
@@ -825,7 +820,9 @@ def test_subtitle_export_needs_translation_but_no_audio_and_uses_plural_receipts
     assert operation["eligible_count"] == 3
     assert all(child["preview"]["execution_mode"] == "direct" for child in operation["children"])
     started = execute(case, operation)
-    worker = Worker(case.services.jobs, "bulk-subtitle-export-test", case.services.workflow_handlers.handlers())
+    worker = Worker(
+        case.services.jobs, "bulk-subtitle-export-test", case.services.workflow_handlers.handlers()
+    )
     for _child in started["children"]:
         assert worker.run_once()
     for child in started["children"]:
@@ -1044,12 +1041,8 @@ def test_subtitle_export_for_a_mixed_voiceover_reads_as_completed(case):
     with case.database.session() as db:
         job = db.get(m.Job, started["children"][0]["job_id"])
         assert job.status == "succeeded", job.error_message
-        assert (
-            db.get(m.Artifact, translation.id).state == "current"
-        )
-        exported = db.get(
-            m.Artifact, (job.result_json or {}).get("artifact_ids", [None])[0]
-        )
+        assert db.get(m.Artifact, translation.id).state == "current"
+        exported = db.get(m.Artifact, (job.result_json or {}).get("artifact_ids", [None])[0])
         assert exported is not None and exported.role.startswith("export_subtitle_")
     result = case.operations.get(
         started["id"], principal=case.principal, target_identity=case.target
@@ -1125,9 +1118,7 @@ def test_finished_export_receipt_does_not_walk_its_ancestry(case):
     shallow = count_selects()
     extra_ancestors = []
     for index in range(30):
-        extra_ancestors.append(
-            artifact(case, branch, role=f"generation_take_{index}").id
-        )
+        extra_ancestors.append(artifact(case, branch, role=f"generation_take_{index}").id)
     with case.database.immediate_session() as db:
         for index, parent_id in enumerate(extra_ancestors):
             child_id = (
@@ -1450,9 +1441,7 @@ def _refresh_execute(case, headers, operation, key=None, accepted=None):
             {
                 value
                 for child in operation["children"]
-                for value in child.get("preview", {}).get(
-                    "required_confirmations", []
-                )
+                for value in child.get("preview", {}).get("required_confirmations", [])
             }
         )
     return case.client.post(
@@ -1544,9 +1533,7 @@ def test_refresh_outputs_refusals_order_override_records_and_s7_outputs(case):
     unnamed = _refresh_preview(
         case,
         headers,
-        _refresh_body(
-            case, branch, translated, override_hold_ids=[hold["id"]], override_note="  "
-        ),
+        _refresh_body(case, branch, translated, override_hold_ids=[hold["id"]], override_note="  "),
     )
     assert unnamed.status_code == 409
     assert unnamed.get_json()["error"]["code"] == "review_hold_active"
@@ -1723,9 +1710,7 @@ def test_refresh_video_tail_policy_ask_refuses_dub_video_preview(case, monkeypat
     revision_id, translated = reviewed_plan(case, branch, reviewed=True)
     with case.database.session() as db:
         segment = db.scalar(
-            select(m.GenerationSegment).where(
-                m.GenerationSegment.plan_revision_id == revision_id
-            )
+            select(m.GenerationSegment).where(m.GenerationSegment.plan_revision_id == revision_id)
         )
         assert segment is not None
         segment_id = segment.id
@@ -1734,9 +1719,7 @@ def test_refresh_video_tail_policy_ask_refuses_dub_video_preview(case, monkeypat
         audio_settings = case.services.workspace_settings.get_in_session(
             db, branch["session_id"], "audio"
         )["effective"]
-        take_metadata = _reusable_take_metadata(
-            case, db, branch, segment, duration_ms=5_000
-        )
+        take_metadata = _reusable_take_metadata(case, db, branch, segment, duration_ms=5_000)
     session_dir.mkdir(parents=True, exist_ok=True)
     take_path = session_dir / "cached-take.wav"
     take_path.write_bytes(b"RIFF cached take")
@@ -1796,9 +1779,7 @@ def test_refresh_video_tail_policy_ask_refuses_dub_video_preview(case, monkeypat
     asset = case.services.source_library.ensure_for_artifact(
         video_artifact.id, display_name="video.mp4", kind="mp4"
     )
-    case.services.source_library.attach(
-        branch["session_id"], asset.id, role="media"
-    )
+    case.services.source_library.attach(branch["session_id"], asset.id, role="media")
     monkeypatch.setattr(
         "pandrator.web.soundtrack_export.probe_soundtrack_media",
         lambda *args, **kwargs: {
@@ -1886,9 +1867,7 @@ def test_refresh_audio_mode_is_explicit_in_preview_and_job(case, monkeypatch):
         effective["audio_mode"] = selected_mode["audio_mode"]
         return {**snapshot, "effective": effective}
 
-    monkeypatch.setattr(
-        case.services.workspace_settings, "get_in_session", output_with_mode
-    )
+    monkeypatch.setattr(case.services.workspace_settings, "get_in_session", output_with_mode)
     mixed_operation = None
     for configured, expected in (
         ("preserve", "dubbing_only"),
@@ -1973,9 +1952,7 @@ def test_refresh_hold_between_preview_and_execute_blocks_child_with_holds(case):
     assert started.status_code == 202, started.get_json()
     result = started.get_json()
     assert result["children"][0]["state"] == "blocked", result["children"][0]
-    assert [hold["label"] for hold in result["children"][0]["holds"]] == [
-        "Late refresh hold"
-    ]
+    assert [hold["label"] for hold in result["children"][0]["holds"]] == ["Late refresh hold"]
     assert result["children"][0]["reason"]
     assert result["children"][1]["state"] == "queued"
     assert len([job for job in jobs(case) if job.kind == "outputs.refresh"]) == 1
@@ -2113,18 +2090,14 @@ def test_refresh_retry_preview_filters_expected_translations_to_surviving_branch
     )
     assert retried.status_code == 201, retried.get_json()
     retried_body = retried.get_json()
-    assert [child["branch_id"] for child in retried_body["children"]] == [
-        selected[1]["id"]
-    ]
+    assert [child["branch_id"] for child in retried_body["children"]] == [selected[1]["id"]]
 
 
 def test_refresh_execute_requires_disclosed_external_provider_confirmations(case):
     branch = case.branches[0]
     _revision_id, translated = reviewed_plan(case, branch, reviewed=True)
     _token_record, headers = _refresh_headers(case)
-    body = _refresh_body(
-        case, branch, translated, outputs=["subtitles"]
-    )
+    body = _refresh_body(case, branch, translated, outputs=["subtitles"])
     preview_response = _refresh_preview(case, headers, body)
     assert preview_response.status_code == 201, preview_response.get_json()
     operation = preview_response.get_json()
@@ -2133,9 +2106,7 @@ def test_refresh_execute_requires_disclosed_external_provider_confirmations(case
         "external_provider",
         "estimated_cost_unknown",
     ]
-    assert any(
-        item["section"] == "tts" for item in child["preview"]["selected_providers"]
-    )
+    assert any(item["section"] == "tts" for item in child["preview"]["selected_providers"])
     refused = _refresh_execute(case, headers, operation, accepted=[])
     assert refused.status_code == 409, refused.get_json()
     assert refused.get_json()["error"]["code"] == "confirmation_required"
@@ -2251,9 +2222,7 @@ def test_refresh_timing_only_translation_stamps_captured_translation_lineage(cas
             assert exported.metadata_json["source_translation_revision"] == 2
 
 
-def test_zero_generation_refresh_exports_its_new_assembly_and_stales_superseded(
-    case, monkeypatch
-):
+def test_zero_generation_refresh_exports_its_new_assembly_and_stales_superseded(case, monkeypatch):
     from pandrator.web.workflow_output_context import publish_output
 
     branch = case.branches[0]
@@ -2274,9 +2243,7 @@ def test_zero_generation_refresh_exports_its_new_assembly_and_stales_superseded(
     asset = case.services.source_library.ensure_for_artifact(
         video_artifact.id, display_name="video.mp4", kind="mp4"
     )
-    case.services.source_library.attach(
-        branch["session_id"], asset.id, role="media"
-    )
+    case.services.source_library.attach(branch["session_id"], asset.id, role="media")
     monkeypatch.setattr(
         "pandrator.web.soundtrack_export.probe_soundtrack_media",
         lambda *args, **kwargs: {
@@ -2435,9 +2402,7 @@ def _attach_video_media(case, branch, monkeypatch, *, duration=100.0):
     asset = case.services.source_library.ensure_for_artifact(
         video_artifact.id, display_name="video.mp4", kind="mp4"
     )
-    case.services.source_library.attach(
-        branch["session_id"], asset.id, role="media"
-    )
+    case.services.source_library.attach(branch["session_id"], asset.id, role="media")
     monkeypatch.setattr(
         "pandrator.web.soundtrack_export.probe_soundtrack_media",
         lambda *args, **kwargs: {
@@ -2623,21 +2588,12 @@ def test_refresh_preview_discloses_provider_from_selection_snapshot(case, monkey
     assert response.status_code == 201, response.get_json()
     assert changed == [True]
     child = response.get_json()["children"][0]
-    tts = next(
-        item
-        for item in child["preview"]["selected_providers"]
-        if item["section"] == "tts"
-    )
+    tts = next(item for item in child["preview"]["selected_providers"] if item["section"] == "tts")
     assert tts["model"] == "gemini-2.5-flash-tts"
-    assert any(
-        key.startswith("service:tts:")
-        for key in child["preview"]["resource_locks"]
-    )
+    assert any(key.startswith("service:tts:") for key in child["preview"]["resource_locks"])
 
 
-def test_refresh_video_tail_projection_ignores_silence_the_assembler_trims(
-    case, monkeypatch
-):
+def test_refresh_video_tail_projection_ignores_silence_the_assembler_trims(case, monkeypatch):
     branch = case.branches[0]
     _voiceover_branch(case, branch)
     translated, source_revision_id, signatures = _timed_translation(
@@ -2673,17 +2629,13 @@ def test_refresh_video_tail_projection_ignores_silence_the_assembler_trims(
     revision_id = plan["active_revision_id"]
     with case.database.session() as db:
         segment = db.scalar(
-            select(m.GenerationSegment).where(
-                m.GenerationSegment.plan_revision_id == revision_id
-            )
+            select(m.GenerationSegment).where(m.GenerationSegment.plan_revision_id == revision_id)
         )
         assert segment is not None
         segment_id = segment.id
         record = db.get(m.SessionRecord, branch["session_id"])
         session_dir = case.services.paths.sessions / record.storage_key
-        take_metadata = _reusable_take_metadata(
-            case, db, branch, segment, duration_ms=10000
-        )
+        take_metadata = _reusable_take_metadata(case, db, branch, segment, duration_ms=10000)
     session_dir.mkdir(parents=True, exist_ok=True)
     take_path = session_dir / "long-take.wav"
     take_path.write_bytes(b"RIFF fake wav")
@@ -2736,9 +2688,7 @@ def test_refresh_video_tail_projection_ignores_silence_the_assembler_trims(
     assert refused.get_json()["error"]["code"] == "video_tail_decision_required"
 
 
-def test_refresh_video_tail_reuses_cached_duration_only_for_current_takes(
-    case, monkeypatch
-):
+def test_refresh_video_tail_reuses_cached_duration_only_for_current_takes(case, monkeypatch):
     from pandrator.web.workspace import OUTPUT_ASSEMBLY_ALGORITHM_VERSION
 
     branch = case.branches[0]
@@ -2757,9 +2707,7 @@ def test_refresh_video_tail_reuses_cached_duration_only_for_current_takes(
     revision_id = plan["active_revision_id"]
     with case.database.session() as db:
         segment = db.scalar(
-            select(m.GenerationSegment).where(
-                m.GenerationSegment.plan_revision_id == revision_id
-            )
+            select(m.GenerationSegment).where(m.GenerationSegment.plan_revision_id == revision_id)
         )
         assert segment is not None
         segment_id = segment.id
@@ -2769,12 +2717,8 @@ def test_refresh_video_tail_reuses_cached_duration_only_for_current_takes(
         audio_settings = case.services.workspace_settings.get_in_session(
             db, branch["session_id"], "audio"
         )["effective"]
-        long_metadata = _reusable_take_metadata(
-            case, db, branch, segment, duration_ms=10000
-        )
-        short_metadata = _reusable_take_metadata(
-            case, db, branch, segment, duration_ms=2000
-        )
+        long_metadata = _reusable_take_metadata(case, db, branch, segment, duration_ms=10000)
+        short_metadata = _reusable_take_metadata(case, db, branch, segment, duration_ms=2000)
     session_dir.mkdir(parents=True, exist_ok=True)
     long_path = session_dir / "long.wav"
     long_path.write_bytes(b"RIFF long take")
@@ -2897,9 +2841,7 @@ def test_refresh_video_tail_reuses_cached_duration_only_for_current_takes(
     assert after.status_code == 201, after.get_json()
 
 
-def test_storage_deferred_refresh_resumes_from_completed_inline_generation(
-    case, monkeypatch
-):
+def test_storage_deferred_refresh_resumes_from_completed_inline_generation(case, monkeypatch):
     from pandrator.web import workflow_output_assembly
     from pandrator.web.storage_admission import StoragePressure
 
@@ -2966,9 +2908,7 @@ def test_storage_deferred_refresh_resumes_from_completed_inline_generation(
         assert deferred.error_code == "storage_pressure"
         assert len(synthesized) == 1
         with case.database.session() as db:
-            run = db.scalar(
-                select(m.GenerationRun).where(m.GenerationRun.job_id == refresh_job.id)
-            )
+            run = db.scalar(select(m.GenerationRun).where(m.GenerationRun.job_id == refresh_job.id))
             assert run is not None and run.status == "completed"
             assert (deferred.result_json or {}).get("refresh_generation_run_id") == run.id
         with case.database.immediate_session() as db:
@@ -2985,11 +2925,7 @@ def test_storage_deferred_refresh_resumes_from_completed_inline_generation(
     assert len(synthesized) == 1
     with case.database.session() as db:
         runs = list(
-            db.scalars(
-                select(m.GenerationRun).where(
-                    m.GenerationRun.job_id == refresh_job.id
-                )
-            )
+            db.scalars(select(m.GenerationRun).where(m.GenerationRun.job_id == refresh_job.id))
         )
         assert len(runs) == 1
         assemblies = list(
@@ -3024,9 +2960,7 @@ def test_refresh_dub_video_requires_a_video_target(case, monkeypatch):
     asset = case.services.source_library.ensure_for_artifact(
         target_artifact.id, display_name="target.wav", kind="wav"
     )
-    case.services.source_library.attach(
-        branch["session_id"], asset.id, role="media"
-    )
+    case.services.source_library.attach(branch["session_id"], asset.id, role="media")
     _token_record, headers = _refresh_headers(case)
     refused = _refresh_preview(
         case,
@@ -3039,9 +2973,7 @@ def test_refresh_dub_video_requires_a_video_target(case, monkeypatch):
     assert "video" in error["message"].lower()
 
 
-def test_refresh_dub_video_rejects_standalone_audio_as_video_output(
-    case, monkeypatch
-):
+def test_refresh_dub_video_rejects_standalone_audio_as_video_output(case, monkeypatch):
     from pandrator.web.workflow_output_context import publish_output
 
     branch = case.branches[0]
@@ -3147,15 +3079,11 @@ def _attach_media_file(case, branch, *, filename, kind="mp4", content=b"fake med
     asset = case.services.source_library.ensure_for_artifact(
         artifact.id, display_name=filename, kind=kind
     )
-    case.services.source_library.attach(
-        branch["session_id"], asset.id, role="media"
-    )
+    case.services.source_library.attach(branch["session_id"], asset.id, role="media")
     return artifact
 
 
-def test_refresh_dub_video_probes_both_media_stream_cases_before_synthesis(
-    case, monkeypatch
-):
+def test_refresh_dub_video_probes_both_media_stream_cases_before_synthesis(case, monkeypatch):
     from pandrator.web import soundtrack_export
     from pandrator.web.workflow_output_context import publish_output
 
@@ -3277,17 +3205,13 @@ def test_refresh_video_tail_waits_for_a_scheduled_replacement_duration(case, mon
     revision_id, translated = reviewed_plan(case, branch, reviewed=True)
     with case.database.session() as db:
         segment = db.scalar(
-            select(m.GenerationSegment).where(
-                m.GenerationSegment.plan_revision_id == revision_id
-            )
+            select(m.GenerationSegment).where(m.GenerationSegment.plan_revision_id == revision_id)
         )
         assert segment is not None
         segment_id = segment.id
         record = db.get(m.SessionRecord, branch["session_id"])
         session_dir = case.services.paths.sessions / record.storage_key
-        take_metadata = _reusable_take_metadata(
-            case, db, branch, segment, duration_ms=10_000
-        )
+        take_metadata = _reusable_take_metadata(case, db, branch, segment, duration_ms=10_000)
     session_dir.mkdir(parents=True, exist_ok=True)
     take_path = session_dir / "stale-replacement.wav"
     take_path.write_bytes(b"RIFF stale replacement take")
@@ -3399,9 +3323,7 @@ def test_refresh_video_tail_projection_batches_take_and_artifact_reads(case):
             )
     counts = {"takes": 0, "artifacts": 0}
 
-    def count_tables(
-        _connection, _cursor, statement, _parameters, _context, _executemany
-    ):
+    def count_tables(_connection, _cursor, statement, _parameters, _context, _executemany):
         lowered = statement.lower()
         if "from audio_takes" in lowered:
             counts["takes"] += 1
@@ -3493,9 +3415,7 @@ def test_refresh_worker_reports_structured_hold_error_after_claim(case, monkeypa
     assert child["holds"][0]["label"] == "Late worker hold"
 
 
-def test_refresh_resume_rejects_settings_changed_after_completed_generation(
-    case, monkeypatch
-):
+def test_refresh_resume_rejects_settings_changed_after_completed_generation(case, monkeypatch):
     from pandrator.web import workflow_output_assembly
     from pandrator.web.storage_admission import StoragePressure
     from pandrator.web.workflow_output_context import publish_output
@@ -3729,9 +3649,7 @@ def test_refresh_resume_reuses_published_video_and_retries_subtitles(
         case.services.workflow_handlers.handlers(),
     )
     with (
-        patch.object(
-            workflow_export, "reserve_output_space", side_effect=reserve_then_wait
-        ),
+        patch.object(workflow_export, "reserve_output_space", side_effect=reserve_then_wait),
         patch.object(
             case.services.workflow_handlers.tts_providers,
             "synthesize",
@@ -3767,9 +3685,7 @@ def test_refresh_resume_reuses_published_video_and_retries_subtitles(
         row = db.get(m.Job, refresh_job.id)
         row.available_at = m.utcnow() - timedelta(seconds=1)
     with (
-        patch.object(
-            workflow_export, "reserve_output_space", side_effect=reserve_then_wait
-        ),
+        patch.object(workflow_export, "reserve_output_space", side_effect=reserve_then_wait),
         patch.object(
             case.services.workflow_handlers.tts_providers,
             "synthesize",
@@ -3906,16 +3822,22 @@ def test_inline_staging_requires_the_live_parent_lease(case):
         current_job_lease.reset(token)
         generation_service.cleanup_prepared_start(prepared)
     with case.database.session() as db:
-        assert db.scalar(
-            select(func.count()).select_from(m.GenerationRun).where(
-                m.GenerationRun.job_id == parent.id
+        assert (
+            db.scalar(
+                select(func.count())
+                .select_from(m.GenerationRun)
+                .where(m.GenerationRun.job_id == parent.id)
             )
-        ) == 0
-        assert db.scalar(
-            select(func.count()).select_from(m.OutputAssembly).where(
-                m.OutputAssembly.job_id == parent.id
+            == 0
+        )
+        assert (
+            db.scalar(
+                select(func.count())
+                .select_from(m.OutputAssembly)
+                .where(m.OutputAssembly.job_id == parent.id)
             )
-        ) == 0
+            == 0
+        )
 
 
 def _receipt_stamp_setup(case):
@@ -3951,9 +3873,7 @@ def _receipt_stamp_setup(case):
     )
 
 
-def test_refresh_execute_probes_video_target_before_writer_transaction(
-    case, monkeypatch
-):
+def test_refresh_execute_probes_video_target_before_writer_transaction(case, monkeypatch):
     from pandrator.web import soundtrack_export
 
     branch = case.branches[0]
@@ -3973,9 +3893,7 @@ def test_refresh_execute_probes_video_target_before_writer_transaction(
                 writer_free.append(False)
             finally:
                 connection.close()
-            _attach_media_file(
-                case, branch, filename="video2.mp4", content=b"other media"
-            )
+            _attach_media_file(case, branch, filename="video2.mp4", content=b"other media")
         return {
             "has_video": True,
             "video_duration": 100.0,
@@ -4045,13 +3963,9 @@ def test_refresh_preview_captures_settings_from_one_snapshot(case, monkeypatch):
                 _edit_global_output_audio_mode(case, session_id, "mixed")
         return result
 
-    monkeypatch.setattr(
-        WorkspaceSettingsService, "resolve_in_session", resolve_then_edit
-    )
+    monkeypatch.setattr(WorkspaceSettingsService, "resolve_in_session", resolve_then_edit)
     _token_record, headers = _refresh_headers(case)
-    preview = _refresh_preview(
-        case, headers, _refresh_body(case, branch, translated)
-    )
+    preview = _refresh_preview(case, headers, _refresh_body(case, branch, translated))
     assert preview.status_code == 201, preview.get_json()
     assert len(edited) >= 2
     operation = preview.get_json()
@@ -4098,9 +4012,7 @@ def test_refresh_export_receipt_requires_live_lease(case):
         with case.database.immediate_session() as db:
             row = db.get(m.Job, setup.job.id)
             row.lease_generation -= 1
-        assert _stamp_refresh_export_outputs(setup.handler, **call) == [
-            setup.published.id
-        ]
+        assert _stamp_refresh_export_outputs(setup.handler, **call) == [setup.published.id]
         with case.database.session() as db:
             artifact_row = db.get(m.Artifact, setup.published.id)
             assert artifact_row.metadata_json["operation_id"] == "operation-1"
@@ -4215,9 +4127,9 @@ def test_refresh_assembly_uses_validated_settings_snapshot(case, monkeypatch):
     assert edited == [True]
     assert synthesized == ["speech"]
     assert (
-        case.services.workspace_settings.get(branch["session_id"], "output")[
-            "effective"
-        ]["language"]
+        case.services.workspace_settings.get(branch["session_id"], "output")["effective"][
+            "language"
+        ]
         == "de"
     )
     with case.database.session() as db:
@@ -4373,17 +4285,13 @@ def test_generate_preview_counts_missing_blocks_and_all_mode_rebuilds(case):
     revision_id, _translated = reviewed_plan(case, branch, reviewed=True)
     with case.database.session() as db:
         segment = db.scalar(
-            select(m.GenerationSegment).where(
-                m.GenerationSegment.plan_revision_id == revision_id
-            )
+            select(m.GenerationSegment).where(m.GenerationSegment.plan_revision_id == revision_id)
         )
         assert segment is not None
         segment_id = segment.id
         record = db.get(m.SessionRecord, branch["session_id"])
         session_dir = case.services.paths.sessions / record.storage_key
-        take_metadata = _reusable_take_metadata(
-            case, db, branch, segment, duration_ms=5_000
-        )
+        take_metadata = _reusable_take_metadata(case, db, branch, segment, duration_ms=5_000)
     session_dir.mkdir(parents=True, exist_ok=True)
     take_path = session_dir / "existing-take.wav"
     take_path.write_bytes(b"RIFF existing take")
@@ -4408,18 +4316,21 @@ def test_generate_preview_counts_missing_blocks_and_all_mode_rebuilds(case):
             )
         )
 
-    with patch.object(case.services.generation, "prepare_start", side_effect=AssertionError("No provider call")):
+    with patch.object(
+        case.services.generation, "prepare_start", side_effect=AssertionError("No provider call")
+    ):
         finished = preview(case, "generate", branches=[branch], key="generate-finished")
         assert finished["eligible_count"] == 0
         assert finished["children"][0]["state"] == "existing"
         assert finished["children"][0]["preview"]["blocks_total"] == 1
         assert finished["children"][0]["preview"]["blocks_to_generate"] == 0
-        assert execute(case, finished, key="generate-finished-execute")["children"][0]["state"] == "existing"
+        assert (
+            execute(case, finished, key="generate-finished-execute")["children"][0]["state"]
+            == "existing"
+        )
     assert jobs(case) == []
 
-    all_again = preview(
-        case, "generate", branches=[branch], mode="all", key="generate-all"
-    )
+    all_again = preview(case, "generate", branches=[branch], mode="all", key="generate-all")
     assert all_again["eligible_count"] == 1
     assert all_again["children"][0]["preview"]["mode"] == "all"
     assert all_again["children"][0]["preview"]["blocks_to_generate"] == 1

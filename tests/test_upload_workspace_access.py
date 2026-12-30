@@ -56,7 +56,10 @@ class UploadCase:
     private_project: str
 
     def actor(
-        self, name: str, *, scopes: frozenset[str] = SCOPES,
+        self,
+        name: str,
+        *,
+        scopes: frozenset[str] = SCOPES,
         project_only: bool = False,
     ) -> UserActor:
         if name == "viewer":
@@ -69,15 +72,20 @@ class UploadCase:
                 workspaces.add(self.team)
             resources = CredentialResources(workspace_ids=frozenset(workspaces))
         token, _ = AuthService(self.database).create_api_token(
-            "Disposable upload credential", user_id=self.users[name], scopes=scopes,
+            "Disposable upload credential",
+            user_id=self.users[name],
+            scopes=scopes,
             resource_grants=resources,
         )
         assert token.user_id is not None and token.user_auth_revision is not None
         assert token.subject is not None and token.principal_kind == "api_token"
         return UserActor(
-            user_id=token.user_id, auth_revision=token.user_auth_revision,
-            subject=token.subject, principal_kind=token.principal_kind,
-            scopes=scopes, token_id=token.id,
+            user_id=token.user_id,
+            auth_revision=token.user_auth_revision,
+            subject=token.subject,
+            principal_kind=token.principal_kind,
+            scopes=scopes,
+            token_id=token.id,
         )
 
     def lose_access(self, actor: UserActor, reason: str) -> None:
@@ -93,10 +101,16 @@ class UploadCase:
 
     def publish(self, staged: Path, **kwargs: Any) -> dict[str, Any]:
         return upload_publication.publish_multipart_upload(
-            staged, filename="synthetic.txt", original_filename="synthetic.txt",
-            session_id=kwargs.pop("session_id", None), purpose=kwargs.pop("purpose", "source"),
-            database=self.database, paths=self.paths, artifacts=self.service.artifacts,
-            sources=self.service.sources, **kwargs,
+            staged,
+            filename="synthetic.txt",
+            original_filename="synthetic.txt",
+            session_id=kwargs.pop("session_id", None),
+            purpose=kwargs.pop("purpose", "source"),
+            database=self.database,
+            paths=self.paths,
+            artifacts=self.service.artifacts,
+            sources=self.service.sources,
+            **kwargs,
         )
 
 
@@ -114,8 +128,12 @@ def upload_case(tmp_path: Path) -> Iterator[UploadCase]:
         users["owner"] = owner.personal_owner_user_id
         personal["owner"] = owner.id
         for name in ("member", "peer", "viewer", "foreign", "foreign_admin"):
-            user = User(id=new_id(), display_name=name, is_active=True,
-                        is_instance_admin=name == "foreign_admin")
+            user = User(
+                id=new_id(),
+                display_name=name,
+                is_active=True,
+                is_instance_admin=name == "foreign_admin",
+            )
             unit.add(user)
             unit.flush()
             users[name] = user.id
@@ -130,22 +148,36 @@ def upload_case(tmp_path: Path) -> Iterator[UploadCase]:
         unit.flush()
         team_id = team.id
         for name in ("owner", "member", "peer"):
-            unit.add(WorkspaceMembership(
-                workspace_id=team_id, user_id=users[name],
-                role="owner" if name == "owner" else "member",
-            ))
+            unit.add(
+                WorkspaceMembership(
+                    workspace_id=team_id,
+                    user_id=users[name],
+                    role="owner" if name == "owner" else "member",
+                )
+            )
     sessions = SessionService(database)
     team_root = sessions.create("Upload project", workspace_id=team_id)
     private = sessions.create("Private viewed project")
     with database.immediate_session() as unit:
-        unit.add(ProjectMembership(
-            project_id=private.project_id, user_id=users["viewer"], role="viewer",
-        ))
+        unit.add(
+            ProjectMembership(
+                project_id=private.project_id,
+                user_id=users["viewer"],
+                role="viewer",
+            )
+        )
     try:
         yield UploadCase(
-            database, paths, ChunkUploadService(database, paths, artifacts, sources),
-            users, personal, team_id, team_root.id, team_root.project_id,
-            private.id, private.project_id,
+            database,
+            paths,
+            ChunkUploadService(database, paths, artifacts, sources),
+            users,
+            personal,
+            team_id,
+            team_root.id,
+            team_root.project_id,
+            private.id,
+            private.project_id,
         )
     finally:
         database.dispose()
@@ -202,11 +234,19 @@ def test_actual_personal_team_and_project_only_creation(upload_case: UploadCase)
 
 @pytest.mark.parametrize("credential", ["viewer", "readonly"])
 def test_read_status_cannot_write_or_replay_before_effects(
-    upload_case: UploadCase, monkeypatch: pytest.MonkeyPatch, credential: str,
+    upload_case: UploadCase,
+    monkeypatch: pytest.MonkeyPatch,
+    credential: str,
 ) -> None:
     case = upload_case
-    identifier = _initialize(case, session_id=case.private_session if credential == "viewer" else case.team_session)
-    actor = case.actor("viewer") if credential == "viewer" else case.actor("member", scopes=frozenset({"app.read"}))
+    identifier = _initialize(
+        case, session_id=case.private_session if credential == "viewer" else case.team_session
+    )
+    actor = (
+        case.actor("viewer")
+        if credential == "viewer"
+        else case.actor("member", scopes=frozenset({"app.read"}))
+    )
     monkeypatch.setattr(uploads, "upload_activity", _forbidden)
     monkeypatch.setattr(uploads, "managed_upload_directory", _forbidden)
     stream = io.BytesIO(b"abc")
@@ -224,7 +264,8 @@ def test_read_status_cannot_write_or_replay_before_effects(
 
 @pytest.mark.parametrize("name", ["foreign", "foreign_admin"])
 def test_foreign_accounts_denied_before_upload_body(
-    upload_case: UploadCase, name: str,
+    upload_case: UploadCase,
+    name: str,
 ) -> None:
     case = upload_case
     identifier = _initialize(case, workspace_id=case.team)
@@ -235,7 +276,9 @@ def test_foreign_accounts_denied_before_upload_body(
     _no_body(statements)
 
 
-def test_same_workspace_member_management_and_selector_intersection(upload_case: UploadCase) -> None:
+def test_same_workspace_member_management_and_selector_intersection(
+    upload_case: UploadCase,
+) -> None:
     case = upload_case
     with execution_actor_scope(case.actor("member")):
         identifier = _initialize(case, session_id=case.team_session)
@@ -258,7 +301,8 @@ def test_same_workspace_member_management_and_selector_intersection(upload_case:
 
 @pytest.mark.parametrize("reason", ["membership", "revoked"])
 def test_chunk_writer_reproof_preserves_previous_chunk(
-    upload_case: UploadCase, reason: str,
+    upload_case: UploadCase,
+    reason: str,
 ) -> None:
     case = upload_case
     actor = case.actor("member")
@@ -286,7 +330,9 @@ def test_chunk_writer_reproof_preserves_previous_chunk(
 
 @pytest.mark.parametrize("reason", ["membership", "revoked"])
 def test_completion_writer_loss_preserves_chunks_and_has_no_publication(
-    upload_case: UploadCase, monkeypatch: pytest.MonkeyPatch, reason: str,
+    upload_case: UploadCase,
+    monkeypatch: pytest.MonkeyPatch,
+    reason: str,
 ) -> None:
     case = upload_case
     actor = case.actor("member")
@@ -313,7 +359,8 @@ def test_completion_writer_loss_preserves_chunks_and_has_no_publication(
 
 
 def test_committed_cleanup_survives_role_loss_but_new_replay_denies(
-    upload_case: UploadCase, monkeypatch: pytest.MonkeyPatch,
+    upload_case: UploadCase,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     case = upload_case
     actor = case.actor("member")
@@ -353,7 +400,8 @@ def test_committed_cleanup_survives_role_loss_but_new_replay_denies(
 
 
 def test_completed_receipt_requires_current_write_scope(
-    upload_case: UploadCase, monkeypatch: pytest.MonkeyPatch,
+    upload_case: UploadCase,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     case = upload_case
     identifier = _initialize(case, workspace_id=case.team)
@@ -375,7 +423,9 @@ def test_bulk_maintenance_and_none_compatibility(upload_case: UploadCase) -> Non
     assert not any("upload_sessions" in statement for statement in statements)
     with case.database.session() as unit, _sql(case) as statements:
         assert require_upload_lookup_workspace(unit, identifier) is None
-        assert require_upload_lookup_workspace(unit, identifier, workspace_id=case.team) == case.team
+        assert (
+            require_upload_lookup_workspace(unit, identifier, workspace_id=case.team) == case.team
+        )
         require_upload_maintenance_access(unit)
     assert statements == []
     with execution_actor_scope(HostActor("pandrator-cli")):
@@ -388,7 +438,9 @@ def test_bulk_maintenance_and_none_compatibility(upload_case: UploadCase) -> Non
 
 @pytest.mark.parametrize("name", ["foreign", "foreign_admin", "viewer"])
 def test_multipart_denied_before_hash_or_link(
-    upload_case: UploadCase, monkeypatch: pytest.MonkeyPatch, name: str,
+    upload_case: UploadCase,
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
 ) -> None:
     case = upload_case
     staged = case.paths.temporary / "staged.txt"
@@ -403,7 +455,9 @@ def test_multipart_denied_before_hash_or_link(
 
 @pytest.mark.parametrize("purpose,bound", [("source", False), ("source", True), ("cover", True)])
 def test_multipart_publication_uses_actual_personal_or_project_only_scope(
-    upload_case: UploadCase, purpose: str, bound: bool,
+    upload_case: UploadCase,
+    purpose: str,
+    bound: bool,
 ) -> None:
     case = upload_case
     staged = case.paths.temporary / "staged.txt"
@@ -411,7 +465,9 @@ def test_multipart_publication_uses_actual_personal_or_project_only_scope(
     actor = case.actor("member", project_only=bound)
     with execution_actor_scope(actor):
         result = case.publish(
-            staged, session_id=case.team_session if bound else None, purpose=purpose,
+            staged,
+            session_id=case.team_session if bound else None,
+            purpose=purpose,
         )
     with case.database.session() as unit:
         artifact = unit.get_one(Artifact, result["artifact_id"])
@@ -420,7 +476,10 @@ def test_multipart_publication_uses_actual_personal_or_project_only_scope(
         assert artifact.role == ("cover" if purpose == "cover" else "upload")
         assert case.paths.managed_path(artifact.relative_path).read_bytes() == b"abc"
         if purpose == "source":
-            assert unit.get_one(SourceAsset, result["source_asset_id"]).workspace_id == artifact.workspace_id
+            assert (
+                unit.get_one(SourceAsset, result["source_asset_id"]).workspace_id
+                == artifact.workspace_id
+            )
         else:
             assert result["source_asset_id"] is None
     assert staged.read_bytes() == b"abc"
@@ -428,7 +487,10 @@ def test_multipart_publication_uses_actual_personal_or_project_only_scope(
 
 @pytest.mark.parametrize("purpose,reason", [("source", "membership"), ("cover", "revoked")])
 def test_multipart_copy_writer_loss_cleans_only_attempt(
-    upload_case: UploadCase, monkeypatch: pytest.MonkeyPatch, purpose: str, reason: str,
+    upload_case: UploadCase,
+    monkeypatch: pytest.MonkeyPatch,
+    purpose: str,
+    reason: str,
 ) -> None:
     case = upload_case
     actor = case.actor("member")
@@ -458,7 +520,8 @@ def test_multipart_copy_writer_loss_cleans_only_attempt(
 
 @pytest.mark.parametrize("reason", ["disabled", "reset"])
 def test_user_lifetime_reproof_precedes_private_status(
-    upload_case: UploadCase, reason: str,
+    upload_case: UploadCase,
+    reason: str,
 ) -> None:
     case = upload_case
     actor = case.actor("member")
@@ -478,8 +541,11 @@ def test_proved_lease_accepts_admitted_expiry_but_rejects_revocation(
     queue = JobQueue(case.database)
     with execution_actor_scope(actor):
         queued = queue.enqueue(
-            "noop", {}, workspace_id=case.team,
-            project_id=case.team_project, session_id=case.team_session,
+            "noop",
+            {},
+            workspace_id=case.team,
+            project_id=case.team_project,
+            session_id=case.team_session,
         )
     claimed = queue.claim("upload-authority-worker", lease_seconds=300)
     assert claimed is not None and claimed.id == queued.id
@@ -488,10 +554,13 @@ def test_proved_lease_accepts_admitted_expiry_but_rejects_revocation(
     with execution_actor_scope(actor):
         with pytest.raises(AccessDenied):
             _initialize(case, session_id=case.team_session)
-        lease = current_job_lease.set({
-            "job_id": claimed.id, "owner_id": "upload-authority-worker",
-            "lease_generation": claimed.lease_generation,
-        })
+        lease = current_job_lease.set(
+            {
+                "job_id": claimed.id,
+                "owner_id": "upload-authority-worker",
+                "lease_generation": claimed.lease_generation,
+            }
+        )
         try:
             identifier = _initialize(case, session_id=case.team_session)
             case.service.write_chunk(identifier, 0, io.BytesIO(b"abc"))

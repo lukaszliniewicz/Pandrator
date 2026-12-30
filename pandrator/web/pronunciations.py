@@ -100,7 +100,9 @@ def validate_respelling(value: object) -> str:
             previous_was_letter = False
             for character in syllable:
                 category = unicodedata.category(character)
-                if category == "Ll" or unicode_regex.fullmatch(r"[\p{Hiragana}\p{Katakana}\p{Hangul}ー]", character):
+                if category == "Ll" or unicode_regex.fullmatch(
+                    r"[\p{Hiragana}\p{Katakana}\p{Hangul}ー]", character
+                ):
                     previous_was_letter = True
                 elif category in _COMBINING_MARK_CATEGORIES and previous_was_letter:
                     continue
@@ -130,7 +132,10 @@ def _bounded_pattern(term: str) -> str:
 
 
 def _bounded_contains(text: str, term: str) -> bool:
-    return unicode_regex.search(_bounded_pattern(term), text, flags=unicode_regex.IGNORECASE) is not None
+    return (
+        unicode_regex.search(_bounded_pattern(term), text, flags=unicode_regex.IGNORECASE)
+        is not None
+    )
 
 
 def apply_reviewed_pronunciations(
@@ -171,10 +176,7 @@ def apply_reviewed_pronunciations(
         candidates,
         key=lambda item: (-(item[1] - item[0]), item[2], item[0]),
     ):
-        if any(
-            start < other_end and end > other_start
-            for other_start, other_end in occupied
-        ):
+        if any(start < other_end and end > other_start for other_start, other_end in occupied):
             continue
         occupied.append((start, end))
         selected.append((start, end, replacement))
@@ -197,9 +199,14 @@ class PronunciationCandidate:
 
 _Candidate = TypeVar("_Candidate", PronunciationEntry, PronunciationCandidate)
 
+
 def _matching_pronunciations(
-    entries: Sequence[_Candidate], text: str, *, session_id: str | None,
-    normalized_language: str, normalized_backend: str,
+    entries: Sequence[_Candidate],
+    text: str,
+    *,
+    session_id: str | None,
+    normalized_language: str,
+    normalized_backend: str,
 ) -> list[_Candidate]:
     ranked = sorted(
         entries,
@@ -274,14 +281,10 @@ class PronunciationLibrary:
             session_id = None
         status = str(values.get("status") or "reviewed").strip().lower()
         if status not in VALID_STATUSES:
-            raise ValueError(
-                "Pronunciation status must be proposed, reviewed, or disabled."
-            )
+            raise ValueError("Pronunciation status must be proposed, reviewed, or disabled.")
         alphabet = str(values.get("alphabet") or "respelling").strip().lower()
         if alphabet not in VALID_ALPHABETS:
-            raise ValueError(
-                "Only the structured respelling alphabet is currently supported."
-            )
+            raise ValueError("Only the structured respelling alphabet is currently supported.")
         notes = str(values.get("notes") or "").strip() or None
         return {
             "scope": scope,
@@ -295,9 +298,7 @@ class PronunciationLibrary:
             "status": status,
             "source": str(values.get("source") or "manual").strip().lower() or "manual",
             "notes": notes,
-            "metadata_json": dict(
-                values.get("metadata") or values.get("metadata_json") or {}
-            ),
+            "metadata_json": dict(values.get("metadata") or values.get("metadata_json") or {}),
         }
 
     @staticmethod
@@ -317,9 +318,7 @@ class PronunciationLibrary:
         if values["session_id"] is None:
             statement = statement.where(PronunciationEntry.session_id.is_(None))
         else:
-            statement = statement.where(
-                PronunciationEntry.session_id == values["session_id"]
-            )
+            statement = statement.where(PronunciationEntry.session_id == values["session_id"])
         if excluding_id:
             statement = statement.where(PronunciationEntry.id != excluding_id)
         return session.scalar(statement)
@@ -370,11 +369,15 @@ class PronunciationLibrary:
                     return []
                 if session_owner.workspace_id != selected.workspace_id:
                     return []
-            statement = select(PronunciationEntry).order_by(
-                PronunciationEntry.status != "proposed",
-                PronunciationEntry.updated_at.desc(),
-                PronunciationEntry.source_form,
-            ).where(PronunciationEntry.workspace_id == selected.workspace_id)
+            statement = (
+                select(PronunciationEntry)
+                .order_by(
+                    PronunciationEntry.status != "proposed",
+                    PronunciationEntry.updated_at.desc(),
+                    PronunciationEntry.source_form,
+                )
+                .where(PronunciationEntry.workspace_id == selected.workspace_id)
+            )
             if query.strip():
                 pattern = f"%{query.strip()}%"
                 statement = statement.where(
@@ -389,20 +392,12 @@ class PronunciationLibrary:
                     PronunciationEntry.language == normalize_language(language)
                 )
             if status.strip():
-                statement = statement.where(
-                    PronunciationEntry.status == status.strip().lower()
-                )
+                statement = statement.where(PronunciationEntry.status == status.strip().lower())
             if scope.strip():
-                statement = statement.where(
-                    PronunciationEntry.scope == scope.strip().lower()
-                )
+                statement = statement.where(PronunciationEntry.scope == scope.strip().lower())
             if selected_session_id:
-                statement = statement.where(
-                    PronunciationEntry.session_id == selected_session_id
-                )
-            entries = list(
-                session.scalars(statement.limit(max(1, min(limit, 1000)))).all()
-            )
+                statement = statement.where(PronunciationEntry.session_id == selected_session_id)
+            entries = list(session.scalars(statement.limit(max(1, min(limit, 1000)))).all())
             for item in entries:
                 pronunciation_ownership(session, item, require_writable=False)
             session_ids = {item.session_id for item in entries if item.session_id}
@@ -425,8 +420,7 @@ class PronunciationLibrary:
                 self.payload(
                     item,
                     session_name=(
-                        session_names.get(item.session_id)
-                        if item.session_id is not None else None
+                        session_names.get(item.session_id) if item.session_id is not None else None
                     ),
                 )
                 for item in entries
@@ -544,48 +538,87 @@ class PronunciationLibrary:
             session.delete(entry)
 
     def resolve(
-        self, text: str, *, session_id: str | None, language: str,
-        backend: str = "*", workspace_id: str | None = None,
+        self,
+        text: str,
+        *,
+        session_id: str | None,
+        language: str,
+        backend: str = "*",
+        workspace_id: str | None = None,
     ) -> list[dict[str, Any]]:
         """Resolve reviewed entries with session overrides winning over global ones."""
         with self.database.session() as session:
             entries = self._reviewed_entries_in_session(
-                session, session_id=session_id, language=language,
-                backend=backend, workspace_id=workspace_id,
+                session,
+                session_id=session_id,
+                language=language,
+                backend=backend,
+                workspace_id=workspace_id,
             )
-        return [self.payload(item) for item in _matching_pronunciations(
-            entries, text, session_id=session_id,
-            normalized_language=normalize_language(language),
-            normalized_backend=normalize_backend(backend),
-        )]
+        return [
+            self.payload(item)
+            for item in _matching_pronunciations(
+                entries,
+                text,
+                session_id=session_id,
+                normalized_language=normalize_language(language),
+                normalized_backend=normalize_backend(backend),
+            )
+        ]
 
     def _reviewed_entries_in_session(
-        self, session: Session, *, session_id: str | None, language: str,
-        backend: str = "*", workspace_id: str | None = None,
+        self,
+        session: Session,
+        *,
+        session_id: str | None,
+        language: str,
+        backend: str = "*",
+        workspace_id: str | None = None,
         predicate: ColumnElement[bool] | None = None,
     ) -> list[PronunciationEntry]:
         return _reviewed_entries_in_session(
-            session, session_id=session_id, language=language, backend=backend,
-            workspace_id=workspace_id, predicate=predicate,
+            session,
+            session_id=session_id,
+            language=language,
+            backend=backend,
+            workspace_id=workspace_id,
+            predicate=predicate,
         )
 
     def reviewed_candidates_in_session(
-        self, session: Session, *, session_id: str | None, language: str,
-        backend: str = "*", workspace_id: str | None = None,
+        self,
+        session: Session,
+        *,
+        session_id: str | None,
+        language: str,
+        backend: str = "*",
+        workspace_id: str | None = None,
         predicate: ColumnElement[bool] | None = None,
     ) -> list[PronunciationCandidate]:
         return _reviewed_candidates_in_session(
-            session, session_id=session_id, language=language, backend=backend,
-            workspace_id=workspace_id, predicate=predicate,
+            session,
+            session_id=session_id,
+            language=language,
+            backend=backend,
+            workspace_id=workspace_id,
+            predicate=predicate,
         )
 
     def match_reviewed_candidates(
-        self, candidates: Sequence[PronunciationCandidate], text: str, *,
-        session_id: str | None, language: str, backend: str = "*",
+        self,
+        candidates: Sequence[PronunciationCandidate],
+        text: str,
+        *,
+        session_id: str | None,
+        language: str,
+        backend: str = "*",
     ) -> list[dict[str, Any]]:
         return _match_reviewed_candidates(
-            candidates, text, session_id=session_id,
-            language=language, backend=backend,
+            candidates,
+            text,
+            session_id=session_id,
+            language=language,
+            backend=backend,
         )
 
     def propose(
@@ -600,13 +633,15 @@ class PronunciationLibrary:
         workspace_id: str | None = None,
     ) -> dict[str, Any]:
         values = self._proposal_values(
-            session_id=session_id, source_form=source_form, phonetic=phonetic,
-            language=language, backend=backend, metadata=metadata,
+            session_id=session_id,
+            source_form=source_form,
+            phonetic=phonetic,
+            language=language,
+            backend=backend,
+            metadata=metadata,
         )
         with self.database.immediate_session() as session:
-            return self._propose_values_in_session(
-                session, values, workspace_id=workspace_id
-            )
+            return self._propose_values_in_session(session, values, workspace_id=workspace_id)
 
     def propose_in_session(
         self,
@@ -621,16 +656,24 @@ class PronunciationLibrary:
         workspace_id: str | None = None,
     ) -> dict[str, Any]:
         values = self._proposal_values(
-            session_id=session_id, source_form=source_form, phonetic=phonetic,
-            language=language, backend=backend, metadata=metadata,
+            session_id=session_id,
+            source_form=source_form,
+            phonetic=phonetic,
+            language=language,
+            backend=backend,
+            metadata=metadata,
         )
-        return self._propose_values_in_session(
-            session, values, workspace_id=workspace_id
-        )
+        return self._propose_values_in_session(session, values, workspace_id=workspace_id)
 
     def _proposal_values(
-        self, *, session_id: str, source_form: str, phonetic: str,
-        language: str, backend: str, metadata: dict[str, Any] | None,
+        self,
+        *,
+        session_id: str,
+        source_form: str,
+        phonetic: str,
+        language: str,
+        backend: str,
+        metadata: dict[str, Any] | None,
     ) -> dict[str, Any]:
         return self._normalized_values(
             {
@@ -647,7 +690,11 @@ class PronunciationLibrary:
         )
 
     def _propose_values_in_session(
-        self, session: Session, values: dict[str, Any], *, workspace_id: str | None,
+        self,
+        session: Session,
+        values: dict[str, Any],
+        *,
+        workspace_id: str | None,
     ) -> dict[str, Any]:
         owner = pronunciation_creation_ownership(
             session,
@@ -669,8 +716,12 @@ class PronunciationLibrary:
 
 
 def _reviewed_entries_in_session(
-    session: Session, *, session_id: str | None, language: str,
-    backend: str = "*", workspace_id: str | None = None,
+    session: Session,
+    *,
+    session_id: str | None,
+    language: str,
+    backend: str = "*",
+    workspace_id: str | None = None,
     predicate: ColumnElement[bool] | None = None,
 ) -> list[PronunciationEntry]:
     normalized_language = normalize_language(language)
@@ -696,12 +747,8 @@ def _reviewed_entries_in_session(
                 PronunciationEntry.workspace_id == owner.workspace_id,
                 PronunciationEntry.status == "reviewed",
                 scope_filter,
-                PronunciationEntry.language.in_(
-                    tuple(dict.fromkeys((normalized_language, "und")))
-                ),
-                PronunciationEntry.backend.in_(
-                    tuple(dict.fromkeys((normalized_backend, "*")))
-                ),
+                PronunciationEntry.language.in_(tuple(dict.fromkeys((normalized_language, "und")))),
+                PronunciationEntry.backend.in_(tuple(dict.fromkeys((normalized_backend, "*")))),
             )
         ).all()
     )
@@ -720,25 +767,45 @@ def _reviewed_candidates_in_session(
     predicate: ColumnElement[bool] | None = None,
 ) -> list[PronunciationCandidate]:
     entries = _reviewed_entries_in_session(
-        session, session_id=session_id, language=language, backend=backend,
-        workspace_id=workspace_id, predicate=predicate,
+        session,
+        session_id=session_id,
+        language=language,
+        backend=backend,
+        workspace_id=workspace_id,
+        predicate=predicate,
     )
-    return [PronunciationCandidate(
-        source_form=entry.source_form, normalized_form=entry.normalized_form,
-        language=entry.language, backend=entry.backend, session_id=entry.session_id,
-        updated_at=entry.updated_at, payload=deepcopy(PronunciationLibrary.payload(entry)),
-    ) for entry in entries]
+    return [
+        PronunciationCandidate(
+            source_form=entry.source_form,
+            normalized_form=entry.normalized_form,
+            language=entry.language,
+            backend=entry.backend,
+            session_id=entry.session_id,
+            updated_at=entry.updated_at,
+            payload=deepcopy(PronunciationLibrary.payload(entry)),
+        )
+        for entry in entries
+    ]
 
 
 def _match_reviewed_candidates(
-    candidates: Sequence[PronunciationCandidate], text: str, *,
-    session_id: str | None, language: str, backend: str = "*",
+    candidates: Sequence[PronunciationCandidate],
+    text: str,
+    *,
+    session_id: str | None,
+    language: str,
+    backend: str = "*",
 ) -> list[dict[str, Any]]:
-    return [deepcopy(item.payload) for item in _matching_pronunciations(
-        candidates, text, session_id=session_id,
-        normalized_language=normalize_language(language),
-        normalized_backend=normalize_backend(backend),
-    )]
+    return [
+        deepcopy(item.payload)
+        for item in _matching_pronunciations(
+            candidates,
+            text,
+            session_id=session_id,
+            normalized_language=normalize_language(language),
+            normalized_backend=normalize_backend(backend),
+        )
+    ]
 
 
 class ReviewedPronunciationCache:
@@ -754,16 +821,19 @@ class ReviewedPronunciationCache:
         self.session_id = session_id
         self._candidates: dict[tuple[str, str], list[PronunciationCandidate]] = {}
 
-    def resolve(
-        self, text: str, *, language: str, backend: str = "*"
-    ) -> list[dict[str, Any]]:
+    def resolve(self, text: str, *, language: str, backend: str = "*") -> list[dict[str, Any]]:
         key = (normalize_language(language), normalize_backend(backend))
         if key not in self._candidates:
             self._candidates[key] = _reviewed_candidates_in_session(
                 self.session,
-                session_id=self.session_id, language=language, backend=backend,
+                session_id=self.session_id,
+                language=language,
+                backend=backend,
             )
         return _match_reviewed_candidates(
-            self._candidates[key], text, session_id=self.session_id,
-            language=language, backend=backend,
+            self._candidates[key],
+            text,
+            session_id=self.session_id,
+            language=language,
+            backend=backend,
         )

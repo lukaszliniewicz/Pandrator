@@ -91,9 +91,7 @@ class AgentRunCommands:
                 if type(source_header.relative_path) is not str or not source_header.relative_path:
                     raise KeyError("Source artifact not found.")
                 try:
-                    source_path = self.artifacts.paths.managed_path(
-                        source_header.relative_path
-                    )
+                    source_path = self.artifacts.paths.managed_path(source_header.relative_path)
                 except (AttributeError, KeyError, OSError, TypeError, ValueError):
                     raise KeyError("Source artifact not found.") from None
         if source_path.suffix.lower() not in {".docx", ".epub", ".mobi", ".pdf", ".txt"}:
@@ -123,13 +121,8 @@ class AgentRunCommands:
                 if source_header is None:
                     raise KeyError("Source artifact not found.")
                 managed_source_hash = str(source_header.content_hash or "")
-            current_attachment = self._current_attachment(
-                session, session_id, source_artifact_id
-            )
-            if (
-                current_attachment != attachment_id
-                or managed_source_hash != source_hash
-            ):
+            current_attachment = self._current_attachment(session, session_id, source_artifact_id)
+            if current_attachment != attachment_id or managed_source_hash != source_hash:
                 raise AgentRunAdmissionError(
                     "invalid_source",
                     "The source changed before source cleaning could be started.",

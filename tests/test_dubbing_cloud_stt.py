@@ -56,8 +56,9 @@ class CloudSTTTests(unittest.TestCase):
             "https://api.cognitive.microsoft.com",
         )
         for endpoint in invalid_endpoints:
-            with self.subTest(endpoint=endpoint), self.assertRaises(
-                cloud_stt.CloudSTTConfigurationError
+            with (
+                self.subTest(endpoint=endpoint),
+                self.assertRaises(cloud_stt.CloudSTTConfigurationError),
             ):
                 cloud_stt.normalize_azure_speech_api_base(endpoint)
 
@@ -74,13 +75,16 @@ class CloudSTTTests(unittest.TestCase):
             requests_seen.append((url, kwargs))
             return SimpleNamespace(status_code=200, json=lambda: _timed_payload())
 
-        with tempfile.TemporaryDirectory() as directory, mock.patch.dict(
-            "os.environ",
-            {
-                "AZURE_SPEECH_KEY": "expected-azure-key",
-                "PROCESS_SECRET": "must-not-be-forwarded",
-            },
-            clear=False,
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            mock.patch.dict(
+                "os.environ",
+                {
+                    "AZURE_SPEECH_KEY": "expected-azure-key",
+                    "PROCESS_SECRET": "must-not-be-forwarded",
+                },
+                clear=False,
+            ),
         ):
             audio = Path(directory) / "source.wav"
             _write_wav(audio, [0] * 1000)
@@ -177,9 +181,7 @@ class CloudSTTTests(unittest.TestCase):
             auto["enhancedMode"],
             {"enabled": True, "model": "mai-transcribe-1.5"},
         )
-        self.assertEqual(
-            auto["phraseList"], {"phrases": ["Pandrator", "CrispASR", "MAI"]}
-        )
+        self.assertEqual(auto["phraseList"], {"phrases": ["Pandrator", "CrispASR", "MAI"]})
 
         explicit = cloud_stt.build_azure_definition(
             {
@@ -241,13 +243,18 @@ class CloudSTTTests(unittest.TestCase):
         def phrase(start_ms, end_ms, locale):
             word = cloud_stt.TimedWord("word", start_ms, end_ms)
             return cloud_stt.TimedSegment(
-                "word", start_ms, end_ms, words=(word,),
+                "word",
+                start_ms,
+                end_ms,
+                words=(word,),
                 metadata={"locale": locale} if locale else {},
             )
 
         transcript = cloud_stt.NormalizedTranscript(
             segments=(
-                phrase(0, 4000, "en-US"), phrase(4000, 8000, None), phrase(8000, 14000, "fr-FR"),
+                phrase(0, 4000, "en-US"),
+                phrase(4000, 8000, None),
+                phrase(8000, 14000, "fr-FR"),
             ),
             source_format="azure",
             language="en-US",
@@ -304,9 +311,7 @@ class CloudSTTTests(unittest.TestCase):
                 request_func=fake_request,
             )
 
-            canonical = json.loads(
-                Path(result.word_timestamps_path).read_text(encoding="utf-8")
-            )
+            canonical = json.loads(Path(result.word_timestamps_path).read_text(encoding="utf-8"))
             self.assertEqual(result.engine, "azure_mai_transcribe_1_5")
             self.assertEqual(result.compute_backend, "remote")
             self.assertEqual(canonical["schema"], "pandrator.transcript.v1")
@@ -483,9 +488,7 @@ class CloudSTTTests(unittest.TestCase):
                 },
                 request_func=fake_request,
             )
-            canonical = json.loads(
-                Path(result.word_timestamps_path).read_text(encoding="utf-8")
-            )
+            canonical = json.loads(Path(result.word_timestamps_path).read_text(encoding="utf-8"))
 
         usage = canonical["metadata"]["usage"]
         self.assertEqual(usage["submitted_audio_seconds"], 1.001)
@@ -502,9 +505,7 @@ class CloudSTTTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             audio = Path(directory) / "source.wav"
             _write_wav(audio, [0] * 1000)
-            with self.assertRaisesRegex(
-                cloud_stt.CloudSTTConfigurationError, "resource endpoint"
-            ):
+            with self.assertRaisesRegex(cloud_stt.CloudSTTConfigurationError, "resource endpoint"):
                 cloud_stt.transcribe(
                     audio,
                     session_dir=directory,
@@ -516,9 +517,7 @@ class CloudSTTTests(unittest.TestCase):
                     request_func=lambda *_args, **_kwargs: None,
                 )
 
-            with self.assertRaisesRegex(
-                cloud_stt.CloudSTTConfigurationError, "AZURE_SPEECH_KEY"
-            ):
+            with self.assertRaisesRegex(cloud_stt.CloudSTTConfigurationError, "AZURE_SPEECH_KEY"):
                 cloud_stt.transcribe(
                     audio,
                     session_dir=directory,
@@ -620,13 +619,9 @@ class CloudSTTTests(unittest.TestCase):
                 },
                 request_func=fake_request,
             )
-            canonical = json.loads(
-                Path(result.word_timestamps_path).read_text(encoding="utf-8")
-            )
+            canonical = json.loads(Path(result.word_timestamps_path).read_text(encoding="utf-8"))
             boundaries = canonical["metadata"]["chunk_boundaries"]
-            words = [
-                word for segment in canonical["segments"] for word in segment["words"]
-            ]
+            words = [word for segment in canonical["segments"] for word in segment["words"]]
 
         self.assertGreater(len(requests_seen), 1)
         self.assertEqual(

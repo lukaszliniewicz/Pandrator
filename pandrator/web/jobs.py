@@ -342,9 +342,7 @@ class JobQueue:
     ) -> JobEvent:
         if type(job_id) is not str or not job_id.strip():
             raise ValueError("A job event requires a job ID.")
-        event_payload = (
-            self.redact_diagnostic(payload) if isinstance(payload, dict) else {}
-        )
+        event_payload = self.redact_diagnostic(payload) if isinstance(payload, dict) else {}
         job = session.get(Job, job_id) if job_id else None
         if job is not None:
             job_payload = job.payload_json if isinstance(job.payload_json, dict) else {}
@@ -365,9 +363,7 @@ class JobQueue:
             if job.progress_detail and "detail" not in event_payload:
                 event_payload["detail"] = job.progress_detail
         event_payload = self.redact_diagnostic(event_payload)
-        event = JobEvent(
-            job_id=job_id, event_type=event_type, payload_json=event_payload
-        )
+        event = JobEvent(job_id=job_id, event_type=event_type, payload_json=event_payload)
         session.add(event)
         return event
 
@@ -496,9 +492,7 @@ class JobQueue:
         )
         resumes.extend(self._reconcile_job_terminal_records_locked(session, job))
 
-    def _reconcile_job_terminal_records_locked(
-        self, session: Session, job: Job
-    ) -> list[str]:
+    def _reconcile_job_terminal_records_locked(self, session: Session, job: Job) -> list[str]:
         """Reconcile every linked domain record owned by one terminal job.
 
         Never release a paused parent in this transaction: a release that is
@@ -524,9 +518,7 @@ class JobQueue:
             .join(Job, OutputAssembly.job_id == Job.id)
             .where(
                 OutputAssembly.job_id.in_(job_ids),
-                OutputAssembly.status.in_(
-                    ("queued", "running", "cancel_requested")
-                ),
+                OutputAssembly.status.in_(("queued", "running", "cancel_requested")),
             )
         ).all()
         for assembly, job in pairs:
@@ -567,7 +559,9 @@ class JobQueue:
             if job.status == "failed":
                 run.status = "failed"
                 run.error_code = job.error_code or "preparation_failed"
-                run.error_message = (job.error_message or "Source-cleaning preparation failed.")[:2000]
+                run.error_message = (job.error_message or "Source-cleaning preparation failed.")[
+                    :2000
+                ]
             elif job.status in {"canceled", "interrupted"}:
                 run.status = "cancelled"
                 run.error_code = job.error_code or "preparation_cancelled"
@@ -579,7 +573,9 @@ class JobQueue:
             run.updated_at = utcnow()
 
     def _reconcile_stale_locked(
-        self, session, kinds: frozenset[str] | None = None,
+        self,
+        session,
+        kinds: frozenset[str] | None = None,
     ) -> list[str]:
         """Close jobs whose worker lease vanished instead of leaving them running forever.
 
@@ -604,9 +600,7 @@ class JobQueue:
                 job.lease_owner = None
                 job.lease_expires_at = None
                 job.updated_at = now
-                self._event(
-                    session, job.id, "job.canceled", {"reason": "worker_lease_expired"}
-                )
+                self._event(session, job.id, "job.canceled", {"reason": "worker_lease_expired"})
                 terminal_job_ids.append(job.id)
             elif job.attempts >= job.max_attempts or job.lease_expires_at is None:
                 job.status = "failed"
@@ -634,27 +628,20 @@ class JobQueue:
                 if ended_at > now:
                     ended_at = min(
                         now,
-                        ended_at
-                        - timedelta(seconds=WORKER_LEASE_SECONDS - DEAD_WORKER_SECONDS),
+                        ended_at - timedelta(seconds=WORKER_LEASE_SECONDS - DEAD_WORKER_SECONDS),
                     )
                 self._end_lease_locked(session, job, ended_at, now)
         if terminal_job_ids:
             for job_id in terminal_job_ids:
                 self._clear_passed_lease_grace(job_id)
-            session.execute(
-                delete(ResourceClaim).where(ResourceClaim.job_id.in_(terminal_job_ids))
-            )
+            session.execute(delete(ResourceClaim).where(ResourceClaim.job_id.in_(terminal_job_ids)))
             self._reconcile_generation_runs_for_jobs_locked(
                 session,
                 terminal_job_ids,
                 resumes,
             )
-            self._reconcile_output_assemblies_for_jobs_locked(
-                session, terminal_job_ids
-            )
-            self._reconcile_source_cleaning_runs_for_jobs_locked(
-                session, terminal_job_ids
-            )
+            self._reconcile_output_assemblies_for_jobs_locked(session, terminal_job_ids)
+            self._reconcile_source_cleaning_runs_for_jobs_locked(session, terminal_job_ids)
             self._reconcile_agent_runs_for_jobs_locked(session, terminal_job_ids)
             reconcile_training_runs_in_session(session, terminal_job_ids)
         return resumes
@@ -702,9 +689,7 @@ class JobQueue:
                 self._end_lease_locked(session, job, now, now)
             return len(held)
 
-    def end_abandoned_leases(
-        self, worker_id: str, leases: Sequence[tuple[str, int]]
-    ) -> None:
+    def end_abandoned_leases(self, worker_id: str, leases: Sequence[tuple[str, int]]) -> None:
         """End the leases of jobs this worker gave up without recording why.
 
         A live worker's record would keep them for the whole lease; ending
@@ -778,9 +763,7 @@ class JobQueue:
                     self._unreleased_resumes.discard(run_id)
         with self._unreleased_lock:
             if failed:
-                self._unreleased_retry_at = (
-                    time.monotonic() + self._unreleased_retry_seconds
-                )
+                self._unreleased_retry_at = time.monotonic() + self._unreleased_retry_seconds
                 self._unreleased_retry_seconds = min(
                     self._unreleased_retry_seconds * 2,
                     UNRELEASED_RESUME_RETRY_MAX_SECONDS,
@@ -799,12 +782,14 @@ class JobQueue:
         """
 
         with self.database.session() as session:
-            ids = list(session.scalars(
-                select(GenerationRun.id).where(
-                    GenerationRun.resume_source_on_completion.is_(True),
-                    GenerationRun.status.not_in(self.GENERATION_ACTIVE_STATUSES),
+            ids = list(
+                session.scalars(
+                    select(GenerationRun.id).where(
+                        GenerationRun.resume_source_on_completion.is_(True),
+                        GenerationRun.status.not_in(self.GENERATION_ACTIVE_STATUSES),
+                    )
                 )
-            ))
+            )
         with self._unreleased_lock:
             self._unreleased_resumes.update(ids)
         self._retry_unreleased_resumes()
@@ -812,10 +797,7 @@ class JobQueue:
     def _retry_unreleased_resumes(self) -> None:
         """Try again the parent releases that failed in this process, when due."""
         with self._unreleased_lock:
-            if (
-                not self._unreleased_resumes
-                or time.monotonic() < self._unreleased_retry_at
-            ):
+            if not self._unreleased_resumes or time.monotonic() < self._unreleased_retry_at:
                 return
             due = sorted(self._unreleased_resumes)
         self._resume_released_runs(due)
@@ -832,9 +814,7 @@ class JobQueue:
             return bool(job.session_id == run.session_id and run.job_id == job.id)
         if job.kind == "generation.repair-existing":
             snapshot = (
-                run.settings_snapshot_json
-                if isinstance(run.settings_snapshot_json, dict)
-                else {}
+                run.settings_snapshot_json if isinstance(run.settings_snapshot_json, dict) else {}
             )
             return bool(
                 job.session_id == run.session_id
@@ -856,7 +836,10 @@ class JobQueue:
         status = self.GENERATION_JOB_TERMINAL_STATUS.get(str(job.status or ""))
         if status is None or not self._is_generation_owner(run, job):
             return False
-        if job.kind in {"generation.repair-existing", "workflow.continue"} and status == "completed":
+        if (
+            job.kind in {"generation.repair-existing", "workflow.continue"}
+            and status == "completed"
+        ):
             # A successful repair worker or workflow finalizes each run it
             # owns itself. A terminal queue success cannot fabricate missing
             # audio for a run that is still queued or running; fail that
@@ -876,10 +859,7 @@ class JobQueue:
             if (
                 isinstance(first_pass, str)
                 and first_pass
-                and (
-                    job.kind == "generation.run"
-                    or result.get("first_pass_run_id") == run.id
-                )
+                and (job.kind == "generation.run" or result.get("first_pass_run_id") == run.id)
             ):
                 status = first_pass
         run.status = status
@@ -955,11 +935,7 @@ class JobQueue:
         """
 
         transitioned = self._apply_generation_job_status(run, job)
-        if (
-            transitioned
-            and job.kind == "generation.run"
-            and run.resume_source_on_completion
-        ):
+        if transitioned and job.kind == "generation.run" and run.resume_source_on_completion:
             resumes.append(run.id)
         return transitioned
 
@@ -1004,9 +980,7 @@ class JobQueue:
         repaired_at = utcnow()
         for run, job in pairs:
             if job is None:
-                run.status = (
-                    "canceled" if run.status == "cancel_requested" else "failed"
-                )
+                run.status = "canceled" if run.status == "cancel_requested" else "failed"
                 run.cancel_requested = False
                 run.pause_requested = False
                 run.updated_at = repaired_at
@@ -1024,8 +998,7 @@ class JobQueue:
     @staticmethod
     def _is_agent_run_owner(run: AgentRun, job: Job) -> bool:
         return bool(
-            run.job_id == job.id
-            and (job.session_id is None or job.session_id == run.session_id)
+            run.job_id == job.id and (job.session_id is None or job.session_id == run.session_id)
         )
 
     def _apply_agent_job_status(self, run: AgentRun, job: Job) -> bool:
@@ -1037,8 +1010,7 @@ class JobQueue:
         run.status = status
         if status == "failed" and not run.error_message:
             run.error_message = (
-                job.error_message
-                or "The job ended before the agentic operation was finalized."
+                job.error_message or "The job ended before the agentic operation was finalized."
             )
         run.updated_at = utcnow()
         return True
@@ -1084,8 +1056,7 @@ class JobQueue:
             if not self._is_agent_run_owner(run, job):
                 run.status = "failed"
                 run.error_message = (
-                    run.error_message
-                    or "The operation was linked to a job from another session."
+                    run.error_message or "The operation was linked to a job from another session."
                 )
                 run.updated_at = repaired_at
 
@@ -1252,9 +1223,7 @@ class JobQueue:
                     raise ValueError(
                         "Restore the session before starting work; permanent deletion cannot be resumed as a session."
                     )
-                require_job_allowed_under_review_holds(
-                    session, session_id, kind, payload or {}
-                )
+                require_job_allowed_under_review_holds(session, session_id, kind, payload or {})
             # The flush has acquired the app SQLite writer transaction.  The
             # manager guard must run before the queue event and return so a busy
             # check raises into the caller's transaction and removes this job.
@@ -1375,25 +1344,29 @@ class JobQueue:
             busy_timeout_ms=HEARTBEAT_WRITE_TIMEOUT_MS, durable=False
         ) as session:
             now = utcnow()
-            renewed_keys = list(session.scalars(
-                update(ResourceClaim)
-                .where(
-                    ResourceClaim.job_id == job_id,
-                    ResourceClaim.lease_owner == worker_id,
-                    ResourceClaim.lease_generation == lease_generation,
-                    select(Job.id)
+            renewed_keys = list(
+                session.scalars(
+                    update(ResourceClaim)
                     .where(
-                        Job.id == job_id,
-                        job_lease_owned_filter(worker_id, lease_generation),
+                        ResourceClaim.job_id == job_id,
+                        ResourceClaim.lease_owner == worker_id,
+                        ResourceClaim.lease_generation == lease_generation,
+                        select(Job.id)
+                        .where(
+                            Job.id == job_id,
+                            job_lease_owned_filter(worker_id, lease_generation),
+                        )
+                        .exists(),
                     )
-                    .exists(),
+                    .values(expires_at=now + timedelta(seconds=max(5, lease_seconds)))
+                    .returning(ResourceClaim.resource_key)
                 )
-                .values(expires_at=now + timedelta(seconds=max(5, lease_seconds)))
-                .returning(ResourceClaim.resource_key)
-            ))
+            )
             if expected_keys is None:
                 return bool(renewed_keys)
-            required = {canonical_resource_key(str(key)) for key in expected_keys if str(key).strip()}
+            required = {
+                canonical_resource_key(str(key)) for key in expected_keys if str(key).strip()
+            }
             renewed = {canonical_resource_key(str(key)) for key in renewed_keys}
             return required.issubset(renewed)
 
@@ -1527,9 +1500,7 @@ class JobQueue:
         with self.database.session() as session:
             jobs = list(
                 session.scalars(
-                    statement
-                    .order_by(Job.created_at.desc())
-                    .limit(max(1, min(limit, 500)))
+                    statement.order_by(Job.created_at.desc()).limit(max(1, min(limit, 500)))
                 ).all()
             )
             for job in jobs:
@@ -1546,7 +1517,10 @@ class JobQueue:
             return job
 
     def waiting_for_jobs_in_session(
-        self, session: Session, records: list[Job], *,
+        self,
+        session: Session,
+        records: list[Job],
+        *,
         visibility: ColumnElement[bool] | None = None,
     ) -> dict[str, dict[str, Any]]:
         """Select blockers in the caller's unit, optionally intersecting its policy."""
@@ -1605,9 +1579,7 @@ class JobQueue:
                 resource_filter,
                 self._live_claim_filter(),
                 Job.kind != "transcription.quick",
-                ~select(QuickTranscription.id)
-                .where(QuickTranscription.job_id == Job.id)
-                .exists(),
+                ~select(QuickTranscription.id).where(QuickTranscription.job_id == Job.id).exists(),
             )
             .order_by(Job.created_at.asc(), Job.id.asc(), ResourceClaim.resource_key.asc())
         )
@@ -1630,7 +1602,10 @@ class JobQueue:
         return waiting_for
 
     def _next_claimable_job_id(
-        self, session: Session, now, kinds: frozenset[str] | None = None,
+        self,
+        session: Session,
+        now,
+        kinds: frozenset[str] | None = None,
     ) -> str | None:
         """Skip occupied resources without spending attempts or rewriting waiters."""
         beside = SESSION_BESIDE_JOB_KINDS
@@ -1650,24 +1625,21 @@ class JobQueue:
             .correlate(Job)
             .exists()
         )
-        statement = (
-            select(Job.id, Job.resource_keys_json)
-            .where(
-                or_(
-                    self._available_filter(now),
-                    # Only what the reconciliation has put back: a passed
-                    # lease alone may belong to a sleeping owner, and a
-                    # cancelled job is never started again.
-                    and_(
-                        Job.status == "running",
-                        Job.lease_owner.is_(None),
-                        Job.lease_expires_at.is_not(None),
-                        Job.lease_expires_at <= now,
-                    ),
+        statement = select(Job.id, Job.resource_keys_json).where(
+            or_(
+                self._available_filter(now),
+                # Only what the reconciliation has put back: a passed
+                # lease alone may belong to a sleeping owner, and a
+                # cancelled job is never started again.
+                and_(
+                    Job.status == "running",
+                    Job.lease_owner.is_(None),
+                    Job.lease_expires_at.is_not(None),
+                    Job.lease_expires_at <= now,
                 ),
-                or_(Job.session_id.is_(None), ~session_blocker),
-                Job.attempts < Job.max_attempts,
-            )
+            ),
+            or_(Job.session_id.is_(None), ~session_blocker),
+            Job.attempts < Job.max_attempts,
         )
         if kinds is None:
             # ``queue_positions`` counts by the same order. A job that is
@@ -1689,8 +1661,7 @@ class JobQueue:
         try:
             for job_id, keys in candidates:
                 if all(
-                    occupied.get(canonical_resource_key(str(key)), set())
-                    .issubset({job_id})
+                    occupied.get(canonical_resource_key(str(key)), set()).issubset({job_id})
                     for key in (keys or [])
                 ):
                     return job_id
@@ -1698,9 +1669,7 @@ class JobQueue:
             candidates.close()
         return None
 
-    def queue_positions(
-        self, session: Session, job_ids: Collection[str]
-    ) -> dict[str, int]:
+    def queue_positions(self, session: Session, job_ids: Collection[str]) -> dict[str, int]:
         """Each of these jobs' place in its lane's claim order, 1 being next.
 
         Counted over the whole queue: the jobs its lane would consider that
@@ -1741,8 +1710,11 @@ class JobQueue:
         }
 
     def claim(
-        self, worker_id: str, lease_seconds: int = WORKER_LEASE_SECONDS,
-        *, kinds: Collection[str] | None = None,
+        self,
+        worker_id: str,
+        lease_seconds: int = WORKER_LEASE_SECONDS,
+        *,
+        kinds: Collection[str] | None = None,
     ) -> Job | None:
         """Lease the next runnable job, limited to ``kinds`` when given.
 
@@ -1764,8 +1736,11 @@ class JobQueue:
             # work, or a running job that may have lost its owner.
             first = session.execute(
                 select(
-                    Job.id, Job.status, Job.lease_owner,
-                    Job.lease_generation, Job.lease_expires_at,
+                    Job.id,
+                    Job.status,
+                    Job.lease_owner,
+                    Job.lease_generation,
+                    Job.lease_expires_at,
                 )
                 .where(
                     or_(
@@ -1782,13 +1757,9 @@ class JobQueue:
             ):
                 # This candidate's owner is alive. Queued work may still exist
                 # behind it, and another owner may still be gone.
-                if (
-                    session.scalar(
-                        select(Job.id).where(self._available_filter(now)).limit(1)
-                    )
-                    is None
-                    and not self._stale_job_ids(session, now)
-                ):
+                if session.scalar(
+                    select(Job.id).where(self._available_filter(now)).limit(1)
+                ) is None and not self._stale_job_ids(session, now):
                     return None
             potentially_available = self._next_claimable_job_id(session, now, kind_filter)
             if potentially_available is None:
@@ -1800,9 +1771,7 @@ class JobQueue:
             return None
         resumes: list[str] = []
         with self.database.immediate_session() as session:
-            job = self._claim_locked(
-                session, worker_id, lease_seconds, kind_filter, resumes
-            )
+            job = self._claim_locked(session, worker_id, lease_seconds, kind_filter, resumes)
         self._resume_released_runs(resumes)
         return job
 
@@ -1819,14 +1788,8 @@ class JobQueue:
         resumes.extend(self._reconcile_stale_locked(session, kind_filter))
         session.flush()
         while True:
-            candidate_id = self._next_claimable_job_id(
-                session, now, kind_filter
-            )
-            job = (
-                session.get(Job, candidate_id)
-                if candidate_id is not None
-                else None
-            )
+            candidate_id = self._next_claimable_job_id(session, now, kind_filter)
+            job = session.get(Job, candidate_id) if candidate_id is not None else None
             if job is None:
                 return None
             if job.status == "queued" and job.session_id:
@@ -1838,9 +1801,7 @@ class JobQueue:
                         job.payload_json or {},
                     )
                 except ReviewHoldActive as error:
-                    self._fail_held_job_locked(
-                        session, job, error.holds, now, resumes
-                    )
+                    self._fail_held_job_locked(session, job, error.holds, now, resumes)
                     session.flush()
                     continue
             break
@@ -1908,14 +1869,10 @@ class JobQueue:
                 progress_was_current = requested_progress >= float(job.progress or 0.0)
                 job.progress = max(float(job.progress or 0.0), requested_progress)
                 payload["progress"] = job.progress
-            if (detail is not None or force_detail) and (
-                progress_was_current or force_detail
-            ):
+            if (detail is not None or force_detail) and (progress_was_current or force_detail):
                 # An explicit clear carries None: the retry suffix has expired.
                 job.progress_detail = (
-                    self.secret_redactor.redact(detail)
-                    if detail is not None
-                    else None
+                    self.secret_redactor.redact(detail) if detail is not None else None
                 )
                 payload["detail"] = job.progress_detail
             if progress_state is not _UNSET:
@@ -1923,9 +1880,7 @@ class JobQueue:
                 # text, so it is written even when a late progress value lost.
                 # The claim's attempt start is not a report: it survives every
                 # structured write, even one that clears the rest.
-                new_state = (
-                    dict(progress_state) if isinstance(progress_state, dict) else None
-                )
+                new_state = dict(progress_state) if isinstance(progress_state, dict) else None
                 attempt_started_at = (
                     job.progress_state_json.get("attempt_started_at")
                     if isinstance(job.progress_state_json, dict)
@@ -1968,7 +1923,9 @@ class JobQueue:
             target = (job.payload_json or {}).get("target_session_id")
             journal = session.get(SessionPurge, target) if isinstance(target, str) else None
             if journal is not None and journal.state in {"purging", "failed", "complete"}:
-                raise ValueError("Session purge has claimed irreversible deletion and cannot be cancelled.")
+                raise ValueError(
+                    "Session purge has claimed irreversible deletion and cannot be cancelled."
+                )
         from .translation_projects import TRANSLATION_PROJECT_CREATE_JOB_KIND
 
         if (
@@ -2076,9 +2033,7 @@ class JobQueue:
             if job.result_json == self.redact_diagnostic(result or {}):
                 return
             raise RuntimeError("Job lease is no longer owned by this worker.")
-        if not self._owns_lease(
-            job, worker_id, lease_generation, statuses=frozenset({"running"})
-        ):
+        if not self._owns_lease(job, worker_id, lease_generation, statuses=frozenset({"running"})):
             raise RuntimeError("Job lease is no longer owned by this worker.")
         safe_result = self.redact_diagnostic(result or {})
         self._release_claims_locked(session, job.id, worker_id, lease_generation)
@@ -2096,8 +2051,12 @@ class JobQueue:
         job.finished_at = finished_at
         job.updated_at = finished_at
         self._event(
-            session, job.id, "job.succeeded",
-            public_copy_job_result(job.id) if job.kind == PROJECT_COPY_JOB_KIND else job.result_json,
+            session,
+            job.id,
+            "job.succeeded",
+            public_copy_job_result(job.id)
+            if job.kind == PROJECT_COPY_JOB_KIND
+            else job.result_json,
         )
         self._reconcile_job_terminal_records_locked(session, job)
 
@@ -2148,16 +2107,16 @@ class JobQueue:
             retry = job.attempts < job.max_attempts
             job.status = "queued" if retry else "failed"
             if retry:
-                job.progress_detail = f"Retry scheduled after attempt {job.attempts} of {job.max_attempts}"
+                job.progress_detail = (
+                    f"Retry scheduled after attempt {job.attempts} of {job.max_attempts}"
+                )
             safe_code = self.secret_redactor.redact(code)
             safe_message = self.secret_redactor.redact(message)
             safe_trace = self.secret_redactor.redact(trace) if trace else ""
             job.error_code = safe_code
             job.error_message = safe_message
             safe_details = (
-                self.redact_diagnostic(details)
-                if isinstance(details, dict) and details
-                else None
+                self.redact_diagnostic(details) if isinstance(details, dict) and details else None
             )
             if safe_details is not None:
                 job.result_json = safe_details
@@ -2385,9 +2344,7 @@ class _JobLogHandler(logging.Handler):
                 return 0
             # Taken after the lock wait, which may have used part of the budget.
             busy_timeout_ms = (
-                0
-                if deadline is None
-                else max(0, int((deadline - time.monotonic()) * 1000))
+                0 if deadline is None else max(0, int((deadline - time.monotonic()) * 1000))
             )
             try:
                 with self.queue.database.immediate_session(
@@ -2584,7 +2541,9 @@ class Worker:
         )
         self._record_outcome(
             lambda: self.queue.cancel_owned(
-                job.id, self.worker_id, lease_generation=lease_generation,
+                job.id,
+                self.worker_id,
+                lease_generation=lease_generation,
                 accept_expired_lease=True,
             )
         )
@@ -2671,9 +2630,7 @@ class Worker:
                 # of the pending values, their write and their acknowledgement,
                 # so a concurrent heartbeat cannot acknowledge values that
                 # another one collected but has not stored yet.
-                with (
-                    state.heartbeat_lock if state is not None else nullcontext()
-                ):
+                with state.heartbeat_lock if state is not None else nullcontext():
                     if state is not None:
                         # A retry that a batch worker thread recorded is folded into
                         # this heartbeat, even when the caller had no detail of its own.
@@ -2707,7 +2664,8 @@ class Worker:
                         state.acknowledge()
                 expected_resources = {
                     _canonical_tts_resource_key(str(key).strip())
-                    for key in (job.resource_keys_json or []) if str(key).strip()
+                    for key in (job.resource_keys_json or [])
+                    if str(key).strip()
                 }
                 resources_renewed = self.queue.heartbeat_resources(
                     job.id,
@@ -2754,9 +2712,7 @@ class Worker:
                             return
                         if renewed is True:
                             log_handler.flush_pending()
-                        heartbeat_at = now + (
-                            0.2 if renewed is None else WORKER_HEARTBEAT_SECONDS
-                        )
+                        heartbeat_at = now + (0.2 if renewed is None else WORKER_HEARTBEAT_SECONDS)
             except Exception as error:
                 self._report_exception(f"Worker monitor failed for job {job.id}", error)
                 lease_lost_event.set()
@@ -2921,9 +2877,7 @@ class Worker:
                     safe_message,
                 )
             else:
-                logging.error(
-                    "Worker job %s failed: %s\n%s", job.id, safe_message, safe_trace
-                )
+                logging.error("Worker job %s failed: %s\n%s", job.id, safe_message, safe_trace)
             flush_terminal_logs()
             if canceled:
                 self._record_cancellation(job, lease_generation)
@@ -2942,9 +2896,7 @@ class Worker:
                 long_path_message = None
                 if self.data_root is not None:
                     try:
-                        long_path_message = explain_long_path_error(
-                            error, self.data_root
-                        )
+                        long_path_message = explain_long_path_error(error, self.data_root)
                     except Exception:
                         long_path_message = None
                 database_issue = database_problem(error)
@@ -3003,9 +2955,7 @@ class Worker:
         """
         self._predecessor_cleanup_pending = True
         self._end_predecessor_leases()
-        with WorkerLiveness(
-            worker_liveness_dir(self.queue.database.path), self.worker_id
-        ):
+        with WorkerLiveness(worker_liveness_dir(self.queue.database.path), self.worker_id):
             yield
 
     @property
@@ -3026,9 +2976,7 @@ class Worker:
         try:
             self.queue.end_leases_held_by(self.worker_id)
         except Exception as error:
-            self._report_exception(
-                "Could not end leases left under this worker id", error
-            )
+            self._report_exception("Could not end leases left under this worker id", error)
             return
         self._predecessor_cleanup_pending = False
 

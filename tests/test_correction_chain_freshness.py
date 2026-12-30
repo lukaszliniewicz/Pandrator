@@ -407,9 +407,7 @@ class CorrectionChainFreshnessTests(unittest.TestCase):
         external_session_id = self._session()
         with self.database.session() as session:
             owner = resolve_artifact_ownership(session, session_id=session_id)
-            external_owner = resolve_artifact_ownership(
-                session, session_id=external_session_id
-            )
+            external_owner = resolve_artifact_ownership(session, session_id=external_session_id)
 
             def add(artifact_owner, artifact_session_id, name):
                 artifact = Artifact(
@@ -424,12 +422,9 @@ class CorrectionChainFreshnessTests(unittest.TestCase):
                 session.flush()
                 return artifact
 
-            parents = [
-                add(owner, session_id, f"parent-{index}") for index in range(513)
-            ]
+            parents = [add(owner, session_id, f"parent-{index}") for index in range(513)]
             external_parents = [
-                add(external_owner, external_session_id, f"external-{index}")
-                for index in range(8)
+                add(external_owner, external_session_id, f"external-{index}") for index in range(8)
             ]
             ancestor = parents[0]
             within = add(owner, session_id, "within-limit")

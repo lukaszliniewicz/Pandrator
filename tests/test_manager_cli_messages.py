@@ -144,11 +144,9 @@ def _planned(tmp_path, *arguments, stored=None):
 
 def test_model_flags_select_audio_cpp_and_keep_its_settings(tmp_path):
     stored = {"compute": "cuda", "options": {"models": ["old"], "drama3_memory": "disk"}}
-    code, _, sent = _planned(
-        tmp_path, "plan", "--model", "a", "--model", "b", stored=stored
-    )
+    code, _, sent = _planned(tmp_path, "plan", "--model", "a", "--model", "b", stored=stored)
     assert code == 0
-    (kind, desired), = sent
+    ((kind, desired),) = sent
     assert kind == OperationKind.INSTALL
     assert desired["audio_cpp"].compute.value == "cuda"
     assert desired["audio_cpp"].options == {"models": ["a", "b"], "drama3_memory": "disk"}
@@ -214,12 +212,8 @@ def _run_without_starting_a_manager(arguments):
         ["mcp-config", "codex", "--include-credential"],
     ],
 )
-def test_a_reading_command_on_an_empty_folder_says_nothing_is_installed(
-    tmp_path, arguments
-):
-    code, _, errors = _run_without_starting_a_manager(
-        ["--workspace", str(tmp_path), *arguments]
-    )
+def test_a_reading_command_on_an_empty_folder_says_nothing_is_installed(tmp_path, arguments):
+    code, _, errors = _run_without_starting_a_manager(["--workspace", str(tmp_path), *arguments])
     assert code == 2
     assert f"There is no Pandrator installation in {tmp_path / 'Pandrator'}" in errors
     assert not (tmp_path / "Pandrator").exists()
@@ -230,9 +224,7 @@ def test_the_inner_pandrator_folder_names_its_parent(tmp_path):
     (inner / "state").mkdir(parents=True)
     (inner / "state" / "manager.sqlite3").write_bytes(b"")
 
-    code, _, errors = _run_without_starting_a_manager(
-        ["--workspace", str(inner), "status"]
-    )
+    code, _, errors = _run_without_starting_a_manager(["--workspace", str(inner), "status"])
     assert code == 2
     assert f"There is no Pandrator installation in {inner / 'Pandrator'}" in errors
     assert f"use its parent folder {tmp_path} with --workspace" in errors
@@ -240,9 +232,7 @@ def test_the_inner_pandrator_folder_names_its_parent(tmp_path):
 
 def test_start_manager_still_creates_an_installation(tmp_path):
     client = SimpleNamespace(status=lambda: {"status": "ready"})
-    code, output, errors = _run(
-        ["--workspace", str(tmp_path), "start-manager"], client
-    )
+    code, output, errors = _run(["--workspace", str(tmp_path), "start-manager"], client)
     assert code == 0
     assert not errors
     assert "ready" in output

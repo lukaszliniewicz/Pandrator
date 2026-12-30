@@ -17,15 +17,41 @@ from pandrator_mcp.tools.dispatch import (
 )
 
 _CATALOG_LANGUAGES = (
-    "ar", "bg", "ca", "cs", "da", "de", "el", "en", "es", "et", "fi",
-    "fr", "he", "hi", "hr", "hu", "id", "it", "ja", "ko", "lt", "lv",
-    "ms", "nl", "no", "pl", "pt", "ro", "ru", "sk", "sl",
+    "ar",
+    "bg",
+    "ca",
+    "cs",
+    "da",
+    "de",
+    "el",
+    "en",
+    "es",
+    "et",
+    "fi",
+    "fr",
+    "he",
+    "hi",
+    "hr",
+    "hu",
+    "id",
+    "it",
+    "ja",
+    "ko",
+    "lt",
+    "lv",
+    "ms",
+    "nl",
+    "no",
+    "pl",
+    "pt",
+    "ro",
+    "ru",
+    "sk",
+    "sl",
 )
 _CATALOG_REGIONS = ("US", "GB", "CA", "AU", "IN", "BR", "DE", "JP")
 _CATALOG_LOCALES = [
-    f"{language}-{region}"
-    for language in _CATALOG_LANGUAGES
-    for region in _CATALOG_REGIONS
+    f"{language}-{region}" for language in _CATALOG_LANGUAGES for region in _CATALOG_REGIONS
 ]
 
 
@@ -304,9 +330,9 @@ class CompactDispatchTests(unittest.TestCase):
                 },
                 route,
             )
-        self.assertEqual(["whisper", "audio_llm"], [
-            route["route"] for route in compact_policy["route_catalog"]
-        ])
+        self.assertEqual(
+            ["whisper", "audio_llm"], [route["route"] for route in compact_policy["route_catalog"]]
+        )
         whisper = compact_policy["route_catalog"][0]
         self.assertTrue(whisper["language_supported"])
         self.assertTrue(whisper["ready"])

@@ -115,8 +115,7 @@ def share(book: SimpleNamespace, *ordinals: int) -> list[str]:
             session.execute(
                 delete(generation_revision_blocks_table).where(
                     generation_revision_blocks_table.c.revision_id == book.second,
-                    generation_revision_blocks_table.c.block_id
-                    == book.second_ids[ordinal],
+                    generation_revision_blocks_table.c.block_id == book.second_ids[ordinal],
                 )
             )
             session.execute(
@@ -200,9 +199,7 @@ def test_own_block_returns_an_unshared_block_and_issues_one_select(book) -> None
 def test_own_blocks_writes_nothing_for_unshared_blocks(book) -> None:
     with book.database.immediate_session() as session:
         with statements(book.database) as captured:
-            succeeded = block_successors.own_blocks(
-                session, book.second, book.second_ids[:5]
-            )
+            succeeded = block_successors.own_blocks(session, book.second, book.second_ids[:5])
         assert succeeded == {}
 
     assert len(captured) == 1 and captured[0].startswith("select")
@@ -218,9 +215,7 @@ def test_own_blocks_issues_the_same_statements_for_two_and_twelve_blocks(
             shared = share(built, *range(1, count + 1))
             with built.database.immediate_session() as session:
                 with statements(built.database) as captured:
-                    succeeded = block_successors.own_blocks(
-                        session, built.second, shared
-                    )
+                    succeeded = block_successors.own_blocks(session, built.second, shared)
             assert len(succeeded) == count
             counts[count] = len(captured)
         finally:
@@ -360,9 +355,12 @@ def test_list_successors_refuses_a_parent_this_revision_does_not_list(book) -> N
             )
         ).all()
         assert stored == []
-        assert session.execute(
-            select(func.count()).select_from(generation_block_parents_table)
-        ).scalar() == 0
+        assert (
+            session.execute(
+                select(func.count()).select_from(generation_block_parents_table)
+            ).scalar()
+            == 0
+        )
 
 
 def plan_with_entries(book: SimpleNamespace, block_id: str, status: str) -> str:
@@ -634,9 +632,7 @@ def test_follow_blocks_moves_the_anchors_in_one_new_version(book) -> None:
 
     count, cues = sound_versions(book)
     assert count == 2
-    anchored = sorted(
-        cue["anchor"].get("segment_id") or "" for cue in cues
-    )
+    anchored = sorted(cue["anchor"].get("segment_id") or "" for cue in cues)
     assert anchored == sorted(["", *succeeded.values()])
     assert {cue["placement"] for cue in cues} == {"ready"}
 
@@ -746,8 +742,7 @@ def test_a_batch_edit_forks_each_revisions_blocks_once(book) -> None:
     assert [item["previous_segment_id"] for item in result["items"]] == shared
     assert len({item["id"] for item in result["items"]}) == len(shared)
     assert {
-        (item["previous_plan_revision_id"], item["plan_revision_id"])
-        for item in result["items"]
+        (item["previous_plan_revision_id"], item["plan_revision_id"]) for item in result["items"]
     } == {(book.second, book.second)}
     with book.database.snapshot_session() as session:
         assert session.execute(
@@ -816,8 +811,7 @@ def test_a_batch_with_a_block_the_viewed_revision_does_not_list_writes_nothing(
         originals = {
             block_id: (block.revision, block.marked)
             for block_id in (shared, unlisted)
-            if (block := plan_blocks.block_in_revision(session, book.second, block_id))
-            is not None
+            if (block := plan_blocks.block_in_revision(session, book.second, block_id)) is not None
         }
     service = generation(book)
     with pytest.raises(RevisionConflict) as refusal:
@@ -850,8 +844,7 @@ def test_a_batch_through_an_older_revision_refuses_the_whole_batch(book) -> None
         originals = {
             block_id: (block.revision, block.text)
             for block_id in shared
-            if (block := plan_blocks.block_in_revision(session, book.second, block_id))
-            is not None
+            if (block := plan_blocks.block_in_revision(session, book.second, block_id)) is not None
         }
     assert len(originals) == len(shared)
     service = generation(book)
@@ -873,9 +866,12 @@ def test_a_batch_through_an_older_revision_refuses_the_whole_batch(book) -> None
     assert str(refusal.value) == HISTORICAL_PLAN_MESSAGE
 
     with book.database.snapshot_session() as session:
-        assert session.execute(
-            select(func.count()).select_from(generation_block_parents_table)
-        ).scalar() == 0
+        assert (
+            session.execute(
+                select(func.count()).select_from(generation_block_parents_table)
+            ).scalar()
+            == 0
+        )
         for block_id in shared:
             kept = plan_blocks.block_in_revision(session, book.first, block_id)
             assert kept is not None
@@ -903,9 +899,12 @@ def test_a_shared_block_is_refused_through_the_older_revision(book) -> None:
     with book.database.snapshot_session() as session:
         kept = plan_blocks.block_in_revision(session, book.first, shared)
         assert kept is not None and (kept.revision, kept.text) == (revision, text)
-        assert session.execute(
-            select(func.count()).select_from(generation_block_parents_table)
-        ).scalar() == 0
+        assert (
+            session.execute(
+                select(func.count()).select_from(generation_block_parents_table)
+            ).scalar()
+            == 0
+        )
 
     # The same edit through the revision it is written to lands on a successor
     # the active revision alone lists, as a bare-ID edit does.
@@ -948,9 +947,12 @@ def test_marking_a_shared_block_from_an_older_view_is_written_as_before(book) ->
     with book.database.snapshot_session() as session:
         older = plan_blocks.block_in_revision(session, book.first, shared)
         assert older is not None and older.marked is True
-        assert session.execute(
-            select(func.count()).select_from(generation_block_parents_table)
-        ).scalar() == 0
+        assert (
+            session.execute(
+                select(func.count()).select_from(generation_block_parents_table)
+            ).scalar()
+            == 0
+        )
 
 
 def test_marking_a_shared_block_does_not_fork_it(book) -> None:
@@ -961,9 +963,12 @@ def test_marking_a_shared_block_does_not_fork_it(book) -> None:
     with book.database.snapshot_session() as session:
         block = plan_blocks.block_in_revision(session, book.first, shared)
         assert block is not None and block.marked is True
-        assert session.execute(
-            select(func.count()).select_from(generation_block_parents_table)
-        ).scalar() == 0
+        assert (
+            session.execute(
+                select(func.count()).select_from(generation_block_parents_table)
+            ).scalar()
+            == 0
+        )
 
 
 def test_the_settings_writer_resolves_a_block_as_the_block_writers_do(book) -> None:
@@ -985,9 +990,10 @@ def test_the_settings_writer_resolves_a_block_as_the_block_writers_do(book) -> N
             _rows(session, "another-session", [shared])
 
         # With a viewed revision, the block is the one that revision lists.
-        assert _rows(session, book.session_id, [shared], book.first)[
-            shared
-        ].plan_revision_id == book.first
+        assert (
+            _rows(session, book.session_id, [shared], book.first)[shared].plan_revision_id
+            == book.first
+        )
         with pytest.raises(RevisionConflict) as changed:
             _rows(session, book.session_id, [book.second_ids[0]], book.first)
         assert str(changed.value) == SEGMENTS_CHANGED_MESSAGE
@@ -1029,6 +1035,9 @@ def test_a_start_runs_a_shared_block_without_a_successor(book) -> None:
         assert run.settings_snapshot_json["generation_request_segment_ids"] == [shared]
         assert plan_blocks.block_in_revision(session, book.first, shared) is not None
         assert plan_blocks.block_in_revision(session, book.second, shared) is not None
-        assert session.execute(
-            select(func.count()).select_from(generation_block_parents_table)
-        ).scalar() == 0
+        assert (
+            session.execute(
+                select(func.count()).select_from(generation_block_parents_table)
+            ).scalar()
+            == 0
+        )

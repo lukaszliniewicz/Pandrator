@@ -123,9 +123,8 @@ def _active_legacy_job(
     header = _read_job_header(session, job_id)
     if (
         header is None
-        or header.status not in (
-            {"running", "cancel_requested"} if allow_cancel_requested else {"running"}
-        )
+        or header.status
+        not in ({"running", "cancel_requested"} if allow_cancel_requested else {"running"})
         or header.lease_owner != owner_id
         or type(header.lease_generation) is not int
         or header.lease_generation != generation

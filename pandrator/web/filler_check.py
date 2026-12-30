@@ -44,9 +44,7 @@ def _not_checked(policy: str, reason: str) -> dict[str, Any]:
     }
 
 
-def _passage_identifier(
-    item: Mapping[str, Any], ordinal: int, *, logical: bool
-) -> dict[str, Any]:
+def _passage_identifier(item: Mapping[str, Any], ordinal: int, *, logical: bool) -> dict[str, Any]:
     """Name a passage the way the patch tools take it.
 
     A logical passage is named by its ``id`` ("p000028"), which the passage

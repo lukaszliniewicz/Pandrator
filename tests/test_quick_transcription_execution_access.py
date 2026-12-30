@@ -388,6 +388,7 @@ def test_final_writer_allows_only_captured_finished_and_refreshes_ttl(private):
         with pytest.raises(KeyError):
             _prepare(f, work)
 
+
 @pytest.mark.parametrize("change", ["key", "connection", "environment"])
 def test_cloud_freezes_effective_scoped_identity_and_never_uses_named_host_env(
     private, monkeypatch, change
@@ -532,13 +533,13 @@ def _runtime(f, work, seed):
         ("azure_mai_transcribe_2_5", None, "clean"),
     ],
 )
-def test_a_connections_saved_style_outranks_the_builtin_default(
-    private, engine, saved_style, sent
-):
+def test_a_connections_saved_style_outranks_the_builtin_default(private, engine, saved_style, sent):
     f = private
     work = _work(f)
     _azure_connection(
-        f, work, engine,
+        f,
+        work,
+        engine,
         {"stt_transcribe_style": saved_style} if saved_style is not None else None,
     )
     seed = _stored_seed(f, work, {"stt_engine": engine, "stt_language": "en"})
@@ -547,9 +548,7 @@ def test_a_connections_saved_style_outranks_the_builtin_default(
     assert enhanced.get("modelOptions", enhanced).get("transcribeStyle") == sent
 
 
-@pytest.mark.parametrize(
-    ("requested", "isolation"), [("off", "off"), (None, "bs_roformer")]
-)
+@pytest.mark.parametrize(("requested", "isolation"), [("off", "off"), (None, "bs_roformer")])
 def test_a_requested_vocal_isolation_outranks_the_connections_saved_one(
     private, requested, isolation
 ):
@@ -568,18 +567,14 @@ def test_a_requested_vocal_isolation_outranks_the_connections_saved_one(
     assert _runtime(f, work, seed)["transcription_vocal_isolation"] == isolation
 
 
-@pytest.mark.parametrize(
-    ("requested_language", "sent"), [("en", "en"), (None, "de")]
-)
+@pytest.mark.parametrize(("requested_language", "sent"), [("en", "en"), (None, "de")])
 def test_a_requested_language_outranks_the_connections_saved_language(
     private, requested_language, sent
 ):
     f = private
     work = _work(f)
     engine = "azure_mai_transcribe_2_5"
-    _azure_connection(
-        f, work, engine, {"stt_language": "de", "stt_transcribe_style": "verbatim"}
-    )
+    _azure_connection(f, work, engine, {"stt_language": "de", "stt_transcribe_style": "verbatim"})
     chosen = {"stt_engine": engine}
     if requested_language is not None:
         chosen["stt_language"] = requested_language
@@ -588,9 +583,7 @@ def test_a_requested_language_outranks_the_connections_saved_language(
     # The connection's other settings still rank above the defaults.
     assert runtime["stt_transcribe_style"] == "verbatim"
     locales = cloud_stt.build_azure_definition(runtime).get("locales") or []
-    assert locales and all(
-        locale.casefold().split("-", 1)[0] == sent for locale in locales
-    )
+    assert locales and all(locale.casefold().split("-", 1)[0] == sent for locale in locales)
 
 
 def test_a_connection_edited_after_admission_does_not_change_the_reserved_resources(
@@ -662,7 +655,9 @@ def test_a_seed_stored_before_the_connection_layer_keeps_its_precedence(private)
     work = _work(f)
     engine = "azure_mai_transcribe_2_5"
     _azure_connection(
-        f, work, engine,
+        f,
+        work,
+        engine,
         {"transcription_vocal_isolation": "off", "stt_cloud_max_chunk_seconds": 300},
     )
     from pandrator.web.settings_policy import BUILTIN_DEFAULTS

@@ -99,9 +99,7 @@ def _normalized_token(value: str) -> str:
     return value.strip().lower().replace("-", "_").replace(" ", "_")
 
 
-def _select_alias(
-    settings: dict[str, Any], fields: tuple[str, ...], label: str
-) -> Any | None:
+def _select_alias(settings: dict[str, Any], fields: tuple[str, ...], label: str) -> Any | None:
     supplied = [settings[field] for field in fields if field in settings]
     if not supplied:
         return None
@@ -111,9 +109,7 @@ def _select_alias(
     return first
 
 
-def _validate_overrides(
-    supplied: object, stored: dict[str, Any]
-) -> dict[str, Any]:
+def _validate_overrides(supplied: object, stored: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(supplied, dict):
         raise ReadinessRequestError("settings must be an object.")
     if any(not isinstance(key, str) or key not in _ALLOWED_FIELDS for key in supplied):
@@ -223,9 +219,7 @@ def _requested() -> tuple[object, bool]:
     try:
         payload = json.loads(body)
     except (UnicodeDecodeError, json.JSONDecodeError, RecursionError):
-        raise _Refused(
-            "validation_error", "The request body must be valid JSON.", 422
-        ) from None
+        raise _Refused("validation_error", "The request body must be valid JSON.", 422) from None
     if (
         not isinstance(payload, dict)
         or not {"settings"} <= set(payload) <= {"settings", "word_times"}
@@ -239,9 +233,7 @@ def _requested() -> tuple[object, bool]:
     return payload["settings"], payload.get("word_times", True)
 
 
-def register_transcription_readiness_routes(
-    app: DomainBlueprints, context: RouteContext
-) -> None:
+def register_transcription_readiness_routes(app: DomainBlueprints, context: RouteContext) -> None:
     require_scope = context.guards.require_scope
     error_response = context.guards.error_response
     workspace_settings = context.services.workspace_settings
@@ -298,15 +290,11 @@ def register_transcription_readiness_routes(
                 adapt_runtime_settings("stt", selected),
                 workspace_id,
                 word_times=word_times,
-                may_download=may_acquire_models(
-                    database, context.guards.access_context().actor
-                ),
+                may_download=may_acquire_models(database, context.guards.access_context().actor),
             )
         )
 
-    @app.post(
-        "/api/v1/sessions/<session_id>/transcription-readiness"
-    )
+    @app.post("/api/v1/sessions/<session_id>/transcription-readiness")
     @require_scope("app.read")
     @require_session_action(context, ProjectAction.READ)
     def transcription_readiness(session_id: str):
@@ -317,9 +305,7 @@ def register_transcription_readiness_routes(
 
         try:
             stored_result = workspace_settings.get(session_id, "stt")
-            stored = adapt_runtime_settings(
-                "stt", dict(stored_result.get("effective") or {})
-            )
+            stored = adapt_runtime_settings("stt", dict(stored_result.get("effective") or {}))
             overrides = _validate_overrides(supplied, stored)
             require_guest_run_choices(database, session_id, {"stt": overrides})
         except KeyError:

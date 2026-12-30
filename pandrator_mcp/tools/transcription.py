@@ -370,18 +370,14 @@ def cancel_transcription(
     runtime: McpRuntime,
     arguments: CancelTranscriptionInput,
 ) -> ToolOutcome:
-    return ToolOutcome(
-        result=runtime.require_application().cancel_transcription(arguments.id)
-    )
+    return ToolOutcome(result=runtime.require_application().cancel_transcription(arguments.id))
 
 
 def delete_transcription(
     runtime: McpRuntime,
     arguments: DeleteTranscriptionInput,
 ) -> ToolOutcome:
-    return ToolOutcome(
-        result=runtime.require_application().delete_transcription(arguments.id)
-    )
+    return ToolOutcome(result=runtime.require_application().delete_transcription(arguments.id))
 
 
 __all__ = [

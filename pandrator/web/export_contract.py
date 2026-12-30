@@ -45,17 +45,14 @@ def normalize_audio_mode(value: Any) -> str:
     return result
 
 
-def resolve_export_audio_mode(
-    *, workflow_kind: str, settings: dict[str, Any]
-) -> str | None:
+def resolve_export_audio_mode(*, workflow_kind: str, settings: dict[str, Any]) -> str | None:
     """Resolve audio intent only for exports that explicitly consume it."""
 
     if workflow_kind not in {"voiceover", "media_edit"}:
         return None
     # A media edit has a voiceover only where the export chooses one.
     if workflow_kind == "media_edit" and not (
-        str(settings.get("generation_run_id") or "").strip()
-        or exports_current_recordings(settings)
+        str(settings.get("generation_run_id") or "").strip() or exports_current_recordings(settings)
     ):
         return None
     export_mode = normalize_export_mode(
@@ -67,9 +64,7 @@ def resolve_export_audio_mode(
     return normalize_audio_mode(settings.get("audio_mode"))
 
 
-def export_uses_generated_audio(
-    *, workflow_kind: str, settings: dict[str, Any]
-) -> bool:
+def export_uses_generated_audio(*, workflow_kind: str, settings: dict[str, Any]) -> bool:
     """Return whether this export intent consumes generated speech audio."""
 
     if workflow_kind == "audiobook":
@@ -90,9 +85,7 @@ def exports_current_recordings(settings: Mapping[str, Any]) -> bool:
     )
 
 
-def export_requires_generation_assembly(
-    *, workflow_kind: str, settings: dict[str, Any]
-) -> bool:
+def export_requires_generation_assembly(*, workflow_kind: str, settings: dict[str, Any]) -> bool:
     """Return whether the chosen recordings must be assembled for this export."""
 
     chosen = bool(
@@ -120,9 +113,7 @@ def build_export_contract(
         workflow_kind=workflow_kind,
         settings=settings,
     )
-    if audio_mode in {"preserve", "mixed"} and (
-        source.artifact is None or not source.has_audio
-    ):
+    if audio_mode in {"preserve", "mixed"} and (source.artifact is None or not source.has_audio):
         label = "Preserving" if audio_mode == "preserve" else "Mixing"
         raise ValueError(
             f"{label} source audio requires an attached audio or video source. "
@@ -140,9 +131,7 @@ def build_export_contract(
     }
 
 
-def export_target_audio_format(
-    *, workflow_kind: str, settings: dict[str, Any]
-) -> str | None:
+def export_target_audio_format(*, workflow_kind: str, settings: dict[str, Any]) -> str | None:
     """Return the audio format chosen for an export of assembled narration, if one is."""
 
     try:
@@ -156,9 +145,7 @@ def export_target_audio_format(
     return str(settings.get("format") or "").strip().lower() or None
 
 
-def assembled_format_refusal(
-    assembled_artifact: Any, requested_format: str | None
-) -> str | None:
+def assembled_format_refusal(assembled_artifact: Any, requested_format: str | None) -> str | None:
     """Refuse a no-run export whose current assembly has another format."""
 
     if requested_format is None or assembled_artifact is None:
@@ -236,8 +223,6 @@ class ExportContract:
             ),
             source_profile=str(payload.get("source_profile") or "none"),
             source_resolution=(
-                str(payload.get("source_resolution"))
-                if payload.get("source_resolution")
-                else None
+                str(payload.get("source_resolution")) if payload.get("source_resolution") else None
             ),
         )

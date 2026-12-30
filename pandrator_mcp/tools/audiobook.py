@@ -117,7 +117,8 @@ def apply_speech_selection(
         result=runtime.require_application().apply_speech_selection(
             arguments.session_id,
             body=arguments.model_dump(
-                mode="json", exclude_unset=True,
+                mode="json",
+                exclude_unset=True,
                 exclude={"session_id", "idempotency_key"},
             ),
             idempotency_key=arguments.idempotency_key,
@@ -139,7 +140,8 @@ def _register_tool(
     def handle(**values) -> dict[str, Any]:
         if model in (PreviewSpeechSelectionInput, ApplySpeechSelectionInput):
             values = {
-                key: value for key, value in values.items()
+                key: value
+                for key, value in values.items()
                 if not (
                     key in _SELECTION_OPTIONAL_FIELD_SENTINELS
                     and type(value) is int

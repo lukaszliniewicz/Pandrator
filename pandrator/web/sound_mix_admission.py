@@ -291,7 +291,11 @@ def get_status(
             artifact_statement.order_by(Artifact.created_at.desc(), Artifact.id.desc()).limit(1)
         )
         job_statement = select(
-            Job.id, Job.status, Job.result_json, Job.payload_json, Job.error_message,
+            Job.id,
+            Job.status,
+            Job.result_json,
+            Job.payload_json,
+            Job.error_message,
             Job.created_at,
         ).where(
             Job.session_id == session_id,

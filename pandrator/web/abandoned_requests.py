@@ -30,9 +30,7 @@ _WATCHED_METHODS = frozenset({"GET", "HEAD"})
 # POST routes that only read: a preview with a body. Each one must run in a plain
 # read session and write nothing, so stopping it when its client leaves loses
 # nothing, exactly as for a GET.
-_READ_ONLY_POSTS = (
-    re.compile(r"/api/v1/sessions/[^/]+/generation-recast/preview"),
-)
+_READ_ONLY_POSTS = (re.compile(r"/api/v1/sessions/[^/]+/generation-recast/preview"),)
 
 
 def watches_disconnect(method: object, path: object) -> bool:
@@ -44,8 +42,10 @@ def watches_disconnect(method: object, path: object) -> bool:
 
     if method in _WATCHED_METHODS:
         return True
-    return method == "POST" and isinstance(path, str) and any(
-        pattern.fullmatch(path) for pattern in _READ_ONLY_POSTS
+    return (
+        method == "POST"
+        and isinstance(path, str)
+        and any(pattern.fullmatch(path) for pattern in _READ_ONLY_POSTS)
     )
 
 
@@ -73,7 +73,9 @@ def _disconnected(bound: _BoundProbe) -> bool:
         # A broken probe must never abandon a request that may still be wanted.
         if not bound.failure_logged:
             bound.failure_logged = True
-            _LOGGER.debug("Client disconnect probe failed; treating client as connected", exc_info=True)
+            _LOGGER.debug(
+                "Client disconnect probe failed; treating client as connected", exc_info=True
+            )
         return False
 
 

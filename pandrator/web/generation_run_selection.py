@@ -19,9 +19,7 @@ _AVAILABLE_TAKE_STATUSES = ("completed", "stale")
 _GUARDED_SELECTION_BATCH_SIZE = 250
 
 
-def run_take_candidates(
-    session_id: str, plan_revision_id: str, max_sequence: int
-) -> Subquery:
+def run_take_candidates(session_id: str, plan_revision_id: str, max_sequence: int) -> Subquery:
     """Every take the runs of this session and revision used up to ``max_sequence``.
 
     A run owns what it produced (``AudioTake.generation_run_id``) and lists what
@@ -143,9 +141,7 @@ def resolve_generation_run_take_ids(
     if scoped_ids == []:
         return {}
 
-    candidates = run_take_candidates(
-        run.session_id, run.plan_revision_id, run.sequence_number
-    )
+    candidates = run_take_candidates(run.session_id, run.plan_revision_id, run.sequence_number)
     ranked_takes = (
         select(
             candidates.c.take_id,
@@ -162,7 +158,7 @@ def resolve_generation_run_take_ids(
         .where(
             GenerationSegment.plan_revision_id == run.plan_revision_id,
             GenerationSegment.removed.is_(False),
-            *( (GenerationSegment.id.in_(scoped_ids),) if scoped_ids is not None else () ),
+            *((GenerationSegment.id.in_(scoped_ids),) if scoped_ids is not None else ()),
         )
         .subquery()
     )
@@ -227,9 +223,7 @@ def resolve_generation_run_take_ids(
                 GenerationSegment.id == AudioTake.generation_segment_id,
             )
             .where(
-                tuple_(AudioTake.generation_segment_id, AudioTake.artifact_id).in_(
-                    pairs
-                ),
+                tuple_(AudioTake.generation_segment_id, AudioTake.artifact_id).in_(pairs),
                 GenerationSegment.plan_revision_id == run.plan_revision_id,
                 GenerationSegment.removed.is_(False),
                 AudioTake.status.in_(_AVAILABLE_TAKE_STATUSES),

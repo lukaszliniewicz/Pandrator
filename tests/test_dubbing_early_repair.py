@@ -113,18 +113,14 @@ def test_a_late_start_only_takes_from_the_gain() -> None:
     text, spoken, provenance, duration = _two_cue_input()
 
     on_time = find_repair_boundary(text, spoken, provenance, duration)
-    late = find_repair_boundary(
-        text, spoken, provenance, duration, incoming_delay_ms=200
-    )
+    late = find_repair_boundary(text, spoken, provenance, duration, incoming_delay_ms=200)
     assert on_time is not None
     assert late is not None
     assert late.boundary_ms == on_time.boundary_ms
     assert late.estimated_advance_ms == on_time.estimated_advance_ms - 200
 
     # The gain is 1533 ms on time, and 1000 is asked for.
-    assert find_repair_boundary(
-        text, spoken, provenance, duration, incoming_delay_ms=600
-    ) is None
+    assert find_repair_boundary(text, spoken, provenance, duration, incoming_delay_ms=600) is None
 
 
 def _three_cue_input(
@@ -180,20 +176,29 @@ def test_a_second_half_that_would_run_into_the_next_passage_is_not_proposed() ->
     # The third cue takes about 2 s to say, so it cannot end by 14.5 s; the
     # second and third together start at 5 s and can.
     bounded = find_repair_boundary(
-        text, spoken, provenance, duration,
-        fastest_audio_ms=6000, latest_end_ms=14500,
+        text,
+        spoken,
+        provenance,
+        duration,
+        fastest_audio_ms=6000,
+        latest_end_ms=14500,
     )
     assert bounded is not None
     assert bounded.boundary_ms == 5000
     # A faster tempo makes room again.
-    assert find_repair_boundary(
-        text, spoken, provenance, duration,
-        fastest_audio_ms=4000, latest_end_ms=14500,
-    ) == free
+    assert (
+        find_repair_boundary(
+            text,
+            spoken,
+            provenance,
+            duration,
+            fastest_audio_ms=4000,
+            latest_end_ms=14500,
+        )
+        == free
+    )
     # One limit without the other says nothing.
-    assert find_repair_boundary(
-        text, spoken, provenance, duration, latest_end_ms=14500
-    ) is None
+    assert find_repair_boundary(text, spoken, provenance, duration, latest_end_ms=14500) is None
 
 
 def test_default_thresholds_match_explicit_defaults() -> None:
@@ -221,13 +226,16 @@ def test_min_shortfall_ms_can_admit_a_shortfall_below_default() -> None:
     )
 
     assert find_repair_boundary(text, spoken, provenance, 3200) is None
-    assert find_repair_boundary(
-        text,
-        spoken,
-        provenance,
-        3200,
-        min_shortfall_ms=800,
-    ) is not None
+    assert (
+        find_repair_boundary(
+            text,
+            spoken,
+            provenance,
+            3200,
+            min_shortfall_ms=800,
+        )
+        is not None
+    )
 
 
 def test_min_shortfall_percent_can_admit_a_ratio_below_default() -> None:
@@ -237,13 +245,16 @@ def test_min_shortfall_percent_can_admit_a_ratio_below_default() -> None:
     )
 
     assert find_repair_boundary(text, spoken, provenance, 5000) is None
-    assert find_repair_boundary(
-        text,
-        spoken,
-        provenance,
-        5000,
-        min_shortfall_percent=16,
-    ) is not None
+    assert (
+        find_repair_boundary(
+            text,
+            spoken,
+            provenance,
+            5000,
+            min_shortfall_percent=16,
+        )
+        is not None
+    )
 
 
 def test_min_advance_ms_can_admit_an_advance_below_default() -> None:
@@ -270,13 +281,16 @@ def test_min_child_span_ms_can_admit_a_child_span_below_default() -> None:
     )
 
     assert find_repair_boundary(text, spoken, provenance, 1500) is None
-    assert find_repair_boundary(
-        text,
-        spoken,
-        provenance,
-        1500,
-        min_child_span_ms=800,
-    ) is not None
+    assert (
+        find_repair_boundary(
+            text,
+            spoken,
+            provenance,
+            1500,
+            min_child_span_ms=800,
+        )
+        is not None
+    )
 
 
 @pytest.mark.parametrize(
@@ -299,29 +313,35 @@ def test_min_child_span_ms_can_admit_a_child_span_below_default() -> None:
 def test_invalid_threshold_arguments_fail_closed(kwargs: dict[str, object]) -> None:
     text, spoken, provenance, duration = _two_cue_input()
 
-    assert find_repair_boundary(
-        text,
-        spoken,
-        provenance,
-        duration,
-        **kwargs,
-    ) is None
+    assert (
+        find_repair_boundary(
+            text,
+            spoken,
+            provenance,
+            duration,
+            **kwargs,
+        )
+        is None
+    )
 
 
 def test_permissive_thresholds_do_not_override_incoming_delay() -> None:
     text, spoken, provenance, duration = _two_cue_input()
 
-    assert find_repair_boundary(
-        text,
-        spoken,
-        provenance,
-        duration,
-        incoming_delay_ms=1500,
-        min_shortfall_ms=100,
-        min_shortfall_percent=1,
-        min_advance_ms=100,
-        min_child_span_ms=250,
-    ) is None
+    assert (
+        find_repair_boundary(
+            text,
+            spoken,
+            provenance,
+            duration,
+            incoming_delay_ms=1500,
+            min_shortfall_ms=100,
+            min_shortfall_percent=1,
+            min_advance_ms=100,
+            min_child_span_ms=250,
+        )
+        is None
+    )
 
 
 @pytest.mark.parametrize(
@@ -403,9 +423,7 @@ def test_accepts_sentence_clause_and_unicode_punctuation(punctuation: str) -> No
         ("For example e.g.", "an example follows in this cue."),
     ],
 )
-def test_does_not_treat_decimal_or_common_abbreviation_as_boundary(
-    left: str, right: str
-) -> None:
+def test_does_not_treat_decimal_or_common_abbreviation_as_boundary(left: str, right: str) -> None:
     text, spoken, provenance, duration = _two_cue_input(display_parts=[left, right])
 
     assert find_repair_boundary(text, spoken, provenance, duration) is None

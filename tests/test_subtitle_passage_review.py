@@ -52,9 +52,7 @@ def review_case():
 
 
 def _source(case, srt: str, rows: list[dict], *, language: str = "en"):
-    artifact = case._artifact(
-        f"canonical-passage-{uuid4().hex}.srt", "correction", srt
-    )
+    artifact = case._artifact(f"canonical-passage-{uuid4().hex}.srt", "correction", srt)
     with case.database.session() as session:
         managed = session.get(Artifact, artifact.id)
         document = session.get(Document, managed.metadata_json["document_id"])
@@ -137,9 +135,7 @@ def _database_snapshot(database):
         return {
             table.name: tuple(
                 tuple(row)
-                for row in connection.execute(
-                    table.select().order_by(*table.primary_key.columns)
-                )
+                for row in connection.execute(table.select().order_by(*table.primary_key.columns))
             )
             for table in sorted(Base.metadata.tables.values(), key=lambda item: item.name)
         }
@@ -228,10 +224,22 @@ def test_passage_save_based_on_superseded_revision_is_refused(review_case):
         review_case,
         "1\n00:00:00,000 --> 00:00:04,000\nFirst. Second.\n",
         [
-            {"id": "p-one", "text": "First.", "start_ms": 0, "end_ms": 2000,
-             "speaker": "", "turn_id": "same"},
-            {"id": "p-two", "text": "Second.", "start_ms": 2000, "end_ms": 4000,
-             "speaker": "", "turn_id": "same"},
+            {
+                "id": "p-one",
+                "text": "First.",
+                "start_ms": 0,
+                "end_ms": 2000,
+                "speaker": "",
+                "turn_id": "same",
+            },
+            {
+                "id": "p-two",
+                "text": "Second.",
+                "start_ms": 2000,
+                "end_ms": 4000,
+                "speaker": "",
+                "turn_id": "same",
+            },
         ],
     )
     rows = review_case.service.review(review_case.session.id, [source_id])["columns"][0][
@@ -251,9 +259,9 @@ def test_passage_save_based_on_superseded_revision_is_refused(review_case):
     assert head["revision"] == 2
     assert head["revision_id"] == first["revision_id"]
 
-    head_column = review_case.service.review(
-        review_case.session.id, [first["artifact_id"]]
-    )["columns"][0]
+    head_column = review_case.service.review(review_case.session.id, [first["artifact_id"]])[
+        "columns"
+    ][0]
     head_values = _edits(
         head_column["logical_passages"],
         **{"p-two": {"text": "Second saved on the head."}},
@@ -271,14 +279,26 @@ def test_passage_save_based_on_superseded_revision_is_refused(review_case):
 def test_whole_document_save_based_on_superseded_revision_is_refused(review_case):
     source_id, source_hash, _revision_id = _source(
         review_case,
-        "1\n00:00:00,000 --> 00:00:02,000\nFirst.\n"
-        "\n"
-        "2\n00:00:02,000 --> 00:00:04,000\nSecond.\n",
+        "1\n00:00:00,000 --> 00:00:02,000\nFirst.\n\n2\n00:00:02,000 --> 00:00:04,000\nSecond.\n",
         [
-            {"id": "p-one", "text": "First.", "start_ms": 0, "end_ms": 2000,
-             "speaker": "", "turn_id": "same", "cue_indices": [0]},
-            {"id": "p-two", "text": "Second.", "start_ms": 2000, "end_ms": 4000,
-             "speaker": "", "turn_id": "same", "cue_indices": [1]},
+            {
+                "id": "p-one",
+                "text": "First.",
+                "start_ms": 0,
+                "end_ms": 2000,
+                "speaker": "",
+                "turn_id": "same",
+                "cue_indices": [0],
+            },
+            {
+                "id": "p-two",
+                "text": "Second.",
+                "start_ms": 2000,
+                "end_ms": 4000,
+                "speaker": "",
+                "turn_id": "same",
+                "cue_indices": [1],
+            },
         ],
     )
     column = review_case.service.review(review_case.session.id, [source_id])["columns"][0]
@@ -314,10 +334,22 @@ def test_review_column_names_the_document_head_revision(review_case):
         review_case,
         "1\n00:00:00,000 --> 00:00:04,000\nFirst. Second.\n",
         [
-            {"id": "p-one", "text": "First.", "start_ms": 0, "end_ms": 2000,
-             "speaker": "", "turn_id": "same"},
-            {"id": "p-two", "text": "Second.", "start_ms": 2000, "end_ms": 4000,
-             "speaker": "", "turn_id": "same"},
+            {
+                "id": "p-one",
+                "text": "First.",
+                "start_ms": 0,
+                "end_ms": 2000,
+                "speaker": "",
+                "turn_id": "same",
+            },
+            {
+                "id": "p-two",
+                "text": "Second.",
+                "start_ms": 2000,
+                "end_ms": 4000,
+                "speaker": "",
+                "turn_id": "same",
+            },
         ],
     )
     column = review_case.service.review(review_case.session.id, [source_id])["columns"][0]
@@ -330,9 +362,7 @@ def test_review_column_names_the_document_head_revision(review_case):
     older = review_case.service.review(review_case.session.id, [source_id])["columns"][0]
     assert older["active_revision_id"] == saved["revision_id"]
     assert older["active_revision_id"] != older["revision_id"]
-    head = review_case.service.review(
-        review_case.session.id, [saved["artifact_id"]]
-    )["columns"][0]
+    head = review_case.service.review(review_case.session.id, [saved["artifact_id"]])["columns"][0]
     assert head["active_revision_id"] == head["revision_id"]
 
 
@@ -341,10 +371,22 @@ def test_save_on_deliberately_selected_older_revision_publishes_once(review_case
         review_case,
         "1\n00:00:00,000 --> 00:00:04,000\nFirst. Second.\n",
         [
-            {"id": "p-one", "text": "First.", "start_ms": 0, "end_ms": 2000,
-             "speaker": "", "turn_id": "same"},
-            {"id": "p-two", "text": "Second.", "start_ms": 2000, "end_ms": 4000,
-             "speaker": "", "turn_id": "same"},
+            {
+                "id": "p-one",
+                "text": "First.",
+                "start_ms": 0,
+                "end_ms": 2000,
+                "speaker": "",
+                "turn_id": "same",
+            },
+            {
+                "id": "p-two",
+                "text": "Second.",
+                "start_ms": 2000,
+                "end_ms": 4000,
+                "speaker": "",
+                "turn_id": "same",
+            },
         ],
     )
     rows = review_case.service.review(review_case.session.id, [source_id])["columns"][0][
@@ -356,9 +398,7 @@ def test_save_on_deliberately_selected_older_revision_publishes_once(review_case
 
     with review_case.database.session() as session:
         choose_artifact(session, review_case.session.id, "correct", source_id)
-    selected_values = _edits(
-        rows, **{"p-one": {"text": "Saved on the selected older revision."}}
-    )
+    selected_values = _edits(rows, **{"p-one": {"text": "Saved on the selected older revision."}})
     selected_save = _save(review_case, source_id, source_hash, 1, selected_values)
     assert selected_save["revision"] == 3
 
@@ -393,7 +433,11 @@ def test_text_fix_in_combined_cue_keeps_its_timing(review_case):
     values = _edits(rows, question={"text": "Traditional Christianity?"})
 
     preview = _save(review_case, source_id, source_hash, 1, values, dry_run=True)
-    assert (preview["cue_count"], preview["previous_cue_count"], preview["retimed_cue_count"]) == (1, 1, 0)
+    assert (preview["cue_count"], preview["previous_cue_count"], preview["retimed_cue_count"]) == (
+        1,
+        1,
+        0,
+    )
     result = _save(review_case, source_id, source_hash, 1, values)
     saved, segments, _artifact = _saved_rows(review_case, result)
 
@@ -483,9 +527,30 @@ def test_untouched_cues_keep_their_timing_when_another_passage_changes(review_ca
         "2\n00:00:02,000 --> 00:00:03,000\nHi.\n\n"
         "3\n00:00:04,000 --> 00:00:06,000\nThird.\n",
         [
-            {"id": "keep-a", "text": "First line.", "start_ms": 0, "end_ms": 1500, "speaker": "A", "cue_indices": [0]},
-            {"id": "keep-b", "text": "Hi.", "start_ms": 2000, "end_ms": 2600, "speaker": "A", "cue_indices": [1]},
-            {"id": "keep-c", "text": "Third.", "start_ms": 4000, "end_ms": 6000, "speaker": "B", "cue_indices": [2]},
+            {
+                "id": "keep-a",
+                "text": "First line.",
+                "start_ms": 0,
+                "end_ms": 1500,
+                "speaker": "A",
+                "cue_indices": [0],
+            },
+            {
+                "id": "keep-b",
+                "text": "Hi.",
+                "start_ms": 2000,
+                "end_ms": 2600,
+                "speaker": "A",
+                "cue_indices": [1],
+            },
+            {
+                "id": "keep-c",
+                "text": "Third.",
+                "start_ms": 4000,
+                "end_ms": 6000,
+                "speaker": "B",
+                "cue_indices": [2],
+            },
         ],
     )
     rows = review_case.service.review(review_case.session.id, [source_id])["columns"][0][
@@ -517,9 +582,30 @@ def test_retimed_passage_borrows_free_time_for_minimum_duration(review_case):
         "2\n00:00:02,000 --> 00:00:02,600\nTwo.\n\n"
         "3\n00:00:05,000 --> 00:00:06,000\nThree.\n",
         [
-            {"id": "short-a", "text": "One.", "start_ms": 0, "end_ms": 1000, "speaker": "A", "cue_indices": [0]},
-            {"id": "short-b", "text": "Two.", "start_ms": 2000, "end_ms": 2600, "speaker": "A", "cue_indices": [1]},
-            {"id": "short-c", "text": "Three.", "start_ms": 5000, "end_ms": 6000, "speaker": "A", "cue_indices": [2]},
+            {
+                "id": "short-a",
+                "text": "One.",
+                "start_ms": 0,
+                "end_ms": 1000,
+                "speaker": "A",
+                "cue_indices": [0],
+            },
+            {
+                "id": "short-b",
+                "text": "Two.",
+                "start_ms": 2000,
+                "end_ms": 2600,
+                "speaker": "A",
+                "cue_indices": [1],
+            },
+            {
+                "id": "short-c",
+                "text": "Three.",
+                "start_ms": 5000,
+                "end_ms": 6000,
+                "speaker": "A",
+                "cue_indices": [2],
+            },
         ],
     )
     column = review_case.service.review(review_case.session.id, [source_id])["columns"][0]
@@ -542,19 +628,30 @@ def test_retimed_passage_borrows_free_time_for_minimum_duration(review_case):
     # The first cue extends forward into the free gap; the second, too.
     assert timings[0] == (600, 600 + minimum)
     assert timings[1] == (2100, 2100 + minimum)
-    assert all(
-        later[0] - earlier[1] >= gap for earlier, later in pairwise(timings)
-    )
+    assert all(later[0] - earlier[1] >= gap for earlier, later in pairwise(timings))
 
 
 def test_borrowed_time_stops_at_the_next_cue(review_case):
     source_id, source_hash, _revision_id = _source(
         review_case,
-        "1\n00:00:01,000 --> 00:00:02,000\nOne.\n\n"
-        "2\n00:00:02,000 --> 00:00:03,000\nTwo.\n",
+        "1\n00:00:01,000 --> 00:00:02,000\nOne.\n\n2\n00:00:02,000 --> 00:00:03,000\nTwo.\n",
         [
-            {"id": "tight-a", "text": "One.", "start_ms": 1000, "end_ms": 2000, "speaker": "A", "cue_indices": [0]},
-            {"id": "tight-b", "text": "Two.", "start_ms": 2000, "end_ms": 3000, "speaker": "A", "cue_indices": [1]},
+            {
+                "id": "tight-a",
+                "text": "One.",
+                "start_ms": 1000,
+                "end_ms": 2000,
+                "speaker": "A",
+                "cue_indices": [0],
+            },
+            {
+                "id": "tight-b",
+                "text": "Two.",
+                "start_ms": 2000,
+                "end_ms": 3000,
+                "speaker": "A",
+                "cue_indices": [1],
+            },
         ],
     )
     column = review_case.service.review(review_case.session.id, [source_id])["columns"][0]
@@ -573,11 +670,24 @@ def test_borrowed_time_stops_at_the_next_cue(review_case):
 def test_longer_wording_gets_reading_time_instead_of_keeping_a_fast_cue(review_case):
     source_id, source_hash, _revision_id = _source(
         review_case,
-        "1\n00:00:00,000 --> 00:00:01,000\nHi.\n\n"
-        "2\n00:00:05,000 --> 00:00:06,000\nBye.\n",
+        "1\n00:00:00,000 --> 00:00:01,000\nHi.\n\n2\n00:00:05,000 --> 00:00:06,000\nBye.\n",
         [
-            {"id": "fast-a", "text": "Hi.", "start_ms": 0, "end_ms": 1000, "speaker": "A", "cue_indices": [0]},
-            {"id": "fast-b", "text": "Bye.", "start_ms": 5000, "end_ms": 6000, "speaker": "A", "cue_indices": [1]},
+            {
+                "id": "fast-a",
+                "text": "Hi.",
+                "start_ms": 0,
+                "end_ms": 1000,
+                "speaker": "A",
+                "cue_indices": [0],
+            },
+            {
+                "id": "fast-b",
+                "text": "Bye.",
+                "start_ms": 5000,
+                "end_ms": 6000,
+                "speaker": "A",
+                "cue_indices": [1],
+            },
         ],
     )
     rows = review_case.service.review(review_case.session.id, [source_id])["columns"][0][
@@ -607,7 +717,14 @@ def test_borrowed_time_never_widens_crosstalk(review_case):
                 "speaker": "A",
                 "cue_indices": [0],
             },
-            {"id": "talk-b", "text": "Yes.", "start_ms": 1500, "end_ms": 1800, "speaker": "B", "cue_indices": [1]},
+            {
+                "id": "talk-b",
+                "text": "Yes.",
+                "start_ms": 1500,
+                "end_ms": 1800,
+                "speaker": "B",
+                "cue_indices": [1],
+            },
         ],
     )
     rows = review_case.service.review(review_case.session.id, [source_id])["columns"][0][
@@ -627,11 +744,24 @@ def test_borrowed_time_never_widens_crosstalk(review_case):
 def test_retimed_passage_cannot_overlap_a_kept_cue_of_another_speaker(review_case):
     source_id, source_hash, _revision_id = _source(
         review_case,
-        "1\n00:00:01,000 --> 00:00:03,000\nFirst.\n\n"
-        "2\n00:00:04,000 --> 00:00:05,000\nSecond.\n",
+        "1\n00:00:01,000 --> 00:00:03,000\nFirst.\n\n2\n00:00:04,000 --> 00:00:05,000\nSecond.\n",
         [
-            {"id": "kept-a", "text": "First.", "start_ms": 1000, "end_ms": 2000, "speaker": "A", "cue_indices": [0]},
-            {"id": "moved-b", "text": "Second.", "start_ms": 4000, "end_ms": 5000, "speaker": "B", "cue_indices": [1]},
+            {
+                "id": "kept-a",
+                "text": "First.",
+                "start_ms": 1000,
+                "end_ms": 2000,
+                "speaker": "A",
+                "cue_indices": [0],
+            },
+            {
+                "id": "moved-b",
+                "text": "Second.",
+                "start_ms": 4000,
+                "end_ms": 5000,
+                "speaker": "B",
+                "cue_indices": [1],
+            },
         ],
     )
     rows = review_case.service.review(review_case.session.id, [source_id])["columns"][0][
@@ -646,11 +776,24 @@ def test_retimed_passage_cannot_overlap_a_kept_cue_of_another_speaker(review_cas
 def test_retimed_count_follows_the_cue_not_another_cues_old_timing(review_case):
     source_id, source_hash, _revision_id = _source(
         review_case,
-        "1\n00:00:00,000 --> 00:00:01,000\nFirst.\n\n"
-        "2\n00:00:02,000 --> 00:00:03,000\nSecond.\n",
+        "1\n00:00:00,000 --> 00:00:01,000\nFirst.\n\n2\n00:00:02,000 --> 00:00:03,000\nSecond.\n",
         [
-            {"id": "count-a", "text": "First.", "start_ms": 0, "end_ms": 1000, "speaker": "A", "cue_indices": [0]},
-            {"id": "count-b", "text": "Second.", "start_ms": 2000, "end_ms": 3000, "speaker": "A", "cue_indices": [1]},
+            {
+                "id": "count-a",
+                "text": "First.",
+                "start_ms": 0,
+                "end_ms": 1000,
+                "speaker": "A",
+                "cue_indices": [0],
+            },
+            {
+                "id": "count-b",
+                "text": "Second.",
+                "start_ms": 2000,
+                "end_ms": 3000,
+                "speaker": "A",
+                "cue_indices": [1],
+            },
         ],
     )
     rows = review_case.service.review(review_case.session.id, [source_id])["columns"][0][
@@ -694,14 +837,17 @@ def test_fragmented_passage_edits_preserve_anchors_evidence_and_materialized_spe
         managed = session.get(Artifact, source_id)
         segments = list(
             session.scalars(
-                select(Segment)
-                .where(Segment.revision_id == revision_id)
-                .order_by(Segment.ordinal)
+                select(Segment).where(Segment.revision_id == revision_id).order_by(Segment.ordinal)
             )
         )
         word_ids = []
         for ordinal, (word, start, end) in enumerate(
-            [("First", 0, 700), ("fragment", 700, 1900), ("Second", 2100, 2800), ("fragment", 2800, 3900)]
+            [
+                ("First", 0, 700),
+                ("fragment", 700, 1900),
+                ("Second", 2100, 2800),
+                ("fragment", 2800, 3900),
+            ]
         ):
             word = TimedWord(
                 revision_id=revision_id,
@@ -766,9 +912,7 @@ def test_fragmented_passage_edits_preserve_anchors_evidence_and_materialized_spe
     assert rows[0]["turn_id"] == "turn-source"
     assert all(item.speaker == "NARRATOR" for item in segments)
     with review_case.database.session() as session:
-        materialized = materialize_speech_source(
-            session, session.get(Artifact, artifact.id)
-        )
+        materialized = materialize_speech_source(session, session.get(Artifact, artifact.id))
         assert materialized is not None
         materialized_rows, materialized_revision_id = materialized
         passage_segment = session.scalar(
@@ -813,8 +957,7 @@ def test_cjk_reflow_stays_inside_the_canonical_passage_window(review_case):
     assert all(0 <= item.start_ms < item.end_ms <= 20000 for item in segments)
     assert all(item.speaker == "NARRATOR" for item in segments)
     assert all(
-        item.metadata_json["source_passage_ids"] == ["japanese-passage"]
-        for item in segments
+        item.metadata_json["source_passage_ids"] == ["japanese-passage"] for item in segments
     )
 
 
@@ -825,9 +968,30 @@ def test_new_utterance_turn_carries_until_existing_source_turn_boundary(review_c
         "2\n00:00:01,000 --> 00:00:02,000\nSecond.\n\n"
         "3\n00:00:02,000 --> 00:00:03,000\nThird.\n",
         [
-            {"id": "turn-row-a", "text": "First.", "start_ms": 0, "end_ms": 1000, "speaker": "A", "turn_id": "turn-source-a"},
-            {"id": "turn-row-b", "text": "Second.", "start_ms": 1000, "end_ms": 2000, "speaker": "A", "turn_id": "turn-source-a"},
-            {"id": "turn-row-c", "text": "Third.", "start_ms": 2000, "end_ms": 3000, "speaker": "B", "turn_id": "turn-source-b"},
+            {
+                "id": "turn-row-a",
+                "text": "First.",
+                "start_ms": 0,
+                "end_ms": 1000,
+                "speaker": "A",
+                "turn_id": "turn-source-a",
+            },
+            {
+                "id": "turn-row-b",
+                "text": "Second.",
+                "start_ms": 1000,
+                "end_ms": 2000,
+                "speaker": "A",
+                "turn_id": "turn-source-a",
+            },
+            {
+                "id": "turn-row-c",
+                "text": "Third.",
+                "start_ms": 2000,
+                "end_ms": 3000,
+                "speaker": "B",
+                "turn_id": "turn-source-b",
+            },
         ],
     )
     column = review_case.service.review(review_case.session.id, [source_id])["columns"][0]
@@ -849,8 +1013,7 @@ def test_new_cross_speaker_overlap_is_rejected_but_inherited_crosstalk_is_kept(
 ):
     source_id, source_hash, _revision_id = _source(
         review_case,
-        "1\n00:00:00,000 --> 00:00:02,000\nFirst.\n\n"
-        "2\n00:00:02,000 --> 00:00:04,000\nSecond.\n",
+        "1\n00:00:00,000 --> 00:00:02,000\nFirst.\n\n2\n00:00:02,000 --> 00:00:04,000\nSecond.\n",
         [
             {"id": "cross-a", "text": "First.", "start_ms": 0, "end_ms": 2000, "speaker": "A"},
             {"id": "cross-b", "text": "Second.", "start_ms": 2000, "end_ms": 4000, "speaker": "B"},
@@ -868,11 +1031,16 @@ def test_new_cross_speaker_overlap_is_rejected_but_inherited_crosstalk_is_kept(
 
     overlap_id, overlap_hash, _revision_id = _source(
         review_case,
-        "1\n00:00:00,000 --> 00:00:03,000\nFirst.\n\n"
-        "2\n00:00:02,000 --> 00:00:04,000\nSecond.\n",
+        "1\n00:00:00,000 --> 00:00:03,000\nFirst.\n\n2\n00:00:02,000 --> 00:00:04,000\nSecond.\n",
         [
             {"id": "inherited-a", "text": "First.", "start_ms": 0, "end_ms": 3000, "speaker": "A"},
-            {"id": "inherited-b", "text": "Second.", "start_ms": 2000, "end_ms": 4000, "speaker": "B"},
+            {
+                "id": "inherited-b",
+                "text": "Second.",
+                "start_ms": 2000,
+                "end_ms": 4000,
+                "speaker": "B",
+            },
         ],
     )
     overlap_rows = review_case.service.review(review_case.session.id, [overlap_id])["columns"][0][
@@ -898,8 +1066,7 @@ def test_new_cross_speaker_overlap_is_rejected_but_inherited_crosstalk_is_kept(
 def test_passage_set_must_be_exact_and_retain_speech(review_case, kind, message):
     source_id, source_hash, _revision_id = _source(
         review_case,
-        "1\n00:00:00,000 --> 00:00:01,000\nFirst.\n\n"
-        "2\n00:00:01,000 --> 00:00:02,000\nSecond.\n",
+        "1\n00:00:00,000 --> 00:00:01,000\nFirst.\n\n2\n00:00:01,000 --> 00:00:02,000\nSecond.\n",
         [
             {"id": "set-a", "text": "First.", "start_ms": 0, "end_ms": 1000, "speaker": "A"},
             {"id": "set-b", "text": "Second.", "start_ms": 1000, "end_ms": 2000, "speaker": "B"},
@@ -928,8 +1095,7 @@ def test_passage_set_must_be_exact_and_retain_speech(review_case, kind, message)
 def test_explicit_passage_deletion_keeps_other_canonical_identity(review_case):
     source_id, source_hash, _revision_id = _source(
         review_case,
-        "1\n00:00:00,000 --> 00:00:01,000\nFirst.\n\n"
-        "2\n00:00:01,000 --> 00:00:02,000\nSecond.\n",
+        "1\n00:00:00,000 --> 00:00:01,000\nFirst.\n\n2\n00:00:01,000 --> 00:00:02,000\nSecond.\n",
         [
             {"id": "delete-a", "text": "First.", "start_ms": 0, "end_ms": 1000, "speaker": "A"},
             {"id": "delete-b", "text": "Second.", "start_ms": 1000, "end_ms": 2000, "speaker": "B"},
@@ -1014,15 +1180,11 @@ def test_legacy_dry_run_rejects_foreign_evidence_like_a_save(review_case):
         role="correction",
         session_id=foreign_session.id,
     )
-    review_case.handlers._store_srt_document(
-        foreign_session.id, foreign_artifact, "correction"
-    )
+    review_case.handlers._store_srt_document(foreign_session.id, foreign_artifact, "correction")
     with review_case.database.session() as session:
         managed = session.get(Artifact, foreign_artifact.id)
         revision_id = managed.metadata_json["revision_id"]
-        source_segment = session.scalar(
-            select(Segment).where(Segment.revision_id == revision_id)
-        )
+        source_segment = session.scalar(select(Segment).where(Segment.revision_id == revision_id))
         session.add(
             SubtitleEvidence(
                 id="foreign-session-evidence",
@@ -1100,8 +1262,7 @@ def test_registration_failure_rolls_back_passage_revision_and_published_file(rev
         revisions = list(
             session.scalars(
                 select(DocumentRevision).where(
-                    DocumentRevision.document_id
-                    == artifact.metadata_json["document_id"]
+                    DocumentRevision.document_id == artifact.metadata_json["document_id"]
                 )
             )
         )
@@ -1209,17 +1370,15 @@ class PassageReviewRouteTests(unittest.TestCase):
             background_maintenance=False,
         )
         self.client = self.app.test_client()
-        csrf = self.client.post(
-            "/api/v1/auth/bootstrap", json={"token": token}
-        ).get_json()["csrf_token"]
+        csrf = self.client.post("/api/v1/auth/bootstrap", json={"token": token}).get_json()[
+            "csrf_token"
+        ]
         self.headers = {"X-CSRF-Token": csrf}
         self.services = self.app.extensions["pandrator"]["services"]
         self.session = self.services.sessions.create(
             "Canonical passage route", workflow_kind="subtitles"
         )
-        self.session_dir = (
-            self.services.paths.sessions / self.session.storage_key
-        )
+        self.session_dir = self.services.paths.sessions / self.session.storage_key
         self.session_dir.mkdir(parents=True, exist_ok=True)
         path = self.session_dir / "route-source.srt"
         path.write_text(
@@ -1232,15 +1391,11 @@ class PassageReviewRouteTests(unittest.TestCase):
             role="correction",
             session_id=self.session.id,
         )
-        self.services.workflow_handlers._store_srt_document(
-            self.session.id, artifact, "correction"
-        )
+        self.services.workflow_handlers._store_srt_document(self.session.id, artifact, "correction")
         with self.services.database.session() as session:
             managed = session.get(Artifact, artifact.id)
             segment = session.scalar(
-                select(Segment).where(
-                    Segment.revision_id == managed.metadata_json["revision_id"]
-                )
+                select(Segment).where(Segment.revision_id == managed.metadata_json["revision_id"])
             )
             attach_passages(
                 managed,
@@ -1261,9 +1416,9 @@ class PassageReviewRouteTests(unittest.TestCase):
             self.source_revision = session.get(
                 DocumentRevision, managed.metadata_json["revision_id"]
             ).revision_number
-        self.column = self.services.subtitle_review.review(
-            self.session.id, [self.source_id]
-        )["columns"][0]
+        self.column = self.services.subtitle_review.review(self.session.id, [self.source_id])[
+            "columns"
+        ][0]
 
     def tearDown(self):
         self.app.extensions["pandrator"]["database"].dispose()
@@ -1287,9 +1442,7 @@ class PassageReviewRouteTests(unittest.TestCase):
         )
         database = self.services.database
         with database.session() as session:
-            document_id = session.get(Artifact, self.source_id).metadata_json[
-                "document_id"
-            ]
+            document_id = session.get(Artifact, self.source_id).metadata_json["document_id"]
         before_rows = _database_snapshot(database)
         before_files = _file_inventory(self.session_dir)
         result = self.services.subtitle_mutations.save_review(
@@ -1352,9 +1505,7 @@ class PassageReviewRouteTests(unittest.TestCase):
         )
         database = self.services.database
         with database.session() as session:
-            document_id = session.get(Artifact, self.source_id).metadata_json[
-                "document_id"
-            ]
+            document_id = session.get(Artifact, self.source_id).metadata_json["document_id"]
         before_rows = _database_snapshot(database)
         before_files = _file_inventory(self.session_dir)
         result = self.services.subtitle_mutations.save_passage_review(
@@ -1457,9 +1608,7 @@ class PassageReviewRouteTests(unittest.TestCase):
             "prepare_passage_review",
             side_effect=conflict,
         ):
-            with self.assertRaisesRegex(
-                RuntimeError, "Subtitle revision changed from 1 to 2."
-            ):
+            with self.assertRaisesRegex(RuntimeError, "Subtitle revision changed from 1 to 2."):
                 self.services.subtitle_mutations.save_passage_review(
                     self.session.id,
                     "correction",
@@ -1489,10 +1638,7 @@ class PassageReviewRouteTests(unittest.TestCase):
             ],
         }
         headers = {**self.headers, "Idempotency-Key": "canonical-passage-review-1"}
-        path = (
-            f"/api/v1/sessions/{self.session.id}/subtitles/"
-            "correction/passage-review"
-        )
+        path = f"/api/v1/sessions/{self.session.id}/subtitles/correction/passage-review"
         first = self.client.post(path, json=response_body, headers=headers)
         replay = self.client.post(path, json=response_body, headers=headers)
 
@@ -1509,18 +1655,13 @@ class PassageReviewRouteTests(unittest.TestCase):
             )
             revisions = list(
                 session.scalars(
-                    select(DocumentRevision).where(
-                        DocumentRevision.document_id == document.id
-                    )
+                    select(DocumentRevision).where(DocumentRevision.document_id == document.id)
                 )
             )
             self.assertEqual([1, 2], [row.revision_number for row in revisions])
 
     def test_passage_save_based_on_superseded_revision_is_refused_over_http(self):
-        path = (
-            f"/api/v1/sessions/{self.session.id}/subtitles/"
-            "correction/passage-review"
-        )
+        path = f"/api/v1/sessions/{self.session.id}/subtitles/correction/passage-review"
         body = {
             "source_artifact_id": self.source_id,
             "expected_source_hash": self.source_hash,
@@ -1554,8 +1695,7 @@ class PassageReviewRouteTests(unittest.TestCase):
         error = second.get_json()["error"]
         self.assertEqual("revision_conflict", error["code"])
         self.assertEqual(
-            f"Subtitle revision changed from {self.source_revision} "
-            f"to {self.source_revision + 1}.",
+            f"Subtitle revision changed from {self.source_revision} to {self.source_revision + 1}.",
             error["message"],
         )
         with self.services.database.session() as session:
@@ -1567,9 +1707,7 @@ class PassageReviewRouteTests(unittest.TestCase):
             )
             revisions = list(
                 session.scalars(
-                    select(DocumentRevision).where(
-                        DocumentRevision.document_id == document.id
-                    )
+                    select(DocumentRevision).where(DocumentRevision.document_id == document.id)
                 )
             )
             self.assertEqual(
@@ -1696,8 +1834,7 @@ def test_legacy_resave_keeps_explicit_cue_ownership(review_case):
     # overlapping the next passage; ownership, not timing, links them.
     source_id, source_hash, _revision_id = _source(
         review_case,
-        "1\n00:00:01,000 --> 00:00:03,000\nAlpha.\n\n"
-        "2\n00:00:02,500 --> 00:00:03,500\nBravo.\n",
+        "1\n00:00:01,000 --> 00:00:03,000\nAlpha.\n\n2\n00:00:02,500 --> 00:00:03,500\nBravo.\n",
         [
             {"id": "a", "text": "Alpha.", "start_ms": 1000, "end_ms": 2000, "speaker": "A"},
             {
@@ -1732,7 +1869,10 @@ def test_legacy_resave_keeps_explicit_cue_ownership(review_case):
         )
         rows, segments, _artifact = _saved_rows(review_case, saved)
         assert [(item.start_ms, item.end_ms) for item in segments] == [(1000, 3000), (2500, 3500)]
-        assert [item.metadata_json.get("canonical_passage_review") for item in segments] == [True, True]
+        assert [item.metadata_json.get("canonical_passage_review") for item in segments] == [
+            True,
+            True,
+        ]
         assert [item.metadata_json["source_passage_ids"] for item in segments] == [
             [rows[0]["id"]],
             [rows[1]["id"]],

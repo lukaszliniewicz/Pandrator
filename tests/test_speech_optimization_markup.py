@@ -50,9 +50,7 @@ def passive_dispatch_environment(tmp_path):
     )
     client = app.test_client()
     token = bootstrap.issue()
-    csrf = client.post("/api/v1/auth/bootstrap", json={"token": token}).get_json()[
-        "csrf_token"
-    ]
+    csrf = client.post("/api/v1/auth/bootstrap", json={"token": token}).get_json()["csrf_token"]
     extension = app.extensions["pandrator"]
     record = extension["sessions"].create(
         "Passive markup contract",
@@ -255,13 +253,8 @@ def test_passive_structural_modes_reject_new_identity_or_controls(
 
 
 def test_passive_dialogue_preserves_authored_metadata_and_allows_category_marks():
-    characters = [
-        {"id": "c-alice", "display_name": "Alice", "voice_category": "female"}
-    ]
-    source_xml = (
-        '<segment id="1"><speaker ref="c-alice" voice="voice-a">'
-        "Hello</speaker></segment>"
-    )
+    characters = [{"id": "c-alice", "display_name": "Alice", "voice_category": "female"}]
+    source_xml = '<segment id="1"><speaker ref="c-alice" voice="voice-a">Hello</speaker></segment>'
     result_xml = (
         '<segment id="1"><dialogue><speaker ref="c-alice" voice="voice-a">'
         "Hello</speaker></dialogue></segment>"
@@ -279,8 +272,7 @@ def test_passive_dialogue_preserves_authored_metadata_and_allows_category_marks(
     assert preserved[0]["speech_xml"] == result_xml
 
     category_xml = (
-        '<segment id="1"><dialogue><speaker g="female">'
-        "Hello</speaker></dialogue></segment>"
+        '<segment id="1"><dialogue><speaker g="female">Hello</speaker></dialogue></segment>'
     )
     categorized = SpeechOptimizationDispatchRunService._normalize_result(
         _batch(text="Hello"),
@@ -295,13 +287,8 @@ def test_passive_dialogue_preserves_authored_metadata_and_allows_category_marks(
 
 
 def test_passive_speakers_allows_named_identity_and_preserves_authored_controls():
-    characters = [
-        {"id": "c-alice", "display_name": "Alice", "voice_category": "female"}
-    ]
-    source_xml = (
-        '<segment id="1"><speaker ref="c-alice" voice="voice-a">'
-        "Hello</speaker></segment>"
-    )
+    characters = [{"id": "c-alice", "display_name": "Alice", "voice_category": "female"}]
+    source_xml = '<segment id="1"><speaker ref="c-alice" voice="voice-a">Hello</speaker></segment>'
     result_xml = (
         '<segment id="1"><dialogue><speaker ref="c-alice" voice="voice-a">'
         "Hello</speaker></dialogue></segment>"
@@ -319,8 +306,7 @@ def test_passive_speakers_allows_named_identity_and_preserves_authored_controls(
     assert preserved[0]["speech_xml"] == result_xml
 
     new_identity_xml = (
-        '<segment id="1"><dialogue><speaker ref="c-alice">'
-        "Hello</speaker></dialogue></segment>"
+        '<segment id="1"><dialogue><speaker ref="c-alice">Hello</speaker></dialogue></segment>'
     )
     identified = SpeechOptimizationDispatchRunService._normalize_result(
         _batch(text="Hello"),
@@ -363,9 +349,7 @@ def test_passive_dialogue_rejections_leave_batch_open_and_valid_replay_is_idempo
         claim,
         '<segment id="1"><dialogue>Hello.</dialogue></segment>',
         key="dialogue-proposal",
-        proposals=[
-            {"id": "c-new", "display_name": "New", "voice_category": "female"}
-        ],
+        proposals=[{"id": "c-new", "display_name": "New", "voice_category": "female"}],
     )
     assert proposal.status_code == 422
     assert proposal.get_json()["error"]["code"] == "invalid_character_proposals"
@@ -388,16 +372,13 @@ def test_passive_dialogue_rejections_leave_batch_open_and_valid_replay_is_idempo
 
     database = environment["extension"]["database"]
     with database.session() as session:
-        characters = get_generation_controls(session, environment["record_id"])[
-            "characters"
-        ]
+        characters = get_generation_controls(session, environment["record_id"])["characters"]
         batch = session.get(SpeechOptimizationDispatchBatch, claim["batch_id"])
         assert [item["id"] for item in characters] == ["c-alice"]
         assert batch.status == "leased"
 
     accepted_xml = (
-        '<segment id="1"><dialogue><speaker g="female">Hello.</speaker>'
-        "</dialogue></segment>"
+        '<segment id="1"><dialogue><speaker g="female">Hello.</speaker></dialogue></segment>'
     )
     accepted = _submit_dispatch(
         environment,
@@ -427,18 +408,14 @@ def test_passive_speakers_invalid_markup_rolls_back_merged_proposal(
         claim,
         '<segment id="1"><ins>urgent</ins>Hello.</segment>',
         key="speakers-invalid-markup",
-        proposals=[
-            {"id": "c-new", "display_name": "New", "voice_category": "female"}
-        ],
+        proposals=[{"id": "c-new", "display_name": "New", "voice_category": "female"}],
     )
     assert response.status_code == 422
     assert response.get_json()["error"]["code"] == "invalid_speech_markup"
 
     database = environment["extension"]["database"]
     with database.session() as session:
-        assert get_generation_controls(session, environment["record_id"])[
-            "characters"
-        ] == []
+        assert get_generation_controls(session, environment["record_id"])["characters"] == []
         batch = session.get(SpeechOptimizationDispatchBatch, claim["batch_id"])
         assert batch.status == "leased"
 
@@ -464,7 +441,12 @@ def test_web_and_mcp_requests_expose_independent_markup_controls_and_proposals()
     )
     assert mcp.annotation_mode == "dialogue"
     assert "speech_xml" in SpeechOptimizationDispatchItemInput.model_fields
-    assert "speech_xml" in SpeechOptimizationDispatchResultInput.model_fields["items"].annotation.__args__[0].model_fields
+    assert (
+        "speech_xml"
+        in SpeechOptimizationDispatchResultInput.model_fields["items"]
+        .annotation.__args__[0]
+        .model_fields
+    )
 
 
 def test_mcp_claim_projection_keeps_dictionary_and_unit_markup_without_private_fields():

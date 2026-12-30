@@ -15,8 +15,10 @@ from tests.web_test_support import prepare_web_test_data_root
 
 class FillerCheckUnitTests(unittest.TestCase):
     def _values(self, *texts):
-        return [{"text": text, "start_ms": index * 1_000, "end_ms": index * 1_000 + 900}
-                for index, text in enumerate(texts)]
+        return [
+            {"text": text, "start_ms": index * 1_000, "end_ms": index * 1_000 + 900}
+            for index, text in enumerate(texts)
+        ]
 
     def test_two_remaining_fillers_are_listed(self):
         check = filler_check(
@@ -129,9 +131,7 @@ class FillerCheckMcpProjectionTests(unittest.TestCase):
             },
         }
         runtime = SimpleNamespace(
-            require_application=lambda: SimpleNamespace(
-                get_dispatch_run=lambda run_id: payload
-            )
+            require_application=lambda: SimpleNamespace(get_dispatch_run=lambda run_id: payload)
         )
 
         outcome = get_dispatch_run(runtime, GetDispatchRunInput(run_id="run-1"))
@@ -146,12 +146,15 @@ class FillerCheckMcpProjectionTests(unittest.TestCase):
             "id": "run-1",
             "kind": "correction",
             "status": "completed",
-            "filler_check": {"status": "clean", "policy": "publishable", "count": 0, "passages": []},
+            "filler_check": {
+                "status": "clean",
+                "policy": "publishable",
+                "count": 0,
+                "passages": [],
+            },
         }
         runtime = SimpleNamespace(
-            require_application=lambda: SimpleNamespace(
-                get_dispatch_run=lambda run_id: payload
-            )
+            require_application=lambda: SimpleNamespace(get_dispatch_run=lambda run_id: payload)
         )
 
         outcome = get_dispatch_run(runtime, GetDispatchRunInput(run_id="run-1"))
@@ -173,9 +176,9 @@ class FillerCheckReceiptTests(unittest.TestCase):
         )
         self.client = self.app.test_client()
         token = bootstrap.issue()
-        self.csrf = self.client.post(
-            "/api/v1/auth/bootstrap", json={"token": token}
-        ).get_json()["csrf_token"]
+        self.csrf = self.client.post("/api/v1/auth/bootstrap", json={"token": token}).get_json()[
+            "csrf_token"
+        ]
         self.extension = self.app.extensions["pandrator"]
 
     def tearDown(self):
@@ -249,9 +252,7 @@ class FillerCheckReceiptTests(unittest.TestCase):
         return submitted.get_json(), fetched.get_json()
 
     def test_two_remaining_fillers_reach_both_receipts(self):
-        submitted, fetched = self._correct(
-            texts=("Uh, hello there.", "Um, goodbye.")
-        )
+        submitted, fetched = self._correct(texts=("Uh, hello there.", "Um, goodbye."))
 
         self.assertEqual("fillers_remaining", submitted["filler_check"]["status"])
         self.assertEqual(2, submitted["filler_check"]["count"])
@@ -263,9 +264,7 @@ class FillerCheckReceiptTests(unittest.TestCase):
         self.assertEqual(2, len(fetched["filler_check"]["passages"]))
         with self.extension["database"].session() as session:
             artifact = session.get(Artifact, submitted["result_artifact_id"])
-            self.assertEqual(
-                "fillers_remaining", artifact.metadata_json["filler_check"]["status"]
-            )
+            self.assertEqual("fillers_remaining", artifact.metadata_json["filler_check"]["status"])
 
     def test_a_reported_passage_can_be_patched_by_its_id(self):
         submitted, _ = self._correct(texts=("Hello there.", "Um, goodbye."))
@@ -309,17 +308,13 @@ class FillerCheckReceiptTests(unittest.TestCase):
         self.assertEqual([], fetched["filler_check"]["passages"])
 
     def test_non_english_document_is_not_checked(self):
-        submitted, _ = self._correct(
-            texts=("Äh, hallo.", "Also, tschüss."), source_language="de"
-        )
+        submitted, _ = self._correct(texts=("Äh, hallo.", "Also, tschüss."), source_language="de")
 
         self.assertEqual("not_checked", submitted["filler_check"]["status"])
         self.assertEqual("publishable", submitted["filler_check"]["policy"])
 
     def test_faithful_style_is_not_checked_and_names_the_policy(self):
-        submitted, _ = self._correct(
-            texts=("Uh, hello there.",), correction_style="faithful"
-        )
+        submitted, _ = self._correct(texts=("Uh, hello there.",), correction_style="faithful")
 
         self.assertEqual("not_checked", submitted["filler_check"]["status"])
         self.assertEqual("faithful", submitted["filler_check"]["policy"])

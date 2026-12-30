@@ -66,7 +66,8 @@ def segment_copy_references(
     if type(raw_references) is not list:
         raise _invalid("Saved TTS reference rows are invalid.")
     reference_rows = [
-        row for row in raw_references
+        row
+        for row in raw_references
         if type(row) is dict
         and type(row.get("slot_key")) is str
         and row["slot_key"].startswith("segment:")
@@ -80,8 +81,12 @@ def segment_copy_references(
             raise _invalid("Saved segment reference ownership rows are incomplete.")
         result: dict[str, dict[str, Any]] = {}
         for value in values:
-            if (type(value) is not dict or type(value.get("id")) is not str
-                    or not value["id"] or value["id"] in result):
+            if (
+                type(value) is not dict
+                or type(value.get("id")) is not str
+                or not value["id"]
+                or value["id"] in result
+            ):
                 raise _invalid("Saved segment reference ownership rows are invalid.")
             result[value["id"]] = value
         return result
@@ -94,7 +99,7 @@ def segment_copy_references(
     result: dict[str, StoredProjectSpeechReference] = {}
     for row in reference_rows:
         slot = normalize_speech_reference_slot(row["slot_key"])
-        segment_id = slot[len("segment:"):]
+        segment_id = slot[len("segment:") :]
         reference = _reference_row(row, frozenset({slot}))
         if segment_id in result:
             raise _invalid("Saved segment speech reference is duplicated.")
@@ -103,17 +108,25 @@ def segment_copy_references(
         revision = revisions.get(revision_id) if type(revision_id) is str else None
         plan_id = revision.get("plan_id") if revision is not None else None
         plan = plans.get(plan_id) if type(plan_id) is str else None
-        if (segment is None or revision is None or plan is None
-                or plan.get("active_revision_id") != revision_id
-                or plan.get("session_id") != reference["session_id"]):
+        if (
+            segment is None
+            or revision is None
+            or plan is None
+            or plan.get("active_revision_id") != revision_id
+            or plan.get("session_id") != reference["session_id"]
+        ):
             raise _invalid("Saved segment speech reference is not owned by the current plan.")
 
         session = sessions.get(reference["session_id"])
         project_id = session.get("project_id") if session is not None else None
         project = projects.get(project_id) if type(project_id) is str else None
         workspace_id = project.get("workspace_id") if project is not None else None
-        if (type(project_id) is not str or not project_id
-                or type(workspace_id) is not str or not workspace_id):
+        if (
+            type(project_id) is not str
+            or not project_id
+            or type(workspace_id) is not str
+            or not workspace_id
+        ):
             raise _invalid("Saved segment speech reference owner is invalid.")
         owner = SpeechInputOwner(workspace_id, project_id, reference["session_id"])
 
@@ -121,8 +134,11 @@ def segment_copy_references(
         if type(raw_selector) is not dict:
             raise _invalid("Saved segment speech selector is invalid.")
         selector = speech_reference_selector(raw_selector)
-        if (selector != raw_selector or type(reference["selector_hash"]) is not str
-                or speech_reference_selector_hash(selector) != reference["selector_hash"]):
+        if (
+            selector != raw_selector
+            or type(reference["selector_hash"]) is not str
+            or speech_reference_selector_hash(selector) != reference["selector_hash"]
+        ):
             raise _invalid("Saved segment speech selector identity is invalid.")
 
         raw_binding = reference["binding_json"]
@@ -130,7 +146,10 @@ def segment_copy_references(
         if binding != raw_binding:
             raise _invalid("Saved segment speech binding is not canonical.")
         pin_value = None
-        if reference["input_artifact_id"] is not None or reference["input_content_hash"] is not None:
+        if (
+            reference["input_artifact_id"] is not None
+            or reference["input_content_hash"] is not None
+        ):
             pin_value = {
                 "version": 1,
                 "artifact_id": reference["input_artifact_id"],
@@ -151,9 +170,7 @@ def segment_copy_references(
     return result
 
 
-def _artifact(
-    artifacts: Mapping[str, dict[str, Any]], artifact_id: str
-) -> dict[str, Any]:
+def _artifact(artifacts: Mapping[str, dict[str, Any]], artifact_id: str) -> dict[str, Any]:
     matches = [
         (key, value)
         for key, value in artifacts.items()
@@ -316,7 +333,10 @@ def _freeze_reference(
 
 
 def _validate_copy_graph(
-    rows: Mapping[str, Any], *, include_cast: bool, allow_null_inputs: bool = False,
+    rows: Mapping[str, Any],
+    *,
+    include_cast: bool,
+    allow_null_inputs: bool = False,
     allow_segment_references: bool = False,
 ) -> None:
     """Validate copied TTS references against their source owner and graph."""
@@ -390,7 +410,8 @@ def _validate_copy_graph(
             owner = segment_binding.owner
         else:
             matching_sessions = [
-                row for row in sessions
+                row
+                for row in sessions
                 if type(row) is dict and row.get("id") == reference["session_id"]
             ]
             if len(matching_sessions) != 1:
@@ -473,8 +494,8 @@ def _remap_reference(
     if pin is None and not allow_null_inputs:
         raise _invalid("Copied TTS references require a retained speech input.")
     mapped: dict[str, str] = {}
-    source_ids = (reference["session_id"],) if pin is None else (
-        reference["session_id"], pin["artifact_id"]
+    source_ids = (
+        (reference["session_id"],) if pin is None else (reference["session_id"], pin["artifact_id"])
     )
     for source_id in source_ids:
         if source_id not in identities:
@@ -494,8 +515,11 @@ def _remap_reference(
 
 def freeze_generation_controls(row: Mapping[str, Any]) -> dict[str, Any]:
     """Canonicalize detached controls without consulting voices or providers."""
-    if (row.get("kind") != "generation_controls"
-            or row.get("source_language") != "auto" or row.get("target_language") != ""):
+    if (
+        row.get("kind") != "generation_controls"
+        or row.get("source_language") != "auto"
+        or row.get("target_language") != ""
+    ):
         raise _invalid("Invalid generation controls scope.")
     payload = row.get("payload_json")
     if type(payload) is not dict or set(payload) != {"characters", "cast"}:
@@ -503,7 +527,9 @@ def freeze_generation_controls(row: Mapping[str, Any]) -> dict[str, Any]:
     raw = payload["characters"]
     if type(raw) is not list or len(raw) > 2000:
         raise _invalid("Invalid character dictionary.")
-    characters = [CharacterEntry.model_validate(deepcopy(value)).model_dump(mode="json") for value in raw]
+    characters = [
+        CharacterEntry.model_validate(deepcopy(value)).model_dump(mode="json") for value in raw
+    ]
     ids = [value["id"] for value in characters]
     if any(not value for value in ids) or len(set(ids)) != len(ids):
         raise _invalid("Invalid character identities.")
@@ -528,17 +554,30 @@ def _controls_by_session(rows: Mapping[str, Any]) -> dict[str, dict[str, VoiceBi
     return controls
 
 
-def freeze_tts_reference(row: object, effective_tts: object, *, owner: SpeechInputOwner,
-                         artifacts: Mapping[str, dict[str, Any]], edges: list[dict[str, Any]]) -> dict[str, Any]:
+def freeze_tts_reference(
+    row: object,
+    effective_tts: object,
+    *,
+    owner: SpeechInputOwner,
+    artifacts: Mapping[str, dict[str, Any]],
+    edges: list[dict[str, Any]],
+) -> dict[str, Any]:
     """Validate one retained TTS reference with its legacy semantics."""
-    return _freeze_reference(row, effective_tts, owner=owner, artifacts=artifacts,
-                             edges=edges, slots=frozenset({"tts"}))
+    return _freeze_reference(
+        row, effective_tts, owner=owner, artifacts=artifacts, edges=edges, slots=frozenset({"tts"})
+    )
 
 
-def freeze_cast_reference(row: object, effective_tts: object, *, binding: VoiceBinding,
-                          owner: SpeechInputOwner, artifacts: Mapping[str, dict[str, Any]],
-                          edges: list[dict[str, Any]],
-                          allow_null_inputs: bool = False) -> dict[str, Any]:
+def freeze_cast_reference(
+    row: object,
+    effective_tts: object,
+    *,
+    binding: VoiceBinding,
+    owner: SpeechInputOwner,
+    artifacts: Mapping[str, dict[str, Any]],
+    edges: list[dict[str, Any]],
+    allow_null_inputs: bool = False,
+) -> dict[str, Any]:
     """Validate a cast binding; require retained input unless nulls are opted in."""
     if type(effective_tts) is not dict:
         raise _invalid("Invalid cast speech settings.")
@@ -551,8 +590,15 @@ def freeze_cast_reference(row: object, effective_tts: object, *, binding: VoiceB
     slot = _cast_slot(slot)
     if not slot.startswith("cast:"):
         raise _invalid("Unsupported cast speech slot.")
-    frozen = _freeze_reference(row, selected, owner=owner, artifacts=artifacts,
-                              edges=edges, slots=frozenset({slot}), cast_binding=binding)
+    frozen = _freeze_reference(
+        row,
+        selected,
+        owner=owner,
+        artifacts=artifacts,
+        edges=edges,
+        slots=frozenset({slot}),
+        cast_binding=binding,
+    )
     if frozen["input_artifact_id"] is None and not allow_null_inputs:
         raise _invalid("Copied cast references require a retained speech input.")
     return frozen
@@ -593,7 +639,9 @@ def freeze_segment_reference(
 
 
 def validate_speech_copy_graph(
-    rows: Mapping[str, Any], *, allow_null_inputs: bool = False,
+    rows: Mapping[str, Any],
+    *,
+    allow_null_inputs: bool = False,
     allow_segment_references: bool = False,
 ) -> None:
     """Validate every saved narrator and complete controls-bound cast graph."""
@@ -637,7 +685,7 @@ def remap_segment_reference(
     raw_slot = row.get("slot_key") if type(row) is dict else None
     slot = _segment_slot(raw_slot)
     reference = _reference_row(row, frozenset({slot}))
-    segment_id = slot[len("segment:"):]
+    segment_id = slot[len("segment:") :]
     if not isinstance(identities, Mapping) or segment_id not in identities:
         raise _invalid("Saved segment identity mapping is missing.")
     mapped_segment_id = identities[segment_id]

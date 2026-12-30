@@ -71,9 +71,7 @@ def _assert_output_suffix(command: Sequence[str], expected: Sequence[str]) -> No
             id="video-removal",
         ),
         pytest.param(
-            lambda: video_muxing.build_add_subtitles_command(
-                _MEDIA_A, _SUBTITLE_A, _OUTPUT
-            ),
+            lambda: video_muxing.build_add_subtitles_command(_MEDIA_A, _SUBTITLE_A, _OUTPUT),
             [_MEDIA_A],
             ["-movflags", "+faststart", _OUTPUT],
             id="burned-subtitle-video-input",

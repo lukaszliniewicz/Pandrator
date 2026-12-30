@@ -180,11 +180,15 @@ def _install_fake_ytdlp(
 
         def extract_info(self, _url, *, download, **_kwargs):
             if not download:
-                return preview if preview is not None else {
-                    "id": video_id,
-                    "title": title,
-                    "ext": suffix,
-                }
+                return (
+                    preview
+                    if preview is not None
+                    else {
+                        "id": video_id,
+                        "title": title,
+                        "ext": suffix,
+                    }
+                )
             output_path = Path(self.options["outtmpl"]).parent / filename
             output_path.parent.mkdir(parents=True, exist_ok=True)
             if download_error is not None:
@@ -614,7 +618,9 @@ def test_a_failed_download_leaves_nothing_when_the_database_does_not_answer(libr
 
     def lose_everything(*_args, **_kwargs):
         monkeypatch.setattr(
-            context.database, "snapshot_session", Mock(side_effect=RuntimeError("database is locked"))
+            context.database,
+            "snapshot_session",
+            Mock(side_effect=RuntimeError("database is locked")),
         )
         raise RuntimeError("the connection was lost")
 
@@ -806,7 +812,9 @@ def test_url_playlist_is_refused_before_any_download(library, monkeypatch):
     )
     before = _row_counts(f)
     with execution_actor_scope(actor), pytest.raises(ValueError, match="single"):
-        download_source_url(_workflow_context(f, target), _url_context(target), Mock(), threading.Event())
+        download_source_url(
+            _workflow_context(f, target), _url_context(target), Mock(), threading.Event()
+        )
     assert len(options_log) == 1
     assert outputs == []
     assert not list(_sources_dir(f, target).rglob("*"))
@@ -843,7 +851,9 @@ def test_url_network_error_and_cancel_leave_no_partial_files(library, monkeypatc
     utils = cast(Any, sys.modules["yt_dlp.utils"])
     download_error = cast(Any, utils.DownloadError)
     with execution_actor_scope(actor), pytest.raises(download_error):
-        download_source_url(_workflow_context(f, target), _url_context(target), Mock(), threading.Event())
+        download_source_url(
+            _workflow_context(f, target), _url_context(target), Mock(), threading.Event()
+        )
     assert not list(_sources_dir(f, target).rglob("*"))
 
     cancel = threading.Event()
@@ -861,7 +871,9 @@ def test_url_network_error_and_cancel_leave_no_partial_files(library, monkeypatc
     assert not list(_sources_dir(f, target).rglob("*"))
 
 
-def test_url_publication_succeeds_or_fails_without_the_cleanup_deleting_the_file(library, monkeypatch):
+def test_url_publication_succeeds_or_fails_without_the_cleanup_deleting_the_file(
+    library, monkeypatch
+):
     f, u = library, library.u
     target = project(u.alice, u.ah, u.workspace_id)
     _administrator_account(f, u.alice_id)
@@ -882,7 +894,10 @@ def test_url_publication_succeeds_or_fails_without_the_cleanup_deleting_the_file
 
     with execution_actor_scope(actor), pytest.raises(RuntimeError, match="right after publication"):
         download_source_url(
-            _workflow_context(f, target), _url_context(target), fail_after_publication, threading.Event()
+            _workflow_context(f, target),
+            _url_context(target),
+            fail_after_publication,
+            threading.Event(),
         )
     assert outputs[-1].is_file()
 

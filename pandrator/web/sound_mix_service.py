@@ -56,10 +56,10 @@ class SoundMixService:
         authorize_input: Callable[[Session, str], None] | None = None,
     ) -> PreparedSoundMix:
         before_io, authorization_guard, authorize_input = sound_execution_callbacks(
-            self.database, session_id,
-            session_artifact_ids=(base_artifact_id,) + (
-                (timeline_artifact_id,) if timeline_artifact_id is not None else ()
-            ),
+            self.database,
+            session_id,
+            session_artifact_ids=(base_artifact_id,)
+            + ((timeline_artifact_id,) if timeline_artifact_id is not None else ()),
             before_io=before_io,
             authorization_guard=authorization_guard,
             authorize_input=authorize_input,
@@ -162,18 +162,23 @@ class SoundMixService:
         base_artifact_id = str(durable_payload["base_artifact_id"])
         timeline_artifact_id = (
             str(durable_payload["timeline_artifact_id"])
-            if durable_payload["timeline_artifact_id"] is not None else None
+            if durable_payload["timeline_artifact_id"] is not None
+            else None
         )
         before_io, authorization_guard, authorize_input = sound_execution_callbacks(
-            self.database, session_id,
-            session_artifact_ids=(base_artifact_id,) + (
-                (timeline_artifact_id,) if timeline_artifact_id is not None else ()
-            ),
+            self.database,
+            session_id,
+            session_artifact_ids=(base_artifact_id,)
+            + ((timeline_artifact_id,) if timeline_artifact_id is not None else ()),
         )
         callbacks = (
-            {"before_io": before_io, "authorization_guard": authorization_guard,
-             "authorize_input": authorize_input}
-            if before_io is not None else {}
+            {
+                "before_io": before_io,
+                "authorization_guard": authorization_guard,
+                "authorize_input": authorize_input,
+            }
+            if before_io is not None
+            else {}
         )
         prepared = self.prepare(
             str(durable_payload["session_id"]),
@@ -214,10 +219,10 @@ class SoundMixService:
         authorize_input: Callable[[Session, str], None] | None = None,
     ) -> Artifact:
         before_io, authorization_guard, authorize_input = sound_execution_callbacks(
-            self.database, session_id,
-            session_artifact_ids=(base_artifact_id,) + (
-                (timeline_artifact_id,) if timeline_artifact_id is not None else ()
-            ),
+            self.database,
+            session_id,
+            session_artifact_ids=(base_artifact_id,)
+            + ((timeline_artifact_id,) if timeline_artifact_id is not None else ()),
             before_io=before_io,
             authorization_guard=authorization_guard,
             authorize_input=authorize_input,

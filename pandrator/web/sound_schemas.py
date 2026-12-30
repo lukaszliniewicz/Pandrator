@@ -62,15 +62,11 @@ class SoundGenerate(SoundRequest):
             "seeds. An explicit seed is the base; subsequent seeds increment with wrap."
         ),
     )
-    duration_seconds: float | None = Field(
-        default=None, ge=1.0, le=600.0, allow_inf_nan=False
-    )
+    duration_seconds: float | None = Field(default=None, ge=1.0, le=600.0, allow_inf_nan=False)
     kind: Literal["sound", "music"] | None = None
     backend: Literal["cpu", "vulkan", "cuda"] = "cpu"
     lyrics: StrictStr | None = Field(default=None, max_length=16000)
-    parameters: dict[_PARAMETER_KEY, _ParameterValue] | None = Field(
-        default=None, max_length=32
-    )
+    parameters: dict[_PARAMETER_KEY, _ParameterValue] | None = Field(default=None, max_length=32)
     seed: int | None = Field(default=None, ge=0, le=_UINT32_MAX)
     threads: int | None = Field(default=None, ge=1)
 
@@ -92,7 +88,9 @@ class SoundGenerate(SoundRequest):
             elif type(item) is float and not math.isfinite(item):
                 raise ValueError("parameter numbers must be finite.")
             elif type(item) not in (bool, int, float):
-                raise ValueError("parameter values must be strings, booleans, integers, or numbers.")
+                raise ValueError(
+                    "parameter values must be strings, booleans, integers, or numbers."
+                )
         return value
 
 

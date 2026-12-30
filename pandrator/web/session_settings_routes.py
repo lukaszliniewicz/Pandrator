@@ -44,8 +44,13 @@ def register_session_settings_routes(
 
         try:
             written = write_project_tts_settings(
-                database, services.paths, workspace_settings,
-                session_id=session_id, expected_revision=expected, value=value, patch=patch,
+                database,
+                services.paths,
+                workspace_settings,
+                session_id=session_id,
+                expected_revision=expected,
+                value=value,
+                patch=patch,
                 idempotency=services.idempotency,
                 principal=idempotency.principal() if key is not None else None,
                 idempotency_key=key,
@@ -105,7 +110,9 @@ def register_session_settings_routes(
         if idempotency_key is not None:
             try:
                 with database.immediate_session() as db_session:
-                    require_generation_resource_access(db_session, "session", session_id, ProjectAction.EDIT)
+                    require_generation_resource_access(
+                        db_session, "session", session_id, ProjectAction.EDIT
+                    )
                     reservation = services.idempotency.begin(
                         db_session,
                         principal=idempotency.principal(),
@@ -220,11 +227,15 @@ def register_session_settings_routes(
         if idempotency_error is not None:
             return idempotency_error
         if section == "tts":
-            return save_tts_settings(session_id, expected, payload.value, idempotency_key, patch=True)
+            return save_tts_settings(
+                session_id, expected, payload.value, idempotency_key, patch=True
+            )
         if idempotency_key is not None:
             try:
                 with database.immediate_session() as db_session:
-                    require_generation_resource_access(db_session, "session", session_id, ProjectAction.EDIT)
+                    require_generation_resource_access(
+                        db_session, "session", session_id, ProjectAction.EDIT
+                    )
                     reservation = services.idempotency.begin(
                         db_session,
                         principal=idempotency.principal(),

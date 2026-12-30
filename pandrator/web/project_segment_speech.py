@@ -22,14 +22,19 @@ class SegmentSpeechReferenceIndex:
         self.session = session
         self._revisions: dict[tuple[str, str], dict[str, StoredProjectSpeechReference]] = {}
 
-    def for_revision(self, session_id: str, revision_id: str) -> dict[str, StoredProjectSpeechReference]:
+    def for_revision(
+        self, session_id: str, revision_id: str
+    ) -> dict[str, StoredProjectSpeechReference]:
         key = (session_id, revision_id)
         if key not in self._revisions:
+
             def guard(current: Session) -> None:
                 require_current_session_access(current, session_id)
 
             rows = list_project_speech_references(
-                self.session, session_id, segment_revision_id=revision_id,
+                self.session,
+                session_id,
+                segment_revision_id=revision_id,
                 authorization_guard=guard,
             )
             self._revisions[key] = {row.slot_key: row for row in rows}
@@ -42,7 +47,9 @@ def has_selected_voice_override(snapshot: dict[str, Any]) -> bool:
     if is_strict_single_voice(snapshot.get("tts") or {}):
         return False
     alternate = (snapshot.get("selected_segment_override") or {}).get("tts") or {}
-    return any(bool(str(alternate.get(key) or "").strip()) for key in ("voice_id", "voice", "speaker"))
+    return any(
+        bool(str(alternate.get(key) or "").strip()) for key in ("voice_id", "voice", "speaker")
+    )
 
 
 def uses_segment_speech_references(settings: dict[str, Any]) -> bool:
@@ -60,5 +67,9 @@ def retained_voice_projection(stored: StoredProjectSpeechReference) -> dict[str,
 def retained_voice_metadata_projection(selector: object, binding: object) -> dict[str, Any]:
     """Project finite public metadata without loading a private material locator."""
     selected = normalize_speech_reference_binding(binding)
-    return {"binding": speech_reference_selector(selector), "display_name": selected["display_name"],
-        "adapter": selected["adapter"], "model": selected["model"]}
+    return {
+        "binding": speech_reference_selector(selector),
+        "display_name": selected["display_name"],
+        "adapter": selected["adapter"],
+        "model": selected["model"],
+    }

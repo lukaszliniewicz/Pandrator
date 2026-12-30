@@ -40,9 +40,7 @@ def test_fresh_workspace_prefers_audio_cpp(tmp_path):
             create_session_project(session, record)
             session_id = record.id
         assert (
-            WorkspaceSettingsService(database).get(session_id, "tts")["effective"][
-                "service"
-            ]
+            WorkspaceSettingsService(database).get(session_id, "tts")["effective"]["service"]
             == "audio_cpp"
         )
     finally:
@@ -81,15 +79,11 @@ def test_upgrade_preserves_existing_defaults_and_session_overrides(tmp_path, def
                 )
             )
             if defaults is not None:
-                session.add(
-                    AppSetting(key="defaults.tts", value_json=defaults, revision=7)
-                )
+                session.add(AppSetting(key="defaults.tts", value_json=defaults, revision=7))
         upgrade_database(path)
         with database.session() as session:
             workspace_id = initial_personal_workspace(session).id
-            global_record = session.get(
-                WorkspaceSetting, (workspace_id, "defaults.tts")
-            )
+            global_record = session.get(WorkspaceSetting, (workspace_id, "defaults.tts"))
             assert global_record.value_json == {
                 **(defaults or {}),
                 "service": (defaults or {}).get("service", "XTTS"),
@@ -110,9 +104,7 @@ def test_upgrade_preserves_existing_defaults_and_session_overrides(tmp_path, def
         ] == (defaults or {}).get("service", "XTTS")
         upgrade_database(path)
         assert (
-            WorkspaceSettingsService(database).get(session_id, "tts")["effective"][
-                "service"
-            ]
+            WorkspaceSettingsService(database).get(session_id, "tts")["effective"]["service"]
             == "FishS2"
         )
     finally:

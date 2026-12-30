@@ -18,18 +18,16 @@ class TranscriptionCreate(BaseModel):
     size_bytes: int = Field(gt=0, le=MAX_SOURCE_BYTES)
     sha256: str = Field(pattern=r"^[a-fA-F0-9]{64}$")
     format: TranscriptFormat = "txt"
-    language: str | None = Field(
-        default=None, max_length=40, pattern=r"^[A-Za-z0-9_-]+$"
-    )
+    language: str | None = Field(default=None, max_length=40, pattern=r"^[A-Za-z0-9_-]+$")
     engine: str | None = Field(default=None, max_length=80, pattern=r"^[A-Za-z0-9_-]+$")
     model_quantization: str | None = Field(
         default=None, max_length=40, pattern=r"^[A-Za-z0-9_.-]+$"
     )
     compute_backend: Literal["auto", "cpu", "cuda", "vulkan", "metal"] | None = None
     qwen_asr_model: Literal["qwen3_asr_0_6b", "qwen3_asr_1_7b"] | None = None
-    transcription_vocal_isolation: Literal[
-        "off", "bs_roformer", "mel_band_roformer", "htdemucs"
-    ] | None = None
+    transcription_vocal_isolation: (
+        Literal["off", "bs_roformer", "mel_band_roformer", "htdemucs"] | None
+    ) = None
 
     @field_validator("filename")
     @classmethod

@@ -82,12 +82,16 @@ def _probe_recorded(nvidia_output, lspci, vulkan_output, cards):
             raise AssertionError(command)
 
         real_drm = graphics_card._probe_linux_drm
-        with mock.patch.object(graphics_card.sys, "platform", "linux"), mock.patch.object(
-            graphics_card, "_probe_windows_video_controllers", return_value=[]
-        ), mock.patch.object(
-            graphics_card.shutil, "which", side_effect=lambda name: f"/usr/bin/{name}"
-        ), mock.patch.object(graphics_card.subprocess, "run", side_effect=fake_run), mock.patch.object(
-            graphics_card, "_probe_linux_drm", side_effect=lambda: real_drm(root)
+        with (
+            mock.patch.object(graphics_card.sys, "platform", "linux"),
+            mock.patch.object(graphics_card, "_probe_windows_video_controllers", return_value=[]),
+            mock.patch.object(
+                graphics_card.shutil, "which", side_effect=lambda name: f"/usr/bin/{name}"
+            ),
+            mock.patch.object(graphics_card.subprocess, "run", side_effect=fake_run),
+            mock.patch.object(
+                graphics_card, "_probe_linux_drm", side_effect=lambda: real_drm(root)
+            ),
         ):
             return graphics_card.probe_gpu()
 
@@ -193,7 +197,10 @@ def test_windows_memory_is_read_from_qw_memory_size(stored, expected):
 
         def OpenKey(self, hive, subkey):
             assert hive is self.HKEY_LOCAL_MACHINE
-            assert subkey == r"System\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}\0000"
+            assert (
+                subkey
+                == r"System\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}\0000"
+            )
             return FakeKey()
 
         def QueryValueEx(self, key, name):
@@ -217,11 +224,13 @@ def _probe_display_rows(rows, *, memory=8192):
         return 1
 
     fake_windll = SimpleNamespace(user32=SimpleNamespace(EnumDisplayDevicesW=fake_enum))
-    with mock.patch.object(graphics_card.os, "name", "nt"), mock.patch.object(
-        ctypes, "windll", fake_windll, create=True
-    ), mock.patch.object(
-        graphics_card, "_windows_registry_vram_mb", return_value=memory
-    ) as registry_memory:
+    with (
+        mock.patch.object(graphics_card.os, "name", "nt"),
+        mock.patch.object(ctypes, "windll", fake_windll, create=True),
+        mock.patch.object(
+            graphics_card, "_windows_registry_vram_mb", return_value=memory
+        ) as registry_memory,
+    ):
         devices = graphics_card._probe_windows_video_controllers()
     return devices, registry_memory
 
@@ -239,10 +248,7 @@ def _display_output(guid, output, **overrides):
 
 def test_windows_outputs_of_one_card_are_kept_once_by_guid():
     guid = "11111111-2222-3333-4444-555555555555"
-    rows = [
-        _display_output(guid, output)
-        for output in ("0000", "0001", "0002", "0003")
-    ]
+    rows = [_display_output(guid, output) for output in ("0000", "0001", "0002", "0003")]
     devices, memory = _probe_display_rows(rows, memory=12288)
 
     assert len(devices) == 1
@@ -341,9 +347,7 @@ def test_windows_registry_display_fallback_lists_cards_without_a_desktop():
         "0003": {
             "DriverDesc": "NVIDIA GeForce RTX 3060",
             "MatchingDeviceId": r"PCI\VEN_10DE&DEV_2504&SUBSYS_00000000&REV_A1",
-            "HardwareInformation.qwMemorySize": (12 * 1024 * 1024 * 1024).to_bytes(
-                8, "little"
-            ),
+            "HardwareInformation.qwMemorySize": (12 * 1024 * 1024 * 1024).to_bytes(8, "little"),
         },
         "0004": {
             "DriverDesc": "Parsec Virtual Display Adapter",
@@ -352,9 +356,11 @@ def test_windows_registry_display_fallback_lists_cards_without_a_desktop():
         },
     }
     fake_winreg = _FakeDisplayClassWinreg(entries, unreadable={"Properties"})
-    with mock.patch.object(graphics_card.os, "name", "nt"), mock.patch.object(
-        graphics_card, "_probe_windows_display_devices", return_value=[]
-    ), mock.patch.dict(sys.modules, {"winreg": fake_winreg}):
+    with (
+        mock.patch.object(graphics_card.os, "name", "nt"),
+        mock.patch.object(graphics_card, "_probe_windows_display_devices", return_value=[]),
+        mock.patch.dict(sys.modules, {"winreg": fake_winreg}),
+    ):
         devices = graphics_card._probe_windows_video_controllers()
 
     assert len(devices) == 2
@@ -389,14 +395,15 @@ def test_windows_display_rows_keep_registry_fallback_from_running():
         return 1
 
     fake_windll = SimpleNamespace(user32=SimpleNamespace(EnumDisplayDevicesW=fake_enum))
-    with mock.patch.object(graphics_card.os, "name", "nt"), mock.patch.object(
-        ctypes, "windll", fake_windll, create=True
-    ), mock.patch.object(
-        graphics_card, "_windows_registry_vram_mb", return_value=12288
-    ), mock.patch.object(
-        graphics_card,
-        "_probe_windows_registry_display_devices",
-        side_effect=AssertionError("registry fallback must not run with display rows"),
+    with (
+        mock.patch.object(graphics_card.os, "name", "nt"),
+        mock.patch.object(ctypes, "windll", fake_windll, create=True),
+        mock.patch.object(graphics_card, "_windows_registry_vram_mb", return_value=12288),
+        mock.patch.object(
+            graphics_card,
+            "_probe_windows_registry_display_devices",
+            side_effect=AssertionError("registry fallback must not run with display rows"),
+        ),
     ):
         devices = graphics_card._probe_windows_video_controllers()
 
@@ -427,9 +434,11 @@ def test_windows_display_probe_reads_registry_memory_and_skips_virtual_adapters(
         return 1
 
     fake_windll = SimpleNamespace(user32=SimpleNamespace(EnumDisplayDevicesW=fake_enum))
-    with mock.patch.object(graphics_card.os, "name", "nt"), mock.patch.object(
-        ctypes, "windll", fake_windll, create=True
-    ), mock.patch.object(graphics_card, "_windows_registry_vram_mb", return_value=8192) as memory:
+    with (
+        mock.patch.object(graphics_card.os, "name", "nt"),
+        mock.patch.object(ctypes, "windll", fake_windll, create=True),
+        mock.patch.object(graphics_card, "_windows_registry_vram_mb", return_value=8192) as memory,
+    ):
         devices = graphics_card._probe_windows_video_controllers()
 
     assert len(devices) == 1
@@ -443,10 +452,13 @@ def test_windows_display_probe_reads_registry_memory_and_skips_virtual_adapters(
 
 def test_windows_probe_does_not_run_a_cim_query():
     device = graphics_card._device("AMD Radeon RX 480", vram_mb=8192, source="windows-display-api")
-    with mock.patch.object(graphics_card.os, "name", "nt"), mock.patch.object(
-        graphics_card, "_probe_windows_display_devices", return_value=[device]
-    ), mock.patch.object(graphics_card.shutil, "which", return_value="powershell"), mock.patch.object(
-        graphics_card.subprocess, "run", side_effect=AssertionError("CIM must not run")
+    with (
+        mock.patch.object(graphics_card.os, "name", "nt"),
+        mock.patch.object(graphics_card, "_probe_windows_display_devices", return_value=[device]),
+        mock.patch.object(graphics_card.shutil, "which", return_value="powershell"),
+        mock.patch.object(
+            graphics_card.subprocess, "run", side_effect=AssertionError("CIM must not run")
+        ),
     ):
         devices = graphics_card._probe_windows_video_controllers()
 

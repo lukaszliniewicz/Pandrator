@@ -179,7 +179,9 @@ def resolve_primary_source(
         statement = statement.options(
             *_finite_source_options(),
             load_only(
-                Artifact.created_at, Artifact.updated_at, Artifact.settings_hash,
+                Artifact.created_at,
+                Artifact.updated_at,
+                Artifact.settings_hash,
                 raiseload=True,
             ),
             with_expression(

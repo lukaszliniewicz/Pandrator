@@ -23,9 +23,7 @@ def get_voice_setup(
     runtime: McpRuntime,
     arguments: GetVoiceSetupInput,
 ) -> ToolOutcome:
-    return ToolOutcome(
-        result=runtime.require_application().get_voice_setup(arguments.session_id)
-    )
+    return ToolOutcome(result=runtime.require_application().get_voice_setup(arguments.session_id))
 
 
 def configure_voice_setup(
@@ -48,8 +46,10 @@ def _setup_stage_key(arguments: SetupDesignedVoiceInput, stage: str) -> str:
 
 def _setup_signature(arguments: SetupDesignedVoiceInput) -> str:
     immutable = json.dumps(
-        arguments.model_dump(mode="json", exclude={"idempotency_key"}), sort_keys=True,
-        separators=(",", ":"), ensure_ascii=False,
+        arguments.model_dump(mode="json", exclude={"idempotency_key"}),
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
     )
     digest = hashlib.sha256(immutable.encode("utf-8")).hexdigest()
     return digest
@@ -63,36 +63,47 @@ def _setup_resume(arguments: SetupDesignedVoiceInput) -> NextAction:
     )
 
 
-def _setup_work(application: Any, mutation: dict[str, Any], stage: str,
-                arguments: SetupDesignedVoiceInput) -> tuple[dict[str, Any] | None, ToolOutcome | None]:
+def _setup_work(
+    application: Any, mutation: dict[str, Any], stage: str, arguments: SetupDesignedVoiceInput
+) -> tuple[dict[str, Any] | None, ToolOutcome | None]:
     job_id = str(mutation.get("work_id") or mutation.get("job_id") or mutation.get("id") or "")
     if not job_id:
-        raise PandratorMcpError("downstream_unavailable", "Voice setup returned no durable work ID.")
+        raise PandratorMcpError(
+            "downstream_unavailable", "Voice setup returned no durable work ID."
+        )
     durable = application.get_work(job_id)
     work = application_work_reference(durable)
     if work.state in {"failed", "cancelled"}:
         error = durable.get("error") or {}
         return None, ToolOutcome(
             result={
-                "stage": stage, "status": work.state, "voice_id": arguments.voice_id,
+                "stage": stage,
+                "status": work.state,
+                "voice_id": arguments.voice_id,
                 "error": {key: error.get(key) for key in ("code", "message")}
-                if isinstance(error, dict) else None,
+                if isinstance(error, dict)
+                else None,
             },
             work=work,
-            next_actions=[NextAction(
-                tool="pandrator_get_work_log",
-                arguments={"work_id": job_id, "work_type": "job"},
-                reason="Inspect the failed voice setup stage before taking further action.",
-            )],
+            next_actions=[
+                NextAction(
+                    tool="pandrator_get_work_log",
+                    arguments={"work_id": job_id, "work_type": "job"},
+                    reason="Inspect the failed voice setup stage before taking further action.",
+                )
+            ],
         )
     if work.state != "succeeded":
         return None, ToolOutcome(
             result={"stage": stage, "status": work.state, "voice_id": arguments.voice_id},
-            work=work, next_actions=[_setup_resume(arguments)],
+            work=work,
+            next_actions=[_setup_resume(arguments)],
         )
     result = durable.get("result_summary")
     if not isinstance(result, dict):
-        raise PandratorMcpError("downstream_unavailable", "Completed voice setup stage has no receipt.")
+        raise PandratorMcpError(
+            "downstream_unavailable", "Completed voice setup stage has no receipt."
+        )
     return result, None
 
 
@@ -101,15 +112,20 @@ def setup_designed_voice(runtime: McpRuntime, arguments: SetupDesignedVoiceInput
     application = runtime.require_application()
     try:
         preparation = application.promote_voice_design(
-            arguments.voice_id, artifact_id=arguments.artifact_id,
-            transcript=arguments.transcript, language=arguments.language,
+            arguments.voice_id,
+            artifact_id=arguments.artifact_id,
+            transcript=arguments.transcript,
+            language=arguments.language,
             expected_voice_revision=arguments.expected_voice_revision,
             idempotency_key=_setup_stage_key(arguments, "prepare"),
             recipe_signature=_setup_signature(arguments),
         )
         if preparation.get("status") != "ready":
             preparation, outcome = _setup_work(
-                application, preparation, "preparing_reference", arguments,
+                application,
+                preparation,
+                "preparing_reference",
+                arguments,
             )
             if outcome is not None:
                 return outcome
@@ -118,21 +134,34 @@ def setup_designed_voice(runtime: McpRuntime, arguments: SetupDesignedVoiceInput
         artifact_id = str(preparation.get("artifact_id") or "")
         revision = preparation.get("voice_revision")
         if not sample_id or not artifact_id or type(revision) is not int or revision < 1:
-            raise PandratorMcpError("downstream_unavailable", "Prepared voice reference has no exact receipt.")
+            raise PandratorMcpError(
+                "downstream_unavailable", "Prepared voice reference has no exact receipt."
+            )
         # The durable preparation hash is the pin. A mutable sample read can
         # confirm/expose it, but must never silently replace that original pin.
         sample_hash = str(preparation.get("sample_sha256") or "")
         if not sample_hash:
             samples = application.get_voice_samples(arguments.voice_id)
-            sample = next((item for item in samples.get("items", [])
-                           if isinstance(item, dict) and item.get("id") == sample_id), None)
+            sample = next(
+                (
+                    item
+                    for item in samples.get("items", [])
+                    if isinstance(item, dict) and item.get("id") == sample_id
+                ),
+                None,
+            )
             if isinstance(sample, dict) and sample.get("artifact_id") == artifact_id:
                 sample_hash = str(sample.get("sample_sha256") or "")
         if re.fullmatch(r"[a-fA-F0-9]{64}", sample_hash) is None:
-            raise PandratorMcpError("downstream_unavailable", "Prepared voice reference has no SHA256 pin.")
+            raise PandratorMcpError(
+                "downstream_unavailable", "Prepared voice reference has no SHA256 pin."
+            )
         publication = application.publish_voice(
-            arguments.voice_id, arguments.service_id,
-            expected_revision=revision, sample_id=sample_id, sample_sha256=sample_hash,
+            arguments.voice_id,
+            arguments.service_id,
+            expected_revision=revision,
+            sample_id=sample_id,
+            sample_sha256=sample_hash,
             idempotency_key=_setup_stage_key(arguments, "publish"),
             recipe_signature=_setup_signature(arguments),
         )
@@ -141,24 +170,42 @@ def setup_designed_voice(runtime: McpRuntime, arguments: SetupDesignedVoiceInput
             return outcome
         assert receipt is not None
         if not receipt.get("provider_voice_id") or type(receipt.get("voice_revision")) is not int:
-            raise PandratorMcpError("downstream_unavailable", "Completed voice publication has no registration receipt.")
-        return ToolOutcome(result={
-            "stage": "ready", "voice_id": arguments.voice_id,
-            "service_id": arguments.service_id, "sample_id": sample_id,
-            "artifact_id": artifact_id, "sample_sha256": sample_hash,
-            "reused_reference": bool(preparation.get("reused_reference")),
-            **{key: receipt[key] for key in (
-                "provider_voice_id", "voice_revision", "linked", "reused_registration",
-            ) if key in receipt},
-        })
+            raise PandratorMcpError(
+                "downstream_unavailable", "Completed voice publication has no registration receipt."
+            )
+        return ToolOutcome(
+            result={
+                "stage": "ready",
+                "voice_id": arguments.voice_id,
+                "service_id": arguments.service_id,
+                "sample_id": sample_id,
+                "artifact_id": artifact_id,
+                "sample_sha256": sample_hash,
+                "reused_reference": bool(preparation.get("reused_reference")),
+                **{
+                    key: receipt[key]
+                    for key in (
+                        "provider_voice_id",
+                        "voice_revision",
+                        "linked",
+                        "reused_registration",
+                    )
+                    if key in receipt
+                },
+            }
+        )
     except PandratorMcpError as error:
-        if error.retryable or error.code in {"application_response_timeout", "application_unavailable"}:
+        if error.retryable or error.code in {
+            "application_response_timeout",
+            "application_unavailable",
+        }:
             error.next_actions.append(_setup_resume(arguments))
         raise
 
 
-def _register_tool(server, runtime, validated_call, *, model, handler, name, title,
-                   description, annotations) -> None:
+def _register_tool(
+    server, runtime, validated_call, *, model, handler, name, title, description, annotations
+) -> None:
     def invoke(**values) -> dict[str, Any]:
         return validated_call(handler, runtime, model, values)
 
@@ -171,11 +218,7 @@ def _register_tool(server, runtime, validated_call, *, model, handler, name, tit
                 field_name,
                 inspect.Parameter.KEYWORD_ONLY,
                 annotation=annotations_map[field_name],
-                default=(
-                    inspect.Parameter.empty
-                    if field.is_required()
-                    else field.default
-                ),
+                default=(inspect.Parameter.empty if field.is_required() else field.default),
             )
         )
     invoke.__name__ = name
@@ -224,8 +267,12 @@ def register_voice_setup_tools(
         annotations=write_action,
     )
     _register_tool(
-        server, runtime, validated_call, model=SetupDesignedVoiceInput,
-        handler=setup_designed_voice, name="pandrator_setup_designed_voice",
+        server,
+        runtime,
+        validated_call,
+        model=SetupDesignedVoiceInput,
+        handler=setup_designed_voice,
+        name="pandrator_setup_designed_voice",
         title="Set up a reviewed designed voice",
         description=(
             "Prepare and publish an explicitly reviewed managed voice-design preview. "

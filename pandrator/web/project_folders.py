@@ -43,9 +43,7 @@ def _folder_payload(folder: ProjectFolder) -> dict[str, Any]:
     }
 
 
-def project_folder_snapshot(
-    session: Session, *, workspace_id: str | None = None
-) -> dict[str, Any]:
+def project_folder_snapshot(session: Session, *, workspace_id: str | None = None) -> dict[str, Any]:
     """Return one workspace's folders; trusted legacy calls use the initial home."""
     selected_workspace = (
         workspace_id if workspace_id is not None else initial_personal_workspace(session).id
@@ -118,10 +116,7 @@ def _assert_unique_sibling_name(
     if workspace_id is not None:
         statement = statement.where(ProjectFolder.workspace_id == workspace_id)
     for sibling in session.scalars(statement):
-        if (
-            sibling.id != excluding_id
-            and sibling.name.casefold() == name.casefold()
-        ):
+        if sibling.id != excluding_id and sibling.name.casefold() == name.casefold():
             raise ValueError("A sibling folder already has this name.")
 
 
@@ -148,15 +143,16 @@ def _validate_parent(
             raise ValueError("The folder hierarchy already contains a cycle.")
         seen.add(current.id)
         current = (
-            session.get(ProjectFolder, current.parent_id)
-            if current.parent_id is not None
-            else None
+            session.get(ProjectFolder, current.parent_id) if current.parent_id is not None else None
         )
 
 
 def create_project_folder(
-    session: Session, name: str, parent_id: str | None = None,
-    *, workspace_id: str | None = None,
+    session: Session,
+    name: str,
+    parent_id: str | None = None,
+    *,
+    workspace_id: str | None = None,
 ) -> dict[str, Any]:
     """Create a folder inside the caller-owned write transaction."""
     normalized = _normalized_name(name)
@@ -173,7 +169,10 @@ def create_project_folder(
     folder = ProjectFolder(name=normalized, parent_id=parent_id, workspace_id=workspace_id)
     session.add(folder)
     session.flush()
-    return {**project_folder_snapshot(session, workspace_id=folder.workspace_id), "folder": _folder_payload(folder)}
+    return {
+        **project_folder_snapshot(session, workspace_id=folder.workspace_id),
+        "folder": _folder_payload(folder),
+    }
 
 
 def update_project_folder(
@@ -201,9 +200,7 @@ def update_project_folder(
     next_parent = parent_id if change_parent else folder.parent_id
     if folder.workspace_id is None:
         raise ValueError("The project folder has no ownership workspace.")
-    _validate_parent(
-        session, next_parent, folder_id=folder.id, workspace_id=folder.workspace_id
-    )
+    _validate_parent(session, next_parent, folder_id=folder.id, workspace_id=folder.workspace_id)
     _assert_unique_sibling_name(
         session, next_name, next_parent, excluding_id=folder.id, workspace_id=folder.workspace_id
     )
@@ -214,7 +211,10 @@ def update_project_folder(
         folder.revision += 1
         folder.updated_at = utcnow()
         session.flush()
-    return {**project_folder_snapshot(session, workspace_id=folder.workspace_id), "folder": _folder_payload(folder)}
+    return {
+        **project_folder_snapshot(session, workspace_id=folder.workspace_id),
+        "folder": _folder_payload(folder),
+    }
 
 
 def delete_project_folder(
@@ -235,11 +235,15 @@ def delete_project_folder(
     children = session.scalars(
         select(ProjectFolder).where(ProjectFolder.parent_id == folder.id)
     ).all()
-    sibling_statement = select(ProjectFolder).where(
-        ProjectFolder.parent_id.is_(None)
-        if folder.parent_id is None
-        else ProjectFolder.parent_id == folder.parent_id
-    ).where(ProjectFolder.workspace_id == folder.workspace_id)
+    sibling_statement = (
+        select(ProjectFolder)
+        .where(
+            ProjectFolder.parent_id.is_(None)
+            if folder.parent_id is None
+            else ProjectFolder.parent_id == folder.parent_id
+        )
+        .where(ProjectFolder.workspace_id == folder.workspace_id)
+    )
     names = {
         sibling.name.casefold(): sibling.name
         for sibling in session.scalars(sibling_statement)
@@ -260,33 +264,31 @@ def delete_project_folder(
         child.revision += 1
         child.updated_at = utcnow()
     session.execute(
-        delete(ProjectFolderMembership).where(
-            ProjectFolderMembership.folder_id == folder.id
-        )
+        delete(ProjectFolderMembership).where(ProjectFolderMembership.folder_id == folder.id)
     )
     session.flush()
     session.delete(folder)
     session.flush()
-    return {**project_folder_snapshot(session, workspace_id=folder.workspace_id), "deleted_folder_id": folder_id}
+    return {
+        **project_folder_snapshot(session, workspace_id=folder.workspace_id),
+        "deleted_folder_id": folder_id,
+    }
 
 
-def _canonical_project_ids(
-    session: Session, session_ids: Iterable[str]
-) -> list[str]:
+def _canonical_project_ids(session: Session, session_ids: Iterable[str]) -> list[str]:
     ordered_ids = list(dict.fromkeys(session_ids))
     if not ordered_ids:
         return []
-    records = session.scalars(
-        select(SessionRecord).where(SessionRecord.id.in_(ordered_ids))
-    ).all()
+    records = session.scalars(select(SessionRecord).where(SessionRecord.id.in_(ordered_ids))).all()
     by_id = {record.id: record for record in records}
     for session_id in ordered_ids:
         if session_id not in by_id:
             raise KeyError(session_id)
 
     branch_rows = session.execute(
-        select(TranslationProjectBranch.session_id, TranslationProjectBranch.project_id)
-        .where(TranslationProjectBranch.session_id.in_(ordered_ids))
+        select(TranslationProjectBranch.session_id, TranslationProjectBranch.project_id).where(
+            TranslationProjectBranch.session_id.in_(ordered_ids)
+        )
     ).all()
     project_ids = [row.project_id for row in branch_rows]
     project_sources = {
@@ -337,9 +339,7 @@ def replace_folder_projects(
     if folder.revision != expected_revision:
         raise RevisionConflict("The project folder changed in another client.")
     canonical_ids = _canonical_project_ids(session, project_ids)
-    ownership = {
-        session_id: session_project(session, session_id) for session_id in canonical_ids
-    }
+    ownership = {session_id: session_project(session, session_id) for session_id in canonical_ids}
     if folder.workspace_id is None or any(
         project.workspace_id != folder.workspace_id for project in ownership.values()
     ):
@@ -354,9 +354,7 @@ def replace_folder_projects(
     ).all()
     if list(current) != canonical_ids:
         session.execute(
-            delete(ProjectFolderMembership).where(
-                ProjectFolderMembership.folder_id == folder.id
-            )
+            delete(ProjectFolderMembership).where(ProjectFolderMembership.folder_id == folder.id)
         )
         session.add_all(
             ProjectFolderMembership(
@@ -393,19 +391,22 @@ def set_session_project_folders(
     current_ids = {row.folder_id for row in current_rows}
     requested_ids = set(folder_ids)
     union_ids = current_ids | requested_ids
-    folders = {
-        folder.id: folder
-        for folder in session.scalars(
-            select(ProjectFolder).where(ProjectFolder.id.in_(union_ids))
-        ).all()
-    } if union_ids else {}
+    folders = (
+        {
+            folder.id: folder
+            for folder in session.scalars(
+                select(ProjectFolder).where(ProjectFolder.id.in_(union_ids))
+            ).all()
+        }
+        if union_ids
+        else {}
+    )
     for folder_id in folder_ids:
         if folder_id not in folders:
             raise KeyError(folder_id)
     if set(expected_revisions) != union_ids:
         raise RevisionConflict(
-            "Project folder memberships changed in another client. "
-            "Reload saved memberships."
+            "Project folder memberships changed in another client. Reload saved memberships."
         )
     for folder_id in sorted(union_ids):
         folder = folders.get(folder_id)
@@ -443,15 +444,8 @@ def set_session_project_folders(
                 )
                 session.add(rows[-1])
             else:
-                session.delete(
-                    next(
-                        row for row in rows
-                        if row.project_session_id == project_id
-                    )
-                )
-                remaining = [
-                    row for row in rows if row.project_session_id != project_id
-                ]
+                session.delete(next(row for row in rows if row.project_session_id == project_id))
+                remaining = [row for row in rows if row.project_session_id != project_id]
                 for position, row in enumerate(remaining):
                     row.position = position
             folder.revision += 1

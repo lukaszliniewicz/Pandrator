@@ -55,7 +55,10 @@ def sound_project():
             segment = GenerationSegment(plan_revision_id=revision.id, ordinal=0, text="Hello world")
             artifact = Artifact(
                 workspace_id=initial_personal_workspace(session).id,
-                kind="audio", role="sound.original", relative_path="sound.wav", content_hash="sha256-test"
+                kind="audio",
+                role="sound.original",
+                relative_path="sound.wav",
+                content_hash="sha256-test",
             )
             session.add_all([segment, artifact])
             session.flush()
@@ -202,7 +205,9 @@ def test_anchor_playback_and_global_variant_guards(sound_project):
             artifact.session_id = project_id
             try:
                 with pytest.raises(ValueError, match="global audio artifact"):
-                    service.add_in_session(session, project_id, _create(variant_id, segment_id, revision=2))
+                    service.add_in_session(
+                        session, project_id, _create(variant_id, segment_id, revision=2)
+                    )
             finally:
                 artifact.session_id = None
         assert not session.is_modified(artifact, include_collections=False)
@@ -340,9 +345,7 @@ def test_rebase_and_clone_preserve_pins_without_guessing_segments(sound_project)
         service.get_plan(project_id)["cues"]["items"][0]["anchor"]["segment_id"] == next_segment_id
     )
     with database.immediate_session() as session:
-        clone = clone_sound_plan(
-            session, project_id, target_id, {next_segment_id: "untrusted"}
-        )
+        clone = clone_sound_plan(session, project_id, target_id, {next_segment_id: "untrusted"})
     assert clone["revision"] == 1
     cloned_cue = service.get_plan(target_id)["cues"]["items"][0]
     assert cloned_cue["variant_id"] == added["cue"]["variant_id"]
@@ -397,13 +400,21 @@ def test_source_time_uses_overlay_and_clone_media_policy(sound_project):
 
 def test_a_changed_gain_keeps_the_measured_place(sound_project):
     database, service, (project_id, _target, _speech, segment_id, variant_id) = sound_project
-    anchor = {"kind": "after_word", "segment_id": segment_id, "quote": "Hello", "occurrence": 1,
-              "start": 0, "end": 5}
+    anchor = {
+        "kind": "after_word",
+        "segment_id": segment_id,
+        "quote": "Hello",
+        "occurrence": 1,
+        "start": 0,
+        "end": 5,
+    }
 
     def saved(session):
         return session.scalars(
-            select(ProjectSoundCue).join(ProjectSoundPlan)
-            .order_by(ProjectSoundPlan.revision.desc()).limit(1)
+            select(ProjectSoundCue)
+            .join(ProjectSoundPlan)
+            .order_by(ProjectSoundPlan.revision.desc())
+            .limit(1)
         ).one()
 
     def change(revision, **changes):
@@ -447,7 +458,8 @@ def test_new_music_under_speech_is_quiet(sound_project):
     ):
         with database.immediate_session() as session:
             added = service.add_in_session(
-                session, project_id,
+                session,
+                project_id,
                 {**_create(variant_id, segment_id, revision), "playback": playback},
             )
         gains.append(added["cue"]["playback"]["gain_db"])
@@ -465,12 +477,20 @@ def test_what_is_not_sent_with_a_change_stays_as_stored(sound_project):
         ]["logical_id"]
     with database.immediate_session() as session:
         cue = session.scalars(select(ProjectSoundCue)).one()
-        cue.anchor_json = {"kind": "after_word", "segment_id": segment_id, "quote": "Hello",
-                           "occurrence": 1, "start": 0, "end": 5}
+        cue.anchor_json = {
+            "kind": "after_word",
+            "segment_id": segment_id,
+            "quote": "Hello",
+            "occurrence": 1,
+            "start": 0,
+            "end": 5,
+        }
         cue.included, cue.placement_status = False, "needs_placement"
     with database.immediate_session() as session:
         changed = service.update_in_session(
-            session, project_id, cue_id,
+            session,
+            project_id,
+            cue_id,
             {"expected_revision": 1, "playback": {"mode": "overlay", "gain_db": -3.0}},
         )["cue"]
     assert (changed["included"], changed["placement_status"]) == (False, "needs_placement")
@@ -483,7 +503,8 @@ def test_saving_the_same_time_again_makes_a_source_time_cue_ready(sound_project)
         session.get(SessionRecord, project_id).workflow_kind = "voiceover"
         session.get(SessionRecord, target_id).workflow_kind = "voiceover"
         service.add_in_session(
-            session, project_id,
+            session,
+            project_id,
             {"expected_revision": 0, "variant_id": variant_id, "anchor": anchor},
         )
     with database.immediate_session() as session:
@@ -498,7 +519,9 @@ def test_saving_the_same_time_again_makes_a_source_time_cue_ready(sound_project)
     assert changed["placement_status"] == "needs_placement"
     with database.immediate_session() as session:
         changed = service.update_in_session(
-            session, target_id, cue["logical_id"],
+            session,
+            target_id,
+            cue["logical_id"],
             {"expected_revision": 2, "anchor": anchor, "playback": playback},
         )["cue"]
     assert changed["placement_status"] == "ready"

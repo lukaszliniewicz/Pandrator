@@ -47,13 +47,19 @@ def downloader(tmp_path, monkeypatch, system):
             output.writestr("espeakng_loader/espeak-ng-data/" + name, content)
     data = hashlib.sha256()
     for name in sorted("espeakng_loader/espeak-ng-data/" + name for name in DATA):
-        data.update(name.encode() + b"\0" + DATA[name.removeprefix("espeakng_loader/espeak-ng-data/")])
+        data.update(
+            name.encode() + b"\0" + DATA[name.removeprefix("espeakng_loader/espeak-ng-data/")]
+        )
     monkeypatch.setattr(espeak, "DATA_SHA256", data.hexdigest())
     monkeypatch.setitem(
         espeak.ESPEAK_ASSETS,
         system,
         espeak.EspeakAsset(
-            ArtifactSpec("https://example.test/espeak.whl", _digest(wheel.read_bytes()), filename="espeak.whl"),
+            ArtifactSpec(
+                "https://example.test/espeak.whl",
+                _digest(wheel.read_bytes()),
+                filename="espeak.whl",
+            ),
             pinned.member,
             _digest(library),
             pinned.filename,
@@ -141,7 +147,9 @@ def test_only_models_that_ignore_the_environment_get_options(system):
     assert "zipvoice.espeak_library_path" in espeak.espeak_session_options("zipvoice", system)
 
 
-def test_installing_audio_cpp_brings_espeak_and_tells_the_server(tmp_path, system, downloader, monkeypatch):
+def test_installing_audio_cpp_brings_espeak_and_tells_the_server(
+    tmp_path, system, downloader, monkeypatch
+):
     monkeypatch.setattr("pandrator_manager.components.host.host_glibc_version", lambda: (2, 43))
     app = create_application(tmp_path / "workspace")
     if app.context.system.casefold() != system:
@@ -157,7 +165,9 @@ def test_installing_audio_cpp_brings_espeak_and_tells_the_server(tmp_path, syste
     stage = next(task for task in plan.tasks if task.kind == "stage_audio_cpp")
     archive = tmp_path / "runtime.zip"
     with zipfile.ZipFile(archive, "w") as output:
-        output.writestr("audiocpp_server.exe" if system == "windows" else "audiocpp_server", "server")
+        output.writestr(
+            "audiocpp_server.exe" if system == "windows" else "audiocpp_server", "server"
+        )
         output.writestr("tools/model_manager_v2.py", "installer")
         for package in packages:
             output.writestr(
@@ -165,8 +175,13 @@ def test_installing_audio_cpp_brings_espeak_and_tells_the_server(tmp_path, syste
                 json.dumps({"packages": [{"id": package.id, "download": {}}]}),
             )
     execution = OperationTaskContext(
-        context=app.context, store=app.store, registry=app.registry, supervisor=None,
-        operation=SimpleNamespace(id="espeak-test"), plan=plan, prior_results={},
+        context=app.context,
+        store=app.store,
+        registry=app.registry,
+        supervisor=None,
+        operation=SimpleNamespace(id="espeak-test"),
+        plan=plan,
+        prior_results={},
         cancellation=CancellationToken(),
     )
 
@@ -176,7 +191,9 @@ def test_installing_audio_cpp_brings_espeak_and_tells_the_server(tmp_path, syste
 
     def install_model(spec):
         argv = list(spec.argv)
-        for path in MODEL_PACKAGES[argv[3]].required_paths(Path(argv[argv.index("--models-root") + 1])):
+        for path in MODEL_PACKAGES[argv[3]].required_paths(
+            Path(argv[argv.index("--models-root") + 1])
+        ):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(b"model")
         return SimpleNamespace(returncode=0, stdout="", stderr="")
@@ -197,7 +214,10 @@ def test_installing_audio_cpp_brings_espeak_and_tells_the_server(tmp_path, syste
             >= espeak.espeak_session_options("sanotts", system).items()
         )
         assert "session_options" not in models["kokoro_82m_q8_0"]
-        assert json.loads((slot / "install.json").read_text(encoding="utf-8"))["espeak_ng"]["version"] == "1.52.0"
+        assert (
+            json.loads((slot / "install.json").read_text(encoding="utf-8"))["espeak_ng"]["version"]
+            == "1.52.0"
+        )
         assert handler.execute(execution, stage)["reused"] is True
         (slot / "espeak-ng" / "espeak-ng-data" / "phontab").unlink()
         assert handler.execute(execution, stage)["reused"] is False

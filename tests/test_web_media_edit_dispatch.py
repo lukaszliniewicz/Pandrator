@@ -62,9 +62,7 @@ class MediaEditDispatchServiceTests(unittest.TestCase):
         self.fixture._seed_external()
         media_edit = self.fixture._service()
         media_edit.prepare(self.fixture.session_id)
-        return media_edit, MediaEditDispatchRunService(
-            self.fixture.database, media_edit
-        )
+        return media_edit, MediaEditDispatchRunService(self.fixture.database, media_edit)
 
     def _create_and_claim(self, dispatch, *, revision=1, suffix="1"):
         with self.fixture.database.immediate_session() as session:
@@ -251,22 +249,33 @@ class MediaEditDispatchServiceTests(unittest.TestCase):
     def test_proposal_preserves_pinned_manual_cuts_labels_and_replays(self):
         media_edit, dispatch = self._prepared()
         prior = media_edit.update(
-            self.fixture.session_id, 1,
+            self.fixture.session_id,
+            1,
             keep_ranges=[
                 {"start_ms": 0, "end_ms": 500, "label": "Opening"},
                 {"start_ms": 4500, "end_ms": 5000, "label": "Closing"},
-            ], reviewed=True,
+            ],
+            reviewed=True,
         )["plan"]
         _run, claim = self._create_and_claim(dispatch, revision=2, suffix="keep")
         cue_id = claim["batch"]["cues"][0]["id"]
-        proposed = {"kind": "media_edit", "cuts": [{
-            "start_cue_id": cue_id, "end_cue_id": cue_id,
-            "reason": "Remove speech already outside retained ranges.",
-        }]}
+        proposed = {
+            "kind": "media_edit",
+            "cuts": [
+                {
+                    "start_cue_id": cue_id,
+                    "end_cue_id": cue_id,
+                    "reason": "Remove speech already outside retained ranges.",
+                }
+            ],
+        }
         with self.fixture.database.immediate_session() as session:
             result, status = dispatch.submit_in_session(
-                session, batch_id=claim["batch_id"], lease_token=claim["lease_token"],
-                submission_key="submit-keep", result=proposed,
+                session,
+                batch_id=claim["batch_id"],
+                lease_token=claim["lease_token"],
+                submission_key="submit-keep",
+                result=proposed,
             )
         self.assertEqual(200, status)
         final = media_edit.revision(self.fixture.session_id, result["result_revision"])
@@ -279,8 +288,11 @@ class MediaEditDispatchServiceTests(unittest.TestCase):
         self.assertEqual(prior["keep_ranges"], source["keep_ranges"])
         with self.fixture.database.immediate_session() as session:
             replay, replay_status = dispatch.submit_in_session(
-                session, batch_id=claim["batch_id"], lease_token=claim["lease_token"],
-                submission_key="submit-keep", result=proposed,
+                session,
+                batch_id=claim["batch_id"],
+                lease_token=claim["lease_token"],
+                submission_key="submit-keep",
+                result=proposed,
             )
         self.assertEqual((result, status), (replay, replay_status))
         self.assertIn("Existing cuts are retained", claim["task"]["instructions"])
@@ -385,9 +397,7 @@ class MediaEditDispatchServiceTests(unittest.TestCase):
             patch.object(
                 media_edit,
                 "apply_proposal_in_session",
-                side_effect=ValueError(
-                    "The proposal would remove the entire recording."
-                ),
+                side_effect=ValueError("The proposal would remove the entire recording."),
             ),
             self.fixture.database.immediate_session() as session,
         ):
@@ -597,7 +607,9 @@ class MediaEditDispatchRouteTests(unittest.TestCase):
                 bootstrap_tokens=bootstrap,
             )
             http = app.test_client()
-            csrf = http.post("/api/v1/auth/bootstrap", json={"token": token}).get_json()["csrf_token"]
+            csrf = http.post("/api/v1/auth/bootstrap", json={"token": token}).get_json()[
+                "csrf_token"
+            ]
             services = app.extensions["pandrator"]
             fixture.database = services["database"]
             fixture.artifacts = services["artifacts"]
@@ -705,7 +717,9 @@ class MediaEditDispatchRouteTests(unittest.TestCase):
             )
             self.assertEqual("materialization_rejected", typed.model_dump()["code"])
             self.assertEqual(1, len(transport.calls))
-            self.assertEqual(b"edited", fixture.paths.managed_path(rendered.relative_path).read_bytes())
+            self.assertEqual(
+                b"edited", fixture.paths.managed_path(rendered.relative_path).read_bytes()
+            )
             self.assertEqual(
                 b"subtitles", fixture.paths.managed_path(derived.relative_path).read_bytes()
             )
@@ -725,9 +739,9 @@ class MediaEditDispatchRouteTests(unittest.TestCase):
         )
         try:
             client = app.test_client()
-            csrf = client.post(
-                "/api/v1/auth/bootstrap", json={"token": token}
-            ).get_json()["csrf_token"]
+            csrf = client.post("/api/v1/auth/bootstrap", json={"token": token}).get_json()[
+                "csrf_token"
+            ]
             session = app.extensions["pandrator"]["sessions"].create(
                 "Media edit", workflow_kind="media_edit"
             )
@@ -738,9 +752,7 @@ class MediaEditDispatchRouteTests(unittest.TestCase):
                 "instructions": "trim",
                 "status": "ready",
             }
-            with patch.object(
-                service, "create_in_session", return_value=payload
-            ) as create:
+            with patch.object(service, "create_in_session", return_value=payload) as create:
                 response = client.post(
                     f"/api/v1/sessions/{session.id}/media-edit-dispatch-runs",
                     json={"revision": 1, "instructions": " trim "},
@@ -784,9 +796,9 @@ if __name__ == "__main__":
             services = app.extensions["pandrator"]
             fixture.database = services["database"]
             fixture.artifacts = services["artifacts"]
-            fixture.session_id = services["sessions"].create(
-                "Cancellable edit", workflow_kind="media_edit"
-            ).id
+            fixture.session_id = (
+                services["sessions"].create("Cancellable edit", workflow_kind="media_edit").id
+            )
             fixture._seed_external()
             services["media_edit"].prepare(fixture.session_id)
             created = client.post(

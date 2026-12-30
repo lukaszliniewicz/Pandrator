@@ -53,14 +53,18 @@ def upgrade() -> None:
         )
     ).all()
     for link_id, request_key in duplicates:
-        identifiers = bind.execute(
-            sa.text(
-                "SELECT id FROM project_link_submissions "
-                "WHERE link_id = :link_id AND request_key = :request_key "
-                "ORDER BY created_at, id"
-            ),
-            {"link_id": link_id, "request_key": request_key},
-        ).scalars().all()
+        identifiers = (
+            bind.execute(
+                sa.text(
+                    "SELECT id FROM project_link_submissions "
+                    "WHERE link_id = :link_id AND request_key = :request_key "
+                    "ORDER BY created_at, id"
+                ),
+                {"link_id": link_id, "request_key": request_key},
+            )
+            .scalars()
+            .all()
+        )
         for row_id in identifiers[1:]:
             bind.execute(
                 sa.text(

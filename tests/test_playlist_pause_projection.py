@@ -266,9 +266,7 @@ def test_page_terminal_pause_uses_next_voice_floor_and_is_not_suppressed(case):
         ]
     }
     with case["services"]["database"].session() as session:
-        ownership = resolve_artifact_ownership(
-            session, session_id=case["session_id"]
-        )
+        ownership = resolve_artifact_ownership(session, session_id=case["session_id"])
         artifact = m.Artifact(
             workspace_id=ownership.workspace_id,
             project_id=ownership.project_id,
@@ -359,9 +357,7 @@ def test_marked_take_silences_are_safe_and_legacy_parts_add_no_silence(case):
 
     for index, parts in enumerate((marked_parts, legacy_parts)):
         with case["services"]["database"].session() as session:
-            ownership = resolve_artifact_ownership(
-                session, session_id=case["session_id"]
-            )
+            ownership = resolve_artifact_ownership(session, session_id=case["session_id"])
             artifact = m.Artifact(
                 workspace_id=ownership.workspace_id,
                 project_id=ownership.project_id,
@@ -472,7 +468,9 @@ def test_a_project_from_before_the_chapter_pauses_keeps_its_pauses(case):
         assert read["builtin"][key] == read["effective"][key] == 0
 
     # Another setting changes nothing, and a caller cannot make the project a new one.
-    changed = replace({"paragraph_silence_ms": 700, "chapter_pause_version": 1}, "chapter-old-other")
+    changed = replace(
+        {"paragraph_silence_ms": 700, "chapter_pause_version": 1}, "chapter-old-other"
+    )
     assert changed["override"] == {"paragraph_silence_ms": 700}
     assert _pauses(case) == [700, 700, 700]
 
@@ -584,7 +582,9 @@ def _book(case, segments=BOOK) -> dict:
 def _update_audio(case, **changes) -> None:
     workspace = case["services"]["workspace_settings"]
     current = workspace.get(case["session_id"], "audio")
-    workspace.update(case["session_id"], "audio", current["revision"], {**current["override"], **changes})
+    workspace.update(
+        case["session_id"], "audio", current["revision"], {**current["override"], **changes}
+    )
 
 
 def _resolve(case, run_snapshot: dict, audio: dict, segments=None, run_id=None) -> dict:
@@ -662,7 +662,13 @@ def _production_state(case) -> dict:
     services = case["services"]
     with services["database"].session() as session:
         takes = sorted(
-            (take.id, take.generation_segment_id, take.status, take.is_active, take.generation_run_id)
+            (
+                take.id,
+                take.generation_segment_id,
+                take.status,
+                take.is_active,
+                take.generation_run_id,
+            )
             for take in session.scalars(select(m.AudioTake))
         )
         plans = sorted(
@@ -719,7 +725,9 @@ def test_pause_change_reaches_the_reassembly_of_the_same_run(case):
     assert after["plans"] == before["plans"]
     assert after["runs"] == before["runs"]
     assert after["reuse"] == before["reuse"]
-    new_jobs = sorted(kind for job in after["jobs"] if job not in before["jobs"] for kind in [job[1]])
+    new_jobs = sorted(
+        kind for job in after["jobs"] if job not in before["jobs"] for kind in [job[1]]
+    )
     assert new_jobs == ["generation.assemble"], new_jobs
 
 
@@ -749,7 +757,10 @@ def test_unchanged_settings_resolve_to_the_pauses_the_run_froze(case):
         again = _resolve(book, snapshot, snapshot["audio"])
         assert again == frozen
         assert [frozen[sid]["silence_after_ms"] for sid in book["segment_ids"]] == [
-            max(700, gap), 3000, 1750, 4321
+            max(700, gap),
+            3000,
+            1750,
+            4321,
         ]
         # The freeze records the end voices only when it resolves them.
         assert all(("voices" in entry) is bool(gap) for entry in frozen.values())
@@ -775,9 +786,15 @@ def test_voice_change_minimum_raised_after_the_run_started(case):
 
     _update_audio(book, voice_change_silence_ms=1500)
     assert _pauses(book, generation_run_id=run_id) == [1500, 700, 700]
-    current, _ = book["services"]["workspace_settings"].resolve(book["session_id"], sections=["audio"])
+    current, _ = book["services"]["workspace_settings"].resolve(
+        book["session_id"], sections=["audio"]
+    )
     resolved_now = _resolve(book, snapshot, current["audio"])
-    assert [resolved_now[sid]["silence_after_ms"] for sid in book["segment_ids"]] == [1500, 700, 700]
+    assert [resolved_now[sid]["silence_after_ms"] for sid in book["segment_ids"]] == [
+        1500,
+        700,
+        700,
+    ]
 
 
 def test_frozen_voices_need_no_cast_rendering(case, monkeypatch):
@@ -796,7 +813,9 @@ def test_frozen_voices_need_no_cast_rendering(case, monkeypatch):
         pytest.fail("frozen voices should be reused, not rendered again")
 
     monkeypatch.setattr("pandrator.web.speech_boundaries._block_voices", no_rendering)
-    resolved = _resolve(book, snapshot, {"paragraph_silence_ms": 1400, "voice_change_silence_ms": 1500})
+    resolved = _resolve(
+        book, snapshot, {"paragraph_silence_ms": 1400, "voice_change_silence_ms": 1500}
+    )
     assert [resolved[sid]["silence_after_ms"] for sid in book["segment_ids"]] == [1500, 1400, 1400]
 
 
@@ -852,7 +871,9 @@ def test_unresolvable_markup_outside_the_run_is_read_markup_free(case):
     }
     with book["services"]["database"].session() as session:
         freeze_boundaries(
-            session, book["revision_id"], snapshot,
+            session,
+            book["revision_id"],
+            snapshot,
             segments=[plan_blocks.block_by_id(session, sid_in)],
         )
         row = plan_blocks.block_by_id(session, sid_out)
@@ -866,7 +887,9 @@ def test_unresolvable_markup_outside_the_run_is_read_markup_free(case):
     resolved = _resolve(book, snapshot, {"paragraph_silence_ms": 1400})
     # Markup-free: no boundary, its paragraph pause_kind applies.
     assert resolved[sid_out] == {
-        "text_hash": None, "boundary_after": None, "silence_after_ms": 1400
+        "text_hash": None,
+        "boundary_after": None,
+        "silence_after_ms": 1400,
     }
     run_id = _add_run(book, snapshot, sequence_number=913)
     _update_audio(book, paragraph_silence_ms=1400)
@@ -887,7 +910,9 @@ def test_text_changed_after_the_run_started_still_refuses_assembly(case):
         freeze_boundaries(session, book["revision_id"], snapshot)
     with book["services"]["database"].session() as session:
         plan_blocks.block_by_id(session, sid).text = "Changed after the run started."
-    resolved = _resolve(book, snapshot, {"paragraph_silence_ms": 1400, "voice_change_silence_ms": 900})
+    resolved = _resolve(
+        book, snapshot, {"paragraph_silence_ms": 1400, "voice_change_silence_ms": 900}
+    )
     assert resolved[sid]["text_hash"] == snapshot["speech_boundaries"][sid]["text_hash"]
     with book["services"]["database"].session() as session:
         row = plan_blocks.block_by_id(session, sid)
@@ -913,16 +938,25 @@ def test_resolution_reads_only_the_needed_columns_and_the_successor_kinds(case):
     engine = book["services"]["database"].engine
     event.listen(engine, "before_cursor_execute", capture)
     try:
-        resolved = _resolve(book, snapshot, {"paragraph_silence_ms": 900, "chapter_silence_ms": 3000})
+        resolved = _resolve(
+            book, snapshot, {"paragraph_silence_ms": 900, "chapter_silence_ms": 3000}
+        )
     finally:
         event.remove(engine, "before_cursor_execute", capture)
-    assert [resolved[sid]["silence_after_ms"] for sid in book["segment_ids"]] == [900, 3000, 900, 900]
+    assert [resolved[sid]["silence_after_ms"] for sid in book["segment_ids"]] == [
+        900,
+        3000,
+        900,
+        900,
+    ]
     assert len(statements) == 2, statements
     assert "json_extract" in statements[0] and "optimization_status" not in statements[0]
 
 
 def test_non_audiobook_sessions_keep_the_frozen_boundaries(case):
-    frozen = {case["segment_ids"][0]: {"text_hash": None, "boundary_after": None, "silence_after_ms": 5}}
+    frozen = {
+        case["segment_ids"][0]: {"text_hash": None, "boundary_after": None, "silence_after_ms": 5}
+    }
     with case["services"]["database"].session() as session:
         session.get(m.SessionRecord, case["session_id"]).workflow_kind = "voiceover"
     assert _resolve(case, {"speech_boundaries": frozen}, {"paragraph_silence_ms": 1400}) == frozen
@@ -957,7 +991,11 @@ def test_freshness_compares_boundary_facts_and_ignores_recorded_voices():
     with_voices = {"a": {**old["a"], "voices": ["v1", "v2"]}}
     assert matches(old, with_voices)  # stored before voices were recorded
     assert matches(with_voices, old)
-    for key, value in (("silence_after_ms", 1400), ("boundary_after", "chapter"), ("text_hash", "x")):
+    for key, value in (
+        ("silence_after_ms", 1400),
+        ("boundary_after", "chapter"),
+        ("text_hash", "x"),
+    ):
         assert not matches(old, {"a": {**old["a"], key: value}})
     assert not matches(old, {**with_voices, "b": old["a"]})
     # Entries are dicts wherever the app writes them; a stored entry of another shape
@@ -980,8 +1018,11 @@ def _cast_book(case, cast: dict | None = None) -> dict:
     services = book["services"]
     with services["database"].session() as session:
         save_generation_controls(
-            session, book["session_id"], expected_revision=0,
-            characters=CAST_CHARACTERS, cast=cast or CAST_VOICES,
+            session,
+            book["session_id"],
+            expected_revision=0,
+            characters=CAST_CHARACTERS,
+            cast=cast or CAST_VOICES,
         )
         for sid, speaker in zip(book["segment_ids"], ["c-one", "c-two", "c-two"], strict=True):
             row = plan_blocks.block_by_id(session, sid)
@@ -1085,7 +1126,9 @@ def test_no_run_speaker_change_gets_the_voice_change_pause_as_a_run_does(case, m
     services = book["services"]
     tts = services["workspace_settings"].get(book["session_id"], "tts")
     services["workspace_settings"].update(
-        book["session_id"], "tts", tts["revision"],
+        book["session_id"],
+        "tts",
+        tts["revision"],
         {key: value for key, value in tts["override"].items() if key != "casting_enabled"},
     )
     GlobalSettingsService(services["database"], services["paths"]).replace(
@@ -1138,7 +1181,9 @@ def test_no_run_pauses_are_unchanged_without_the_minimum_or_casting(case, monkey
 def test_no_run_cast_refusal_keeps_the_playlist_and_stops_the_assembly(case, caplog):
     book = _cast_book(
         case,
-        cast={"characters": {"c-one": {"voice": "one"}, "c-two": {"voice": "two", "service": "xtts"}}},
+        cast={
+            "characters": {"c-one": {"voice": "one"}, "c-two": {"voice": "two", "service": "xtts"}}
+        },
     )
     _update_audio(book, voice_change_silence_ms=1500)
     with pytest.raises(ValueError, match="assigned to xtts"):
@@ -1231,12 +1276,18 @@ def test_markup_errors_outside_a_limited_run_leave_the_block_markup_free(case):
     snapshot = {"audio": {"paragraph_silence_ms": 700}, "tts": {"performance_enabled": False}}
     with book["services"]["database"].session() as session:
         freeze_boundaries(
-            session, book["revision_id"], snapshot,
+            session,
+            book["revision_id"],
+            snapshot,
             segments=[plan_blocks.block_by_id(session, sid_in)],
         )
     _stale_markup(book, sid_stale)
     resolved = _resolve(book, snapshot, {"paragraph_silence_ms": 1400})
-    assert resolved[sid_stale] == {"text_hash": None, "boundary_after": None, "silence_after_ms": 1400}
+    assert resolved[sid_stale] == {
+        "text_hash": None,
+        "boundary_after": None,
+        "silence_after_ms": 1400,
+    }
     run_id = _add_run(book, snapshot, sequence_number=914)
     _update_audio(book, paragraph_silence_ms=1400)
     assert _pauses(book, generation_run_id=run_id) == [1400, 1400, 1400]

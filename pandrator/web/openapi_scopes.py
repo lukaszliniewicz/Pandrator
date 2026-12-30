@@ -8,19 +8,13 @@ from __future__ import annotations
 from typing import Any
 
 _SCOPES: dict[str, tuple[tuple[str, str], ...]] = {
-    "app.admin": (
-        ("get", "/api/v1/audit/events"),
-    ),
+    "app.admin": (("get", "/api/v1/audit/events"),),
     "app.cancel": (
         ("post", "/api/v1/generation-runs/{runId}/cancel"),
         ("post", "/api/v1/jobs/{jobId}/cancel"),
     ),
-    "app.credentials.read": (
-        ("get", "/api/v1/credentials"),
-    ),
-    "app.credentials.write": (
-        ("post", "/api/v1/auth/automation-clients"),
-    ),
+    "app.credentials.read": (("get", "/api/v1/credentials"),),
+    "app.credentials.write": (("post", "/api/v1/auth/automation-clients"),),
     "app.read": (
         ("get", "/api/v1/artifacts/{artifactId}/pdf"),
         ("get", "/api/v1/credential-backends"),

@@ -18,12 +18,16 @@ class FixedDate(date):
 def native_constants(monkeypatch):
     models = [
         {
-            "id": "qwen3_tts_1_7b_base_q8_0", "family": "qwen3_tts",
-            "voice_mode": "cloning", "nested": {"values": ["default"]},
+            "id": "qwen3_tts_1_7b_base_q8_0",
+            "family": "qwen3_tts",
+            "voice_mode": "cloning",
+            "nested": {"values": ["default"]},
         },
         {
-            "id": "breeze_tts_2_q8_0", "family": "breeze_tts",
-            "voice_mode": "optional_cloning", "nested": {"values": ["breeze"]},
+            "id": "breeze_tts_2_q8_0",
+            "family": "breeze_tts",
+            "voice_mode": "optional_cloning",
+            "nested": {"values": ["breeze"]},
         },
     ]
     modes = {row["id"]: row["voice_mode"] for row in models}
@@ -34,18 +38,30 @@ def native_constants(monkeypatch):
 
 
 def configured_native_settings():
-    return {"provider_configs": [{
-        "id": "audio_cpp", "api_base": "http://native.invalid:8060", "adapter": "audio_cpp",
-        "models": ["fixture_native"], "default_model": "fixture_native",
-        "model_catalog": [{
-            "id": "fixture_native", "family": "breeze_tts", "voice_mode": "optional_cloning",
-            "nested": {"values": ["configured"]},
-        }],
-        "model_voice_modes": {"fixture_native": "optional_cloning"},
-        "voices": ["fixture_voice"], "voice_catalogues": {"fixture_native": ["fixture_voice"]},
-        "voice_metadata": {"fixture_voice": {"profile": {"tags": ["baseline"]}}},
-        "request_defaults": {"sampling": {"seed": [1, 2]}},
-    }]}
+    return {
+        "provider_configs": [
+            {
+                "id": "audio_cpp",
+                "api_base": "http://native.invalid:8060",
+                "adapter": "audio_cpp",
+                "models": ["fixture_native"],
+                "default_model": "fixture_native",
+                "model_catalog": [
+                    {
+                        "id": "fixture_native",
+                        "family": "breeze_tts",
+                        "voice_mode": "optional_cloning",
+                        "nested": {"values": ["configured"]},
+                    }
+                ],
+                "model_voice_modes": {"fixture_native": "optional_cloning"},
+                "voices": ["fixture_voice"],
+                "voice_catalogues": {"fixture_native": ["fixture_voice"]},
+                "voice_metadata": {"fixture_voice": {"profile": {"tags": ["baseline"]}}},
+                "request_defaults": {"sampling": {"seed": [1, 2]}},
+            }
+        ]
+    }
 
 
 def test_default_factory_owns_native_globals_and_other_nested_defaults(native_constants):
@@ -67,7 +83,9 @@ def test_default_factory_owns_native_globals_and_other_nested_defaults(native_co
 
 
 @pytest.mark.parametrize("use_cache", [False, True])
-def test_public_catalogues_and_selected_records_isolate_inputs_and_cache(native_constants, use_cache):
+def test_public_catalogues_and_selected_records_isolate_inputs_and_cache(
+    native_constants, use_cache
+):
     models, modes = native_constants
     globals_before = deepcopy((models, modes))
     settings = configured_native_settings()
@@ -84,10 +102,14 @@ def test_public_catalogues_and_selected_records_isolate_inputs_and_cache(native_
     selected["model_voice_modes"][models[0]["id"]] = "changed"
     fresh = catalogue.get_service_config(settings, "audio_cpp", request_cache)
     assert fresh == baseline
-    assert next(
-        record for record in catalogue.get_service_configs(settings, request_cache)
-        if record["id"] == "audio_cpp"
-    ) == baseline
+    assert (
+        next(
+            record
+            for record in catalogue.get_service_configs(settings, request_cache)
+            if record["id"] == "audio_cpp"
+        )
+        == baseline
+    )
     assert settings == inputs_before
     assert request_cache == cached_before
     assert (models, modes) == globals_before
@@ -98,8 +120,10 @@ def test_public_catalogues_and_selected_records_isolate_inputs_and_cache(native_
 @pytest.mark.parametrize("replacement", [[], {}, [{"nested": ["new"]}], {"nested": ["new"]}])
 def test_stored_model_catalog_is_ignored_and_base_catalog_stays_owned(replacement):
     base = {
-        "id": "audio_cpp", "model_catalog": [{"nested": ["old"]}],
-        "settings": {"nested": ["keep"]}, "models": ["old"],
+        "id": "audio_cpp",
+        "model_catalog": [{"nested": ["old"]}],
+        "settings": {"nested": ["keep"]},
+        "models": ["old"],
     }
     raw = {"model_catalog": deepcopy(replacement)}
     base_before, raw_before = deepcopy(base), deepcopy(raw)
@@ -111,7 +135,16 @@ def test_stored_model_catalog_is_ignored_and_base_catalog_stays_owned(replacemen
     assert raw == raw_before
 
 
-@pytest.mark.parametrize("raw", [{}, {"model_catalog": None}, {"model_catalog": "wrong"}, {"model_catalog": 7}, {"model_catalog": ()}])
+@pytest.mark.parametrize(
+    "raw",
+    [
+        {},
+        {"model_catalog": None},
+        {"model_catalog": "wrong"},
+        {"model_catalog": 7},
+        {"model_catalog": ()},
+    ],
+)
 def test_merge_wrong_type_or_absent_model_catalog_retains_owned_base(raw):
     base = {"id": "audio_cpp", "model_catalog": [{"nested": ["old"]}], "models": ["old"]}
     expected = deepcopy(base)
@@ -204,10 +237,7 @@ def test_storing_prices_uses_the_same_rule_as_reading_them():
 
 
 def test_stored_rows_of_018_and_021_heal_to_the_current_catalogue(monkeypatch):
-    fresh = {
-        service["id"]: service
-        for service in catalogue.get_service_configs({})
-    }
+    fresh = {service["id"]: service for service in catalogue.get_service_configs({})}
     eleven_saved = {
         "id": "elevenlabs",
         "api_key": "sk-eleven-own",
@@ -226,18 +256,14 @@ def test_stored_rows_of_018_and_021_heal_to_the_current_catalogue(monkeypatch):
         "generation_prompt_models": ["eleven_old_only"],
         "model_voice_modes": {"eleven_old_only": "prebuilt"},
     }
-    eleven = catalogue.get_service_config(
-        {"provider_configs": [eleven_saved]}, "elevenlabs"
-    )
+    eleven = catalogue.get_service_config({"provider_configs": [eleven_saved]}, "elevenlabs")
     assert eleven is not None
     assert all(model in eleven["models"] for model in fresh["elevenlabs"]["models"])
     assert "eleven_hand_typed" in eleven["models"]
     assert eleven["default_model"] == "eleven_hand_typed"
     assert eleven["default_voice"] == "own_voice"
     assert eleven["api_key"] == "sk-eleven-own"
-    assert eleven["pricing"]["eleven_v4"] == {
-        "input_cost_per_million_characters": 80.0
-    }
+    assert eleven["pricing"]["eleven_v4"] == {"input_cost_per_million_characters": 80.0}
     assert eleven["pricing"]["eleven_hand_typed"] == {
         "input_cost_per_million_characters": 5.0,
         "own_price": True,
@@ -322,9 +348,7 @@ def test_stored_rows_of_018_and_021_heal_to_the_current_catalogue(monkeypatch):
         "voice_metadata": {"old:voice": {"id": "voice"}},
         "model_voice_modes": {"hand_typed_model": "prebuilt"},
     }
-    audio = catalogue.get_service_config(
-        {"provider_configs": [audio_saved]}, "audio_cpp"
-    )
+    audio = catalogue.get_service_config({"provider_configs": [audio_saved]}, "audio_cpp")
     assert audio is not None
     # What it offers is what is installed beside it, so its own list stands.
     assert audio["models"] == ["hand_typed_model"]

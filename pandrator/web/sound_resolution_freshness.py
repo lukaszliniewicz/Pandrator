@@ -26,13 +26,16 @@ def active_rows(
     for start in range(0, len(ordered), 400):
         query = (
             select(GenerationSegment, AudioTake, Artifact)
-            .outerjoin(AudioTake, and_(
-                AudioTake.generation_segment_id == GenerationSegment.id,
-                AudioTake.is_active.is_(True),
-            ))
+            .outerjoin(
+                AudioTake,
+                and_(
+                    AudioTake.generation_segment_id == GenerationSegment.id,
+                    AudioTake.is_active.is_(True),
+                ),
+            )
             .outerjoin(Artifact, Artifact.id == AudioTake.artifact_id)
             .where(
-                GenerationSegment.id.in_(ordered[start:start + 400]),
+                GenerationSegment.id.in_(ordered[start : start + 400]),
                 GenerationSegment.plan_revision_id == revision_id,
             )
         )
@@ -52,15 +55,21 @@ def current_ready(
         return False
     segment, take, artifact = matches[0]
     if (
-        segment.plan_revision_id != active or segment.removed
-        or take is None or take.status != "completed"
-        or artifact is None or artifact.kind != "audio" or artifact.state != "current"
-        or artifact.session_id != session_id or not artifact.content_hash
+        segment.plan_revision_id != active
+        or segment.removed
+        or take is None
+        or take.status != "completed"
+        or artifact is None
+        or artifact.kind != "audio"
+        or artifact.state != "current"
+        or artifact.session_id != session_id
+        or not artifact.content_hash
     ):
         return False
     transcript = (artifact.metadata_json or {}).get("synthesized_text")
     if (
-        not isinstance(transcript, str) or not transcript.strip()
+        not isinstance(transcript, str)
+        or not transcript.strip()
         or transcript != (segment.optimized_text or segment.text)
     ):
         return False

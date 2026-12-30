@@ -28,9 +28,11 @@ def start(case):
     change(case)
     preview = post(case, "/preview", {"selector_keys": ["character:fred"]})
     assert preview.status_code == 200, preview.get_json()
-    body = {"selector_keys": preview.json["selected_keys"],
-            "speech_plan_revision_id": preview.json["speech_plan_revision_id"],
-            "expected_selection_hash": preview.json["selection_hash"]}
+    body = {
+        "selector_keys": preview.json["selected_keys"],
+        "speech_plan_revision_id": preview.json["speech_plan_revision_id"],
+        "expected_selection_hash": preview.json["selection_hash"],
+    }
     key = str(uuid4())
     response = post(case, "", body, key)
     assert response.status_code == 201, response.get_json()
@@ -42,14 +44,19 @@ def finish(case, run_id):
     with database.session() as session:
         run = session.get(m.GenerationRun, run_id)
         segment_id = run.audio_version_json["target_segment_ids"][0]
-        original = session.scalar(select(m.AudioTake).where(
-            m.AudioTake.generation_segment_id == segment_id, m.AudioTake.is_active.is_(True)
-        ))
+        original = session.scalar(
+            select(m.AudioTake).where(
+                m.AudioTake.generation_segment_id == segment_id, m.AudioTake.is_active.is_(True)
+            )
+        )
         original.is_active = False
         original.revision += 1
         replacement = m.AudioTake(
-            generation_segment_id=segment_id, generation_run_id=run.id,
-            artifact_id=original.artifact_id, status="completed", is_active=True,
+            generation_segment_id=segment_id,
+            generation_run_id=run.id,
+            artifact_id=original.artifact_id,
+            status="completed",
+            is_active=True,
         )
         session.add(replacement)
         session.flush()
@@ -67,8 +74,10 @@ def test_start_pins_baseline_and_retry_replays_without_repreparing(recast_case, 
         assert stored.output_generation_run_id is None
         assert len(stored.audio_version_json["before_take_ids"]) == 3
         assert stored.settings_snapshot_json["generation_recast_controls_revision"] > 0
-    monkeypatch.setattr("pandrator.web.generation_recast.prepare_recast",
-                        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("Retry recompiled")))
+    monkeypatch.setattr(
+        "pandrator.web.generation_recast.prepare_recast",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("Retry recompiled")),
+    )
     replay = post(case, "", body, key)
     assert replay.status_code == 201
     assert replay.headers["Idempotency-Replayed"] == "true"
@@ -80,7 +89,10 @@ def test_stale_preview_rejects_and_reservation_can_be_retried(recast_case):
     record(case)
     change(case)
     preview = post(case, "/preview", {"selector_keys": ["character:fred"]}).json
-    body = {"selector_keys": preview["selected_keys"], "expected_selection_hash": preview["selection_hash"]}
+    body = {
+        "selector_keys": preview["selected_keys"],
+        "expected_selection_hash": preview["selection_hash"],
+    }
     change(case, fred="Charon")
     key = str(uuid4())
     rejected = post(case, "", body, key)
@@ -94,7 +106,8 @@ def test_idempotency_key_required_and_changed_payload_conflicts(recast_case):
     case = recast_case
     missing = case["client"].post(
         f"/api/v1/sessions/{case['session_id']}/generation-recast",
-        json={"expected_selection_hash": "unused"}, headers=case["headers"],
+        json={"expected_selection_hash": "unused"},
+        headers=case["headers"],
     )
     assert missing.status_code == 400
     _run, body, key = start(case)
@@ -111,15 +124,35 @@ def test_active_failed_job_is_rechecked_in_writer(recast_case):
     with case["services"]["database"].immediate_session() as session:
         session_record = session.get_one(m.SessionRecord, case["session_id"])
         project = session.get_one(m.Project, session_record.project_id)
-        job = m.Job(session_id=session_record.id, project_id=project.id, workspace_id=project.workspace_id,
-                    kind="generation.run", status="running")
+        job = m.Job(
+            session_id=session_record.id,
+            project_id=project.id,
+            workspace_id=project.workspace_id,
+            kind="generation.run",
+            status="running",
+        )
         session.add(job)
         session.flush()
-        session.add(m.GenerationRun(session_id=case["session_id"], plan_revision_id=case["revision_id"],
-                                    sequence_number=2, status="failed", job_id=job.id))
-    with pytest.raises(RevisionConflict), case["services"]["database"].immediate_session() as session:
-        start_recast_in_session(case["services"]["generation"], session, case["session_id"],
-                                prepared, prepared["preview"]["selection_hash"])
+        session.add(
+            m.GenerationRun(
+                session_id=case["session_id"],
+                plan_revision_id=case["revision_id"],
+                sequence_number=2,
+                status="failed",
+                job_id=job.id,
+            )
+        )
+    with (
+        pytest.raises(RevisionConflict),
+        case["services"]["database"].immediate_session() as session,
+    ):
+        start_recast_in_session(
+            case["services"]["generation"],
+            session,
+            case["session_id"],
+            prepared,
+            prepared["preview"]["selection_hash"],
+        )
 
 
 def test_before_after_reads_and_atomic_undo_preserve_manifest_and_cast(recast_case):
@@ -128,7 +161,9 @@ def test_before_after_reads_and_atomic_undo_preserve_manifest_and_cast(recast_ca
     segment_id, replacement_id, baseline_id = finish(case, run["id"])
     base = f"/api/v1/sessions/{case['session_id']}/generation-segments"
     for side, expected in [("before", baseline_id), ("after", replacement_id)]:
-        response = case["client"].get(base, query_string={"generation_run_id": run["id"], "audio_version_side": side})
+        response = case["client"].get(
+            base, query_string={"generation_run_id": run["id"], "audio_version_side": side}
+        )
         assert response.status_code == 200, response.json
         segment = next(item for item in response.json["items"] if item["id"] == segment_id)
         assert segment["history_take_id"] == expected
@@ -137,18 +172,29 @@ def test_before_after_reads_and_atomic_undo_preserve_manifest_and_cast(recast_ca
     assert preview.json["restore_count"] == 1, preview.json
     with case["services"]["database"].session() as session:
         before_manifest = deepcopy(session.get(m.GenerationRun, run["id"]).audio_version_json)
-    response = case["client"].post(path + "/undo", json={"expected_selection_hash": preview.json["selection_hash"]},
-        headers={**case["headers"], "Idempotency-Key": str(uuid4())})
+    response = case["client"].post(
+        path + "/undo",
+        json={"expected_selection_hash": preview.json["selection_hash"]},
+        headers={**case["headers"], "Idempotency-Key": str(uuid4())},
+    )
     assert response.status_code == 200, response.json
     assert response.json["restored_count"] == 1
     with case["services"]["database"].session() as session:
-        selected = session.scalar(select(m.AudioTake).where(m.AudioTake.generation_segment_id == segment_id,
-                                                            m.AudioTake.is_active.is_(True)))
+        selected = session.scalar(
+            select(m.AudioTake).where(
+                m.AudioTake.generation_segment_id == segment_id, m.AudioTake.is_active.is_(True)
+            )
+        )
         assert selected.id == baseline_id
         manifest = session.get(m.GenerationRun, run["id"]).audio_version_json
         assert manifest["after_take_ids"] == before_manifest["after_take_ids"]
         assert manifest["undone"]
-    assert case["client"].get(f"/api/v1/sessions/{case['session_id']}/generation-controls").json["cast"]["characters"]["fred"]["voice"] == "Fenrir"
+    assert (
+        case["client"]
+        .get(f"/api/v1/sessions/{case['session_id']}/generation-controls")
+        .json["cast"]["characters"]["fred"]["voice"]
+        == "Fenrir"
+    )
 
 
 def test_manual_reselection_blocks_undo(recast_case):
@@ -159,7 +205,10 @@ def test_manual_reselection_blocks_undo(recast_case):
     with database.session() as session:
         revision = plan_blocks.block_by_id(session, segment_id).revision
     case["services"]["generation"].select_take(segment_id, replacement_id, revision)
-    preview = case["client"].post(f"/api/v1/generation-runs/{run['id']}/audio-version/undo-preview",
-                                   json={}, headers=case["headers"])
+    preview = case["client"].post(
+        f"/api/v1/generation-runs/{run['id']}/audio-version/undo-preview",
+        json={},
+        headers=case["headers"],
+    )
     assert preview.json["restore_count"] == 0
     assert "manual choice" in preview.json["blocked_reason"]

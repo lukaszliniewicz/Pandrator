@@ -31,6 +31,7 @@ class TtsNoAudioError(RuntimeError):
         super().__init__(message)
         self.refusal_reason = refusal_reason
 
+
 DEFAULT_TTS_MAX_ATTEMPTS = 10
 DEFAULT_TTS_RETRY_TIMEOUT_SECONDS = 900
 # An empty audio response without a stated reason is retried this many times
@@ -105,13 +106,15 @@ def _error_chain(error: BaseException) -> Iterator[BaseException]:
         current = current.__cause__
 
 
-_UNREACHABLE_ERROR_NAMES = frozenset({
-    "connectionerror",
-    "connectionrefusederror",
-    "maxretryerror",
-    "nameresolutionerror",
-    "newconnectionerror",
-})
+_UNREACHABLE_ERROR_NAMES = frozenset(
+    {
+        "connectionerror",
+        "connectionrefusederror",
+        "maxretryerror",
+        "nameresolutionerror",
+        "newconnectionerror",
+    }
+)
 _UNREACHABLE_TEXT = re.compile(
     r"Failed to establish a new connection|Connection refused|actively refused"
     r"|NameResolutionError|Failed to resolve|getaddrinfo failed"
@@ -195,9 +198,7 @@ class TtsRetryBudget:
         *,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
-        self.maximum_elapsed_seconds = normalize_retry_timeout_seconds(
-            maximum_elapsed_seconds
-        )
+        self.maximum_elapsed_seconds = normalize_retry_timeout_seconds(maximum_elapsed_seconds)
         self._clock = clock
         self._started_at: float | None = None
 
@@ -223,9 +224,7 @@ class TtsRetryBudget:
     def ensure_time_remaining(self, action: str = "continue synthesis") -> float:
         remaining = self.remaining_seconds(start=True)
         if remaining <= 0:
-            raise TtsRetryBudgetExceeded(
-                f"The TTS retry budget expired before it could {action}."
-            )
+            raise TtsRetryBudgetExceeded(f"The TTS retry budget expired before it could {action}.")
         return remaining
 
     def request_timeout(self, default_seconds: float) -> float:
@@ -270,11 +269,7 @@ def retry_budget_scope(
 def request_timeout(default_seconds: float) -> float:
     """Clamp a provider timeout to this synthesis operation's remaining time."""
     budget = current_retry_budget()
-    return (
-        default_seconds
-        if budget is None
-        else budget.request_timeout(default_seconds)
-    )
+    return default_seconds if budget is None else budget.request_timeout(default_seconds)
 
 
 def make_retry_scope_key(
@@ -288,9 +283,7 @@ def make_retry_scope_key(
 ) -> str:
     """Return an opaque key; credentials and endpoint details are never retained."""
     account_digest = (
-        hashlib.sha256(account.encode("utf-8", "surrogatepass")).hexdigest()
-        if account
-        else ""
+        hashlib.sha256(account.encode("utf-8", "surrogatepass")).hexdigest() if account else ""
     )
     scope = {
         "provider": str(provider or "").strip().lower(),

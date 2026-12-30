@@ -21,7 +21,9 @@ def register_request_lookup_routes(app, context: RouteContext) -> None:
     def get_request_outcome(idempotency_key: str):
         principal = guards.principal()
         if principal is None:
-            return guards.error_response("authentication_required", "Authentication is required.", 401)
+            return guards.error_response(
+                "authentication_required", "Authentication is required.", 401
+            )
         try:
             with services.database.snapshot_session() as db_session:
                 outcome = services.idempotency.lookup(

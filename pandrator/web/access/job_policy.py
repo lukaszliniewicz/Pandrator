@@ -129,9 +129,9 @@ def _project_clause(actor: UserActor, action: JobAction) -> ColumnElement[bool]:
             credential_project_clause(actor)
         )
         authority = Project.id.in_(readable.correlate(None))
-    governance_projects = project_ids_for_user(
-        actor.user_id, action=ProjectAction.PURGE
-    ).where(credential_project_clause(actor))
+    governance_projects = project_ids_for_user(actor.user_id, action=ProjectAction.PURGE).where(
+        credential_project_clause(actor)
+    )
     governance = case(
         (Job.kind.in_(_PURGE_JOB_KINDS), Project.id.in_(governance_projects.correlate(None))),
         else_=true(),

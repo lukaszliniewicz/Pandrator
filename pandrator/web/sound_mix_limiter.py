@@ -35,9 +35,9 @@ class PeakLimiter:
             self._held = held
             return b""
         needed = self._needed(held)
-        self._held = held[ready * self._step:].copy()
+        self._held = held[ready * self._step :].copy()
         output = self._lowered(held[: ready * self._step], needed)
-        self._before = np.concatenate((self._before, needed[:ready]))[-len(self._before):]
+        self._before = np.concatenate((self._before, needed[:ready]))[-len(self._before) :]
         return output
 
     def finish(self) -> bytes:
@@ -54,16 +54,14 @@ class PeakLimiter:
         needed = np.ones(count)
         if over.any():
             for step in np.unique(np.nonzero(over)[0] // self._step):
-                part = samples[step * self._step: (step + 1) * self._step]
+                part = samples[step * self._step : (step + 1) * self._step]
                 needed[step] = CEILING / np.abs(part).max()
         return needed
 
     def _lowered(self, samples: np.ndarray, needed: np.ndarray) -> bytes:
         everything = np.concatenate((self._before, needed))
         if everything.min() < 1.0:
-            self.limited_samples += int(
-                np.count_nonzero((samples < PCM_MIN) | (samples > PCM_MAX))
-            )
+            self.limited_samples += int(np.count_nonzero((samples < PCM_MIN) | (samples > PCM_MAX)))
             samples = samples * self._gain(len(samples), everything)[:, np.newaxis]
         return np.rint(np.clip(samples, PCM_MIN, PCM_MAX)).astype("<i2").tobytes(order="C")
 
@@ -75,15 +73,17 @@ class PeakLimiter:
         """
         first = len(self._before)
         count = -(-frames // self._step)
-        lowest = np.array([
-            needed[max(0, index - REACH_STEPS): index + REACH_STEPS + 1].min()
-            for index in range(len(needed))
-        ])
+        lowest = np.array(
+            [
+                needed[max(0, index - REACH_STEPS) : index + REACH_STEPS + 1].min()
+                for index in range(len(needed))
+            ]
+        )
         reach = REACH_STEPS - 1
         kernel = np.ones(2 * reach + 1) / (2 * reach + 1)
         smooth = np.convolve(np.pad(lowest, reach, mode="edge"), kernel, mode="valid")
         centres = (np.arange(-1, count + 1) + 0.5) * self._step
-        values = smooth[first - 1: first + count + 1]
+        values = smooth[first - 1 : first + count + 1]
         return np.interp(np.arange(frames) + 0.5, centres[: len(values)], values)
 
 

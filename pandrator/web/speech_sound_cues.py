@@ -48,8 +48,11 @@ def is_behind(plan: Any, active_revision_id: str | None) -> bool:
 
 
 def saved_changes(
-    session, plan: Any, active_revision_id: str | None,
-    candidate: list[dict[str, Any]], edited: dict[str, list[str]],
+    session,
+    plan: Any,
+    active_revision_id: str | None,
+    candidate: list[dict[str, Any]],
+    edited: dict[str, list[str]],
 ) -> dict[str, list[str]]:
     """What writing these cues changes in the saved sound plan.
 
@@ -61,7 +64,8 @@ def saved_changes(
         return edited
     saved = {cue["logical_id"]: cue for cue in latest_cues(session, plan)}
     moved = {
-        cue["logical_id"] for cue in candidate
+        cue["logical_id"]
+        for cue in candidate
         if cue["logical_id"] in saved and saved[cue["logical_id"]] != cue
     }
     return {**edited, "updated": sorted(moved.union(edited["updated"]))}
@@ -121,7 +125,9 @@ def _anchor_for_marker(marker: SoundMarker, segment_id: str, text: str) -> Sound
     )
 
 
-def load_source_state(session, session_id: str) -> tuple[Any, Any, str | None, list[dict[str, Any]]]:
+def load_source_state(
+    session, session_id: str
+) -> tuple[Any, Any, str | None, list[dict[str, Any]]]:
     """Read the current sound header and cues once for a caller-local batch.
 
     The cues of a sound plan left on another speech revision are read as they
@@ -157,9 +163,19 @@ def propose(
     represented = visible_markers(current, segment_id, text)
     represented_ids = frozenset(marker.cue for marker in represented)
     if markers is None:
-        return SoundProposal(revision, plan, active, current, current, represented_ids, {
-            "added": [], "updated": [], "removed": [],
-        })
+        return SoundProposal(
+            revision,
+            plan,
+            active,
+            current,
+            current,
+            represented_ids,
+            {
+                "added": [],
+                "updated": [],
+                "removed": [],
+            },
+        )
     if expected_revision is None:
         raise ValueError("expected_sound_plan_revision is required with speech_xml.")
     assert_revision(plan, expected_revision)
@@ -204,17 +220,21 @@ def propose(
                 session, anchor, SoundPlayback(), record.workflow_kind, active
             )
             lower_music(variant, playback_json)
-            additions.append({
-                "logical_id": marker.cue,
-                "variant_id": marker.variant,
-                "anchor_json": anchor_json,
-                "playback_json": playback_json,
-                "included": True,
-                "placement_status": status,
-            })
-    candidate = [
-        deepcopy(cue) for cue in current if cue["logical_id"] not in represented_ids
-    ] + updated + additions
+            additions.append(
+                {
+                    "logical_id": marker.cue,
+                    "variant_id": marker.variant,
+                    "anchor_json": anchor_json,
+                    "playback_json": playback_json,
+                    "included": True,
+                    "placement_status": status,
+                }
+            )
+    candidate = (
+        [deepcopy(cue) for cue in current if cue["logical_id"] not in represented_ids]
+        + updated
+        + additions
+    )
     candidate.sort(key=lambda cue: cue["logical_id"])
     before = {cue["logical_id"]: cue for cue in current}
     after = {cue["logical_id"]: cue for cue in candidate}

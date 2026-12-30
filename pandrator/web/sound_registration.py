@@ -22,11 +22,17 @@ def register_sound_jobs(
     )
     if mixes is not None:
         registry.register(
-            "sound.mix", mixes.run_mix, domain="sounds",
-            payload_contract=JobPayloadContract(("session_id", "base_artifact_id", "request_fingerprint")),
+            "sound.mix",
+            mixes.run_mix,
+            domain="sounds",
+            payload_contract=JobPayloadContract(
+                ("session_id", "base_artifact_id", "request_fingerprint")
+            ),
         )
     if resolution is not None:
         registry.register(
-            "sound.resolve", resolution.run_resolution, domain="sounds",
+            "sound.resolve",
+            resolution.run_resolution,
+            domain="sounds",
             payload_contract=JobPayloadContract(("session_id", "pins", "pin_hash")),
         )

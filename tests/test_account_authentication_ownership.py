@@ -55,7 +55,9 @@ def schema_at_0072(tmp_path_factory: pytest.TempPathFactory) -> Path:
         if connection.execute(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='project_link_sessions'"
         ).fetchone():
-            assert connection.execute("SELECT COUNT(*) FROM project_link_sessions").fetchone() == (0,)
+            assert connection.execute("SELECT COUNT(*) FROM project_link_sessions").fetchone() == (
+                0,
+            )
             connection.execute("DROP TABLE project_link_sessions")
     return path
 

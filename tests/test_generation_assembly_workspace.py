@@ -319,7 +319,9 @@ def test_registered_voiceover_assembly_skips_postpublication_sound_processing(
     )
     monkeypatch.setattr(
         "pandrator.web.delivery_runtime.DeliveryRuntime.resolve_input",
-        lambda *_args, **_kwargs: pytest.fail("Voiceover resolved a delivery input after publication"),
+        lambda *_args, **_kwargs: pytest.fail(
+            "Voiceover resolved a delivery input after publication"
+        ),
     )
 
     assert g.worker.run_once()
@@ -370,9 +372,7 @@ def test_audiobook_assembly_respects_frozen_disabled_sound_setting(
             f"/api/v1/sessions/{g.source['id']}/output-assemblies",
             json={
                 "generation_run_id": g.marker["generation_run_id"],
-                "run_override": {
-                    "output": {"format": "wav", "include_sounds": False}
-                },
+                "run_override": {"output": {"format": "wav", "include_sounds": False}},
             },
             headers=headers(g.f.users.ah, "member-audiobook-assembly-job"),
         ),

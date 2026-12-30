@@ -120,11 +120,7 @@ def build_generation_run_history(
         ):
             continue
         root = by_id.get(marker)
-        if (
-            root is None
-            or root.id == child.id
-            or getattr(root, "output_generation_run_id", None)
-        ):
+        if root is None or root.id == child.id or getattr(root, "output_generation_run_id", None):
             continue
         if str(getattr(root, "session_id", "") or "") != str(
             getattr(child, "session_id", "") or ""
@@ -154,9 +150,7 @@ def build_generation_run_history(
         for child in sorted(children, key=_run_sort_key):
             source_id = str(getattr(child, "source_generation_run_id", "") or "")
             source = by_id.get(source_id)
-            if source_id not in reachable or _run_sort_key(source) >= _run_sort_key(
-                child
-            ):
+            if source_id not in reachable or _run_sort_key(source) >= _run_sort_key(child):
                 continue
             verified.append(child)
             reachable.add(str(child.id))
@@ -168,14 +162,9 @@ def build_generation_run_history(
         for child in ordered:
             operation = operations_by_child[str(child.id)]
             repair_status = str(operation.get("repair_status") or "")
-            if str(getattr(child, "source_generation_run_id", "") or "") != str(
-                accepted.id
-            ):
+            if str(getattr(child, "source_generation_run_id", "") or "") != str(accepted.id):
                 continue
-            if (
-                getattr(child, "status", None) == "completed"
-                and repair_status == "applied"
-            ):
+            if getattr(child, "status", None) == "completed" and repair_status == "applied":
                 accepted = child
                 applied.append(child)
         history = GenerationRunHistory(

@@ -65,9 +65,7 @@ def test_every_accepted_source_type_is_usable_and_readable():
     assert set(_DEMUXER_FOR_EXTENSION) == set(MEDIA_SOURCE_EXTENSIONS)
 
     for extension in sorted(MEDIA_SOURCE_EXTENSIONS):
-        mime = (
-            "video/mp4" if extension in VIDEO_SOURCE_EXTENSIONS else "audio/mpeg"
-        )
+        mime = "video/mp4" if extension in VIDEO_SOURCE_EXTENSIONS else "audio/mpeg"
         name = f"recording{extension}"
         artifact = SimpleNamespace(
             role="upload",
@@ -111,13 +109,44 @@ def test_browser_upload_types_are_usable_for_transcription(name, mime):
     assert usable_input(SimpleNamespace(key="transcribe"), artifact, "subtitles")
 
 
-@pytest.mark.parametrize("extension,make_args", [
-    (".flv", ["-f", "lavfi", "-i", "sine=frequency=440:duration=1", "-f", "lavfi",
-              "-i", "color=c=blue:s=32x32:r=5:d=1", "-shortest",
-              "-c:v", "flv1", "-c:a", "libmp3lame"]),
-    (".amr", ["-f", "lavfi", "-i", "sine=frequency=440:duration=1",
-              "-ar", "8000", "-ac", "1", "-c:a", "amr_nb"]),
-])
+@pytest.mark.parametrize(
+    "extension,make_args",
+    [
+        (
+            ".flv",
+            [
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=440:duration=1",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=c=blue:s=32x32:r=5:d=1",
+                "-shortest",
+                "-c:v",
+                "flv1",
+                "-c:a",
+                "libmp3lame",
+            ],
+        ),
+        (
+            ".amr",
+            [
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=440:duration=1",
+                "-ar",
+                "8000",
+                "-ac",
+                "1",
+                "-c:a",
+                "amr_nb",
+            ],
+        ),
+    ],
+)
 def test_installed_ffmpeg_reads_flv_and_amr_samples(extension, make_args):
     ffmpeg = shutil.which("ffmpeg")
     if not ffmpeg:
@@ -132,8 +161,16 @@ def test_installed_ffmpeg_reads_flv_and_amr_samples(extension, make_args):
             pytest.skip("this FFmpeg build cannot create the sample")
         read = subprocess.run(
             [
-                ffmpeg, "-hide_banner", "-loglevel", "error",
-                *LOCAL_MEDIA_INPUT_OPTIONS, "-i", str(sample), "-f", "null", "-",
+                ffmpeg,
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                *LOCAL_MEDIA_INPUT_OPTIONS,
+                "-i",
+                str(sample),
+                "-f",
+                "null",
+                "-",
             ],
             capture_output=True,
         )
@@ -166,14 +203,21 @@ def test_norwegian_and_filipino_work_through_each_engine_family():
     assert cloud_stt._language_locale("fil", profile=v2_profile) == "fil"
 
     whisper = crispasr.build_command(
-        "audio.wav", "output", {"stt_engine": "whisper", "stt_language": "fil"},
+        "audio.wav",
+        "output",
+        {"stt_engine": "whisper", "stt_language": "fil"},
         executable="crispasr-test",
     )
     assert whisper[whisper.index("-l") + 1] == "tl"
-    assert crispasr.build_command(
-        "audio.wav", "output", {"stt_engine": "whisper", "stt_language": "no"},
-        executable="crispasr-test",
-    )[whisper.index("-l") + 1] == "no"
+    assert (
+        crispasr.build_command(
+            "audio.wav",
+            "output",
+            {"stt_engine": "whisper", "stt_language": "no"},
+            executable="crispasr-test",
+        )[whisper.index("-l") + 1]
+        == "no"
+    )
     assert qwen_asr.normalize_qwen_asr_language("tl") == "fil"
     assert qwen_asr.normalize_qwen_asr_language("fil") == "fil"
 

@@ -73,14 +73,16 @@ def test_native_speech_context_forwarding(tmp_path: Path, capsys, mode: str, del
         "idempotency_key": "speech:submit-1",
         "result": {
             "kind": "speech_optimization",
-            "items": [{
-                "unit_id": 1,
-                "text": "Doctor Jones",
-                "speech_xml": None,
-                "annotations": None,
-                "source_sha256": None,
-                "boundary_after": None,
-            }],
+            "items": [
+                {
+                    "unit_id": 1,
+                    "text": "Doctor Jones",
+                    "speech_xml": None,
+                    "annotations": None,
+                    "source_sha256": None,
+                    "boundary_after": None,
+                }
+            ],
         },
         "context_delta": expected,
         "character_proposals": BASE["character_proposals"],
@@ -89,6 +91,7 @@ def test_native_speech_context_forwarding(tmp_path: Path, capsys, mode: str, del
     assert (_REQUEST_ID.get(), _TRACE_ID.get()) == before
     captured = capsys.readouterr()
     assert SENTINEL in captured.out
+
 
 @pytest.mark.parametrize("mode", ["auto", "legacy"])
 @pytest.mark.parametrize("delta", [{"unexpected": "field"}])

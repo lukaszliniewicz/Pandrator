@@ -160,7 +160,9 @@ def register_generation_routes(
         operation = payload.model_dump(exclude={"expected_revision_id"}, exclude_none=True)
         try:
             with database.immediate_session() as db_session:
-                require_generation_resource_access(db_session, "session", session_id, ProjectAction.EDIT)
+                require_generation_resource_access(
+                    db_session, "session", session_id, ProjectAction.EDIT
+                )
                 reservation = services.idempotency.begin(
                     db_session,
                     principal=idempotency.principal(),
@@ -227,9 +229,7 @@ def register_generation_routes(
                 generation_run_id=request.args.get("generation_run_id") or None,
             )
         except KeyError:
-            return error_response(
-                "not_found", "Project or generation run not found.", 404
-            )
+            return error_response("not_found", "Project or generation run not found.", 404)
         except ValueError as error:
             return error_response("validation_error", str(error), 422)
         return public_response(result)
@@ -276,7 +276,9 @@ def register_generation_routes(
         request_payload = {"session_id": session_id, **payload.model_dump(exclude_none=True)}
         try:
             with database.immediate_session() as db_session:
-                require_generation_resource_access(db_session, "session", session_id, ProjectAction.EDIT)
+                require_generation_resource_access(
+                    db_session, "session", session_id, ProjectAction.EDIT
+                )
                 reservation = services.idempotency.begin(
                     db_session,
                     principal=idempotency.principal(),
@@ -311,7 +313,9 @@ def register_generation_routes(
         except (IdempotencyConflict, IdempotencyInProgress, ValueError) as error:
             return idempotency_failure(error)
         except KeyError:
-            return error_response("not_found", "Project, generation plan or passage not found.", 404)
+            return error_response(
+                "not_found", "Project, generation plan or passage not found.", 404
+            )
         response = public_response(result)
         response.status_code = 201
         response.headers["ETag"] = f'"{result["plan_revision_id"]}"'
@@ -345,7 +349,9 @@ def register_generation_routes(
                 plan_revision_id=request.args.get("plan_revision_id"),
                 view=request.args.get("view", "full"),
                 fields=request.args["fields"].split(",") if "fields" in request.args else None,
-                segment_ids=request.args["segment_ids"].split(",") if "segment_ids" in request.args else None,
+                segment_ids=request.args["segment_ids"].split(",")
+                if "segment_ids" in request.args
+                else None,
                 end_ordinal=int(request.args["end_ordinal"])
                 if "end_ordinal" in request.args
                 else None,
@@ -369,7 +375,9 @@ def register_generation_routes(
                 404,
             )
         except ValueError as error:
-            return error_response("validation_error", str(error), 422, getattr(error, "details", None))
+            return error_response(
+                "validation_error", str(error), 422, getattr(error, "details", None)
+            )
         return public_response(result)
 
     @app.patch("/api/v1/sessions/<session_id>/generation-segments")
@@ -517,7 +525,9 @@ def register_generation_routes(
         if idempotency_key is not None:
             try:
                 with database.immediate_session() as db_session:
-                    require_generation_resource_access(db_session, "segment", segment_id, ProjectAction.EDIT)
+                    require_generation_resource_access(
+                        db_session, "segment", segment_id, ProjectAction.EDIT
+                    )
                     reservation = services.idempotency.begin(
                         db_session,
                         principal=idempotency.principal(),
@@ -588,12 +598,22 @@ def register_generation_routes(
         requested_run_id = request.args.get("generation_run_id")
         if requested_run_id is not None:
             with database.snapshot_session() as db_session:
-                require_generation_resource_access(db_session, "session", session_id, ProjectAction.READ)
+                require_generation_resource_access(
+                    db_session, "session", session_id, ProjectAction.READ
+                )
                 run = db_session.get(GenerationRun, requested_run_id)
                 if run is None or run.session_id != session_id:
-                    return error_response("not_found", "Generation run not found in this project.", 404)
+                    return error_response(
+                        "not_found", "Generation run not found in this project.", 404
+                    )
                 result = generation._run_payload(db_session, run)
-            return public_response({"items": [services.redactor.redact_value(project_generation_run(result, view=view))]})
+            return public_response(
+                {
+                    "items": [
+                        services.redactor.redact_value(project_generation_run(result, view=view))
+                    ]
+                }
+            )
         raw_limit = request.args.get("limit")
         try:
             limit = int(raw_limit) if raw_limit is not None else None
@@ -611,7 +631,9 @@ def register_generation_routes(
                 "items": [
                     project_generation_run(item, view=view)
                     for item in generation.list_runs(
-                        session_id, include_repairs=include_repairs == "true", limit=limit,
+                        session_id,
+                        include_repairs=include_repairs == "true",
+                        limit=limit,
                         view=view,
                     )
                 ]
@@ -633,7 +655,9 @@ def register_generation_routes(
             if run is None:
                 return error_response("not_found", "Generation run not found.", 404)
             result = generation._run_payload(db_session, run)
-        return public_response(services.redactor.redact_value(project_generation_run(result, view=view)))
+        return public_response(
+            services.redactor.redact_value(project_generation_run(result, view=view))
+        )
 
     @app.post("/api/v1/sessions/<session_id>/generation-runs")
     @require_scope("app.run")
@@ -680,7 +704,9 @@ def register_generation_routes(
             }
             try:
                 with database.immediate_session() as db_session:
-                    require_generation_resource_access(db_session, "session", session_id, ProjectAction.RUN)
+                    require_generation_resource_access(
+                        db_session, "session", session_id, ProjectAction.RUN
+                    )
                     reservation = services.idempotency.begin(
                         db_session,
                         principal=principal,
@@ -744,7 +770,9 @@ def register_generation_routes(
 
             try:
                 with database.immediate_session() as db_session:
-                    require_generation_resource_access(db_session, "session", session_id, ProjectAction.RUN)
+                    require_generation_resource_access(
+                        db_session, "session", session_id, ProjectAction.RUN
+                    )
                     reservation = services.idempotency.load_in_progress(
                         db_session, reservation_id, principal=principal
                     )
@@ -820,11 +848,15 @@ def register_generation_routes(
             )
         request_fields = payload.model_dump(mode="json")
         traceparent = str(request.headers.get("traceparent") or "").strip()
-        if not re.fullmatch(r"[0-9a-fA-F]{2}-[0-9a-fA-F]{32}-[0-9a-fA-F]{16}-[0-9a-fA-F]{2}", traceparent):
+        if not re.fullmatch(
+            r"[0-9a-fA-F]{2}-[0-9a-fA-F]{32}-[0-9a-fA-F]{16}-[0-9a-fA-F]{2}", traceparent
+        ):
             traceparent = ""
         try:
             with database.snapshot_session() as db_session:
-                require_generation_resource_access(db_session, "session", session_id, ProjectAction.RUN)
+                require_generation_resource_access(
+                    db_session, "session", session_id, ProjectAction.RUN
+                )
                 answered = services.idempotency.replay_if_present(
                     db_session,
                     principal=idempotency.principal(),
@@ -852,7 +884,9 @@ def register_generation_routes(
                     operation=payload.operation,
                 )
             with database.immediate_session() as db_session:
-                require_generation_resource_access(db_session, "session", session_id, ProjectAction.RUN)
+                require_generation_resource_access(
+                    db_session, "session", session_id, ProjectAction.RUN
+                )
                 reservation = services.idempotency.begin(
                     db_session,
                     principal=idempotency.principal(),
@@ -967,12 +1001,8 @@ def register_generation_routes(
         if body is None and request.get_data(cache=True):
             # Malformed JSON must not be read as an empty body: that would
             # admit a real repair from a request the client never completed.
-            return error_response(
-                "invalid_request", "Request body must be valid JSON.", 400
-            )
-        payload = TimingRepairRequest.model_validate(
-            body if body is not None else {}
-        )
+            return error_response("invalid_request", "Request body must be valid JSON.", 400)
+        payload = TimingRepairRequest.model_validate(body if body is not None else {})
         idempotency_key, idempotency_error = mutation_idempotency_key()
         if idempotency_error is not None:
             if not payload.preview:
@@ -981,15 +1011,11 @@ def register_generation_routes(
             # and admitting its job, as it did before replay was supported.
             idempotency_key = None
         operation_id = (
-            "previewGenerationTimingRepair"
-            if payload.preview
-            else "repairExistingGenerationTiming"
+            "previewGenerationTimingRepair" if payload.preview else "repairExistingGenerationTiming"
         )
         try:
             with database.immediate_session() as db_session:
-                require_generation_resource_access(
-                    db_session, "run", run_id, ProjectAction.RUN
-                )
+                require_generation_resource_access(db_session, "run", run_id, ProjectAction.RUN)
                 reservation = None
                 if idempotency_key is not None:
                     principal = idempotency.principal()
@@ -1117,7 +1143,9 @@ def register_generation_routes(
 
             try:
                 with database.immediate_session() as db_session:
-                    require_generation_resource_access(db_session, "session", session_id, ProjectAction.RUN)
+                    require_generation_resource_access(
+                        db_session, "session", session_id, ProjectAction.RUN
+                    )
                     reservation = services.idempotency.begin(
                         db_session,
                         principal=principal,
@@ -1137,12 +1165,15 @@ def register_generation_routes(
                     compare_choices()
                     reservation_id = reservation.record.id
                 prepared = generation.prepare_assembly(
-                    session_id, generation_run_id=payload.generation_run_id,
+                    session_id,
+                    generation_run_id=payload.generation_run_id,
                     audio_version_side=payload.audio_version_side,
                     run_override=payload.run_override,
                 )
                 with database.immediate_session() as db_session:
-                    require_generation_resource_access(db_session, "session", session_id, ProjectAction.RUN)
+                    require_generation_resource_access(
+                        db_session, "session", session_id, ProjectAction.RUN
+                    )
                     reservation = services.idempotency.load_in_progress(
                         db_session, reservation_id, principal=principal
                     )
@@ -1243,7 +1274,10 @@ def register_generation_routes(
                     .where(
                         OutputAssembly.session_id == session_id,
                         OutputAssembly.generation_run_id == payload.generation_run_id,
-                        func.coalesce(OutputAssembly.settings_json["audio_version_side"].as_string(), "after") == payload.audio_version_side,
+                        func.coalesce(
+                            OutputAssembly.settings_json["audio_version_side"].as_string(), "after"
+                        )
+                        == payload.audio_version_side,
                         OutputAssembly.status == "completed",
                         OutputAssembly.artifact_id.is_not(None),
                     )

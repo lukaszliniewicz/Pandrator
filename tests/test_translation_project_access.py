@@ -39,9 +39,11 @@ def _login(case, login_name):
     assert response.status_code == 200, response.get_json()
     status = client.get("/api/v1/auth/status").get_json()
     assert status["principal"] is not None
-    return client, {"X-CSRF-Token": response.get_json()["csrf_token"]}, status[
-        "principal"
-    ]["user_id"]
+    return (
+        client,
+        {"X-CSRF-Token": response.get_json()["csrf_token"]},
+        status["principal"]["user_id"],
+    )
 
 
 def _headers(csrf_headers, key):
@@ -99,9 +101,7 @@ def _managed_entries(paths):
     entries = set()
     for root in (paths.sessions, paths.artifacts):
         if root.exists():
-            entries.update(
-                path.relative_to(paths.root).as_posix() for path in root.rglob("*")
-            )
+            entries.update(path.relative_to(paths.root).as_posix() for path in root.rglob("*"))
     return frozenset(entries)
 
 
@@ -136,12 +136,10 @@ def test_translation_project_routes_enforce_private_project_membership(case, mon
         headers=_headers(owner_csrf, "translation-access-upload-source"),
     )
     assert upload_response.status_code == 201, upload_response.get_json()
-    checkpoint_artifact_id = upload_response.get_json()["attachment"][
-        "subtitle_revision"
-    ]["artifact_id"]
-    checkpoint_response = owner_client.get(
-        f"/api/v1/artifacts/{checkpoint_artifact_id}/content"
-    )
+    checkpoint_artifact_id = upload_response.get_json()["attachment"]["subtitle_revision"][
+        "artifact_id"
+    ]
+    checkpoint_response = owner_client.get(f"/api/v1/artifacts/{checkpoint_artifact_id}/content")
     assert checkpoint_response.status_code == 200
     cues = parse_subtitle_source(checkpoint_response.data.decode("utf-8-sig"), "srt")
     assert [(cue.start_ms, cue.end_ms, cue.text) for cue in cues] == [
@@ -149,9 +147,7 @@ def test_translation_project_routes_enforce_private_project_membership(case, mon
         (6000, 9000, "A second synthetic source cue."),
     ]
 
-    source_detail = owner_client.get(
-        f"/api/v1/sessions/{source_session_id}"
-    ).get_json()
+    source_detail = owner_client.get(f"/api/v1/sessions/{source_session_id}").get_json()
     project_name = "Private translation aggregate sentinel"
     create_project_response = owner_client.post(
         f"/api/v1/sessions/{source_session_id}/translation-project",
@@ -176,9 +172,7 @@ def test_translation_project_routes_enforce_private_project_membership(case, mon
         headers=_headers(owner_csrf, "translation-access-create-branch"),
     )
     assert branches_response.status_code == 200, branches_response.get_json()
-    branch_session_id = branches_response.get_json()["project"]["branches"][0][
-        "session_id"
-    ]
+    branch_session_id = branches_response.get_json()["project"]["branches"][0]["session_id"]
     with case.database.snapshot_session() as db:
         translation_project = db.get(TranslationProject, project_id)
         assert translation_project is not None
@@ -208,16 +202,12 @@ def test_translation_project_routes_enforce_private_project_membership(case, mon
         response = alice_client.get(url)
         assert response.status_code == 200, response.get_json()
 
-    current_source = owner_client.get(
-        f"/api/v1/sessions/{source_session_id}"
-    ).get_json()
-    current_project = owner_client.get(
-        f"/api/v1/translation-projects/{project_id}"
-    ).get_json()["project"]
+    current_source = owner_client.get(f"/api/v1/sessions/{source_session_id}").get_json()
+    current_project = owner_client.get(f"/api/v1/translation-projects/{project_id}").get_json()[
+        "project"
+    ]
     state_before_denied_mutations = _database_state(case, project_id, root_project_id)
-    entries_before_denied_mutations = _managed_entries(
-        case.app.extensions["pandrator"]["paths"]
-    )
+    entries_before_denied_mutations = _managed_entries(case.app.extensions["pandrator"]["paths"])
     source_create_attempt = alice_client.post(
         f"/api/v1/sessions/{source_session_id}/translation-project",
         json={
@@ -261,9 +251,7 @@ def test_translation_project_routes_enforce_private_project_membership(case, mon
         assert response.status_code == 403, response.get_json()
 
     state_after_denied_mutations = _database_state(case, project_id, root_project_id)
-    entries_after_denied_mutations = _managed_entries(
-        case.app.extensions["pandrator"]["paths"]
-    )
+    entries_after_denied_mutations = _managed_entries(case.app.extensions["pandrator"]["paths"])
     assert state_after_denied_mutations == state_before_denied_mutations
     assert entries_after_denied_mutations == entries_before_denied_mutations
 

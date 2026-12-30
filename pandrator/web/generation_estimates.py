@@ -60,9 +60,7 @@ def _seconds_per_block(moments: list[datetime], concurrency: int) -> float | Non
     return statistics.median(rates) if rates else None
 
 
-def _run_pace(
-    session: Session, run_ids: list[str], concurrency: int
-) -> dict[str, Any] | None:
+def _run_pace(session: Session, run_ids: list[str], concurrency: int) -> dict[str, Any] | None:
     """Seconds per block of the most recent run that has enough takes."""
 
     for run_id in run_ids:
@@ -153,9 +151,7 @@ def block_count(session: Session, session_id: str) -> int | None:
 
     from .models import GenerationPlan, GenerationSegment
 
-    plan = session.scalar(
-        select(GenerationPlan).where(GenerationPlan.session_id == session_id)
-    )
+    plan = session.scalar(select(GenerationPlan).where(GenerationPlan.session_id == session_id))
     if plan is None or not plan.active_revision_id:
         return None
     total = session.scalar(

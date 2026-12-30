@@ -56,24 +56,18 @@ def copy_unchanged_annotations(
     cursor = revision_id
     while cursor != previous.plan_revision_id:
         if cursor in visited:
-            raise ValueError(
-                "The performance source is not an ancestor of this speech plan."
-            )
+            raise ValueError("The performance source is not an ancestor of this speech plan.")
         visited.add(cursor)
         revision = session.get(m.GenerationPlanRevision, cursor) if cursor else None
         if revision is None:
-            raise ValueError(
-                "The performance source is not an ancestor of this speech plan."
-            )
+            raise ValueError("The performance source is not an ancestor of this speech plan.")
         operation = revision.operation_json or {}
         chain.append(
             (
                 str(cursor),
                 {
                     str(source_id): [str(child) for child in children]
-                    for source_id, children in (
-                        operation.get("lineage") or {}
-                    ).items()
+                    for source_id, children in (operation.get("lineage") or {}).items()
                 },
             )
         )
@@ -95,16 +89,10 @@ def copy_unchanged_annotations(
         str(unit["id"]): previous_listed.get(str(unit["id"]), str(unit["id"]))
         for unit in previous_units
     }
-    mapping = {
-        unit["id"]: [source_rows[str(unit["id"])]] for unit in previous_units
-    }
+    mapping = {unit["id"]: [source_rows[str(unit["id"])]] for unit in previous_units}
     for step_revision_id, lineage in reversed(chain):
         mapping = {
-            old: list(
-                dict.fromkeys(
-                    child for parent in ids for child in lineage.get(parent, [])
-                )
-            )
+            old: list(dict.fromkeys(child for parent in ids for child in lineage.get(parent, [])))
             for old, ids in mapping.items()
         }
         listed = plan_blocks.listed_successors(
@@ -114,13 +102,13 @@ def copy_unchanged_annotations(
         )
         if listed:
             mapping = {
-                old: [listed.get(child, child) for child in ids]
-                for old, ids in mapping.items()
+                old: [listed.get(child, child) for child in ids] for old, ids in mapping.items()
             }
     source_units = {unit["id"]: unit for unit in previous_units}
     targets = {unit["id"]: unit for unit in units}
     if annotations is None:
         annotations = performance_entries.annotations(session, previous)
+
     # A shared block appears once per revision that lists it, so each revision
     # is read on its own: a row's ordinal and removal belong to one listing.
     def revision_rows(revision_id: str) -> dict[str, m.GenerationSegment]:
@@ -164,11 +152,7 @@ def copy_unchanged_annotations(
         ):
             continue
         old_row, new_row = old_rows.get(source_rows[old]), new_rows.get(ids[0])
-        if (
-            old_row is None
-            or new_row is None
-            or structure_key(old_row) != structure_key(new_row)
-        ):
+        if old_row is None or new_row is None or structure_key(old_row) != structure_key(new_row):
             continue
         record = annotations.get(old)
         if record is None:
@@ -181,9 +165,7 @@ def copy_unchanged_annotations(
             continue
         xml = record_markup(record)
         if xml:
-            projected = remap_markup(
-                xml, target["id"], target["spoken_text"], characters
-            )
+            projected = remap_markup(xml, target["id"], target["spoken_text"], characters)
             record = normalized_record(
                 target["spoken_text"],
                 target["id"],
@@ -271,9 +253,7 @@ def project_split_markup(
     parsed = parse_speech_markup(
         xml, expected_segment_id=segment.id, expected_text=text, characters=characters
     )
-    for index, (left, right) in enumerate(
-        ((0, speech_cursor), (speech_cursor, len(text)))
-    ):
+    for index, (left, right) in enumerate(((0, speech_cursor), (speech_cursor, len(text)))):
         while left < right and text[left].isspace():
             left += 1
         while right > left and text[right - 1].isspace():
@@ -332,8 +312,9 @@ def project_merge_markup(
         characters=characters,
     )
 
+
 # Closing quotes and brackets that may follow a sentence end.
-_CLOSERS = "[\"\u201d\u2019)\\]」』）]"
+_CLOSERS = '["\u201d\u2019)\\]」』）]'
 
 
 def _automatic_boundaries(
@@ -344,23 +325,20 @@ def _automatic_boundaries(
         match.end()
         for match in re.finditer(
             # Full-width sentence ends need no following space.
-            rf"[.!?…]{_CLOSERS}*(?:\s+|$)|[。！？]{_CLOSERS}*\s*", text
+            rf"[.!?…]{_CLOSERS}*(?:\s+|$)|[。！？]{_CLOSERS}*\s*",
+            text,
         )
     ]
     whitespace = sorted({match.end() for match in re.finditer(r"\s+", text)} | row_ends)
     result, start = [], 0
     while start < len(text):
-        paragraph_end = min(
-            (value for value in paragraph_ends if value > start), default=len(text)
-        )
+        paragraph_end = min((value for value in paragraph_ends if value > start), default=len(text))
         ceiling = min(start + max_chars, paragraph_end)
         if paragraph_end <= ceiling:
             end = paragraph_end
         else:
             candidates = [value for value in sentences if start < value <= ceiling]
-            candidates = candidates or [
-                value for value in whitespace if start < value <= ceiling
-            ]
+            candidates = candidates or [value for value in whitespace if start < value <= ceiling]
             if not candidates:
                 raise ValueError(
                     "A word exceeds max_chars; choose explicit character boundaries or a larger limit."
@@ -372,9 +350,7 @@ def _automatic_boundaries(
     return result
 
 
-def prepare_resegmentation(
-    service, session, session_id: str, current, rows: list, operation: dict
-):
+def prepare_resegmentation(service, session, session_id: str, current, rows: list, operation: dict):
     record = session.get(m.SessionRecord, session_id)
     if record is None or record.workflow_kind != "audiobook":
         raise ValueError("Range resegmentation is available for audiobook sessions.")
@@ -392,16 +368,12 @@ def prepare_resegmentation(
         raise ValueError(plan_blocks.HEADING_RESEGMENT_REASON)
     for field in ("voice", "voice_id", "language", "speaker"):
         if len({getattr(row, field) for row in selected}) > 1:
-            raise ValueError(
-                f"Range resegmentation cannot combine different {field} overrides."
-            )
+            raise ValueError(f"Range resegmentation cannot combine different {field} overrides.")
 
     slots_by_segment: dict[str, str] = {}
     for row in selected:
         try:
-            slots_by_segment[row.id] = normalize_speech_reference_slot(
-                "segment:" + row.id
-            )
+            slots_by_segment[row.id] = normalize_speech_reference_slot("segment:" + row.id)
         except ValueError:
             # Legacy non-UUID IDs have no canonical saved-selection slot.
             continue
@@ -418,14 +390,15 @@ def prepare_resegmentation(
     references_by_segment = {
         reference.slot_key[len("segment:") :]: reference for reference in references
     }
-    if len(
-        {
-            segment_speech_reference_identity(
-                references_by_segment.get(row.id)
-            )
-            for row in selected
-        }
-    ) > 1:
+    if (
+        len(
+            {
+                segment_speech_reference_identity(references_by_segment.get(row.id))
+                for row in selected
+            }
+        )
+        > 1
+    ):
         raise ValueError(
             "These segments use different saved voice selections. Keep their boundary or choose one voice before merging."
         )
@@ -464,9 +437,7 @@ def prepare_resegmentation(
         boundaries = _automatic_boundaries(text, max_chars, paragraph_ends, set(source_ends))
     if (
         len(boundaries) > 199
-        or any(
-            type(value) is not int or not 0 < value < len(text) for value in boundaries
-        )
+        or any(type(value) is not int or not 0 < value < len(text) for value in boundaries)
         or boundaries != sorted(set(boundaries))
     ):
         raise ValueError(
@@ -475,8 +446,7 @@ def prepare_resegmentation(
     characters = get_generation_controls(session, session_id)["characters"]
     annotations = _reviewed_annotations(session, current.id, [row.id for row in selected])
     source_markup = {
-        row.id: effective_markup(session, row, characters, annotations)
-        for row in selected
+        row.id: effective_markup(session, row, characters, annotations) for row in selected
     }
     xml = join_speech_markup(
         [(row.id, row.text, source_markup[row.id]) for row in selected],
@@ -509,9 +479,7 @@ def prepare_resegmentation(
             "paragraph"
             if paragraph
             else (
-                None
-                if re.search(rf"[.!?…。！？]{_CLOSERS}*$", text[start:end])
-                else "continuation"
+                None if re.search(rf"[.!?…。！？]{_CLOSERS}*$", text[start:end]) else "continuation"
             )
         )
         if terminal_source and source_boundaries[terminal_source.id] is not None:
@@ -556,9 +524,12 @@ def prepare_resegmentation(
             speech_plan_json={
                 **(
                     {
-                        key: value for key, value in (terminal_source.speech_plan_json or {}).items()
+                        key: value
+                        for key, value in (terminal_source.speech_plan_json or {}).items()
                         if key in BLOCK_END_PLAN_KEYS
-                    } if terminal_source else {}
+                    }
+                    if terminal_source
+                    else {}
                 ),
                 "speech_xml": slice_speech_markup(
                     xml,
@@ -570,7 +541,7 @@ def prepare_resegmentation(
                     characters=characters,
                     boundary_after=boundary,
                     include_end_events=index == len(cuts) - 2,
-                )
+                ),
             },
         )
         replacements.append(values)

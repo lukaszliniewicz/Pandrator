@@ -85,7 +85,9 @@ def _iso_utc(value: datetime | None) -> str | None:
     """SQLite drops timezone metadata; expose the same UTC instant on every path."""
     if value is None:
         return None
-    return (value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)).isoformat()
+    return (
+        value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
+    ).isoformat()
 
 
 def _processing_stopped(record: SubtitleEvidence, job: Job | None) -> bool:
@@ -115,10 +117,7 @@ def evidence_resource_keys(evidence_id: str, routes: Sequence[str]) -> list[str]
     """
 
     keys = [f"subtitle-evidence:{evidence_id}"]
-    if any(
-        route not in CLOUD_STT_ENGINE_IDS and route != "audio_llm"
-        for route in routes
-    ):
+    if any(route not in CLOUD_STT_ENGINE_IDS and route != "audio_llm" for route in routes):
         keys.extend(("service:stt", "gpu:default"))
     return keys
 
@@ -131,7 +130,9 @@ class NoSpeechFound(ValueError):
     """A recogniser answered, and nothing it heard belongs to the caption."""
 
 
-_MODEL_MISSING = re.compile(r"not installed|not downloaded|no such model|model .*not found", re.IGNORECASE)
+_MODEL_MISSING = re.compile(
+    r"not installed|not downloaded|no such model|model .*not found", re.IGNORECASE
+)
 _SIGN_IN = re.compile(r"api key|credential|unauthori[sz]ed|authenticat", re.IGNORECASE)
 
 
@@ -160,9 +161,7 @@ def _failure_category(error: BaseException) -> str:
 
 EVIDENCE_ROUTES = frozenset((*evidence_stt_routes(), "audio_llm"))
 
-RESOLUTION_ACTIONS = frozenset(
-    {"accepted", "edited", "deleted", "uncertain", "dismissed"}
-)
+RESOLUTION_ACTIONS = frozenset({"accepted", "edited", "deleted", "uncertain", "dismissed"})
 MAX_EXCERPT_MS = 60_000
 EVIDENCE_CACHE_VERSION = 1
 EVIDENCE_CACHE_LOOKBACK = 50
@@ -313,11 +312,7 @@ def evidence_route_catalog(
                 if route == STT_ENGINE_AZURE_MAI_TRANSCRIBE_2_5
                 else discovered_remote.get(route)
             )
-            configured = (
-                profile.get("credential_configured")
-                if isinstance(profile, dict)
-                else None
-            )
+            configured = profile.get("credential_configured") if isinstance(profile, dict) else None
             if isinstance(configured, bool):
                 ready = configured
                 reason = (
@@ -335,8 +330,7 @@ def evidence_route_catalog(
                 ready = available
                 if not ready:
                     reason = str(
-                        getattr(status, "reason", "")
-                        or "The local STT runtime is unavailable."
+                        getattr(status, "reason", "") or "The local STT runtime is unavailable."
                     )
             else:
                 ready = None
@@ -352,9 +346,7 @@ def evidence_route_catalog(
             {
                 "route": route,
                 "label": (
-                    "Audio-capable LLM"
-                    if route == "audio_llm"
-                    else STT_BACKEND_LABELS[route]
+                    "Audio-capable LLM" if route == "audio_llm" else STT_BACKEND_LABELS[route]
                 ),
                 "local": local,
                 "remote": remote if route != "audio_llm" else None,
@@ -444,12 +436,12 @@ class SubtitleEvidenceService:
         }
 
     @classmethod
-    def _projection(
-        cls, record: SubtitleEvidence, job: Job | None = None
-    ) -> dict[str, Any]:
+    def _projection(cls, record: SubtitleEvidence, job: Job | None = None) -> dict[str, Any]:
         payload = cls._record_payload(record)
         if _processing_stopped(record, job):
-            payload.update(status="failed", error_message="Evidence processing stopped before completion.")
+            payload.update(
+                status="failed", error_message="Evidence processing stopped before completion."
+            )
         return {"record": payload, "job": cls._job_payload(job)}
 
     @staticmethod
@@ -473,17 +465,13 @@ class SubtitleEvidenceService:
             raise TypeError("audio_model_ids must be a list.")
         normalized = [str(value).strip() for value in values]
         if len(normalized) > 3 or len(set(normalized)) != len(normalized):
-            raise ValueError(
-                "Audio model IDs must be unique and contain at most three models."
-            )
+            raise ValueError("Audio model IDs must be unique and contain at most three models.")
         if any(not 1 <= len(value) <= 80 for value in normalized):
             raise ValueError("Audio model IDs must be between 1 and 80 characters.")
         return normalized
 
     @staticmethod
-    def _validate_audio_models(
-        session, model_ids: list[str], *, session_id: str
-    ) -> None:
+    def _validate_audio_models(session, model_ids: list[str], *, session_id: str) -> None:
         if not model_ids:
             return
         namespace = provider_namespace(session, session_id=session_id)
@@ -511,9 +499,7 @@ class SubtitleEvidenceService:
             if not (row.is_active or row.is_default):
                 raise ValueError(f"Audio model {row.model_id!r} is not active.")
             if "audio" not in (row.input_modalities_json or ["text"]):
-                raise ValueError(
-                    f"Model {row.model_id!r} is not configured for audio input."
-                )
+                raise ValueError(f"Model {row.model_id!r} is not configured for audio input.")
 
     @staticmethod
     def _clip_bounds(
@@ -553,15 +539,10 @@ class SubtitleEvidenceService:
         if record is None or record.trashed_at is not None:
             raise KeyError(session_id)
         artifact = session.get(Artifact, source_artifact_id)
-        if (
-            artifact is None
-            or artifact.session_id != session_id
-            or artifact.state == "deleted"
-        ):
+        if artifact is None or artifact.session_id != session_id or artifact.state == "deleted":
             raise KeyError(source_artifact_id)
         source_name = str(
-            (artifact.metadata_json or {}).get("original_filename")
-            or artifact.relative_path
+            (artifact.metadata_json or {}).get("original_filename") or artifact.relative_path
         )
         source_kind = str(artifact.kind or "").strip().lower().lstrip(".")
         if Path(source_name).suffix.lower() not in {
@@ -578,9 +559,7 @@ class SubtitleEvidenceService:
             "subtitles",
         }:
             raise ValueError("The selected artifact is not a subtitle artifact.")
-        metadata = (
-            artifact.metadata_json if isinstance(artifact.metadata_json, dict) else {}
-        )
+        metadata = artifact.metadata_json if isinstance(artifact.metadata_json, dict) else {}
         revision_id = str(metadata.get("revision_id") or "").strip()
         if not revision_id:
             raise ValueError("The subtitle artifact has no exact revision metadata.")
@@ -655,18 +634,12 @@ class SubtitleEvidenceService:
         except (TypeError, ValueError) as error:
             raise ValueError("Evidence padding must be an integer.") from error
         if not 0 <= padding_before <= 15000 or not 0 <= padding_after <= 15000:
-            raise ValueError(
-                "Evidence padding must be between 0 and 15000 milliseconds."
-            )
+            raise ValueError("Evidence padding must be between 0 and 15000 milliseconds.")
 
-        cue = self._load_cue(
-            session, session_id, source_artifact_id, cue_id
-        )
+        cue = self._load_cue(session, session_id, source_artifact_id, cue_id)
         artifact, revision, segment = cue.artifact, cue.revision, cue.segment
         media = resolve_subtitle_media(session, session_id, artifact)
-        self._validate_audio_models(
-            session, audio_model_ids, session_id=session_id
-        )
+        self._validate_audio_models(session, audio_model_ids, session_id=session_id)
         start_ms, end_ms = self._clip_bounds(
             cue.start_ms,
             cue.end_ms,
@@ -781,15 +754,12 @@ class SubtitleEvidenceService:
                 (
                     item
                     for item in candidates
-                    if isinstance(item, dict)
-                    and str(item.get("id") or "") == candidate_id
+                    if isinstance(item, dict) and str(item.get("id") or "") == candidate_id
                 ),
                 None,
             )
             if selected is None or str(selected.get("status") or "") != "success":
-                raise ValueError(
-                    "Accepted evidence candidate is unavailable or failed."
-                )
+                raise ValueError("Accepted evidence candidate is unavailable or failed.")
         resolution: dict[str, Any] = {"action": action}
         if candidate_id:
             resolution["candidate_id"] = candidate_id
@@ -819,19 +789,24 @@ class SubtitleEvidenceService:
         # Diagnostics are useful, but managed filesystem locations are an
         # implementation detail and must not become part of the REST surface.
         message = str(value or "Evidence route failed.").strip()
-        message = re.sub(
-            r"(?<![A-Za-z0-9])(?:[A-Za-z]:[\\/]|/)[^\s,;]+", "<managed-path>", message
-        )
+        message = re.sub(r"(?<![A-Za-z0-9])(?:[A-Za-z]:[\\/]|/)[^\s,;]+", "<managed-path>", message)
         return message[:1000]
 
     def _failure_text(
-        self, error: BaseException, evidence_id: str, stage: str, execution: EvidenceExecution | None
+        self,
+        error: BaseException,
+        evidence_id: str,
+        stage: str,
+        execution: EvidenceExecution | None,
     ) -> str:
         """Log the cause, and give the person as much of it as is theirs to see."""
         cause = self._safe_error(error, self.jobs)
         logger.warning(
             "Subtitle evidence %s failed at %s: %s: %s",
-            evidence_id, stage, type(error).__name__, cause,
+            evidence_id,
+            stage,
+            type(error).__name__,
+            cause,
         )
         if execution is None or type(execution.actor) is HostActor:
             return cause
@@ -840,7 +815,11 @@ class SubtitleEvidenceService:
         return cause if alone else _failure_category(error)
 
     def _route_failure(
-        self, error: BaseException, evidence_id: str, route: str, execution: EvidenceExecution | None
+        self,
+        error: BaseException,
+        evidence_id: str,
+        route: str,
+        execution: EvidenceExecution | None,
     ) -> str:
         return self._failure_text(error, evidence_id, f"route {route}", execution)
 
@@ -852,13 +831,10 @@ class SubtitleEvidenceService:
         # must not silently remove repetitions or fillers before review.
         hydrated["stt_transcribe_style"] = "verbatim"
         records = [
-            dict(item)
-            for item in hydrated.get("provider_configs", [])
-            if isinstance(item, dict)
+            dict(item) for item in hydrated.get("provider_configs", []) if isinstance(item, dict)
         ]
         normalized_ids = {
-            str(item.get("id") or "").strip().lower().replace("-", "_")
-            for item in records
+            str(item.get("id") or "").strip().lower().replace("-", "_") for item in records
         }
         if "azure_mai_transcribe_2" not in normalized_ids:
             legacy = next(
@@ -897,9 +873,7 @@ class SubtitleEvidenceService:
         hydrated["provider_configs"] = records
         return hydrated
 
-    def _evidence_route_settings(
-        self, session_id: str, route: str
-    ) -> tuple[dict[str, Any], str]:
+    def _evidence_route_settings(self, session_id: str, route: str) -> tuple[dict[str, Any], str]:
         """Resolve one evidence route's settings, keeping the literal utterance.
 
         The resolved shape is the service wrapper. MAI-2 evidence reuses the
@@ -930,9 +904,7 @@ class SubtitleEvidenceService:
         kind = str(usage.get("kind") or "").strip().lower()
         estimated_cost = usage.get("estimated_cost_usd")
         estimated_amount = -1.0
-        if isinstance(estimated_cost, (int, float)) and not isinstance(
-            estimated_cost, bool
-        ):
+        if isinstance(estimated_cost, (int, float)) and not isinstance(estimated_cost, bool):
             try:
                 estimated_amount = float(estimated_cost)
             except OverflowError:
@@ -949,9 +921,7 @@ class SubtitleEvidenceService:
                 "amount": estimated_amount,
                 "currency": str(usage.get("currency") or "USD"),
                 "unit": "request",
-                "usage_reported_by_provider": bool(
-                    usage.get("usage_reported_by_provider", False)
-                ),
+                "usage_reported_by_provider": bool(usage.get("usage_reported_by_provider", False)),
             }
             for key in (
                 "submitted_audio_seconds",
@@ -983,9 +953,7 @@ class SubtitleEvidenceService:
             if (
                 isinstance(value, (str, int, float))
                 and not isinstance(value, bool)
-                and not (
-                    isinstance(value, float) and not math.isfinite(value)
-                )
+                and not (isinstance(value, float) and not math.isfinite(value))
             ):
                 result[key] = value
         for key in (
@@ -1052,9 +1020,7 @@ class SubtitleEvidenceService:
             }
         return {"kind": "unknown"}
 
-    def _audio_model_runtime(
-        self, model_record_id: str, *, session_id: str
-    ) -> dict[str, Any]:
+    def _audio_model_runtime(self, model_record_id: str, *, session_id: str) -> dict[str, Any]:
         with self.database.session() as session:
             namespace = provider_namespace(session, session_id=session_id)
             row = model_in_namespace(session, model_record_id, namespace)
@@ -1070,18 +1036,13 @@ class SubtitleEvidenceService:
             if not (row.is_active or row.is_default):
                 raise ValueError(f"Audio model {row.model_id!r} is not active.")
             if "audio" not in (row.input_modalities_json or ["text"]):
-                raise ValueError(
-                    f"Model {row.model_id!r} is not configured for audio input."
-                )
+                raise ValueError(f"Model {row.model_id!r} is not configured for audio input.")
             options = dict(provider.options_json or {})
             provider_key = str(provider.provider_key or "").strip().lower()
             settings_custom = bool(
-                options.get("is_custom")
-                or provider_key not in {"openai", "gemini", "anthropic"}
+                options.get("is_custom") or provider_key not in {"openai", "gemini", "anthropic"}
             )
-            provider_id = str(
-                options.get("provider_id") or provider.provider_key or provider.id
-            )
+            provider_id = str(options.get("provider_id") or provider.provider_key or provider.id)
             if settings_custom:
                 provider_id = str(options.get("provider_id") or provider.id)
             canonical_model = (
@@ -1212,9 +1173,7 @@ class SubtitleEvidenceService:
                 "Create a new evidence request."
             )
         media = session.get(Artifact, media_id)
-        if media is None or not artifact_accessible_in_session(
-            session, evidence.session_id, media
-        ):
+        if media is None or not artifact_accessible_in_session(session, evidence.session_id, media):
             raise ValueError(
                 "The source media pinned by this evidence request is no longer available."
             )
@@ -1291,9 +1250,7 @@ class SubtitleEvidenceService:
                 for key, item in parse_qsl(parts.query, keep_blank_values=True)
                 if not SubtitleEvidenceService._sensitive_fingerprint_key(key)
             ]
-            return urlunsplit(
-                (parts.scheme, netloc, parts.path, urlencode(query), "")
-            )
+            return urlunsplit((parts.scheme, netloc, parts.path, urlencode(query), ""))
         except ValueError:
             safe = re.sub(r"(?<=://)[^/@?#]+@", "<redacted>@", value)
             safe = safe.split("#", 1)[0]
@@ -1356,9 +1313,7 @@ class SubtitleEvidenceService:
         return cls._sha256_json(material)
 
     @staticmethod
-    def _source_language_scope(
-        session, evidence: SubtitleEvidence
-    ) -> dict[str, str | None]:
+    def _source_language_scope(session, evidence: SubtitleEvidence) -> dict[str, str | None]:
         revision = session.get(DocumentRevision, evidence.source_revision_id)
         document = session.get(Document, revision.document_id) if revision else None
         session_record = session.get(SessionRecord, evidence.session_id)
@@ -1369,9 +1324,7 @@ class SubtitleEvidenceService:
 
         return {
             "document": normalized(document.language if document else None),
-            "session": normalized(
-                session_record.source_language if session_record else None
-            ),
+            "session": normalized(session_record.source_language if session_record else None),
         }
 
     @staticmethod
@@ -1462,9 +1415,7 @@ class SubtitleEvidenceService:
                         SubtitleEvidence.session_id == session_id,
                         SubtitleEvidence.id != evidence_id,
                     )
-                    .order_by(
-                        SubtitleEvidence.created_at.desc(), SubtitleEvidence.id.desc()
-                    )
+                    .order_by(SubtitleEvidence.created_at.desc(), SubtitleEvidence.id.desc())
                     .limit(EVIDENCE_CACHE_LOOKBACK)
                 ).all()
             )
@@ -1477,17 +1428,11 @@ class SubtitleEvidenceService:
                     ):
                         continue
                     cache = candidate.get("cache")
-                    if (
-                        not isinstance(cache, dict)
-                        or any(
-                            cache.get(key) != value
-                            for key, value in expected_cache.items()
-                        )
+                    if not isinstance(cache, dict) or any(
+                        cache.get(key) != value for key, value in expected_cache.items()
                     ):
                         continue
-                    transcript_id = str(
-                        candidate.get("transcript_artifact_id") or ""
-                    ).strip()
+                    transcript_id = str(candidate.get("transcript_artifact_id") or "").strip()
                     media_id = str(record.source_media_artifact_id or "").strip()
                     clip_id = str(record.clip_artifact_id or "").strip()
                     if not transcript_id or not media_id or not clip_id:
@@ -1496,12 +1441,7 @@ class SubtitleEvidenceService:
                     media = session.get(Artifact, media_id)
                     clip = session.get(Artifact, clip_id)
                     transcript = session.get(Artifact, transcript_id)
-                    if (
-                        source is None
-                        or media is None
-                        or clip is None
-                        or transcript is None
-                    ):
+                    if source is None or media is None or clip is None or transcript is None:
                         continue
                     if not all(
                         artifact_accessible_in_session(session, session_id, item)
@@ -1509,14 +1449,10 @@ class SubtitleEvidenceService:
                     ):
                         continue
                     source_metadata = (
-                        source.metadata_json
-                        if isinstance(source.metadata_json, dict)
-                        else {}
+                        source.metadata_json if isinstance(source.metadata_json, dict) else {}
                     )
                     clip_metadata = (
-                        clip.metadata_json
-                        if isinstance(clip.metadata_json, dict)
-                        else {}
+                        clip.metadata_json if isinstance(clip.metadata_json, dict) else {}
                     )
                     transcript_metadata = (
                         transcript.metadata_json
@@ -1524,13 +1460,10 @@ class SubtitleEvidenceService:
                         else {}
                     )
                     if (
-                        str(source_metadata.get("revision_id") or "")
-                        != record.source_revision_id
+                        str(source_metadata.get("revision_id") or "") != record.source_revision_id
                         or str(clip_metadata.get("evidence_id") or "") != record.id
-                        or str(clip_metadata.get("source_media_artifact_id") or "")
-                        != media.id
-                        or str(transcript_metadata.get("evidence_id") or "")
-                        != record.id
+                        or str(clip_metadata.get("source_media_artifact_id") or "") != media.id
+                        or str(transcript_metadata.get("evidence_id") or "") != record.id
                         or transcript.role != "subtitle_evidence_transcript"
                     ):
                         continue
@@ -1547,9 +1480,7 @@ class SubtitleEvidenceService:
                         _execution.check_artifacts([source.id, media.id, clip.id, transcript.id])
                     try:
                         source_path = self.paths.managed_path(source.relative_path)
-                        transcript_path = self.paths.managed_path(
-                            transcript.relative_path
-                        )
+                        transcript_path = self.paths.managed_path(transcript.relative_path)
                         clip_path = self.paths.managed_path(clip.relative_path)
                         media_path = (
                             current_media_path
@@ -1916,9 +1847,7 @@ class SubtitleEvidenceService:
                 try:
                     if _execution is not None:
                         _execution.check()
-                    settings, settings_hash = self._evidence_route_settings(
-                        session_id, route
-                    )
+                    settings, settings_hash = self._evidence_route_settings(session_id, route)
                     runtime_settings = hydrate_stt_settings(
                         self.database, self.paths, settings["stt"], session_id=session_id
                     )
@@ -2344,15 +2273,11 @@ class SubtitleEvidenceService:
                         "provider": (
                             str(runtime["provider_label"]) if runtime is not None else None
                         ),
-                        "error": self._route_failure(
-                            error, evidence_id, "audio_llm", _execution
-                        ),
+                        "error": self._route_failure(error, evidence_id, "audio_llm", _execution),
                     }
                     partial = getattr(error, "result", None)
                     if partial is not None:
-                        failed_candidate["usage"] = deepcopy(
-                            getattr(partial, "usage", {}) or {}
-                        )
+                        failed_candidate["usage"] = deepcopy(getattr(partial, "usage", {}) or {})
                         failed_candidate["cost"] = self._safe_llm_cost(
                             getattr(partial, "cost", None),
                             getattr(partial, "cost_source", None),

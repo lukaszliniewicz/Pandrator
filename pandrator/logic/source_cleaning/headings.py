@@ -136,9 +136,7 @@ _INITIALS_RE = re.compile(r"^[CDLM]\.\s+")
 # Chinese and Japanese chapter and section forms.
 _CJK_DIGITS = "一二三四五六七八九十百千兩两零〇"
 _CJK_COUNTERS = "章節节回话話卷巻部篇幕册冊"
-_CJK_CHAPTER_RE = re.compile(
-    rf"^第\s*[{_CJK_DIGITS}\d]{{1,6}}\s*[{_CJK_COUNTERS}]"
-)
+_CJK_CHAPTER_RE = re.compile(rf"^第\s*[{_CJK_DIGITS}\d]{{1,6}}\s*[{_CJK_COUNTERS}]")
 _CJK_SECTION_RE = re.compile(rf"^[{_CJK_DIGITS}]{{1,6}}\s*[、.．]")
 # Headings that are a word of their own, without a number.
 _CJK_STANDALONE = (
@@ -157,8 +155,8 @@ _MINOR_SECTION_RE = re.compile(
 def is_roman_numeral(value: str) -> bool:
     """Whether a token is a well-formed Roman numeral, not a word like 'did'."""
     token = str(value or "").strip().lower().rstrip(".)")
-    return bool(token) and set(token) <= _ROMAN_CHARS and bool(
-        _WELL_FORMED_ROMAN_RE.fullmatch(token)
+    return (
+        bool(token) and set(token) <= _ROMAN_CHARS and bool(_WELL_FORMED_ROMAN_RE.fullmatch(token))
     )
 
 
@@ -266,9 +264,7 @@ def is_embedded_chapter_label(text: str) -> bool:
 EXPLICIT_CHAPTER_WORDS = CHAPTER_LABELS
 NUMERIC_WORDS = NUMBER_WORDS
 STANDALONE_CHAPTER_WORDS = STANDALONE_LABELS
-EXPLICIT_CHAPTER_RE = re.compile(
-    rf"^(?:{CHAPTER_LABELS})\s+(?:{_NUMBER_TOKEN})\b", re.IGNORECASE
-)
+EXPLICIT_CHAPTER_RE = re.compile(rf"^(?:{CHAPTER_LABELS})\s+(?:{_NUMBER_TOKEN})\b", re.IGNORECASE)
 EMBEDDED_EXPLICIT_CHAPTER_RE = _EMBEDDED_LABEL_NUMBER_RE
 STANDALONE_CHAPTER_RE = _STANDALONE_LABEL_RE
 # Number words only after a label; a numeral only alone or before a delimiter.

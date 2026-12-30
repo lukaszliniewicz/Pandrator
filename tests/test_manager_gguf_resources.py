@@ -57,9 +57,7 @@ def _resource_metadata(
         _metadata_entry(
             _RESOURCE_DATA,
             9,
-            _U32.pack(subtypes.get(_RESOURCE_DATA, 0))
-            + _U64.pack(len(data))
-            + data,
+            _U32.pack(subtypes.get(_RESOURCE_DATA, 0)) + _U64.pack(len(data)) + data,
         ),
     ]
 
@@ -334,7 +332,15 @@ def test_symlink_destination_is_never_followed_or_replaced(tmp_path):
         {"names": ["../escape.bin", "vocab.tsv"]},
         {"alignment": 24},
     ],
-    ids=["version", "array-type", "nonmonotone-offsets", "wrong-final-offset", "duplicate-name", "unsafe-name", "alignment"],
+    ids=[
+        "version",
+        "array-type",
+        "nonmonotone-offsets",
+        "wrong-final-offset",
+        "duplicate-name",
+        "unsafe-name",
+        "alignment",
+    ],
 )
 def test_malformed_gguf_is_rejected_without_publishing(tmp_path, fixture_options):
     source = tmp_path / "malformed.gguf"

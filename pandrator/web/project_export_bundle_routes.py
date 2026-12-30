@@ -119,7 +119,10 @@ def register_project_export_bundle_routes(app, context) -> None:
             )
             with services.database.snapshot_session() as db:
                 bundles.operations.require_export_operation_access(
-                    db, operation_id, principal, target,
+                    db,
+                    operation_id,
+                    principal,
+                    target,
                     ProjectAction.RUN if model else ProjectAction.READ,
                     write=model is not None,
                 )

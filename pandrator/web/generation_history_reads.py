@@ -44,9 +44,19 @@ from .repair_continuation import (
 )
 
 COMPACT_ASSEMBLY_FIELDS = (
-    "id", "session_id", "generation_run_id", "audio_version_side", "job_id",
-    "artifact_id", "status", "progress", "progress_detail", "settings_hash",
-    "error_message", "created_at", "updated_at",
+    "id",
+    "session_id",
+    "generation_run_id",
+    "audio_version_side",
+    "job_id",
+    "artifact_id",
+    "status",
+    "progress",
+    "progress_detail",
+    "settings_hash",
+    "error_message",
+    "created_at",
+    "updated_at",
 )
 # The only run-snapshot keys the history payload path reads: the label, the
 # repair and regroup markers and the second-pass selection. The compact list
@@ -56,9 +66,14 @@ COMPACT_ASSEMBLY_FIELDS = (
 # `passage_regroup.select_second_pass`; a key any of them starts to read must
 # be added here, or the compact view diverges from the full one.
 COMPACT_RUN_SNAPSHOT_KEYS = (
-    "tts", "rvc", "selected_segment_override", "audio",
-    "generation_selection_scope", "completes_generation_run_id",
-    EARLY_REPAIR_MARKER_KEY, REGROUP_MARKER_KEY,
+    "tts",
+    "rvc",
+    "selected_segment_override",
+    "audio",
+    "generation_selection_scope",
+    "completes_generation_run_id",
+    EARLY_REPAIR_MARKER_KEY,
+    REGROUP_MARKER_KEY,
 )
 
 
@@ -278,6 +293,7 @@ def project_generation_run(payload: dict[str, Any], *, view: str = "full") -> di
             }
             if labels:
                 result["speech_settings"] = labels
+
     # Assembly settings contain the full pinned take manifest. Removing only
     # the run snapshot leaves that manifest duplicated in every compact run.
     def assembly_summary(value: Any) -> Any:
@@ -362,30 +378,21 @@ class GenerationHistoryReader:
             tts.get("voice") or tts.get("voice_name"),
         ):
             normalized = str(value or "").strip()
-            if normalized and normalized.lower() not in {
-                item.lower() for item in details
-            }:
+            if normalized and normalized.lower() not in {item.lower() for item in details}:
                 details.append(normalized)
         if run.operation == "rvc":
             model = str(rvc.get("model") or rvc.get("rvc_model") or "").strip()
             details.append(f"RVC {model}".strip())
         if not details:
             details.append("Speech generation")
-        sequence = (
-            display_sequence
-            if display_sequence is not None
-            else run.sequence_number
-        )
+        sequence = display_sequence if display_sequence is not None else run.sequence_number
         return f"Run {sequence}: " + " · ".join(details)
 
     @staticmethod
     def _run_history_active(run: GenerationRun, job: Job | None) -> bool:
         return bool(
             run.status in {"queued", "running", "pausing", "pause_requested", "cancel_requested"}
-            or (
-                job is not None
-                and job.status in {"queued", "running", "cancel_requested"}
-            )
+            or (job is not None and job.status in {"queued", "running", "cancel_requested"})
         )
 
     @staticmethod
@@ -408,11 +415,7 @@ class GenerationHistoryReader:
             return False
         if getattr(root_job, "kind", None) != "generation.run":
             return False
-        payload = (
-            root_job.payload_json
-            if isinstance(root_job.payload_json, dict)
-            else {}
-        )
+        payload = root_job.payload_json if isinstance(root_job.payload_json, dict) else {}
         if str(payload.get("generation_run_id") or "") != str(root.id):
             return False
         repair_order = GenerationHistoryReader._job_attempt_order(repair_job)
@@ -430,9 +433,7 @@ class GenerationHistoryReader:
         children = history.repair_children
         if repair_job is not None:
             return tuple(
-                child
-                for child in children
-                if getattr(child, "job_id", None) == repair_job.id
+                child for child in children if getattr(child, "job_id", None) == repair_job.id
             )
         if root_job is None:
             return children
@@ -440,19 +441,13 @@ class GenerationHistoryReader:
         if governing_id is None:
             return children
         matching = tuple(
-            child
-            for child in children
-            if getattr(child, "job_id", None) == governing_id
+            child for child in children if getattr(child, "job_id", None) == governing_id
         )
         if matching:
             return matching
         # Legacy inline repairs may not have stamped a job ID. Do not fall
         # back to children owned by an earlier, superseded repair job.
-        return tuple(
-            child
-            for child in children
-            if getattr(child, "job_id", None) is None
-        )
+        return tuple(child for child in children if getattr(child, "job_id", None) is None)
 
     def _run_history_context(
         self,
@@ -508,10 +503,7 @@ class GenerationHistoryReader:
             session.scalars(
                 select(Job).where(
                     Job.id.in_(job_ids)
-                    | (
-                        (Job.session_id == session_id)
-                        & (Job.kind == "generation.repair-existing")
-                    )
+                    | ((Job.session_id == session_id) & (Job.kind == "generation.repair-existing"))
                 )
             ).all()
         )
@@ -520,11 +512,7 @@ class GenerationHistoryReader:
         for repair_job in jobs:
             if repair_job.kind != "generation.repair-existing":
                 continue
-            payload = (
-                repair_job.payload_json
-                if isinstance(repair_job.payload_json, dict)
-                else {}
-            )
+            payload = repair_job.payload_json if isinstance(repair_job.payload_json, dict) else {}
             root_id = str(payload.get("generation_run_id") or "")
             if root_id:
                 repair_jobs_by_root.setdefault(root_id, []).append(repair_job)
@@ -559,20 +547,29 @@ class GenerationHistoryReader:
             ranked_assemblies = (
                 select(
                     OutputAssembly.id,
-                    func.row_number().over(
-                        partition_by=(OutputAssembly.generation_run_id, func.coalesce(OutputAssembly.settings_json["audio_version_side"].as_string(), "after")),
+                    func.row_number()
+                    .over(
+                        partition_by=(
+                            OutputAssembly.generation_run_id,
+                            func.coalesce(
+                                OutputAssembly.settings_json["audio_version_side"].as_string(),
+                                "after",
+                            ),
+                        ),
                         order_by=OutputAssembly.created_at.desc(),
-                    ).label("position"),
+                    )
+                    .label("position"),
                 )
                 .where(OutputAssembly.generation_run_id.in_(output_run_ids))
                 .subquery()
             )
             assemblies_query = (
                 select(OutputAssembly)
-                .where(OutputAssembly.id.in_(
-                    select(ranked_assemblies.c.id)
-                    .where(ranked_assemblies.c.position == 1)
-                ))
+                .where(
+                    OutputAssembly.id.in_(
+                        select(ranked_assemblies.c.id).where(ranked_assemblies.c.position == 1)
+                    )
+                )
                 .order_by(OutputAssembly.created_at.desc())
             )
             assemblies = (
@@ -585,7 +582,9 @@ class GenerationHistoryReader:
         for assembly in assemblies:
             if assembly.generation_run_id is not None:
                 assembly_by_run_id.setdefault(assembly.generation_run_id, assembly)
-                assembly_versions_by_run_id.setdefault(assembly.generation_run_id, {})[(assembly.settings_json or {}).get("audio_version_side", "after")] = assembly
+                assembly_versions_by_run_id.setdefault(assembly.generation_run_id, {})[
+                    (assembly.settings_json or {}).get("audio_version_side", "after")
+                ] = assembly
 
         assembly_job_ids = {
             assembly.job_id
@@ -593,9 +592,7 @@ class GenerationHistoryReader:
             if assembly.job_id and assembly.job_id not in job_by_id
         }
         if assembly_job_ids:
-            assembly_jobs = session.scalars(
-                select(Job).where(Job.id.in_(assembly_job_ids))
-            ).all()
+            assembly_jobs = session.scalars(select(Job).where(Job.id.in_(assembly_job_ids))).all()
             job_by_id.update((job.id, job) for job in assembly_jobs)
 
         take_counts: dict[str, int] = {}
@@ -614,9 +611,7 @@ class GenerationHistoryReader:
         if output_run_ids:
             usage_events = list(
                 session.scalars(
-                    select(UsageEvent).where(
-                        UsageEvent.generation_run_id.in_(output_run_ids)
-                    )
+                    select(UsageEvent).where(UsageEvent.generation_run_id.in_(output_run_ids))
                 ).all()
             )
             for event in usage_events:
@@ -657,9 +652,7 @@ class GenerationHistoryReader:
                 str(item.id),
             )
         )
-        return {
-            run.id: index for index, run in enumerate(visible_runs, start=1)
-        }
+        return {run.id: index for index, run in enumerate(visible_runs, start=1)}
 
     @staticmethod
     def _history_index(
@@ -746,8 +739,7 @@ class GenerationHistoryReader:
                 (
                     candidate
                     for candidate in index_runs
-                    if candidate.output_generation_run_id
-                    and candidate.status in _WORKING
+                    if candidate.output_generation_run_id and candidate.status in _WORKING
                 ),
                 None,
             )
@@ -765,8 +757,7 @@ class GenerationHistoryReader:
             selected = index_runs
             if not include_repairs:
                 selected = [
-                    run for run in selected
-                    if not histories[run.id].is_repair_child(run.id)
+                    run for run in selected if not histories[run.id].is_repair_child(run.id)
                 ]
             if limit is not None and not narrow:
                 # A full run can hold a large snapshot, so the limit is exact:
@@ -797,15 +788,11 @@ class GenerationHistoryReader:
                 roots = [run.id for run in selected if root_ids[run.id] == run.id]
                 chosen = set(roots[:limit])
                 # Work on an old recording is shown while it goes on.
-                chosen.update(
-                    root_ids[run.id] for run in index_runs
-                    if run.status in _WORKING
-                )
+                chosen.update(root_ids[run.id] for run in index_runs if run.status in _WORKING)
                 selected = [run for run in index_runs if root_ids[run.id] in chosen]
                 if not include_repairs:
                     selected = [
-                        run for run in selected
-                        if not histories[run.id].is_repair_child(run.id)
+                        run for run in selected if not histories[run.id].is_repair_child(run.id)
                     ]
         if not selected:
             return None, []
@@ -839,9 +826,7 @@ class GenerationHistoryReader:
             if narrow
             else list(session.scalars(hydrate_query).all())
         )
-        context = self._run_history_context(
-            session, session_id, runs=hydrated, narrow=narrow
-        )
+        context = self._run_history_context(session, session_id, runs=hydrated, narrow=narrow)
         context["visible_sequences"] = self._visible_run_sequences(index_runs, histories)
         return context, [context["runs_by_id"][run.id] for run in selected]
 
@@ -852,7 +837,10 @@ class GenerationHistoryReader:
     ) -> set[str]:
         logical_ids = {history.root.id}
         logical_ids.update(child.id for child in history.repair_children)
-        plan_ids = {history.root.plan_revision_id, *(child.plan_revision_id for child in history.repair_children)}
+        plan_ids = {
+            history.root.plan_revision_id,
+            *(child.plan_revision_id for child in history.repair_children),
+        }
         for run in runs:
             if run.output_generation_run_id in logical_ids and run.plan_revision_id in plan_ids:
                 logical_ids.add(run.id)
@@ -887,7 +875,9 @@ class GenerationHistoryReader:
         )
         governing_job = repair_job or root_job
         job_active = governing_job is not None and governing_job.status in {
-            "queued", "running", "cancel_requested"
+            "queued",
+            "running",
+            "cancel_requested",
         }
         # A crashed/stopped job can leave a child queued or an outcome pending.
         # Such leftovers must not keep the logical run "repairing" forever.
@@ -896,8 +886,7 @@ class GenerationHistoryReader:
         ):
             return "failed", False
         if root.status in {"canceled", "stopped", "paused"} or (
-            governing_job is not None
-            and governing_job.status in {"canceled", "interrupted"}
+            governing_job is not None and governing_job.status in {"canceled", "interrupted"}
         ):
             return "stopped", False
         if repair_job is not None and job_active:
@@ -905,8 +894,7 @@ class GenerationHistoryReader:
             # stages the first child; progress may legitimately still be zero.
             return "running", True
         active_child = any(
-            GenerationHistoryReader._run_history_active(child, None)
-            for child in attempt_children
+            GenerationHistoryReader._run_history_active(child, None) for child in attempt_children
         )
         if (active_child and (governing_job is None or job_active)) or (
             governing_job is not None
@@ -916,17 +904,10 @@ class GenerationHistoryReader:
             return "running", True
 
         outcomes = {
-            str(
-                history.repair_operations.get(str(child.id), {}).get(
-                    "repair_status"
-                )
-                or ""
-            )
+            str(history.repair_operations.get(str(child.id), {}).get("repair_status") or "")
             for child in attempt_children
         }
-        if "failed" in outcomes or any(
-            child.status == "failed" for child in attempt_children
-        ):
+        if "failed" in outcomes or any(child.status == "failed" for child in attempt_children):
             return "failed", False
         if "stopped" in outcomes or any(
             child.status in {"canceled", "stopped"} for child in attempt_children
@@ -946,15 +927,11 @@ class GenerationHistoryReader:
         repair_job: Job | None = None,
         continuable: bool = False,
     ) -> tuple[dict[str, Any], bool]:
-        status, active = self._timing_repair_status(
-            root, history, root_job, repair_job
-        )
+        status, active = self._timing_repair_status(root, history, root_job, repair_job)
         receipt_job = repair_job or root_job
         # A workflow continuation stores the generation stage's result inside
         # its own receipt, so read the counters where that job put them.
-        receipt = pass_receipt(
-            receipt_job.result_json if receipt_job is not None else None
-        )
+        receipt = pass_receipt(receipt_job.result_json if receipt_job is not None else None)
         # A post-run repair job owns its own evidence. The root job's receipt
         # belongs to the inline first-pass, so borrowing it while the repair
         # has not written anything would report someone else's progress.
@@ -972,17 +949,12 @@ class GenerationHistoryReader:
         checked = _count(receipt.get("repair_checked_blocks"))
         candidates = _count(receipt.get("repair_candidate_blocks"))
         attempt_statuses = [
-            str(
-                history.repair_operations.get(str(child.id), {}).get("repair_status")
-                or ""
-            )
+            str(history.repair_operations.get(str(child.id), {}).get("repair_status") or "")
             for child in attempt_children
         ]
         attempt_applied = sum(1 for value in attempt_statuses if value == "applied")
         rejected_attempts = sum(
-            1
-            for value in attempt_statuses
-            if value in {"not_applied", "failed", "stopped"}
+            1 for value in attempt_statuses if value in {"not_applied", "failed", "stopped"}
         )
         repaired = _count(receipt.get("repaired_blocks"))
         if "repaired_blocks" not in receipt:
@@ -1017,22 +989,13 @@ class GenerationHistoryReader:
                 # unrecognised semantic context from a completed pass.
                 status = "skipped"
                 skip_reason = str(next(iter(rejections)))
-            elif (
-                pass_completed is False
-                or inspection_failed
-                or stopped_without_completion
-            ):
+            elif pass_completed is False or inspection_failed or stopped_without_completion:
                 # Some blocks were checked but the pass never reached the end.
                 status = "partial"
             elif repaired > 0 and (attempted > repaired or rejections):
                 status = "partial"
             elif checked > 0 and repaired == 0:
-                if (
-                    candidates > 0
-                    or attempted > 0
-                    or rejected_attempts > 0
-                    or rejections
-                ):
+                if candidates > 0 or attempted > 0 or rejected_attempts > 0 or rejections:
                     # At least one inspected block was a repair candidate, but
                     # none was applied. That is a rejected attempt, not proof
                     # that no split was needed.
@@ -1046,10 +1009,7 @@ class GenerationHistoryReader:
             # The repair is still running with nothing written yet: it has not
             # completed the pass, and no counter may claim it inspected blocks.
             reported_pass_completed = False
-        if (
-            not isinstance(reported_pass_completed, bool)
-            and regroup_outcome is not None
-        ):
+        if not isinstance(reported_pass_completed, bool) and regroup_outcome is not None:
             # Regroup has no repair_completed; its own flag is the equivalent
             # evidence, and False means the pass stopped before every group.
             reported_pass_completed = regroup_outcome.completed
@@ -1210,9 +1170,7 @@ class GenerationHistoryReader:
             # One run's payload reads only the runs it needs. The narrow loader
             # is not used: those rows are hydrated in full, exactly as the
             # whole-history context loads them.
-            context, _ = self._selected_run_context(
-                session, run.session_id, run_ids=[run.id]
-            )
+            context, _ = self._selected_run_context(session, run.session_id, run_ids=[run.id])
             if context is None:
                 # The run is not in this session's index; read the history as
                 # before rather than inventing a context for it.
@@ -1233,9 +1191,7 @@ class GenerationHistoryReader:
         )
         output_run_id = output_run.id if output_run is not None else run.id
         label_run = output_run or run
-        visible_sequence = context["visible_sequences"].get(
-            label_run.id, label_run.sequence_number
-        )
+        visible_sequence = context["visible_sequences"].get(label_run.id, label_run.sequence_number)
         repair_number = None
         parent_label = None
         label_history = context["histories"].get(label_run.id, history)
@@ -1294,11 +1250,7 @@ class GenerationHistoryReader:
             ),
             "job_id": run.job_id,
             "status": run.status,
-            "progress": 1.0
-            if run.status == "completed"
-            else float(job.progress)
-            if job
-            else 0.0,
+            "progress": 1.0 if run.status == "completed" else float(job.progress) if job else 0.0,
             "pause_requested": run.pause_requested,
             "cancel_requested": run.cancel_requested,
             "resume_source_on_completion": run.resume_source_on_completion,
@@ -1328,25 +1280,38 @@ class GenerationHistoryReader:
         if version is not None:
             payload["audio_version"] = version
             payload["audio_version_assemblies"] = {
-                side: {key: value for key, value in self._assembly_payload(
-                    record, context["jobs_by_id"].get(record.job_id) if record.job_id else None
-                ).items() if key != "settings"}
+                side: {
+                    key: value
+                    for key, value in self._assembly_payload(
+                        record, context["jobs_by_id"].get(record.job_id) if record.job_id else None
+                    ).items()
+                    if key != "settings"
+                }
                 for side, record in context["assembly_versions_by_run_id"].get(run.id, {}).items()
             }
             if payload["assembly"]:
-                payload["assembly"] = {key: value for key, value in payload["assembly"].items() if key != "settings"}
+                payload["assembly"] = {
+                    key: value for key, value in payload["assembly"].items() if key != "settings"
+                }
             names = ", ".join(item["label"] for item in version["selectors"])
-            service = str((snapshot.get("tts") or {}).get("model") or (snapshot.get("tts") or {}).get("service") or "")
+            service = str(
+                (snapshot.get("tts") or {}).get("model")
+                or (snapshot.get("tts") or {}).get("service")
+                or ""
+            )
             count = version["target_count"]
             unit = "segment" if count == 1 else "segments"
-            payload["label"] = f"Recast {names} · {count} {unit}" + (f" · {service}" if service else "")
+            payload["label"] = f"Recast {names} · {count} {unit}" + (
+                f" · {service}" if service else ""
+            )
             payload["take_count"] = version["generated_count"]
 
         # A stale recording may be waiting for its replacement, rather than
         # being stuck in synthesis. Expose queue state without changing takes.
         payload["queued_segment_ids"] = (
             list((job.payload_json or {}).get("segment_ids") or [])
-            if job is not None and job.status == "queued" else []
+            if job is not None and job.status == "queued"
+            else []
         )
         payload["waiting_for_job"] = None
         if job is not None and job.status == "queued":
@@ -1361,9 +1326,7 @@ class GenerationHistoryReader:
                     "progress_detail": blocker.progress_detail,
                 }
 
-        is_original_root = (
-            run.output_generation_run_id is None and history.root.id == run.id
-        )
+        is_original_root = run.output_generation_run_id is None and history.root.id == run.id
         timing_repair = None
         repair_active = False
         repair_jobs = context["repair_jobs_by_root"].get(run.id, ())
@@ -1389,11 +1352,15 @@ class GenerationHistoryReader:
             # the original synthesis job did not run a second pass itself.
             second_pass = "repair"
         else:
-            second_pass = None if version is not None else select_second_pass(
-                snapshot,
-                operation=str(run.operation or ""),
-                has_selected_ids=selection_is_partial(snapshot, None),
-                workflow_kind=str(context["workflow_kind"] or ""),
+            second_pass = (
+                None
+                if version is not None
+                else select_second_pass(
+                    snapshot,
+                    operation=str(run.operation or ""),
+                    has_selected_ids=selection_is_partial(snapshot, None),
+                    workflow_kind=str(context["workflow_kind"] or ""),
+                )
             )
         # A historical completed run predating a repair-policy change must
         # not retrospectively claim that a newly eligible pass actually ran.
@@ -1441,10 +1408,7 @@ class GenerationHistoryReader:
             and job is not None
             and job.status in {"succeeded", "failed", "canceled"}
         )
-        if (
-            is_original_root
-            and (history.repair_children or repair_enabled or regroup_receipt)
-        ):
+        if is_original_root and (history.repair_children or repair_enabled or regroup_receipt):
             timing_repair, repair_active = self._timing_repair_payload(
                 context,
                 history,
@@ -1485,14 +1449,10 @@ class GenerationHistoryReader:
             if is_original_root and version is None and timing_repair is None
             else None
         )
-        payload["second_pass_skipped"], payload["second_pass_skip_reason"] = (
-            skipped or (None, None)
-        )
+        payload["second_pass_skipped"], payload["second_pass_skip_reason"] = skipped or (None, None)
         # The interrupted run whose missing passages this one voiced.
         payload["completes_generation_run_id"] = snapshot.get(COMPLETES_RUN_KEY)
-        payload["result_generation_run_id"] = (
-            history.result.id if is_original_root else run.id
-        )
+        payload["result_generation_run_id"] = history.result.id if is_original_root else run.id
         return payload
 
     def repair_result(self, session: Session, run: GenerationRun) -> str:
@@ -1579,7 +1539,10 @@ class GenerationHistoryReader:
             with self.database.snapshot_session() as session:
                 require_current_session_access(session, session_id)
                 context, runs = self._selected_run_context(
-                    session, session_id, include_repairs=include_repairs, limit=limit,
+                    session,
+                    session_id,
+                    include_repairs=include_repairs,
+                    limit=limit,
                     narrow=narrow,
                 )
                 if context is None:
@@ -1595,8 +1558,7 @@ class GenerationHistoryReader:
             runs = context["runs"]
             if not include_repairs:
                 runs = [
-                    run for run in runs
-                    if not context["histories"][run.id].is_repair_child(run.id)
+                    run for run in runs if not context["histories"][run.id].is_repair_child(run.id)
                 ]
             usage_cache = {}
             return [

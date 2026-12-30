@@ -39,12 +39,9 @@ SOURCE_PASSAGE_DESCRIPTIONS: dict[str, str] = {
         "relation min<=preferred enforced."
     ),
     "preferred_chars": (
-        "Soft preferred passage length in characters. "
-        "Lengths are preferences, never forced cuts."
+        "Soft preferred passage length in characters. Lengths are preferences, never forced cuts."
     ),
-    "sentence_lookahead_chars": (
-        "Sentence fit window beyond preferred_chars."
-    ),
+    "sentence_lookahead_chars": ("Sentence fit window beyond preferred_chars."),
     "cue_join_gap_ms": (
         "Ordinary guarded joining allowance in milliseconds. Verified "
         "unfinished same-speaker phrases may bridge gaps up to this; bounded "
@@ -54,8 +51,7 @@ SOURCE_PASSAGE_DESCRIPTIONS: dict[str, str] = {
         "ordinary gap."
     ),
     "diagnostic_span_ms": (
-        "Diagnostic span in milliseconds. Flags span_preference_exceeded "
-        "only; never a hard cap."
+        "Diagnostic span in milliseconds. Flags span_preference_exceeded only; never a hard cap."
     ),
 }
 

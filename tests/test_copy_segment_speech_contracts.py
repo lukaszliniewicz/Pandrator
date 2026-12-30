@@ -71,11 +71,13 @@ def _rows(*, pinned: bool = False, authored_columns: bool = True) -> dict[str, A
     if authored_columns:
         segment["voice_id"] = "retired-library-row"
         segment["voice"] = "Old authored label"
-    rows["session_settings"] = [{
-        "session_id": _SESSION_ID,
-        "section": "tts",
-        "value_json": {"service": "audio_cpp", "model": MODEL, "voice": "unused"},
-    }]
+    rows["session_settings"] = [
+        {
+            "session_id": _SESSION_ID,
+            "section": "tts",
+            "value_json": {"service": "audio_cpp", "model": MODEL, "voice": "unused"},
+        }
+    ]
     rows["project_speech_references"] = [_reference_row(pinned=pinned)]
     rows["artifact_edges"] = []
     if pinned:
@@ -84,33 +86,37 @@ def _rows(*, pinned: bool = False, authored_columns: bool = True) -> dict[str, A
             "project_id": _PROJECT_ID,
             "session_id": _SESSION_ID,
         }
-        rows["artifacts"].extend([
+        rows["artifacts"].extend(
+            [
+                {
+                    "id": _PIN_ID,
+                    "state": "current",
+                    "kind": "speech_voice_snapshot",
+                    "role": "speech_input",
+                    "mime_type": "application/json",
+                    "size_bytes": 16,
+                    "content_hash": _PIN_HASH,
+                    **owner,
+                },
+                {
+                    "id": _AUDIO_ID,
+                    "state": "current",
+                    "kind": "audio",
+                    "role": "speech_reference_audio",
+                    "mime_type": "audio/wav",
+                    "size_bytes": 32,
+                    "content_hash": "b" * 64,
+                    **owner,
+                },
+            ]
+        )
+        rows["artifact_edges"].append(
             {
-                "id": _PIN_ID,
-                "state": "current",
-                "kind": "speech_voice_snapshot",
-                "role": "speech_input",
-                "mime_type": "application/json",
-                "size_bytes": 16,
-                "content_hash": _PIN_HASH,
-                **owner,
-            },
-            {
-                "id": _AUDIO_ID,
-                "state": "current",
-                "kind": "audio",
-                "role": "speech_reference_audio",
-                "mime_type": "audio/wav",
-                "size_bytes": 32,
-                "content_hash": "b" * 64,
-                **owner,
-            },
-        ])
-        rows["artifact_edges"].append({
-            "parent_artifact_id": _AUDIO_ID,
-            "child_artifact_id": _PIN_ID,
-            "relation": "speech_reference",
-        })
+                "parent_artifact_id": _AUDIO_ID,
+                "child_artifact_id": _PIN_ID,
+                "relation": "speech_reference",
+            }
+        )
     references = segment_copy_references(rows)
     rows["speech_plan_reviews"][0]["content_hash"] = speech_plan_signature(
         [segment], references=references
@@ -168,14 +174,16 @@ def test_current_segment_choice_freezes_as_saved_reference_and_clears_live_voice
         allow_segment_references=True,
     )
     mapped_references = {
-        identities[segment_id]: reference
-        for segment_id, reference in references.items()
+        identities[segment_id]: reference for segment_id, reference in references.items()
     }
     assert remapped["speech_plan_reviews"][0]["content_hash"] == speech_plan_signature(
         remapped["generation_segments"],
         references=mapped_references,
     )
-    assert remapped["speech_plan_reviews"][0]["content_hash"] != frozen["speech_plan_reviews"][0]["content_hash"]
+    assert (
+        remapped["speech_plan_reviews"][0]["content_hash"]
+        != frozen["speech_plan_reviews"][0]["content_hash"]
+    )
 
 
 def test_segment_references_are_optional_and_old_no_reference_codec_stays_identical():
@@ -283,14 +291,18 @@ def test_saved_reference_signature_matches_runtime_identity_and_survives_identit
     payload["voice_id"] = stored.selector.get("voice_id")
     payload["voice"] = stored.selector.get("voice") or None
     actual = speech_plan_signature([segment], references=references)
-    assert actual == "v2:" + stable_hash([[
-        segment["ordinal"],
-        block_content_hash(segment),
-        segment["removed"],
-        payload["voice"],
-        payload["voice_id"],
-        payload["_speech_reference"],
-    ]])
+    assert actual == "v2:" + stable_hash(
+        [
+            [
+                segment["ordinal"],
+                block_content_hash(segment),
+                segment["removed"],
+                payload["voice"],
+                payload["voice_id"],
+                payload["_speech_reference"],
+            ]
+        ]
+    )
     assert actual != speech_plan_signature([segment])
     # The format a review written before the upgrade was hashed in.
     assert legacy_speech_plan_signature([segment], references=references) == stable_hash([payload])

@@ -224,9 +224,7 @@ def run_media_process(
         stderr = stderr_file.read().decode("utf-8", errors="replace")
         result = MediaProcessResult(process.returncode or 0, stdout, stderr)
         if result.returncode:
-            detail = (
-                without_ffmpeg_banner(stderr)[-4000:] or "No diagnostic output was produced."
-            )
+            detail = without_ffmpeg_banner(stderr)[-4000:] or "No diagnostic output was produced."
             raise MediaProcessError(
                 f"{Path(normalized[0]).name or normalized[0]} exited with code "
                 f"{result.returncode}: {detail}"
@@ -341,9 +339,7 @@ def probe_media_timeline(
         stream = streams[0] if isinstance(streams, list) and streams else {}
         format_payload = payload.get("format") if isinstance(payload, dict) else {}
         has_video = bool(stream) and not (stream.get("disposition") or {}).get("attached_pic")
-        duration_seconds = (
-            _positive_float(stream.get("duration")) if has_video else 0.0
-        )
+        duration_seconds = _positive_float(stream.get("duration")) if has_video else 0.0
         if not duration_seconds and isinstance(format_payload, dict):
             duration_seconds = _positive_float(format_payload.get("duration"))
         average_rate = _rational_fps(stream.get("avg_frame_rate")) if has_video else None
@@ -367,9 +363,7 @@ def probe_media_timeline(
             cancel_event=cancel_event,
         )
         return MediaTimelineInfo(audio.duration_ms, frame_rate, False)
-    return MediaTimelineInfo(
-        max(1, int(round(duration_seconds * 1000))), frame_rate, variable
-    )
+    return MediaTimelineInfo(max(1, int(round(duration_seconds * 1000))), frame_rate, variable)
 
 
 def find_first_audible_seconds(

@@ -37,9 +37,7 @@ def _run(
         status=status,
         sequence_number=sequence_number,
         created_at=datetime(2026, 1, 1, tzinfo=timezone.utc),
-        settings_snapshot_json=(
-            {"early_repair_parent_run_id": marker} if marker else {}
-        ),
+        settings_snapshot_json=({"early_repair_parent_run_id": marker} if marker else {}),
     )
 
 
@@ -57,11 +55,15 @@ def _revision(run, *, repair_status: str = "applied", source: str | None = None)
 class GenerationRunHistoryProjectionTests(unittest.TestCase):
     def test_compact_run_omits_nested_manifests_without_changing_full_history(self):
         assembly = {
-            "id": "assembly", "artifact_id": "audio", "status": "completed",
-            "settings_hash": "hash", "settings": {"takes": [{"id": "take"}]},
+            "id": "assembly",
+            "artifact_id": "audio",
+            "status": "completed",
+            "settings_hash": "hash",
+            "settings": {"takes": [{"id": "take"}]},
         }
         original = {
-            "id": "run", "settings_snapshot": {"tts": {"voice": "Narrator"}},
+            "id": "run",
+            "settings_snapshot": {"tts": {"voice": "Narrator"}},
             "assembly": assembly,
             "audio_version_assemblies": {"before": deepcopy(assembly)},
         }
@@ -126,13 +128,9 @@ class GenerationRunHistoryProjectionTests(unittest.TestCase):
             rejected.plan_revision_id: _revision(
                 rejected, repair_status="not_applied", source=root.id
             ),
-            failed.plan_revision_id: _revision(
-                failed, repair_status="applied", source=root.id
-            ),
+            failed.plan_revision_id: _revision(failed, repair_status="applied", source=root.id),
         }
-        histories = build_generation_run_history(
-            [root, first, rejected, failed], revisions
-        )
+        histories = build_generation_run_history([root, first, rejected, failed], revisions)
 
         history = histories[root.id]
         self.assertEqual(
@@ -242,14 +240,10 @@ class GenerationRunHistoryProjectionTests(unittest.TestCase):
         )
         raw = list_generation_runs(
             runtime,
-            ListGenerationRunsInput(
-                session_id="session-1", limit=2, include_repairs=True
-            ),
+            ListGenerationRunsInput(session_id="session-1", limit=2, include_repairs=True),
         )
         self.assertEqual(["root", "manual"], [item["id"] for item in default["items"]])
-        self.assertEqual(
-            ["repair-133", "repair-132"], [item["id"] for item in raw["items"]]
-        )
+        self.assertEqual(["repair-133", "repair-132"], [item["id"] for item in raw["items"]])
         self.assertEqual(
             [
                 ("session-1", {"limit": 2, "include_repairs": False, "view": "compact"}),

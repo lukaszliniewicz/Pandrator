@@ -26,9 +26,7 @@ def _layout(sql: str) -> str:
     """One line without double quotes; what stands in single quotes stays as it is."""
     literals = _LITERAL.findall(sql)
     parts = [" ".join(part.replace('"', "").split()) for part in _LITERAL.split(sql)]
-    return "".join(
-        part + literal for part, literal in zip(parts, [*literals, ""], strict=True)
-    )
+    return "".join(part + literal for part, literal in zip(parts, [*literals, ""], strict=True))
 
 
 def _in_brackets(keyword: str, sql: str) -> list[str]:

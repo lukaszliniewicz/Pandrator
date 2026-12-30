@@ -15,9 +15,7 @@ class AudioCppParameterTests(unittest.TestCase):
                 self.assertNotIn("reference_text", parameters)
                 self.assertNotIn("voice_id", parameters)
                 for descriptor in parameters.values():
-                    self.assertIn(
-                        descriptor["type"], {"integer", "number", "boolean", "string"}
-                    )
+                    self.assertIn(descriptor["type"], {"integer", "number", "boolean", "string"})
 
     def test_selected_model_settings_are_authoritative_and_isolated(self):
         endpoint = {"model_catalog": tts_provider_profiles.AUDIO_CPP_MODEL_CATALOG}
@@ -75,9 +73,7 @@ class AudioCppParameterTests(unittest.TestCase):
                 self.assertNotIn("voice", payload)
                 self.assertNotIn("voice_ref", payload)
                 self.assertEqual("Hello", payload["input"])
-                self.assertEqual(
-                    "Warm baritone with a Scottish accent.", payload["instructions"]
-                )
+                self.assertEqual("Warm baritone with a Scottish accent.", payload["instructions"])
                 self.assertEqual(123, payload["seed"])
                 audio_cpp_options = speed_settings.get("audio_cpp_options")
                 if isinstance(audio_cpp_options, dict) and "top_p" in audio_cpp_options:
@@ -139,9 +135,7 @@ class AudioCppParameterTests(unittest.TestCase):
                         "type": "base64",
                         "data": "data:audio/wav;base64,ZmFrZQ==",
                     }
-                payload = tts_handler._build_audio_cpp_audio_payload(
-                    "Hello", settings, endpoint
-                )
+                payload = tts_handler._build_audio_cpp_audio_payload("Hello", settings, endpoint)
                 for key, expected in representative.get(model["family"], {}).items():
                     self.assertEqual(expected, payload.get("options", {}).get(key))
 
@@ -245,16 +239,22 @@ class AudioCppParameterTests(unittest.TestCase):
             first["audio_cpp_model_settings"],
         )
 
-
     def test_empty_selected_model_options_suppress_legacy_identity_settings(self):
         model = "qwen3_tts_1_7b_base_q8_0"
         identities = []
         for temperature in (0.2, 0.9):
-            identities.append(_material_settings({"tts": {
-                "service": "audio_cpp", "model": model,
-                "audio_cpp_model_settings": {model: {}},
-                "audio_cpp_temperature": temperature,
-                "audio_cpp_options": {"top_p": temperature},
-            }}))
+            identities.append(
+                _material_settings(
+                    {
+                        "tts": {
+                            "service": "audio_cpp",
+                            "model": model,
+                            "audio_cpp_model_settings": {model: {}},
+                            "audio_cpp_temperature": temperature,
+                            "audio_cpp_options": {"top_p": temperature},
+                        }
+                    }
+                )
+            )
         self.assertEqual(identities[0], identities[1])
         self.assertEqual({model: {}}, identities[0]["audio_cpp_model_settings"])

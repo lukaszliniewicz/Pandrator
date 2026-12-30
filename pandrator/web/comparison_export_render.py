@@ -68,11 +68,25 @@ def _require_worker_claim(session, payload: dict[str, Any], cancel_event: thread
         return
     job_id = str(payload.get("_job_id") or "")
     generation = payload.get("_lease_generation")
-    job = session.execute(select(
-        Job.id, Job.kind, Job.session_id, Job.status, Job.lease_owner,
-        Job.lease_generation, Job.lease_expires_at,
-    ).where(Job.id == job_id, Job.kind == COMPARISON_EXPORT_JOB_KIND,
-            Job.session_id == payload.get("session_id"))).one_or_none() if job_id else None
+    job = (
+        session.execute(
+            select(
+                Job.id,
+                Job.kind,
+                Job.session_id,
+                Job.status,
+                Job.lease_owner,
+                Job.lease_generation,
+                Job.lease_expires_at,
+            ).where(
+                Job.id == job_id,
+                Job.kind == COMPARISON_EXPORT_JOB_KIND,
+                Job.session_id == payload.get("session_id"),
+            )
+        ).one_or_none()
+        if job_id
+        else None
+    )
     if (
         not job_id
         or generation is None
@@ -86,22 +100,31 @@ def _require_worker_claim(session, payload: dict[str, Any], cancel_event: thread
         or job.lease_generation != generation
         or job.lease_expires_at is None
     ):
-        raise InterruptedError("Comparison export was canceled or its worker lease is no longer current.")
-    if session.scalar(select(Job.payload_json).where(Job.id == job_id)) != _durable_payload(payload):
-        raise InterruptedError("Comparison export was canceled or its worker lease is no longer current.")
+        raise InterruptedError(
+            "Comparison export was canceled or its worker lease is no longer current."
+        )
+    if session.scalar(select(Job.payload_json).where(Job.id == job_id)) != _durable_payload(
+        payload
+    ):
+        raise InterruptedError(
+            "Comparison export was canceled or its worker lease is no longer current."
+        )
 
 
 def _source_paths(
     context: ComparisonExportContext,
     payload: dict[str, Any],
     cancel_event: threading.Event,
-    *, access: ComparisonExportAccess | None = None, before_io=None,
+    *,
+    access: ComparisonExportAccess | None = None,
+    before_io=None,
 ) -> list[tuple[dict[str, Any], Artifact | ComparisonAudioHeader, Path]]:
     _cancel(cancel_event)
     with context.database.session() as session:
         if access is not None:
-            require_comparison_export_access(session, str(payload.get("session_id") or ""),
-                                             payload=payload, expected=access)
+            require_comparison_export_access(
+                session, str(payload.get("session_id") or ""), payload=payload, expected=access
+            )
         _require_worker_claim(session, payload, cancel_event)
         revalidate_comparison_export_in_session(session, payload)
         descriptors = list(payload["clips"])
@@ -112,15 +135,26 @@ def _source_paths(
         else:
             from .projects.models import Project
 
-            project = select(SessionRecord.project_id).where(SessionRecord.id == payload["session_id"]).scalar_subquery()
+            project = (
+                select(SessionRecord.project_id)
+                .where(SessionRecord.id == payload["session_id"])
+                .scalar_subquery()
+            )
             workspace = select(Project.workspace_id).where(Project.id == project).scalar_subquery()
             artifact_rows = {
                 artifact.id: artifact
-                for artifact in session.scalars(select(Artifact)
+                for artifact in session.scalars(
+                    select(Artifact)
                     .options(load_only(*COMPARISON_AUDIO_FIELDS, raiseload=True))
-                    .where(Artifact.id.in_([str(item["artifact_id"]) for item in descriptors]),
-                           Artifact.session_id == payload["session_id"], Artifact.project_id == project,
-                           Artifact.workspace_id == workspace, Artifact.kind == "audio", Artifact.state == "current"))
+                    .where(
+                        Artifact.id.in_([str(item["artifact_id"]) for item in descriptors]),
+                        Artifact.session_id == payload["session_id"],
+                        Artifact.project_id == project,
+                        Artifact.workspace_id == workspace,
+                        Artifact.kind == "audio",
+                        Artifact.state == "current",
+                    )
+                )
             }
             session_record = session.get(SessionRecord, str(payload["session_id"]))
             if session_record is None:
@@ -151,7 +185,9 @@ def _source_paths(
             before_io()
         if sha256_file(path) != artifact.content_hash:
             raise ValueError("A comparison source audio file changed after it was selected.")
-        duration_ms = _audio_duration_ms(path, **({"before_io": before_io} if before_io is not None else {}))
+        duration_ms = _audio_duration_ms(
+            path, **({"before_io": before_io} if before_io is not None else {})
+        )
         if duration_ms != descriptor.get("duration_ms"):
             raise ValueError("A comparison source audio duration changed after it was selected.")
         resolved.append((descriptor, artifact, path))
@@ -231,9 +267,13 @@ def _publish_pair(
         if access is not None:
             if unit is None:
                 with context.database.snapshot_session() as current:
-                    require_comparison_export_access(current, str(payload["session_id"]), payload=payload, expected=access)
+                    require_comparison_export_access(
+                        current, str(payload["session_id"]), payload=payload, expected=access
+                    )
             else:
-                require_comparison_export_access(unit, str(payload["session_id"]), payload=payload, expected=access)
+                require_comparison_export_access(
+                    unit, str(payload["session_id"]), payload=payload, expected=access
+                )
 
     prove()
     audio_prepared = context.artifacts.prepare_registration(audio_path, settings=settings)
@@ -251,9 +291,7 @@ def _publish_pair(
         output_dir / f"{stem}.{payload['output_format']}"
     )
     prove()
-    final_manifest = context.artifacts.next_available_path(
-        output_dir / f"{stem}.manifest.json"
-    )
+    final_manifest = context.artifacts.next_available_path(output_dir / f"{stem}.manifest.json")
     moved_audio = False
     moved_manifest = False
     committed = False
@@ -319,7 +357,9 @@ def _publish_pair(
                 try:
                     relative = context.paths.relative_managed_path(path)
                     with context.database.session() as unit:
-                        registered = unit.scalar(select(Artifact.id).where(Artifact.relative_path == relative).limit(1))
+                        registered = unit.scalar(
+                            select(Artifact.id).where(Artifact.relative_path == relative).limit(1)
+                        )
                     if registered is None:
                         path.unlink(missing_ok=True)
                 except Exception:
@@ -341,13 +381,17 @@ def render_comparison_export(
         access = None
     else:
         with context.database.snapshot_session() as unit:
-            access = require_comparison_export_access(unit, str(payload.get("session_id") or ""), payload=payload)
+            access = require_comparison_export_access(
+                unit, str(payload.get("session_id") or ""), payload=payload
+            )
 
     def prove():
         _cancel(cancel_event)
         if access is not None:
             with context.database.snapshot_session() as unit:
-                require_comparison_export_access(unit, access.session_id, payload=payload, expected=access)
+                require_comparison_export_access(
+                    unit, access.session_id, payload=payload, expected=access
+                )
 
     before_io_options: _BeforeIoOptions = {"before_io": prove} if access is not None else {}
     if access is not None:
@@ -365,8 +409,12 @@ def render_comparison_export(
     if payload.get("output_format") not in ("wav", "mp3"):
         raise ValueError("Comparison exports support WAV or MP3 output.")
     _cancel(cancel_event)
-    resolved = _source_paths(context, payload, cancel_event,
-                             **({"access": access, "before_io": prove} if access is not None else {}))
+    resolved = _source_paths(
+        context,
+        payload,
+        cancel_event,
+        **({"access": access, "before_io": prove} if access is not None else {}),
+    )
     descriptors = [item[0] for item in resolved]
     source_paths = [item[2] for item in resolved]
     session_id = str(payload["session_id"])
@@ -393,7 +441,8 @@ def render_comparison_export(
         scratch_manifest = scratch / "comparison.manifest.json"
         _cancel(cancel_event)
         sample_rate_hz, channels = highest_pcm_format(
-            source_paths, cancel_event=cancel_event,
+            source_paths,
+            cancel_event=cancel_event,
             **before_io_options,
         )
         parts = [
@@ -403,7 +452,9 @@ def render_comparison_export(
                 silence_after_ms=(gap_ms if index < len(source_paths) - 1 else 0),
                 label=str(descriptor["take_id"]),
             )
-            for index, (descriptor, source_path) in enumerate(zip(descriptors, source_paths, strict=True))
+            for index, (descriptor, source_path) in enumerate(
+                zip(descriptors, source_paths, strict=True)
+            )
         ]
         plan = build_audio_assembly_plan(
             parts,

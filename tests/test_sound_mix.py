@@ -171,7 +171,8 @@ def test_an_overlay_ends_with_the_recording_and_fades_out(fixed: bool) -> None:
     assert little["end_frame"] == 10 * rate and little["fade_out_frames"] == 80
     assert fits["trim_end_frame"] == rate and fits["fade_out_frames"] == 0
     assert shortened_cues(plan, clips) == [
-        {"cue_id": "long", "cut_frames": 51 * rate}, {"cue_id": "a little", "cut_frames": 80},
+        {"cue_id": "long", "cut_frames": 51 * rate},
+        {"cue_id": "a little", "cut_frames": 80},
     ]
 
 
@@ -459,7 +460,7 @@ def _loud_mix(rate: int, seconds: int) -> np.ndarray:
 def test_the_limiter_cuts_nothing_and_leaves_the_rest_alone(rate: int, block: int) -> None:
     mix = _loud_mix(rate, 8)
     limiter = PeakLimiter(rate)
-    parts = [limiter.push(mix[at: at + block]) for at in range(0, len(mix), block)]
+    parts = [limiter.push(mix[at : at + block]) for at in range(0, len(mix), block)]
     pcm = np.frombuffer(b"".join([*parts, limiter.finish()]), dtype="<i2").reshape(-1, 2)
     assert len(pcm) == len(mix)
     assert np.abs(pcm.astype(int)).max() <= 32768 * 10 ** (-1 / 20) + 1

@@ -75,9 +75,7 @@ class VoiceBinding(StrictModel):
     @model_validator(mode="after")
     def has_voice_reference(self) -> VoiceBinding:
         if not (self.voice or self.voice_id or self.voice_description):
-            raise ValueError(
-                "A voice binding needs a voice, voice_id, or voice_description."
-            )
+            raise ValueError("A voice binding needs a voice, voice_id, or voice_description.")
         return self
 
 
@@ -90,9 +88,7 @@ class CastSettings(StrictModel):
     narrator: VoiceBinding | None = None
     categories: dict[str, VoiceBinding] = Field(default_factory=dict)
     characters: dict[str, VoiceBinding] = Field(default_factory=dict)
-    source_speakers: dict[str, VoiceBinding] = Field(
-        default_factory=dict, max_length=500
-    )
+    source_speakers: dict[str, VoiceBinding] = Field(default_factory=dict, max_length=500)
 
     @model_validator(mode="after")
     def validate_keys(self) -> CastSettings:
@@ -116,9 +112,7 @@ class CastSettings(StrictModel):
         for speaker, binding in self.source_speakers.items():
             normalized = speaker.strip()
             if not normalized or len(normalized) > 160:
-                raise ValueError(
-                    "Source speaker IDs must be nonblank and at most 160 characters."
-                )
+                raise ValueError("Source speaker IDs must be nonblank and at most 160 characters.")
             if normalized in normalized_speakers:
                 raise ValueError(f"Duplicate source speaker ID: {normalized}")
             normalized_speakers[normalized] = binding

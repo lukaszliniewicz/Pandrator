@@ -83,9 +83,7 @@ def extend_readiness_paths(paths: dict[str, Any]) -> None:
     def json_answer(name: str, description: str) -> dict[str, Any]:
         return {
             "description": description,
-            "content": {
-                "application/json": {"schema": {"$ref": f"#/components/schemas/{name}"}}
-            },
+            "content": {"application/json": {"schema": {"$ref": f"#/components/schemas/{name}"}}},
         }
 
     workspace = {

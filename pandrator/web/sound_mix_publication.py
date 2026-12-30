@@ -136,14 +136,27 @@ def render_prepared(
         if frames is None:
             if before_io is not None:
                 before_io()
-            frames = round(probe_audio_stream(cue["source_path"], cancel_event=cancel_event
-                                             ).duration_ms * prepared.rate / 1000)
+            frames = round(
+                probe_audio_stream(cue["source_path"], cancel_event=cancel_event).duration_ms
+                * prepared.rate
+                / 1000
+            )
         source_frames[cue["cue_id"]] = int(frames)
     # The normalized sources and rendered mix coexist until publication.
     duration_bound = (prepared.base_frames + sum(source_frames.values())) * 1000 / prepared.rate
-    reserve_output_space(database, staging_root, 3 * estimated_pcm_bytes(
-        duration_bound, sample_rate=prepared.rate, channels=prepared.channels, sample_width=2,
-    ), label="sound mix", preserve_existing=True)
+    reserve_output_space(
+        database,
+        staging_root,
+        3
+        * estimated_pcm_bytes(
+            duration_bound,
+            sample_rate=prepared.rate,
+            channels=prepared.channels,
+            sample_width=2,
+        ),
+        label="sound mix",
+        preserve_existing=True,
+    )
     staging_root.mkdir(parents=True, exist_ok=True)
     if before_io is not None:
         before_io()
@@ -216,9 +229,7 @@ def render_prepared(
                     fixed_timeline=prepared.fixed_timeline,
                 )
             except SoundClipError as error:
-                name = next(
-                    cue["name"] for cue in prepared.cues if cue["cue_id"] == error.cue_id
-                )
+                name = next(cue["name"] for cue in prepared.cues if cue["cue_id"] == error.cue_id)
                 raise ValueError(f"{name} {error.reason}") from error
             mix_signature = stable_hash(
                 {
@@ -232,10 +243,18 @@ def render_prepared(
             rendered_path = temp_dir / "rendered.wav"
             if before_io is not None:
                 before_io()
-            reserve_output_space(database, temp_dir, estimated_pcm_bytes(
-                frame_plan["total_frames"] * 1000 / prepared.rate, sample_rate=prepared.rate,
-                channels=prepared.channels, sample_width=2,
-            ), label="sound mix output", preserve_existing=True)
+            reserve_output_space(
+                database,
+                temp_dir,
+                estimated_pcm_bytes(
+                    frame_plan["total_frames"] * 1000 / prepared.rate,
+                    sample_rate=prepared.rate,
+                    channels=prepared.channels,
+                    sample_width=2,
+                ),
+                label="sound mix output",
+                preserve_existing=True,
+            )
             render_result = render_sound_mix(
                 normalized_base,
                 normalized_clips,

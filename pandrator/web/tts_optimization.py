@@ -50,14 +50,8 @@ class OptimizationUsage:
 def own_words_message(count: int) -> str:
     """Plain wording for passages left in their own words by the model."""
     if count == 1:
-        return (
-            "1 passage keeps its own words: the model's answer for it "
-            "could not be used"
-        )
-    return (
-        f"{count} passages keep their own words: the model's answer for them "
-        "could not be used"
-    )
+        return "1 passage keeps its own words: the model's answer for it could not be used"
+    return f"{count} passages keep their own words: the model's answer for them could not be used"
 
 
 def replan_passages_message(count: int) -> str:
@@ -142,9 +136,9 @@ def _run_batch_pool(
 
 
 def optimization_unit_key(indexes: list[int], *, stage: int = 0) -> str:
-    digest = hashlib.sha256(
-        json.dumps(indexes, separators=(",", ":")).encode("utf-8")
-    ).hexdigest()[:12]
+    digest = hashlib.sha256(json.dumps(indexes, separators=(",", ":")).encode("utf-8")).hexdigest()[
+        :12
+    ]
     return f"tts-optimization:{indexes[0]}-{indexes[-1]}:{digest}:stage-{stage}"
 
 
@@ -161,18 +155,14 @@ def _restore_optimization_unit(
     if raw is None:
         return None
     if [int(value) for value in raw.get("original_indices", [])] != indexes:
-        raise ValueError(
-            f"Speech-optimization checkpoint {key} has mismatched indexes."
-        )
+        raise ValueError(f"Speech-optimization checkpoint {key} has mismatched indexes.")
     raw_items = raw.get("items")
     if not isinstance(raw_items, list):
         raise TypeError(f"Speech-optimization checkpoint {key} has no items.")
     restored: dict[int, str] = {}
     for item in raw_items:
         if not isinstance(item, Mapping):
-            raise TypeError(
-                f"Speech-optimization checkpoint {key} has an invalid item."
-            )
+            raise TypeError(f"Speech-optimization checkpoint {key} has an invalid item.")
         try:
             index = int(item["index"])
         except (KeyError, TypeError, ValueError) as error:
@@ -196,15 +186,11 @@ def _restore_optimization_unit(
                 else {}
             ),
             cost_sources=[
-                str(source)
-                for source in raw.get("cost_sources", [])
-                if str(source or "")
+                str(source) for source in raw.get("cost_sources", []) if str(source or "")
             ],
         )
     except (TypeError, ValueError) as error:
-        raise ValueError(
-            f"Speech-optimization checkpoint {key} has invalid metrics."
-        ) from error
+        raise ValueError(f"Speech-optimization checkpoint {key} has invalid metrics.") from error
     return restored, unit_usage
 
 
@@ -223,10 +209,8 @@ def optimize_texts(
     progress: Callable[[float, str | None], None],
     *,
     on_batch: Callable[[list[tuple[int, str]]], None] | None = None,
-    on_plan_batch: Callable[[list[tuple[int, str, dict[str, Any]]]], None]
-    | None = None,
-    known_pronunciation_resolver: Callable[[str, str], list[dict[str, Any]]]
-    | None = None,
+    on_plan_batch: Callable[[list[tuple[int, str, dict[str, Any]]]], None] | None = None,
+    known_pronunciation_resolver: Callable[[str, str], list[dict[str, Any]]] | None = None,
     languages: list[str] | None = None,
     voice_languages: list[str] | None = None,
     completed_units: Mapping[str, Mapping[str, Any]] | None = None,
@@ -461,9 +445,7 @@ def _optimize_with_speech_plans(
         for response in responses:
             request_usage.add(response)
         batch_usage.merge(request_usage)
-        for offset, ((index, _text), result) in enumerate(
-            zip(pending, results, strict=True)
-        ):
+        for offset, ((index, _text), result) in enumerate(zip(pending, results, strict=True)):
             # Shared batch usage is stored once so checkpoint restoration neither
             # loses nor multiplies provider cost/token accounting.
             checkpoint_usage = request_usage if offset == 0 else OptimizationUsage()
@@ -474,19 +456,14 @@ def _optimize_with_speech_plans(
 
     completed = 0
     batches = [
-        populated[offset : offset + batch_size]
-        for offset in range(0, len(populated), batch_size)
+        populated[offset : offset + batch_size] for offset in range(0, len(populated), batch_size)
     ]
 
     def handle_plan_result(result) -> None:
         nonlocal completed
         revised_items, batch_usage = result
-        public_items = [
-            (index, revised) for index, revised, _plan, _usage in revised_items
-        ]
-        plan_items = [
-            (index, revised, plan) for index, revised, plan, _usage in revised_items
-        ]
+        public_items = [(index, revised) for index, revised, _plan, _usage in revised_items]
+        plan_items = [(index, revised, plan) for index, revised, plan, _usage in revised_items]
         for index, revised in public_items:
             output[index] = revised
         usage.merge(batch_usage)

@@ -16,14 +16,38 @@ TEXT_SOURCE_SUFFIXES = frozenset({".txt", ".md", ".srt", ".vtt"})
 # Windows code pages and ISO sets in order of how usual they are. When two
 # pages give the same text, the earlier name wins (cp1252 before cp1256).
 SINGLE_BYTE_ENCODINGS = (
-    "cp1250", "cp1252", "cp1251", "cp1253", "cp1254", "cp1255", "cp1256", "cp1257",
-    "iso8859_2", "koi8_u", "iso8859_5", "cp866", "cp850",
+    "cp1250",
+    "cp1252",
+    "cp1251",
+    "cp1253",
+    "cp1254",
+    "cp1255",
+    "cp1256",
+    "cp1257",
+    "iso8859_2",
+    "koi8_u",
+    "iso8859_5",
+    "cp866",
+    "cp850",
 )
 MULTI_BYTE_ENCODINGS = frozenset(
     {
-        "cp932", "shift_jis", "shift_jis_2004", "euc_jp", "euc_jis_2004",
-        "euc_jisx0213", "gb18030", "gbk", "gb2312", "big5", "big5hkscs",
-        "cp950", "cp949", "euc_kr", "johab", "iso2022_jp",
+        "cp932",
+        "shift_jis",
+        "shift_jis_2004",
+        "euc_jp",
+        "euc_jis_2004",
+        "euc_jisx0213",
+        "gb18030",
+        "gbk",
+        "gb2312",
+        "big5",
+        "big5hkscs",
+        "cp950",
+        "cp949",
+        "euc_kr",
+        "johab",
+        "iso2022_jp",
     }
 )
 _OWN_LETTERS = {
@@ -65,7 +89,9 @@ _UPLOAD_CHECK_BYTES = 8_000_000
 # Lead bytes of the everyday part of each national set: the first level, which is
 # ordered by sound or strokes, and in Korean every syllable.
 _FIRST_LEVELS = (
-    ("gb2312", 0xB0, 0xD7), ("big5", 0xA4, 0xC6), ("shift_jis", 0x88, 0x98),
+    ("gb2312", 0xB0, 0xD7),
+    ("big5", 0xA4, 0xC6),
+    ("shift_jis", 0x88, 0x98),
     ("euc_kr", 0xB0, 0xC8),
 )
 _VOWELS = frozenset("aeiouyæœøаеёиоуыэюяієαεηιουω")
@@ -109,9 +135,7 @@ def _plausible_text(text: str) -> bool:
 def _reads_as_east_asian(text: str, raw: bytes) -> bool:
     """Whether a multibyte decoding looks like Chinese, Japanese or Korean."""
     signs = [char for char in text[:_SAMPLE_BYTES] if not char.isascii() and not char.isspace()]
-    everyday = sum(
-        char in _EVERYDAY_CJK or "\u3041" <= char <= "\u30fa" for char in signs
-    )
+    everyday = sum(char in _EVERYDAY_CJK or "\u3041" <= char <= "\u30fa" for char in signs)
     if everyday >= len(signs) * _EVERYDAY_SHARE:
         return True
     # A caption of a word or two: common signs, and nonsense in a European page.
@@ -151,15 +175,17 @@ def _script_mixes(text: str) -> int:
     """Count words that mix writing systems, a sign of a wrong code page."""
     mixed = 0
     for word in _WORD_RE.findall(text):
-        scripts = {
-            unicodedata.name(char, "?").split()[0] for char in word
-        }
+        scripts = {unicodedata.name(char, "?").split()[0] for char in word}
         scripts = {
             "CJK"
             if name
             in {
-                "HIRAGANA", "KATAKANA", "CJK", "HANGUL",
-                "KATAKANA-HIRAGANA", "FULLWIDTH",
+                "HIRAGANA",
+                "KATAKANA",
+                "CJK",
+                "HANGUL",
+                "KATAKANA-HIRAGANA",
+                "FULLWIDTH",
             }
             else name
             for name in scripts
@@ -232,9 +258,7 @@ def _choose_code_page(raw: bytes) -> tuple[str, str, int] | None:
     def rank(row: tuple[int, str, int]) -> tuple[float, bool, int]:
         _score, encoding, _damaged = row
         usual = (
-            -SINGLE_BYTE_ENCODINGS.index(encoding)
-            if encoding in SINGLE_BYTE_ENCODINGS
-            else -1000
+            -SINGLE_BYTE_ENCODINGS.index(encoding) if encoding in SINGLE_BYTE_ENCODINGS else -1000
         )
         return (coherences.get(encoding, 0.0), encoding == "utf-8", usual)
 
@@ -323,9 +347,7 @@ def _few_damaged(text: str, damaged: int) -> bool:
 
 
 def _unreadable(filename: str) -> ValueError:
-    return ValueError(
-        f"Pandrator could not read {filename}. Save the file as UTF-8 and try again."
-    )
+    return ValueError(f"Pandrator could not read {filename}. Save the file as UTF-8 and try again.")
 
 
 def read_text_file(path: str | Path) -> TextRead:

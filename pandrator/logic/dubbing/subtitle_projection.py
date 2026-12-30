@@ -33,12 +33,12 @@ def project_subtitle_display(
     only when needed for readability or contradictory same-speaker overlaps.
     Speaker changes, substantial pauses and review metadata remain boundaries.
     """
-    config = SubtitleFinalizationConfig.from_settings(settings, text=join_fragments(item.get("text", "") for item in values))
+    config = SubtitleFinalizationConfig.from_settings(
+        settings, text=join_fragments(item.get("text", "") for item in values)
+    )
     if not values:
         return []
-    groups = [
-        (dict(item), 1) for item in sorted(values, key=lambda v: int(v["start_ms"]))
-    ]
+    groups = [(dict(item), 1) for item in sorted(values, key=lambda v: int(v["start_ms"]))]
     labels_expected = document_has_speaker_labels(values, timing_words)
     timeline_end = max(int(item["end_ms"]) for item in values)
 
@@ -61,9 +61,7 @@ def project_subtitle_display(
             end_ms = min(cue.end_ms, source_end)
             if end_ms <= cue.start_ms:
                 raise ValueError("Edited text cannot fit within its subtitle interval.")
-            result.append(
-                {**item, "start_ms": cue.start_ms, "end_ms": end_ms, "text": cue.text}
-            )
+            result.append({**item, "start_ms": cue.start_ms, "end_ms": end_ms, "text": cue.text})
         return result
 
     def quality(items: list[dict[str, Any]]) -> tuple[int, float, int]:
@@ -72,9 +70,7 @@ def project_subtitle_display(
         for item in items:
             duration = int(item["end_ms"]) - int(item["start_ms"])
             chars = config.character_count(str(item["text"]))
-            needed = max(
-                config.min_duration_ms, ceil(chars * 1000 / config.max_chars_per_second)
-            )
+            needed = max(config.min_duration_ms, ceil(chars * 1000 / config.max_chars_per_second))
             deficits.append(max(0, needed - duration))
             speeds.append(chars * 1000 / duration)
         return sum(d > 1 for d in deficits), max(speeds, default=0), sum(deficits)

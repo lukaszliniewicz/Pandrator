@@ -5,6 +5,7 @@ clause/sentence pauses keep their ordinary threshold. Only an unpunctuated
 continuation may use the larger allowance, without chaining exceptions into a
 long paragraph or guessing new word timestamps.
 """
+
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
@@ -46,7 +47,9 @@ def may_bridge_unfinished_pause(
 
 
 def validate_logical_merge_pauses(
-    selected: Sequence[Mapping[str, Any]], *, language_code: str = "",
+    selected: Sequence[Mapping[str, Any]],
+    *,
+    language_code: str = "",
 ) -> None:
     """Enforce one pause contract for correction and translation merges.
 
@@ -60,8 +63,12 @@ def validate_logical_merge_pauses(
 
     def window(row: Mapping[str, Any]) -> tuple[int, int]:
         return (
-            int(row["start_ms"]) if row.get("start_ms") is not None else round(float(row.get("start", 0)) * 1000),
-            int(row["end_ms"]) if row.get("end_ms") is not None else round(float(row.get("end", 0)) * 1000),
+            int(row["start_ms"])
+            if row.get("start_ms") is not None
+            else round(float(row.get("start", 0)) * 1000),
+            int(row["end_ms"])
+            if row.get("end_ms") is not None
+            else round(float(row.get("end", 0)) * 1000),
         )
 
     windows = [window(row) for row in selected]
@@ -73,10 +80,15 @@ def validate_logical_merge_pauses(
             raise ValueError("Logical passage groups cannot merge overlapping cues.")
         if gap <= DEFAULT_PASSAGE_GAP_MS:
             continue
-        if str(left.get("speaker") or "").strip().casefold() != str(right.get("speaker") or "").strip().casefold():
+        if (
+            str(left.get("speaker") or "").strip().casefold()
+            != str(right.get("speaker") or "").strip().casefold()
+        ):
             raise ValueError("An unfinished-pause merge cannot cross differing source speakers.")
         if not may_bridge_unfinished_pause(
-            str(left.get("text") or ""), str(right.get("text") or ""), gap,
+            str(left.get("text") or ""),
+            str(right.get("text") or ""),
+            gap,
             ordinary_gap_ms=DEFAULT_PASSAGE_GAP_MS,
             continuation_gap_ms=DEFAULT_CONTINUATION_GAP_MS,
             language_code=language_code or str(left.get("_source_language") or ""),

@@ -265,8 +265,9 @@ def test_migrations_accept_installation_paths_containing_percent(tmp_path: Path)
         observed["script_location"] = config.get_main_option("script_location") or ""
         observed["sqlalchemy.url"] = config.get_main_option("sqlalchemy.url") or ""
 
-    with mock.patch.object(database, "MIGRATIONS", migrations), mock.patch.object(
-        database.command, "upgrade", side_effect=inspect_config
+    with (
+        mock.patch.object(database, "MIGRATIONS", migrations),
+        mock.patch.object(database.command, "upgrade", side_effect=inspect_config),
     ):
         database.upgrade_database(database_path)
 

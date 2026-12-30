@@ -212,9 +212,7 @@ def parse_caption_text(text: str) -> tuple[MediaCue, ...]:
             label, _payload = candidate
             key = label.casefold()
             candidate_counts[key] = candidate_counts.get(key, 0) + 1
-    repeated_speakers.update(
-        label for label, count in candidate_counts.items() if count >= 2
-    )
+    repeated_speakers.update(label for label, count in candidate_counts.items() if count >= 2)
     cues: list[MediaCue] = []
     for start_ms, end_ms, markup_speaker, cue_payload in parsed_cues:
         speaker = markup_speaker
@@ -266,17 +264,13 @@ def _interpolate_words(
     matched_positions = sorted(matches)
     if len(matched_positions) < 2:
         position = matched_positions[0]
-        return (
-            replace(words[matches[position]], text=cue_tokens[position]),
-        )
+        return (replace(words[matches[position]], text=cue_tokens[position]),)
     by_token: dict[int, MediaWord] = {}
     for position in matched_positions:
         # The caption is authoritative for lexical surface text.  Keep ASR
         # timing/confidence, but do not let its casing or punctuation leak
         # into the edited transcript.
-        by_token[position] = replace(
-            words[matches[position]], text=cue_tokens[position]
-        )
+        by_token[position] = replace(words[matches[position]], text=cue_tokens[position])
     for left_position, right_position in itertools.pairwise(matched_positions):
         left_word = words[matches[left_position]]
         right_word = words[matches[right_position]]
@@ -415,9 +409,7 @@ def align_cues_to_words(
             matches[token_index] = match_index
             search_index = match_index + 1
         confidence = len(matches) / max(1, len(cue_tokens))
-        accepts_alignment = bool(matches) and (
-            len(cue_tokens) == 1 or confidence > 0.5
-        )
+        accepts_alignment = bool(matches) and (len(cue_tokens) == 1 or confidence > 0.5)
         joined_span: tuple[int, ...] | None = None
         if not accepts_alignment:
             joined_span = _joined_key_span(
@@ -478,22 +470,12 @@ def align_cues_to_words(
             final_token_matched = True
         chosen_start = cue.start_ms
         chosen_end = cue.end_ms
-        if (
-            first_token_matched
-            and abs(first_word.start_ms - cue.start_ms) <= padding_ms
-        ):
+        if first_token_matched and abs(first_word.start_ms - cue.start_ms) <= padding_ms:
             chosen_start = first_word.start_ms
-        if (
-            final_token_matched
-            and abs(last_word.end_ms - cue.end_ms) <= padding_ms
-        ):
+        if final_token_matched and abs(last_word.end_ms - cue.end_ms) <= padding_ms:
             chosen_end = last_word.end_ms
-        if (
-            chosen_end <= chosen_start
-            or any(
-                word.start_ms < chosen_start or word.end_ms > chosen_end
-                for word in matched_words
-            )
+        if chosen_end <= chosen_start or any(
+            word.start_ms < chosen_start or word.end_ms > chosen_end for word in matched_words
         ):
             aligned_cues.append(
                 replace(
@@ -740,7 +722,10 @@ def media_cue_word_coverage(cue: MediaCue) -> MediaCueWordCoverage:
         # cues have every such word joined: none of that is missing text.
         return caption_to_srt((replace(cue, text=re.sub(r"\s+(?=['’]\w)", "", text)),))
 
-    if cue.words and subtitle_text_integrity(comparable(cue.text), comparable(word_text))["matches"]:
+    if (
+        cue.words
+        and subtitle_text_integrity(comparable(cue.text), comparable(word_text))["matches"]
+    ):
         return {"status": "complete", "missing_text": "", "missing_text_truncated": False}
     # Detail is diagnostic only; the independent integrity guard above decides
     # coverage. Bound both comparison work and the returned excerpt.
@@ -878,9 +863,7 @@ def retime_cues(
         for part_index, (placed, low, high, part_start, part_end) in enumerate(
             intersections, start=1
         ):
-            new_start, new_end = _at_least_a_moment(
-                placed(part_start), placed(part_end), low, high
-            )
+            new_start, new_end = _at_least_a_moment(placed(part_start), placed(part_end), low, high)
             spans = (
                 (
                     word,
@@ -975,10 +958,7 @@ def refine_boundary(
             if gap_end < boundary_ms:
                 continue
             candidate = gap_start + min(preroll_ms, max(1, (gap_end - gap_start) // 2))
-        if (
-            abs(candidate - boundary_ms) <= search_ms
-            and gap_start <= candidate <= gap_end
-        ):
+        if abs(candidate - boundary_ms) <= search_ms and gap_start <= candidate <= gap_end:
             candidates.append((abs(candidate - boundary_ms), candidate))
     if not candidates:
         return BoundaryEvidence(
@@ -1015,9 +995,7 @@ def caption_to_srt(cues: Sequence[MediaCue]) -> str:
     """
 
     blocks: list[str] = []
-    for output_index, cue in enumerate(
-        (cue for cue in cues if cue.text.strip()), start=1
-    ):
+    for output_index, cue in enumerate((cue for cue in cues if cue.text.strip()), start=1):
         text = cue.text.strip()
         blocks.append(
             "\n".join(

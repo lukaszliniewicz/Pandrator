@@ -36,7 +36,9 @@ def require_folder_workspace(
 ) -> FolderWorkspace:
     """Resolve one current content scope before metadata, writes or receipts."""
     access = require_workspace_access(
-        session, context, workspace_id,
+        session,
+        context,
+        workspace_id,
         action=WorkspaceAction.EDIT if write else WorkspaceAction.READ,
     )
     return FolderWorkspace(access.id, access.kind)

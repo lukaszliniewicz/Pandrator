@@ -151,9 +151,7 @@ def parse_correction_operations(response_text: str) -> list[dict[str, Any]]:
     normalized: list[dict[str, Any]] = []
     for operation_index, operation in enumerate(operations, start=1):
         if not isinstance(operation, dict):
-            raise ValueError(
-                f"Correction operation {operation_index} must be a JSON object."
-            )
+            raise ValueError(f"Correction operation {operation_index} must be a JSON object.")
         action = str(operation.get("action") or "").strip().lower()
         if action not in {"edit", "delete", "merge", "split"}:
             raise ValueError(
@@ -186,17 +184,11 @@ def parse_correction_operations(response_text: str) -> list[dict[str, Any]]:
                     f"Correction operation {operation_index} contains a non-integer cue ID."
                 )
         if len(set(normalized_ids)) != len(normalized_ids):
-            raise ValueError(
-                f"Correction operation {operation_index} repeats a cue ID."
-            )
+            raise ValueError(f"Correction operation {operation_index} repeats a cue ID.")
         if not isinstance(texts, list):
-            raise ValueError(
-                f"Correction operation {operation_index} must contain a texts list."
-            )
+            raise ValueError(f"Correction operation {operation_index} must contain a texts list.")
         if any(not isinstance(text, str) for text in texts):
-            raise ValueError(
-                f"Correction operation {operation_index} texts must all be strings."
-            )
+            raise ValueError(f"Correction operation {operation_index} texts must all be strings.")
         if speakers is None:
             speakers = []
         if not isinstance(speakers, list) or any(
@@ -215,9 +207,7 @@ def parse_correction_operations(response_text: str) -> list[dict[str, Any]]:
             if field_name in operation:
                 normalized_operation[field_name] = operation[field_name]
         if speakers:
-            normalized_operation["speakers"] = [
-                str(speaker).strip() for speaker in speakers
-            ]
+            normalized_operation["speakers"] = [str(speaker).strip() for speaker in speakers]
         normalized.append(normalized_operation)
     return normalized
 
@@ -255,9 +245,7 @@ def validate_correction_operations(
             if (text := _normalize_replacement_text(raw_text))
         ]
         raw_texts = operation["texts"]
-        speakers = [
-            str(speaker or "").strip() for speaker in operation.get("speakers", [])
-        ]
+        speakers = [str(speaker or "").strip() for speaker in operation.get("speakers", [])]
         unexpected = [cue_id for cue_id in ids if cue_id not in valid_ids]
         if unexpected:
             raise ValueError(
@@ -274,9 +262,7 @@ def validate_correction_operations(
             right == left + 1 for left, right in zip(ids, ids[1:], strict=False)
         )
         positions = [
-            position
-            for position, subtitle in enumerate(block)
-            if int(subtitle["index"]) in ids
+            position for position, subtitle in enumerate(block) if int(subtitle["index"]) in ids
         ]
         adjacent = positions == list(range(min(positions), max(positions) + 1))
         valid_shape = (
@@ -307,8 +293,7 @@ def validate_correction_operations(
         )
         if not valid_shape:
             raise ValueError(
-                f"Correction operation {operation_index} has an invalid "
-                f"{action} ids/texts shape."
+                f"Correction operation {operation_index} has an invalid {action} ids/texts shape."
             )
         for field_name in ("split_boundary_ids", "new_turn_boundary_ids"):
             boundary_ids = operation.get(field_name) or []
@@ -329,7 +314,8 @@ def validate_correction_operations(
         if logical_passages and action == "split":
             anchored_split_windows(
                 block[positions[0]].get("_passage") or {},
-                operation.get("split_boundary_ids", []), len(texts),
+                operation.get("split_boundary_ids", []),
+                len(texts),
             )
         if speakers and (action == "delete" or len(speakers) != len(texts)):
             raise ValueError(
@@ -337,13 +323,9 @@ def validate_correction_operations(
                 "speaker for every replacement text, or omit speakers."
             )
         if speakers and known_speakers is not None:
-            known_by_casefold = {
-                speaker.casefold(): speaker for speaker in known_speakers
-            }
+            known_by_casefold = {speaker.casefold(): speaker for speaker in known_speakers}
             unknown = [
-                speaker
-                for speaker in speakers
-                if speaker.casefold() not in known_by_casefold
+                speaker for speaker in speakers if speaker.casefold() not in known_by_casefold
             ]
             if unknown:
                 raise ValueError(
@@ -482,9 +464,7 @@ def apply_correction_operations(
                 if speaker.casefold() not in known_casefolds
             ]
             if unknown:
-                raise ValueError(
-                    f"Correction operation returned unknown speaker ID(s): {unknown}."
-                )
+                raise ValueError(f"Correction operation returned unknown speaker ID(s): {unknown}.")
         if not ids or any(item in processed_ids for item in ids):
             continue
 
@@ -492,13 +472,9 @@ def apply_correction_operations(
             right == left + 1 for left, right in zip(ids, ids[1:], strict=False)
         )
         positions = [
-            position
-            for position, subtitle in enumerate(block)
-            if int(subtitle["index"]) in ids
+            position for position, subtitle in enumerate(block) if int(subtitle["index"]) in ids
         ]
-        adjacent = bool(positions) and positions == list(
-            range(min(positions), max(positions) + 1)
-        )
+        adjacent = bool(positions) and positions == list(range(min(positions), max(positions) + 1))
         valid_shape = (
             (
                 action == "edit"
@@ -537,9 +513,7 @@ def apply_correction_operations(
             continue
         if action == "delete" and no_remove_subtitles:
             continue
-        speakers = [
-            str(subtitle.get("speaker") or "").strip() for subtitle in valid_subtitles
-        ]
+        speakers = [str(subtitle.get("speaker") or "").strip() for subtitle in valid_subtitles]
         if (
             action == "merge"
             and len({speaker.casefold() for speaker in speakers if speaker}) > 1
@@ -550,16 +524,12 @@ def apply_correction_operations(
                     "Correction logical-passage merge must supply one known speaker "
                     "when crossing a speaker boundary."
                 )
-            logger.warning(
-                "Ignoring correction merge across a speaker boundary: %s", ids
-            )
+            logger.warning("Ignoring correction merge across a speaker boundary: %s", ids)
             continue
 
         if logical_passages and action == "merge":
             if positions != list(range(min(positions), max(positions) + 1)):
-                raise ValueError(
-                    "Correction logical-passage merge must use adjacent cues."
-                )
+                raise ValueError("Correction logical-passage merge must use adjacent cues.")
             selected_windows = [block[position] for position in positions]
             validate_turn_merge(selected_windows)
             validate_logical_merge_pauses(selected_windows)
@@ -576,14 +546,9 @@ def apply_correction_operations(
             texts = [join_fragments(subtitle["text"] for subtitle in valid_subtitles)]
 
         default_speaker = speakers[0] if speakers else ""
-        known_by_casefold = {
-            speaker.casefold(): speaker for speaker in (known_speakers or set())
-        }
+        known_by_casefold = {speaker.casefold(): speaker for speaker in (known_speakers or set())}
         output_speakers = (
-            [
-                known_by_casefold.get(speaker.casefold(), speaker)
-                for speaker in requested_speakers
-            ]
+            [known_by_casefold.get(speaker.casefold(), speaker) for speaker in requested_speakers]
             if requested_speakers
             else [default_speaker for _ in texts]
         )
@@ -602,7 +567,8 @@ def apply_correction_operations(
         if logical_passages and action == "split":
             windows = anchored_split_windows(
                 valid_subtitles[0].get("_passage") or {},
-                operation.get("split_boundary_ids", []), len(texts),
+                operation.get("split_boundary_ids", []),
+                len(texts),
             )
             new_turns = set(operation.get("new_turn_boundary_ids") or [])
             # A split alone says nothing about speakers: it may only shorten a cue.
@@ -616,10 +582,15 @@ def apply_correction_operations(
                 ),
             ]
             split_parts = [
-                {"start": start / 1000, "end": end / 1000, "text": text,
-                 "split_boundary_ids": operation["split_boundary_ids"],
-                 "split_part_index": index, "split_part_count": len(texts),
-                 "starts_new_turn": starts_turn[index]}
+                {
+                    "start": start / 1000,
+                    "end": end / 1000,
+                    "text": text,
+                    "split_boundary_ids": operation["split_boundary_ids"],
+                    "split_part_index": index,
+                    "split_part_count": len(texts),
+                    "starts_new_turn": starts_turn[index],
+                }
                 for index, ((start, end), text) in enumerate(zip(windows, texts, strict=True))
             ]
         elif logical_passages and operation.get("starts_new_turn"):
@@ -687,11 +658,16 @@ def build_correction_task_instructions(
             "   - Treat source punctuation and cue boundaries as provisional. When adjacent same-speaker cues form one grammatical thought, use a merge operation.\n",
             "   - Treat punctuation as provisional. Short passages may intentionally contain clauses or parts of one sentence; keep those boundaries when the corrected wording still belongs to each passage.\n",
         )
-    actions = "edit|delete|merge" if logical_passages and not dispatch_result else "edit|delete|merge|split"
-    count_label = "batch.cue_count" if structured_context and dispatch_result else str(int(subtitle_count))
+    actions = (
+        "edit|delete|merge"
+        if logical_passages and not dispatch_result
+        else "edit|delete|merge|split"
+    )
+    count_label = (
+        "batch.cue_count" if structured_context and dispatch_result else str(int(subtitle_count))
+    )
     base_prompt = CORRECTION_PROMPT_TEMPLATE.format(
-        correction_instructions=correction_instructions
-        or "No additional instructions provided.",
+        correction_instructions=correction_instructions or "No additional instructions provided.",
         subtitle_count=count_label,
         response_shape=(
             '{"kind":"correction","operations":['
@@ -729,8 +705,8 @@ def build_correction_task_instructions(
         ),
         split_policy=(
             '   - Do not use "split" without verified internal source timing. Internal timings cannot be inferred after wording changes.'
-            if logical_passages and not dispatch_result else
-            '   - "split": one cue_id, two or more corrected texts, and ordered split_boundary_ids from pandrator_inspect_dispatch_split_boundaries. Each boundary must be a verified source-word anchor; never invent timestamps or IDs. A split alone keeps the parts in one turn, so use it freely to shorten a passage. Where another person starts speaking, also list that boundary in new_turn_boundary_ids; this needs no speaker name. If the passage itself starts with another person, set starts_new_turn=true on its edit, merge or split, even if its text is unchanged. Never merge across preserved turn_id boundaries.'
+            if logical_passages and not dispatch_result
+            else '   - "split": one cue_id, two or more corrected texts, and ordered split_boundary_ids from pandrator_inspect_dispatch_split_boundaries. Each boundary must be a verified source-word anchor; never invent timestamps or IDs. A split alone keeps the parts in one turn, so use it freely to shorten a passage. Where another person starts speaking, also list that boundary in new_turn_boundary_ids; this needs no speaker name. If the passage itself starts with another person, set starts_new_turn=true on its edit, merge or split, even if its text is unchanged. Never merge across preserved turn_id boundaries.'
             if logical_passages
             else '   - "split": one `cue_id` and two or more replacement texts, only when semantic correction genuinely requires separate cues.'
         ),
@@ -877,9 +853,7 @@ def build_correction_prompt(
     context_parts: list[str] = []
     if previous_response:
         context_parts.append(
-            CONTEXT_PROMPT_TEMPLATE.format(
-                context_previous_cues=previous_response
-            )
+            CONTEXT_PROMPT_TEMPLATE.format(context_previous_cues=previous_response)
         )
     if next_block and context_after > 0:
         following = [
@@ -896,8 +870,7 @@ def build_correction_prompt(
         if following:
             context_parts.append(
                 "Following source cues for continuity only; do not return "
-                "operations for them:\n"
-                + json.dumps(following, ensure_ascii=False)
+                "operations for them:\n" + json.dumps(following, ensure_ascii=False)
             )
     context = "\n\n".join(context_parts)
     if context:
@@ -928,9 +901,7 @@ def _merge_completion_usage(totals: dict[str, Any], result: Any) -> None:
             raw = raw.model_dump(mode="json")
         except TypeError:
             raw = raw.model_dump()
-    normalized = llm_handler.normalize_usage_tokens(
-        raw if isinstance(raw, dict) else {}
-    )
+    normalized = llm_handler.normalize_usage_tokens(raw if isinstance(raw, dict) else {})
     for key in (
         "prompt_tokens",
         "completion_tokens",
@@ -941,9 +912,7 @@ def _merge_completion_usage(totals: dict[str, Any], result: Any) -> None:
         totals[key] = int(totals.get(key) or 0) + int(normalized.get(key) or 0)
 
 
-def correction_unit_key(
-    block: list[dict[str, Any]], *, logical_passages: bool = False
-) -> str:
+def correction_unit_key(block: list[dict[str, Any]], *, logical_passages: bool = False) -> str:
     """Return a stable, database-safe key for one correction block."""
     indices = [int(subtitle["index"]) for subtitle in block]
     if logical_passages:
@@ -964,9 +933,7 @@ def correction_unit_key(
     else:
         digest_input = indices
     digest = hashlib.sha256(
-        json.dumps(digest_input, separators=(",", ":"), ensure_ascii=False).encode(
-            "utf-8"
-        )
+        json.dumps(digest_input, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
     ).hexdigest()[:12]
     if logical_passages:
         return f"correction:logical:{indices[0]}-{indices[-1]}:{digest}"
@@ -987,30 +954,22 @@ def _restore_correction_unit(
         return None
     expected_indices = [int(subtitle["index"]) for subtitle in block]
     if [int(value) for value in raw.get("original_indices", [])] != expected_indices:
-        raise ValueError(
-            f"Correction checkpoint {key} does not match its source block."
-        )
+        raise ValueError(f"Correction checkpoint {key} does not match its source block.")
     raw_subtitles = raw.get("corrected_subtitles")
     if not isinstance(raw_subtitles, list):
         raise ValueError(f"Correction checkpoint {key} has no corrected subtitle list.")
     corrected: list[dict[str, Any]] = []
     for item in raw_subtitles:
         if not isinstance(item, Mapping):
-            raise ValueError(
-                f"Correction checkpoint {key} contains an invalid subtitle."
-            )
+            raise ValueError(f"Correction checkpoint {key} contains an invalid subtitle.")
         text = _normalize_replacement_text(item.get("text"))
         try:
             start = float(item["start"])
             end = float(item["end"])
         except (KeyError, TypeError, ValueError) as error:
-            raise ValueError(
-                f"Correction checkpoint {key} contains invalid timing."
-            ) from error
+            raise ValueError(f"Correction checkpoint {key} contains invalid timing.") from error
         if not text or end <= start:
-            raise ValueError(
-                f"Correction checkpoint {key} contains an invalid subtitle."
-            )
+            raise ValueError(f"Correction checkpoint {key} contains an invalid subtitle.")
         subtitle = {"start": start, "end": end, "text": text}
         speaker = str(item.get("speaker") or "").strip()
         if speaker:
@@ -1056,9 +1015,7 @@ def _restore_correction_unit(
         response_count = int(raw.get("response_count") or 0)
     except (TypeError, ValueError) as error:
         raise ValueError(f"Correction checkpoint {key} has invalid metrics.") from error
-    cost_sources = [
-        str(source) for source in raw.get("cost_sources", []) if str(source or "")
-    ]
+    cost_sources = [str(source) for source in raw.get("cost_sources", []) if str(source or "")]
     raw_usage = raw.get("usage")
     usage = dict(raw_usage) if isinstance(raw_usage, Mapping) else {}
     return corrected, context, cost, response_count, cost_sources, usage
@@ -1093,9 +1050,7 @@ def correct_srt_content(
             40,
         ),
     )
-    max_line_length = _coerce_int(
-        settings.get("max_line_length"), DEFAULT_MAX_LINE_LENGTH
-    )
+    max_line_length = _coerce_int(settings.get("max_line_length"), DEFAULT_MAX_LINE_LENGTH)
     source_language = str(
         settings.get("original_language")
         or settings.get("stt_language")
@@ -1180,10 +1135,7 @@ def correct_srt_content(
                 _report_progress(
                     progress_callback,
                     completed_subtitles / total_subtitles,
-                    (
-                        f"Restored {completed_subtitles} of {total_subtitles} "
-                        "corrected subtitles"
-                    ),
+                    (f"Restored {completed_subtitles} of {total_subtitles} corrected subtitles"),
                 )
             return restored
         prompt = build_correction_prompt(
@@ -1306,26 +1258,20 @@ def correct_srt_content(
                         cue := subtitle_boundary_cue(
                             {
                                 **item,
-                                "text": _normalize_replacement_text(
-                                    item.get("text")
-                                ),
+                                "text": _normalize_replacement_text(item.get("text")),
                             }
                         )
                     )
                     is not None
                 ]
                 next_context = (
-                    json.dumps(context_items, ensure_ascii=False)
-                    if context_before
-                    else ""
+                    json.dumps(context_items, ensure_ascii=False) if context_before else ""
                 )
                 if on_unit_completed is not None:
                     payload = {
                         "version": 1,
                         "kind": "correction",
-                        "original_indices": [
-                            int(subtitle["index"]) for subtitle in block
-                        ],
+                        "original_indices": [int(subtitle["index"]) for subtitle in block],
                         "corrected_subtitles": corrected_block,
                         "context": next_context,
                         "cost": block_cost,
@@ -1335,15 +1281,11 @@ def correct_srt_content(
                     }
                     if logical_passages:
                         payload["_logical_passages_version"] = 1
-                        payload["logical_passages"] = _logical_passage_rows(
-                            corrected_block
-                        )
+                        payload["logical_passages"] = _logical_passage_rows(corrected_block)
                     with checkpoint_lock:
                         try:
                             on_unit_completed(
-                                correction_unit_key(
-                                    block, logical_passages=logical_passages
-                                ),
+                                correction_unit_key(block, logical_passages=logical_passages),
                                 payload,
                             )
                         except Exception as error:
@@ -1355,10 +1297,7 @@ def correct_srt_content(
                     _report_progress(
                         progress_callback,
                         completed_subtitles / total_subtitles,
-                        (
-                            f"Corrected {completed_subtitles} of "
-                            f"{total_subtitles} subtitles"
-                        ),
+                        (f"Corrected {completed_subtitles} of {total_subtitles} subtitles"),
                     )
                 return (
                     corrected_block,
@@ -1405,13 +1344,11 @@ def correct_srt_content(
     if workers == 1 or len(blocks) == 1:
         previous_context = ""
         for block_number, block in enumerate(blocks, start=1):
-            corrected, previous_context, cost, count, sources, block_usage = (
-                correct_block(
-                    block_number,
-                    block,
-                    previous_context,
-                    blocks[block_number] if block_number < len(blocks) else None,
-                )
+            corrected, previous_context, cost, count, sources, block_usage = correct_block(
+                block_number,
+                block,
+                previous_context,
+                blocks[block_number] if block_number < len(blocks) else None,
             )
             corrected_subtitles.extend(corrected)
             append_metrics(cost, count, sources, block_usage)
@@ -1437,9 +1374,7 @@ def correct_srt_content(
             for future in futures:
                 future.cancel()
             executor.shutdown(wait=True, cancel_futures=True)
-            failures = (
-                future.exception() for future in futures if not future.cancelled()
-            )
+            failures = (future.exception() for future in futures if not future.cancelled())
             llm_handler.merge_failed_worker_usage(
                 error, [failure for failure in failures if failure is not None]
             )
@@ -1447,9 +1382,7 @@ def correct_srt_content(
         else:
             executor.shutdown(wait=True)
         for block_number in range(1, len(blocks) + 1):
-            corrected, _context, cost, count, sources, block_usage = ordered[
-                block_number
-            ]
+            corrected, _context, cost, count, sources, block_usage = ordered[block_number]
             corrected_subtitles.extend(corrected)
             append_metrics(cost, count, sources, block_usage)
 
@@ -1464,9 +1397,7 @@ def correct_srt_content(
         for index, subtitle in enumerate(corrected_subtitles, start=1)
         if str(subtitle.get("text") or "").strip()
     ]
-    logical_rows = (
-        _logical_passage_rows(corrected_subtitles) if logical_passages else None
-    )
+    logical_rows = _logical_passage_rows(corrected_subtitles) if logical_passages else None
     return CorrectionResult(
         srt_content=compose_srt(segments),
         cost=total_cost,
@@ -1482,9 +1413,7 @@ def correct_srt_content(
 
 def _write_text_atomic(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    fd, temp_path = tempfile.mkstemp(
-        prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent)
-    )
+    fd, temp_path = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
             handle.write(text)

@@ -78,9 +78,7 @@ class RetryTracker:
         with self._lock:
             # A backoff that has elapsed means the request is in flight again.
             self._pending = {
-                key: entry
-                for key, entry in self._pending.items()
-                if entry.retry_at > moment
+                key: entry for key, entry in self._pending.items() if entry.retry_at > moment
             }
             return sorted(self._pending.values(), key=lambda entry: entry.retry_at)
 
@@ -108,9 +106,7 @@ class RetryTracker:
             return None
         soonest = pending[0]
         count = len(pending)
-        noun = _RETRY_NOUNS.get(soonest.reason) or TTS_FAILURE_LABELS.get(
-            soonest.reason, "a retry"
-        )
+        noun = _RETRY_NOUNS.get(soonest.reason) or TTS_FAILURE_LABELS.get(soonest.reason, "a retry")
         provider = soonest.provider or "the provider"
         seconds = max(0.0, (soonest.retry_at - moment).total_seconds())
         requests = "request" if count == 1 else "requests"
@@ -196,9 +192,7 @@ class JobProgressState:
             self._has_pending_detail = True
             return True, composed
 
-    def consume_state(
-        self, now: datetime | None = None
-    ) -> tuple[bool, dict[str, object] | None]:
+    def consume_state(self, now: datetime | None = None) -> tuple[bool, dict[str, object] | None]:
         """Return whether the structured state changed, and its new value."""
 
         moment = now or datetime.now(UTC)
@@ -213,9 +207,7 @@ class JobProgressState:
             if pending:
                 state["retry"] = {
                     "attempt_limit": max(entry.attempt_limit for entry in pending),
-                    "provider": next(
-                        (entry.provider for entry in pending if entry.provider), None
-                    ),
+                    "provider": next((entry.provider for entry in pending if entry.provider), None),
                     "pending": [entry.payload() for entry in pending],
                 }
             signature = repr(state)

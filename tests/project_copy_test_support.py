@@ -160,8 +160,14 @@ def preview_with_connections(
 def prepare_legacy_copy_state(state: dict[str, Any]) -> None:
     """Remove v6 bindings and restore their canonical pre-binding defaults in test state."""
     for family in (
-        "generation_plans", "generation_plan_revisions", "generation_segments", "speech_plan_reviews",
-        "audio_takes", "project_sound_plans", "project_sound_cues", "sound_variants",
+        "generation_plans",
+        "generation_plan_revisions",
+        "generation_segments",
+        "speech_plan_reviews",
+        "audio_takes",
+        "project_sound_plans",
+        "project_sound_cues",
+        "sound_variants",
     ):
         state["rows"].pop(family, None)
     bindings = state.pop("destination_connections", [])

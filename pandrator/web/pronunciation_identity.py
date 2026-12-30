@@ -26,17 +26,12 @@ class PronunciationOwnership:
 
 class PronunciationScopeInvalid(ValueError):
     def __init__(self) -> None:
-        super().__init__(
-            "Choose a valid pronunciation workspace or project scope."
-        )
+        super().__init__("Choose a valid pronunciation workspace or project scope.")
 
 
 def _scope_identifier(value: str | None) -> str | None:
     if value is not None and (
-        type(value) is not str
-        or not value
-        or value != value.strip()
-        or len(value) > 80
+        type(value) is not str or not value or value != value.strip() or len(value) > 80
     ):
         raise PronunciationScopeInvalid()
     return value
@@ -54,9 +49,7 @@ def require_pronunciation_workspace(
     workspace_id = _scope_identifier(workspace_id)
     session_id = _scope_identifier(session_id)
     if session_id is not None:
-        root = require_session_access(
-            session, context, session_id, ProjectAction.READ
-        )
+        root = require_session_access(session, context, session_id, ProjectAction.READ)
         if workspace_id is not None and workspace_id != root.workspace_id:
             raise WorkspaceNotFound()
         workspace_id = root.workspace_id

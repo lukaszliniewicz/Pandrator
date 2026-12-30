@@ -61,11 +61,7 @@ def _is_short(text: str, start_ms: int | None, end_ms: int | None) -> bool:
     limit = SHORT_CHARS_CJK if contains_cjk(text) else SHORT_CHARS
     if len(text.strip()) < limit:
         return True
-    return (
-        start_ms is not None
-        and end_ms is not None
-        and end_ms - start_ms < SHORT_DURATION_MS
-    )
+    return start_ms is not None and end_ms is not None and end_ms - start_ms < SHORT_DURATION_MS
 
 
 def _gap(before: dict[str, Any], after: dict[str, Any]) -> int | None:

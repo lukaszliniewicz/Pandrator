@@ -27,17 +27,19 @@ from datetime import timedelta
 # not wait for a voice run; a long book's preparation delays exports in the
 # same way. It claims the card when its language model runs on this machine.
 # PANDRATOR_DELIVERY_LANE=0 turns the lane off.
-DELIVERY_LANE_JOB_KINDS = frozenset({
-    "export.create",
-    "export.variant",
-    "export.comparison",
-    "output.mix_preview",
-    "session.bundle.export",
-    "project.exports.bundle",
-    "subtitle.evidence",
-    "generation.repair-preview",
-    "speech.prepare",
-})
+DELIVERY_LANE_JOB_KINDS = frozenset(
+    {
+        "export.create",
+        "export.variant",
+        "export.comparison",
+        "output.mix_preview",
+        "session.bundle.export",
+        "project.exports.bundle",
+        "subtitle.evidence",
+        "generation.repair-preview",
+        "speech.prepare",
+    }
+)
 
 # Kinds that may run beside a different job in their own session. The session
 # fence in ``JobQueue._next_claimable_job_id`` keeps every other queued job
@@ -57,4 +59,3 @@ QUICK_OVERTAKE_LIMIT = timedelta(minutes=15)
 
 def is_quick_selection(named_segment_ids: Collection[str] | None) -> bool:
     return 0 < len(named_segment_ids or ()) <= QUICK_PASSAGE_LIMIT
-

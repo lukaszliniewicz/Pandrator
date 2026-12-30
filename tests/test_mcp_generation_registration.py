@@ -483,9 +483,13 @@ async def invoke_case(
         if case.name in {"pandrator_generate_speech_plan", "pandrator_regenerate_segments"}:
             assert value["work"]["id"] == "admission-job-1"
             assert value["result"]["generation_operation_id"] == "admission-job-1"
-            assert [action["tool"] for action in value["next_actions"]] == ["pandrator_get_generation_operation"]
+            assert [action["tool"] for action in value["next_actions"]] == [
+                "pandrator_get_generation_operation"
+            ]
             assert value["next_actions"][0]["arguments"] == {
-                "operation_id": "admission-job-1", "wait_seconds": 25, "include_coverage": True
+                "operation_id": "admission-job-1",
+                "wait_seconds": 25,
+                "include_coverage": True,
             }
     assert value["request_id"] == calls[0]["headers"]["X-Request-ID"]
     return {"name": case.name, "calls": calls, "envelope": value, "timeout": timeout}
@@ -496,6 +500,7 @@ def test_native_registered_generation_call(tmp_path: Path, capsys, case: Case) -
     asyncio.run(invoke_case(tmp_path, case))
     captured = capsys.readouterr()
     assert "generation registration fixture stdout" in captured.out
+
 
 @pytest.mark.parametrize("case", CASES, ids=lambda case: case.name)
 def test_native_registered_generation_invalid_input(tmp_path: Path, case: Case) -> None:
@@ -580,9 +585,7 @@ def test_repair_generation_timing_reports_a_typed_validation_error(
 
     async def run() -> tuple[Any, list[dict[str, Any]]]:
         runtime, calls = fixture_runtime(tmp_path)
-        async with Client(
-            build_server(runtime), mode="auto", raise_exceptions=False
-        ) as client:
+        async with Client(build_server(runtime), mode="auto", raise_exceptions=False) as client:
             result = await client.call_tool(
                 "pandrator_repair_generation_timing",
                 {"generation_run_id": "run-1", "preview": False},
@@ -670,9 +673,7 @@ def _reuse_runtime(
     summary: dict[str, Any],
     detail_error: str | None = None,
     detail_payload: Any = None,
-) -> tuple[
-    McpRuntime, list[tuple[str, tuple[Any, ...], dict[str, Any]]], list[dict[str, str]]
-]:
+) -> tuple[McpRuntime, list[tuple[str, tuple[Any, ...], dict[str, Any]]], list[dict[str, str]]]:
     runtime = build_runtime(
         McpSettings(target_name="unconfigured", configuration_path=root / "absent.json")
     )
@@ -729,7 +730,9 @@ ACTIVE_SUMMARY = {
 
 
 def test_status_merges_reuse_counts_for_active_revision_only(tmp_path: Path) -> None:
-    result, calls = _call(tmp_path, "pandrator_get_speech_plan_status", BASE, summary=ACTIVE_SUMMARY)
+    result, calls = _call(
+        tmp_path, "pandrator_get_speech_plan_status", BASE, summary=ACTIVE_SUMMARY
+    )
     value = envelope(result)
     assert calls == [
         ("get_speech_plan_status", (SESSION,), {"summary": True}),
@@ -772,7 +775,11 @@ def test_list_passes_paging_and_merges_active_counts(tmp_path: Path) -> None:
     [
         {"active_revision_id": None, "selected_revision_id": None, "items": []},
         {"active_revision_id": None, "selected_revision_id": None, "items": [_unchecked("rev-1")]},
-        {"active_revision_id": "rev-9", "selected_revision_id": "rev-9", "items": [_unchecked("rev-1")]},
+        {
+            "active_revision_id": "rev-9",
+            "selected_revision_id": "rev-9",
+            "items": [_unchecked("rev-1")],
+        },
     ],
     ids=["no-plan", "null-active-with-page", "active-on-another-page"],
 )

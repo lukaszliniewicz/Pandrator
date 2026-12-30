@@ -29,11 +29,7 @@ def _revision_id(revision: Any) -> str | None:
 
 
 def _revision_settings(session, revision: Any) -> dict[str, Any]:
-    row = (
-        session.get(m.GenerationPlanRevision, revision)
-        if isinstance(revision, str)
-        else revision
-    )
+    row = session.get(m.GenerationPlanRevision, revision) if isinstance(revision, str) else revision
     if isinstance(row, m.GenerationPlanRevision):
         return row.settings_json if isinstance(row.settings_json, dict) else {}
     return {}
@@ -54,14 +50,17 @@ def plan_is_reviewed(session, revision: Any) -> bool:
         return True
     if _revision_settings(session, revision).get("_prepared_for_review"):
         return True
-    return session.scalar(
-        select(m.PerformancePlan.id)
-        .where(
-            m.PerformancePlan.plan_revision_id == revision_id,
-            m.PerformancePlan.status == "adopted",
+    return (
+        session.scalar(
+            select(m.PerformancePlan.id)
+            .where(
+                m.PerformancePlan.plan_revision_id == revision_id,
+                m.PerformancePlan.status == "adopted",
+            )
+            .limit(1)
         )
-        .limit(1)
-    ) is not None
+        is not None
+    )
 
 
 # Block fields that a person's edit of the wording, type or delivery changes.
@@ -98,25 +97,22 @@ def plan_has_edits(session, revision: Any) -> bool:
     revision_id = _revision_id(revision)
     if not revision_id:
         return False
-    row = (
-        session.get(m.GenerationPlanRevision, revision)
-        if isinstance(revision, str)
-        else revision
-    )
-    if isinstance(row, m.GenerationPlanRevision) and written_by_an_edit(
-        row.operation_json
-    ):
+    row = session.get(m.GenerationPlanRevision, revision) if isinstance(revision, str) else revision
+    if isinstance(row, m.GenerationPlanRevision) and written_by_an_edit(row.operation_json):
         return True
     listing = m.generation_revision_blocks_table
     live = m.generation_blocks_table
     history = m.GenerationSegmentRevision.__table__
-    if session.scalar(
-        select(m.AudioTake.id)
-        .join(live, m.AudioTake.generation_segment_id == live.c.id)
-        .join(listing, listing.c.block_id == live.c.id)
-        .where(listing.c.revision_id == revision_id, m.AudioTake.revision > 1)
-        .limit(1)
-    ) is not None:
+    if (
+        session.scalar(
+            select(m.AudioTake.id)
+            .join(live, m.AudioTake.generation_segment_id == live.c.id)
+            .join(listing, listing.c.block_id == live.c.id)
+            .where(listing.c.revision_id == revision_id, m.AudioTake.revision > 1)
+            .limit(1)
+        )
+        is not None
+    ):
         return True
     # Only touched blocks can have a content edit: an untouched block has
     # revision 1. One join reads only the columns compared below, with no IN
@@ -165,9 +161,7 @@ def plan_has_edits(session, revision: Any) -> bool:
     for snapshots in by_block.values():
         snapshots.sort(key=lambda item: item[0])
         for before, after in zip(snapshots, snapshots[1:], strict=False):
-            if before[1] != after[1] or _speech_plan_content_changed(
-                before[2], after[2]
-            ):
+            if before[1] != after[1] or _speech_plan_content_changed(before[2], after[2]):
                 return True
     return False
 
@@ -214,9 +208,7 @@ def prepare_text_settings(sections: Mapping[str, Any]) -> dict[str, Any]:
     """Flattened settings a Prepare text stage would use from resolved sections."""
     settings: dict[str, Any] = {}
     for section in ("text", "audio"):
-        settings.update(
-            adapt_runtime_settings(section, dict(sections.get(section) or {}))
-        )
+        settings.update(adapt_runtime_settings(section, dict(sections.get(section) or {})))
     settings["_audiobook_tts_settings"] = deepcopy(dict(sections.get("tts") or {}))
     return settings
 
@@ -323,9 +315,7 @@ def prepare_text_flat_settings(
     return settings
 
 
-def _recovered_run_settings(
-    session, session_id: str, existing: Any
-) -> dict[str, Any] | None:
+def _recovered_run_settings(session, session_id: str, existing: Any) -> dict[str, Any] | None:
     for candidate in session.scalars(
         select(m.GenerationPlanRevision.settings_json)
         .join(m.GenerationPlan, m.GenerationPlan.id == m.GenerationPlanRevision.plan_id)
@@ -366,9 +356,7 @@ def preparation_settings_pair(
         return None
     chosen_language = language or str(record.source_language or "auto")
     chosen_kind = workflow_kind or record.workflow_kind
-    metadata = (
-        existing.metadata_json if isinstance(existing.metadata_json, dict) else {}
-    )
+    metadata = existing.metadata_json if isinstance(existing.metadata_json, dict) else {}
     try:
         stored = metadata.get(PREPARATION_SETTINGS_KEY)
         if isinstance(stored, dict):
@@ -392,13 +380,13 @@ def preparation_settings_pair(
                 chosen_language,
                 chosen_kind,
             )
-        captured = captured_tts if captured_tts is not None else settings.get("_audiobook_tts_settings")
+        captured = (
+            captured_tts if captured_tts is not None else settings.get("_audiobook_tts_settings")
+        )
         if not isinstance(captured, dict):
             return None
         # A run keeps the speech section apart from the text settings.
-        text_settings = {
-            key: value for key, value in settings.items() if key not in captured
-        }
+        text_settings = {key: value for key, value in settings.items() if key not in captured}
         current = narration_preparation_settings(
             text_settings,
             captured,
@@ -423,17 +411,18 @@ def changed_preparation_settings(
 ) -> list[str] | None:
     """Keys of the block-deciding settings that differ, or ``None`` if unknown."""
     pair = preparation_settings_pair(
-        session, session_id, settings, existing,
-        captured_tts=captured_tts, language=language, workflow_kind=workflow_kind,
+        session,
+        session_id,
+        settings,
+        existing,
+        captured_tts=captured_tts,
+        language=language,
+        workflow_kind=workflow_kind,
     )
     if pair is None:
         return None
     stored, current = pair
-    return sorted(
-        key
-        for key in set(stored) | set(current)
-        if stored.get(key) != current.get(key)
-    )
+    return sorted(key for key in set(stored) | set(current) if stored.get(key) != current.get(key))
 
 
 def refuse_outdated_edited_plan(
@@ -447,14 +436,10 @@ def refuse_outdated_edited_plan(
     """Refuse a start that would rebuild blocks of an edited or reviewed plan."""
     if "prepare_text" in reuse_stages or "prepare_text" in rerun_stages:
         return
-    plan = session.scalar(
-        select(m.GenerationPlan).where(m.GenerationPlan.session_id == session_id)
-    )
+    plan = session.scalar(select(m.GenerationPlan).where(m.GenerationPlan.session_id == session_id))
     revision_id = plan.active_revision_id if plan else None
     revision = (
-        session.get(m.GenerationPlanRevision, revision_id)
-        if revision_id is not None
-        else None
+        session.get(m.GenerationPlanRevision, revision_id) if revision_id is not None else None
     )
     if revision is None or not (
         plan_is_reviewed(session, revision) or plan_has_edits(session, revision)

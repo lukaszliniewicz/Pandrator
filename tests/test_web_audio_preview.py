@@ -147,10 +147,7 @@ class AudioPreviewTests(unittest.TestCase):
             self.assertTrue(destination.is_file())
             self.assertEqual(64, len(preview.settings_hash or ""))
         self.assertFalse(
-            any(
-                path.name.startswith(".audio-preview-v1-")
-                for path in self.session_dir.iterdir()
-            )
+            any(path.name.startswith(".audio-preview-v1-") for path in self.session_dir.iterdir())
         )
 
     @unittest.skipUnless(shutil.which("ffmpeg"), "FFmpeg qualification requires ffmpeg")
@@ -170,10 +167,7 @@ class AudioPreviewTests(unittest.TestCase):
                 threading.Event(),
             )
         self.assertFalse(
-            any(
-                path.name.startswith(".audio-preview-v1-")
-                for path in destination_dir.iterdir()
-            )
+            any(path.name.startswith(".audio-preview-v1-") for path in destination_dir.iterdir())
         )
 
     @unittest.skipUnless(shutil.which("ffmpeg"), "FFmpeg qualification requires ffmpeg")
@@ -207,10 +201,7 @@ class AudioPreviewTests(unittest.TestCase):
 
         self.assertEqual(b"previous-valid-preview", destination.read_bytes())
         self.assertFalse(
-            any(
-                path.name.startswith(".audio-preview-v1-")
-                for path in self.session_dir.iterdir()
-            )
+            any(path.name.startswith(".audio-preview-v1-") for path in self.session_dir.iterdir())
         )
 
     def test_postcommit_cleanup_failure_preserves_both_receipts_and_redacts_paths(self):
@@ -218,8 +209,11 @@ class AudioPreviewTests(unittest.TestCase):
         destination = self.session_dir / f"audio-preview-v1-{source.id}.mp3"
         destination.write_bytes(b"previous-valid-preview")
         previous = self.artifacts.register(
-            destination, kind="audio", role="source_audio_preview",
-            session_id=self.session.id, parent_ids=[source.id],
+            destination,
+            kind="audio",
+            role="source_audio_preview",
+            session_id=self.session.id,
+            parent_ids=[source.id],
             metadata={"preview_version": "previous"},
         )
         original_unlink = Path.unlink
@@ -234,8 +228,12 @@ class AudioPreviewTests(unittest.TestCase):
             return original_unlink(path, *args, **kwargs)
 
         with (
-            mock.patch("pandrator.web.media_process.resolve_ffmpeg_executable", return_value="ffmpeg"),
-            mock.patch("pandrator.web.media_process.run_media_process", side_effect=write_temporary),
+            mock.patch(
+                "pandrator.web.media_process.resolve_ffmpeg_executable", return_value="ffmpeg"
+            ),
+            mock.patch(
+                "pandrator.web.media_process.run_media_process", side_effect=write_temporary
+            ),
             mock.patch.object(Path, "unlink", autospec=True, side_effect=fail_temporary_cleanup),
             self.assertRaises(RuntimeError) as raised,
         ):
@@ -249,19 +247,31 @@ class AudioPreviewTests(unittest.TestCase):
             retained = session.get(Artifact, previous.id)
             self.assertEqual(previous.content_hash, retained.content_hash)
             self.assertEqual("previous", retained.metadata_json["preview_version"])
-            published = session.scalar(select(Artifact).where(
-                Artifact.role == "source_audio_preview", Artifact.id != previous.id,
-            ))
+            published = session.scalar(
+                select(Artifact).where(
+                    Artifact.role == "source_audio_preview",
+                    Artifact.id != previous.id,
+                )
+            )
             self.assertIsNotNone(published)
             output = self.paths.managed_path(published.relative_path)
             self.assertNotEqual(destination, output)
             self.assertEqual(b"replacement-preview", output.read_bytes())
-            self.assertEqual(hashlib.sha256(output.read_bytes()).hexdigest(), published.content_hash)
+            self.assertEqual(
+                hashlib.sha256(output.read_bytes()).hexdigest(), published.content_hash
+            )
             self.assertEqual("v1", published.metadata_json["preview_version"])
             self.assertEqual(source.id, published.metadata_json["source_artifact_id"])
-            self.assertEqual({source.id}, set(session.scalars(
-                select(ArtifactEdge.parent_artifact_id).where(ArtifactEdge.child_artifact_id == published.id)
-            ).all()))
+            self.assertEqual(
+                {source.id},
+                set(
+                    session.scalars(
+                        select(ArtifactEdge.parent_artifact_id).where(
+                            ArtifactEdge.child_artifact_id == published.id
+                        )
+                    ).all()
+                ),
+            )
         self.assertFalse(any(self.session_dir.glob(".audio-preview-v1-*.previous")))
         self.assertFalse(any(self.session_dir.glob(".audio-preview-v1-*.mp3")))
 
@@ -297,10 +307,7 @@ class AudioPreviewTests(unittest.TestCase):
         register.assert_not_called()
         self.assertEqual(b"previous-valid-preview", destination.read_bytes())
         self.assertFalse(
-            any(
-                path.name.startswith(".audio-preview-v1-")
-                for path in self.session_dir.iterdir()
-            )
+            any(path.name.startswith(".audio-preview-v1-") for path in self.session_dir.iterdir())
         )
 
     def test_transcode_error_does_not_expose_managed_paths(self):
@@ -330,9 +337,7 @@ class AudioPreviewTests(unittest.TestCase):
             mock.patch.object(
                 type(self.paths),
                 "managed_path",
-                side_effect=FileNotFoundError(
-                    f"Missing {self.session_dir}/private-source.wav"
-                ),
+                side_effect=FileNotFoundError(f"Missing {self.session_dir}/private-source.wav"),
             ),
             self.assertRaisesRegex(
                 RuntimeError,
@@ -359,9 +364,7 @@ class AudioPreviewTests(unittest.TestCase):
             self.assertEqual("audio.preview", job.kind)
             self.assertIsNone(job.session_id)
             self.assertEqual({"source_artifact_id": source.id}, job.payload_json)
-            self.assertEqual(
-                [f"artifact:audio-preview:{source.id}"], job.resource_keys_json
-            )
+            self.assertEqual([f"artifact:audio-preview:{source.id}"], job.resource_keys_json)
             job.status = "running"
 
         wrong_parent_path = self.session_dir / "wrong-parent.mp3"
@@ -404,8 +407,7 @@ class AudioPreviewTests(unittest.TestCase):
             calls.append(payload)
             path = self.session_dir / "waveform-inline.json"
             path.write_text(
-                '{"duration_ms":1000,"start_ms":0,"end_ms":1000,'
-                '"channels":1,"points":[0.5]}',
+                '{"duration_ms":1000,"start_ms":0,"end_ms":1000,"channels":1,"points":[0.5]}',
                 encoding="utf-8",
             )
             artifact = self.artifacts.register(
@@ -453,8 +455,7 @@ class AudioPreviewTests(unittest.TestCase):
         source = self._source("waveform-old.wav")
         old_path = self.session_dir / "waveform-old.json"
         old_path.write_text(
-            '{"duration_ms":1000,"start_ms":0,"end_ms":1000,'
-            '"channels":1,"points":[0.1]}',
+            '{"duration_ms":1000,"start_ms":0,"end_ms":1000,"channels":1,"points":[0.1]}',
             encoding="utf-8",
         )
         self.artifacts.register(
@@ -472,8 +473,7 @@ class AudioPreviewTests(unittest.TestCase):
             calls.append(payload)
             path = self.session_dir / "waveform-new.json"
             path.write_text(
-                '{"duration_ms":1000,"start_ms":0,"end_ms":1000,'
-                '"channels":1,"points":[0.5]}',
+                '{"duration_ms":1000,"start_ms":0,"end_ms":1000,"channels":1,"points":[0.5]}',
                 encoding="utf-8",
             )
             artifact = self.artifacts.register(
@@ -605,9 +605,7 @@ class AudioPreviewTests(unittest.TestCase):
                 payload_json={"generation_run_id": run.id},
             )
             for current_job in (wrapper, direct):
-                ownership = job_creation_ownership(
-                    session, session_id=current_job.session_id
-                )
+                ownership = job_creation_ownership(session, session_id=current_job.session_id)
                 current_job.workspace_id = ownership.workspace_id
                 current_job.project_id = ownership.project_id
             session.add_all([wrapper, direct])
@@ -632,12 +630,8 @@ class AudioPreviewTests(unittest.TestCase):
             )
             plan.active_revision_id = replacement_revision.id
 
-        snapshot = self.app.extensions["pandrator"]["workflows"].snapshot(
-            self.session.id
-        )
-        stage = next(
-            item for item in snapshot["stages"] if item["key"] == "generate_audio"
-        )
+        snapshot = self.app.extensions["pandrator"]["workflows"].snapshot(self.session.id)
+        stage = next(item for item in snapshot["stages"] if item["key"] == "generate_audio")
         self.assertEqual(direct.id, stage["job_id"])
         self.assertEqual(0.8, stage["progress"])
         self.assertEqual("job", stage["progress_basis"])
@@ -696,12 +690,8 @@ class AudioPreviewTests(unittest.TestCase):
             session.flush()
             run.job_id = job.id
 
-        queued = self.app.extensions["pandrator"]["workflows"].snapshot(
-            self.session.id
-        )
-        queued_stage = next(
-            item for item in queued["stages"] if item["key"] == "generate_audio"
-        )
+        queued = self.app.extensions["pandrator"]["workflows"].snapshot(self.session.id)
+        queued_stage = next(item for item in queued["stages"] if item["key"] == "generate_audio")
         self.assertEqual(0.0, queued_stage["progress"])
         self.assertEqual("job", queued_stage["progress_basis"])
         self.assertEqual("Waiting for an available worker", queued_stage["detail"])
@@ -714,12 +704,8 @@ class AudioPreviewTests(unittest.TestCase):
             job.progress = 0.64
             job.progress_detail = "Pausing after current block"
 
-        active = self.app.extensions["pandrator"]["workflows"].snapshot(
-            self.session.id
-        )
-        active_stage = next(
-            item for item in active["stages"] if item["key"] == "generate_audio"
-        )
+        active = self.app.extensions["pandrator"]["workflows"].snapshot(self.session.id)
+        active_stage = next(item for item in active["stages"] if item["key"] == "generate_audio")
         self.assertEqual(0.64, active_stage["progress"])
         self.assertEqual("job", active_stage["progress_basis"])
         self.assertEqual("Pausing after current block", active_stage["detail"])
@@ -727,9 +713,7 @@ class AudioPreviewTests(unittest.TestCase):
 
         with self.database.session() as session:
             session.get(Job, job.id).status = "cancel_requested"
-        canceling = self.app.extensions["pandrator"]["workflows"].snapshot(
-            self.session.id
-        )
+        canceling = self.app.extensions["pandrator"]["workflows"].snapshot(self.session.id)
         canceling_stage = next(
             item for item in canceling["stages"] if item["key"] == "generate_audio"
         )
@@ -742,12 +726,8 @@ class AudioPreviewTests(unittest.TestCase):
             run.status = "paused"
             job.status = "succeeded"
 
-        paused = self.app.extensions["pandrator"]["workflows"].snapshot(
-            self.session.id
-        )
-        paused_stage = next(
-            item for item in paused["stages"] if item["key"] == "generate_audio"
-        )
+        paused = self.app.extensions["pandrator"]["workflows"].snapshot(self.session.id)
+        paused_stage = next(item for item in paused["stages"] if item["key"] == "generate_audio")
         self.assertEqual(0.5, paused_stage["progress"])
         self.assertEqual("segments", paused_stage["progress_basis"])
         self.assertEqual("Generated 1 of 2 segments", paused_stage["detail"])
@@ -797,12 +777,8 @@ class AudioPreviewTests(unittest.TestCase):
                 ]
             )
 
-        snapshot = self.app.extensions["pandrator"]["workflows"].snapshot(
-            self.session.id
-        )
-        stage = next(
-            item for item in snapshot["stages"] if item["key"] == "generate_audio"
-        )
+        snapshot = self.app.extensions["pandrator"]["workflows"].snapshot(self.session.id)
+        stage = next(item for item in snapshot["stages"] if item["key"] == "generate_audio")
         self.assertEqual(0.5, stage["progress"])
         self.assertEqual("segments", stage["progress_basis"])
         self.assertEqual("Generated 1 of 2 segments", stage["detail"])
@@ -818,12 +794,8 @@ class AudioPreviewTests(unittest.TestCase):
             rows[1].status = "completed"
             rows[3].status = "completed"
 
-        snapshot = self.app.extensions["pandrator"]["workflows"].snapshot(
-            self.session.id
-        )
-        stage = next(
-            item for item in snapshot["stages"] if item["key"] == "generate_audio"
-        )
+        snapshot = self.app.extensions["pandrator"]["workflows"].snapshot(self.session.id)
+        stage = next(item for item in snapshot["stages"] if item["key"] == "generate_audio")
         self.assertEqual(1.0, stage["progress"])
         self.assertEqual("Generated 2 of 2 segments", stage["detail"])
 

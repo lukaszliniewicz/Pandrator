@@ -52,8 +52,9 @@ def folder_app(tmp_path: Path):
     extension["services"].database.dispose()
 
 
-def _session(services, name: str, *, target_language: str | None = None,
-             project_id: str | None = None):
+def _session(
+    services, name: str, *, target_language: str | None = None, project_id: str | None = None
+):
     return services.sessions.create(
         name,
         workflow_kind="subtitles",
@@ -71,8 +72,7 @@ def _folder(services, name: str, parent_id: str | None = None) -> dict:
 
 def _project_aliases(services):
     source = _session(services, "Source")
-    branch = _session(services, "German output", target_language="de",
-                      project_id=source.project_id)
+    branch = _session(services, "German output", target_language="de", project_id=source.project_id)
     standalone = _session(services, "Standalone")
     with services.database.session() as session:
         ownership = resolve_artifact_ownership(session, session_id=source.id)
@@ -158,17 +158,19 @@ def test_upgrade_from_0057_keeps_sessions_artifacts_and_settings(tmp_path: Path)
         with database.session() as session:
             record = session.get(SessionRecord, "legacy-session")
             assert record is not None and record.name == "Legacy session"
-            assert session.scalar(
-                select(Artifact).where(Artifact.session_id == record.id)
-            ).content_hash == "b" * 64
-            assert session.get(SessionSetting, (record.id, "tts")).value_json == {
-                "voice": "saved"
-            }
+            assert (
+                session.scalar(
+                    select(Artifact).where(Artifact.session_id == record.id)
+                ).content_hash
+                == "b" * 64
+            )
+            assert session.get(SessionSetting, (record.id, "tts")).value_json == {"voice": "saved"}
             assert session.get(AppSetting, "legacy.setting").value_json == {"kept": True}
         with database.engine.connect() as connection:
-            assert connection.exec_driver_sql(
-                "SELECT version_num FROM alembic_version"
-            ).scalar_one() == "0058_project_folders"
+            assert (
+                connection.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one()
+                == "0058_project_folders"
+            )
     finally:
         database.dispose()
 
@@ -178,9 +180,10 @@ def test_upgrade_from_0057_keeps_sessions_artifacts_and_settings(tmp_path: Path)
         with database.session() as session:
             assert create_project_folder(session, "Migrated")["folder"]["revision"] == 1
         with database.engine.connect() as connection:
-            assert connection.exec_driver_sql(
-                "SELECT version_num FROM alembic_version"
-            ).scalar_one() == SCHEMA_HEAD
+            assert (
+                connection.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one()
+                == SCHEMA_HEAD
+            )
     finally:
         database.dispose()
 
@@ -251,21 +254,29 @@ def test_membership_order_alias_deduplication_and_noop_revision(folder_app):
             project_ids=[source.id, branch.id, standalone.id, branch.id],
         )
         assert result["memberships"] == [
-            {"folder_id": folder["id"], "project_id": source.id, "source_session_id": source.id, "project_root_id": source.project_id, "position": 0},
-            {"folder_id": folder["id"], "project_id": standalone.id, "source_session_id": standalone.id, "project_root_id": standalone.project_id, "position": 1},
+            {
+                "folder_id": folder["id"],
+                "project_id": source.id,
+                "source_session_id": source.id,
+                "project_root_id": source.project_id,
+                "position": 0,
+            },
+            {
+                "folder_id": folder["id"],
+                "project_id": standalone.id,
+                "source_session_id": standalone.id,
+                "project_root_id": standalone.project_id,
+                "position": 1,
+            },
         ]
-        assert next(item for item in result["items"] if item["id"] == folder["id"])[
-            "revision"
-        ] == 2
+        assert next(item for item in result["items"] if item["id"] == folder["id"])["revision"] == 2
         again = replace_folder_projects(
             session,
             folder["id"],
             expected_revision=2,
             project_ids=[source.id, branch.id, standalone.id],
         )
-        assert next(item for item in again["items"] if item["id"] == folder["id"])[
-            "revision"
-        ] == 2
+        assert next(item for item in again["items"] if item["id"] == folder["id"])["revision"] == 2
         reordered = replace_folder_projects(
             session,
             folder["id"],
@@ -329,9 +340,7 @@ def test_session_memberships_fence_union_compact_positions_and_rollback(folder_a
             folder_b["id"]: [(target.id, 0)],
         }
         after = project_folder_snapshot(session)
-        folder_revisions = {
-            item["id"]: item["revision"] for item in after["items"]
-        }
+        folder_revisions = {item["id"]: item["revision"] for item in after["items"]}
         assert folder_revisions[folder_a["id"]] == 3
         assert folder_revisions[folder_b["id"]] == 2
         noop = set_session_project_folders(
@@ -404,7 +413,13 @@ def test_stale_and_unexpected_membership_fences_reject_without_writes(folder_app
             expected_revisions={folder_b["id"]: 1},
         )
         assert retried["memberships"] == [
-            {"folder_id": folder_b["id"], "project_id": target.id, "source_session_id": target.id, "project_root_id": target.project_id, "position": 0}
+            {
+                "folder_id": folder_b["id"],
+                "project_id": target.id,
+                "source_session_id": target.id,
+                "project_root_id": target.project_id,
+                "position": 0,
+            }
         ]
         revisions = {item["id"]: item["revision"] for item in retried["items"]}
         assert revisions[folder_a["id"]] == 3
@@ -459,7 +474,13 @@ def test_project_folder_list_uses_one_sqlite_snapshot(folder_app):
     assert len(second["items"]) == 1
     folder_id = second["items"][0]["id"]
     assert second["memberships"] == [
-        {"folder_id": folder_id, "project_id": target.id, "source_session_id": target.id, "project_root_id": target.project_id, "position": 0}
+        {
+            "folder_id": folder_id,
+            "project_id": target.id,
+            "source_session_id": target.id,
+            "project_root_id": target.project_id,
+            "position": 0,
+        }
     ]
 
 
@@ -475,17 +496,22 @@ def test_folder_delete_promotes_children_and_preserves_session_data(folder_app):
     file_path.write_text("retained", encoding="utf-8")
     with services.database.immediate_session() as session:
         ownership = job_creation_ownership(session, session_id=record.id)
-        session.add(Job(kind="test.job", session_id=record.id, status="completed",
-                        workspace_id=ownership.workspace_id, project_id=ownership.project_id))
+        session.add(
+            Job(
+                kind="test.job",
+                session_id=record.id,
+                status="completed",
+                workspace_id=ownership.workspace_id,
+                project_id=ownership.project_id,
+            )
+        )
         replace_folder_projects(
             session,
             deleted["id"],
             expected_revision=1,
             project_ids=[record.id],
         )
-        deleted_snapshot = delete_project_folder(
-            session, deleted["id"], expected_revision=2
-        )
+        deleted_snapshot = delete_project_folder(session, deleted["id"], expected_revision=2)
     child_after = next(item for item in deleted_snapshot["items"] if item["id"] == child["id"])
     assert child_after["parent_id"] == root["id"]
     assert child_after["revision"] == 2
@@ -581,7 +607,8 @@ def test_http_scope_csrf_idempotency_and_openapi_parity(folder_app):
         workspace_id = initial_personal_workspace(session).id
     assert read.get_json() == {
         "workspace_id": workspace_id,
-        "items": [], "memberships": [],
+        "items": [],
+        "memberships": [],
     }
 
     missing_csrf = client.post(
@@ -591,20 +618,14 @@ def test_http_scope_csrf_idempotency_and_openapi_parity(folder_app):
     )
     assert missing_csrf.status_code == 403
 
-    no_key = client.post(
-        "/api/v1/project-folders", json={"name": "No key"}, headers=headers
-    )
+    no_key = client.post("/api/v1/project-folders", json={"name": "No key"}, headers=headers)
     assert no_key.status_code == 400
 
     write_headers = {**headers, "Idempotency-Key": "folder-create-http-0001"}
-    created = client.post(
-        "/api/v1/project-folders", json={"name": "HTTP"}, headers=write_headers
-    )
+    created = client.post("/api/v1/project-folders", json={"name": "HTTP"}, headers=write_headers)
     assert created.status_code == 201
     folder = created.get_json()["folder"]
-    replay = client.post(
-        "/api/v1/project-folders", json={"name": "HTTP"}, headers=write_headers
-    )
+    replay = client.post("/api/v1/project-folders", json={"name": "HTTP"}, headers=write_headers)
     assert replay.status_code == 201
     assert replay.headers["Idempotency-Replayed"] == "true"
     assert replay.get_json() == created.get_json()
@@ -635,7 +656,10 @@ def test_http_scope_csrf_idempotency_and_openapi_parity(folder_app):
         )
 
     runtime = {
-        (rule.rule.replace("<folder_id>", "{folderId}").replace("<session_id>", "{sessionId}"), method.lower())
+        (
+            rule.rule.replace("<folder_id>", "{folderId}").replace("<session_id>", "{sessionId}"),
+            method.lower(),
+        )
         for rule in client.application.url_map.iter_rules()
         for method in rule.methods
         if method not in {"HEAD", "OPTIONS"}

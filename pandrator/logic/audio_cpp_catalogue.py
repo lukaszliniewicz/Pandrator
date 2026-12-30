@@ -64,7 +64,9 @@ _NON_LANGUAGE_SENTINELS = frozenset(
 
 @lru_cache(maxsize=1)
 def curation() -> dict[str, Any]:
-    return json.loads(Path(__file__).with_name("audio_cpp_curation.json").read_text(encoding="utf-8"))
+    return json.loads(
+        Path(__file__).with_name("audio_cpp_curation.json").read_text(encoding="utf-8")
+    )
 
 
 def _curated(package: dict[str, Any]) -> dict[str, Any]:
@@ -84,7 +86,9 @@ def _curated(package: dict[str, Any]) -> dict[str, Any]:
         "moss_tts_v15_q4_k_codec_f16",
         "moss_tts_v15_q8_0_codec_f16",
     }:
-        result.update(voice_mode="optional_cloning", reference_audio="optional", reference_text="unverified")
+        result.update(
+            voice_mode="optional_cloning", reference_audio="optional", reference_text="unverified"
+        )
         result.setdefault("upstream_features", {}).update(voice_cloning=True, instructions=True)
     if model in {
         "irodori_tts_600m_v3_voicedesign_f16",
@@ -94,15 +98,21 @@ def _curated(package: dict[str, Any]) -> dict[str, Any]:
         "irodori_tts_v4_1_small_mf_f16",
         "irodori_tts_v4_1_small_mf_q8_0",
     }:
-        result.update(voice_mode="optional_cloning", reference_audio="optional", reference_text="unverified")
+        result.update(
+            voice_mode="optional_cloning", reference_audio="optional", reference_text="unverified"
+        )
         result.setdefault("upstream_features", {}).update(
             voice_cloning=True, voice_design=True, instructions=True
         )
     if model in {"irodori_tts_500m_v3_f16", "irodori_tts_500m_v3_q8_0"}:
-        result.update(voice_mode="optional_cloning", reference_audio="optional", reference_text="unverified")
+        result.update(
+            voice_mode="optional_cloning", reference_audio="optional", reference_text="unverified"
+        )
         result.setdefault("upstream_features", {}).update(voice_cloning=True, voice_design=False)
     if model == "irodori_tts_v4_1_anime_q8_0":
-        result.update(voice_mode="unknown", reference_audio="unverified", reference_text="unverified")
+        result.update(
+            voice_mode="unknown", reference_audio="unverified", reference_text="unverified"
+        )
         result.setdefault("upstream_features", {}).update(voice_cloning=False, voice_design=False)
     if model == "moss_voicegen_bf16_codec_f16_decode":
         result.update(voice_mode="design", reference_audio="not_used", reference_text="not_used")
@@ -158,11 +168,26 @@ _MULTI_FILE_SPEECH_LAYOUTS: dict[str, tuple[str, tuple[str, ...]]] = {
             "ssl-teacher.gguf",
         ),
     ),
-    "lfm3_audio_2b_q8_0": ("lfm3_audio", ("LFM3-Audio-2B-Q8_0.gguf", "mmproj-LFM3-Audio-2B-Q8_0.gguf")),
-    "lfm3_audio_2b_f16": ("lfm3_audio", ("LFM3-Audio-2B-F16.gguf", "mmproj-LFM3-Audio-2B-F16.gguf")),
-    "lfm3_audio_2b_bf16": ("lfm3_audio", ("LFM3-Audio-2B-BF16.gguf", "mmproj-LFM3-Audio-2B-BF16.gguf")),
-    "lfm3_audio_2b_q4_k_m": ("lfm3_audio", ("LFM3-Audio-2B-Q4_K_M.gguf", "mmproj-LFM3-Audio-2B-Q8_0.gguf")),
-    "lfm3_audio_2b_q4_0": ("lfm3_audio", ("LFM3-Audio-2B-Q4_0.gguf", "mmproj-LFM3-Audio-2B-Q8_0.gguf")),
+    "lfm3_audio_2b_q8_0": (
+        "lfm3_audio",
+        ("LFM3-Audio-2B-Q8_0.gguf", "mmproj-LFM3-Audio-2B-Q8_0.gguf"),
+    ),
+    "lfm3_audio_2b_f16": (
+        "lfm3_audio",
+        ("LFM3-Audio-2B-F16.gguf", "mmproj-LFM3-Audio-2B-F16.gguf"),
+    ),
+    "lfm3_audio_2b_bf16": (
+        "lfm3_audio",
+        ("LFM3-Audio-2B-BF16.gguf", "mmproj-LFM3-Audio-2B-BF16.gguf"),
+    ),
+    "lfm3_audio_2b_q4_k_m": (
+        "lfm3_audio",
+        ("LFM3-Audio-2B-Q4_K_M.gguf", "mmproj-LFM3-Audio-2B-Q8_0.gguf"),
+    ),
+    "lfm3_audio_2b_q4_0": (
+        "lfm3_audio",
+        ("LFM3-Audio-2B-Q4_0.gguf", "mmproj-LFM3-Audio-2B-Q8_0.gguf"),
+    ),
 }
 
 
@@ -195,19 +220,40 @@ def _package_availability(package: dict[str, Any], speech_route: bool) -> dict[s
             "reason": "Generator weights can be downloaded, but AuK also needs a Qwen2.5-Omni conditioning component and its VAE in a shared model directory. Manager does not install or bind those dependencies automatically.",
         }
     files = package.get("weight_manifest", {}).get("files", [])
-    gguf_files = [str(item.get("path", "")) for item in files if str(item.get("path", "")).lower().endswith(".gguf")]
-    backbones = [path for path in gguf_files if not Path(path).name.startswith(("mmproj-", "vocoder-", "tokenizer-"))]
-    lfm_layout = package.get("family") == "lfm2_audio" and len(backbones) == 1 and set(gguf_files) == {
-        backbones[0], *(str(Path(backbones[0]).with_name(prefix + Path(backbones[0]).name)) for prefix in ("mmproj-", "vocoder-", "tokenizer-"))
-    }
+    gguf_files = [
+        str(item.get("path", ""))
+        for item in files
+        if str(item.get("path", "")).lower().endswith(".gguf")
+    ]
+    backbones = [
+        path
+        for path in gguf_files
+        if not Path(path).name.startswith(("mmproj-", "vocoder-", "tokenizer-"))
+    ]
+    lfm_layout = (
+        package.get("family") == "lfm2_audio"
+        and len(backbones) == 1
+        and set(gguf_files)
+        == {
+            backbones[0],
+            *(
+                str(Path(backbones[0]).with_name(prefix + Path(backbones[0]).name))
+                for prefix in ("mmproj-", "vocoder-", "tokenizer-")
+            ),
+        }
+    )
     xtts_gpt = {
         "xtts_v2_gguf_q8_0": "xtts-v2-gpt-q8_0.gguf",
         "xtts_v2_gguf_q4_k_m": "xtts-v2-gpt-q4_k_m.gguf",
         "xtts_v2_gguf": "xtts-v2-gpt.gguf",
     }.get(str(package.get("id")))
-    xtts_layout = package.get("family") == "xtts_v2" and xtts_gpt is not None and len(files) == 3 and {
-        item.get("path") for item in files
-    } == {xtts_gpt, "xtts-v2-vocoder-f16.gguf", "mel_norms.bin"}
+    xtts_layout = (
+        package.get("family") == "xtts_v2"
+        and xtts_gpt is not None
+        and len(files) == 3
+        and {item.get("path") for item in files}
+        == {xtts_gpt, "xtts-v2-vocoder-f16.gguf", "mel_norms.bin"}
+    )
     reviewed = _MULTI_FILE_SPEECH_LAYOUTS.get(str(package.get("id")))
     multi_file_layout = (
         reviewed is not None
@@ -215,14 +261,8 @@ def _package_availability(package: dict[str, Any], speech_route: bool) -> dict[s
         and len(files) == len(reviewed[1])
         and {item.get("path") for item in files} == set(reviewed[1])
     )
-    if (
-        package.get("format") != "gguf"
-        or (
-            len(gguf_files) != 1
-            and not lfm_layout
-            and not xtts_layout
-            and not multi_file_layout
-        )
+    if package.get("format") != "gguf" or (
+        len(gguf_files) != 1 and not lfm_layout and not xtts_layout and not multi_file_layout
     ):
         return {
             "status": "catalogued_only",
@@ -388,7 +428,10 @@ def _language_record(
         coverage = str(explicit_coverage)
     elif operation == "sep" and (
         str(package["family"]) in _INDEPENDENT_SEPARATION_FAMILIES
-        or (package.get("tasks", family.get("tasks")) == ["sep"] and family.get("category") == "audio_tools")
+        or (
+            package.get("tasks", family.get("tasks")) == ["sep"]
+            and family.get("category") == "audio_tools"
+        )
     ):
         coverage = "independent"
     elif operation in {"denoise", "enhance"} and str(package["family"]) == "builtin_audio_utils":
@@ -570,9 +613,14 @@ def package_metadata(model_id: str) -> dict[str, Any]:
         result["reference_text"] = "not_used"
         result["upstream_features"] = {key: False for key in result["upstream_features"]}
         result["pandrator_features"].update(
-            instructions="none", instruction_scope="none", voice_design="none",
-            vocal_events="none", timing="none", emotion_control="none",
-            semantic_context="none", capability_notes=[],
+            instructions="none",
+            instruction_scope="none",
+            voice_design="none",
+            vocal_events="none",
+            timing="none",
+            emotion_control="none",
+            semantic_context="none",
+            capability_notes=[],
         )
         result["capabilities"] = []
         result["language_support"] = {"languages": []}
@@ -600,7 +648,8 @@ def package_metadata(model_id: str) -> dict[str, Any]:
 
     result["request_parameters"] = (
         request_parameters_for_model(package["family"], model_id)
-        if result["entry_role"] == "model" and speech_route else {}
+        if result["entry_role"] == "model" and speech_route
+        else {}
     )
     instruction_scope = controls.get("instruction_scope")
     instruction_scope_text = (

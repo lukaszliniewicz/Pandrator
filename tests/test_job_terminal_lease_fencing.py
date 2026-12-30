@@ -101,17 +101,13 @@ def _snapshot(database: Database, job_id: str):
         events = tuple(
             (row.id, row.event_type, row.payload_json)
             for row in session.scalars(
-                select(JobEvent)
-                .where(JobEvent.job_id == job_id)
-                .order_by(JobEvent.id)
+                select(JobEvent).where(JobEvent.job_id == job_id).order_by(JobEvent.id)
             )
         )
         runs = tuple(
             (row.id, row.status, row.updated_at)
             for row in session.scalars(
-                select(AgentRun)
-                .where(AgentRun.job_id == job_id)
-                .order_by(AgentRun.id)
+                select(AgentRun).where(AgentRun.job_id == job_id).order_by(AgentRun.id)
             )
         )
     return job_state, events, runs
@@ -138,9 +134,7 @@ def test_revoked_or_missing_lease_cannot_complete_through_wrapper(
 
 
 @pytest.mark.parametrize("lease_state", ["taken_over", "missing"])
-def test_revoked_or_missing_lease_cannot_complete_in_session(
-    runtime, lease_state: str
-) -> None:
+def test_revoked_or_missing_lease_cannot_complete_in_session(runtime, lease_state: str) -> None:
     database, queue = runtime
     claimed, _, _ = _claimed_job(database, queue)
     _set_lease(database, claimed.id, lease_state)
@@ -181,9 +175,7 @@ def test_revoked_or_missing_lease_cannot_fail_or_schedule_retry(
 
 
 @pytest.mark.parametrize("lease_state", ["taken_over", "missing"])
-def test_revoked_or_missing_lease_cannot_defer_for_resources(
-    runtime, lease_state: str
-) -> None:
+def test_revoked_or_missing_lease_cannot_defer_for_resources(runtime, lease_state: str) -> None:
     database, queue = runtime
     claimed, _, _ = _claimed_job(database, queue)
     _set_lease(database, claimed.id, lease_state)
@@ -339,9 +331,7 @@ def test_current_lease_can_update_only_its_active_linked_agent_run(runtime) -> N
 
 
 @pytest.mark.parametrize("kind", ["subtitle.evidence", PROJECT_COPY_JOB_KIND])
-def test_identical_atomic_success_acknowledgement_is_idempotent(
-    runtime, kind: str
-) -> None:
+def test_identical_atomic_success_acknowledgement_is_idempotent(runtime, kind: str) -> None:
     database, queue = runtime
     claimed, _, _ = _claimed_job(database, queue, kind=kind)
     result = {"sealed": True}
@@ -429,19 +419,26 @@ def test_a_passed_lease_of_the_same_generation_still_owns_its_write(
     _set_lease(database, claimed.id, "past")
     if operation == "complete":
         queue.complete(
-            claimed.id, "owner", {"result": "after sleep"},
+            claimed.id,
+            "owner",
+            {"result": "after sleep"},
             lease_generation=claimed.lease_generation,
         )
         assert _snapshot(database, claimed.id)[0][0] == "succeeded"
     elif operation == "fail":
         assert queue.fail(
-            claimed.id, "owner", "after_sleep", "After sleep",
+            claimed.id,
+            "owner",
+            "after_sleep",
+            "After sleep",
             lease_generation=claimed.lease_generation,
         )
         assert _snapshot(database, claimed.id)[0][0] == "queued"
     else:
         assert queue.defer_for_resources(
-            claimed.id, "owner", lease_generation=claimed.lease_generation,
+            claimed.id,
+            "owner",
+            lease_generation=claimed.lease_generation,
             retry_delay_seconds=0.1,
         )
         assert _snapshot(database, claimed.id)[0][0] == "queued"

@@ -57,9 +57,7 @@ class GenerationSearchTests(unittest.TestCase):
         )
 
     def test_literal_search_pages_matches_beyond_default_page(self):
-        self.create_plan(
-            [{"text": f"Row {index}: marker"} for index in range(300)]
-        )
+        self.create_plan([{"text": f"Row {index}: marker"} for index in range(300)])
 
         first = self.list_segments(q="marker", limit=100).get_json()
         self.assertEqual(300, first["total"])
@@ -191,33 +189,29 @@ class GenerationSearchTests(unittest.TestCase):
                 {
                     "text": f"Flagged {index}",
                     "speech_block_provenance": {
-                        "risk_flags": [{"kind": "boundary"}]
-                        if index < 17
-                        else None
+                        "risk_flags": [{"kind": "boundary"}] if index < 17 else None
                     },
                 }
                 for index in range(20)
             ]
         )
-        flagged = self.list_segments(
-            q="flagged", boundary_flags="true", limit=5
-        ).get_json()
+        flagged = self.list_segments(q="flagged", boundary_flags="true", limit=5).get_json()
         self.assertEqual(17, flagged["boundary_flag_count"])
         self.assertEqual(17, flagged["total"])
         self.assertEqual(list(range(5)), [item["ordinal"] for item in flagged["items"]])
 
-        unflagged = self.list_segments(
-            q="flagged", boundary_flags="false"
-        ).get_json()
+        unflagged = self.list_segments(q="flagged", boundary_flags="false").get_json()
         self.assertEqual(17, unflagged["boundary_flag_count"])
         self.assertEqual(3, unflagged["total"])
         self.assertEqual([17, 18, 19], [item["ordinal"] for item in unflagged["items"]])
 
     def test_boundary_flag_filters_exclude_removed_blocks_in_both_directions(self):
-        self.create_plan([
-            {"text": "Flagged", "speech_block_provenance": {"risk_flags": ["gap"]}},
-            {"text": "Unflagged"},
-        ])
+        self.create_plan(
+            [
+                {"text": "Flagged", "speech_block_provenance": {"risk_flags": ["gap"]}},
+                {"text": "Unflagged"},
+            ]
+        )
         with self.database.session() as db:
             for row in db.scalars(select(GenerationSegment)):
                 row.removed = True
@@ -256,9 +250,7 @@ class GenerationSearchTests(unittest.TestCase):
             q="strasse",
             fields="id,ordinal,revision,text,optimized_text,search_matches",
         ).get_json()
-        self.assertEqual(
-            [{"start": 3, "end": 9}], payload["items"][0]["search_matches"]
-        )
+        self.assertEqual([{"start": 3, "end": 9}], payload["items"][0]["search_matches"])
 
 
 if __name__ == "__main__":

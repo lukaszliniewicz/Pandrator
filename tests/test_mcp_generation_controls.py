@@ -50,13 +50,21 @@ def test_generation_controls_models_are_strict_and_preserve_cast_clear_semantics
     assert character.display_name == "Alice"
     assert character.aliases == ["A"]
     assert character.model_dump()["delivery"] == {
-        "instruction": "", "emotion": "", "emotion_intensity": None,
-        "pace": "", "cadence": "", "emphasis": "",
+        "instruction": "",
+        "emotion": "",
+        "emotion_intensity": None,
+        "pace": "",
+        "cadence": "",
+        "emphasis": "",
     }
-    directed = CharacterEntry.model_validate({"display_name": "Alice", "delivery": {"instruction": "  warmly  ", "pace": "brisk"}})
+    directed = CharacterEntry.model_validate(
+        {"display_name": "Alice", "delivery": {"instruction": "  warmly  ", "pace": "brisk"}}
+    )
     assert directed.model_dump()["delivery"]["instruction"] == "warmly"
     with pytest.raises(ValidationError):
-        CharacterEntry.model_validate({"display_name": "Alice", "delivery": {"instruction": "[laughs]"}})
+        CharacterEntry.model_validate(
+            {"display_name": "Alice", "delivery": {"instruction": "[laughs]"}}
+        )
     with pytest.raises(ValidationError):
         CharacterEntry.model_validate({"display_name": "Alice", "delivery": {"emotion": "x" * 81}})
 
@@ -149,9 +157,10 @@ def test_registered_signatures_are_flat_and_match_input_models():
     assert set(inspect.signature(recorded["pandrator_get_generation_controls"][0]).parameters) == {
         "session_id"
     }
-    assert "arguments" not in inspect.signature(
-        recorded["pandrator_update_generation_controls"][0]
-    ).parameters
+    assert (
+        "arguments"
+        not in inspect.signature(recorded["pandrator_update_generation_controls"][0]).parameters
+    )
     assert ACTION_CATALOG.get("pandrator_get_generation_controls").risk == RiskClass.READ
     assert ACTION_CATALOG.get("pandrator_update_generation_controls").requires_idempotency
 
@@ -172,9 +181,10 @@ def test_tools_are_exposed_over_mcp_2_2_in_memory_transport():
             assert tools["pandrator_get_generation_controls"].title == (
                 "Inspect characters and voice cast"
             )
-            assert "session_id" in tools["pandrator_get_generation_controls"].input_schema[
-                "properties"
-            ]
+            assert (
+                "session_id"
+                in tools["pandrator_get_generation_controls"].input_schema["properties"]
+            )
             result = await client.call_tool(
                 "pandrator_update_generation_controls",
                 {

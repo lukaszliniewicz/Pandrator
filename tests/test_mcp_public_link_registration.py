@@ -38,9 +38,7 @@ class FakeApplication:
 class RegisteredRecorder(ApplicationPublicLinkMethods, FakeApplication):
     def _request_json(self, path: str, **kwargs: Any) -> dict[str, Any]:
         if kwargs.get("idempotency_key") is not None:
-            kwargs["headers"] = {
-                "Idempotency-Key": kwargs["idempotency_key"]
-            }
+            kwargs["headers"] = {"Idempotency-Key": kwargs["idempotency_key"]}
         self.calls.append((path, kwargs))
         return {"ok": True}
 

@@ -52,10 +52,9 @@ def _wording_cannot_be_rewritten(
     text = adapt_runtime_settings("text", dict(snapshot.get("text") or {}))
     if not text.get("llm_tts_optimization"):
         return False
-    cast_analysis = (
-        (snapshot.get("tts") or {}).get("casting_enabled")
-        and str(text.get("llm_tts_annotation_mode") or "off") != "off"
-    )
+    cast_analysis = (snapshot.get("tts") or {}).get("casting_enabled") and str(
+        text.get("llm_tts_annotation_mode") or "off"
+    ) != "off"
     return bool(cast_analysis) or any(
         (row.speech_plan_json or {}).get("speech_xml") for row in rows
     )
@@ -114,19 +113,20 @@ def freeze_speech_snapshot(
     parsed_markup = _parsed_markup if _parsed_markup is not None else {}
     revision = session.get(m.GenerationPlanRevision, revision_id)
     if revision is not None and (revision.operation_json or {}).get("draft"):
-        raise RevisionConflict("Adopt this resegmentation draft with a topology restore before generation.")
+        raise RevisionConflict(
+            "Adopt this resegmentation draft with a topology restore before generation."
+        )
     if revision is not None and not allow_without_speaker_plan:
         # One refusal for every path that synthesises from this revision.
-        refuse_missing_speaker_plan(
-            session, revision_id, performance_runtime_settings(snapshot)
-        )
+        refuse_missing_speaker_plan(session, revision_id, performance_runtime_settings(snapshot))
     tts = snapshot.get("tts") or {}
     from .generation_rendering import is_strict_single_voice
     from .project_tts_settings import bind_project_tts_reference
 
     root_eligible = (
         speech_input_adapter(tts)[0] == "audio_cpp"
-        or PROJECT_SPEECH_INPUT_KEY in tts or PROJECT_SPEECH_BINDING_KEY in tts
+        or PROJECT_SPEECH_INPUT_KEY in tts
+        or PROJECT_SPEECH_BINDING_KEY in tts
     )
     plan = None
     # One binding per distinct input in this freeze. Within one freeze
@@ -150,7 +150,9 @@ def freeze_speech_snapshot(
             return copy_record(remembered)
         local = {"tts": settings}
         bind_project_tts_reference(
-            current, plan.session_id, local,
+            current,
+            plan.session_id,
+            local,
             _missing_selection=_missing_audible_selection if allow_capture else None,
             _resolve_missing_managed=not allow_capture,
         )
@@ -158,14 +160,18 @@ def freeze_speech_snapshot(
         bound_roots[key] = copy_record(bound)
         return bound
 
-    defer_root = (root_eligible and _missing_audible_selection is not None
-                  and not is_strict_single_voice(tts))
+    defer_root = (
+        root_eligible and _missing_audible_selection is not None and not is_strict_single_voice(tts)
+    )
     if not defer_root and revision is not None and root_eligible:
         plan = session.get(m.GenerationPlan, revision.plan_id)
         if plan is None:
             raise ValueError("The speech plan is unavailable.")
         bind_project_tts_reference(
-            session, plan.session_id, snapshot, _missing_selection=_missing_narrator_selection,
+            session,
+            plan.session_id,
+            snapshot,
+            _missing_selection=_missing_narrator_selection,
         )
     # The revision's active rows, read once: the requested ones keep their
     # ordinal order, and the whole list is the pause map's.
@@ -194,18 +200,23 @@ def freeze_speech_snapshot(
         and len(segments) < len(active_rows)
     )
     freeze_generation_performance_snapshot(
-        session, revision_id, snapshot, cast_segment_ids=cast_segment_ids,
+        session,
+        revision_id,
+        snapshot,
+        cast_segment_ids=cast_segment_ids,
         _cast_freeze_segment_ids=requested_ids if narrowed else None,
         _missing_selection=_missing_audible_selection,
         _root_binding=bind_root if defer_root else None,
         _carried_snapshot=_carried_cast_snapshot,
-        refuse_review=True, review_scope=segment_ids,
+        refuse_review=True,
+        review_scope=segment_ids,
         _parsed_markup=parsed_markup,
         _plan_signature=_plan_signature,
     )
     if defer_root and not snapshot.get("generation_control_snapshot"):
         snapshot["tts"] = bind_root(session, tts, True)
     from .speech_boundaries import freeze_boundaries
+
     # The map covers the whole book so that assembly gives a kept block the
     # pause the run's settings give it, and pairs voice changes between real
     # neighbours. A block outside the run is frozen leniently, so its stale
@@ -230,9 +241,7 @@ def freeze_speech_snapshot(
     )
     if revision is not None and (frozen or guard_revision):
         snapshot["speech_plan_signature"] = (
-            _plan_signature
-            if _plan_signature is not None
-            else plan_signature(session, revision_id)
+            _plan_signature if _plan_signature is not None else plan_signature(session, revision_id)
         )
     if frozen:
         snapshot["speech_plan_frozen"] = True
@@ -245,9 +254,7 @@ def freeze_speech_snapshot(
         effective_tts = performance_runtime_settings(snapshot)
         selected_override: Any = snapshot.get("selected_segment_override") or {}
         selected_tts_override_raw = (
-            selected_override.get("tts")
-            if isinstance(selected_override, dict)
-            else None
+            selected_override.get("tts") if isinstance(selected_override, dict) else None
         )
         selected_tts_override: dict[str, Any] = (
             cast(dict[str, Any], selected_tts_override_raw)
@@ -274,15 +281,20 @@ def freeze_speech_snapshot(
         for segment in segments:
             segment_text = segment.optimized_text or segment.text
             segment_settings = segment_performance_settings(
-                effective_tts, snapshot, segment.id, segment_text,
+                effective_tts,
+                snapshot,
+                segment.id,
+                segment_text,
                 contexts=contexts,
                 _service_config_cache=service_config_cache,
             )
             segment_language = str(segment.language or "").strip()
-            if (
-                not alternate_language
-                and segment_language.lower() not in {"", "auto", "und", "unknown"}
-            ):
+            if not alternate_language and segment_language.lower() not in {
+                "",
+                "auto",
+                "und",
+                "unknown",
+            }:
                 segment_settings.update(
                     language=segment_language,
                     target_language=segment_language,
@@ -341,8 +353,7 @@ HISTORICAL_PLAN_MESSAGE = (
 # or the revision the caller views lists a successor in its place.
 SEGMENT_CHANGED_MESSAGE = "The generation segment changed in another client."
 SEGMENTS_CHANGED_MESSAGE = (
-    "One or more generation segments changed in another client; "
-    "no replacements were applied."
+    "One or more generation segments changed in another client; no replacements were applied."
 )
 
 
@@ -424,15 +435,15 @@ def selected_text(services, session_id: str) -> dict[str, Any] | None:
     return dict(resolved) if resolved else None
 
 
-def planning_settings(services, session_id: str, *, final_optimization: bool = False) -> dict[str, Any]:
+def planning_settings(
+    services, session_id: str, *, final_optimization: bool = False
+) -> dict[str, Any]:
     from .workflow_inputs import workflow_transformations
 
     resolved, _ = services.workspace_settings.resolve(session_id)
     settings = {}
     for section in ("text", "subtitles", "tts", "audio", "rvc", "output"):
-        settings.update(
-            adapt_runtime_settings(section, dict(resolved.get(section) or {}))
-        )
+        settings.update(adapt_runtime_settings(section, dict(resolved.get(section) or {})))
     with services.database.snapshot_session() as session:
         transformations = workflow_transformations(
             session, session_id, session.get(m.OutcomePlan, session_id), services.database
@@ -453,8 +464,11 @@ def speech_plan_status(services, session_id: str, *, summary: bool = False) -> d
     from .repair_batches import grouped_revision_history
 
     history = grouped_revision_history(
-        services.database, session_id, limit=100,
-        include_audio_reuse=not summary, include_undo_eligibility=not summary,
+        services.database,
+        session_id,
+        limit=100,
+        include_audio_reuse=not summary,
+        include_undo_eligibility=not summary,
     )
     # An all-rejected batch is an operation, not an additional selectable plan.
     # Explicitly selected internal checkpoints remain in the grouped result.
@@ -478,9 +492,7 @@ def speech_plan_status(services, session_id: str, *, summary: bool = False) -> d
             row.revision_id: row
             for row in session.scalars(
                 select(m.SpeechPlanReview).where(
-                    m.SpeechPlanReview.revision_id.in_(
-                        [r["id"] for r in history["items"]]
-                    )
+                    m.SpeechPlanReview.revision_id.in_([r["id"] for r in history["items"]])
                 )
             )
         }
@@ -490,9 +502,7 @@ def speech_plan_status(services, session_id: str, *, summary: bool = False) -> d
             else None
         )
         signature = plan_signature(session, active.id) if active else None
-        source_artifact = (
-            session.get(m.Artifact, source["artifact_id"]) if source else None
-        )
+        source_artifact = session.get(m.Artifact, source["artifact_id"]) if source else None
         item_ids = [row["id"] for row in history["items"]]
         settings_by_revision = (
             {
@@ -519,9 +529,7 @@ def speech_plan_status(services, session_id: str, *, summary: bool = False) -> d
         compatibility = plan_source_compatibility(
             active.settings_json if active else {}, source_artifact, current_signatures
         )
-        selected_matches = bool(
-            active and source_artifact and compatibility != "incompatible"
-        )
+        selected_matches = bool(active and source_artifact and compatibility != "incompatible")
         items = []
         for item in history["items"]:
             review = reviews.get(item["id"])
@@ -529,9 +537,7 @@ def speech_plan_status(services, session_id: str, *, summary: bool = False) -> d
                 review
                 and (
                     item["id"] != history["active_revision_id"]
-                    or signature_matches(
-                        session, item["id"], review.content_hash, live=signature
-                    )
+                    or signature_matches(session, item["id"], review.content_hash, live=signature)
                 )
             )
             item_compatibility = plan_source_compatibility(
@@ -543,10 +549,10 @@ def speech_plan_status(services, session_id: str, *, summary: bool = False) -> d
                 {
                     **item,
                     "reviewed": reviewed,
-                    "reviewed_at": review.reviewed_at.isoformat() if reviewed and review is not None else None,
-                    "compatible": bool(
-                        source_artifact and item_compatibility != "incompatible"
-                    ),
+                    "reviewed_at": review.reviewed_at.isoformat()
+                    if reviewed and review is not None
+                    else None,
+                    "compatible": bool(source_artifact and item_compatibility != "incompatible"),
                     "source_compatibility": item_compatibility,
                 }
             )
@@ -564,15 +570,11 @@ def speech_plan_status(services, session_id: str, *, summary: bool = False) -> d
             generation_blocked = str(error)
         blocks = m.generation_blocks_table
         revision_blocks = m.generation_revision_blocks_table
-        block_text = func.coalesce(
-            func.nullif(blocks.c.optimized_text, ""), blocks.c.text
-        )
+        block_text = func.coalesce(func.nullif(blocks.c.optimized_text, ""), blocks.c.text)
         # SQLite's length() stops at a NUL character, so a text holding one is
         # measured in Python, as every block was before.
         has_nul = func.instr(sql_cast(block_text, LargeBinary), literal(b"\x00")) > 0
-        block_rows = revision_blocks.join(
-            blocks, revision_blocks.c.block_id == blocks.c.id
-        )
+        block_rows = revision_blocks.join(blocks, revision_blocks.c.block_id == blocks.c.id)
         active_block = (
             revision_blocks.c.revision_id == (active.id if active else ""),
             revision_blocks.c.removed.is_(False),
@@ -595,9 +597,7 @@ def speech_plan_status(services, session_id: str, *, summary: bool = False) -> d
                     (
                         len(text or "")
                         for text in session.scalars(
-                            select(block_text)
-                            .select_from(block_rows)
-                            .where(*active_block, has_nul)
+                            select(block_text).select_from(block_rows).where(*active_block, has_nul)
                         )
                     ),
                     default=0,
@@ -639,13 +639,9 @@ def speech_plan_status(services, session_id: str, *, summary: bool = False) -> d
             "latest_revision_id": items[0]["id"] if items else None,
             "content_signature": signature,
             "source_compatibility": compatibility,
-            "can_prepare": bool(
-                source_artifact and source_artifact.kind in {"srt", "json"}
-            ),
+            "can_prepare": bool(source_artifact and source_artifact.kind in {"srt", "json"}),
             # A timing-only change keeps its audio; only its fit is stale.
-            "can_generate": bool(
-                selected_matches and not generation_blocked and not blocking
-            ),
+            "can_generate": bool(selected_matches and not generation_blocked and not blocking),
             "generation_blocked_reason": generation_blocked,
             "blocked_reason": blocked,
             "warning": warning,
@@ -704,18 +700,27 @@ def preparation_guard(session, session_id: str) -> str:
 
 
 def prepare_speech_plan_data(
-    services, session_id: str, source_artifact_id: str, *,
+    services,
+    session_id: str,
+    source_artifact_id: str,
+    *,
     frozen_settings: dict[str, Any] | None = None,
     expected_guard: str | None = None,
 ) -> dict[str, Any]:
     """Resolve settings and compute blocks before taking the database write lock."""
     from .artifacts import sha256_file
 
-    settings = dict(frozen_settings) if frozen_settings is not None else planning_settings(services, session_id)
+    settings = (
+        dict(frozen_settings)
+        if frozen_settings is not None
+        else planning_settings(services, session_id)
+    )
     with services.database.session() as session:
         guard = preparation_guard(session, session_id)
     if expected_guard is not None and guard != expected_guard:
-        raise RevisionConflict("The selected text or settings changed before preparation. Refresh and try again.")
+        raise RevisionConflict(
+            "The selected text or settings changed before preparation. Refresh and try again."
+        )
     current = selected_text(services, session_id)
     if not current or current["artifact_id"] != source_artifact_id:
         raise RevisionConflict(
@@ -728,41 +733,37 @@ def prepare_speech_plan_data(
         raise ValueError("This planning input exceeds the 64 MiB safety limit.")
     if expected_guard is not None:
         if sha256_file(path) != source.content_hash:
-            raise RevisionConflict("The selected text file changed after it was registered. Import it again.")
+            raise RevisionConflict(
+                "The selected text file changed after it was registered. Import it again."
+            )
     settings["_source_content_hash"] = source.content_hash
-    language = services.workflow_handlers._generation_language(
-        session_id, source, settings
-    )
+    language = services.workflow_handlers._generation_language(session_id, source, settings)
     settings.update(language=language, target_language=language)
     revision_id = (source.metadata_json or {}).get("revision_id")
     if path.suffix.lower() == ".srt":
-        records, revision_id, _ = (
-            services.workflow_handlers._subtitle_generation_records(
-                source, path, settings, language
-            )
+        records, revision_id, _ = services.workflow_handlers._subtitle_generation_records(
+            source, path, settings, language
         )
     elif path.suffix.lower() == ".json":
         records = json.loads(path.read_text(encoding="utf-8-sig"))
-        if not isinstance(records, list) or any(
-            not isinstance(row, dict) for row in records
-        ):
-            raise ValueError(
-                "Prepared speech text must contain an array of speech units."
-            )
+        if not isinstance(records, list) or any(not isinstance(row, dict) for row in records):
+            raise ValueError("Prepared speech text must contain an array of speech units.")
     else:
         raise ValueError(
             "Prepare the document text first, or register the SRT/VTT as timed subtitles."
         )
     if not records or len(records) > 100_000:
-        raise ValueError(
-            "A speech plan must contain between 1 and 100,000 speech units."
-        )
+        raise ValueError("A speech plan must contain between 1 and 100,000 speech units.")
     if expected_guard is not None:
         if sha256_file(path) != source.content_hash:
-            raise RevisionConflict("The selected text file changed during preparation. Import it again.")
+            raise RevisionConflict(
+                "The selected text file changed during preparation. Import it again."
+            )
         with services.database.session() as session:
             if preparation_guard(session, session_id) != expected_guard:
-                raise RevisionConflict("The selected text or settings changed during preparation. Refresh and try again.")
+                raise RevisionConflict(
+                    "The selected text or settings changed during preparation. Refresh and try again."
+                )
     return {
         "guard": guard,
         "records": records,
@@ -796,13 +797,9 @@ def prepare_speech_plan(
         assert_session_idle(session, session_id)
     else:
         _assert_only_preparation_job_active(session, session_id, owning_job_id)
-    plan = session.scalar(
-        select(m.GenerationPlan).where(m.GenerationPlan.session_id == session_id)
-    )
+    plan = session.scalar(select(m.GenerationPlan).where(m.GenerationPlan.session_id == session_id))
     if (plan.active_revision_id if plan else None) != expected_plan_revision_id:
-        raise RevisionConflict(
-            "The selected speech plan changed. Refresh before rebuilding it."
-        )
+        raise RevisionConflict("The selected speech plan changed. Refresh before rebuilding it.")
     new_id, segment_ids = services.workflow_handlers._store_generation_plan(
         session_id,
         prepared["records"],
@@ -817,18 +814,12 @@ def prepare_speech_plan(
         "new_audio_needed_count": len(segment_ids),
         "revisions_checked": 0,
         "reused_from_older_revisions": 0,
-        "reason_counts": (
-            {"source_revision_unavailable": len(segment_ids)}
-            if segment_ids
-            else {}
-        ),
+        "reason_counts": ({"source_revision_unavailable": len(segment_ids)} if segment_ids else {}),
     }
     from .plan_revision_operations import not_carried_counts
 
     operation = session.scalar(
-        select(m.GenerationPlanRevision.operation_json).where(
-            m.GenerationPlanRevision.id == new_id
-        )
+        select(m.GenerationPlanRevision.operation_json).where(m.GenerationPlanRevision.id == new_id)
     )
     not_carried = not_carried_counts(operation)
     if expected_plan_revision_id is not None:
@@ -857,32 +848,51 @@ def prepare_speech_plan(
 def _assert_only_preparation_job_active(session, session_id: str, owning_job_id: str) -> None:
     """Allow the committing worker itself while preserving all other idle fences."""
     owner = session.get(m.Job, owning_job_id)
-    if owner is None or owner.session_id != session_id or owner.kind != "speech.prepare" or owner.status != "running":
+    if (
+        owner is None
+        or owner.session_id != session_id
+        or owner.kind != "speech.prepare"
+        or owner.status != "running"
+    ):
         raise RevisionConflict("The owning speech preparation job is no longer running.")
-    if session.scalar(select(m.Job.id).where(
-        m.Job.session_id == session_id, m.Job.id != owning_job_id,
-        m.Job.status.in_(ACTIVE_JOB),
-    ).limit(1)):
+    if session.scalar(
+        select(m.Job.id)
+        .where(
+            m.Job.session_id == session_id,
+            m.Job.id != owning_job_id,
+            m.Job.status.in_(ACTIVE_JOB),
+        )
+        .limit(1)
+    ):
         raise RevisionConflict("Stop or cancel active session work before changing its sources.")
-    if session.scalar(select(m.GenerationRun.id).where(
-        m.GenerationRun.session_id == session_id,
-        m.GenerationRun.status.in_({"queued", "running", "pausing", "cancel_requested"}),
-    ).limit(1)):
+    if session.scalar(
+        select(m.GenerationRun.id)
+        .where(
+            m.GenerationRun.session_id == session_id,
+            m.GenerationRun.status.in_({"queued", "running", "pausing", "cancel_requested"}),
+        )
+        .limit(1)
+    ):
         raise RevisionConflict("Stop or cancel audio generation before changing its sources.")
     for model in DISPATCH_MODELS:
-        if session.scalar(select(model.id).where(
-            model.session_id == session_id, model.status.not_in(m.FINAL_DISPATCH_RUN_STATUSES),
-        ).limit(1)):
-            raise RevisionConflict("Finish or cancel the session's open editing dispatch before changing its sources.")
+        if session.scalar(
+            select(model.id)
+            .where(
+                model.session_id == session_id,
+                model.status.not_in(m.FINAL_DISPATCH_RUN_STATUSES),
+            )
+            .limit(1)
+        ):
+            raise RevisionConflict(
+                "Finish or cancel the session's open editing dispatch before changing its sources."
+            )
 
 
 def select_speech_plan(
     session, session_id: str, *, revision_id: str, expected_plan_revision_id: str | None
 ) -> dict[str, Any]:
     assert_session_idle(session, session_id)
-    plan = session.scalar(
-        select(m.GenerationPlan).where(m.GenerationPlan.session_id == session_id)
-    )
+    plan = session.scalar(select(m.GenerationPlan).where(m.GenerationPlan.session_id == session_id))
     revision = session.get(m.GenerationPlanRevision, revision_id)
     if plan is None or revision is None or revision.plan_id != plan.id:
         raise KeyError(revision_id)
@@ -891,7 +901,9 @@ def select_speech_plan(
             "The selected plan changed. Refresh before selecting another revision."
         )
     if (revision.operation_json or {}).get("draft"):
-        raise RevisionConflict("Adopt this resegmentation draft with a topology restore so its source revision is checked.")
+        raise RevisionConflict(
+            "Adopt this resegmentation draft with a topology restore so its source revision is checked."
+        )
     activate_speech_revision(session, plan, revision.id)
     return {
         "session_id": session_id,
@@ -905,13 +917,9 @@ def select_speech_plan(
 def review_speech_plan(
     session, session_id: str, *, revision_id: str, content_signature: str
 ) -> dict[str, Any]:
-    plan = session.scalar(
-        select(m.GenerationPlan).where(m.GenerationPlan.session_id == session_id)
-    )
+    plan = session.scalar(select(m.GenerationPlan).where(m.GenerationPlan.session_id == session_id))
     if plan is None or plan.active_revision_id != revision_id:
-        raise RevisionConflict(
-            "Review applies only to the currently selected speech plan."
-        )
+        raise RevisionConflict("Review applies only to the currently selected speech plan.")
     actual = plan_signature(session, revision_id)
     if actual != content_signature:
         raise RevisionConflict(

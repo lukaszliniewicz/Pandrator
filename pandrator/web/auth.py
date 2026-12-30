@@ -179,7 +179,6 @@ class BootstrapTokenStore:
         return record
 
 
-
 def issue_manager_browser_token(
     auth: AuthService,
     bootstrap: BootstrapTokenStore,
@@ -290,9 +289,7 @@ class LoginThrottle:
                 )
                 state.blocked_until = max(state.blocked_until, now + block_seconds)
             return (
-                max(1, int(state.blocked_until - now + 0.999))
-                if state.blocked_until > now
-                else 0
+                max(1, int(state.blocked_until - now + 0.999)) if state.blocked_until > now else 0
             )
 
     def reset(self, key: object) -> None:
@@ -329,9 +326,7 @@ def check_sign_in_password(
 
     # One character more than a sign-in name has, so that a longer text neither
     # fills the memory nor counts against an account.
-    account_key = (
-        (login_name or "").strip().casefold()[:65] if collaboration else "solo-owner"
-    )
+    account_key = (login_name or "").strip().casefold()[:65] if collaboration else "solo-owner"
     limited = collaboration or remote_mode or not is_loopback_address(client_key)
     retry_after = (
         max(
@@ -368,11 +363,14 @@ class AuthService:
 
     def initialized(self) -> bool:
         with self.database.session() as session:
-            return session.scalar(
-                select(UserCredential.password_hash).where(
-                    UserCredential.user_id == initial_user_id(session)
+            return (
+                session.scalar(
+                    select(UserCredential.password_hash).where(
+                        UserCredential.user_id == initial_user_id(session)
+                    )
                 )
-            ) is not None
+                is not None
+            )
 
     def initialize_owner(self, password: str, *, replace: bool = False) -> None:
         # Keep the existing solo CLI minimum; new account/reset policy is stricter.
@@ -390,10 +388,7 @@ class AuthService:
                 revoke_user_credentials(session, user_id, now)
             credential.password_hash = encoded
             credential.updated_at = now
-            mirror_initial_owner_password(
-                session, user_id=user_id, encoded=encoded, updated_at=now
-            )
-
+            mirror_initial_owner_password(session, user_id=user_id, encoded=encoded, updated_at=now)
 
     def authenticate_initial_password(self, password: str) -> AccountState | None:
         return self._authenticate("owner", password, initial_administrator=True)
@@ -442,9 +437,7 @@ class AuthService:
         if not verify_password(encoded, password):
             return None
         replacement = (
-            hash_password(password, minimum_length=1)
-            if password_needs_rehash(encoded)
-            else None
+            hash_password(password, minimum_length=1) if password_needs_rehash(encoded) else None
         )
         # Expensive hashing occurs before this writer. A concurrent reset, disable
         # or role change cannot be revived by an earlier password verification.
@@ -473,9 +466,7 @@ class AuthService:
     def initial_account(self) -> AccountState:
         """Trusted solo bootstrap selects the existing initial Administrator."""
         with self.database.session() as session:
-            return account_state_in_session(
-                session, initial_user_id(session), require_admin=True
-            )
+            return account_state_in_session(session, initial_user_id(session), require_admin=True)
 
     def require_administrator(self, principal: Principal) -> AccountState:
         if (
@@ -500,14 +491,19 @@ class AuthService:
         initial = and_(User.legacy_subject == "owner", User.is_instance_admin.is_(True))
         admission = or_(initial, installation_mode.collaboration_enabled_clause())
         with self.database.session() as session:
-            return session.scalar(
-                select(User.id)
-                .join(UserCredential, UserCredential.user_id == User.id)
-                .where(
-                    User.id == user_id, User.is_active.is_(True), admission,
-                    UserCredential.auth_revision == auth_revision,
+            return (
+                session.scalar(
+                    select(User.id)
+                    .join(UserCredential, UserCredential.user_id == User.id)
+                    .where(
+                        User.id == user_id,
+                        User.is_active.is_(True),
+                        admission,
+                        UserCredential.auth_revision == auth_revision,
+                    )
                 )
-            ) is not None
+                is not None
+            )
 
     def create_api_token(
         self,
@@ -593,9 +589,7 @@ class AuthService:
                 if client_resources is not None
                 else default_personal_resources(session, state.user_id)
             )
-        selected_resources = validate_resources_for_user(
-            session, state.user_id, selected_resources
-        )
+        selected_resources = validate_resources_for_user(session, state.user_id, selected_resources)
         if client_resources is not None:
             require_resources_within(session, selected_resources, client_resources)
         token = ApiToken(
@@ -807,9 +801,7 @@ class AuthService:
                 scopes=scopes,
                 token_id=candidate.id,
                 network_zone=network_zone,
-                target_instance_id=(
-                    target_instance_id or str(candidate.target_instance_id or "")
-                ),
+                target_instance_id=(target_instance_id or str(candidate.target_instance_id or "")),
                 client_id=candidate.client_id,
                 user_id=state.user_id,
                 auth_revision=state.auth_revision,
@@ -817,9 +809,7 @@ class AuthService:
             return principal, self._activity_due(candidate.last_used_at, now), client_due
         return None
 
-    def _touch_api_token(
-        self, principal: Principal, *, token_due: bool, client_due: bool
-    ) -> None:
+    def _touch_api_token(self, principal: Principal, *, token_due: bool, client_due: bool) -> None:
         """Record "last used" at most once per interval; contention never fails a request.
 
         The clock is read only once this request holds the writer, so every stored
@@ -867,7 +857,6 @@ class AuthService:
             if not is_sqlite_busy(error):
                 raise
             _LOGGER.debug("API token activity update skipped: database busy")
-
 
     def list_tokens(self, *, actor: UserActor | None = None) -> list[ApiToken]:
         with self.database.session() as session:

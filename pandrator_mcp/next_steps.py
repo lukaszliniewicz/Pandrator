@@ -152,9 +152,13 @@ def transcription(
 def _artifact_ids(summary: dict[str, Any]) -> list[str]:
     many = summary.get("artifact_ids")
     found = many if isinstance(many, list) else []
-    found = [*found, *(summary.get(key) for key in (
-        "artifact_id", "output_artifact_id", "manifest_artifact_id"
-    ))]
+    found = [
+        *found,
+        *(
+            summary.get(key)
+            for key in ("artifact_id", "output_artifact_id", "manifest_artifact_id")
+        ),
+    ]
     return list(dict.fromkeys(item for item in found if isinstance(item, str) and item))
 
 
@@ -198,16 +202,21 @@ def after_work(work: dict[str, Any], state: str) -> list[NextAction]:
         if not session_id:
             return []
         return [export_plan(session_id, run_id) if finished else what_is_next(session_id)]
-    if kind.startswith(("export.", "generation.assemble", "outputs.refresh", "workflow.")) and files:
+    if (
+        kind.startswith(("export.", "generation.assemble", "outputs.refresh", "workflow."))
+        and files
+    ):
         return [download(item) for item in files[:3]]
     if kind.startswith(_VOICE_KINDS):
         voice_id = summary.get("voice_id")
         workspace_id = summary.get("workspace_id")
-        return [voice_in_catalog(
-            voice_id if isinstance(voice_id, str) else None,
-            workspace_id if isinstance(workspace_id, str) else None,
-            reason="Read the voice as it is now.",
-        )]
+        return [
+            voice_in_catalog(
+                voice_id if isinstance(voice_id, str) else None,
+                workspace_id if isinstance(workspace_id, str) else None,
+                reason="Read the voice as it is now.",
+            )
+        ]
     if kind == "speech.prepare" and session_id:
         revision = summary.get("revision_id") or summary.get("plan_revision_id")
         return [speech_plan_review(session_id, revision if isinstance(revision, str) else None)]

@@ -132,7 +132,9 @@ def test_add_blocks_stores_the_hash_of_each_block_it_writes(book):
         for block_id in block_ids:
             block = plan_blocks.block_in_revision(session, revision_id, block_id)
             assert block is not None
-            assert block.content_hash == plan_blocks.block_content_hash(_readable(session, block_id))
+            assert block.content_hash == plan_blocks.block_content_hash(
+                _readable(session, block_id)
+            )
 
 
 def test_a_block_built_by_hand_stores_the_hash_its_defaults_give(book):
@@ -155,9 +157,7 @@ def test_a_block_built_by_hand_stores_the_hash_its_defaults_give(book):
             {},
             0,
         )
-        assert block.content_hash == plan_blocks.block_content_hash(
-            _readable(session, block.id)
-        )
+        assert block.content_hash == plan_blocks.block_content_hash(_readable(session, block.id))
 
 
 def test_a_block_built_with_another_blocks_hash_stores_its_own(book):
@@ -175,9 +175,7 @@ def test_a_block_built_with_another_blocks_hash_stores_its_own(book):
         session.add(block)
         session.flush()
         assert block.content_hash != source.content_hash
-        assert block.content_hash == plan_blocks.block_content_hash(
-            _readable(session, block.id)
-        )
+        assert block.content_hash == plan_blocks.block_content_hash(_readable(session, block.id))
 
 
 def test_an_update_of_a_block_loaded_in_part_stores_the_hash_of_the_whole_row(book):
@@ -225,9 +223,7 @@ def test_insert_block_rows_stores_the_hash_of_each_row_it_inserts(book):
         plan_id = session.scalar(
             select(m.GenerationPlan.id).where(m.GenerationPlan.session_id == session_id)
         )
-        third = m.GenerationPlanRevision(
-            plan_id=plan_id, revision_number=3, content_hash="hash-3"
-        )
+        third = m.GenerationPlanRevision(plan_id=plan_id, revision_number=3, content_hash="hash-3")
         session.add(third)
         session.flush()
         rows = plan_blocks.revision_block_rows(session, [revision_id])
@@ -365,9 +361,7 @@ def test_the_optimisation_pass_moves_the_signature_of_every_revision_that_lists_
             pass_.session.id, [{"text": "Dr. Jones", "language": "en"}], settings={}
         )
         assert len(block_ids) == 1
-        shared_revision = _revision_with(
-            pass_.database, pass_.session.id, 2, list(block_ids)
-        )
+        shared_revision = _revision_with(pass_.database, pass_.session.id, 2, list(block_ids))
         with pass_.database.session() as session:
             before = {
                 revision: _signatures(session, revision),
@@ -565,9 +559,7 @@ def _steps(make_change):
 EDITS = {
     **{
         f"patch:{field}": _steps(
-            lambda case, field=field, value=value: _patch_segment(
-                case, 0, **{field: value}
-            )
+            lambda case, field=field, value=value: _patch_segment(case, 0, **{field: value})
         )
         for field, value in {
             "text": "The request was rejected outright.",
@@ -581,9 +573,7 @@ EDITS = {
     },
     **{
         f"orm:{field}": _steps(
-            lambda case, field=field, value=value: _set_block(
-                case, 0, **{field: value}
-            )
+            lambda case, field=field, value=value: _set_block(case, 0, **{field: value})
         )
         for field, value in {
             "speaker": "B",
@@ -592,16 +582,12 @@ EDITS = {
             "speech_plan_json": {"status": "manual_topology"},
         }.items()
     },
-    "patch:voice": _steps(
-        lambda case: _patch_segment(case, 1, voice="A library voice")
-    ),
+    "patch:voice": _steps(lambda case: _patch_segment(case, 1, voice="A library voice")),
     "patch:voice_id": _steps(lambda case: _patch_segment(case, 1, voice_id=_voice(case))),
     "reference:put": lambda case: _reference_steps(case, 1, "put"),
     "reference:change": lambda case: _reference_steps(case, 1, "change"),
     "reference:clear": lambda case: _reference_steps(case, 1, "clear"),
-    "voice:deleted_with_a_reference": lambda case: _voice_delete_steps(
-        case, 1, referenced=True
-    ),
+    "voice:deleted_with_a_reference": lambda case: _voice_delete_steps(case, 1, referenced=True),
     "voice:deleted_without_a_reference": lambda case: _voice_delete_steps(
         case, 1, referenced=False
     ),
@@ -618,9 +604,7 @@ def test_the_signature_changes_exactly_when_the_legacy_one_does(case, edit):
     with case["services"]["database"].session() as session:
         before_signature, before_legacy = _signatures(session, case["revision_id"])
         before_blocks = context.plan_signature_parts(session, case["revision_id"])[1]
-        before_legacy_blocks = context.legacy_plan_signature_parts(
-            session, case["revision_id"]
-        )[1]
+        before_legacy_blocks = context.legacy_plan_signature_parts(session, case["revision_id"])[1]
     change()
     with case["services"]["database"].session() as session:
         signature, legacy = _signatures(session, case["revision_id"])
@@ -639,9 +623,7 @@ def test_a_split_moves_both_signatures_of_the_revision_it_writes(case):
     with case["services"]["database"].session() as session:
         before = _signatures(session, case["revision_id"])
         before_blocks = context.plan_signature_parts(session, case["revision_id"])[1]
-        before_legacy_blocks = context.legacy_plan_signature_parts(
-            session, case["revision_id"]
-        )[1]
+        before_legacy_blocks = context.legacy_plan_signature_parts(session, case["revision_id"])[1]
     _split(case)
     with case["services"]["database"].session() as session:
         active = session.scalar(
@@ -750,9 +732,7 @@ def test_a_plan_adopted_before_the_upgrade_still_fits_and_is_restamped_on_a_spli
     assert carried["stale"] is False
 
 
-def test_a_stale_stamp_from_before_the_upgrade_is_settled_by_the_first_carry(
-    case, monkeypatch
-):
+def test_a_stale_stamp_from_before_the_upgrade_is_settled_by_the_first_carry(case, monkeypatch):
     adopted = _adopt_xml_plan(case)
     old_stamp = "0" * 64
     with case["services"]["database"].session() as session:
@@ -774,8 +754,7 @@ def test_a_stale_stamp_from_before_the_upgrade_is_settled_by_the_first_carry(
         monkeypatch.setattr(context, "legacy_plan_signature", hashed_the_old_way)
         assert signature_matches(session, case["revision_id"], source.base_signature) is False
         assert (
-            signature_matches(session, split["plan_revision_id"], carried.base_signature)
-            is False
+            signature_matches(session, split["plan_revision_id"], carried.base_signature) is False
         )
 
 
@@ -800,9 +779,7 @@ def test_a_plan_stamped_before_the_upgrade_is_carried_when_a_block_gets_no_entry
         # judged per block on the new one.
         assert source.base_signature == plan_signature(session, case["revision_id"])
         assert carried.base_signature == source.base_signature
-        assert not signature_matches(
-            session, split["plan_revision_id"], carried.base_signature
-        )
+        assert not signature_matches(session, split["plan_revision_id"], carried.base_signature)
 
 
 # 7. A stale stored hash is loud when the check is on.
@@ -915,11 +892,14 @@ def test_the_migration_fills_every_block_written_before_the_column(tmp_path):
                 assert block.content_hash == plan_blocks.block_content_hash(
                     _readable(session, block_id)
                 )
-            assert session.scalar(
-                select(m.GenerationSegment.optimized_text).where(
-                    m.GenerationSegment.text
-                    == "Wide \u2014 \u00e9l\u00e8ve \u4f60\u597d \U0001f44b."
+            assert (
+                session.scalar(
+                    select(m.GenerationSegment.optimized_text).where(
+                        m.GenerationSegment.text
+                        == "Wide \u2014 \u00e9l\u00e8ve \u4f60\u597d \U0001f44b."
+                    )
                 )
-            ) == ""
+                == ""
+            )
     finally:
         database.dispose()

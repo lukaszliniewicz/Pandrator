@@ -26,8 +26,18 @@ def _snapshot(global_values=None, session_values=None):
 def test_cjk_profiles_and_inherited_custom_limit_origins():
     defaults = subtitle_settings_provenance(_snapshot())
     settings = adapt_runtime_settings("subtitles", BUILTIN_DEFAULTS["subtitles"])
-    assert [subtitle_profile(settings, defaults, language=code)["limits"]["max_chars_per_second"]["effective"] for code in ("ja", "zh", "ko")] == [7.0, 9.0, 12.0]
-    assert subtitle_profile(settings, defaults, language="ja")["limits"]["max_chars_per_line"]["effective"] == 16
+    assert [
+        subtitle_profile(settings, defaults, language=code)["limits"]["max_chars_per_second"][
+            "effective"
+        ]
+        for code in ("ja", "zh", "ko")
+    ] == [7.0, 9.0, 12.0]
+    assert (
+        subtitle_profile(settings, defaults, language="ja")["limits"]["max_chars_per_line"][
+            "effective"
+        ]
+        == 16
+    )
 
     snapshot = _snapshot({"max_chars_per_line": 42}, {"max_cps": 15})
     origins = subtitle_settings_provenance(snapshot)
@@ -37,30 +47,50 @@ def test_cjk_profiles_and_inherited_custom_limit_origins():
         {"field": "max_chars_per_line", "origin": "global"},
         {"field": "max_cps", "origin": "session_override"},
     ]
-    disabled = {**settings, "subtitle_language_defaults": False, "subtitle_max_chars_per_line": 42, "subtitle_max_cps": 15}
+    disabled = {
+        **settings,
+        "subtitle_language_defaults": False,
+        "subtitle_max_chars_per_line": 42,
+        "subtitle_max_cps": 15,
+    }
     profile = subtitle_profile(disabled, origins, language="ja")
     assert profile["warning"]["code"] == "cjk_language_defaults_disabled"
     assert profile["limits"]["max_chars_per_line"]["effective"] == 42
     assert profile["limits"]["max_chars_per_second"]["effective"] == 15
 
-    explicit = subtitle_settings_provenance(_snapshot({"max_chars_per_line": 42, "language_defaults": True}))
+    explicit = subtitle_settings_provenance(
+        _snapshot({"max_chars_per_line": 42, "language_defaults": True})
+    )
     assert explicit["fields"]["language_defaults"]["origin"] == "global"
-    assert subtitle_profile({**disabled, "subtitle_language_defaults": True}, explicit, language="ja")["warning"] is None
+    assert (
+        subtitle_profile({**disabled, "subtitle_language_defaults": True}, explicit, language="ja")[
+            "warning"
+        ]
+        is None
+    )
 
 
 def test_structured_and_flat_run_origins_and_clamping():
     origins = subtitle_settings_provenance(
-        _snapshot(), structured={"max_chars_per_line": 200},
+        _snapshot(),
+        structured={"max_chars_per_line": 200},
         flat={"subtitle_max_cps": 50},
     )
     fields = origins["fields"]
     assert fields["max_chars_per_line"]["origin"] == "structured_run_override"
     assert fields["max_cps"]["origin"] == "flat_run_override"
     assert fields["language_defaults"]["origin"] == "derived_from_custom_limits"
-    assert fields["language_defaults"]["causes"] == [{"field": "max_cps", "origin": "flat_run_override"}]
+    assert fields["language_defaults"]["causes"] == [
+        {"field": "max_cps", "origin": "flat_run_override"}
+    ]
     profile = subtitle_profile(
-        {"subtitle_language_defaults": False, "subtitle_max_chars_per_line": 200, "subtitle_max_cps": 50},
-        origins, language="ja",
+        {
+            "subtitle_language_defaults": False,
+            "subtitle_max_chars_per_line": 200,
+            "subtitle_max_cps": 50,
+        },
+        origins,
+        language="ja",
     )
     assert profile["limits"]["max_chars_per_line"]["supplied"] == 200
     assert profile["limits"]["max_chars_per_line"]["effective"] == 100
@@ -81,12 +111,10 @@ def test_counts_invalid_duration_and_residual_speed_violation_without_changing_o
 
 
 def test_diagnostics_include_bounded_issue_locations_and_text_integrity():
-    content = "\n\n".join(
-        f"{i + 1}\n00:00:00,000 --> 00:00:00,100\nToo fast."
-        for i in range(30)
+    content = "\n\n".join(f"{i + 1}\n00:00:00,000 --> 00:00:00,100\nToo fast." for i in range(30))
+    diagnostic = subtitle_export_diagnostics(
+        content, content, {"subtitle_max_cps": 20}, None, language="de", language_origin="test"
     )
-    diagnostic = subtitle_export_diagnostics(content, content, {"subtitle_max_cps": 20},
-        None, language="de", language_origin="test")
     assert diagnostic["final"]["issues_total"] == 30
     assert len(diagnostic["final"]["issues"]) == 20
     assert diagnostic["final"]["issues_truncated"] is True
@@ -95,15 +123,18 @@ def test_diagnostics_include_bounded_issue_locations_and_text_integrity():
     assert diagnostic["text_integrity"]["matches"] is True
     source = "1\n00:00:00,000 --> 00:00:02,000\n„Bewusstsein“ im Alltag.\n"
     broken = source.replace("“ im", "“im")
-    mismatch = subtitle_export_diagnostics(source, broken, {}, None,
-        language="de", language_origin="test")
+    mismatch = subtitle_export_diagnostics(
+        source, broken, {}, None, language="de", language_origin="test"
+    )
     assert mismatch["text_integrity"]["matches"] is False
     assert mismatch["text_integrity"]["source_sha256"] != mismatch["text_integrity"]["final_sha256"]
 
 
 def test_exact_speed_threshold_does_not_report_a_violation():
     content = "1\n00:00:00,000 --> 00:00:00,400\nCorrect.\n"
-    assert diagnose_srt_content(content, {"subtitle_max_cps": 20})["reading_speed_violating_cues"] == 0
+    assert (
+        diagnose_srt_content(content, {"subtitle_max_cps": 20})["reading_speed_violating_cues"] == 0
+    )
 
 
 def test_colliding_normalized_spans_keep_valid_cue_speed_in_both_orders():
@@ -122,7 +153,8 @@ def test_mcp_projects_only_safe_subtitle_diagnostics_and_settings():
     provenance = subtitle_settings_provenance(_snapshot({"max_chars_per_line": 40}))
     profile = subtitle_profile(
         {"subtitle_language_defaults": False, "subtitle_max_chars_per_line": 40},
-        provenance, language="ja",
+        provenance,
+        language="ja",
     )
     diagnostic = {
         "profile": profile,
@@ -130,23 +162,32 @@ def test_mcp_projects_only_safe_subtitle_diagnostics_and_settings():
         "final": {"cue_count": 3, "reading_speed_violating_cues": 0},
         "relative_path": "private/path.srt",
     }
+
     class Application:
         def get_session_settings(self, _session_id, _section):
             return {
-                "section": "subtitles", "effective": {"max_cps": 20},
+                "section": "subtitles",
+                "effective": {"max_cps": 20},
                 "subtitle_settings_provenance": provenance,
                 "subtitle_profiles": {"source": profile},
                 "global": {"api_key": "secret"},
             }
 
         def list_artifacts(self, **_kwargs):
-            return {"items": [
-                {"id": "new", "kind": "srt", "metadata_json": {
-                    "language": "ja", "subtitle_diagnostics": diagnostic,
-                    "secret": "do not project",
-                }},
-                {"id": "old", "kind": "srt", "metadata_json": {}},
-            ]}
+            return {
+                "items": [
+                    {
+                        "id": "new",
+                        "kind": "srt",
+                        "metadata_json": {
+                            "language": "ja",
+                            "subtitle_diagnostics": diagnostic,
+                            "secret": "do not project",
+                        },
+                    },
+                    {"id": "old", "kind": "srt", "metadata_json": {}},
+                ]
+            }
 
     runtime = SimpleNamespace(require_application=lambda: Application())
     settings = get_session_settings(
@@ -171,10 +212,12 @@ def test_mcp_artifact_list_paging_counts_server_rows_before_filters():
 
         def list_artifacts(self, **kwargs):
             self.calls.append(kwargs)
-            return {"items": [
-                {"id": "srt-1", "kind": "srt"},
-                {"id": "wav-1", "kind": "wav"},
-            ]}
+            return {
+                "items": [
+                    {"id": "srt-1", "kind": "srt"},
+                    {"id": "wav-1", "kind": "wav"},
+                ]
+            }
 
     application = Application()
     runtime = SimpleNamespace(require_application=lambda: application)

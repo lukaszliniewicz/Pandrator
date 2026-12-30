@@ -25,10 +25,7 @@ def _sqlite_rw_uri(path: Path) -> str:
 def plan_touches_audio_cpp(plan) -> bool:
     """Return whether a typed Manager plan owns an audio.cpp task."""
 
-    return any(
-        task.component_id == AUDIO_CPP_COMPONENT_ID
-        for task in plan.tasks
-    )
+    return any(task.component_id == AUDIO_CPP_COMPONENT_ID for task in plan.tasks)
 
 
 def _active_application_row(connection: sqlite3.Connection):

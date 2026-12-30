@@ -97,9 +97,7 @@ def test_a_manager_message_names_files_without_their_folders(message, shown):
 
 
 def test_an_installation_without_a_failed_extra_says_what_is_missing():
-    runtime = SimpleNamespace(
-        application=None, require_application=Mock(), manager=Mock()
-    )
+    runtime = SimpleNamespace(application=None, require_application=Mock(), manager=Mock())
     runtime.manager.operation.return_value = {
         "id": "operation",
         "state": "succeeded",
@@ -108,9 +106,7 @@ def test_an_installation_without_a_failed_extra_says_what_is_missing():
             "left_out": {"kokoro": {"message": "nmake was not found", "trace": "C:/secret"}},
         },
     }
-    outcome = get_work(
-        runtime, GetWorkInput(work_type="manager_operation", work_id="operation")
-    )
+    outcome = get_work(runtime, GetWorkInput(work_type="manager_operation", work_id="operation"))
     assert outcome.work.detail == "Not installed: kokoro"
     assert outcome.result["left_out"] == [
         {"component_id": "kokoro", "reason": "nmake was not found"}

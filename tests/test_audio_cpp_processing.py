@@ -59,9 +59,7 @@ def test_off_mode_skips_without_side_effects(tmp_path, native, monkeypatch):
     source = make_wav(tmp_path / "song.wav")
     before = source.read_bytes()
     destination = tmp_path / "vocals.wav"
-    result = proc.isolate_vocals(
-        source, destination, {"transcription_vocal_isolation": "off"}
-    )
+    result = proc.isolate_vocals(source, destination, {"transcription_vocal_isolation": "off"})
     assert result["status"] == "skipped"
     assert not destination.exists()
     assert source.read_bytes() == before
@@ -89,9 +87,7 @@ def test_unknown_isolation_mode_is_rejected(tmp_path):
         ("htdemucs_q8_0", "htdemucs_q8_0", "htdemucs"),
     ],
 )
-def test_isolation_command_shape_and_valid_output(
-    tmp_path, native, mode, model_id, cli_family
-):
+def test_isolation_command_shape_and_valid_output(tmp_path, native, mode, model_id, cli_family):
     source = make_wav(tmp_path / "song.wav", seconds=1.0)
     before = source.read_bytes()
     source_sha256 = hashlib.sha256(before).hexdigest()
@@ -556,10 +552,13 @@ def test_a_folder_with_a_space_is_shortened_like_any_other(path):
 
 
 def test_the_reason_between_two_paths_is_kept():
-    assert proc._redact_native_text(
-        "error: /home/alice b/in/input.wav does not match /home/alice/m/model.gguf, "
-        r"nor C:\\Users\\Al B\\x\\y.wav or D:\\z\\w.wav"
-    ) == "error: .../in/input.wav does not match .../m/model.gguf, nor .../x/y.wav or .../z/w.wav"
+    assert (
+        proc._redact_native_text(
+            "error: /home/alice b/in/input.wav does not match /home/alice/m/model.gguf, "
+            r"nor C:\\Users\\Al B\\x\\y.wav or D:\\z\\w.wav"
+        )
+        == "error: .../in/input.wav does not match .../m/model.gguf, nor .../x/y.wav or .../z/w.wav"
+    )
 
 
 def test_child_failure_message_shows_a_redacted_short_reason(tmp_path):
@@ -570,9 +569,7 @@ def test_child_failure_message_shows_a_redacted_short_reason(tmp_path):
         exit_code=1,
     )
     with pytest.raises(proc.AudioProcessingError) as caught:
-        proc._run_child(
-            [str(script)], {}, threading.Event(), None, purpose="generation"
-        )
+        proc._run_child([str(script)], {}, threading.Event(), None, purpose="generation")
     message = str(caught.value)
     assert "out of memory" in message
     assert "sk-secret-value" not in message

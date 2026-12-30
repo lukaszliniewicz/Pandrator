@@ -148,9 +148,7 @@ def test_a_speech_service_chosen_for_one_run_is_the_one_named(planning, override
 def test_a_translation_in_the_saved_outcome_is_planned_under_either_name(
     planning, correct, translate
 ):
-    session_id, _artifact, _asset = planning._ready_session(
-        workflow_kind="voiceover", suffix="srt"
-    )
+    session_id, _artifact, _asset = planning._ready_session(workflow_kind="voiceover", suffix="srt")
     with planning.extension["database"].session() as session:
         record = session.get(SessionRecord, session_id)
         record.source_language, record.target_language = "en", "pl"
@@ -236,9 +234,7 @@ def test_a_connection_called_local_is_judged_by_what_it_is(planning):
     session_id, _artifact, _asset = planning._ready_session()
     model = _language_model(planning, session_id, base_url="", key="gemini")
     with planning.extension["database"].session() as session:
-        session.query(Provider).filter(Provider.label == "My own server").update(
-            {"label": "local"}
-        )
+        session.query(Provider).filter(Provider.label == "My own server").update({"label": "local"})
 
     plan = planning._plan(
         session_id,

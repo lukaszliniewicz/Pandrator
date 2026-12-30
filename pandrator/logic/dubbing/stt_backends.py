@@ -37,10 +37,9 @@ STT_BACKEND_LABELS.update(
     }
 )
 
+
 def normalize_stt_backend(raw_value: str | None) -> str:
-    normalized = (
-        str(raw_value or "").strip().lower().replace("-", "_").replace(" ", "_")
-    )
+    normalized = str(raw_value or "").strip().lower().replace("-", "_").replace(" ", "_")
     if normalized in {"auto", "automatic", "parakeet_preferred"}:
         return STT_ENGINE_AUTO
     if normalized in CLOUD_STT_ENGINE_IDS:
@@ -81,9 +80,7 @@ def probe_crispasr_runtime(
     explicit = str(
         (os.environ if environ is None else environ).get("CRISPASR_EXECUTABLE") or ""
     ).strip()
-    candidates = ([Path(explicit)] if explicit else []) + list(
-        candidate_executables(environ)
-    )
+    candidates = ([Path(explicit)] if explicit else []) + list(candidate_executables(environ))
     executable = next((str(path) for path in candidates if exists(path)), "")
     if not executable:
         discovered = resolve_executable(environ=environ)
@@ -108,21 +105,13 @@ def probe_crispasr_runtime(
             )
         )
     except (OSError, subprocess.SubprocessError) as error:
-        return CrispASRRuntimeStatus(
-            False, executable, "", (), f"CrispASR probe failed: {error}"
-        )
-    version_match = re.search(
-        r"^\s*version\s*:\s*(\S+)", output, re.MULTILINE | re.IGNORECASE
-    )
+        return CrispASRRuntimeStatus(False, executable, "", (), f"CrispASR probe failed: {error}")
+    version_match = re.search(r"^\s*version\s*:\s*(\S+)", output, re.MULTILINE | re.IGNORECASE)
     backend_match = re.search(
         r"^\s*ggml backends\s*:\s*(.+)$", output, re.MULTILINE | re.IGNORECASE
     )
     backends = (
-        tuple(
-            item.lower()
-            for item in re.split(r"[\s,]+", backend_match.group(1).strip())
-            if item
-        )
+        tuple(item.lower() for item in re.split(r"[\s,]+", backend_match.group(1).strip()) if item)
         if backend_match
         else ()
     )
@@ -179,9 +168,7 @@ def detect_stt_backend_statuses(**kwargs) -> dict[str, STTBackendStatus]:
             False,
             "Remote provider; local installation is not applicable",
             remote=True,
-            word_timing=str(
-                profile.get("word_timing") or profile.get("word_timestamps") or ""
-            ),
+            word_timing=str(profile.get("word_timing") or profile.get("word_timestamps") or ""),
             diarization=bool(
                 profile.get("diarization", profile.get("supports_diarization", False))
             ),

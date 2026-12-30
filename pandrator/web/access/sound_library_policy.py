@@ -35,9 +35,12 @@ def _deny_saved_actorless_lease(session: Session) -> None:
         or lease["lease_generation"] <= 0
     ):
         raise AccessDenied()
-    if session.scalar(
-        select(JobActorRecord.job_id).where(JobActorRecord.job_id == lease["job_id"])
-    ) is not None:
+    if (
+        session.scalar(
+            select(JobActorRecord.job_id).where(JobActorRecord.job_id == lease["job_id"])
+        )
+        is not None
+    ):
         raise AccessDenied()
 
 
@@ -113,19 +116,27 @@ def require_sound_library_headers(
 ) -> None:
     """Check caller-supplied IDs using workspace-filtered scalar header reads."""
     with session.no_autoflush:
-        if item_id is not None and session.scalar(
-            select(SoundItem.id).where(
-                SoundItem.id == item_id,
-                SoundItem.workspace_id == workspace_id,
+        if (
+            item_id is not None
+            and session.scalar(
+                select(SoundItem.id).where(
+                    SoundItem.id == item_id,
+                    SoundItem.workspace_id == workspace_id,
+                )
             )
-        ) is None:
+            is None
+        ):
             raise WorkspaceNotFound()
-        if candidate_id is not None and session.scalar(
-            select(SoundVariant.id).where(
-                SoundVariant.id == candidate_id,
-                SoundVariant.workspace_id == workspace_id,
+        if (
+            candidate_id is not None
+            and session.scalar(
+                select(SoundVariant.id).where(
+                    SoundVariant.id == candidate_id,
+                    SoundVariant.workspace_id == workspace_id,
+                )
             )
-        ) is None:
+            is None
+        ):
             raise WorkspaceNotFound()
 
 

@@ -65,9 +65,7 @@ def _without_removed_notes(
     """Leave out what a person removed or changed since the run read the notes."""
 
     current_evidence = {_evidence_key(item) for item in evidence_now}
-    removed_evidence = {
-        _evidence_key(item) for item in known_before.evidence
-    } - current_evidence
+    removed_evidence = {_evidence_key(item) for item in known_before.evidence} - current_evidence
     active = {
         _glossary_pair(item)
         for item in glossary_now
@@ -79,14 +77,11 @@ def _without_removed_notes(
     removed_pairs = {_glossary_pair(item) for item in known_before.glossary} - active
     return replace(
         result,
-        evidence=[
-            item for item in result.evidence if _evidence_key(item) not in removed_evidence
-        ],
+        evidence=[item for item in result.evidence if _evidence_key(item) not in removed_evidence],
         glossary=[
             item
             for item in result.glossary
-            if _glossary_pair(item) not in removed_pairs
-            and _glossary_pair(item)[0] not in disabled
+            if _glossary_pair(item) not in removed_pairs and _glossary_pair(item)[0] not in disabled
         ],
     )
 
@@ -194,9 +189,7 @@ def run_stage_web_research(
     if isinstance(prior_state, dict):
         accumulated = WebResearchResult(
             evidence=[
-                dict(item)
-                for item in prior_state.get("evidence", [])
-                if isinstance(item, dict)
+                dict(item) for item in prior_state.get("evidence", []) if isinstance(item, dict)
             ],
             glossary=[
                 {
@@ -213,9 +206,7 @@ def run_stage_web_research(
     else:
         accumulated = WebResearchResult(
             evidence=[
-                dict(item)
-                for item in saved_research.get("evidence", [])
-                if isinstance(item, dict)
+                dict(item) for item in saved_research.get("evidence", []) if isinstance(item, dict)
             ][-_EARLIER_EVIDENCE:],
             glossary=[
                 {
@@ -223,8 +214,7 @@ def run_stage_web_research(
                     "target": str(item.get("target") or ""),
                 }
                 for item in saved_glossary.get("entries", [])
-                if isinstance(item, dict)
-                and str(item.get("status") or "active") != "disabled"
+                if isinstance(item, dict) and str(item.get("status") or "active") != "disabled"
             ],
             summary=str(saved_research.get("summary") or ""),
             warnings=[str(item) for item in saved_research.get("warnings", [])],
@@ -330,12 +320,8 @@ def run_stage_web_research(
         "source_language": source_language,
         "target_language": target_language,
         "research_language": str(settings.get("web_research_language") or ""),
-        "max_searches": _configured_limit(
-            settings, "web_research_max_searches", 3
-        ),
-        "max_extractions": _configured_limit(
-            settings, "web_research_max_extractions", 2
-        ),
+        "max_searches": _configured_limit(settings, "web_research_max_searches", 3),
+        "max_extractions": _configured_limit(settings, "web_research_max_extractions", 2),
         "preferred_domains": list(
             parse_domain_list(settings.get("web_research_preferred_domains"))
         ),
@@ -352,9 +338,7 @@ def run_stage_web_research(
         if cancel_event.is_set():
             raise InterruptedError("Web research was canceled.")
         research_source = json.dumps(group, ensure_ascii=False)
-        attempt_keys = _research_attempts(
-            completed_units, f"research:{mode}:{batch_index}"
-        )
+        attempt_keys = _research_attempts(completed_units, f"research:{mode}:{batch_index}")
         unit_key = next(attempt_keys)
         resume_state = completed_units.get(unit_key)
         if resume_state is not None and not reuse_research_checkpoints:
@@ -428,9 +412,7 @@ def run_stage_web_research(
                     end,
                 ),
                 resume_state=resume,
-                on_checkpoint=partial(
-                    save_research_state, checkpoint_key=checkpoint_key
-                ),
+                on_checkpoint=partial(save_research_state, checkpoint_key=checkpoint_key),
                 initial_ledger=merge_web_research_results(results),
             )
 
@@ -454,9 +436,9 @@ def run_stage_web_research(
                             "response_count": count or 1,
                             "cost_sources": [
                                 source
-                                for source in str(
-                                    getattr(spent, "cost_source", "") or ""
-                                ).split(",")
+                                for source in str(getattr(spent, "cost_source", "") or "").split(
+                                    ","
+                                )
                                 if source
                             ],
                             "usage": usage,

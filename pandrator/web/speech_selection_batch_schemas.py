@@ -25,6 +25,5 @@ class SpeechSelectionBatchApplyRequest(SpeechSelectionBatchRequest):
 
 
 SPEECH_SELECTION_BATCH_SCHEMAS = {
-    cls.__name__: cls
-    for cls in (SpeechSelectionBatchRequest, SpeechSelectionBatchApplyRequest)
+    cls.__name__: cls for cls in (SpeechSelectionBatchRequest, SpeechSelectionBatchApplyRequest)
 }

@@ -94,9 +94,7 @@ class IdempotencyService:
     def validate_key(value: object) -> str:
         key = str(value or "").strip()
         if not _KEY.fullmatch(key):
-            raise ValueError(
-                "Idempotency-Key must contain 8-200 safe ASCII characters."
-            )
+            raise ValueError("Idempotency-Key must contain 8-200 safe ASCII characters.")
         return key
 
     def _replay_existing(
@@ -223,7 +221,9 @@ class IdempotencyService:
         )
         now = utcnow()
         replay = self._replay_existing(
-            existing, digest=digest, now=now,
+            existing,
+            digest=digest,
+            now=now,
         )
         if replay is not None:
             return replay

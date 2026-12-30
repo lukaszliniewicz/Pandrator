@@ -269,8 +269,15 @@ def capture_project_speech_reference(
         and stored.selector_hash == selector_hash
         and (stored.binding["adapter"], stored.binding["model"]) == (adapter, model)
         and not saved_reference_gained_transcript(
-            session, owner, strict_selector, selected_settings, stored.binding, stored.pin,
-            paths=paths, source_authorization_guard=source_authorization_guard, _proofs=_proofs,
+            session,
+            owner,
+            strict_selector,
+            selected_settings,
+            stored.binding,
+            stored.pin,
+            paths=paths,
+            source_authorization_guard=source_authorization_guard,
+            _proofs=_proofs,
         )
     )
     twin = None
@@ -281,9 +288,7 @@ def capture_project_speech_reference(
         core = None
         binding = stored.binding
     elif acts_for_guest() and (
-        twin := kept_twin(
-            session, session_id, strict_selector, adapter, model, authorization_guard
-        )
+        twin := kept_twin(session, session_id, strict_selector, adapter, model, authorization_guard)
     ):
         # The library stays with its owner; the project has the recording.
         check_speech_input(session, twin.pin, owner=owner)
@@ -301,8 +306,10 @@ def capture_project_speech_reference(
             stored is not None
             and stored.pin is not None
             and not core.requires_files
-            and all(strict_selector[name] == stored.selector[name]
-                    for name in ("voice", "voice_id", "voice_description"))
+            and all(
+                strict_selector[name] == stored.selector[name]
+                for name in ("voice", "voice_id", "voice_description")
+            )
         ):
             raise SpeechInputError(
                 "The saved reference is no longer available in the library. "

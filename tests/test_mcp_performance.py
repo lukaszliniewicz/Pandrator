@@ -75,9 +75,7 @@ def test_client_routes_are_encoded_and_only_allowlisted_actions_exist():
         },
     )
     args, kwargs = client._request_json.call_args
-    assert args[0].endswith(
-        "session%2Fa/performance-plans/plan%2Fb/batches/batch%2Fc/submit"
-    )
+    assert args[0].endswith("session%2Fa/performance-plans/plan%2Fb/batches/batch%2Fc/submit")
     assert kwargs["method"] == "POST"
     assert kwargs["body"] == {"lease_token": "a" * 48, "items": []}
     with pytest.raises(ValueError):
@@ -155,17 +153,20 @@ def test_edit_and_worker_input_bounds():
         items=[{"segment_id": "segment", "annotation": {"decision": "none"}}],
     )
     assert submit.character_proposals == []
-    assert len(
-        SubmitPerformanceBatchInput(
-            session_id="s",
-            plan_id="p",
-            batch_id="b",
-            lease_token="a" * 48,
-            idempotency_key="performance-submit",
-            items=[{"segment_id": "segment", "annotation": {"decision": "none"}}],
-            character_proposals=[{}] * 100,
-        ).character_proposals
-    ) == 100
+    assert (
+        len(
+            SubmitPerformanceBatchInput(
+                session_id="s",
+                plan_id="p",
+                batch_id="b",
+                lease_token="a" * 48,
+                idempotency_key="performance-submit",
+                items=[{"segment_id": "segment", "annotation": {"decision": "none"}}],
+                character_proposals=[{}] * 100,
+            ).character_proposals
+        )
+        == 100
+    )
     with pytest.raises(ValidationError):
         SubmitPerformanceBatchInput(
             session_id="s",
@@ -195,9 +196,7 @@ def test_registered_signatures_are_flat_and_match_input_models():
     models = {model.__name__: model for model in PERFORMANCE_INPUT_MODELS}
     for _action, name, _title, model, *_rest in PERFORMANCE_ACTIONS:
         signature = inspect.signature(recorded[name])
-        assert set(signature.parameters) == set(models[model].model_fields) | (
-            {"response_mode"}
-        )
+        assert set(signature.parameters) == set(models[model].model_fields) | ({"response_mode"})
         assert "kwargs" not in signature.parameters
 
 
@@ -209,6 +208,7 @@ def test_performance_registration_pops_transport_mode_before_strict_validation()
             def store(func):
                 recorded[name] = func
                 return func
+
             return store
 
     def validate(handler, runtime, model, values):
@@ -216,15 +216,28 @@ def test_performance_registration_pops_transport_mode_before_strict_validation()
         return {"schema_version": "1", "request_id": "fixed", "result": validated.model_dump()}
 
     response = Mock(side_effect=lambda envelope, mode: (envelope, mode))
-    register_performance_tools(Server(), None, validate, response, read_only="read", write_action="write")
+    register_performance_tools(
+        Server(), None, validate, response, read_only="read", write_action="write"
+    )
     values_by_action = {
-        "create": {"session_id": "session", "expected_plan_revision_id": "revision",
-                   "idempotency_key": "performance-create"},
+        "create": {
+            "session_id": "session",
+            "expected_plan_revision_id": "revision",
+            "idempotency_key": "performance-create",
+        },
         "get": {"session_id": "session", "plan_id": "plan"},
-        "claim": {"session_id": "session", "plan_id": "plan", "idempotency_key": "performance-claim"},
+        "claim": {
+            "session_id": "session",
+            "plan_id": "plan",
+            "idempotency_key": "performance-claim",
+        },
     }
     for action, values in values_by_action.items():
-        name = "pandrator_claim_performance_batch" if action == "claim" else f"pandrator_{action}_performance_plan"
+        name = (
+            "pandrator_claim_performance_batch"
+            if action == "claim"
+            else f"pandrator_{action}_performance_plan"
+        )
         envelope, mode = recorded[name](**values, response_mode="structured")
         assert mode == "structured"
         assert "response_mode" not in envelope["result"]
@@ -237,23 +250,37 @@ def test_performance_registration_pops_transport_mode_before_strict_validation()
 
 def _performance_claim_payload():
     return {
-        "session_id": "session", "plan_id": "plan", "version": 3,
-        "batch_id": "batch", "lease_token": "a" * 48,
-        "lease_expires_at": "2030-01-01T00:00:00Z", "complete": False,
+        "session_id": "session",
+        "plan_id": "plan",
+        "version": 3,
+        "batch_id": "batch",
+        "lease_token": "a" * 48,
+        "lease_expires_at": "2030-01-01T00:00:00Z",
+        "complete": False,
         "batch": {
-            "kind": "performance", "purpose": "combined", "annotation_format": "xml",
-            "instructions": "Keep immutable text.", "policy": {"allow_vocalizations": False},
+            "kind": "performance",
+            "purpose": "combined",
+            "annotation_format": "xml",
+            "instructions": "Keep immutable text.",
+            "policy": {"allow_vocalizations": False},
             "capability_snapshot": {"services": ["xtts"]},
             "annotation_schema": {"type": "object", "properties": {"decision": {"enum": ["none"]}}},
             "speech_xml_schema": {"root": "speech", "attributes": {"speaker": "character id"}},
             "character_dictionary_revision": 4,
-            "character_dictionary": [{"id": "alice", "display_name": "Alice", "voice_category": "female"}],
-            "items": [{
-                "segment_id": "segment-1", "text": "Hello.", "speaker": "Alice",
-                "timing": {"start_ms": 0, "end_ms": 1000},
-                "context": {"before": [{"text": "Before"}], "after": [{"text": "After"}]},
-                "annotation": {"decision": "none"}, "locked": False,
-            }],
+            "character_dictionary": [
+                {"id": "alice", "display_name": "Alice", "voice_category": "female"}
+            ],
+            "items": [
+                {
+                    "segment_id": "segment-1",
+                    "text": "Hello.",
+                    "speaker": "Alice",
+                    "timing": {"start_ms": 0, "end_ms": 1000},
+                    "context": {"before": [{"text": "Before"}], "after": [{"text": "After"}]},
+                    "annotation": {"decision": "none"},
+                    "locked": False,
+                }
+            ],
         },
     }
 
@@ -266,9 +293,13 @@ def test_compact_performance_claim_preserves_all_semantics_and_cache_invalidatio
     runtime = SimpleNamespace(require_application=lambda: application)
 
     def claim(**values):
-        return performance_action(runtime, "claim", ClaimPerformanceBatchInput(
-            session_id="session", plan_id="plan", idempotency_key="performance-claim", **values
-        )).result
+        return performance_action(
+            runtime,
+            "claim",
+            ClaimPerformanceBatchInput(
+                session_id="session", plan_id="plan", idempotency_key="performance-claim", **values
+            ),
+        ).result
 
     standard = claim(packet_format="standard")
     compact = claim()
@@ -276,8 +307,9 @@ def test_compact_performance_claim_preserves_all_semantics_and_cache_invalidatio
     assert compact["batch"] == {"items": standard["batch"]["items"]}
     assert compact["manifest"]["annotation_schema"] == payload["batch"]["annotation_schema"]
     assert compact["manifest"]["speech_xml_schema"] == payload["batch"]["speech_xml_schema"]
-    restored = {k: v for k, v in compact.items()
-                if k not in {"manifest", "manifest_hash", "packet_format"}}
+    restored = {
+        k: v for k, v in compact.items() if k not in {"manifest", "manifest_hash", "packet_format"}
+    }
     restored["batch"] = {**restored["batch"], **compact["manifest"]}
     assert restored == standard
     assert payload == before
@@ -310,10 +342,16 @@ def test_compact_performance_claim_preserves_all_semantics_and_cache_invalidatio
 @pytest.mark.parametrize("action", ["create", "get"])
 def test_performance_plan_metadata_default_and_full_units_on_demand(action):
     payload = {
-        "id": "plan", "version": 3, "status": "draft", "item_count": 1,
-        "settings": {"batch_size": 12}, "batches": [{"id": "batch", "status": "ready"}],
+        "id": "plan",
+        "version": 3,
+        "status": "draft",
+        "item_count": 1,
+        "settings": {"batch_size": 12},
+        "batches": [{"id": "batch", "status": "ready"}],
         "items": [{"segment_id": "segment-1", "text": "Hello."}],
-        "offset": 0, "limit": 25, "filter": "all",
+        "offset": 0,
+        "limit": 25,
+        "filter": "all",
     }
     before = copy.deepcopy(payload)
     application = Mock()
@@ -321,13 +359,17 @@ def test_performance_plan_metadata_default_and_full_units_on_demand(action):
     runtime = SimpleNamespace(require_application=lambda: application)
     model = CreatePerformancePlanInput if action == "create" else GetPerformancePlanInput
     values = {"session_id": "session"}
-    values.update({"expected_plan_revision_id": "revision", "idempotency_key": "performance-create"}
-                  if action == "create" else {"plan_id": "plan"})
+    values.update(
+        {"expected_plan_revision_id": "revision", "idempotency_key": "performance-create"}
+        if action == "create"
+        else {"plan_id": "plan"}
+    )
     metadata = performance_action(runtime, action, model(**values)).result
     full = performance_action(runtime, action, model(**values, include_units=True)).result
-    assert metadata == {"schema_version": "1", **{
-        k: v for k, v in payload.items() if k not in {"items", "offset", "limit", "filter"}
-    }}
+    assert metadata == {
+        "schema_version": "1",
+        **{k: v for k, v in payload.items() if k not in {"items", "offset", "limit", "filter"}},
+    }
     assert full == {"schema_version": "1", **payload}
     assert payload == before
     calls = application.performance_plan_request.call_args_list
@@ -340,7 +382,10 @@ def test_performance_submit_next_claim_then_complete_review_and_terminal_shape()
     runtime = SimpleNamespace(require_application=lambda: application)
     application.performance_plan_request.return_value = {"plan_id": "plan", "accepted": True}
     submission = SubmitPerformanceBatchInput(
-        session_id="session", plan_id="plan", batch_id="batch", lease_token="a" * 48,
+        session_id="session",
+        plan_id="plan",
+        batch_id="batch",
+        lease_token="a" * 48,
         idempotency_key="performance-submit",
         items=[{"segment_id": "segment-1", "annotation": {"decision": "none"}}],
     )
@@ -350,35 +395,53 @@ def test_performance_submit_next_claim_then_complete_review_and_terminal_shape()
     assert next_arguments["session_id"] == "session" and next_arguments["plan_id"] == "plan"
     ClaimPerformanceBatchInput.model_validate(next_arguments)
     assert submitted.next_actions == performance_action(runtime, "submit", submission).next_actions
-    assert next_arguments["idempotency_key"] != performance_action(
-        runtime, "submit", submission.model_copy(update={"idempotency_key": "performance-other"})
-    ).next_actions[0].arguments["idempotency_key"]
+    assert (
+        next_arguments["idempotency_key"]
+        != performance_action(
+            runtime,
+            "submit",
+            submission.model_copy(update={"idempotency_key": "performance-other"}),
+        )
+        .next_actions[0]
+        .arguments["idempotency_key"]
+    )
     application.performance_plan_request.return_value = _performance_claim_payload()
-    claimed = performance_action(runtime, "claim", ClaimPerformanceBatchInput(
-        session_id="session", plan_id="plan", idempotency_key="performance-next"
-    ))
+    claimed = performance_action(
+        runtime,
+        "claim",
+        ClaimPerformanceBatchInput(
+            session_id="session", plan_id="plan", idempotency_key="performance-next"
+        ),
+    )
     assert claimed.result["batch"]["items"]
     assert claimed.next_actions == []
     terminal = {"plan_id": "plan", "batch": None, "complete": True}
     application.performance_plan_request.return_value = terminal
-    outcomes = [performance_action(runtime, "claim", ClaimPerformanceBatchInput(
-        session_id="session", plan_id="plan", idempotency_key="performance-complete",
-        packet_format=mode,
-    )) for mode in ("standard", "compact")]
+    outcomes = [
+        performance_action(
+            runtime,
+            "claim",
+            ClaimPerformanceBatchInput(
+                session_id="session",
+                plan_id="plan",
+                idempotency_key="performance-complete",
+                packet_format=mode,
+            ),
+        )
+        for mode in ("standard", "compact")
+    ]
     assert outcomes[0].result == outcomes[1].result == {"schema_version": "1", **terminal}
     assert len(outcomes[1].next_actions) == 1
     assert outcomes[1].next_actions[0].tool == "pandrator_get_performance_plan"
     assert outcomes[1].next_actions[0].arguments["include_units"] is True
     application.performance_plan_request.return_value = {"id": "plan", "status": "draft"}
-    reviewed = performance_action(runtime, "get", GetPerformancePlanInput(
-        session_id="session", plan_id="plan"
-    ))
+    reviewed = performance_action(
+        runtime, "get", GetPerformancePlanInput(session_id="session", plan_id="plan")
+    )
     assert reviewed.next_actions == []
 
 
-@unittest.skipIf(
-    Client is None, "This interpreter does not have the configured MCP SDK."
-)
+@unittest.skipIf(Client is None, "This interpreter does not have the configured MCP SDK.")
 class PerformanceProtocolTests(unittest.IsolatedAsyncioTestCase):
     async def test_create_and_submit_tools_over_real_in_memory_transport(self):
         from pandrator_mcp.server import build_server
@@ -402,13 +465,9 @@ class PerformanceProtocolTests(unittest.IsolatedAsyncioTestCase):
                 async with Client(
                     build_server(runtime), mode="auto", raise_exceptions=True
                 ) as client:
-                    tools = {
-                        tool.name: tool for tool in (await client.list_tools()).tools
-                    }
+                    tools = {tool.name: tool for tool in (await client.list_tools()).tools}
                     create = tools["pandrator_create_performance_plan"]
-                    assert (
-                        "expected_plan_revision_id" in create.input_schema["properties"]
-                    )
+                    assert "expected_plan_revision_id" in create.input_schema["properties"]
                     purpose_schema = create.input_schema["properties"]["purpose"]
                     assert purpose_schema["enum"] == [
                         "delivery",
@@ -422,17 +481,20 @@ class PerformanceProtocolTests(unittest.IsolatedAsyncioTestCase):
                         assert response_schema["enum"] == ["standard", "structured"]
                         assert response_schema["default"] == "standard"
                     assert create.input_schema["properties"]["include_units"]["default"] is False
-                    claim_schema = tools["pandrator_claim_performance_batch"].input_schema["properties"]
+                    claim_schema = tools["pandrator_claim_performance_batch"].input_schema[
+                        "properties"
+                    ]
                     assert claim_schema["packet_format"]["default"] == "compact"
                     assert claim_schema["packet_format"]["enum"] == ["standard", "compact"]
                     assert claim_schema["known_manifest_hash"]["anyOf"] == [
-                        {"type": "string", "pattern": "^[a-f0-9]{64}$"}, {"type": "null"},
+                        {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+                        {"type": "null"},
                     ]
                     assert claim_schema["known_manifest_hash"]["default"] is None
 
-                    proposals_schema = tools[
-                        "pandrator_submit_performance_batch"
-                    ].input_schema["properties"]["character_proposals"]
+                    proposals_schema = tools["pandrator_submit_performance_batch"].input_schema[
+                        "properties"
+                    ]["character_proposals"]
                     assert proposals_schema["maxItems"] == 100
                     result = await client.call_tool(
                         "pandrator_create_performance_plan",
@@ -443,20 +505,17 @@ class PerformanceProtocolTests(unittest.IsolatedAsyncioTestCase):
                         },
                     )
                     assert not result.is_error
-                    assert (
-                        application.performance_plan_request.call_args.args[0]
-                        == "create"
-                    )
+                    assert application.performance_plan_request.call_args.args[0] == "create"
                     result = await client.call_tool(
                         "pandrator_list_performance_plans",
                         {"session_id": "s", "response_mode": "structured"},
                     )
                     assert not result.is_error
+                    assert application.performance_plan_request.call_args.args[0] == "list"
                     assert (
-                        application.performance_plan_request.call_args.args[0]
-                        == "list"
+                        "response_mode"
+                        not in application.performance_plan_request.call_args.args[1]
                     )
-                    assert "response_mode" not in application.performance_plan_request.call_args.args[1]
                     result = await client.call_tool(
                         "pandrator_submit_performance_batch",
                         {
@@ -474,20 +533,28 @@ class PerformanceProtocolTests(unittest.IsolatedAsyncioTestCase):
                         },
                     )
                     assert not result.is_error
-                    assert application.performance_plan_request.call_args.args[1][
-                        "items"
-                    ][0]["annotation"] == {"decision": "none"}
-                    assert application.performance_plan_request.call_args.args[1][
-                        "character_proposals"
-                    ] == []
+                    assert application.performance_plan_request.call_args.args[1]["items"][0][
+                        "annotation"
+                    ] == {"decision": "none"}
+                    assert (
+                        application.performance_plan_request.call_args.args[1][
+                            "character_proposals"
+                        ]
+                        == []
+                    )
 
                     application.performance_plan_request.return_value = _performance_claim_payload()
                     claims = []
                     for mode in ("standard", "structured"):
-                        result = await client.call_tool("pandrator_claim_performance_batch", {
-                            "session_id": "session", "plan_id": "plan",
-                            "idempotency_key": "performance-sdk-claim", "response_mode": mode,
-                        })
+                        result = await client.call_tool(
+                            "pandrator_claim_performance_batch",
+                            {
+                                "session_id": "session",
+                                "plan_id": "plan",
+                                "idempotency_key": "performance-sdk-claim",
+                                "response_mode": mode,
+                            },
+                        )
                         assert not result.is_error
                         envelope = result.structured_content
                         assert envelope["result"]["packet_format"] == "compact-v1"
@@ -498,5 +565,8 @@ class PerformanceProtocolTests(unittest.IsolatedAsyncioTestCase):
                             assert text["data"] == "structuredContent"
                             assert "batch" not in text
                         claims.append({k: v for k, v in envelope.items() if k != "request_id"})
-                        assert "response_mode" not in application.performance_plan_request.call_args.args[1]
+                        assert (
+                            "response_mode"
+                            not in application.performance_plan_request.call_args.args[1]
+                        )
                     assert claims[0] == claims[1]

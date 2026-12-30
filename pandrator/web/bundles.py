@@ -40,10 +40,17 @@ from .sessions import SessionService
 
 BUNDLE_VERSION = 1
 _MAX_BUNDLE_MANIFEST_BYTES = 64 * 1024 * 1024
-_RESERVED_BUNDLE_BASENAMES = frozenset({
-    "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$",
-    *(f"{prefix}{digit}" for prefix in ("COM", "LPT") for digit in "123456789¹²³"),
-})
+_RESERVED_BUNDLE_BASENAMES = frozenset(
+    {
+        "CON",
+        "PRN",
+        "AUX",
+        "NUL",
+        "CONIN$",
+        "CONOUT$",
+        *(f"{prefix}{digit}" for prefix in ("COM", "LPT") for digit in "123456789¹²³"),
+    }
+)
 ProgressCallback = Callable[[float, str | None], None]
 
 

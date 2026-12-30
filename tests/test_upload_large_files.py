@@ -94,7 +94,9 @@ def test_join_stopped_by_a_full_disk_goes_on_with_what_it_has(workspace, monkeyp
     # A part goes once its bytes are in the joined file, and not before.
     directory = folder(workspace, upload_id)
     assert sorted(path.name for path in directory.iterdir()) == [
-        "00000001.part", "00000002.part", "assembled.part",
+        "00000001.part",
+        "00000002.part",
+        "assembled.part",
     ]
     monkeypatch.undo()
     assert_published(workspace, complete(workspace, upload_id))
@@ -278,7 +280,10 @@ def _install(workspace, upload_ids):
         sent.append(b"".join(data))
         answer = mock.Mock(status_code=201)
         answer.json.return_value = {
-            "id": "narrator", "object": "model", "owned_by": "user", "bytes": 1,
+            "id": "narrator",
+            "object": "model",
+            "owned_by": "user",
+            "bytes": 1,
         }
         return answer
 
@@ -312,7 +317,12 @@ def test_xtts_model_uploads_that_cannot_be_used(workspace):
     ids = [send(workspace, data, filename=name, session=False) for name, data in XTTS_FILES.items()]
     unfinished = start(workspace, filename="model.pth", session=False).get_json()["id"]
     in_project = send(workspace, filename="model.pth")
-    for replacement, expected in ((unfinished, 409), (in_project, 409), ("nobody", 404), (ids[0], 409)):
+    for replacement, expected in (
+        (unfinished, 409),
+        (in_project, 409),
+        ("nobody", 404),
+        (ids[0], 409),
+    ):
         response, sent = _install(workspace, [ids[0], replacement, ids[2], ids[3]])
         assert (response.status_code, sent) == (expected, []), response.get_json()
     response, sent = _install(workspace, [ids[0], ids[0], ids[2], ids[3]])
@@ -364,9 +374,12 @@ def test_bundle_import_names_a_finished_upload(workspace):
     assert refused.get_json()["error"]["code"] == "upload_incomplete"
     assert client.post(route, json={"upload_id": "nobody"}, headers=headers).status_code == 404
     result = complete(workspace, upload_id).get_json()
-    assert client.post(
-        route, json={"upload_id": upload_id, "source_artifact_id": "x"}, headers=headers
-    ).status_code == 422
+    assert (
+        client.post(
+            route, json={"upload_id": upload_id, "source_artifact_id": "x"}, headers=headers
+        ).status_code
+        == 422
+    )
     queued = client.post(route, json={"upload_id": upload_id}, headers=headers)
     assert queued.status_code == 202, queued.get_json()
     job = client.application.extensions["pandrator"]["jobs"].get(queued.get_json()["id"])
@@ -401,7 +414,9 @@ def test_one_request_is_limited_alike_and_a_larger_bundle_goes_in_chunks(tmp_pat
             connection.close()
 
     def post_json(port, path, value=None):
-        return call(port, "POST", path, json.dumps(value or {}), {"Content-Type": "application/json"})
+        return call(
+            port, "POST", path, json.dumps(value or {}), {"Content-Type": "application/json"}
+        )
 
     try:
         with _serving(app, host="127.0.0.1", trust_loopback_proxy=False) as port:
@@ -413,14 +428,22 @@ def test_one_request_is_limited_alike_and_a_larger_bundle_goes_in_chunks(tmp_pat
             assert connection.getresponse().status == 413
             connection.close()
 
-            status_code, body = post_json(port, "/api/v1/uploads/init", {
-                "filename": "big.pandrator-session", "size_bytes": len(bundle), "chunk_size": MIB,
-            })
+            status_code, body = post_json(
+                port,
+                "/api/v1/uploads/init",
+                {
+                    "filename": "big.pandrator-session",
+                    "size_bytes": len(bundle),
+                    "chunk_size": MIB,
+                },
+            )
             assert status_code == 201, body
             upload_id = json.loads(body)["id"]
             for index in range(3):
                 status_code, body = call(
-                    port, "PUT", f"/api/v1/uploads/{upload_id}/chunks/{index}",
+                    port,
+                    "PUT",
+                    f"/api/v1/uploads/{upload_id}/chunks/{index}",
                     bundle[index * MIB : (index + 1) * MIB],
                     {"Content-Type": "application/octet-stream"},
                 )

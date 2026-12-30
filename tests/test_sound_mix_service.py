@@ -303,9 +303,12 @@ def test_fixed_timeline_probe_uses_exact_duration_ticks(
         "run_media_process",
         lambda *_args, **_kwargs: MediaProcessResult(0, stdout=json.dumps(payload)),
     )
-    assert sound_mix_manifest._base_geometry(
-        {"metadata_json": {}}, "voiceover", path
-    ) == (8000, 1, 2001, True)
+    assert sound_mix_manifest._base_geometry({"metadata_json": {}}, "voiceover", path) == (
+        8000,
+        1,
+        2001,
+        True,
+    )
 
 
 def test_admission_reuses_job_and_status_uses_at_most_three_selects(
@@ -387,15 +390,19 @@ def test_status_says_why_the_sounds_are_not_in_the_recording(domain: SoundMixDom
             owner = job_creation_ownership(session, session_id=session_id)
             session.add(
                 Job(
-                    session_id=session_id, workspace_id=owner.workspace_id,
-                    project_id=owner.project_id, finished_at=utcnow(), **values,
+                    session_id=session_id,
+                    workspace_id=owner.workspace_id,
+                    project_id=owner.project_id,
+                    finished_at=utcnow(),
+                    **values,
                 )
             )
 
     assert domain.service.get_status(session_id, base_id)["error"] is None
     # The assembly kept its speech and left the sounds out, with the reason in its result.
     finished(
-        kind="generation.assemble", status="succeeded",
+        kind="generation.assemble",
+        status="succeeded",
         result_json={"artifact_id": base_id, "sound_mix_error": "The bell has no place."},
     )
     status = domain.service.get_status(session_id, base_id)
@@ -404,7 +411,9 @@ def test_status_says_why_the_sounds_are_not_in_the_recording(domain: SoundMixDom
 
     prepared = domain.service.prepare(session_id, base_id)
     finished(
-        kind="sound.mix", status="failed", payload_json=dict(prepared.payload),
+        kind="sound.mix",
+        status="failed",
+        payload_json=dict(prepared.payload),
         error_message="The bell cannot be read.",
     )
     status = domain.service.get_status(session_id, base_id)
@@ -442,9 +451,7 @@ def test_insert_between_frozen_takes_remaps_chapters_and_exact_cache(
         (16000, 24000),
     ]
     assert metadata["chapters"][1]["start_ms"] == 2000
-    assert metadata["sound_mix"]["insertions"] == [
-        {"base_frame": 8000, "added_frames": 8000}
-    ]
+    assert metadata["sound_mix"]["insertions"] == [{"base_frame": 8000, "added_frames": 8000}]
     assert metadata["sound_mix"]["frame_plan"]["total_frames"] == 24000
     assert "source_path" not in repr(metadata["sound_mix"]["frame_plan"])
     assert sha256_file(project["base_path"]) == base_hash
@@ -460,9 +467,10 @@ def test_insert_between_frozen_takes_remaps_chapters_and_exact_cache(
     assert parents == {project["base"].id, domain.effect_artifact_id}
     cached = _render(domain, project)
     assert cached.id == mixed.id
-    assert cached.metadata_json["sound_mix"]["request_fingerprint"] == metadata["sound_mix"][
-        "request_fingerprint"
-    ]
+    assert (
+        cached.metadata_json["sound_mix"]["request_fingerprint"]
+        == metadata["sound_mix"]["request_fingerprint"]
+    )
 
     with domain.database.immediate_session() as session:
         domain.service.project_sounds.update_in_session(
@@ -607,9 +615,7 @@ def test_after_word_resolution_uses_frozen_take_and_exact_synthesized_text_hash(
         anchor["resolution"] = {
             **anchor["resolution"],
             "artifact_id": project["take_artifact_ids"][0],
-            "transcript_hash": hashlib.sha256(
-                b"Requested first text"
-            ).hexdigest(),
+            "transcript_hash": hashlib.sha256(b"Requested first text").hexdigest(),
         }
         cue.anchor_json = anchor
     with pytest.raises(ValueError, match="needs a place"):
@@ -654,8 +660,13 @@ def test_a_sound_longer_than_the_recording_is_cut_and_reported(domain: SoundMixD
     cue_id = domain.add_cue(
         project,
         {"kind": "source_time", "time_seconds": 1.3},
-        {"mode": "overlay", "trim_start_seconds": 0.125, "trim_end_seconds": 0.75,
-         "fade_in_ms": 0, "fade_out_ms": 0},
+        {
+            "mode": "overlay",
+            "trim_start_seconds": 0.125,
+            "trim_end_seconds": 0.75,
+            "fade_in_ms": 0,
+            "fade_out_ms": 0,
+        },
     )
     artifact = _render(domain, project)
     mix = artifact.metadata_json["sound_mix"]
@@ -695,21 +706,23 @@ def test_a_word_placed_sound_of_a_voiceover_says_what_to_do(domain: SoundMixDoma
                 "take_id": project["take_ids"][0],
                 "artifact_id": project["take_artifact_ids"][0],
                 "take_content_hash": take_hash,
-                "transcript_hash": hashlib.sha256(
-                    b"Actual spoken wording 0"
-                ).hexdigest(),
+                "transcript_hash": hashlib.sha256(b"Actual spoken wording 0").hexdigest(),
                 "take_frame": 4000,
                 "take_sample_rate": 8000,
             },
         }
         cue.placement_status = "ready"
-    with pytest.raises(ValueError, match='The sound "Sound" after "word" in passage 1.*cannot be used'):
+    with pytest.raises(
+        ValueError, match='The sound "Sound" after "word" in passage 1.*cannot be used'
+    ):
         domain.service.prepare(project["session_id"], project["base"].id)
 
     def change(revision: int, **changes: Any) -> dict[str, Any]:
         with domain.database.immediate_session() as session:
             return domain.service.project_sounds.update_in_session(
-                session, project["session_id"], cue_id,
+                session,
+                project["session_id"],
+                cue_id,
                 {"expected_revision": revision, "anchor": word, "playback": playback, **changes},
             )
 
@@ -720,7 +733,8 @@ def test_a_word_placed_sound_of_a_voiceover_says_what_to_do(domain: SoundMixDoma
 
 
 def test_worker_payload_is_path_free_and_changed_fingerprint_is_rejected(
-    domain: SoundMixDomain, monkeypatch,
+    domain: SoundMixDomain,
+    monkeypatch,
 ) -> None:
     project = domain.audiobook
     domain.add_cue(
@@ -746,6 +760,7 @@ def test_worker_payload_is_path_free_and_changed_fingerprint_is_rejected(
     lease = current_job_lease.set(
         {"job_id": receipt["job_id"], "owner_id": "worker", "lease_generation": 4}
     )
+
     def no_preparation(*_args, **_kwargs):
         pytest.fail("A mismatched accepted job reached media preparation")
 
@@ -832,12 +847,15 @@ def test_a_mix_another_worker_took_and_a_cancelled_one_do_not_publish(
     finally:
         current_job_lease.reset(lease)
     with domain.database.snapshot_session() as session:
-        assert session.scalar(
-            select(Artifact.id).where(
-                Artifact.session_id == project["session_id"],
-                Artifact.role == "sound_mix.audio",
+        assert (
+            session.scalar(
+                select(Artifact.id).where(
+                    Artifact.session_id == project["session_id"],
+                    Artifact.role == "sound_mix.audio",
+                )
             )
-        ) is None
+            is None
+        )
 
     canceled = domain.create_session("audiobook", 16000, with_takes=True)
     domain.add_cue(
@@ -850,12 +868,15 @@ def test_a_mix_another_worker_took_and_a_cancelled_one_do_not_publish(
     with pytest.raises(MediaProcessCancelled, match="canceled"):
         _render(domain, canceled, cancel_event=cancel_event)
     with domain.database.snapshot_session() as session:
-        assert session.scalar(
-            select(Artifact.id).where(
-                Artifact.session_id == canceled["session_id"],
-                Artifact.role == "sound_mix.audio",
+        assert (
+            session.scalar(
+                select(Artifact.id).where(
+                    Artifact.session_id == canceled["session_id"],
+                    Artifact.role == "sound_mix.audio",
+                )
             )
-        ) is None
+            is None
+        )
 
 
 @pytest.mark.parametrize("changed_pin", ["base", "variant"])
@@ -876,9 +897,7 @@ def test_changed_base_or_variant_pin_cannot_publish(
         if mutated or detail != "Normalizing base audio":
             return
         mutated = True
-        artifact_id = (
-            project["base"].id if changed_pin == "base" else domain.effect_artifact_id
-        )
+        artifact_id = project["base"].id if changed_pin == "base" else domain.effect_artifact_id
         with domain.database.immediate_session() as session:
             artifact = session.get(Artifact, artifact_id)
             assert artifact is not None
@@ -888,12 +907,15 @@ def test_changed_base_or_variant_pin_cannot_publish(
         _render(domain, project, progress=change_pin)
     assert mutated
     with domain.database.snapshot_session() as session:
-        assert session.scalar(
-            select(Artifact.id).where(
-                Artifact.session_id == project["session_id"],
-                Artifact.role == "sound_mix.audio",
+        assert (
+            session.scalar(
+                select(Artifact.id).where(
+                    Artifact.session_id == project["session_id"],
+                    Artifact.role == "sound_mix.audio",
+                )
             )
-        ) is None
+            is None
+        )
 
 
 def test_stale_plan_cannot_publish_and_post_commit_cancel_keeps_file(
@@ -932,12 +954,15 @@ def test_stale_plan_cannot_publish_and_post_commit_cancel_keeps_file(
         _render(domain, project, progress=change_plan)
     assert called
     with domain.database.snapshot_session() as session:
-        assert session.scalar(
-            select(Artifact.id).where(
-                Artifact.session_id == project["session_id"],
-                Artifact.role == "sound_mix.audio",
+        assert (
+            session.scalar(
+                select(Artifact.id).where(
+                    Artifact.session_id == project["session_id"],
+                    Artifact.role == "sound_mix.audio",
+                )
             )
-        ) is None
+            is None
+        )
 
     # The plan is current again; cancellation after commit must preserve output.
     event_set = threading.Event()
@@ -1053,8 +1078,10 @@ def _finished(domain: SoundMixDomain, session_id: str, **values: Any) -> None:
         values.setdefault("finished_at", utcnow())
         session.add(
             Job(
-                session_id=session_id, workspace_id=owner.workspace_id,
-                project_id=owner.project_id, **values,
+                session_id=session_id,
+                workspace_id=owner.workspace_id,
+                project_id=owner.project_id,
+                **values,
             )
         )
 
@@ -1062,17 +1089,24 @@ def _finished(domain: SoundMixDomain, session_id: str, **values: Any) -> None:
 def test_an_assembly_error_stays_with_the_sounds_it_was_about(domain: SoundMixDomain) -> None:
     project = domain.create_session("audiobook", 16000, with_takes=True)
     mode = {"mode": "insert", "fade_in_ms": 0, "fade_out_ms": 0}
-    domain.add_cue(project, {"kind": "before_segment", "segment_id": project["segment_ids"][1]}, mode)
+    domain.add_cue(
+        project, {"kind": "before_segment", "segment_id": project["segment_ids"][1]}, mode
+    )
     session_id, base_id = project["session_id"], project["base"].id
     failed_on = domain.service.get_status(session_id, base_id)["sound_plan_id"]
     # The sound is corrected before the assembly that failed on it is recorded as done.
     domain.add_cue(
-        project, {"kind": "after_segment", "segment_id": project["segment_ids"][1]}, mode,
+        project,
+        {"kind": "after_segment", "segment_id": project["segment_ids"][1]},
+        mode,
         revision=1,
     )
     result = {"artifact_id": base_id, "sound_mix_error": "The bell has no place."}
     _finished(
-        domain, session_id, kind="generation.assemble", status="succeeded",
+        domain,
+        session_id,
+        kind="generation.assemble",
+        status="succeeded",
         result_json={**result, "sound_mix_plan_id": failed_on},
     )
     assert domain.service.get_status(session_id, base_id)["error"] is None
@@ -1082,7 +1116,9 @@ def test_a_finished_book_gets_its_sounds_from_the_real_renderer(domain: SoundMix
     """As the worker does it: a stand-in would take arguments that the renderer refuses."""
     project = domain.create_session("audiobook", 16000, with_takes=True)
     mode = {"mode": "insert", "fade_in_ms": 0, "fade_out_ms": 0}
-    domain.add_cue(project, {"kind": "before_segment", "segment_id": project["segment_ids"][1]}, mode)
+    domain.add_cue(
+        project, {"kind": "before_segment", "segment_id": project["segment_ids"][1]}, mode
+    )
 
     def no_folder(*_args: str) -> Path:
         raise AssertionError("Mixing sounds needs no folder of its own.")
@@ -1092,14 +1128,21 @@ def test_a_finished_book_gets_its_sounds_from_the_real_renderer(domain: SoundMix
             return session.get_one(SessionRecord, session_id)
 
     context = OutputWorkflowContext(
-        database=domain.database, paths=domain.paths, artifacts=domain.artifacts,
-        _resolve_input=domain.artifacts.resolve, _session_dir=no_folder,
-        _session_record=record, _operation_dir=no_folder,
+        database=domain.database,
+        paths=domain.paths,
+        artifacts=domain.artifacts,
+        _resolve_input=domain.artifacts.resolve,
+        _session_dir=no_folder,
+        _session_record=record,
+        _operation_dir=no_folder,
         _render_sound_mix=domain.service.render_for_artifact,
     )
     finished = finish_sound_assembly(
-        context, {"artifact_id": project["base"].id}, {"settings": {}},
-        lambda _fraction, _detail: None, threading.Event(),
+        context,
+        {"artifact_id": project["base"].id},
+        {"settings": {}},
+        lambda _fraction, _detail: None,
+        threading.Event(),
     )
     assert finished["sound_mix_status"] == "ready"
     _mix, path = domain.artifacts.resolve(finished["sound_mix_artifact_id"])
@@ -1120,10 +1163,16 @@ def test_a_new_mix_that_failed_is_said_beside_the_older_one(domain: SoundMixDoma
         path = domain.paths.artifacts / name
         _write_pcm(path, 8000, 1000)
         domain.artifacts.register(
-            path, kind="audio", role="sound_mix.audio", session_id=session_id,
-            metadata={"sound_mix": {
-                "sound_plan_id": prepared.sound_plan_id, "base_artifact_id": base_id,
-            }},
+            path,
+            kind="audio",
+            role="sound_mix.audio",
+            session_id=session_id,
+            metadata={
+                "sound_mix": {
+                    "sound_plan_id": prepared.sound_plan_id,
+                    "base_artifact_id": base_id,
+                }
+            },
         )
 
     def status() -> tuple[str, str | None, str | None]:
@@ -1133,8 +1182,12 @@ def test_a_new_mix_that_failed_is_said_beside_the_older_one(domain: SoundMixDoma
     mix("older.wav")
     assert status() == ("ready", None, None)
     _finished(
-        domain, session_id, kind="sound.mix", status="failed",
-        payload_json=dict(prepared.payload), error_message="The bell cannot be read.",
+        domain,
+        session_id,
+        kind="sound.mix",
+        status="failed",
+        payload_json=dict(prepared.payload),
+        error_message="The bell cannot be read.",
     )
     assert status() == ("ready", None, "The bell cannot be read.")
     with domain.database.immediate_session() as session:

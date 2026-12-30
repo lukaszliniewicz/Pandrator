@@ -66,6 +66,7 @@ def _public(private: Ed25519PrivateKey) -> str:
         private.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
     ).decode()
 
+
 def _signed(
     private: Ed25519PrivateKey,
     *,
@@ -110,6 +111,7 @@ def _signed(
         ],
     }
 
+
 def _release_bundle(
     path: Path,
     *,
@@ -141,6 +143,7 @@ def _release_bundle(
     payload = path.read_bytes()
     return hashlib.sha256(payload).hexdigest(), len(payload)
 
+
 class _FakeLaunchedProcess:
     def __init__(self):
         self.returncode = None
@@ -160,6 +163,7 @@ class _FakeLaunchedProcess:
     def wait(self, timeout=None):
         del timeout
         return self.returncode
+
 
 class ReleaseTrustTests(unittest.TestCase):
     def setUp(self):
@@ -276,6 +280,7 @@ class ReleaseTrustTests(unittest.TestCase):
             TrustStore.embedded().last_sequences,
         )
 
+
 class ManagerUpdateDiscoveryTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
@@ -350,6 +355,7 @@ class ManagerUpdateDiscoveryTests(unittest.TestCase):
 
         self.assertEqual(200, response.status_code)
         self.assertEqual("available", response.get_json()["status"])
+
 
 class ReleaseSlotTests(unittest.TestCase):
     def setUp(self):
@@ -489,6 +495,7 @@ class ReleaseSlotTests(unittest.TestCase):
         if os.name == "nt":
             self.assertIsInstance(raised.exception, PermissionError)
             self.assertEqual(raised.exception.winerror, 5)
+
 
 class DurableApplicationReleaseTests(unittest.TestCase):
     def setUp(self):
@@ -652,8 +659,7 @@ class DurableApplicationReleaseTests(unittest.TestCase):
     def test_a_signed_pandrator_release_is_refused_with_the_sentence(self):
         manifest = self._pandrator_manifest()
         sentence = (
-            "This release is not one of the Manager. "
-            "Update Pandrator on the Maintenance page."
+            "This release is not one of the Manager. Update Pandrator on the Maintenance page."
         )
         with self.assertRaises(ManagerError) as raised:
             self.application.release_plan(manifest, persist=False)
@@ -700,12 +706,10 @@ class DurableApplicationReleaseTests(unittest.TestCase):
         )
         client = SimpleNamespace(
             layout=self.layout,
-            create_release_plan=lambda manifest, **options: (
-                self.application.release_plan(
-                    manifest,
-                    offline=bool(options.get("offline")),
-                    persist=False,
-                )
+            create_release_plan=lambda manifest, **options: self.application.release_plan(
+                manifest,
+                offline=bool(options.get("offline")),
+                persist=False,
             ),
         )
         output, errors = StringIO(), StringIO()
@@ -728,8 +732,7 @@ class DurableApplicationReleaseTests(unittest.TestCase):
             )
         self.assertEqual(code, 2)
         self.assertIn(
-            "This release is not one of the Manager. "
-            "Update Pandrator on the Maintenance page.",
+            "This release is not one of the Manager. Update Pandrator on the Maintenance page.",
             errors.getvalue(),
         )
 
@@ -886,9 +889,7 @@ class DurableApplicationReleaseTests(unittest.TestCase):
         operation, _created = self.application.submit_operation(
             plan_id=plan.id,
             plan_digest=plan.digest,
-            accepted_confirmations=tuple(
-                confirmation.key for confirmation in plan.confirmations
-            ),
+            accepted_confirmations=tuple(confirmation.key for confirmation in plan.confirmations),
             idempotency_key=f"manager-{plan.id}",
         )
         return operation
@@ -956,9 +957,7 @@ class DurableApplicationReleaseTests(unittest.TestCase):
             self.application.registry,
             release_authority=self.application.release_authority,
             manager_handoff_callback=(
-                lambda execution, result: callbacks.append(
-                    (execution.operation.id, result)
-                )
+                lambda execution, result: callbacks.append((execution.operation.id, result))
             ),
         )
         engine._execute(operation.id)
@@ -1602,20 +1601,14 @@ class DurableApplicationReleaseTests(unittest.TestCase):
             mock.patch.object(handoff_module, "protect_path"),
             mock.patch.object(handoff_module, "_wait_for_old_manager"),
             mock.patch.object(handoff_module, "_probe_new_runtime"),
-            mock.patch.object(
-                handoff_module, "LaunchedManagerProcess", return_value=launched
-            ),
+            mock.patch.object(handoff_module, "LaunchedManagerProcess", return_value=launched),
             mock.patch.object(handoff_module, "_wait_for_new_manager"),
-            mock.patch.object(
-                handoff_module.subprocess, "Popen", return_value=process
-            ) as start,
+            mock.patch.object(handoff_module.subprocess, "Popen", return_value=process) as start,
         ):
-            descriptor = handoff_module.handoff_descriptor_path(
-                self.layout, operation.id
+            descriptor = handoff_module.handoff_descriptor_path(self.layout, operation.id)
+            handoff_module.ManagerHandoffCoordinator(self.layout, shutdown_callback=mock.Mock())(
+                None, {"handoff_descriptor": str(descriptor)}
             )
-            handoff_module.ManagerHandoffCoordinator(
-                self.layout, shutdown_callback=mock.Mock()
-            )(None, {"handoff_descriptor": str(descriptor)})
             handoff_module.run_handoff(self.layout.workspace, operation.id)
         helper, manager = (call.kwargs["env"] for call in start.call_args_list)
         for variable in variables:
@@ -1639,14 +1632,10 @@ class DurableApplicationReleaseTests(unittest.TestCase):
             mock.patch.object(daemon, "create_api", return_value=object()),
             mock.patch.object(daemon, "create_server", return_value=server),
             mock.patch.object(daemon, "pandrator_runtime_specs", return_value=()),
-            mock.patch.object(
-                daemon, "installed_component_runtime_specs", return_value=()
-            ),
+            mock.patch.object(daemon, "installed_component_runtime_specs", return_value=()),
             mock.patch.object(daemon.signal, "signal"),
             mock.patch.object(daemon.logging, "basicConfig"),
-            mock.patch.object(
-                daemon, "RotatingFileHandler", return_value=logging.NullHandler()
-            ),
+            mock.patch.object(daemon, "RotatingFileHandler", return_value=logging.NullHandler()),
             mock.patch.object(daemon, "_refresh_launcher_and_entry"),
             mock.patch.object(daemon, "cleanup_manager_helpers"),
             mock.patch.object(daemon, "autostart_adapter"),
@@ -1656,9 +1645,7 @@ class DurableApplicationReleaseTests(unittest.TestCase):
         if not real_application:
             contexts.extend(
                 [
-                    mock.patch.object(
-                        daemon, "create_application", return_value=self.application
-                    ),
+                    mock.patch.object(daemon, "create_application", return_value=self.application),
                     mock.patch.object(self.application.computer, "start"),
                 ]
             )
@@ -1688,9 +1675,7 @@ class DurableApplicationReleaseTests(unittest.TestCase):
         self.assertEqual(self._run_daemon_without_listening(), 0)
 
         self.assertEqual(pending_handoffs(self.layout), ())
-        set_aside = handoff_module.set_aside_handoff_descriptor(
-            self.layout, operation.id
-        )
+        set_aside = handoff_module.set_aside_handoff_descriptor(self.layout, operation.id)
         self.assertTrue(set_aside.is_file())
         reason = handoff_module.set_aside_handoff_reason(self.layout, operation.id)
         self.assertIn("state: running", reason.read_text(encoding="utf-8"))
@@ -1714,9 +1699,7 @@ class DurableApplicationReleaseTests(unittest.TestCase):
             mock.patch.object(handoff_module, "_wait_for_old_manager"),
             mock.patch.object(handoff_module, "_probe_new_runtime"),
             mock.patch.object(handoff_module.subprocess, "Popen", return_value=launched),
-            mock.patch.object(
-                handoff_module, "LaunchedManagerProcess", return_value=launched
-            ),
+            mock.patch.object(handoff_module, "LaunchedManagerProcess", return_value=launched),
             mock.patch.object(
                 handoff_module,
                 "_wait_for_new_manager",
@@ -1745,9 +1728,7 @@ class DurableApplicationReleaseTests(unittest.TestCase):
 
         self.assertEqual(pending_handoffs(self.layout), ())
         self.assertTrue(
-            handoff_module.set_aside_handoff_descriptor(
-                self.layout, operation.id
-            ).is_file()
+            handoff_module.set_aside_handoff_descriptor(self.layout, operation.id).is_file()
         )
         recovered = self.application.store.get_operation(operation.id)
         self.assertEqual(recovered.state, OperationState.RECOVERY_REQUIRED)
@@ -1766,9 +1747,7 @@ class DurableApplicationReleaseTests(unittest.TestCase):
             mock.patch.object(handoff_module, "_wait_for_old_manager"),
             mock.patch.object(handoff_module, "_probe_new_runtime"),
             mock.patch.object(handoff_module.subprocess, "Popen", return_value=launched),
-            mock.patch.object(
-                handoff_module, "LaunchedManagerProcess", return_value=launched
-            ),
+            mock.patch.object(handoff_module, "LaunchedManagerProcess", return_value=launched),
             mock.patch.object(
                 handoff_module,
                 "_wait_for_new_manager",
@@ -1779,9 +1758,7 @@ class DurableApplicationReleaseTests(unittest.TestCase):
                 "rmtree",
                 side_effect=PermissionError(13, "held by a scanner"),
             ),
-            mock.patch.object(
-                handoff_module, "_restart_previous_manager", restart
-            ),
+            mock.patch.object(handoff_module, "_restart_previous_manager", restart),
         ):
             result = handoff_module.run_handoff(self.layout.workspace, operation.id)
 
@@ -1821,9 +1798,7 @@ class DurableApplicationReleaseTests(unittest.TestCase):
             mock.patch.object(handoff_module, "_wait_for_old_manager"),
             mock.patch.object(handoff_module, "_probe_new_runtime"),
             mock.patch.object(handoff_module.subprocess, "Popen", return_value=launched),
-            mock.patch.object(
-                handoff_module, "LaunchedManagerProcess", return_value=launched
-            ),
+            mock.patch.object(handoff_module, "LaunchedManagerProcess", return_value=launched),
             mock.patch.object(
                 handoff_module, "_wait_for_new_manager", side_effect=migrate_then_fail
             ),
@@ -1841,9 +1816,7 @@ class DurableApplicationReleaseTests(unittest.TestCase):
         with closing(sqlite3.connect(self.layout.database)) as connection:
             tables = {
                 row[0]
-                for row in connection.execute(
-                    "SELECT name FROM sqlite_master WHERE type='table'"
-                )
+                for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")
             }
         self.assertNotIn("future_table", tables)
         self.assertEqual(pending_handoffs(self.layout), ())
@@ -1893,9 +1866,7 @@ class DurableApplicationReleaseTests(unittest.TestCase):
             connection.execute("INSERT INTO state VALUES ('live')")
             connection.commit()
         with self.assertRaises(FileNotFoundError):
-            slots_module._restore_sqlite(
-                self.layout.backups / "missing.sqlite3", live
-            )
+            slots_module._restore_sqlite(self.layout.backups / "missing.sqlite3", live)
         with closing(sqlite3.connect(live)) as connection:
             self.assertEqual(
                 connection.execute("SELECT value FROM state").fetchone(),
@@ -1926,9 +1897,7 @@ class DurableApplicationReleaseTests(unittest.TestCase):
             "pathlib.Path(sys.argv[2]).write_text('ready')\n"
             "time.sleep(60)\n"
         )
-        child = subprocess.Popen(
-            [sys.executable, "-c", script, str(source), str(marker)]
-        )
+        child = subprocess.Popen([sys.executable, "-c", script, str(source), str(marker)])
         try:
             deadline = time.monotonic() + 10
             while not marker.exists():
@@ -1958,9 +1927,7 @@ class DurableApplicationReleaseTests(unittest.TestCase):
         with self.assertRaises(sqlite3.DatabaseError):
             slots_module._snapshot_sqlite(source, destination)
         self.assertEqual(destination.read_bytes(), b"old snapshot")
-        self.assertFalse(
-            destination.with_name(f"{destination.name}.part").exists()
-        )
+        self.assertFalse(destination.with_name(f"{destination.name}.part").exists())
 
     def test_pending_handoff_with_nobody_alive_runs_the_helper_again(self):
         _plan, operation = self._prepare_pending_manager_handoff()
@@ -1971,13 +1938,11 @@ class DurableApplicationReleaseTests(unittest.TestCase):
 
     def test_pending_handoff_with_live_helper_runs_handoff_as_before(self):
         _plan, operation = self._prepare_pending_manager_handoff()
-        lock = handoff_module.handoff_descriptor_path(
-            self.layout, operation.id
-        ).with_suffix(".lock")
+        lock = handoff_module.handoff_descriptor_path(self.layout, operation.id).with_suffix(
+            ".lock"
+        )
         lock.write_text(
-            json.dumps(
-                {"pid": os.getpid(), "create_time": psutil.Process().create_time()}
-            ),
+            json.dumps({"pid": os.getpid(), "create_time": psutil.Process().create_time()}),
             encoding="ascii",
         )
         with mock.patch.object(daemon, "run_handoff", return_value=0) as helper:
@@ -2037,26 +2002,17 @@ class DurableApplicationReleaseTests(unittest.TestCase):
         self.assertEqual(pending_handoffs(self.layout), ())
         for operation in (first, second):
             self.assertTrue(
-                handoff_module.set_aside_handoff_descriptor(
-                    self.layout, operation.id
-                ).is_file()
+                handoff_module.set_aside_handoff_descriptor(self.layout, operation.id).is_file()
             )
-            reason = handoff_module.set_aside_handoff_reason(
-                self.layout, operation.id
-            ).read_text(encoding="utf-8")
+            reason = handoff_module.set_aside_handoff_reason(self.layout, operation.id).read_text(
+                encoding="utf-8"
+            )
             self.assertIn("state: failed", reason)
 
     def test_start_restores_old_manager_database_migrated_by_newer_manager(self):
         _plan, operation = self._prepare_pending_manager_handoff()
-        backup = (
-            self.layout.backups
-            / operation.id
-            / "manager-handoff"
-            / "manager.sqlite3"
-        )
-        self.assertTrue(
-            handoff_module._snapshot_sqlite(self.layout.database, backup)
-        )
+        backup = self.layout.backups / operation.id / "manager-handoff" / "manager.sqlite3"
+        self.assertTrue(handoff_module._snapshot_sqlite(self.layout.database, backup))
         with closing(sqlite3.connect(self.layout.database)) as connection:
             connection.execute(
                 "INSERT INTO schema_migrations(version, applied_at) VALUES (?, ?)",
@@ -2069,18 +2025,14 @@ class DurableApplicationReleaseTests(unittest.TestCase):
 
         self.assertEqual(pending_handoffs(self.layout), ())
         self.assertTrue(
-            handoff_module.set_aside_handoff_descriptor(
-                self.layout, operation.id
-            ).is_file()
+            handoff_module.set_aside_handoff_descriptor(self.layout, operation.id).is_file()
         )
         restored = ManagerStore(self.layout.database)
         self.assertEqual(restored.schema_version(), 6)
         with closing(sqlite3.connect(self.layout.database)) as connection:
             tables = {
                 row[0]
-                for row in connection.execute(
-                    "SELECT name FROM sqlite_master WHERE type='table'"
-                )
+                for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")
             }
         self.assertNotIn("future_table", tables)
         failed = restored.get_operation(operation.id)
@@ -2098,20 +2050,13 @@ class DurableApplicationReleaseTests(unittest.TestCase):
         envelope, descriptor = read_handoff(self.layout, operation.id)
         control_files_module.write_authenticated_json(
             descriptor,
-            envelope.payload.model_copy(
-                update={"previous_pointer": previous}
-            ).model_dump(mode="json"),
+            envelope.payload.model_copy(update={"previous_pointer": previous}).model_dump(
+                mode="json"
+            ),
             handoff_module.read_client_secret(self.layout.credential),
         )
-        backup = (
-            self.layout.backups
-            / operation.id
-            / "manager-handoff"
-            / "manager.sqlite3"
-        )
-        self.assertTrue(
-            handoff_module._snapshot_sqlite(self.layout.database, backup)
-        )
+        backup = self.layout.backups / operation.id / "manager-handoff" / "manager.sqlite3"
+        self.assertTrue(handoff_module._snapshot_sqlite(self.layout.database, backup))
         with closing(sqlite3.connect(self.layout.database)) as connection:
             connection.execute(
                 "INSERT INTO schema_migrations(version, applied_at) VALUES (?, ?)",
@@ -2132,19 +2077,15 @@ class DurableApplicationReleaseTests(unittest.TestCase):
 
     def test_dead_helper_lock_with_a_waiting_operation_runs_the_handoff(self):
         _plan, operation = self._prepare_pending_manager_handoff()
-        lock = handoff_module.handoff_descriptor_path(
-            self.layout, operation.id
-        ).with_suffix(".lock")
+        lock = handoff_module.handoff_descriptor_path(self.layout, operation.id).with_suffix(
+            ".lock"
+        )
         lock.write_text(
             json.dumps({"pid": 999_999, "create_time": 1.0}),
             encoding="ascii",
         )
-        self.assertFalse(
-            handoff_module._handoff_helper_alive(self.layout, operation.id)
-        )
-        self.assertTrue(
-            handoff_module.manager_handoff_is_waiting(self.layout, operation.id)
-        )
+        self.assertFalse(handoff_module._handoff_helper_alive(self.layout, operation.id))
+        self.assertTrue(handoff_module.manager_handoff_is_waiting(self.layout, operation.id))
         with mock.patch.object(daemon, "run_handoff", return_value=0) as helper:
             result = daemon._resolve_manager_handoff(self.layout, operation.id)
         self.assertEqual(result, 0)
@@ -2163,9 +2104,7 @@ class DurableApplicationReleaseTests(unittest.TestCase):
             process_create_time=psutil.Process().create_time(),
             executable=sys.executable,
         )
-        self.layout.descriptor.write_text(
-            descriptor.model_dump_json(), encoding="utf-8"
-        )
+        self.layout.descriptor.write_text(descriptor.model_dump_json(), encoding="utf-8")
         with mock.patch.object(daemon, "run_handoff", return_value=0) as helper:
             result = daemon._resolve_manager_handoff(self.layout, operation.id)
         self.assertEqual(result, 0)
@@ -2175,25 +2114,25 @@ class DurableApplicationReleaseTests(unittest.TestCase):
         _plan, operation = self._prepare_pending_manager_handoff()
         real_connect = sqlite3.connect
         with (
-            mock.patch.object(handoff_module, "ManagerStore", side_effect=AssertionError("must not open the store")),
+            mock.patch.object(
+                handoff_module,
+                "ManagerStore",
+                side_effect=AssertionError("must not open the store"),
+            ),
             mock.patch.object(
                 handoff_module.sqlite3,
                 "connect",
                 wraps=real_connect,
             ) as connect,
         ):
-            self.assertTrue(
-                handoff_module.handoff_operation_waiting(self.layout, operation.id)
-            )
+            self.assertTrue(handoff_module.handoff_operation_waiting(self.layout, operation.id))
             self.assertIn("mode=ro", connect.call_args.args[0])
             with (
                 mock.patch.object(client_module.subprocess, "Popen") as popen,
                 mock.patch.object(client_module.threading, "Thread"),
             ):
                 ManagerClient.start_daemon(self.layout.workspace)
-        self.assertIn(
-            "pandrator_manager.releases.handoff", popen.call_args.args[0]
-        )
+        self.assertIn("pandrator_manager.releases.handoff", popen.call_args.args[0])
 
     def test_unreadable_database_is_not_a_waiting_operation(self):
         with mock.patch.object(
@@ -2201,9 +2140,7 @@ class DurableApplicationReleaseTests(unittest.TestCase):
             "connect",
             side_effect=sqlite3.OperationalError("unable to open database file"),
         ):
-            self.assertFalse(
-                handoff_module.handoff_operation_waiting(self.layout, "operation-one")
-            )
+            self.assertFalse(handoff_module.handoff_operation_waiting(self.layout, "operation-one"))
 
     def test_desktop_start_uses_the_ordinary_daemon_for_a_failed_descriptor(self):
         _plan, operation = self._prepare_pending_manager_handoff()
@@ -2299,13 +2236,9 @@ class DurableApplicationReleaseTests(unittest.TestCase):
                 "current_runtime_executable",
                 return_value=runtime_source,
             ),
-            mock.patch.object(
-                handoff_module.subprocess, "Popen", return_value=process
-            ) as launched,
+            mock.patch.object(handoff_module.subprocess, "Popen", return_value=process) as launched,
         ):
-            handoff_module.ManagerHandoffCoordinator(
-                self.layout, shutdown_callback=shutdown
-            )(
+            handoff_module.ManagerHandoffCoordinator(self.layout, shutdown_callback=shutdown)(
                 None,
                 {
                     "handoff_descriptor": str(
@@ -2355,16 +2288,10 @@ class DurableApplicationReleaseTests(unittest.TestCase):
                 "stage_cleanup_launcher",
                 side_effect=OSError("disk full"),
             ),
-            mock.patch.object(
-                handoff_module.subprocess, "Popen", return_value=process
-            ) as launched,
-            self.assertLogs(
-                "pandrator_manager.releases.handoff", level="WARNING"
-            ) as logged,
+            mock.patch.object(handoff_module.subprocess, "Popen", return_value=process) as launched,
+            self.assertLogs("pandrator_manager.releases.handoff", level="WARNING") as logged,
         ):
-            handoff_module.ManagerHandoffCoordinator(
-                self.layout, shutdown_callback=mock.Mock()
-            )(
+            handoff_module.ManagerHandoffCoordinator(self.layout, shutdown_callback=mock.Mock())(
                 None,
                 {
                     "handoff_descriptor": str(
@@ -2384,13 +2311,9 @@ class DurableApplicationReleaseTests(unittest.TestCase):
         process.poll.return_value = None
         with (
             mock.patch.object(handoff_module.sys, "frozen", False, create=True),
-            mock.patch.object(
-                handoff_module.subprocess, "Popen", return_value=process
-            ) as launched,
+            mock.patch.object(handoff_module.subprocess, "Popen", return_value=process) as launched,
         ):
-            handoff_module.ManagerHandoffCoordinator(
-                self.layout, shutdown_callback=mock.Mock()
-            )(
+            handoff_module.ManagerHandoffCoordinator(self.layout, shutdown_callback=mock.Mock())(
                 None,
                 {
                     "handoff_descriptor": str(
@@ -2472,8 +2395,11 @@ class DurableApplicationReleaseTests(unittest.TestCase):
                     self.send_error(401)
                     return
                 body = json.dumps(
-                    {"service": "pandrator-manager", "version": payload.version,
-                     "instance_id": instance_id}
+                    {
+                        "service": "pandrator-manager",
+                        "version": payload.version,
+                        "instance_id": instance_id,
+                    }
                 ).encode()
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
@@ -2507,7 +2433,9 @@ class DurableApplicationReleaseTests(unittest.TestCase):
         proxy_url = f"http://127.0.0.1:{proxy.server_port}"
         child = subprocess.Popen(
             [sys.executable, "-c", "import time; time.sleep(30)"],
-            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
         )
         owner = handoff_module.LaunchedManagerProcess(child)
         try:
@@ -2525,7 +2453,9 @@ class DurableApplicationReleaseTests(unittest.TestCase):
             )
             self.layout.descriptor.write_text(unrelated.model_dump_json(), encoding="utf-8")
             with self.assertRaisesRegex(TimeoutError, "process identity mismatch"):
-                handoff_module._wait_for_new_manager(self.layout, payload, secret, owner, timeout=0.1)
+                handoff_module._wait_for_new_manager(
+                    self.layout, payload, secret, owner, timeout=0.1
+                )
             self.assertEqual(received, [])
             self.layout.descriptor.write_text(descriptor.model_dump_json(), encoding="utf-8")
             with mock.patch.dict(
@@ -2546,6 +2476,7 @@ class DurableApplicationReleaseTests(unittest.TestCase):
             proxy.shutdown()
             proxy.server_close()
             proxy_thread.join(timeout=30)
+
 
 if __name__ == "__main__":
     unittest.main()

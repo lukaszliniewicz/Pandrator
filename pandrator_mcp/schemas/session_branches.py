@@ -74,7 +74,7 @@ class PatchTranslationProjectSettingsInput(ToolInput):
     )
     exceptions: dict[str, dict[str, Any]] = Field(
         default_factory=dict,
-        description="Per language: values merged over patch, for example {\"ja\": {...}}.",
+        description='Per language: values merged over patch, for example {"ja": {...}}.',
     )
     expected_revisions: dict[str, StrictInt] | None = Field(
         default=None,

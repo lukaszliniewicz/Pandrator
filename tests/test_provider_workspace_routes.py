@@ -122,7 +122,9 @@ def test_solo_provider_routes_hide_foreign_and_null_owned_records_before_project
     # This defensive read fixture represents the real nullable predecessor;
     # current schema rejects unowned rows before a route can observe them.
     config = Config()
-    config.set_main_option("script_location", str(Path(__file__).parents[1] / "pandrator/web/migrations"))
+    config.set_main_option(
+        "script_location", str(Path(__file__).parents[1] / "pandrator/web/migrations")
+    )
     config.set_main_option("sqlalchemy.url", sqlite_url(case.database.path))
     command.downgrade(config, "0074_actor_attribution")
     with case.database.immediate_session() as session:

@@ -219,8 +219,6 @@ def test_failed_secondary_never_reports_full_capacity(managed_client):
     assert status["worker_capacity"] == {"configured": 2, "running": 1, "ready": False}
 
 
-
-
 @pytest.mark.parametrize("expected,prefix", [("1", "WARNING:"), ("2", "INFO:")])
 def test_worker_presence_advisory_distinguishes_expected_companion(
     tmp_path, capsys, expected, prefix
@@ -353,8 +351,6 @@ def test_install_startup_starts_all_selected_workers(tmp_path, count):
         result = handler._execute_start_application(execution, task)
     assert result["started"]
     assert supervisor.running == {spec.service_id for spec in specs}
-
-
 
 
 @pytest.mark.parametrize("workers", [{"pandrator.worker.2"}, set(PANDRATOR_WORKER_SERVICES)])

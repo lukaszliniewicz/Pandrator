@@ -324,15 +324,9 @@ def _validate_output_wav(
     try:
         info = processing._wav_info(path)
     except processing.AudioProcessingError as error:
-        raise processing.AudioProcessingError(
-            "audio.cpp produced an invalid WAV."
-        ) from error
+        raise processing.AudioProcessingError("audio.cpp produced an invalid WAV.") from error
 
-    if (
-        info["rate"] <= 0
-        or info["channels"] not in {1, 2}
-        or info["sampwidth"] != SAMPLE_WIDTH
-    ):
+    if info["rate"] <= 0 or info["channels"] not in {1, 2} or info["sampwidth"] != SAMPLE_WIDTH:
         if model_id == MODEL_ID:
             raise processing.AudioProcessingError(
                 "Stable Audio SFX output must be 44.1 kHz stereo PCM16."
@@ -365,7 +359,9 @@ def _validate_output_wav(
                 "Stable Audio SFX produced an invalid WAV."
             ) from error
         if not has_nonzero_audio:
-            raise processing.AudioProcessingError("Stable Audio SFX output must contain nonzero audio.")
+            raise processing.AudioProcessingError(
+                "Stable Audio SFX output must contain nonzero audio."
+            )
 
     return {
         "frames": info["frames"],

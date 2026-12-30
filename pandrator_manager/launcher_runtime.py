@@ -210,9 +210,7 @@ def _replace_launcher(staged: Path, destination: Path) -> None:
     except PermissionError:
         if not destination.exists():
             raise
-    aside = destination.with_name(
-        f".{destination.name}.{uuid.uuid4().hex}{_REPLACED_SUFFIX}"
-    )
+    aside = destination.with_name(f".{destination.name}.{uuid.uuid4().hex}{_REPLACED_SUFFIX}")
     os.replace(destination, aside)
     try:
         os.replace(staged, destination)
@@ -293,9 +291,7 @@ def _install_launcher(
             return None
         _discard_replaced_launchers(stable_launcher_path(layout))
         with _previous_launcher_kept(layout, size=size, digest=source_digest):
-            return _put_launcher(
-                layout, selected_source, size=size, source_digest=source_digest
-            )
+            return _put_launcher(layout, selected_source, size=size, source_digest=source_digest)
 
 
 @contextlib.contextmanager
@@ -317,9 +313,7 @@ def _launcher_lock(layout: WorkspaceLayout, *, timeout: float) -> Iterator[None]
 
 
 @contextlib.contextmanager
-def _previous_launcher_kept(
-    layout: WorkspaceLayout, *, size: int, digest: str
-) -> Iterator[None]:
+def _previous_launcher_kept(layout: WorkspaceLayout, *, size: int, digest: str) -> Iterator[None]:
     """Put the launcher and its record back when installing another one fails.
 
     The two are valid only together: the uninstall refuses a launcher that
@@ -462,9 +456,10 @@ def _launcher_is_running(
             executable = process.exe()
         except (psutil.Error, OSError):
             continue
-        if not executable or os.path.normcase(
-            Path(executable).resolve(strict=False)
-        ) != destination:
+        if (
+            not executable
+            or os.path.normcase(Path(executable).resolve(strict=False)) != destination
+        ):
             continue
         if not include_tray and process_is_workspace_tray(layout, process):
             continue

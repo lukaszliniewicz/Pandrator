@@ -154,9 +154,7 @@ def signature_reader(
     def read() -> dict[str, Any] | None:
         if not cache:
             copies = prepared_text_copies(session, artifact)
-            cache.append(
-                {"copies": copies} if copies else source_signatures(session, artifact)
-            )
+            cache.append({"copies": copies} if copies else source_signatures(session, artifact))
         return cache[0]
 
     return read

@@ -83,9 +83,7 @@ def dub_app(tmp_path: Path):
     token = tokens.issue()
     app = create_app(data_root=paths.root, testing=True, bootstrap_tokens=tokens)
     http = app.test_client()
-    csrf = http.post("/api/v1/auth/bootstrap", json={"token": token}).get_json()[
-        "csrf_token"
-    ]
+    csrf = http.post("/api/v1/auth/bootstrap", json={"token": token}).get_json()["csrf_token"]
     client = ApplicationClient(
         local_registry("http://127.0.0.1:8097").bind("local"),
         CredentialResolver(()),
@@ -128,12 +126,8 @@ def _speech_stand_in(extension):
     )
     with (
         patch.object(handlers.tts_providers, "synthesize", side_effect=synthesize),
-        patch.object(
-            handlers.tts_providers, "synthesize_batch", side_effect=synthesize_batch
-        ),
-        patch.object(
-            handlers.tts_providers, "synthesis_capabilities", return_value=capabilities
-        ),
+        patch.object(handlers.tts_providers, "synthesize_batch", side_effect=synthesize_batch),
+        patch.object(handlers.tts_providers, "synthesis_capabilities", return_value=capabilities),
         patch(
             "pandrator.web.tts_providers.TtsCatalogueService.snapshot",
             return_value=(CATALOG, 1),
@@ -243,9 +237,7 @@ async def _complete_translation(client, session_id: str, name: str) -> str:
     assert failed is False, payload
     if payload["result"].get("run_status") != "completed":
         failed, payload = _parse(
-            await client.call_tool(
-                "pandrator_get_dispatch_run", {"run_id": run_id}
-            ),
+            await client.call_tool("pandrator_get_dispatch_run", {"run_id": run_id}),
             "pandrator_get_dispatch_run",
         )
         assert failed is False, payload
@@ -261,14 +253,10 @@ def test_speech_optimization_of_the_settings_survives_the_finished_translation(d
             session_id = await _start_dub(client, "Optimized dub")
             settings = dub_app.extension["services"].workspace_settings
             with execution_actor_scope(HostActor("pandrator-cli")):
-                settings.update(
-                    session_id, "text", 0, {"llm_tts_document_optimization": True}
-                )
+                settings.update(session_id, "text", 0, {"llm_tts_document_optimization": True})
             await _complete_translation(client, session_id, "optimized")
             failed, payload = _parse(
-                await client.call_tool(
-                    "pandrator_get_workflow_inputs", {"session_id": session_id}
-                ),
+                await client.call_tool("pandrator_get_workflow_inputs", {"session_id": session_id}),
                 "pandrator_get_workflow_inputs",
             )
             assert failed is False, payload
@@ -280,9 +268,10 @@ def test_speech_optimization_of_the_settings_survives_the_finished_translation(d
                         session_id, "text", revision, {"llm_tts_document_optimization": enabled}
                     )
                     outcome = dub_app.extension["services"].outcome_plans.get(session_id)
-                    assert outcome["value"]["transformations"][
-                        "llm_tts_document_optimization"
-                    ] is enabled
+                    assert (
+                        outcome["value"]["transformations"]["llm_tts_document_optimization"]
+                        is enabled
+                    )
                     assert outcome["value"]["inputs"]["generation"] == "translation"
             failed, payload = _parse(
                 await client.call_tool(
@@ -319,13 +308,9 @@ def test_a_dub_speaks_the_finished_translation_after_its_voice_is_set(dub_app):
             build_server(dub_app.runtime), mode="auto", raise_exceptions=False
         ) as client:
             session_id = await _start_dub(client, "Workshop dub")
-            artifact_id = await _complete_translation(
-                client, session_id, "workshop"
-            )
+            artifact_id = await _complete_translation(client, session_id, "workshop")
             failed, payload = _parse(
-                await client.call_tool(
-                    "pandrator_get_workflow_inputs", {"session_id": session_id}
-                ),
+                await client.call_tool("pandrator_get_workflow_inputs", {"session_id": session_id}),
                 "pandrator_get_workflow_inputs",
             )
             assert failed is False, payload
@@ -373,8 +358,7 @@ def test_a_dub_speaks_the_finished_translation_after_its_voice_is_set(dub_app):
                     "language": "de",
                 }
                 assert not any(
-                    "current translation" in warning
-                    or "voice language" in warning
+                    "current translation" in warning or "voice language" in warning
                     for warning in plan["warnings"]
                 )
 
@@ -428,16 +412,12 @@ def test_a_chosen_source_input_stays_and_the_plan_warns(dub_app):
         ) as client:
             session_id = await _start_dub(client, "Chosen source")
             failed, payload = _parse(
-                await client.call_tool(
-                    "pandrator_get_workflow_inputs", {"session_id": session_id}
-                ),
+                await client.call_tool("pandrator_get_workflow_inputs", {"session_id": session_id}),
                 "pandrator_get_workflow_inputs",
             )
             assert failed is False, payload
             manifest = payload["result"]
-            transcription_id = manifest["consumers"]["generation"]["artifact"][
-                "artifact_id"
-            ]
+            transcription_id = manifest["consumers"]["generation"]["artifact"]["artifact_id"]
             failed, payload = _parse(
                 await client.call_tool(
                     "pandrator_select_workflow_input",
@@ -447,22 +427,18 @@ def test_a_chosen_source_input_stays_and_the_plan_warns(dub_app):
                         "role": "source",
                         "artifact_id": transcription_id,
                         "expected_outcome_revision": manifest["outcome_revision"],
-                        "expected_selection_revision": manifest["consumers"][
-                            "generation"
-                        ]["producer_selection_revision"],
+                        "expected_selection_revision": manifest["consumers"]["generation"][
+                            "producer_selection_revision"
+                        ],
                         "idempotency_key": "dub:chosen:source",
                     },
                 ),
                 "pandrator_select_workflow_input",
             )
             assert failed is False, payload
-            artifact_id = await _complete_translation(
-                client, session_id, "chosen"
-            )
+            artifact_id = await _complete_translation(client, session_id, "chosen")
             failed, payload = _parse(
-                await client.call_tool(
-                    "pandrator_get_workflow_inputs", {"session_id": session_id}
-                ),
+                await client.call_tool("pandrator_get_workflow_inputs", {"session_id": session_id}),
                 "pandrator_get_workflow_inputs",
             )
             assert failed is False, payload

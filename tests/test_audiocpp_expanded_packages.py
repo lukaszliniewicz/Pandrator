@@ -191,9 +191,7 @@ def test_expanded_packages_are_single_file_offline_configs():
         assert package.family == expected["family"]
         assert package.target_directory == expected["target_directory"]
         assert package.files == (expected["file"],)
-        assert package.config_path == (
-            f"models/{expected['target_directory']}/{expected['file']}"
-        )
+        assert package.config_path == (f"models/{expected['target_directory']}/{expected['file']}")
         assert package.task == expected["task"]
         assert package.mode == "offline"
         assert package.load_options is None

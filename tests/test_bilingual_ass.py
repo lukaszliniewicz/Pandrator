@@ -20,11 +20,7 @@ def _srt(path: Path, cues: list[SubtitleSegment]) -> str:
 
 def _dialogue_lines(path: Path) -> list[str]:
     content = path.read_text(encoding="utf-8-sig")
-    return [
-        line
-        for line in content.splitlines()
-        if line.startswith("Dialogue:")
-    ]
+    return [line for line in content.splitlines() if line.startswith("Dialogue:")]
 
 
 def _style(path: Path, name: str) -> list[str]:
@@ -106,7 +102,7 @@ class BilingualAssTests(unittest.TestCase):
                         1,
                         0,
                         2000,
-                        '<i>Far away.</i> <b>Bold</b> <u>Under</u> '
+                        "<i>Far away.</i> <b>Bold</b> <u>Under</u> "
                         '<font color="#FF0000">Red</font> {x}',
                     )
                 ],
@@ -149,7 +145,9 @@ class BilingualAssTests(unittest.TestCase):
             self.assertIn("PlayResX: 1920\nPlayResY: 1080\nWrapStyle: 0", wide_content)
             upright_content = upright.read_text(encoding="utf-8-sig")
             self.assertIn("PlayResX: 1080\nPlayResY: 1920\nWrapStyle: 0", upright_content)
-            self.assertIn("{\\i1}Far away.{\\i0} {\\b1}Bold{\\b0} {\\u1}Under{\\u0} Red \\{x\\}", wide_content)
+            self.assertIn(
+                "{\\i1}Far away.{\\i0} {\\b1}Bold{\\b0} {\\u1}Under{\\u0} Red \\{x\\}", wide_content
+            )
             self.assertNotIn("<font", wide_content)
             wide_source = _style(wide, "Source")
             wide_translation = _style(wide, "Translation")
@@ -179,12 +177,8 @@ class BilingualAssTests(unittest.TestCase):
             # A name such as people have, and what FFmpeg reads as its own signs.
             root = Path(directory) / "Mary O'Brien, [old] files"
             root.mkdir()
-            source_text = (
-                "We walked down to the harbour,\nand the boats came back."
-            )
-            translation_text = (
-                "Am Abend gingen wir zum Hafen,\nund die Boote kamen zurück."
-            )
+            source_text = "We walked down to the harbour,\nand the boats came back."
+            translation_text = "Am Abend gingen wir zum Hafen,\nund die Boote kamen zurück."
             source = _srt(root / "source.srt", [SubtitleSegment(1, 0, 3000, source_text)])
             translated = _srt(
                 root / "translated.srt",

@@ -98,9 +98,7 @@ class TestVoiceSetup:
         self.services = SimpleNamespace(workspace_settings=self.settings)
         sessions = SessionService(self.database)
         self.audiobook = sessions.create("Voice setup audiobook")
-        self.voiceover = sessions.create(
-            "Voice setup voiceover", workflow_kind="voiceover"
-        )
+        self.voiceover = sessions.create("Voice setup voiceover", workflow_kind="voiceover")
         yield
         self.database.dispose()
 
@@ -228,9 +226,7 @@ class TestVoiceSetup:
             result["configuration_revision"],
         )
         assert back_to_single["casting_enabled"] is False
-        assert self.settings.get(record.id, "text")["effective"] == text_baseline[
-            "effective"
-        ]
+        assert self.settings.get(record.id, "text")["effective"] == text_baseline["effective"]
 
     def test_stale_revision_rejects_write_without_changing_voice_mode(self):
         record = self.audiobook
@@ -297,9 +293,10 @@ def test_voice_setup_request_and_openapi_contract():
     documented = audiobook_paths()["/api/v1/sessions/{sessionId}/voice-setup"]
     assert documented["get"]["operationId"] == "getVoiceSetup"
     assert documented["patch"]["operationId"] == "configureVoiceSetup"
-    assert documented["patch"]["requestBody"]["content"]["application/json"][
-        "schema"
-    ]["$ref"] == "#/components/schemas/VoiceSetupConfigureRequest"
+    assert (
+        documented["patch"]["requestBody"]["content"]["application/json"]["schema"]["$ref"]
+        == "#/components/schemas/VoiceSetupConfigureRequest"
+    )
 
 
 def test_voice_setup_route_uses_shared_idempotency_contract(monkeypatch):

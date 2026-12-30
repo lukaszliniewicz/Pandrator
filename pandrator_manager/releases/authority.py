@@ -170,9 +170,7 @@ class ReleaseAuthority:
                         500,
                     )
                 replacement = trust.rotated(verified)
-                pending.append(
-                    (rotation.activates_at_sequence, replacement)
-                )
+                pending.append((rotation.activates_at_sequence, replacement))
                 last_authorized_activation = rotation.activates_at_sequence
         trust, _ = self._apply_pending(trust, pending, sequence)
         return trust
@@ -209,16 +207,10 @@ class ReleaseAuthority:
         try:
             verified = trust.verify(
                 raw,
-                current_version=(
-                    str(current["version"]) if current is not None else None
-                ),
-                last_sequence=(
-                    int(current["sequence"]) if current is not None else 0
-                ),
+                current_version=(str(current["version"]) if current is not None else None),
+                last_sequence=(int(current["sequence"]) if current is not None else 0),
                 current_manifest_digest=(
-                    str(current["manifest_digest"])
-                    if current is not None
-                    else None
+                    str(current["manifest_digest"]) if current is not None else None
                 ),
             )
             artifact = verified.select_artifact(
@@ -235,14 +227,10 @@ class ReleaseAuthority:
                 {"reason": str(error)},
                 409,
             ) from error
-        exact_replay = bool(
-            current is not None
-            and current["manifest_digest"] == verified.digest
-        )
+        exact_replay = bool(current is not None and current["manifest_digest"] == verified.digest)
         return VerifiedRelease(
             manifest=verified,
             artifact=artifact,
             envelope=raw,
             exact_replay=exact_replay,
         )
-

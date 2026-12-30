@@ -190,9 +190,7 @@ def test_complete_cast_graph_accepts_mixed_pins_and_preserves_semantic_slots():
         identities = {SESSION_ID: TARGET_SESSION_ID}
         if pin_id is not None:
             identities[pin_id] = str(UUID(int=1000 + index))
-        remapped = remap_cast_reference(
-            reference, identities, allow_null_inputs=True
-        )
+        remapped = remap_cast_reference(reference, identities, allow_null_inputs=True)
         assert remapped["session_id"] == TARGET_SESSION_ID
         assert remapped["revision"] == 1
         assert remapped["slot_key"] == reference["slot_key"]

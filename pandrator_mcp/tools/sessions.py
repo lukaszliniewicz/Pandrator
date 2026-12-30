@@ -334,9 +334,7 @@ def get_session_settings(
         "revision": payload.get("revision"),
         "global_revision": payload.get("global_revision"),
         # Origins only, never the raw layers, so the reply stays small.
-        "origins": (
-            payload.get("origins") if isinstance(payload.get("origins"), dict) else {}
-        ),
+        "origins": (payload.get("origins") if isinstance(payload.get("origins"), dict) else {}),
         **(
             {
                 "subtitle_settings_provenance": payload.get("subtitle_settings_provenance"),
@@ -502,8 +500,14 @@ def import_source_url(
         },
         work=work,
         next_actions=[
-            follow_work(work.id, wait_seconds=wait_ceiling(runtime), reason=("Poll the download until it is terminal, then inspect the workflow "
-                    "prerequisites; the download attaches the source only on success."))
+            follow_work(
+                work.id,
+                wait_seconds=wait_ceiling(runtime),
+                reason=(
+                    "Poll the download until it is terminal, then inspect the workflow "
+                    "prerequisites; the download attaches the source only on success."
+                ),
+            )
         ],
     )
 
@@ -969,7 +973,9 @@ def replace_subtitle_text(
     target_info = stages[stage_key]
     current_revision = int(target_info.get("revision") or 1)
     if current_revision != arguments.expected_revision:
-        look = {"query": (arguments.replacement_text.strip() or arguments.search_text.strip())[:100]}
+        look = {
+            "query": (arguments.replacement_text.strip() or arguments.search_text.strip())[:100]
+        }
         raise _same_call_or_moved(
             session_id, stage_key, arguments.expected_revision, current_revision, look
         )
@@ -1310,9 +1316,7 @@ def patch_subtitle_cues(
                 "patched_count": 0,
                 "patched_ordinals": [],
                 "changes": [],
-                "message": (
-                    f"No cue in stage '{stage_key}' differs from the stored values."
-                ),
+                "message": (f"No cue in stage '{stage_key}' differs from the stored values."),
             },
             warnings=warnings,
         )
@@ -1377,9 +1381,7 @@ def _read_subtitle_file(root: Path, resolved: Path) -> str:
     with os.fdopen(descriptor, "rb") as handle:
         data = handle.read(_SUBTITLE_FILE_LIMIT + 1)
     if len(data) > _SUBTITLE_FILE_LIMIT:
-        raise PandratorMcpError(
-            "validation_error", "Subtitle files must be 20 MB or smaller."
-        )
+        raise PandratorMcpError("validation_error", "Subtitle files must be 20 MB or smaller.")
     try:
         return data.decode("utf-8-sig")
     except UnicodeDecodeError as error:
@@ -1388,14 +1390,10 @@ def _read_subtitle_file(root: Path, resolved: Path) -> str:
         ) from error
 
 
-def _parse_exact_captions(
-    content: str, *, speaker_label: bool = False
-) -> list[dict[str, Any]]:
+def _parse_exact_captions(content: str, *, speaker_label: bool = False) -> list[dict[str, Any]]:
     """Read every caption of an approved SRT or WebVTT file, repairing nothing."""
 
-    normalized = (
-        content.replace("\ufeff", "").replace("\r\n", "\n").replace("\r", "\n")
-    )
+    normalized = content.replace("\ufeff", "").replace("\r\n", "\n").replace("\r", "\n")
     webvtt = normalized.lstrip().startswith("WEBVTT")
     captions: list[dict[str, Any]] = []
     for block in re.split(r"\n[ \t]*\n+", normalized.strip("\n")):
@@ -1429,8 +1427,7 @@ def _parse_exact_captions(
             )
         parts = [int(value or 0) for value in match.groups()]
         start_ms, end_ms = (
-            h * 3600_000 + m * 60_000 + s * 1000 + ms
-            for h, m, s, ms in (parts[:4], parts[4:])
+            h * 3600_000 + m * 60_000 + s * 1000 + ms for h, m, s, ms in (parts[:4], parts[4:])
         )
         if end_ms <= start_ms:
             raise PandratorMcpError(
@@ -1461,9 +1458,7 @@ def _parse_exact_captions(
                 "validation_error",
                 f"Caption {number} has no text. Add its text or remove it from the file.",
             )
-        captions.append(
-            {"start_ms": start_ms, "end_ms": end_ms, "text": text, "speaker": speaker}
-        )
+        captions.append({"start_ms": start_ms, "end_ms": end_ms, "text": text, "speaker": speaker})
     return captions
 
 
@@ -1545,13 +1540,9 @@ def import_subtitles(
         translation_of = _current_source_captions(application, session_id)
     if arguments.filename and not arguments.srt_content:
         if Path(arguments.filename).suffix.lower() not in {".srt", ".vtt"}:
-            raise PandratorMcpError(
-                "validation_error", "Choose a .srt or .vtt subtitle file."
-            )
+            raise PandratorMcpError("validation_error", "Choose a .srt or .vtt subtitle file.")
 
-    parsed_segments = _parse_exact_captions(
-        content, speaker_label=not translation_of
-    )
+    parsed_segments = _parse_exact_captions(content, speaker_label=not translation_of)
     if not parsed_segments:
         raise PandratorMcpError(
             "validation_error",

@@ -348,6 +348,7 @@ def translate(context: SubtitleTransformContext, payload, progress, cancel_event
     ).hexdigest()
     settings = requested_settings
     from .models import SessionRecord
+
     with context.database.session() as record_session:
         record = record_session.get(SessionRecord, session_id)
         record_source = record.source_language if record is not None else ""
@@ -457,9 +458,7 @@ def translate(context: SubtitleTransformContext, payload, progress, cancel_event
             glossary_store = KnowledgeLedgerStore(context.database)
             glossary_languages = {
                 "source_language": str(
-                    settings.get("original_language")
-                    or settings.get("source_language")
-                    or "auto"
+                    settings.get("original_language") or settings.get("source_language") or "auto"
                 ),
                 "target_language": str(settings.get("target_language") or ""),
             }
@@ -468,16 +467,18 @@ def translate(context: SubtitleTransformContext, payload, progress, cancel_event
             # What earlier runs learned, then the person's own list as it is now: a term
             # taken off that list must not come back from the store.
             if glossary_enabled:
-                learned_glossary = glossary_store.learned_glossary(
-                    session_id, **glossary_languages
-                )
-            glossary_seed = [
-                *learned_glossary,
-                *(
-                    {"source": source, "target": target}
-                    for source, target in manual_glossary.items()
-                ),
-            ] if glossary_enabled else []
+                learned_glossary = glossary_store.learned_glossary(session_id, **glossary_languages)
+            glossary_seed = (
+                [
+                    *learned_glossary,
+                    *(
+                        {"source": source, "target": target}
+                        for source, target in manual_glossary.items()
+                    ),
+                ]
+                if glossary_enabled
+                else []
+            )
             if research_result is not None:
                 glossary_seed.extend(research_result.glossary)
             processing_start = 0.2 if research_result is not None else 0.05

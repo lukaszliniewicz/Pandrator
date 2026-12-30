@@ -50,7 +50,10 @@ class StreamingTtsBatchProtocol(Protocol):
 
 class PrepareAudioCppVoiceReferenceProtocol(Protocol):
     def __call__(
-        self, settings: dict[str, Any], *, workspace_id: str | None = None,
+        self,
+        settings: dict[str, Any],
+        *,
+        workspace_id: str | None = None,
     ) -> dict[str, Any]: ...
 
 

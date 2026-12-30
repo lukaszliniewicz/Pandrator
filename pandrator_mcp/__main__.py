@@ -122,11 +122,7 @@ def _profile_from_args(
             manager_client_id = application_client_id or str(uuid.uuid4())
     else:
         manager_client_id = None
-    workspace = (
-        str(args.workspace.expanduser().resolve(strict=False))
-        if args.workspace
-        else None
-    )
+    workspace = str(args.workspace.expanduser().resolve(strict=False)) if args.workspace else None
     return TargetProfile(
         name=args.name,
         mode=mode,
@@ -153,12 +149,8 @@ def _profile_from_args(
             args.recovery_credential_reference,
             audience="manager_recovery",
         ),
-        local_source_roots=(
-            previous.local_source_roots if previous is not None else ()
-        ),
-        local_output_root=(
-            previous.local_output_root if previous is not None else None
-        ),
+        local_source_roots=(previous.local_source_roots if previous is not None else ()),
+        local_output_root=(previous.local_output_root if previous is not None else None),
     )
 
 
@@ -551,8 +543,7 @@ def build_parser() -> argparse.ArgumentParser:
     managed_host_config = subcommands.add_parser(
         "managed-host-config",
         help=(
-            "Render a local HTTP host configuration containing the managed "
-            "MCP bearer credential."
+            "Render a local HTTP host configuration containing the managed MCP bearer credential."
         ),
     )
     managed_host_config.add_argument(
@@ -677,13 +668,10 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "managed-host-config":
             if not args.include_credential:
                 raise ValueError(
-                    "Refusing to print a bearer credential without "
-                    "--include-credential."
+                    "Refusing to print a bearer credential without --include-credential."
                 )
             workspace = args.workspace.expanduser().resolve(strict=False)
-            token = read_bearer_token(
-                workspace / "Pandrator" / "state" / "mcp.secret"
-            )
+            token = read_bearer_token(workspace / "Pandrator" / "state" / "mcp.secret")
             rendered = render_http_host_config(
                 args.host,
                 endpoint=args.endpoint,
@@ -707,11 +695,7 @@ def main(argv: list[str] | None = None) -> int:
             store = TargetStore(args.config)
             if args.target_command == "add":
                 existing = next(
-                    (
-                        item
-                        for item in store.load()
-                        if item.name == args.name
-                    ),
+                    (item for item in store.load() if item.name == args.name),
                     None,
                 )
                 if args.replace and existing is not None:
@@ -721,13 +705,9 @@ def main(argv: list[str] | None = None) -> int:
                         logout += f"--config {_shell_argument(args.config)} "
                     logout += f"logout {args.name} "
                     if existing.application_credential is not None:
-                        logout_commands.append(
-                            f"{logout}--yes"
-                        )
+                        logout_commands.append(f"{logout}--yes")
                     if existing.manager_recovery_credential is not None:
-                        logout_commands.append(
-                            f"{logout}--manager-recovery --yes"
-                        )
+                        logout_commands.append(f"{logout}--manager-recovery --yes")
                     if logout_commands:
                         raise ValueError(
                             "This target still holds a saved credential reference. "

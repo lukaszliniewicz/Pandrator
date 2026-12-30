@@ -175,9 +175,7 @@ def upgrade() -> None:
                 nullable=False,
                 server_default=sa.func.current_timestamp(),
             ),
-            sa.UniqueConstraint(
-                "dispatch_run_id", "ordinal", name="uq_dispatch_batch_ordinal"
-            ),
+            sa.UniqueConstraint("dispatch_run_id", "ordinal", name="uq_dispatch_batch_ordinal"),
         )
         for name, column in (
             ("ix_dispatch_batches_dispatch_run_id", "dispatch_run_id"),

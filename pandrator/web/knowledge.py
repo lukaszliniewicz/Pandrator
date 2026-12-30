@@ -51,9 +51,7 @@ class KnowledgeLedgerStore:
             if not isinstance(evidence, list) or not all(
                 isinstance(item, Mapping) for item in evidence
             ):
-                raise KnowledgeValidationError(
-                    "Research evidence must be a list of JSON objects."
-                )
+                raise KnowledgeValidationError("Research evidence must be a list of JSON objects.")
             if not isinstance(warnings, list):
                 raise KnowledgeValidationError("Research warnings must be a list.")
             return {
@@ -63,27 +61,19 @@ class KnowledgeLedgerStore:
             }
         entries = raw.get("entries", [])
         conflicts = raw.get("conflicts", [])
-        if not isinstance(entries, list) or not all(
-            isinstance(item, Mapping) for item in entries
-        ):
-            raise KnowledgeValidationError(
-                "Glossary entries must be a list of JSON objects."
-            )
+        if not isinstance(entries, list) or not all(isinstance(item, Mapping) for item in entries):
+            raise KnowledgeValidationError("Glossary entries must be a list of JSON objects.")
         if not isinstance(conflicts, list) or not all(
             isinstance(item, Mapping) for item in conflicts
         ):
-            raise KnowledgeValidationError(
-                "Glossary conflicts must be a list of JSON objects."
-            )
+            raise KnowledgeValidationError("Glossary conflicts must be a list of JSON objects.")
         normalized_entries: list[dict[str, Any]] = []
         for item in entries:
             record = dict(item)
             source = " ".join(str(record.get("source") or "").split())
             target = " ".join(str(record.get("target") or "").split())
             if not source or not target:
-                raise KnowledgeValidationError(
-                    "Every glossary entry needs source and target text."
-                )
+                raise KnowledgeValidationError("Every glossary entry needs source and target text.")
             normalized_entries.append(
                 {
                     **record,
@@ -257,9 +247,7 @@ class KnowledgeLedgerStore:
             if isinstance(item, Mapping)
             and not (replace_origin and item.get("origin") == replace_origin)
         ]
-        positions = {
-            _normalized(item.get("source")): index for index, item in enumerate(records)
-        }
+        positions = {_normalized(item.get("source")): index for index, item in enumerate(records)}
         for raw in entries:
             source, target = _words(raw.get("source")), _words(raw.get("target"))
             if not source or not target:

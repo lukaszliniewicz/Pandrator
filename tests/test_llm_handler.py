@@ -48,8 +48,7 @@ class LlmHandlerTests(unittest.TestCase):
                     first = executor.submit(llm_handler._get_litellm_clients)
                     self.assertTrue(import_started.wait(timeout=30))
                     remaining = [
-                        executor.submit(llm_handler._get_litellm_clients)
-                        for _index in range(11)
+                        executor.submit(llm_handler._get_litellm_clients) for _index in range(11)
                     ]
                     results = [first.result(), *(future.result() for future in remaining)]
         finally:
@@ -81,13 +80,16 @@ class LlmHandlerTests(unittest.TestCase):
         http_client.get.return_value = response
         static_catalogue = Mock(return_value=["gpt-5.4"])
 
-        with patch.object(
-            llm_handler,
-            "_litellm_module",
-            SimpleNamespace(module_level_client=http_client),
-        ), patch(
-            "pandrator.logic.llm_handler._get_litellm_clients",
-            return_value=(object(), static_catalogue),
+        with (
+            patch.object(
+                llm_handler,
+                "_litellm_module",
+                SimpleNamespace(module_level_client=http_client),
+            ),
+            patch(
+                "pandrator.logic.llm_handler._get_litellm_clients",
+                return_value=(object(), static_catalogue),
+            ),
         ):
             result = llm_handler.discover_provider_models(
                 {
@@ -122,13 +124,16 @@ class LlmHandlerTests(unittest.TestCase):
         http_client.get.return_value = response
         static_catalogue = Mock(return_value=["gpt-5.4"])
 
-        with patch.object(
-            llm_handler,
-            "_litellm_module",
-            SimpleNamespace(module_level_client=http_client),
-        ), patch(
-            "pandrator.logic.llm_handler._get_litellm_clients",
-            return_value=(object(), static_catalogue),
+        with (
+            patch.object(
+                llm_handler,
+                "_litellm_module",
+                SimpleNamespace(module_level_client=http_client),
+            ),
+            patch(
+                "pandrator.logic.llm_handler._get_litellm_clients",
+                return_value=(object(), static_catalogue),
+            ),
         ):
             result = llm_handler.discover_provider_models(
                 {
@@ -148,19 +153,20 @@ class LlmHandlerTests(unittest.TestCase):
             status_code=200,
             headers={"content-type": "application/json"},
         )
-        response.json.return_value = {
-            "models": [{"name": "qwen3:8b"}, {"model": "gemma3:12b"}]
-        }
+        response.json.return_value = {"models": [{"name": "qwen3:8b"}, {"model": "gemma3:12b"}]}
         http_client = Mock()
         http_client.get.return_value = response
 
-        with patch.object(
-            llm_handler,
-            "_litellm_module",
-            SimpleNamespace(module_level_client=http_client),
-        ), patch(
-            "pandrator.logic.llm_handler._get_litellm_clients",
-            return_value=(object(), Mock()),
+        with (
+            patch.object(
+                llm_handler,
+                "_litellm_module",
+                SimpleNamespace(module_level_client=http_client),
+            ),
+            patch(
+                "pandrator.logic.llm_handler._get_litellm_clients",
+                return_value=(object(), Mock()),
+            ),
         ):
             result = llm_handler.discover_provider_models(
                 {
@@ -185,7 +191,9 @@ class LlmHandlerTests(unittest.TestCase):
 
             def __init__(self):
                 super().__init__("rate limited")
-                self.response = type("Response", (), {"status_code": 429, "headers": {"Retry-After": "2"}})()
+                self.response = type(
+                    "Response", (), {"status_code": 429, "headers": {"Retry-After": "2"}}
+                )()
 
         calls = 0
 
@@ -196,9 +204,13 @@ class LlmHandlerTests(unittest.TestCase):
                 raise RateLimited()
             return {"choices": [{"message": {"content": "recovered"}}]}
 
-        with patch("pandrator.logic.llm_handler._get_litellm_clients", return_value=(fake_completion, None)), patch(
-            "pandrator.logic.llm_handler.wait_for_retry", return_value=True
-        ) as wait:
+        with (
+            patch(
+                "pandrator.logic.llm_handler._get_litellm_clients",
+                return_value=(fake_completion, None),
+            ),
+            patch("pandrator.logic.llm_handler.wait_for_retry", return_value=True) as wait,
+        ):
             result = llm_handler.chat_completion_with_metadata(
                 messages=[{"role": "user", "content": "retry"}],
                 model_name="openai/gpt-5.4-mini",
@@ -214,9 +226,12 @@ class LlmHandlerTests(unittest.TestCase):
             status_code = 401
 
         completion = Mock(side_effect=Unauthorized("invalid key"))
-        with patch("pandrator.logic.llm_handler._get_litellm_clients", return_value=(completion, None)), patch(
-            "pandrator.logic.llm_handler.wait_for_retry"
-        ) as wait:
+        with (
+            patch(
+                "pandrator.logic.llm_handler._get_litellm_clients", return_value=(completion, None)
+            ),
+            patch("pandrator.logic.llm_handler.wait_for_retry") as wait,
+        ):
             with self.assertRaisesRegex(llm_handler.LLMRequestError, "invalid key") as raised:
                 llm_handler.chat_completion_with_metadata(
                     messages=[{"role": "user", "content": "do not retry"}],
@@ -314,12 +329,15 @@ class LlmHandlerTests(unittest.TestCase):
             },
             "model_record": None,
         }
-        with patch(
-            "pandrator.logic.llm_handler._get_litellm_clients",
-            return_value=(fake_completion, None),
-        ), patch(
-            "pandrator.logic.llm_handler._resolve_model_request_details",
-            return_value=details,
+        with (
+            patch(
+                "pandrator.logic.llm_handler._get_litellm_clients",
+                return_value=(fake_completion, None),
+            ),
+            patch(
+                "pandrator.logic.llm_handler._resolve_model_request_details",
+                return_value=details,
+            ),
         ):
             result = llm_handler.chat_completion_with_metadata(
                 messages=[{"role": "user", "content": "test"}],
@@ -356,9 +374,7 @@ class LlmHandlerTests(unittest.TestCase):
                                         "arguments": '{"query":"Nautilus"}',
                                     },
                                     "extra_content": {
-                                        "google": {
-                                            "thought_signature": thought_signature
-                                        }
+                                        "google": {"thought_signature": thought_signature}
                                     },
                                 }
                             ],
@@ -483,9 +499,7 @@ class LlmHandlerTests(unittest.TestCase):
             return {"choices": [{"message": {"content": "ok"}}]}
 
         provider = next(
-            item
-            for item in llm_handler.get_provider_configs(None)
-            if item["id"] == "openai"
+            item for item in llm_handler.get_provider_configs(None) if item["id"] == "openai"
         )
         provider["models"] = [
             {
@@ -540,9 +554,12 @@ class LlmHandlerTests(unittest.TestCase):
                 "_hidden_params": {"response_cost": 0.0},
             }
 
-        with patch.dict(os.environ, {}, clear=True), patch(
-            "pandrator.logic.llm_handler._get_litellm_clients",
-            return_value=(fake_completion, None),
+        with (
+            patch.dict(os.environ, {}, clear=True),
+            patch(
+                "pandrator.logic.llm_handler._get_litellm_clients",
+                return_value=(fake_completion, None),
+            ),
         ):
             llm_handler.chat_completion_with_metadata(
                 messages=[{"role": "user", "content": "Fix this"}],
@@ -575,16 +592,47 @@ class LlmHandlerTests(unittest.TestCase):
         self.assertEqual(credentials, details["request_overrides"]["vertex_credentials"])
         self.assertNotIn("api_key", details["request_overrides"])
 
+
 class ProviderRequestAddressTests(unittest.TestCase):
     """The address each request reaches, captured at the HTTP layer after LiteLLM builds it."""
 
     BUILTIN_PROFILES = (
-        ("anthropic", "anthropic/claude-sonnet-4-6", "https://api.anthropic.com/v1", "https://api.anthropic.com/v1/messages"),
-        ("gemini", "gemini/gemini-3-flash-preview", "https://generativelanguage.googleapis.com/v1beta", "https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash-preview"),
-        ("openrouter", "openrouter/openai/gpt-5.4-mini", "https://openrouter.ai/api/v1", "https://openrouter.ai/api/v1/chat/completions"),
-        ("groq", "groq/llama-3.3-70b-versatile", "https://api.groq.com/openai/v1", "https://api.groq.com/openai/v1/chat/completions"),
-        ("mistral", "mistral/mistral-large-latest", "https://api.mistral.ai/v1", "https://api.mistral.ai/v1/chat/completions"),
-        ("openai", "openai/gpt-5.4-mini", "https://api.openai.com/v1", "https://api.openai.com/v1/chat/completions"),
+        (
+            "anthropic",
+            "anthropic/claude-sonnet-4-6",
+            "https://api.anthropic.com/v1",
+            "https://api.anthropic.com/v1/messages",
+        ),
+        (
+            "gemini",
+            "gemini/gemini-3-flash-preview",
+            "https://generativelanguage.googleapis.com/v1beta",
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash-preview",
+        ),
+        (
+            "openrouter",
+            "openrouter/openai/gpt-5.4-mini",
+            "https://openrouter.ai/api/v1",
+            "https://openrouter.ai/api/v1/chat/completions",
+        ),
+        (
+            "groq",
+            "groq/llama-3.3-70b-versatile",
+            "https://api.groq.com/openai/v1",
+            "https://api.groq.com/openai/v1/chat/completions",
+        ),
+        (
+            "mistral",
+            "mistral/mistral-large-latest",
+            "https://api.mistral.ai/v1",
+            "https://api.mistral.ai/v1/chat/completions",
+        ),
+        (
+            "openai",
+            "openai/gpt-5.4-mini",
+            "https://api.openai.com/v1",
+            "https://api.openai.com/v1/chat/completions",
+        ),
     )
 
     def _request_urls(self, model_name, provider_configs):
@@ -597,7 +645,10 @@ class ProviderRequestAddressTests(unittest.TestCase):
                 seen.append(url)
             return httpx.Response(
                 404,
-                json={"type": "error", "error": {"type": "not_found_error", "message": "Not found"}},
+                json={
+                    "type": "error",
+                    "error": {"type": "not_found_error", "message": "Not found"},
+                },
                 request=request,
             )
 
@@ -627,7 +678,14 @@ class ProviderRequestAddressTests(unittest.TestCase):
             with self.subTest(provider=provider_id):
                 urls = self._request_urls(
                     model_name,
-                    [{"id": provider_id, "provider": provider_id, "api_base": api_base, "api_key": "sk-test-key"}],
+                    [
+                        {
+                            "id": provider_id,
+                            "provider": provider_id,
+                            "api_base": api_base,
+                            "api_key": "sk-test-key",
+                        }
+                    ],
                 )
                 self.assertTrue(urls, "no request reached the HTTP layer")
                 self.assertTrue(
@@ -636,13 +694,28 @@ class ProviderRequestAddressTests(unittest.TestCase):
                 )
 
     def test_an_address_set_for_other_programs_does_not_take_the_requests(self):
-        with patch.dict(os.environ, {"ANTHROPIC_BASE_URL": "https://elsewhere.example.test", "ANTHROPIC_API_BASE": "https://elsewhere.example.test"}):
+        with patch.dict(
+            os.environ,
+            {
+                "ANTHROPIC_BASE_URL": "https://elsewhere.example.test",
+                "ANTHROPIC_API_BASE": "https://elsewhere.example.test",
+            },
+        ):
             urls = self._request_urls(
                 "anthropic/claude-sonnet-4-6",
-                [{"id": "anthropic", "provider": "anthropic", "api_base": "https://api.anthropic.com/v1", "api_key": "sk-test-key"}],
+                [
+                    {
+                        "id": "anthropic",
+                        "provider": "anthropic",
+                        "api_base": "https://api.anthropic.com/v1",
+                        "api_key": "sk-test-key",
+                    }
+                ],
             )
         self.assertTrue(urls, "no request reached the HTTP layer")
-        self.assertTrue(urls[0].startswith("https://api.anthropic.com/v1/messages"), f"got {urls[0]}")
+        self.assertTrue(
+            urls[0].startswith("https://api.anthropic.com/v1/messages"), f"got {urls[0]}"
+        )
 
     def test_anthropic_proxy_address_gets_v1_messages_once(self):
         for stored_base in (
@@ -653,7 +726,14 @@ class ProviderRequestAddressTests(unittest.TestCase):
             with self.subTest(stored_base=stored_base):
                 urls = self._request_urls(
                     "anthropic/claude-sonnet-4-6",
-                    [{"id": "anthropic", "provider": "anthropic", "api_base": stored_base, "api_key": "sk-test-key"}],
+                    [
+                        {
+                            "id": "anthropic",
+                            "provider": "anthropic",
+                            "api_base": stored_base,
+                            "api_key": "sk-test-key",
+                        }
+                    ],
                 )
                 self.assertTrue(urls, "no request reached the HTTP layer")
                 self.assertTrue(
@@ -677,7 +757,9 @@ class ProviderRequestAddressTests(unittest.TestCase):
             ],
         )
         self.assertTrue(urls, "no request reached the HTTP layer")
-        self.assertTrue(urls[0].startswith("https://proxy.example.test/anthropic/v1/messages"), f"got {urls[0]}")
+        self.assertTrue(
+            urls[0].startswith("https://proxy.example.test/anthropic/v1/messages"), f"got {urls[0]}"
+        )
 
 
 class NewerClaudeModelTests(unittest.TestCase):

@@ -278,9 +278,11 @@ def get_project_speech_reference(
     owner = _guarded_owner(session, session_id, authorization_guard)
     normalized_slot = normalize_speech_reference_slot(slot_key)
     with session.no_autoflush:
-        row = session.execute(
-            _reference_statement(session_id, normalized_slot)
-        ).mappings().one_or_none()
+        row = (
+            session.execute(_reference_statement(session_id, normalized_slot))
+            .mappings()
+            .one_or_none()
+        )
     if row is None:
         return None
     return _stored_reference(row, owner)
@@ -558,6 +560,7 @@ def clone_segment_speech_references(
             ) from error
     return result
 
+
 def put_project_speech_reference(
     session: Session,
     session_id: str,
@@ -643,9 +646,11 @@ def put_project_speech_reference(
         result = cast(CursorResult[Any], session.execute(statement))
         if result.rowcount != 1:
             raise RevisionConflict("The saved speech reference changed in another client.")
-        updated = session.execute(
-            _reference_statement(session_id, normalized_slot)
-        ).mappings().one_or_none()
+        updated = (
+            session.execute(_reference_statement(session_id, normalized_slot))
+            .mappings()
+            .one_or_none()
+        )
     if updated is None:
         raise RevisionConflict("The saved speech reference changed in another client.")
     return _stored_reference(updated, owner)

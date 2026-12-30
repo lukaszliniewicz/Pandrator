@@ -78,7 +78,18 @@ class PurgeBlocked(ValueError):
         super().__init__("Project cannot be deleted: " + ", ".join(blockers))
 
 
-_TERMINAL = {"complete", "completed", "succeeded", "success", "cancelled", "canceled", "failed", "error", "partial", "interrupted"}
+_TERMINAL = {
+    "complete",
+    "completed",
+    "succeeded",
+    "success",
+    "cancelled",
+    "canceled",
+    "failed",
+    "error",
+    "partial",
+    "interrupted",
+}
 # A paused voiceover has no job; one that goes on has, and that blocks.
 _ENDED_HERE = {GenerationRun: _TERMINAL | {"paused"}, OutputAssembly: _TERMINAL | {"stale"}}
 _WORK = (Job, GenerationRun, AgentRun, OutputAssembly)
@@ -101,11 +112,15 @@ class SessionPurgeService:
     def policy(self) -> dict[str, Any]:
         with self.database.session() as session:
             row = session.get(AppSetting, "session.trash_policy")
-            return {"days": (row.value_json or {}).get("days") if row else None,
-                    "revision": row.revision if row else 0}
+            return {
+                "days": (row.value_json or {}).get("days") if row else None,
+                "revision": row.revision if row else 0,
+            }
 
     def update_policy(self, expected_revision: int, days: int | None) -> dict[str, Any]:
-        if days is not None and (isinstance(days, bool) or not isinstance(days, int) or not 1 <= days <= 3650):
+        if days is not None and (
+            isinstance(days, bool) or not isinstance(days, int) or not 1 <= days <= 3650
+        ):
             raise ValueError("days must be null or an integer from 1 to 3650.")
         with self.database.immediate_session() as session:
             require_purge_policy_administration(session)
@@ -126,7 +141,11 @@ class SessionPurgeService:
     def _absolute(root: Path, relative: str) -> Path:
         """Reject traversal, symlinks at every component, and nonregular files."""
         candidate = Path(relative)
-        if candidate.is_absolute() or not candidate.parts or any(p in {"..", "."} for p in candidate.parts):
+        if (
+            candidate.is_absolute()
+            or not candidate.parts
+            or any(p in {"..", "."} for p in candidate.parts)
+        ):
             raise ValueError(f"Unsafe managed path: {relative}")
         root = root.resolve(strict=True)
         path = root
@@ -152,8 +171,11 @@ class SessionPurgeService:
             raise ValueError("Session directory is a symlink.")
         if not base.exists():
             return []
-        if (not base.is_dir() or base.resolve() == self.paths.sessions.resolve()
-                or not base.resolve().is_relative_to(self.paths.sessions.resolve())):
+        if (
+            not base.is_dir()
+            or base.resolve() == self.paths.sessions.resolve()
+            or not base.resolve().is_relative_to(self.paths.sessions.resolve())
+        ):
             raise ValueError("Session directory is outside managed storage.")
         paths: list[str] = []
         for directory, dirs, files in os.walk(base, followlinks=False):
@@ -177,6 +199,7 @@ class SessionPurgeService:
         if not base.exists():
             return files, []
         directories = [upload.temporary_relative_path]
+
         def walk_error(error: OSError) -> None:
             raise error
 
@@ -202,7 +225,9 @@ class SessionPurgeService:
                 relative = candidate.relative_to(self.paths.root)
             except ValueError:
                 if candidate.resolve().is_relative_to(self.paths.root.resolve()):
-                    raise ValueError("Shared path enters managed storage through an alias.") from None
+                    raise ValueError(
+                        "Shared path enters managed storage through an alias."
+                    ) from None
                 return None
         else:
             relative = candidate
@@ -210,9 +235,15 @@ class SessionPurgeService:
 
     def _remove_managed_entry(self, relative: str, *, directory: bool = False) -> None:
         """Remove through no-follow directory descriptors where supported."""
-        path = self._absolute(self.paths.root, relative) if not directory else self.paths.root / relative
-        if (os.open not in os.supports_dir_fd
-                or (os.rmdir if directory else os.unlink) not in os.supports_dir_fd):
+        path = (
+            self._absolute(self.paths.root, relative)
+            if not directory
+            else self.paths.root / relative
+        )
+        if (
+            os.open not in os.supports_dir_fd
+            or (os.rmdir if directory else os.unlink) not in os.supports_dir_fd
+        ):
             if directory:
                 path.rmdir()
             else:
@@ -245,66 +276,101 @@ class SessionPurgeService:
     def _busy(self, session: Session, session_id: str) -> list[str]:
         blockers: list[str] = []
         for model in _WORK:
-            row = session.scalar(select(model).where(model.session_id == session_id,
-                model.status.not_in(_ENDED_HERE.get(model, _TERMINAL))).limit(1))
+            row = session.scalar(
+                select(model)
+                .where(
+                    model.session_id == session_id,
+                    model.status.not_in(_ENDED_HERE.get(model, _TERMINAL)),
+                )
+                .limit(1)
+            )
             if row is not None:
                 blockers.append(f"unfinished:{model.__tablename__}:{row.status}")
         # An assistant that stopped half way leaves a run nobody ends. Only one
         # that still holds a batch, or whose result is being written, is at work.
         now = utcnow()
         for model, batch in _ASSISTANT_WORK:
-            row = session.scalar(select(model).join(batch, batch.dispatch_run_id == model.id).where(
-                model.session_id == session_id,
-                model.status.not_in(FINAL_DISPATCH_RUN_STATUSES),
-                or_(
-                    and_(batch.status == "leased", batch.lease_expires_at > now),
-                    and_(model.status == "finalizing", batch.updated_at > now - _FINALIZING),
-                )).limit(1))
+            row = session.scalar(
+                select(model)
+                .join(batch, batch.dispatch_run_id == model.id)
+                .where(
+                    model.session_id == session_id,
+                    model.status.not_in(FINAL_DISPATCH_RUN_STATUSES),
+                    or_(
+                        and_(batch.status == "leased", batch.lease_expires_at > now),
+                        and_(model.status == "finalizing", batch.updated_at > now - _FINALIZING),
+                    ),
+                )
+                .limit(1)
+            )
             if row is not None:
                 blockers.append(f"unfinished:{model.__tablename__}:{row.status}")
         # Training runs have no session_id; jobs and artifacts connect them.
         job_ids = select(Job.id).where(Job.session_id == session_id)
         artifact_ids = select(Artifact.id).where(Artifact.session_id == session_id)
-        training = session.scalar(select(TrainingRun).where(
-            TrainingRun.status.not_in(_TERMINAL),
-            (TrainingRun.job_id.in_(job_ids) | TrainingRun.source_artifact_id.in_(artifact_ids)
-             | TrainingRun.source_text_artifact_id.in_(artifact_ids)
-             | TrainingRun.output_artifact_id.in_(artifact_ids))).limit(1))
+        training = session.scalar(
+            select(TrainingRun)
+            .where(
+                TrainingRun.status.not_in(_TERMINAL),
+                (
+                    TrainingRun.job_id.in_(job_ids)
+                    | TrainingRun.source_artifact_id.in_(artifact_ids)
+                    | TrainingRun.source_text_artifact_id.in_(artifact_ids)
+                    | TrainingRun.output_artifact_id.in_(artifact_ids)
+                ),
+            )
+            .limit(1)
+        )
         if training is not None:
             blockers.append(f"unfinished:training_runs:{training.status}")
         # Project bundle jobs belong to the source session, but their frozen
         # input files still require each selected language session to survive.
         owned_artifacts = set(session.scalars(artifact_ids).all())
-        for job in session.scalars(select(Job).where(
-            Job.kind == "project.exports.bundle",
-            Job.status.in_(("queued", "running", "cancel_requested")),
-        )).all():
+        for job in session.scalars(
+            select(Job).where(
+                Job.kind == "project.exports.bundle",
+                Job.status.in_(("queued", "running", "cancel_requested")),
+            )
+        ).all():
             languages = (job.payload_json or {}).get("languages") or []
             references_owner = any(
-                isinstance(language, dict) and (
+                isinstance(language, dict)
+                and (
                     language.get("session_id") == session_id
-                    or any(isinstance(file, dict) and (
-                        file.get("session_id") == session_id
-                        or file.get("artifact_id") in owned_artifacts
-                    ) for file in language.get("files") or [])
-                ) for language in languages
+                    or any(
+                        isinstance(file, dict)
+                        and (
+                            file.get("session_id") == session_id
+                            or file.get("artifact_id") in owned_artifacts
+                        )
+                        for file in language.get("files") or []
+                    )
+                )
+                for language in languages
             )
             if references_owner:
                 blockers.append(f"unfinished:project.exports.bundle:{job.status}")
         return blockers
 
-    def _committed_project_export_pair(self, session: Session, job: Job, source_ids: list[str], source_id: str) -> bool:
+    def _committed_project_export_pair(
+        self, session: Session, job: Job, source_ids: list[str], source_id: str
+    ) -> bool:
         """Recognize both outputs committed before a worker's terminal failure."""
         payload, result = job.payload_json or {}, job.result_json or {}
         receipt = result.get("publication_receipt")
-        if (not isinstance(receipt, dict) or type(receipt.get("schema_version")) is not int
-                or payload.get("bundle_job_id") != job.id):
+        if (
+            not isinstance(receipt, dict)
+            or type(receipt.get("schema_version")) is not int
+            or payload.get("bundle_job_id") != job.id
+        ):
             return False
         expected = {
-            "schema_version": 1, "job_id": job.id,
+            "schema_version": 1,
+            "job_id": job.id,
             "project_id": payload.get("project_id"),
             "source_operation_id": payload.get("operation_id"),
-            "source_session_id": job.session_id, "source_artifact_ids": source_ids,
+            "source_session_id": job.session_id,
+            "source_artifact_ids": source_ids,
             "input_digest": payload.get("input_digest"),
             "manifest_digest": payload.get("manifest_digest"),
             "bundle_artifact_id": result.get("artifact_id"),
@@ -319,7 +385,9 @@ class SessionPurgeService:
         # Earlier language purges legitimately cascade their source rows/edges.
         # Every surviving source parent, including this branch, must still be
         # linked to both members of the committed pair, without extra parents.
-        surviving_sources = set(session.scalars(select(Artifact.id).where(Artifact.id.in_(source_ids))).all())
+        surviving_sources = set(
+            session.scalars(select(Artifact.id).where(Artifact.id.in_(source_ids))).all()
+        )
         if source_id not in surviving_sources:
             return False
         for role, kind, prefix in (
@@ -330,24 +398,45 @@ class SessionPurgeService:
             if not isinstance(artifact_id, str) or not artifact_id:
                 return False
             artifact = session.get(Artifact, artifact_id)
-            expected_hash, expected_size = receipt.get(f"{prefix}_sha256"), receipt.get(f"{prefix}_size_bytes")
-            if (artifact is None or artifact.session_id != job.session_id or artifact.state != "current"
-                    or artifact.role != role or artifact.kind != kind
-                    or not isinstance(expected_hash, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", expected_hash)
-                    or type(expected_size) is not int or expected_size <= 0
-                    or artifact.content_hash != expected_hash or artifact.size_bytes != expected_size):
+            expected_hash, expected_size = (
+                receipt.get(f"{prefix}_sha256"),
+                receipt.get(f"{prefix}_size_bytes"),
+            )
+            if (
+                artifact is None
+                or artifact.session_id != job.session_id
+                or artifact.state != "current"
+                or artifact.role != role
+                or artifact.kind != kind
+                or not isinstance(expected_hash, str)
+                or not re.fullmatch(r"[0-9a-fA-F]{64}", expected_hash)
+                or type(expected_size) is not int
+                or expected_size <= 0
+                or artifact.content_hash != expected_hash
+                or artifact.size_bytes != expected_size
+            ):
                 return False
             metadata = artifact.metadata_json or {}
-            if any(metadata.get(key) != value for key, value in {
-                "project_id": payload.get("project_id"), "operation_id": payload.get("operation_id"),
-                "source_operation_id": payload.get("operation_id"), "source_artifact_ids": source_ids,
-                "input_digest": payload.get("input_digest"), "manifest_digest": payload.get("manifest_digest"),
-                "output_kind": role,
-            }.items()):
+            if any(
+                metadata.get(key) != value
+                for key, value in {
+                    "project_id": payload.get("project_id"),
+                    "operation_id": payload.get("operation_id"),
+                    "source_operation_id": payload.get("operation_id"),
+                    "source_artifact_ids": source_ids,
+                    "input_digest": payload.get("input_digest"),
+                    "manifest_digest": payload.get("manifest_digest"),
+                    "output_kind": role,
+                }.items()
+            ):
                 return False
-            parents = set(session.scalars(select(ArtifactEdge.parent_artifact_id).where(
-                ArtifactEdge.child_artifact_id == artifact.id,
-            )).all())
+            parents = set(
+                session.scalars(
+                    select(ArtifactEdge.parent_artifact_id).where(
+                        ArtifactEdge.child_artifact_id == artifact.id,
+                    )
+                ).all()
+            )
             if parents != surviving_sources:
                 return False
             try:
@@ -358,11 +447,18 @@ class SessionPurgeService:
                 return False
         return True
 
-    def _retained_project_export(self, session: Session, output: Artifact, source: Artifact) -> bool:
+    def _retained_project_export(
+        self, session: Session, output: Artifact, source: Artifact
+    ) -> bool:
         """Recognize a committed independent bundle copy from its exact receipt."""
         roles = {
             "project_export_bundle": ("zip", "artifact_id", "sha256", "size_bytes"),
-            "project_export_manifest": ("json", "manifest_artifact_id", "manifest_sha256", "manifest_size_bytes"),
+            "project_export_manifest": (
+                "json",
+                "manifest_artifact_id",
+                "manifest_sha256",
+                "manifest_size_bytes",
+            ),
         }
         contract = roles.get(output.role)
         if contract is None or output.state != "current" or output.kind != contract[0]:
@@ -374,65 +470,97 @@ class SessionPurgeService:
             return False
         operation = session.get(TranslationProjectOperation, operation_id)
         project = session.get(TranslationProject, project_id)
-        if (operation is None or project is None or operation.project_id != project.id
-                or operation.action != "export" or output.session_id != project.source_session_id
-                or metadata.get("output_kind") != output.role):
+        if (
+            operation is None
+            or project is None
+            or operation.project_id != project.id
+            or operation.action != "export"
+            or output.session_id != project.source_session_id
+            or metadata.get("output_kind") != output.role
+        ):
             return False
         try:
             path = self._absolute(self.paths.root, output.relative_path)
-            if not path.is_file() or path.stat().st_size <= 0 or path.stat().st_size != output.size_bytes:
+            if (
+                not path.is_file()
+                or path.stat().st_size <= 0
+                or path.stat().st_size != output.size_bytes
+            ):
                 return False
         except (OSError, ValueError):
             return False
-        branch = session.scalar(select(TranslationProjectBranch).where(
-            TranslationProjectBranch.project_id == project.id,
-            TranslationProjectBranch.session_id == source.session_id,
-        ))
+        branch = session.scalar(
+            select(TranslationProjectBranch).where(
+                TranslationProjectBranch.project_id == project.id,
+                TranslationProjectBranch.session_id == source.session_id,
+            )
+        )
         if branch is None or not any(
-            child.get("branch_id") == branch.id and child.get("session_id") == source.session_id
+            child.get("branch_id") == branch.id
+            and child.get("session_id") == source.session_id
             and not child.get("session_deleted")
             for child in operation.children_json or []
         ):
             return False
-        for job in session.scalars(select(Job).where(
-            Job.kind == "project.exports.bundle", Job.status.in_(("succeeded", "failed")),
-            Job.session_id == project.source_session_id,
-        )).all():
+        for job in session.scalars(
+            select(Job).where(
+                Job.kind == "project.exports.bundle",
+                Job.status.in_(("succeeded", "failed")),
+                Job.session_id == project.source_session_id,
+            )
+        ).all():
             payload, result = job.payload_json or {}, job.result_json or {}
-            if (payload.get("operation_id") != operation.id or payload.get("project_id") != project.id
-                    or payload.get("source_session_id") != project.source_session_id
-                    or payload.get("principal_subject") != operation.principal_subject
-                    or (payload.get("target_identity") or {}).get("instance_id") != operation.target_instance_id
-                    or payload.get("project_revision") != operation.preview_json.get("project_revision")
-                    or result.get(contract[1]) != output.id
-                    or not output.content_hash or result.get(contract[2]) != output.content_hash
-                    or result.get(contract[3]) != output.size_bytes):
+            if (
+                payload.get("operation_id") != operation.id
+                or payload.get("project_id") != project.id
+                or payload.get("source_session_id") != project.source_session_id
+                or payload.get("principal_subject") != operation.principal_subject
+                or (payload.get("target_identity") or {}).get("instance_id")
+                != operation.target_instance_id
+                or payload.get("project_revision") != operation.preview_json.get("project_revision")
+                or result.get(contract[1]) != output.id
+                or not output.content_hash
+                or result.get(contract[2]) != output.content_hash
+                or result.get(contract[3]) != output.size_bytes
+            ):
                 continue
-            if any(not metadata.get(key) or metadata.get(key) != payload.get(key)
-                   or metadata.get(key) != result.get(key)
-                   for key in ("input_digest", "manifest_digest")):
+            if any(
+                not metadata.get(key)
+                or metadata.get(key) != payload.get(key)
+                or metadata.get(key) != result.get(key)
+                for key in ("input_digest", "manifest_digest")
+            ):
                 continue
             languages = payload.get("languages") or []
             files = [file for language in languages for file in language.get("files") or []]
-            source_ids = sorted({file.get("artifact_id") for file in files if file.get("artifact_id")})
+            source_ids = sorted(
+                {file.get("artifact_id") for file in files if file.get("artifact_id")}
+            )
             if metadata.get("source_artifact_ids") != source_ids:
                 continue
-            if job.status == "failed" and not self._committed_project_export_pair(session, job, source_ids, source.id):
+            if job.status == "failed" and not self._committed_project_export_pair(
+                session, job, source_ids, source.id
+            ):
                 continue
             for language in languages:
-                if language.get("branch_id") != branch.id or language.get("session_id") != source.session_id:
+                if (
+                    language.get("branch_id") != branch.id
+                    or language.get("session_id") != source.session_id
+                ):
                     continue
                 if language.get("language") != branch.target_language:
                     continue
                 if language.get("operation_state") not in {"completed", "existing"}:
                     continue
-                if any(file.get("artifact_id") == source.id
-                       and file.get("session_id") == source.session_id
-                       and file.get("relative_path") == source.relative_path
-                       and file.get("role") == source.role
-                       and file.get("sha256") == source.content_hash
-                       and source.role.startswith("export")
-                       for file in language.get("files") or []):
+                if any(
+                    file.get("artifact_id") == source.id
+                    and file.get("session_id") == source.session_id
+                    and file.get("relative_path") == source.relative_path
+                    and file.get("role") == source.role
+                    and file.get("sha256") == source.content_hash
+                    and source.role.startswith("export")
+                    for file in language.get("files") or []
+                ):
                     return True
         return False
 
@@ -444,7 +572,8 @@ class SessionPurgeService:
     ) -> tuple[set[str], dict[str, list[str]], dict[str, set[str]]]:
         """Batch shared refs, external FKs, and outgoing artifact provenance."""
         retained_project_exports: dict[str, set[str]] = {
-            "project_export_bundle": set(), "project_export_manifest": set(),
+            "project_export_bundle": set(),
+            "project_export_manifest": set(),
         }
         owned_by_id = {artifact.id: artifact for artifact in artifacts}
         owned_ids = list(owned_by_id)
@@ -452,26 +581,42 @@ class SessionPurgeService:
             return set(), {}, retained_project_exports
 
         batch_size = 500
-        batches = [owned_ids[start:start + batch_size]
-                   for start in range(0, len(owned_ids), batch_size)]
+        batches = [
+            owned_ids[start : start + batch_size] for start in range(0, len(owned_ids), batch_size)
+        ]
         shared_ids: set[str] = set()
         external_by_id: dict[str, list[str]] = {}
         for batch in batches:
             shared_ids.update(
-                artifact_id for artifact_id in session.scalars(
-                    select(SourceAsset.artifact_id).where(
+                artifact_id
+                for artifact_id in session.scalars(
+                    select(SourceAsset.artifact_id)
+                    .where(
                         SourceAsset.artifact_id.in_(batch),
-                    ).distinct()
-                ).all() if artifact_id is not None
+                    )
+                    .distinct()
+                ).all()
+                if artifact_id is not None
             )
-            shared_ids.update(session.scalars(
-                select(VoiceSample.artifact_id).where(
-                    VoiceSample.artifact_id.in_(batch),
-                ).distinct()
-            ).all())
+            shared_ids.update(
+                session.scalars(
+                    select(VoiceSample.artifact_id)
+                    .where(
+                        VoiceSample.artifact_id.in_(batch),
+                    )
+                    .distinct()
+                ).all()
+            )
 
         for table in Base.metadata.tables.values():
-            if table.name in {"source_assets", "voice_samples", "artifacts", "session_purges", "artifact_edges", "training_runs"}:
+            if table.name in {
+                "source_assets",
+                "voice_samples",
+                "artifacts",
+                "session_purges",
+                "artifact_edges",
+                "training_runs",
+            }:
                 continue
             for column in table.columns:
                 if not any(fk.target_fullname == "artifacts.id" for fk in column.foreign_keys):
@@ -482,10 +627,12 @@ class SessionPurgeService:
                 blocker = f"external_reference:{table.name}.{column.name}"
                 for batch in batches:
                     referenced_ids = session.scalars(
-                        select(column).where(
+                        select(column)
+                        .where(
                             column.in_(batch),
                             table.c.session_id != owner_id,
-                        ).distinct()
+                        )
+                        .distinct()
                     ).all()
                     for artifact_id in referenced_ids:
                         external_by_id.setdefault(artifact_id, []).append(blocker)
@@ -493,22 +640,27 @@ class SessionPurgeService:
         edge_pairs: list[tuple[str, str]] = []
         for batch in batches:
             edge_pairs.extend(
-                (parent_id, child_id) for parent_id, child_id in session.execute(
+                (parent_id, child_id)
+                for parent_id, child_id in session.execute(
                     select(ArtifactEdge.parent_artifact_id, ArtifactEdge.child_artifact_id).where(
                         ArtifactEdge.parent_artifact_id.in_(batch),
                     )
                 )
             )
         child_by_id = dict(owned_by_id)
-        missing_child_ids = sorted({
-            child_id for _parent_id, child_id in edge_pairs if child_id not in child_by_id
-        })
+        missing_child_ids = sorted(
+            {child_id for _parent_id, child_id in edge_pairs if child_id not in child_by_id}
+        )
         for start in range(0, len(missing_child_ids), batch_size):
-            batch = missing_child_ids[start:start + batch_size]
-            child_by_id.update({
-                artifact.id: artifact
-                for artifact in session.scalars(select(Artifact).where(Artifact.id.in_(batch))).all()
-            })
+            batch = missing_child_ids[start : start + batch_size]
+            child_by_id.update(
+                {
+                    artifact.id: artifact
+                    for artifact in session.scalars(
+                        select(Artifact).where(Artifact.id.in_(batch))
+                    ).all()
+                }
+            )
         for parent_id, child_id in edge_pairs:
             output = child_by_id.get(child_id)
             if output is None:
@@ -521,13 +673,17 @@ class SessionPurgeService:
                 external_by_id.setdefault(parent_id, []).append("external_reference:artifact_edges")
         return shared_ids, external_by_id, retained_project_exports
 
-    def _inspect(self, session: Session, record: SessionRecord, *, activity_blockers: list[str] | None = None) -> dict[str, Any]:
+    def _inspect(
+        self, session: Session, record: SessionRecord, *, activity_blockers: list[str] | None = None
+    ) -> dict[str, Any]:
         blockers = self._busy(session, record.id)
         blockers.extend(activity_blockers or [])
         if record.trashed_at is None or record.status not in {"trashed", "purging"}:
             blockers.append("not_trashed")
         retained: set[str] = set()
-        artifacts = list(session.scalars(select(Artifact).where(Artifact.session_id == record.id)).all())
+        artifacts = list(
+            session.scalars(select(Artifact).where(Artifact.session_id == record.id)).all()
+        )
         shared_artifact_ids, external_artifact_refs, retained_project_exports = (
             self._artifact_reference_impacts(session, artifacts, record.id)
         )
@@ -536,34 +692,64 @@ class SessionPurgeService:
         except ValueError as error:
             blockers.append(f"unsafe_session_storage:{error}")
             files = set()
-        uploads = list(session.scalars(select(UploadSessionRecord).where(
-            UploadSessionRecord.session_id == record.id)).all())
+        uploads = list(
+            session.scalars(
+                select(UploadSessionRecord).where(UploadSessionRecord.session_id == record.id)
+            ).all()
+        )
         upload_directories: set[str] = set()
         upload_prefixes: list[str] = []
         upload_identity: list[dict[str, str]] = []
         legacy_storage_token = re.fullmatch(r"[A-Za-z0-9_-]{1,80}", record.id) is not None
-        legacy_storage_owner = legacy_storage_token and session.scalar(select(SessionRecord.id).where(
-            SessionRecord.id != record.id,
-            SessionRecord.storage_key == record.id,
-        ).limit(1)) is not None
+        legacy_storage_owner = (
+            legacy_storage_token
+            and session.scalar(
+                select(SessionRecord.id)
+                .where(
+                    SessionRecord.id != record.id,
+                    SessionRecord.storage_key == record.id,
+                )
+                .limit(1)
+            )
+            is not None
+        )
         legacy_subtitle_files: set[str] = set()
-        other_uploads = list(session.scalars(select(UploadSessionRecord).where(
-            or_(UploadSessionRecord.session_id != record.id, UploadSessionRecord.session_id.is_(None)))).all())
+        other_uploads = list(
+            session.scalars(
+                select(UploadSessionRecord).where(
+                    or_(
+                        UploadSessionRecord.session_id != record.id,
+                        UploadSessionRecord.session_id.is_(None),
+                    )
+                )
+            ).all()
+        )
         for upload in uploads:
-            upload_identity.append({"id": upload.id, "state": upload.state,
-                                    "temporary_relative_path": upload.temporary_relative_path})
+            upload_identity.append(
+                {
+                    "id": upload.id,
+                    "state": upload.state,
+                    "temporary_relative_path": upload.temporary_relative_path,
+                }
+            )
             try:
-                base = managed_upload_directory(self.paths, upload.id, upload.temporary_relative_path)
+                base = managed_upload_directory(
+                    self.paths, upload.id, upload.temporary_relative_path
+                )
                 collision = False
                 for other in other_uploads:
                     # Check aliases too, but never inventory another owner's tree.
-                    other_path = Path(os.path.abspath(self.paths.root / other.temporary_relative_path))
+                    other_path = Path(
+                        os.path.abspath(self.paths.root / other.temporary_relative_path)
+                    )
                     aliases = [other_path]
                     try:
                         aliases.append(other_path.resolve())
                     except (OSError, RuntimeError):
                         pass
-                    if any(path.is_relative_to(base) or base.is_relative_to(path) for path in aliases):
+                    if any(
+                        path.is_relative_to(base) or base.is_relative_to(path) for path in aliases
+                    ):
                         blockers.append(f"external_upload_owner:{other.id}")
                         collision = True
                 if collision:
@@ -590,7 +776,8 @@ class SessionPurgeService:
             source_hash = metadata.get("imported_source_hash")
             legacy_relative = (
                 f"sessions/{record.id}/imported-subtitles/{source_hash}.srt"
-                if legacy_storage_token and isinstance(source_hash, str)
+                if legacy_storage_token
+                and isinstance(source_hash, str)
                 and re.fullmatch(r"[0-9a-f]{64}", source_hash)
                 else None
             )
@@ -604,15 +791,20 @@ class SessionPurgeService:
             )
             if is_legacy_subtitle:
                 legacy_subtitle_files.add(relative)
-            if (relative.startswith(f"sessions/{record.storage_key}/") or relative.startswith("artifacts/")
-                    or any(relative.startswith(prefix) for prefix in upload_prefixes)
-                    or is_legacy_subtitle):
+            if (
+                relative.startswith(f"sessions/{record.storage_key}/")
+                or relative.startswith("artifacts/")
+                or any(relative.startswith(prefix) for prefix in upload_prefixes)
+                or is_legacy_subtitle
+            ):
                 files.add(relative)
             else:
                 blockers.append(f"unmanaged_artifact:{artifact.id}")
         # Legacy/shared source rows can carry a managed file path without an
         # Artifact FK. Keep the file and its containing directory in place.
-        for source in session.scalars(select(SourceAsset).where(SourceAsset.external_path.is_not(None))).all():
+        for source in session.scalars(
+            select(SourceAsset).where(SourceAsset.external_path.is_not(None))
+        ).all():
             if source.external_path is None:
                 continue
             try:
@@ -622,8 +814,11 @@ class SessionPurgeService:
                 continue
             if relative is not None and relative in files:
                 retained.add(relative)
-        for source in session.scalars(select(SourceRecord).where(
-            SourceRecord.session_id != record.id, SourceRecord.external_path.is_not(None))).all():
+        for source in session.scalars(
+            select(SourceRecord).where(
+                SourceRecord.session_id != record.id, SourceRecord.external_path.is_not(None)
+            )
+        ).all():
             if source.external_path is None:
                 continue
             try:
@@ -637,14 +832,20 @@ class SessionPurgeService:
         # A different session may own an artifact physically stored under this
         # directory. Its row would survive deletion of the target session.
         prefix = f"sessions/{record.storage_key}/"
-        for other_id, other_path in session.execute(select(Artifact.id, Artifact.relative_path).where(
-            or_(Artifact.session_id != record.id, Artifact.session_id.is_(None)))):
+        for other_id, other_path in session.execute(
+            select(Artifact.id, Artifact.relative_path).where(
+                or_(Artifact.session_id != record.id, Artifact.session_id.is_(None))
+            )
+        ):
             try:
                 relative = self._canonical_managed(other_path)
             except ValueError:
                 continue
-            if (relative.startswith(prefix) or any(relative.startswith(root) for root in upload_prefixes)
-                    or relative in legacy_subtitle_files):
+            if (
+                relative.startswith(prefix)
+                or any(relative.startswith(root) for root in upload_prefixes)
+                or relative in legacy_subtitle_files
+            ):
                 retained.add(relative)
                 blockers.append(f"external_file_owner:{other_id}")
         files -= retained
@@ -663,19 +864,28 @@ class SessionPurgeService:
                 safe.append(relative)
             except ValueError:
                 blockers.append(f"unsafe_path:{relative}")
-        payload = {"revision": record.revision, "owned_file_count": len(safe),
-                   "retained_shared_count": len(retained),
-                   "scheduled_delete_at": record.purge_after.isoformat() if record.purge_after else None,
-                   "blockers": sorted(set(blockers))}
+        payload = {
+            "revision": record.revision,
+            "owned_file_count": len(safe),
+            "retained_shared_count": len(retained),
+            "scheduled_delete_at": record.purge_after.isoformat() if record.purge_after else None,
+            "blockers": sorted(set(blockers)),
+        }
         payload["retained_project_exports"] = {
             "bundle_count": len(retained_project_exports["project_export_bundle"]),
             "manifest_count": len(retained_project_exports["project_export_manifest"]),
             "artifact_ids": sorted(set().union(*retained_project_exports.values())),
         }
-        token_input = {**payload, "files": safe, "retained": sorted(retained),
-                       "uploads": sorted(upload_identity, key=lambda upload: upload["id"]),
-                       "upload_directories": sorted(upload_directories)}
-        payload["impact_token"] = hashlib.sha256(json.dumps(token_input, sort_keys=True).encode()).hexdigest()
+        token_input = {
+            **payload,
+            "files": safe,
+            "retained": sorted(retained),
+            "uploads": sorted(upload_identity, key=lambda upload: upload["id"]),
+            "upload_directories": sorted(upload_directories),
+        }
+        payload["impact_token"] = hashlib.sha256(
+            json.dumps(token_input, sort_keys=True).encode()
+        ).hexdigest()
         # Outside the token: linking or purging another branch changes link
         # counts without changing what this purge deletes.
         payload["owned_bytes"] = freed_bytes
@@ -689,9 +899,12 @@ class SessionPurgeService:
     def _scrub_project_operations(self, session: Session, session_id: str) -> None:
         """Drop private branch captures in the same transaction as its cascade."""
         branches = {
-            branch.id: branch for branch in session.scalars(select(TranslationProjectBranch).where(
-                TranslationProjectBranch.session_id == session_id,
-            )).all()
+            branch.id: branch
+            for branch in session.scalars(
+                select(TranslationProjectBranch).where(
+                    TranslationProjectBranch.session_id == session_id,
+                )
+            ).all()
         }
         for operation in session.scalars(select(TranslationProjectOperation)).all():
             private = deepcopy(operation.preview_json or {})
@@ -712,19 +925,24 @@ class SessionPurgeService:
                 branch = branches.get(branch_id) if isinstance(branch_id, str) else None
                 return {
                     "branch_id": branch_id,
-                    "target_language": child.get("target_language") or (branch.target_language if branch else ""),
+                    "target_language": child.get("target_language")
+                    or (branch.target_language if branch else ""),
                     "attempt": child.get("attempt", 1),
-                    "state": "skipped", "eligible": False,
+                    "state": "skipped",
+                    "eligible": False,
                     "reason": "Language session permanently deleted.",
                     "session_deleted": True,
                 }
 
             scrubbed = [scrub_child(child, deleted_ids) for child in children]
             if "children" in private:
-                private["children"] = [scrub_child(child, deleted_ids) for child in private["children"]]
+                private["children"] = [
+                    scrub_child(child, deleted_ids) for child in private["children"]
+                ]
             if "captures" in private:
                 private["captures"] = {
-                    branch_id: capture for branch_id, capture in captures.items()
+                    branch_id: capture
+                    for branch_id, capture in captures.items()
                     if branch_id not in deleted_ids
                 }
             if scrubbed != operation.children_json or private != operation.preview_json:
@@ -736,15 +954,19 @@ class SessionPurgeService:
 
     @staticmethod
     def _delete_session_rows(session: Session, session_id: str) -> None:
-        project_id = session.scalar(select(SessionRecord.project_id).where(
-            SessionRecord.id == session_id,
-        ))
+        project_id = session.scalar(
+            select(SessionRecord.project_id).where(
+                SessionRecord.id == session_id,
+            )
+        )
         # A branch's checkpoint can belong to that same session. Remove its
         # branch link first, so an immediate RESTRICT check does not depend on
         # SQLite choosing the branch cascade before the artifact cascade.
-        session.execute(delete(TranslationProjectBranch).where(
-            TranslationProjectBranch.session_id == session_id,
-        ))
+        session.execute(
+            delete(TranslationProjectBranch).where(
+                TranslationProjectBranch.session_id == session_id,
+            )
+        )
         # The same for what names a file or a revision of this session as its
         # source: a finished run of an assistant would keep the session as well.
         for model in _NAMES_ITS_SOURCE:
@@ -757,9 +979,7 @@ class SessionPurgeService:
             session,
             list(
                 session.scalars(
-                    select(PerformancePlan.id).where(
-                        PerformancePlan.session_id == session_id
-                    )
+                    select(PerformancePlan.id).where(PerformancePlan.session_id == session_id)
                 )
             ),
         )
@@ -770,7 +990,9 @@ class SessionPurgeService:
         """Rehearse session and project cleanup under a savepoint before unlink."""
         savepoint = session.begin_nested()
         try:
-            for artifact in session.scalars(select(Artifact).where(Artifact.session_id == session_id)).all():
+            for artifact in session.scalars(
+                select(Artifact).where(Artifact.session_id == session_id)
+            ).all():
                 if self._canonical_managed(artifact.relative_path) in retained:
                     artifact.session_id = None
             session.flush()
@@ -819,7 +1041,9 @@ class SessionPurgeService:
                     result["impact_token"] = journal.impact_token
                     return {key: value for key, value in result.items() if not key.startswith("_")}
                 if current.revision != inspected_revision:
-                    raise RevisionConflict("Session changed during purge inspection; refresh the preview.")
+                    raise RevisionConflict(
+                        "Session changed during purge inspection; refresh the preview."
+                    )
                 try:
                     self._preflight_delete(session, session_id, retained)
                 except Exception as error:
@@ -827,8 +1051,15 @@ class SessionPurgeService:
                     result["can_purge"] = False
         return {key: value for key, value in result.items() if not key.startswith("_")}
 
-    def purge(self, session_id: str, expected_revision: int, impact_token: str,
-              *, job_id: str | None = None, lease_generation: int | None = None) -> dict[str, Any]:
+    def purge(
+        self,
+        session_id: str,
+        expected_revision: int,
+        impact_token: str,
+        *,
+        job_id: str | None = None,
+        lease_generation: int | None = None,
+    ) -> dict[str, Any]:
         if current_execution_actor.get() is not None:
             with self.database.snapshot_session() as session:
                 require_purge_deletion_access(
@@ -836,8 +1067,13 @@ class SessionPurgeService:
                 )
         try:
             with upload_activity(self.paths, session_id=session_id):
-                return self._purge_locked(session_id, expected_revision, impact_token,
-                                          job_id=job_id, lease_generation=lease_generation)
+                return self._purge_locked(
+                    session_id,
+                    expected_revision,
+                    impact_token,
+                    job_id=job_id,
+                    lease_generation=lease_generation,
+                )
         except UploadBusy as error:
             raise PurgeBlocked(["upload_writer_active"]) from error
         except (AccessDenied, ActorAuthorizationDenied):
@@ -847,24 +1083,40 @@ class SessionPurgeService:
                 raise
             raise PurgeBlocked([f"unsafe_upload_activity:{error}"]) from error
 
-    def _purge_locked(self, session_id: str, expected_revision: int, impact_token: str,
-                      *, job_id: str | None = None, lease_generation: int | None = None) -> dict[str, Any]:
+    def _purge_locked(
+        self,
+        session_id: str,
+        expected_revision: int,
+        impact_token: str,
+        *,
+        job_id: str | None = None,
+        lease_generation: int | None = None,
+    ) -> dict[str, Any]:
         with self.database.immediate_session() as session:
             require_purge_deletion_access(
                 session, session_id, job_id=job_id, lease_generation=lease_generation
             )
             journal = session.get(SessionPurge, session_id)
             if journal is not None:
-                if journal.expected_revision != expected_revision or journal.impact_token != impact_token:
-                    raise RevisionConflict("Purge request does not match the claimed revision and impact token.")
+                if (
+                    journal.expected_revision != expected_revision
+                    or journal.impact_token != impact_token
+                ):
+                    raise RevisionConflict(
+                        "Purge request does not match the claimed revision and impact token."
+                    )
                 if journal.state == "complete":
                     return {"state": "complete"}
             if job_id is not None:
                 job = session.get(Job, job_id)
-                if (job is None or job.kind != "maintenance.session_purge"
-                        or (job.payload_json or {}).get("target_session_id") != session_id
-                        or job.status != "running" or lease_generation is None
-                        or job.lease_generation != lease_generation):
+                if (
+                    job is None
+                    or job.kind != "maintenance.session_purge"
+                    or (job.payload_json or {}).get("target_session_id") != session_id
+                    or job.status != "running"
+                    or lease_generation is None
+                    or job.lease_generation != lease_generation
+                ):
                     raise PurgeBlocked(["purge_job_cancelled_or_unclaimed"])
                 if current_execution_actor.get() is not None:
                     owner = session.execute(
@@ -873,8 +1125,10 @@ class SessionPurgeService:
                         .where(SessionRecord.id == session_id)
                     ).one_or_none()
                     if owner is not None and (
-                        owner.project_id is None or owner.workspace_id is None
-                        or job.project_id != owner.project_id or job.workspace_id != owner.workspace_id
+                        owner.project_id is None
+                        or owner.workspace_id is None
+                        or job.project_id != owner.project_id
+                        or job.workspace_id != owner.workspace_id
                     ):
                         raise PurgeBlocked(["purge_job_cancelled_or_unclaimed"])
             if journal is None:
@@ -882,7 +1136,9 @@ class SessionPurgeService:
                 if record is None:
                     raise KeyError(session_id)
                 if record.revision != expected_revision:
-                    raise RevisionConflict(f"Expected revision {expected_revision}, found {record.revision}.")
+                    raise RevisionConflict(
+                        f"Expected revision {expected_revision}, found {record.revision}."
+                    )
                 impact = self._inspect(session, record)
                 if impact["impact_token"] != impact_token:
                     raise RevisionConflict("Purge impact changed; refresh the preview.")
@@ -892,9 +1148,13 @@ class SessionPurgeService:
                     self._preflight_delete(session, session_id, impact["_retained"])
                 except IntegrityError as error:
                     raise PurgeBlocked(["delete_constraint:IntegrityError"]) from error
-                journal = SessionPurge(session_id=session_id, state="purging",
-                    manifest_json=impact["_files"], expected_revision=expected_revision,
-                    impact_token=impact_token)
+                journal = SessionPurge(
+                    session_id=session_id,
+                    state="purging",
+                    manifest_json=impact["_files"],
+                    expected_revision=expected_revision,
+                    impact_token=impact_token,
+                )
                 session.add(journal)
                 record.status = "purging"
                 record.revision += 1
@@ -929,7 +1189,9 @@ class SessionPurgeService:
                         self._remove_managed_entry(relative)
                 # Keep upload records until every temporary directory is empty
                 # and removed; failed cleanup retains their identities for retry.
-                for relative in sorted(impact["_upload_directories"], key=lambda path: (-len(Path(path).parts), path)):
+                for relative in sorted(
+                    impact["_upload_directories"], key=lambda path: (-len(Path(path).parts), path)
+                ):
                     try:
                         self._remove_managed_entry(relative, directory=True)
                     except FileNotFoundError:
@@ -944,7 +1206,9 @@ class SessionPurgeService:
                         except OSError:
                             pass
                 # Persist shared artifacts independently from the deleted session.
-                for artifact in session.scalars(select(Artifact).where(Artifact.session_id == session_id)).all():
+                for artifact in session.scalars(
+                    select(Artifact).where(Artifact.session_id == session_id)
+                ).all():
                     if self._canonical_managed(artifact.relative_path) in impact["_retained"]:
                         artifact.session_id = None
                 self._scrub_project_operations(session, session_id)
@@ -972,12 +1236,26 @@ class SessionPurgeService:
         with self.database.session() as session:
             ids = []
             if policy["days"] is not None:
-                ids = list(session.scalars(select(SessionRecord.id).where(
-                    SessionRecord.trashed_at.is_not(None), SessionRecord.purge_after.is_not(None),
-                    SessionRecord.purge_after <= now, SessionRecord.status == "trashed")
-                    .order_by(SessionRecord.purge_after).limit(limit)).all())
-            retry_ids = list(session.scalars(select(SessionPurge.session_id).where(
-                SessionPurge.state.in_(("purging", "failed"))).limit(limit)).all())
+                ids = list(
+                    session.scalars(
+                        select(SessionRecord.id)
+                        .where(
+                            SessionRecord.trashed_at.is_not(None),
+                            SessionRecord.purge_after.is_not(None),
+                            SessionRecord.purge_after <= now,
+                            SessionRecord.status == "trashed",
+                        )
+                        .order_by(SessionRecord.purge_after)
+                        .limit(limit)
+                    ).all()
+                )
+            retry_ids = list(
+                session.scalars(
+                    select(SessionPurge.session_id)
+                    .where(SessionPurge.state.in_(("purging", "failed")))
+                    .limit(limit)
+                ).all()
+            )
         counts = {"attempted": 0, "complete": 0, "failed": 0}
         for session_id in list(dict.fromkeys(retry_ids + ids))[:limit]:
             try:

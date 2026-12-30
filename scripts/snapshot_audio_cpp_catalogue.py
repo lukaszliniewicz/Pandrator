@@ -32,9 +32,7 @@ HF_BASE = "https://huggingface.co"
 MAX_SMALL_FILE_BYTES = 16 * 1024 * 1024
 LEGACY_SMALL_FILE_BYTES = 1 * 1024 * 1024
 LARGE_SIDECAR_EXTENSIONS = frozenset({".json", ".txt", ".tiktoken", ".model", ".yaml", ".yml"})
-NEVER_FETCH_EXTENSIONS = frozenset(
-    {".gguf", ".safetensors", ".pt", ".pth", ".bin", ".npz", ".npy"}
-)
+NEVER_FETCH_EXTENSIONS = frozenset({".gguf", ".safetensors", ".pt", ".pth", ".bin", ".npz", ".npy"})
 MAX_WORKERS = 4
 RETRY_COUNT = 2
 SAFE_COMPONENT = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
@@ -140,9 +138,7 @@ def load_specs(specs_dir: Path) -> list[dict[str, Any]]:
             raise SnapshotError(f"{path.name} must contain a JSON object")
         family = _safe_component(value.get("family"), f"{path.name} family")
         if family != family_from_filename:
-            raise SnapshotError(
-                f"{path.name} family '{family}' does not match filename"
-            )
+            raise SnapshotError(f"{path.name} family '{family}' does not match filename")
         if family in families:
             raise SnapshotError(f"duplicate family id: {family}")
         families.add(family)
@@ -208,9 +204,7 @@ _REVISION_PINS: dict[str, str] = {
     "fish_drama3_q4_backbone": "17a5b40c5dc2c2be986f5371a7e650108b828e29",
     "fish_drama3_q4_experts_q8_backbone": "17a5b40c5dc2c2be986f5371a7e650108b828e29",
 }
-_YUE2_MAIN_PACKAGE_IDS = frozenset(
-    {"yue2_main_bf16", "yue2_main_q4_0", "yue2_main_q8_0"}
-)
+_YUE2_MAIN_PACKAGE_IDS = frozenset({"yue2_main_bf16", "yue2_main_q4_0", "yue2_main_q8_0"})
 _YUE2_F16_VAE_SOURCE_PATH = "yue2-vae-f16.gguf"
 _PACKAGE_TASK_OVERRIDES: dict[str, tuple[str, list[str]]] = {
     "personaplex_7b_v1_q4_k": ("conversion", ["s2s"]),
@@ -296,9 +290,7 @@ def flatten_packages(specs: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
             files = package.get("files") or []
             if not isinstance(files, list):
                 raise SnapshotError(f"{package_id} files must be a list")
-            source_files = [
-                safe_relative_path(item, f"{package_id} file path") for item in files
-            ]
+            source_files = [safe_relative_path(item, f"{package_id} file path") for item in files]
             if (
                 package_id in _YUE2_MAIN_PACKAGE_IDS
                 and _YUE2_F16_VAE_SOURCE_PATH not in source_files
@@ -309,9 +301,7 @@ def flatten_packages(specs: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
             strip_prefix = _safe_strip_prefix(
                 package.get("strip_prefix"), f"{package_id} strip_prefix"
             )
-            local_files = [
-                _relative_package_path(item, strip_prefix) for item in source_files
-            ]
+            local_files = [_relative_package_path(item, strip_prefix) for item in source_files]
             target_directory = safe_relative_path(
                 package.get("target_directory"), f"{package_id} target_directory"
             )
@@ -497,11 +487,7 @@ def _file_detail(
         if isinstance(lfs_size, int) and not isinstance(lfs_size, bool) and lfs_size >= 0:
             size = lfs_size
         digest = lfs.get("sha256") or lfs.get("oid")
-        if (
-            isinstance(digest, str)
-            and SHA256.fullmatch(digest)
-            and size is not None
-        ):
+        if isinstance(digest, str) and SHA256.fullmatch(digest) and size is not None:
             detail["sha256"] = digest.lower()
             detail["size"] = size
             return detail, True
@@ -597,9 +583,7 @@ def build_snapshot(
     output_packages: list[dict[str, Any]] = []
     for package in packages:
         public = {
-            key: _copy_json(value)
-            for key, value in package.items()
-            if not key.startswith("_")
+            key: _copy_json(value) for key, value in package.items() if not key.startswith("_")
         }
         runtime = package.get("_runtime")
         if runtime is not None:
@@ -621,7 +605,9 @@ def build_snapshot(
             else:
                 resolved_revision = metadata.get("sha")
                 siblings = metadata.get("siblings")
-                if not isinstance(resolved_revision, str) or not COMMIT_SHA.fullmatch(resolved_revision):
+                if not isinstance(resolved_revision, str) or not COMMIT_SHA.fullmatch(
+                    resolved_revision
+                ):
                     availability["unavailable_metadata"] = "metadata_missing_revision"
                 elif not isinstance(siblings, list):
                     availability["unavailable_metadata"] = "metadata_missing_files"

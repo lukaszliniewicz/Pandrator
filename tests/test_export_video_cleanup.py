@@ -63,28 +63,42 @@ class VideoExportCleanupTests(unittest.TestCase):
         self.cancel_event = threading.Event()
         self.cancel_on_ready = False
         self.command_outputs = []
-        self.enterContext(mock.patch.dict("os.environ", {
-            "PANDRATOR_FFMPEG_EXE": "ffmpeg",
-            "PANDRATOR_FFPROBE_EXE": "ffprobe",
-        }))
-        self.enterContext(mock.patch(
-            "pandrator.logic.dubbing.audio_sync.media_has_audio_stream", return_value=True
-        ))
-        self.enterContext(mock.patch(
-            "pandrator.web.capabilities.ffmpeg_video_encoder_ids", return_value={"libx264"}
-        ))
-        self.enterContext(mock.patch(
-            "pandrator.web.soundtrack_export.probe_soundtrack_media", side_effect=self.probe
-        ))
-        self.enterContext(mock.patch(
-            "pandrator.web.export_video_commands.run_cancellable", side_effect=self.run_media_command
-        ))
+        self.enterContext(
+            mock.patch.dict(
+                "os.environ",
+                {
+                    "PANDRATOR_FFMPEG_EXE": "ffmpeg",
+                    "PANDRATOR_FFPROBE_EXE": "ffprobe",
+                },
+            )
+        )
+        self.enterContext(
+            mock.patch(
+                "pandrator.logic.dubbing.audio_sync.media_has_audio_stream", return_value=True
+            )
+        )
+        self.enterContext(
+            mock.patch(
+                "pandrator.web.capabilities.ffmpeg_video_encoder_ids", return_value={"libx264"}
+            )
+        )
+        self.enterContext(
+            mock.patch(
+                "pandrator.web.soundtrack_export.probe_soundtrack_media", side_effect=self.probe
+            )
+        )
+        self.enterContext(
+            mock.patch(
+                "pandrator.web.export_video_commands.run_cancellable",
+                side_effect=self.run_media_command,
+            )
+        )
         # Old fallback path: these tests use fake byte paths, so force the
         # fast stream-copy helper to report unsupported and exercise the
         # full tpad preparation encode (3 commands: tail, audio, render).
-        self.enterContext(mock.patch(
-            "pandrator.web.export_video._attempt_fast_video_tail", return_value=False
-        ))
+        self.enterContext(
+            mock.patch("pandrator.web.export_video._attempt_fast_video_tail", return_value=False)
+        )
 
     def probe(self, path, **_kwargs):
         is_video = Path(path).suffix == ".mp4"
@@ -118,11 +132,14 @@ class VideoExportCleanupTests(unittest.TestCase):
         )
 
     def assert_clean(self, *, published=False, expect_commands=True):
-        self.assertEqual([], [
-            str(path.relative_to(self.output_dir))
-            for path in self.output_dir.rglob("*")
-            if path.name.startswith(".")
-        ])
+        self.assertEqual(
+            [],
+            [
+                str(path.relative_to(self.output_dir))
+                for path in self.output_dir.rglob("*")
+                if path.name.startswith(".")
+            ],
+        )
         self.assertEqual(expect_commands, bool(self.command_outputs))
         for output in self.command_outputs:
             self.assertFalse(output.exists(), str(output))
@@ -233,9 +250,9 @@ class VideoExportCleanupTests(unittest.TestCase):
             self.export()
         self.assert_clean()
         with self.database.session() as session:
-            sidecar = session.scalar(select(Artifact).where(
-                Artifact.role == "video_subtitle_track_source"
-            ))
+            sidecar = session.scalar(
+                select(Artifact).where(Artifact.role == "video_subtitle_track_source")
+            )
             self.assertIsNotNone(sidecar)
             _record, path = self.artifacts.resolve(sidecar.id)
             self.assertTrue(path.read_text(encoding="utf-8").startswith("WEBVTT"))
@@ -255,9 +272,13 @@ class VideoExportCleanupTests(unittest.TestCase):
         _sidecar, sidecar_path = self.artifacts.resolve(sidecar_id)
         self.assertTrue(sidecar_path.read_text(encoding="utf-8").startswith("WEBVTT"))
         with self.database.session() as session:
-            parents = set(session.scalars(select(ArtifactEdge.parent_artifact_id).where(
-                ArtifactEdge.child_artifact_id == exported.id
-            )))
+            parents = set(
+                session.scalars(
+                    select(ArtifactEdge.parent_artifact_id).where(
+                        ArtifactEdge.child_artifact_id == exported.id
+                    )
+                )
+            )
         self.assertEqual({self.source.id, self.speech.id, subtitle.id, sidecar_id}, parents)
 
     def test_dub_video_takes_the_speech_translation_not_the_recording(self):
@@ -290,9 +311,7 @@ class VideoExportCleanupTests(unittest.TestCase):
             session.commit()
         result = self.export()
         exported, _path = self.artifacts.resolve(result["artifact_ids"][0])
-        self.assertEqual(
-            current.id, exported.metadata_json.get("source_translation_artifact_id")
-        )
+        self.assertEqual(current.id, exported.metadata_json.get("source_translation_artifact_id"))
 
     def test_dub_video_does_not_fall_back_to_the_recording_translation(self):
         # The recording is an earlier export made from translation A and the
@@ -437,8 +456,9 @@ def lease_reclaimer(queue):
             return heartbeat(*args, **kwargs)
 
     def reclaim(worker_id):
-        with clock_lock, mock.patch(
-            "pandrator.web.jobs.utcnow", return_value=utcnow() + timedelta(minutes=2)
+        with (
+            clock_lock,
+            mock.patch("pandrator.web.jobs.utcnow", return_value=utcnow() + timedelta(minutes=2)),
         ):
             return queue.claim(worker_id)
 
@@ -448,12 +468,20 @@ def lease_reclaimer(queue):
 
 @pytest.mark.parametrize("interruption", ["cancel", "lease"])
 @pytest.mark.parametrize("boundary", ["before", "during", "after"])
-def test_video_publication_respects_durable_job_boundary(video_publication_case, interruption, boundary):
+def test_video_publication_respects_durable_job_boundary(
+    video_publication_case, interruption, boundary
+):
     case = video_publication_case
     queue = case.handlers.jobs
-    job = queue.enqueue("export.create", {
-        "session_id": case.session.id, "settings": case.settings,
-    }, session_id=case.session.id, max_attempts=2 if interruption == "lease" else 1)
+    job = queue.enqueue(
+        "export.create",
+        {
+            "session_id": case.session.id,
+            "settings": case.settings,
+        },
+        session_id=case.session.id,
+        max_attempts=2 if interruption == "lease" else 1,
+    )
     worker = Worker(queue, "original", {"export.create": case.handlers.export})
     artifacts = case.handlers.artifacts
     original_prepare = artifacts.prepare_registration
@@ -463,8 +491,10 @@ def test_video_publication_respects_durable_job_boundary(video_publication_case,
     interruption_threads = []
     interruption_errors = []
     with case.database.session() as session:
-        before_selections = [(s.stage_key, s.artifact_id, s.revision)
-                             for s in session.scalars(select(SessionStageSelection))]
+        before_selections = [
+            (s.stage_key, s.artifact_id, s.revision)
+            for s in session.scalars(select(SessionStageSelection))
+        ]
 
     def interrupt():
         interruptions.append(interruption)
@@ -517,6 +547,7 @@ def test_video_publication_respects_durable_job_boundary(video_publication_case,
                     thread.join(30)
                     assert not thread.is_alive()
                 assert not interruption_errors
+
         return wrapped
 
     with (
@@ -524,7 +555,11 @@ def test_video_publication_respects_durable_job_boundary(video_publication_case,
         mock.patch.object(artifacts, "prepare_registration", prepare),
         mock.patch.object(artifacts, "register_in_session", register),
         mock.patch.object(case.database, "session", after_commit_context(case.database.session)),
-        mock.patch.object(case.database, "immediate_session", after_commit_context(case.database.immediate_session)),
+        mock.patch.object(
+            case.database,
+            "immediate_session",
+            after_commit_context(case.database.immediate_session),
+        ),
     ):
         assert worker.run_once()
     assert interruptions == [interruption]
@@ -538,16 +573,22 @@ def test_video_publication_respects_durable_job_boundary(video_publication_case,
     published = boundary != "before"
     case.assert_clean(published=published)
     with case.database.session() as session:
-        after_selections = [(s.stage_key, s.artifact_id, s.revision)
-                            for s in session.scalars(select(SessionStageSelection))]
+        after_selections = [
+            (s.stage_key, s.artifact_id, s.revision)
+            for s in session.scalars(select(SessionStageSelection))
+        ]
         assert after_selections == before_selections
         exports = list(session.scalars(select(Artifact).where(Artifact.kind == "export")))
         if published:
             assert exports[0].state == "current"
             assert "output_settings" in exports[0].metadata_json
-            parents = set(session.scalars(select(ArtifactEdge.parent_artifact_id).where(
-                ArtifactEdge.child_artifact_id == exports[0].id
-            )))
+            parents = set(
+                session.scalars(
+                    select(ArtifactEdge.parent_artifact_id).where(
+                        ArtifactEdge.child_artifact_id == exports[0].id
+                    )
+                )
+            )
             assert parents == {case.source.id, case.speech.id}
 
 
@@ -589,12 +630,17 @@ def test_video_publication_failure_removes_uncommitted_file(video_publication_ca
                 yield session
                 if failure == "commit" and session is publication_session:
                     raise RuntimeError("S3 commit failure")
+
         return wrapped
 
     with (
         mock.patch.object(case.handlers.artifacts, "register_in_session", register),
         mock.patch.object(case.database, "session", before_commit_context(case.database.session)),
-        mock.patch.object(case.database, "immediate_session", before_commit_context(case.database.immediate_session)),
+        mock.patch.object(
+            case.database,
+            "immediate_session",
+            before_commit_context(case.database.immediate_session),
+        ),
         pytest.raises(RuntimeError, match=f"S3 {failure} failure"),
     ):
         case.export()
@@ -604,9 +650,15 @@ def test_video_publication_failure_removes_uncommitted_file(video_publication_ca
 def test_stale_video_attempt_cannot_overwrite_new_owner_output(video_publication_case):
     case = video_publication_case
     queue = case.handlers.jobs
-    job = queue.enqueue("export.create", {
-        "session_id": case.session.id, "settings": case.settings,
-    }, session_id=case.session.id, max_attempts=2)
+    job = queue.enqueue(
+        "export.create",
+        {
+            "session_id": case.session.id,
+            "settings": case.settings,
+        },
+        session_id=case.session.id,
+        max_attempts=2,
+    )
     worker = Worker(queue, "old", {"export.create": case.handlers.export})
     winner = []
 
@@ -620,13 +672,19 @@ def test_stale_video_attempt_cannot_overwrite_new_owner_output(video_publication
             path = case.output_dir / "video" / "Video_cleanup.mp4"
             path.write_bytes(b"new owner output")
             artifact = case.artifacts.register(
-                path, kind="export", role="export", session_id=case.session.id,
+                path,
+                kind="export",
+                role="export",
+                session_id=case.session.id,
                 parent_ids=[case.source.id, case.speech.id],
             )
             winner.append((artifact.id, path, artifact.content_hash))
         return result
 
-    with lease_reclaimer(queue) as reclaim, mock.patch("pandrator.web.export_video_commands.run_cancellable", render):
+    with (
+        lease_reclaimer(queue) as reclaim,
+        mock.patch("pandrator.web.export_video_commands.run_cancellable", render),
+    ):
         assert worker.run_once()
     artifact_id, path, content_hash = winner[0]
     assert path.read_bytes() == b"new owner output"

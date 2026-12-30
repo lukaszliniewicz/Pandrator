@@ -195,8 +195,7 @@ class ApplicationSoundMethods(ApplicationProjectSoundMethods):
         workspace_id: str | None = None,
     ) -> dict[str, Any]:
         path = (
-            f"/api/v1/sounds/candidates/"
-            f"{quote(_identifier(candidate_id, 'candidate_id'), safe='')}"
+            f"/api/v1/sounds/candidates/{quote(_identifier(candidate_id, 'candidate_id'), safe='')}"
         )
         scope_parameters = _workspace_parameters(workspace_id)
         if not scope_parameters:
@@ -348,14 +347,10 @@ class ApplicationSoundMethods(ApplicationProjectSoundMethods):
         }
         if workspace_id is not None:
             if not isinstance(workspace_id, str):
-                raise ValueError(
-                    "workspace_id must be a nonblank string of at most 80 characters."
-                )
+                raise ValueError("workspace_id must be a nonblank string of at most 80 characters.")
             normalized_workspace_id = workspace_id.strip()
             if not normalized_workspace_id or len(normalized_workspace_id) > 80:
-                raise ValueError(
-                    "workspace_id must be a nonblank string of at most 80 characters."
-                )
+                raise ValueError("workspace_id must be a nonblank string of at most 80 characters.")
             request_kwargs["parameters"] = _workspace_parameters(normalized_workspace_id)
         return self._request_binary_json(path, **request_kwargs)
 

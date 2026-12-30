@@ -94,14 +94,16 @@ def build_source_document(epub_path: str) -> SourceDocument:
     end_bp_files = set()
 
     # Pre-classify all documents (both in-spine and out-of-spine)
-    spine_index_map = {norm_href(spine_item["href"]): spine_idx for spine_idx, spine_item in enumerate(spine)}
+    spine_index_map = {
+        norm_href(spine_item["href"]): spine_idx for spine_idx, spine_item in enumerate(spine)
+    }
     all_documents = _ordered_document_items(book)
 
     for doc_item in all_documents:
         doc_href = doc_item.get_name()
         nh = norm_href(doc_href)
         parsed_doc = parsed_documents.get(doc_href, {})
-        
+
         try:
             content_bytes = doc_item.get_content()
             size = len(content_bytes) if content_bytes else 0
@@ -218,13 +220,17 @@ def build_source_document(epub_path: str) -> SourceDocument:
                         )
                     )
 
-                if nh not in non_narrative_files and nh not in navigation_note_hrefs and (
-                    is_ch_via_toc
-                    or chapters.is_chapter_block(
-                        block_dict,
-                        item_block_count,
-                        language or "en",
-                        allow_heading_fallback=False,
+                if (
+                    nh not in non_narrative_files
+                    and nh not in navigation_note_hrefs
+                    and (
+                        is_ch_via_toc
+                        or chapters.is_chapter_block(
+                            block_dict,
+                            item_block_count,
+                            language or "en",
+                            allow_heading_fallback=False,
+                        )
                     )
                 ):
                     block_roles.append("deterministic_chapter")
@@ -284,16 +290,8 @@ def build_source_document(epub_path: str) -> SourceDocument:
 
 
 def _ordered_document_items(book: epub.EpubBook) -> list[Any]:
-    documents = [
-        item
-        for item in book.get_items()
-        if item.get_type() == ebooklib.ITEM_DOCUMENT
-    ]
-    by_id = {
-        str(item.get_id() or ""): item
-        for item in documents
-        if str(item.get_id() or "")
-    }
+    documents = [item for item in book.get_items() if item.get_type() == ebooklib.ITEM_DOCUMENT]
+    by_id = {str(item.get_id() or ""): item for item in documents if str(item.get_id() or "")}
     ordered: list[Any] = []
     seen_names: set[str] = set()
 
@@ -323,7 +321,9 @@ def _ordered_document_items(book: epub.EpubBook) -> list[Any]:
     return ordered
 
 
-def _extract_metadata_candidates(book: epub.EpubBook, filename: str) -> dict[str, list[dict[str, Any]]]:
+def _extract_metadata_candidates(
+    book: epub.EpubBook, filename: str
+) -> dict[str, list[dict[str, Any]]]:
     candidates: dict[str, list[dict[str, Any]]] = {}
 
     metadata_fields = {
@@ -568,20 +568,20 @@ def _infer_role_candidates(tag, text: str, href: str) -> list[str]:
         roles.append("side_note")
     if any(token in lowered for token in ("footnote", "endnote", "note-ref", "noteref")):
         roles.append("footnote")
-    if _inherited_class_id_tokens(tag).intersection(
-        {"footnote", "footnotes", "endnote", "endnotes"}
-    ) and "footnote" not in roles:
+    if (
+        _inherited_class_id_tokens(tag).intersection(
+            {"footnote", "footnotes", "endnote", "endnotes"}
+        )
+        and "footnote" not in roles
+    ):
         roles.append("footnote")
-    
+
     inherited_semantics = " ".join(
-        _inherited_attr_values(tag, "role")
-        + _inherited_attr_values(tag, "epub:type")
+        _inherited_attr_values(tag, "role") + _inherited_attr_values(tag, "epub:type")
     ).lower()
     semantic_tokens = set(re.split(r"[^a-z0-9]+", inherited_semantics))
     in_navigation = tag.find_parent("nav") is not None or bool(
-        semantic_tokens.intersection(
-            {"navigation", "toc", "landmarks", "pagelist"}
-        )
+        semantic_tokens.intersection({"navigation", "toc", "landmarks", "pagelist"})
     )
     in_toc = "toc" in semantic_tokens
     if in_navigation or in_toc:

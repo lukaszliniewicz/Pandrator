@@ -20,8 +20,11 @@ def purge_job_handlers(database: Database, paths: DataPaths) -> dict[str, JobHan
     """Return handlers; the caller registers both kinds with the job registry."""
     service = SessionPurgeService(database, paths)
 
-    def inspect(payload: dict[str, Any], progress: Callable[[float, str | None], None],
-                cancel_event: threading.Event) -> dict[str, Any]:
+    def inspect(
+        payload: dict[str, Any],
+        progress: Callable[[float, str | None], None],
+        cancel_event: threading.Event,
+    ) -> dict[str, Any]:
         if cancel_event.is_set():
             raise RuntimeError("Purge inspection cancelled before execution.")
         preview = service.preview(str(payload["target_session_id"]))
@@ -30,8 +33,11 @@ def purge_job_handlers(database: Database, paths: DataPaths) -> dict[str, JobHan
             preview["impact_fingerprint"] = token
         return preview
 
-    def purge(payload: dict[str, Any], progress: Callable[[float, str | None], None],
-              cancel_event: threading.Event) -> dict[str, Any]:
+    def purge(
+        payload: dict[str, Any],
+        progress: Callable[[float, str | None], None],
+        cancel_event: threading.Event,
+    ) -> dict[str, Any]:
         result = service.purge(
             str(payload["target_session_id"]),
             int(payload["expected_revision"]),
@@ -40,7 +46,9 @@ def purge_job_handlers(database: Database, paths: DataPaths) -> dict[str, JobHan
             lease_generation=int(payload["_lease_generation"]),
         )
         if result.get("state") != "complete":
-            raise RuntimeError(str(result.get("error") or "Session purge journal did not complete."))
+            raise RuntimeError(
+                str(result.get("error") or "Session purge journal did not complete.")
+            )
         return {"state": "complete", "target_session_id": payload["target_session_id"]}
 
     return {INSPECTION_KIND: inspect, PURGE_KIND: purge}

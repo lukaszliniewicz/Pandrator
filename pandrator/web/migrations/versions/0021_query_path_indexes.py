@@ -84,10 +84,7 @@ def upgrade() -> None:
     connection = op.get_bind()
     inspector = sa.inspect(connection)
     existing_by_table = {
-        table_name: {
-            index["name"]
-            for index in inspector.get_indexes(table_name)
-        }
+        table_name: {index["name"] for index in inspector.get_indexes(table_name)}
         for _index_name, table_name, _columns in INDEXES
     }
     for index_name, table_name, columns in INDEXES:
@@ -99,10 +96,7 @@ def downgrade() -> None:
     connection = op.get_bind()
     inspector = sa.inspect(connection)
     existing_by_table = {
-        table_name: {
-            index["name"]
-            for index in inspector.get_indexes(table_name)
-        }
+        table_name: {index["name"] for index in inspector.get_indexes(table_name)}
         for _index_name, table_name, _columns in INDEXES
     }
     for index_name, table_name, _columns in reversed(INDEXES):

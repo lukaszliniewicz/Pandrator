@@ -43,7 +43,5 @@ def stage_settings_from_input(values: Mapping[str, Any]) -> dict[str, Any]:
         for key, value in values.items()
         if key in _RETIRED_STAGE_KEYS
     }
-    current = {
-        key: value for key, value in values.items() if key not in _RETIRED_STAGE_KEYS
-    }
+    current = {key: value for key, value in values.items() if key not in _RETIRED_STAGE_KEYS}
     return {**retired, **current}

@@ -92,9 +92,7 @@ class AtomicJobQueueTests(unittest.TestCase):
         self.assertIsNone(completed.error_code)
         self.assertIsNone(completed.error_message)
         self.assertIsNone(completed.progress_detail)
-        event_types = [
-            event.event_type for event in self.queue.events_for(job.id)
-        ]
+        event_types = [event.event_type for event in self.queue.events_for(job.id)]
         self.assertIn("job.retry_scheduled", event_types)
         self.assertIn("job.succeeded", event_types)
 
@@ -239,13 +237,9 @@ class AtomicJobQueueTests(unittest.TestCase):
 
         with self.database.session() as session:
             claims = list(
-                session.scalars(
-                    select(ResourceClaim).order_by(ResourceClaim.resource_key)
-                ).all()
+                session.scalars(select(ResourceClaim).order_by(ResourceClaim.resource_key)).all()
             )
-        self.assertEqual(
-            ["gpu:0", "voice:alice"], [claim.resource_key for claim in claims]
-        )
+        self.assertEqual(["gpu:0", "voice:alice"], [claim.resource_key for claim in claims])
         self.assertTrue(all(claim.job_id == holder.id for claim in claims))
 
         next_job = self.queue.claim("unrelated-worker")
@@ -263,9 +257,7 @@ class AtomicJobQueueTests(unittest.TestCase):
             )
             for index in range(count)
         ]
-        claimed = [
-            self.queue.claim(f"resource-worker-{index}") for index in range(count)
-        ]
+        claimed = [self.queue.claim(f"resource-worker-{index}") for index in range(count)]
         barrier = threading.Barrier(count)
 
         def acquire(index: int):
@@ -474,28 +466,20 @@ class WorkerResilienceTests(unittest.TestCase):
         self.assertIsNotNone(claimed)
         generation = claimed.lease_generation
         self.assertTrue(
-            self.queue.acquire_resources(
-                job.id, "worker", ["gpu:0"], lease_generation=generation
-            )
+            self.queue.acquire_resources(job.id, "worker", ["gpu:0"], lease_generation=generation)
         )
         with closing(sqlite3.connect(self.database_path)) as writer, writer:
             writer.execute("BEGIN IMMEDIATE")
             started = time.monotonic()
             with self.assertRaises(OperationalError):
-                self.queue.heartbeat(
-                    job.id, "worker", lease_generation=generation
-                )
+                self.queue.heartbeat(job.id, "worker", lease_generation=generation)
             self.assertLess(time.monotonic() - started, 1.0)
             started = time.monotonic()
             with self.assertRaises(OperationalError):
-                self.queue.heartbeat_resources(
-                    job.id, "worker", lease_generation=generation
-                )
+                self.queue.heartbeat_resources(job.id, "worker", lease_generation=generation)
             self.assertLess(time.monotonic() - started, 1.0)
             writer.rollback()
-        self.assertTrue(
-            self.queue.heartbeat(job.id, "worker", lease_generation=generation)
-        )
+        self.assertTrue(self.queue.heartbeat(job.id, "worker", lease_generation=generation))
 
     def test_resource_contention_cancels_before_resource_claim_expires(self):
         job = self.queue.enqueue("resource_contention", resource_keys=["gpu:0"])
@@ -571,9 +555,7 @@ class WorkerResilienceTests(unittest.TestCase):
         clock = self._FakeClock(utcnow())
         original_heartbeat_resources = self.queue.heartbeat_resources
         resource_outcomes = []
-        renewed_grace_seconds = (
-            WORKER_LEASE_SECONDS - WORKER_LEASE_SAFETY_SECONDS
-        )
+        renewed_grace_seconds = WORKER_LEASE_SECONDS - WORKER_LEASE_SAFETY_SECONDS
         elapsed_points = (
             10,
             20,
@@ -678,9 +660,7 @@ class WorkerResilienceTests(unittest.TestCase):
                 raise RuntimeError("simulated acquire failure")
             return original_acquire(*args, **kwargs)
 
-        with patch.object(
-            self.queue, "acquire_resources", side_effect=fail_first_acquire
-        ):
+        with patch.object(self.queue, "acquire_resources", side_effect=fail_first_acquire):
             self.assertTrue(worker.run_once())
 
         deferred = self.queue.get(first.id)
@@ -699,9 +679,7 @@ class WorkerResilienceTests(unittest.TestCase):
                 raise RuntimeError("simulated cleanup failure")
             return original_release(*args, **kwargs)
 
-        with patch.object(
-            self.queue, "release_resources", side_effect=fail_first_release
-        ):
+        with patch.object(self.queue, "release_resources", side_effect=fail_first_release):
             self.assertTrue(worker.run_once())
             self.assertTrue(worker.run_once())
 

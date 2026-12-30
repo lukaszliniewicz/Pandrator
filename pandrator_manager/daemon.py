@@ -212,11 +212,7 @@ class ManagerInstanceLock:
                     raise ManagerAlreadyRunning(
                         f"Workspace is already managed by PID {owner.pid}."
                     ) from None
-                if (
-                    not identity_complete
-                    and raw_pid > 0
-                    and psutil.pid_exists(raw_pid)
-                ):
+                if not identity_complete and raw_pid > 0 and psutil.pid_exists(raw_pid):
                     raise ManagerAlreadyRunning(
                         "A live legacy manager lock cannot be verified safely."
                     ) from None
@@ -252,9 +248,7 @@ class ManagerInstanceLock:
 
 def _remove_descriptor(path: Path, instance_id: str) -> None:
     try:
-        descriptor = ConnectionDescriptor.model_validate_json(
-            path.read_text(encoding="utf-8")
-        )
+        descriptor = ConnectionDescriptor.model_validate_json(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return
     if descriptor.instance_id == instance_id:
@@ -483,8 +477,7 @@ def _renew_launcher_and_tray(
             stopped, reason = stop_tray_background(layout)
             if reason:
                 logging.warning(
-                    "The stable launcher was not renewed because the tray could "
-                    "not be stopped: %s",
+                    "The stable launcher was not renewed because the tray could not be stopped: %s",
                     reason,
                 )
                 return False
@@ -602,8 +595,7 @@ def _tidy_failed_manager_slot(
         if (
             isinstance(current, dict)
             and isinstance(current.get("path"), str)
-            and Path(current["path"]).resolve(strict=False)
-            == slot.resolve(strict=False)
+            and Path(current["path"]).resolve(strict=False) == slot.resolve(strict=False)
         ):
             return
         if slot.is_dir():
@@ -634,9 +626,7 @@ def _note_failed_manager_handoff(
     operation.recovery = {
         **operation.recovery,
         "failure": {
-            "explanation": (
-                "The Manager update did not finish, so the Manager was started again."
-            ),
+            "explanation": ("The Manager update did not finish, so the Manager was started again."),
             "retry": True,
         },
     }
@@ -691,8 +681,7 @@ def _restore_migrated_manager_database(
             store,
             operation_id,
             RuntimeError(
-                "The Manager update did not finish, so the previous Manager "
-                "database was restored."
+                "The Manager update did not finish, so the previous Manager database was restored."
             ),
         )
         operation = store.get_operation(operation_id)
@@ -771,9 +760,8 @@ def _resolve_manager_handoff(
             f"for the handoff (state: {operation.state.value})."
         )
     else:
-        reason = (
-            "The Manager update did not finish and its operation could not be read"
-            + (f": {store_error}." if store_error else ".")
+        reason = "The Manager update did not finish and its operation could not be read" + (
+            f": {store_error}." if store_error else "."
         )
     _set_aside_manager_handoff(layout, operation_id, reason, payload)
     if payload is not None:
@@ -794,12 +782,9 @@ def run_daemon(
         manager_pending = _pending_manager_handoffs_oldest_first(layout)
         uninstall_pending = pending_uninstalls(layout)
         if uninstall_pending and any(
-            manager_handoff_is_waiting(layout, operation_id)
-            for operation_id in manager_pending
+            manager_handoff_is_waiting(layout, operation_id) for operation_id in manager_pending
         ):
-            raise RuntimeError(
-                "More than one pending external handoff requires recovery."
-            )
+            raise RuntimeError("More than one pending external handoff requires recovery.")
         if uninstall_pending:
             for operation_id in manager_pending:
                 _resolve_manager_handoff(layout, operation_id)
@@ -879,13 +864,9 @@ def run_daemon(
     try:
         secret = ensure_client_secret(layout.credential)
         ensure_client_secret(layout.mcp_credential)
-        owner_password = str(
-            os.environ.pop("PANDRATOR_OWNER_PASSWORD", "") or ""
-        )
+        owner_password = str(os.environ.pop("PANDRATOR_OWNER_PASSWORD", "") or "")
         application_environment = (
-            {"PANDRATOR_OWNER_PASSWORD": owner_password}
-            if owner_password
-            else {}
+            {"PANDRATOR_OWNER_PASSWORD": owner_password} if owner_password else {}
         )
         application = create_application(layout.workspace)
         application.instance_id = lock.instance_id
@@ -936,9 +917,7 @@ def run_daemon(
                     try:
                         selected.trigger.pull_trigger(close_in_event_loop)
                     except OSError:
-                        logging.debug(
-                            "Manager API shutdown trigger was already closed."
-                        )
+                        logging.debug("Manager API shutdown trigger was already closed.")
 
                 threading.Thread(
                     target=close_server,
@@ -997,9 +976,7 @@ def run_daemon(
         owner_password = ""
         server = create_manager_server(api, manager_exposure)
         effective_port = int(server.effective_port)
-        descriptor_host = (
-            "[::1]" if ":" in manager_exposure.probe_host else "127.0.0.1"
-        )
+        descriptor_host = "[::1]" if ":" in manager_exposure.probe_host else "127.0.0.1"
         descriptor = ConnectionDescriptor(
             manager_version=__version__,
             workspace=str(layout.workspace),
@@ -1098,9 +1075,7 @@ def run_daemon(
         if renewal_thread is not None and renewal_thread.ident is not None:
             renewal_thread.join(timeout=_RENEWAL_SHUTDOWN_TIMEOUT_SECONDS)
             if renewal_thread.is_alive():
-                logging.warning(
-                    "The launcher renewal did not finish before the Manager exited."
-                )
+                logging.warning("The launcher renewal did not finish before the Manager exited.")
         _remove_descriptor(layout.descriptor, lock.instance_id)
         lock.release()
 

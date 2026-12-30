@@ -130,7 +130,9 @@ def setup(tmp_path, monkeypatch):
         )
         variant = SoundVariant(
             workspace_id=variant_artifact.workspace_id,
-            artifact_id=variant_artifact.id, state="ready", duration_seconds=1.0
+            artifact_id=variant_artifact.id,
+            state="ready",
+            duration_seconds=1.0,
         )
         session.add_all([take, variant])
         session.flush()
@@ -595,7 +597,9 @@ def test_replaced_active_take_reselects_ready_cue_and_pins_new_artifact(setup, m
         )
         replacement_ownership = resolve_artifact_ownership(session, session_id=ids[0])
         replacement = Artifact(
-            session_id=ids[0], kind="audio", role="generation.take",
+            session_id=ids[0],
+            kind="audio",
+            role="generation.take",
             workspace_id=replacement_ownership.workspace_id,
             project_id=replacement_ownership.project_id,
             relative_path="replacement-take.wav",
@@ -606,8 +610,10 @@ def test_replaced_active_take_reselects_ready_cue_and_pins_new_artifact(setup, m
         session.flush()
         session.get(AudioTake, ids[3]).is_active = False
         take = AudioTake(
-            generation_segment_id=ids[1], artifact_id=replacement.id,
-            status="completed", is_active=True,
+            generation_segment_id=ids[1],
+            artifact_id=replacement.id,
+            status="completed",
+            is_active=True,
         )
         session.add(take)
         session.flush()
@@ -630,19 +636,35 @@ def test_legacy_ready_resolution_without_artifact_id_refreshes_once(setup, monke
     _native(monkeypatch)
     cue_id = str(uuid.uuid4())
     with service.database.immediate_session() as session:
-        write_version(session, ids[0], None, plan_blocks.block_by_id(session, ids[1]).plan_revision_id, [{
-            "logical_id": cue_id, "variant_id": ids[2],
-            "anchor_json": {
-                "kind": "after_word", "segment_id": ids[1], "quote": "Héllo", "occurrence": 1,
-                "resolution": {
-                    "status": "ready", "take_id": ids[3],
-                    "take_content_hash": session.get(Artifact, ids[4]).content_hash,
-                    "transcript_hash": hashlib.sha256("Héllo world".encode("utf-8")).hexdigest(),
-                },
-            },
-            "playback_json": {"mode": "insert", "offset_ms": 0},
-            "included": True, "placement_status": "ready",
-        }])
+        write_version(
+            session,
+            ids[0],
+            None,
+            plan_blocks.block_by_id(session, ids[1]).plan_revision_id,
+            [
+                {
+                    "logical_id": cue_id,
+                    "variant_id": ids[2],
+                    "anchor_json": {
+                        "kind": "after_word",
+                        "segment_id": ids[1],
+                        "quote": "Héllo",
+                        "occurrence": 1,
+                        "resolution": {
+                            "status": "ready",
+                            "take_id": ids[3],
+                            "take_content_hash": session.get(Artifact, ids[4]).content_hash,
+                            "transcript_hash": hashlib.sha256(
+                                "Héllo world".encode("utf-8")
+                            ).hexdigest(),
+                        },
+                    },
+                    "playback_json": {"mode": "insert", "offset_ms": 0},
+                    "included": True,
+                    "placement_status": "ready",
+                }
+            ],
+        )
     prepared = service.prepare(ids[0], expected_revision=1)
     assert prepared.snapshot.cue_ids == (cue_id,)
     _run(service, prepared, _activate(service, prepared))
@@ -661,19 +683,25 @@ def test_current_ready_cues_do_not_starve_later_pending_and_lookup_is_batched(se
         cues = []
         for cue_id in [*ready_ids, pending_id]:
             pending = cue_id == pending_id
-            anchor = {"kind": "after_word", "segment_id": ids[1],
-                      "quote": "Héllo", "occurrence": 1}
+            anchor = {"kind": "after_word", "segment_id": ids[1], "quote": "Héllo", "occurrence": 1}
             if not pending:
                 anchor["resolution"] = {
-                    "status": "ready", "take_id": ids[3], "artifact_id": ids[4],
-                    "take_content_hash": source_hash, "transcript_hash": transcript_hash,
+                    "status": "ready",
+                    "take_id": ids[3],
+                    "artifact_id": ids[4],
+                    "take_content_hash": source_hash,
+                    "transcript_hash": transcript_hash,
                 }
-            cues.append({
-                "logical_id": cue_id, "variant_id": ids[2], "anchor_json": anchor,
-                "playback_json": {"mode": "insert", "offset_ms": 0},
-                "included": True,
-                "placement_status": "needs_placement" if pending else "ready",
-            })
+            cues.append(
+                {
+                    "logical_id": cue_id,
+                    "variant_id": ids[2],
+                    "anchor_json": anchor,
+                    "playback_json": {"mode": "insert", "offset_ms": 0},
+                    "included": True,
+                    "placement_status": "needs_placement" if pending else "ready",
+                }
+            )
         write_version(session, ids[0], None, revision_id, cues)
     take_selects = []
 
@@ -696,13 +724,16 @@ def test_current_ready_cues_do_not_starve_later_pending_and_lookup_is_batched(se
     assert stale.snapshot.remaining_count == 6
 
 
-@pytest.mark.parametrize(("failure", "reason"), [
-    ("missing", "missing_active_take"),
-    ("ambiguous", "ambiguous_active_take"),
-    ("failed", "active_take_unavailable"),
-    ("artifact", "active_take_unavailable"),
-    ("transcript", "spoken_transcript_mismatch"),
-])
+@pytest.mark.parametrize(
+    ("failure", "reason"),
+    [
+        ("missing", "missing_active_take"),
+        ("ambiguous", "ambiguous_active_take"),
+        ("failed", "active_take_unavailable"),
+        ("artifact", "active_take_unavailable"),
+        ("transcript", "spoken_transcript_mismatch"),
+    ],
+)
 def test_stale_ready_cue_is_selected_then_reports_existing_reason(
     setup, monkeypatch, failure, reason
 ):
@@ -717,10 +748,14 @@ def test_stale_ready_cue_is_selected_then_reports_existing_reason(
         if failure == "missing":
             take.is_active = False
         elif failure == "ambiguous":
-            session.add(AudioTake(
-                generation_segment_id=ids[1], artifact_id=ids[4],
-                status="completed", is_active=True,
-            ))
+            session.add(
+                AudioTake(
+                    generation_segment_id=ids[1],
+                    artifact_id=ids[4],
+                    status="completed",
+                    is_active=True,
+                )
+            )
         elif failure == "failed":
             take.status = "failed"
         elif failure == "artifact":

@@ -85,9 +85,7 @@ def _plan_touches_audio_cpp(plan_json: str, *, operation_id: str) -> bool:
             "The managed Manager database contains an invalid operation plan."
         ) from error
     if not isinstance(plan, dict) or not isinstance(plan.get("tasks"), list):
-        raise ValueError(
-            "The managed Manager database contains a malformed operation plan."
-        )
+        raise ValueError("The managed Manager database contains a malformed operation plan.")
     for task in plan["tasks"]:
         if not isinstance(task, dict):
             raise ValueError(

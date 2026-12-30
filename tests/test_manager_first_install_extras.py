@@ -71,9 +71,7 @@ class FirstInstallExtrasTests(unittest.TestCase):
         self.open()
 
     def open(self):
-        self.application = create_application(
-            self.base / "workspace", registry=self.registry
-        )
+        self.application = create_application(self.base / "workspace", registry=self.registry)
         self.store = self.application.store
 
     def submit(self, *component_ids):
@@ -117,12 +115,8 @@ class FirstInstallExtrasTests(unittest.TestCase):
         self.assertEqual(1.0, operation.progress)
         self.assertEqual({"pandrator", "needed", "other"}, self.installed())
         # What needs the engine goes with it, and both say why.
-        self.assertEqual(
-            {"engine", "engine_training"}, set(operation.recovery["left_out"])
-        )
-        self.assertIn(
-            "nmake", operation.recovery["left_out"]["engine"]["message"]
-        )
+        self.assertEqual({"engine", "engine_training"}, set(operation.recovery["left_out"]))
+        self.assertIn("nmake", operation.recovery["left_out"]["engine"]["message"])
         self.assertEqual(
             {"pandrator", "needed", "other"},
             {item["owner_id"] for item in self.store.owned_paths()},
@@ -151,9 +145,7 @@ class FirstInstallExtrasTests(unittest.TestCase):
 
     def test_an_extra_added_later_is_undone_whole(self):
         self.run_operation(self.submit("pandrator", "needed"))
-        operation = self.run_operation(
-            self.submit("engine", "other"), fails={"engine"}
-        )
+        operation = self.run_operation(self.submit("engine", "other"), fails={"engine"})
         self.assertEqual(OperationState.FAILED, operation.state)
         self.assertEqual({"pandrator", "needed"}, self.installed())
 
@@ -176,16 +168,12 @@ class FirstInstallExtrasTests(unittest.TestCase):
                 raise _ManagerStopped
 
         with (
-            mock.patch.object(
-                self.store, "update_operation_task", stop_after_the_first_undo
-            ),
+            mock.patch.object(self.store, "update_operation_task", stop_after_the_first_undo),
             self.assertRaises(_ManagerStopped),
         ):
             self.run_operation(operation_id, fails={"engine"})
         self.open()
-        engine = OperationEngine(
-            self.application.context, self.store, self.registry
-        )
+        engine = OperationEngine(self.application.context, self.store, self.registry)
         engine._recover_interrupted()
         engine._execute(operation_id)
 
@@ -197,9 +185,7 @@ class FirstInstallExtrasTests(unittest.TestCase):
     def test_a_restart_undoes_an_extra_whose_tasks_had_all_succeeded(self):
         operation_id = self.submit("engine", "pandrator", "needed")
         with (
-            mock.patch.object(
-                OperationEngine, "_undo_left_out", side_effect=_ManagerStopped
-            ),
+            mock.patch.object(OperationEngine, "_undo_left_out", side_effect=_ManagerStopped),
             self.assertRaises(_ManagerStopped),
         ):
             self.run_operation(operation_id, fails={"engine"})

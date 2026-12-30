@@ -196,9 +196,7 @@ def _deepl_source_language_code(language: str) -> str:
     return code if base.isalpha() and len(base) in {2, 3} else ""
 
 
-def _deepl_request_body_bytes(
-    texts: list[str], target_code: str, source_code: str = ""
-) -> int:
+def _deepl_request_body_bytes(texts: list[str], target_code: str, source_code: str = "") -> int:
     """Size of the JSON body as the DeepL client sends it through requests."""
 
     payload: dict[str, Any] = {"text": texts, "target_lang": target_code}
@@ -225,12 +223,14 @@ def _split_deepl_request_batches(
             candidate_texts = [str(item.get("text") or "") for item in candidate]
             if current and (
                 len(candidate) > max_items
-                or _deepl_request_body_bytes(candidate_texts, target_code, source_code)
-                > max_bytes
+                or _deepl_request_body_bytes(candidate_texts, target_code, source_code) > max_bytes
             ):
                 batches.append(current)
                 current = [subtitle]
-                if _deepl_request_body_bytes(candidate_texts[-1:], target_code, source_code) > max_bytes:
+                if (
+                    _deepl_request_body_bytes(candidate_texts[-1:], target_code, source_code)
+                    > max_bytes
+                ):
                     raise ValueError("A single subtitle is too large for a DeepL request.")
             else:
                 current = candidate
@@ -240,9 +240,9 @@ def _split_deepl_request_batches(
 
 
 def _deepl_unit_key(indices: list[int]) -> str:
-    digest = hashlib.sha256(
-        json.dumps(indices, separators=(",", ":")).encode("utf-8")
-    ).hexdigest()[:12]
+    digest = hashlib.sha256(json.dumps(indices, separators=(",", ":")).encode("utf-8")).hexdigest()[
+        :12
+    ]
     return f"deepl:{indices[0]}-{indices[-1]}:{digest}"
 
 
@@ -284,9 +284,7 @@ def translate_blocks_deepl(
     )
     target_code = get_deepl_language_code(target_language)
     source_code = _deepl_source_language_code(source_language)
-    batches = _split_deepl_request_batches(
-        translation_blocks, target_code, source_code
-    )
+    batches = _split_deepl_request_batches(translation_blocks, target_code, source_code)
 
     translations_by_index: dict[int, str] = {}
     request_count = len(batches)
@@ -314,8 +312,7 @@ def translate_blocks_deepl(
             results = result if isinstance(result, list) else [result]
             if len(results) != len(written):
                 raise ValueError(
-                    "DeepL response count mismatch: "
-                    f"expected {len(written)}, got {len(results)}."
+                    f"DeepL response count mismatch: expected {len(written)}, got {len(results)}."
                 )
             answers = iter(results)
             batch_translations = [
@@ -410,9 +407,7 @@ def merge_glossaries(*values: object) -> dict[str, str]:
 
 def _write_text_atomic(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    fd, temp_path = tempfile.mkstemp(
-        prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent)
-    )
+    fd, temp_path = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
             handle.write(text)
@@ -447,9 +442,7 @@ def parse_translation_response_details(
     no_remove_subtitles: bool = False,
 ) -> tuple[list[str], dict[str, str], list[str | None]]:
     """Parse translated text plus optional, validated speaker corrections."""
-    translation_text, _separator, glossary_text = str(response_text or "").partition(
-        "[GLOSSARY]"
-    )
+    translation_text, _separator, glossary_text = str(response_text or "").partition("[GLOSSARY]")
     payload = extract_json_payload(translation_text)
     response_glossary = parse_glossary_entries(glossary_text)
     if isinstance(payload, dict):
@@ -505,18 +498,14 @@ def parse_translation_items_details(
 
     translations_by_number: dict[int, str] = {}
     speakers_by_number: dict[int, str | None] = {}
-    known_by_casefold = {
-        speaker.casefold(): speaker for speaker in (known_speakers or set())
-    }
+    known_by_casefold = {speaker.casefold(): speaker for speaker in (known_speakers or set())}
     for item in payload:
         if (
             not isinstance(item, dict)
             or not ({"cue_id", "number"} & set(item))
             or "text" not in item
         ):
-            raise ValueError(
-                "Translation response items must contain 'cue_id' and 'text'."
-            )
+            raise ValueError("Translation response items must contain 'cue_id' and 'text'.")
         raw_number = item.get("cue_id", item.get("number"))
         if isinstance(raw_number, bool):
             raise ValueError("Translation response identifiers must be integers.")
@@ -527,17 +516,13 @@ def parse_translation_items_details(
         else:
             raise ValueError("Translation response identifiers must be integers.")
         if number in translations_by_number:
-            raise ValueError(
-                f"Translation response repeated subtitle identifier {number}."
-            )
+            raise ValueError(f"Translation response repeated subtitle identifier {number}.")
         if number not in expected_numbers:
             raise ValueError(
                 f"Translation response returned unexpected subtitle identifier {number}."
             )
         if not isinstance(item["text"], str):
-            raise ValueError(
-                f"Translation text for subtitle {number} must be a string."
-            )
+            raise ValueError(f"Translation text for subtitle {number} must be a string.")
         translated_text = split_speaker_label(item["text"].strip())[1]
         if not translated_text:
             if no_remove_subtitles:
@@ -548,22 +533,15 @@ def parse_translation_items_details(
         translations_by_number[number] = translated_text
         raw_speaker = str(item.get("speaker") or "").strip()
         if raw_speaker:
-            if (
-                known_speakers is not None
-                and raw_speaker.casefold() not in known_by_casefold
-            ):
+            if known_speakers is not None and raw_speaker.casefold() not in known_by_casefold:
                 raise ValueError(
                     f"Translation response returned unknown speaker ID {raw_speaker!r}."
                 )
-            speakers_by_number[number] = known_by_casefold.get(
-                raw_speaker.casefold(), raw_speaker
-            )
+            speakers_by_number[number] = known_by_casefold.get(raw_speaker.casefold(), raw_speaker)
         else:
             speakers_by_number[number] = None
 
-    missing = [
-        number for number in expected_numbers if number not in translations_by_number
-    ]
+    missing = [number for number in expected_numbers if number not in translations_by_number]
     if missing:
         raise ValueError(
             "Translation response omitted subtitle identifier(s): "
@@ -602,9 +580,7 @@ def _validate_passage_group(
         str(subtitle.get("speaker") or "").strip().casefold() for subtitle in selected
     }
     if len(source_speakers) > 1:
-        raise ValueError(
-            "Translation passage groups cannot cross differing source speakers."
-        )
+        raise ValueError("Translation passage groups cannot cross differing source speakers.")
 
 
 def _source_speaker_for_group(
@@ -638,9 +614,7 @@ def parse_translation_passage_items_details(
     speakers: list[str] = []
     source_groups: list[list[int]] = []
     covered: list[int] = []
-    known_by_casefold = {
-        speaker.casefold(): speaker for speaker in (known_speakers or set())
-    }
+    known_by_casefold = {speaker.casefold(): speaker for speaker in (known_speakers or set())}
     expected_position = 0
     for item_index, item in enumerate(items, start=1):
         if not isinstance(item, dict) or "text" not in item:
@@ -668,18 +642,13 @@ def parse_translation_passage_items_details(
                 raise ValueError(
                     f"Translation passage item {item_index} cue_ids must be a non-empty array."
                 )
-            if any(
-                isinstance(value, bool) or not isinstance(value, int)
-                for value in raw_ids
-            ):
+            if any(isinstance(value, bool) or not isinstance(value, int) for value in raw_ids):
                 raise ValueError(
                     f"Translation passage item {item_index} cue_ids must contain integers."
                 )
             group = list(raw_ids)
         if len(set(group)) != len(group):
-            raise ValueError(
-                f"Translation passage item {item_index} repeats a cue identifier."
-            )
+            raise ValueError(f"Translation passage item {item_index} repeats a cue identifier.")
         unknown = [cue_id for cue_id in group if cue_id not in positions_by_id]
         if unknown:
             raise ValueError(
@@ -697,9 +666,7 @@ def parse_translation_passage_items_details(
         covered.extend(group)
 
         if not isinstance(item["text"], str):
-            raise ValueError(
-                f"Translation text for passage {item_index} must be a string."
-            )
+            raise ValueError(f"Translation text for passage {item_index} must be a string.")
         translated_text = split_speaker_label(item["text"].strip())[1]
         if not translated_text:
             if no_remove_subtitles:
@@ -710,10 +677,7 @@ def parse_translation_passage_items_details(
         translations.append(translated_text)
         raw_speaker = str(item.get("speaker") or "").strip()
         if raw_speaker:
-            if (
-                known_speakers is not None
-                and raw_speaker.casefold() not in known_by_casefold
-            ):
+            if known_speakers is not None and raw_speaker.casefold() not in known_by_casefold:
                 raise ValueError(
                     f"Translation response returned unknown speaker ID {raw_speaker!r}."
                 )
@@ -723,9 +687,7 @@ def parse_translation_passage_items_details(
         source_groups.append(group)
 
     if covered != expected_ids:
-        raise ValueError(
-            "Translation passage response must cover every input cue exactly once."
-        )
+        raise ValueError("Translation passage response must cover every input cue exactly once.")
     return translations, dict(glossary or {}), speakers, source_groups
 
 
@@ -738,9 +700,7 @@ def parse_translation_passage_response_details(
     no_remove_subtitles: bool = False,
 ) -> tuple[list[str], dict[str, str], list[str], list[list[int]]]:
     """Parse grouped translation JSON, including the native glossary formats."""
-    translation_text, _separator, glossary_text = str(response_text or "").partition(
-        "[GLOSSARY]"
-    )
+    translation_text, _separator, glossary_text = str(response_text or "").partition("[GLOSSARY]")
     payload = extract_json_payload(translation_text)
     response_glossary = merge_glossaries(
         glossary,
@@ -799,7 +759,9 @@ def build_translation_task_instructions(
         legacy_enabled=include_timing_context,
         default="none",
     )
-    count_label = "batch.cue_count" if structured_context and dispatch_result else str(int(subtitle_count))
+    count_label = (
+        "batch.cue_count" if structured_context and dispatch_result else str(int(subtitle_count))
+    )
     prompt = TRANSLATION_PROMPT_TEMPLATE.format(
         source_lang=_prompt_language_name(source_language),
         target_lang=_prompt_language_name(target_language),
@@ -871,8 +833,7 @@ def build_translation_task_instructions(
                 f"Return exactly {count_label} translations inside the typed "
                 "result object, preserving every supplied `cue_id`."
                 if dispatch_result
-                else f"Return exactly {count_label} subtitles with the same "
-                "cue IDs as the input."
+                else f"Return exactly {count_label} subtitles with the same cue IDs as the input."
             )
         ),
         known_speakers_policy=(
@@ -921,9 +882,7 @@ def build_translation_task_instructions(
             "- A merge becomes one passage with the combined source start/end window. Its former internal timing boundary is discarded; original IDs are retained only for traceability."
         )
     if translation_instructions:
-        prompt += (
-            f"\n\nAdditional context and instructions:\n{translation_instructions}"
-        )
+        prompt += f"\n\nAdditional context and instructions:\n{translation_instructions}"
 
     if mode == "full":
         gap_reference = (
@@ -998,9 +957,7 @@ def build_translation_prompt(
     )
 
     if previous_response:
-        prompt += "\n" + CONTEXT_PROMPT_TEMPLATE.format(
-            context_previous_response=previous_response
-        )
+        prompt += "\n" + CONTEXT_PROMPT_TEMPLATE.format(context_previous_response=previous_response)
 
     if next_block and context_after > 0:
         following = [
@@ -1011,8 +968,7 @@ def build_translation_prompt(
         if following:
             prompt += (
                 "\n\nFollowing source cues for continuity only; do not return "
-                "translations for them:\n"
-                + json.dumps(following, ensure_ascii=False)
+                "translations for them:\n" + json.dumps(following, ensure_ascii=False)
             )
 
     subtitles = json.dumps(
@@ -1051,9 +1007,7 @@ def _merge_completion_usage(totals: dict[str, Any], result: Any) -> None:
             raw = raw.model_dump(mode="json")
         except TypeError:
             raw = raw.model_dump()
-    normalized = llm_handler.normalize_usage_tokens(
-        raw if isinstance(raw, dict) else {}
-    )
+    normalized = llm_handler.normalize_usage_tokens(raw if isinstance(raw, dict) else {})
     for key in (
         "prompt_tokens",
         "completion_tokens",
@@ -1089,9 +1043,7 @@ def translation_source_language(settings: dict[str, Any]) -> str:
     )
 
 
-def translation_unit_key(
-    unit: list[dict[str, Any]], *, logical_passages: bool = False
-) -> str:
+def translation_unit_key(unit: list[dict[str, Any]], *, logical_passages: bool = False) -> str:
     """Return a stable key for a translation block or recovery split leaf."""
     indices = [int(subtitle["index"]) for subtitle in unit]
     if logical_passages:
@@ -1100,9 +1052,7 @@ def translation_unit_key(
             "source": [
                 {
                     "index": int(subtitle["index"]),
-                    "text": split_speaker_label(
-                        str(subtitle.get("text") or "").strip()
-                    )[1],
+                    "text": split_speaker_label(str(subtitle.get("text") or "").strip())[1],
                     "start_ms": _source_window_ms(subtitle)[0],
                     "end_ms": _source_window_ms(subtitle)[1],
                     "speaker": str(subtitle.get("speaker") or "").strip().casefold(),
@@ -1113,9 +1063,7 @@ def translation_unit_key(
     else:
         digest_input = indices
     digest = hashlib.sha256(
-        json.dumps(digest_input, separators=(",", ":"), ensure_ascii=False).encode(
-            "utf-8"
-        )
+        json.dumps(digest_input, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
     ).hexdigest()[:12]
     if logical_passages:
         return f"translation:logical:{indices[0]}-{indices[-1]}:{digest}"
@@ -1146,9 +1094,7 @@ class _TranslationUnitResult:
             context=other.context or self.context,
             cost=self.cost + other.cost,
             response_count=self.response_count + other.response_count,
-            provider_response_count=(
-                self.provider_response_count + other.provider_response_count
-            ),
+            provider_response_count=(self.provider_response_count + other.provider_response_count),
             cost_sources=list(dict.fromkeys([*self.cost_sources, *other.cost_sources])),
             usage=usage,
             source_groups=[*self.source_groups, *other.source_groups],
@@ -1184,18 +1130,13 @@ def _restore_translation_unit(
             if (
                 not isinstance(group, list)
                 or not group
-                or any(
-                    isinstance(value, bool) or not isinstance(value, int)
-                    for value in group
-                )
+                or any(isinstance(value, bool) or not isinstance(value, int) for value in group)
             ):
                 return None
             source_groups.append(list(group))
         if [cue_id for group in source_groups for cue_id in group] != expected_indices:
             return None
-        positions_by_id = {
-            cue_id: position for position, cue_id in enumerate(expected_indices)
-        }
+        positions_by_id = {cue_id: position for position, cue_id in enumerate(expected_indices)}
         try:
             for group in source_groups:
                 _validate_passage_group(group, unit, positions_by_id)
@@ -1225,9 +1166,7 @@ def _restore_translation_unit(
         cost=cost,
         response_count=response_count,
         provider_response_count=response_count,
-        cost_sources=[
-            str(source) for source in raw.get("cost_sources", []) if str(source or "")
-        ],
+        cost_sources=[str(source) for source in raw.get("cost_sources", []) if str(source or "")],
         usage=dict(raw_usage) if isinstance(raw_usage, Mapping) else {},
         source_groups=source_groups,
     )
@@ -1250,11 +1189,7 @@ def _has_translation_descendant(
             indices = [int(value) for value in raw.get("original_indices", [])]
         except (AttributeError, TypeError, ValueError):
             continue
-        if (
-            indices
-            and len(indices) < len(expected)
-            and set(indices).issubset(expected_set)
-        ):
+        if indices and len(indices) < len(expected) and set(indices).issubset(expected_set):
             if logical_passages:
                 subunit = [item for item in unit if int(item["index"]) in set(indices)]
                 if key != translation_unit_key(subunit, logical_passages=True):
@@ -1282,12 +1217,8 @@ def translation_responses_to_srt(
         if explicit_groups is None:
             groups = [[int(original_index)] for original_index in indices]
         else:
-            if not isinstance(explicit_groups, list) or len(explicit_groups) != len(
-                translations
-            ):
-                raise ValueError(
-                    "Translation response source_groups must align with translations."
-                )
+            if not isinstance(explicit_groups, list) or len(explicit_groups) != len(translations):
+                raise ValueError("Translation response source_groups must align with translations.")
             groups = explicit_groups
         pairs = (
             zip(translations, groups, strict=True)
@@ -1303,29 +1234,21 @@ def translation_responses_to_srt(
                 or any(isinstance(value, bool) for value in group)
             ):
                 continue
-            originals = [
-                segments_by_index.get(int(original_index)) for original_index in group
-            ]
+            originals = [segments_by_index.get(int(original_index)) for original_index in group]
             if any(original is None for original in originals):
                 continue
-            valid_originals = [
-                original for original in originals if original is not None
-            ]
+            valid_originals = [original for original in originals if original is not None]
             if not valid_originals:
                 continue
             first_original = valid_originals[0]
             source_speaker = next(
                 (
                     str(
-                        (speaker_by_subtitle or {}).get(original.index)
-                        or original.speaker
-                        or ""
+                        (speaker_by_subtitle or {}).get(original.index) or original.speaker or ""
                     ).strip()
                     for original in valid_originals
                     if str(
-                        (speaker_by_subtitle or {}).get(original.index)
-                        or original.speaker
-                        or ""
+                        (speaker_by_subtitle or {}).get(original.index) or original.speaker or ""
                     ).strip()
                 ),
                 "",
@@ -1376,13 +1299,9 @@ def _translation_logical_passage_rows(
             else explicit_groups
         )
         if not isinstance(groups, list) or len(groups) != len(translations):
-            raise ValueError(
-                "Translation response source_groups must align with translations."
-            )
+            raise ValueError("Translation response source_groups must align with translations.")
         response_speakers = response.get("speakers", [])
-        for position, (translated_text, group) in enumerate(
-            zip(translations, groups, strict=True)
-        ):
+        for position, (translated_text, group) in enumerate(zip(translations, groups, strict=True)):
             text = str(translated_text or "").strip()
             if remove_marked_subtitles and text == "[REMOVE]":
                 continue
@@ -1395,30 +1314,23 @@ def _translation_logical_passage_rows(
             originals = [segments_by_index.get(int(value)) for value in group]
             if any(original is None for original in originals):
                 continue
-            valid_originals = [
-                original for original in originals if original is not None
-            ]
+            valid_originals = [original for original in originals if original is not None]
             if not valid_originals:
                 continue
             first = valid_originals[0]
             returned_speaker = (
                 str(response_speakers[position] or "").strip()
-                if isinstance(response_speakers, list)
-                and position < len(response_speakers)
+                if isinstance(response_speakers, list) and position < len(response_speakers)
                 else ""
             )
             source_speaker = next(
                 (
                     str(
-                        (speaker_by_subtitle or {}).get(original.index)
-                        or original.speaker
-                        or ""
+                        (speaker_by_subtitle or {}).get(original.index) or original.speaker or ""
                     ).strip()
                     for original in valid_originals
                     if str(
-                        (speaker_by_subtitle or {}).get(original.index)
-                        or original.speaker
-                        or ""
+                        (speaker_by_subtitle or {}).get(original.index) or original.speaker or ""
                     ).strip()
                 ),
                 "",
@@ -1459,17 +1371,11 @@ def translate_srt_content(
     source_language = translation_source_language(settings)
     target_language = str(settings.get("target_language") or "en")
     char_limit = int(
-        settings.get("char_limit")
-        or settings.get("llm_char")
-        or DEFAULT_LLM_CHAR_LIMIT
+        settings.get("char_limit") or settings.get("llm_char") or DEFAULT_LLM_CHAR_LIMIT
     )
     max_subtitles_per_call = max(
         1,
-        int(
-            settings.get("max_segments_per_batch")
-            or settings.get("max_subtitles_per_call")
-            or 40
-        ),
+        int(settings.get("max_segments_per_batch") or settings.get("max_subtitles_per_call") or 40),
     )
     use_context = bool(settings.get("context", True))
     try:
@@ -1497,20 +1403,14 @@ def translate_srt_content(
         )
         substantial_gap_ms = max(
             0,
-            int(
-                2000
-                if configured_gap is None or configured_gap == ""
-                else configured_gap
-            ),
+            int(2000 if configured_gap is None or configured_gap == "" else configured_gap),
         )
     except (TypeError, ValueError):
         substantial_gap_ms = 2000
     glossary_enabled = bool(settings.get("glossary_enabled", False))
     manual_glossary = normalize_glossary(settings.get("glossary")) if glossary_enabled else {}
     use_glossary = bool(glossary_enabled or glossary)
-    active_glossary = (
-        merge_glossaries(glossary, manual_glossary) if use_glossary else {}
-    )
+    active_glossary = merge_glossaries(glossary, manual_glossary) if use_glossary else {}
     try:
         workers = max(1, min(16, int(settings.get("llm_concurrent_calls") or 1)))
     except (TypeError, ValueError):
@@ -1613,14 +1513,10 @@ def translate_srt_content(
             if source_groups:
                 context_items = [
                     cue
-                    for translated_text, speaker in list(
-                        zip(translations, speakers, strict=True)
-                    )[-context_before:]
-                    if (
-                        cue := subtitle_boundary_cue(
-                            {"text": translated_text, "speaker": speaker}
-                        )
-                    )
+                    for translated_text, speaker in list(zip(translations, speakers, strict=True))[
+                        -context_before:
+                    ]
+                    if (cue := subtitle_boundary_cue({"text": translated_text, "speaker": speaker}))
                     is not None
                 ]
             else:
@@ -1629,11 +1525,7 @@ def translate_srt_content(
                     for _subtitle, translated_text, speaker in list(
                         zip(unit, translations, speakers, strict=True)
                     )[-context_before:]
-                    if (
-                        cue := subtitle_boundary_cue(
-                            {"text": translated_text, "speaker": speaker}
-                        )
-                    )
+                    if (cue := subtitle_boundary_cue({"text": translated_text, "speaker": speaker}))
                     is not None
                 ]
             return json.dumps(context_items, ensure_ascii=False)
@@ -1672,8 +1564,7 @@ def translate_srt_content(
                     speaker
                     for speaker in restored.speakers
                     if speaker
-                    and speaker.casefold()
-                    not in {known.casefold() for known in known_speakers}
+                    and speaker.casefold() not in {known.casefold() for known in known_speakers}
                 ]
                 if unknown_speakers:
                     raise ValueError(
@@ -1686,14 +1577,10 @@ def translate_srt_content(
                     restored.response_count += carried_metrics.response_count
                     restored.provider_response_count += carried_metrics.provider_response_count
                     restored.cost_sources = list(
-                        dict.fromkeys(
-                            [*carried_metrics.cost_sources, *restored.cost_sources]
-                        )
+                        dict.fromkeys([*carried_metrics.cost_sources, *restored.cost_sources])
                     )
                     for key, value in carried_metrics.usage.items():
-                        restored.usage[key] = int(restored.usage.get(key) or 0) + int(
-                            value or 0
-                        )
+                        restored.usage[key] = int(restored.usage.get(key) or 0) + int(value or 0)
                 report_unit_complete(unit, restored=True)
                 return restored
 
@@ -1845,12 +1732,9 @@ def translate_srt_content(
                         )
                         source_groups = []
                     if no_remove_subtitles and any(
-                        str(text or "").strip().upper() == "[REMOVE]"
-                        for text in translated_texts
+                        str(text or "").strip().upper() == "[REMOVE]" for text in translated_texts
                     ):
-                        raise ValueError(
-                            "subtitle removal is disabled for this translation"
-                        )
+                        raise ValueError("subtitle removal is disabled for this translation")
                 except ValueError as error:
                     last_error = error
                     if cut_off:
@@ -1868,22 +1752,16 @@ def translate_srt_content(
 
                 update_local_glossary(new_glossary)
                 if logical_passages:
-                    block_by_id = {
-                        int(subtitle["index"]): subtitle for subtitle in unit
-                    }
+                    block_by_id = {int(subtitle["index"]): subtitle for subtitle in unit}
                     speakers = [
                         returned_speaker
-                        or _source_speaker_for_group(
-                            source_groups[position], block_by_id
-                        )
+                        or _source_speaker_for_group(source_groups[position], block_by_id)
                         for position, returned_speaker in enumerate(returned_speakers)
                     ]
                 else:
                     speakers = [
                         returned_speaker or str(subtitle.get("speaker") or "").strip()
-                        for subtitle, returned_speaker in zip(
-                            unit, returned_speakers, strict=True
-                        )
+                        for subtitle, returned_speaker in zip(unit, returned_speakers, strict=True)
                     ]
                 context_response = context_for(
                     unit,
@@ -1921,9 +1799,7 @@ def translate_srt_content(
                         payload["source_groups"] = source_groups
                     with checkpoint_lock:
                         on_unit_completed(
-                            translation_unit_key(
-                                unit, logical_passages=logical_passages
-                            ),
+                            translation_unit_key(unit, logical_passages=logical_passages),
                             payload,
                         )
                 report_unit_complete(unit, restored=False)
@@ -2043,9 +1919,7 @@ def translate_srt_content(
             for future in futures:
                 future.cancel()
             executor.shutdown(wait=True, cancel_futures=True)
-            failures = (
-                future.exception() for future in futures if not future.cancelled()
-            )
+            failures = (future.exception() for future in futures if not future.cancelled())
             llm_handler.merge_failed_worker_usage(
                 error, [failure for failure in failures if failure is not None]
             )
@@ -2065,16 +1939,12 @@ def translate_srt_content(
     for response in translated_responses:
         response_speakers = response.get("speakers", [])
         for position, translated_text in enumerate(response.get("translation", [])):
-            if (
-                not str(translated_text or "").strip()
-                or str(translated_text).strip() == "[REMOVE]"
-            ):
+            if not str(translated_text or "").strip() or str(translated_text).strip() == "[REMOVE]":
                 continue
             output_index += 1
             speaker = (
                 str(response_speakers[position] or "").strip()
-                if isinstance(response_speakers, list)
-                and position < len(response_speakers)
+                if isinstance(response_speakers, list) and position < len(response_speakers)
                 else ""
             )
             if speaker:
@@ -2174,17 +2044,11 @@ def translate_srt_content_deepl(
     source_language = translation_source_language(settings)
     target_language = str(settings.get("target_language") or "en")
     char_limit = int(
-        settings.get("char_limit")
-        or settings.get("llm_char")
-        or DEFAULT_LLM_CHAR_LIMIT
+        settings.get("char_limit") or settings.get("llm_char") or DEFAULT_LLM_CHAR_LIMIT
     )
     max_subtitles_per_call = max(
         1,
-        int(
-            settings.get("max_segments_per_batch")
-            or settings.get("max_subtitles_per_call")
-            or 40
-        ),
+        int(settings.get("max_segments_per_batch") or settings.get("max_subtitles_per_call") or 40),
     )
     configured_gap = settings.get(
         "substantial_gap_ms",
@@ -2234,9 +2098,7 @@ def translate_srt_content_deepl(
             for output_index, segment in enumerate(source_segments, start=1)
             if (
                 speaker := str(
-                    (speaker_by_subtitle or {}).get(segment.index)
-                    or segment.speaker
-                    or ""
+                    (speaker_by_subtitle or {}).get(segment.index) or segment.speaker or ""
                 ).strip()
             )
         },
@@ -2272,10 +2134,7 @@ def translate_srt_file_deepl_with_result(
         srt_content = handle.read()
 
     resolved_auth_key = str(
-        auth_key
-        or settings.get("deepl_api_key")
-        or os.environ.get("DEEPL_API_KEY")
-        or ""
+        auth_key or settings.get("deepl_api_key") or os.environ.get("DEEPL_API_KEY") or ""
     ).strip()
     result = translate_srt_content_deepl(
         srt_content,

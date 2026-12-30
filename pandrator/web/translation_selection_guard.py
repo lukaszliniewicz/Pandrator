@@ -16,9 +16,7 @@ class TranslationMoved(Exception):
 
     def __init__(self, selected_translation: dict[str, Any] | None) -> None:
         self.details = {"selected_translation": selected_translation}
-        super().__init__(
-            "The branch's selected translation moved after the refresh preview."
-        )
+        super().__init__("The branch's selected translation moved after the refresh preview.")
 
 
 def require_selected_translation(

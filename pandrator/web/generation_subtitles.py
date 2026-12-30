@@ -48,9 +48,7 @@ def capture_display_subtitle_snapshot(
     session: Session, session_id: str, settings: dict[str, Any]
 ) -> dict[str, Any] | None:
     """Capture the chosen revision's display layer while the export is queued."""
-    text_source = validate_subtitle_text_source(
-        settings.get("subtitle_text_source", "current")
-    )
+    text_source = validate_subtitle_text_source(settings.get("subtitle_text_source", "current"))
     if text_source == "selected_artifact":
         return None
     run_id = str(settings.get("generation_run_id") or "").strip()
@@ -61,14 +59,10 @@ def capture_display_subtitle_snapshot(
             raise ValueError("The selected generation run is unavailable in this session.")
     if text_source == "generation_run":
         if run is None:
-            raise ValueError(
-                "Select a generation run to use its historical subtitle text."
-            )
+            raise ValueError("Select a generation run to use its historical subtitle text.")
         revision = session.get(GenerationPlanRevision, run.plan_revision_id)
     else:
-        plan = session.scalar(
-            select(GenerationPlan).where(GenerationPlan.session_id == session_id)
-        )
+        plan = session.scalar(select(GenerationPlan).where(GenerationPlan.session_id == session_id))
         revision = (
             session.get(GenerationPlanRevision, plan.active_revision_id)
             if plan is not None and plan.active_revision_id
@@ -105,12 +99,15 @@ def capture_display_subtitle_snapshot(
     if not rows:
         return None
     namespaces = {
-        str((row.speech_block_provenance_json or {}).get("source_reference_namespace")
-            or "subtitle_ordinal")
+        str(
+            (row.speech_block_provenance_json or {}).get("source_reference_namespace")
+            or "subtitle_ordinal"
+        )
         for row in rows
     }
     if len(namespaces) != 1 or next(iter(namespaces)) not in {
-        "subtitle_ordinal", "logical_passage_ordinal"
+        "subtitle_ordinal",
+        "logical_passage_ordinal",
     }:
         raise ValueError(
             "The speech revision mixes subtitle reference namespaces. "
@@ -155,10 +152,13 @@ def capture_display_subtitle_snapshot(
         "captions_exact": exact,
         # An edited caption is laid out with the lengths chosen for this export.
         **(
-            {"caption_layout": {
-                key: value for key, value in settings.items()
-                if key.startswith("subtitle_") or key == "language_defaults"
-            }}
+            {
+                "caption_layout": {
+                    key: value
+                    for key, value in settings.items()
+                    if key.startswith("subtitle_") or key == "language_defaults"
+                }
+            }
             if exact
             else {}
         ),
@@ -187,15 +187,21 @@ def _join_rows(rows: Iterable[str]) -> str:
 
 def _reference(value: object) -> int:
     if isinstance(value, bool):
-        raise ValueError("A reviewed subtitle row has a malformed source cue reference. Prepare a new speech plan before exporting.")
+        raise ValueError(
+            "A reviewed subtitle row has a malformed source cue reference. Prepare a new speech plan before exporting."
+        )
     if isinstance(value, int):
         result = value
     elif isinstance(value, str) and re.fullmatch(r"[0-9]+", value):
         result = int(value)
     else:
-        raise ValueError("A reviewed subtitle row has a malformed source cue reference. Prepare a new speech plan before exporting.")
+        raise ValueError(
+            "A reviewed subtitle row has a malformed source cue reference. Prepare a new speech plan before exporting."
+        )
     if result <= 0:
-        raise ValueError("A reviewed subtitle row has a nonpositive source cue reference. Prepare a new speech plan before exporting.")
+        raise ValueError(
+            "A reviewed subtitle row has a nonpositive source cue reference. Prepare a new speech plan before exporting."
+        )
     return result
 
 
@@ -214,7 +220,12 @@ def _validated_provenance_spans(
             return None
         reference = _reference(cue.get("reference"))
         spans = cue.get("display_spans") or []
-        if reference not in references or not isinstance(spans, list) or not spans or reference in seen:
+        if (
+            reference not in references
+            or not isinstance(spans, list)
+            or not spans
+            or reference in seen
+        ):
             return None
         pieces: list[str] = []
         for span in spans:
@@ -231,9 +242,7 @@ def _validated_provenance_spans(
             covered[start:end] = [True] * (end - start)
             pieces.append(display_text[start:end])
         texts[reference] = _join_rows(pieces)
-        if not texts[reference] or texts[reference] != str(
-            cue.get("display_text") or ""
-        ).strip():
+        if not texts[reference] or texts[reference] != str(cue.get("display_text") or "").strip():
             return None
         seen.add(reference)
     if seen != references or any(
@@ -245,9 +254,7 @@ def _validated_provenance_spans(
 
 
 # Scripts written without spaces between words, where a line break adds none.
-_UNSPACED = regex.compile(
-    r"[\p{Han}\p{Hiragana}\p{Katakana}\p{Thai}\u3000-\u303f\uff00-\uff60]"
-)
+_UNSPACED = regex.compile(r"[\p{Han}\p{Hiragana}\p{Katakana}\p{Thai}\u3000-\u303f\uff00-\uff60]")
 
 
 def _words_and_gaps(text: str) -> tuple[str, dict[int, bool]]:
@@ -298,26 +305,38 @@ def project_display_srt(source_srt: str, snapshot: dict[str, Any]) -> str:
     cues = parse_exact_srt(source_srt) if exact else parse_srt(source_srt)
     cue_by_index = {cue.index: cue for cue in cues}
     if len(cue_by_index) != len(cues):
-        raise ValueError("Subtitle cue numbers are ambiguous; renumber the source subtitles and export again.")
+        raise ValueError(
+            "Subtitle cue numbers are ambiguous; renumber the source subtitles and export again."
+        )
     rows = snapshot.get("segments")
     if not isinstance(rows, list):
-        raise ValueError("The queued display subtitle snapshot is malformed; submit the export again.")
+        raise ValueError(
+            "The queued display subtitle snapshot is malformed; submit the export again."
+        )
     prepared: list[tuple[int, str, bool, tuple[int, ...], dict[str, Any]]] = []
     for row in rows:
         if not isinstance(row, dict):
-            raise ValueError("The queued display subtitle snapshot is malformed; submit the export again.")
+            raise ValueError(
+                "The queued display subtitle snapshot is malformed; submit the export again."
+            )
         provenance = dict(row.get("provenance") or {})
         raw_refs = row.get("source_refs") or []
         if not isinstance(raw_refs, list):
-            raise ValueError("The queued subtitle source references are malformed; submit the export again.")
+            raise ValueError(
+                "The queued subtitle source references are malformed; submit the export again."
+            )
         refs = tuple(dict.fromkeys(_reference(value) for value in raw_refs))
         source_cues = provenance.get("source_cues") or []
         if not isinstance(source_cues, list):
-            raise ValueError("The queued subtitle provenance is malformed; submit the export again.")
+            raise ValueError(
+                "The queued subtitle provenance is malformed; submit the export again."
+            )
         provenance_refs = []
         for cue in source_cues:
             if not isinstance(cue, dict):
-                raise ValueError("The queued subtitle provenance is malformed; submit the export again.")
+                raise ValueError(
+                    "The queued subtitle provenance is malformed; submit the export again."
+                )
             provenance_refs.append(_reference(cue.get("reference")))
         if not refs:
             refs = tuple(dict.fromkeys(provenance_refs))
@@ -326,19 +345,25 @@ def project_display_srt(source_srt: str, snapshot: dict[str, Any]) -> str:
                 "A reviewed subtitle row has no usable source cue references. "
                 "Restore its source subtitles or prepare a new speech plan before exporting."
             )
-        prepared.append((
-            int(row.get("ordinal") or 0), str(row.get("text") or "").strip(),
-            bool(row.get("removed")), refs,
-            provenance,
-        ))
+        prepared.append(
+            (
+                int(row.get("ordinal") or 0),
+                str(row.get("text") or "").strip(),
+                bool(row.get("removed")),
+                refs,
+                provenance,
+            )
+        )
     prepared.sort(key=lambda item: item[0])
     # Connected rows sharing any source cue own one timing window. This also
     # handles splits without emitting the same original cue twice.
     groups: list[list[tuple[int, str, bool, tuple[int, ...], dict[str, Any]]]] = []
     for row in prepared:
-        overlapping = [group for group in groups if any(
-            set(row[3]).intersection(member[3]) for member in group
-        )]
+        overlapping = [
+            group
+            for group in groups
+            if any(set(row[3]).intersection(member[3]) for member in group)
+        ]
         if overlapping:
             primary = overlapping[0]
             primary.append(row)
@@ -358,9 +383,13 @@ def project_display_srt(source_srt: str, snapshot: dict[str, Any]) -> str:
             continue
         # Speech blocks join the lines of a caption. Approved captions nobody
         # reworded keep their own lines and times.
-        if exact and len(active) == len(group) and _same_words(
-            "\n".join(row[1] for row in active),
-            "\n".join(cue_by_index[ref].text for ref in sorted(refs)),
+        if (
+            exact
+            and len(active) == len(group)
+            and _same_words(
+                "\n".join(row[1] for row in active),
+                "\n".join(cue_by_index[ref].text for ref in sorted(refs)),
+            )
         ):
             replacements.extend(cue_by_index[ref] for ref in sorted(refs))
             continue
@@ -386,12 +415,12 @@ def project_display_srt(source_srt: str, snapshot: dict[str, Any]) -> str:
         windows = [cue_by_index[ref] for ref in refs]
         first = min(windows, key=lambda cue: cue.start_ms)
         cue = replace(
-            first, start_ms=min(cue.start_ms for cue in windows),
-            end_ms=max(cue.end_ms for cue in windows), text=text,
+            first,
+            start_ms=min(cue.start_ms for cue in windows),
+            end_ms=max(cue.end_ms for cue in windows),
+            text=text,
         )
-        replacements.append(
-            _lay_out_edited(cue, first, snapshot) if exact else cue
-        )
+        replacements.append(_lay_out_edited(cue, first, snapshot) if exact else cue)
     replacements.extend(cue for cue in cues if cue.index not in owned)
     replacements.sort(key=lambda cue: (cue.start_ms, cue.end_ms, cue.index))
     return (compose_exact_srt if exact else compose_srt)(replacements)
@@ -408,7 +437,9 @@ def derive_display_subtitle_artifact(
     if snapshot is None:
         return selected
     if not isinstance(snapshot, dict) or snapshot.get("version") != 1:
-        raise ValueError("The queued display subtitle snapshot is malformed; submit the export again.")
+        raise ValueError(
+            "The queued display subtitle snapshot is malformed; submit the export again."
+        )
     display_id = str(snapshot.get("display_artifact_id") or "")
     matched = [item for item in selected if item.id == display_id]
     if not matched:
@@ -428,12 +459,16 @@ def derive_display_subtitle_artifact(
     if namespace == "logical_passage_ordinal":
         source_srt = snapshot.get("logical_passage_srt")
         if not isinstance(source_srt, str) or not source_srt.strip():
-            raise ValueError("The queued logical subtitle timing is missing; submit the export again.")
+            raise ValueError(
+                "The queued logical subtitle timing is missing; submit the export again."
+            )
     elif namespace == "subtitle_ordinal":
         check_output_io(context)
         source_srt = source_path.read_text(encoding="utf-8-sig")
     else:
-        raise ValueError("The queued subtitle reference namespace is unsupported; submit the export again.")
+        raise ValueError(
+            "The queued subtitle reference namespace is unsupported; submit the export again."
+        )
     projected = project_display_srt(source_srt, snapshot)
     directory = context._session_dir(session_id) / "intermediates" / "subtitles"
     directory.mkdir(parents=True, exist_ok=True)
@@ -451,9 +486,14 @@ def derive_display_subtitle_artifact(
         **({"captions_exact": True} if captions_exact(original) else {}),
     }
     try:
-        derived = publish_output(context,
-            destination, kind="srt", role="generation_display_subtitles",
-            session_id=session_id, parent_ids=[original.id], metadata=metadata,
+        derived = publish_output(
+            context,
+            destination,
+            kind="srt",
+            role="generation_display_subtitles",
+            session_id=session_id,
+            parent_ids=[original.id],
+            metadata=metadata,
         )
     except Exception:
         destination.unlink(missing_ok=True)

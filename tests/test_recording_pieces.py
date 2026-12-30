@@ -192,9 +192,7 @@ def _engine(tmp_path: Path, monkeypatch, log: bytes | Exception):
 
 
 @pytest.mark.parametrize("engine", ["whisper", "parakeet"])
-def test_the_engine_is_given_the_pieces_and_nothing_that_undoes_them(
-    tmp_path, monkeypatch, engine
-):
+def test_the_engine_is_given_the_pieces_and_nothing_that_undoes_them(tmp_path, monkeypatch, engine):
     log = b"VAD segment 0: start = 0.50, end = 9.00\nVAD segment 1: start = 11.00, end = 20.00\n"
     transcribe, seen = _engine(tmp_path, monkeypatch, log)
     transcribe(engine)

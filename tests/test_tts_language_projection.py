@@ -102,11 +102,13 @@ def test_silero_native_catalogue_uses_model_languages_not_voice_locales():
         "models": ["v3_en"],
         "default_model": "v3_en",
     }
-    model_catalog = [{
-        "id": "v3_en",
-        "languages": [{"language_id": "en_US"}],
-        "status": {"installed": True},
-    }]
+    model_catalog = [
+        {
+            "id": "v3_en",
+            "languages": [{"language_id": "en_US"}],
+            "status": {"installed": True},
+        }
+    ]
     voices = [{"id": "fr_voice", "language": "fr", "accent": "French"}]
 
     with (
@@ -169,19 +171,15 @@ def test_elevenlabs_enrichment_marks_only_language_bearing_native_rows_live():
 
     assert models["eleven_multilingual_v2"]["discovery"] == "provider_live"
     assert models["eleven_multilingual_v2"]["language_coverage"] == "exact"
-    assert models["eleven_multilingual_v2"]["language_support"]["languages"] == [
-        "fr-fr"
-    ]
-    assert models["model-without-languages"]["language_support"]["coverage"] == (
-        "unknown"
-    )
+    assert models["eleven_multilingual_v2"]["language_support"]["languages"] == ["fr-fr"]
+    assert models["model-without-languages"]["language_support"]["coverage"] == ("unknown")
     prose_only = models["model-with-prose-only"]
     assert prose_only.get("discovery") != "provider_live"
     assert prose_only["language_support"]["coverage"] == "unknown"
     assert prose_only["supported_languages"] == []
-    compact_prose = {
-        item["id"]: item for item in _slim_model_catalog(service)
-    }["model-with-prose-only"]
+    compact_prose = {item["id"]: item for item in _slim_model_catalog(service)}[
+        "model-with-prose-only"
+    ]
     assert compact_prose["language_support"]["languages"] == []
     assert "languages" not in compact_prose
 

@@ -31,32 +31,77 @@ from pandrator_mcp.tools.generation_recast import (
 
 KEY = "recast:fixture:1"
 RUN = {
-    "id": "run-1", "session_id": "session/a", "job_id": "job-1", "status": "queued",
-    "plan_revision_id": "plan-1", "settings_snapshot": {"private": "omit"},
+    "id": "run-1",
+    "session_id": "session/a",
+    "job_id": "job-1",
+    "status": "queued",
+    "plan_revision_id": "plan-1",
+    "settings_snapshot": {"private": "omit"},
     "media": {"private": "omit"},
-    "audio_version": {"kind": "recast", "target_count": 2, "generated_count": 0,
-                      "selectors": [{"key": "narrator", "label": "Narrator"}],
-                      "before_available": True, "before_take_ids": {"private": "omit"}},
+    "audio_version": {
+        "kind": "recast",
+        "target_count": 2,
+        "generated_count": 0,
+        "selectors": [{"key": "narrator", "label": "Narrator"}],
+        "before_available": True,
+        "before_take_ids": {"private": "omit"},
+    },
 }
 
 
-@pytest.mark.parametrize("action,arguments,path,body,key", [
-    ("preview", {"session_id": "session/a", "selector_keys": None,
-                 "speech_plan_revision_id": None, "force": False, "include_missing": False},
-     "/api/v1/sessions/session%2Fa/generation-recast/preview",
-     {"selector_keys": None, "speech_plan_revision_id": None, "force": False,
-      "include_missing": False}, None),
-    ("recast", {"session_id": "session/a", "selector_keys": [],
-                "expected_selection_hash": "hash", "idempotency_key": KEY},
-     "/api/v1/sessions/session%2Fa/generation-recast",
-     {"selector_keys": [], "expected_selection_hash": "hash"}, KEY),
-    ("undo_preview", {"generation_run_id": "run/a"},
-     "/api/v1/generation-runs/run%2Fa/audio-version/undo-preview", {}, None),
-    ("undo", {"generation_run_id": "run/a", "expected_selection_hash": "hash",
-              "idempotency_key": KEY},
-     "/api/v1/generation-runs/run%2Fa/audio-version/undo",
-     {"expected_selection_hash": "hash"}, KEY),
-])
+@pytest.mark.parametrize(
+    "action,arguments,path,body,key",
+    [
+        (
+            "preview",
+            {
+                "session_id": "session/a",
+                "selector_keys": None,
+                "speech_plan_revision_id": None,
+                "force": False,
+                "include_missing": False,
+            },
+            "/api/v1/sessions/session%2Fa/generation-recast/preview",
+            {
+                "selector_keys": None,
+                "speech_plan_revision_id": None,
+                "force": False,
+                "include_missing": False,
+            },
+            None,
+        ),
+        (
+            "recast",
+            {
+                "session_id": "session/a",
+                "selector_keys": [],
+                "expected_selection_hash": "hash",
+                "idempotency_key": KEY,
+            },
+            "/api/v1/sessions/session%2Fa/generation-recast",
+            {"selector_keys": [], "expected_selection_hash": "hash"},
+            KEY,
+        ),
+        (
+            "undo_preview",
+            {"generation_run_id": "run/a"},
+            "/api/v1/generation-runs/run%2Fa/audio-version/undo-preview",
+            {},
+            None,
+        ),
+        (
+            "undo",
+            {
+                "generation_run_id": "run/a",
+                "expected_selection_hash": "hash",
+                "idempotency_key": KEY,
+            },
+            "/api/v1/generation-runs/run%2Fa/audio-version/undo",
+            {"expected_selection_hash": "hash"},
+            KEY,
+        ),
+    ],
+)
 def test_exact_allowlisted_post_routes_preserve_null_and_empty_selectors(
     action, arguments, path, body, key
 ):
@@ -65,8 +110,12 @@ def test_exact_allowlisted_post_routes_preserve_null_and_empty_selectors(
     client._request_json = Mock(return_value={"ok": True})
     assert client.generation_recast_request(action, arguments) == {"ok": True}
     client._request_json.assert_called_once_with(
-        path, method="POST", body=body, idempotency_key=key,
-        read_only_operation=action in {"preview", "undo_preview"}, maximum_body_bytes=512 * 1024,
+        path,
+        method="POST",
+        body=body,
+        idempotency_key=key,
+        read_only_operation=action in {"preview", "undo_preview"},
+        maximum_body_bytes=512 * 1024,
         request_timeout_seconds=60.0,
     )
     with pytest.raises(ValueError):
@@ -92,28 +141,61 @@ def _runtime(payload):
 
 def test_previews_keep_compact_metadata_and_bound_segments():
     preview = {
-        "speech_plan_revision_id": "plan-1", "selection_hash": "hash", "controls_revision": 4,
+        "speech_plan_revision_id": "plan-1",
+        "selection_hash": "hash",
+        "controls_revision": 4,
         "settings_summary": {"service": "test", "model": "model"},
-        "selectors": [{"key": "narrator", "label": "Narrator", "affected_count": 3,
-                       "changed_count": 2, "missing_count": 1, "unverified_count": 1,
-                       "overridden_count": 0, "error": None}],
-        "selected_keys": ["narrator"], "generate_count": 2, "keep_count": 4,
-        "missing_count": 1, "shared_segment_count": 1, "blocked_reason": None,
-        "segments": [{"id": str(i)} for i in range(80)], "settings_snapshot": {"omit": True},
+        "selectors": [
+            {
+                "key": "narrator",
+                "label": "Narrator",
+                "affected_count": 3,
+                "changed_count": 2,
+                "missing_count": 1,
+                "unverified_count": 1,
+                "overridden_count": 0,
+                "error": None,
+            }
+        ],
+        "selected_keys": ["narrator"],
+        "generate_count": 2,
+        "keep_count": 4,
+        "missing_count": 1,
+        "shared_segment_count": 1,
+        "blocked_reason": None,
+        "segments": [{"id": str(i)} for i in range(80)],
+        "settings_snapshot": {"omit": True},
     }
     runtime, application = _runtime(preview)
     outcome = preview_recast(runtime, PreviewRecastInput(session_id="session-1"))
-    assert outcome.result == {"schema_version": "1", **{
-        key: value for key, value in preview.items() if key not in {"segments", "settings_snapshot"}
-    }, "segments": preview["segments"][:50]}
+    assert outcome.result == {
+        "schema_version": "1",
+        **{
+            key: value
+            for key, value in preview.items()
+            if key not in {"segments", "settings_snapshot"}
+        },
+        "segments": preview["segments"][:50],
+    }
     assert application.generation_recast_request.call_args.args == (
-        "preview", {"session_id": "session-1", "selector_keys": None,
-                    "speech_plan_revision_id": None, "force": False, "include_missing": False}
+        "preview",
+        {
+            "session_id": "session-1",
+            "selector_keys": None,
+            "speech_plan_revision_id": None,
+            "force": False,
+            "include_missing": False,
+        },
     )
     assert not outcome.next_actions
 
-    undo_preview = {"generation_run_id": "run-1", "speech_plan_revision_id": "plan-1",
-                    "selection_hash": "hash", "restore_count": 2, "blocked_reason": None}
+    undo_preview = {
+        "generation_run_id": "run-1",
+        "speech_plan_revision_id": "plan-1",
+        "selection_hash": "hash",
+        "restore_count": 2,
+        "blocked_reason": None,
+    }
     runtime, _ = _runtime(undo_preview)
     outcome = preview_undo_recast(runtime, PreviewUndoRecastInput(generation_run_id="run-1"))
     assert outcome.result == {"schema_version": "1", **undo_preview}
@@ -121,10 +203,16 @@ def test_previews_keep_compact_metadata_and_bound_segments():
 
 def test_writes_return_compact_run_and_version_receipts_without_another_fetch():
     runtime, application = _runtime(RUN)
-    outcome = recast_voices(runtime, RecastVoicesInput(
-        session_id="session/a", selector_keys=["narrator"], expected_selection_hash="hash",
-        idempotency_key=KEY, include_missing=True,
-    ))
+    outcome = recast_voices(
+        runtime,
+        RecastVoicesInput(
+            session_id="session/a",
+            selector_keys=["narrator"],
+            expected_selection_hash="hash",
+            idempotency_key=KEY,
+            include_missing=True,
+        ),
+    )
     assert outcome.result["id"] == "run-1"
     assert outcome.result["application_link"] == "/sessions/session%2Fa/voice"
     assert outcome.result["audio_version"]["target_count"] == 2
@@ -136,9 +224,12 @@ def test_writes_return_compact_run_and_version_receipts_without_another_fetch():
     application.generation_recast_request.assert_called_once()
 
     runtime, application = _runtime({"run": RUN, "restored_count": 2})
-    outcome = undo_recast(runtime, UndoRecastInput(
-        generation_run_id="run-1", expected_selection_hash="undo-hash", idempotency_key=KEY
-    ))
+    outcome = undo_recast(
+        runtime,
+        UndoRecastInput(
+            generation_run_id="run-1", expected_selection_hash="undo-hash", idempotency_key=KEY
+        ),
+    )
     assert outcome.result["run"]["application_link"] == "/sessions/session%2Fa"
     assert outcome.result["restored_count"] == 2
     assert "settings_snapshot" not in outcome.result["run"]
@@ -146,12 +237,23 @@ def test_writes_return_compact_run_and_version_receipts_without_another_fetch():
     application.generation_recast_request.assert_called_once()
 
 
-@pytest.mark.parametrize("handler,arguments", [
-    (recast_voices, RecastVoicesInput(session_id="session-1", expected_selection_hash="hash",
-                                    idempotency_key=KEY)),
-    (undo_recast, UndoRecastInput(generation_run_id="run-1", expected_selection_hash="hash",
-                                idempotency_key=KEY)),
-])
+@pytest.mark.parametrize(
+    "handler,arguments",
+    [
+        (
+            recast_voices,
+            RecastVoicesInput(
+                session_id="session-1", expected_selection_hash="hash", idempotency_key=KEY
+            ),
+        ),
+        (
+            undo_recast,
+            UndoRecastInput(
+                generation_run_id="run-1", expected_selection_hash="hash", idempotency_key=KEY
+            ),
+        ),
+    ],
+)
 def test_api_conflicts_propagate_and_timeout_replay_preserves_exact_arguments(handler, arguments):
     runtime, application = _runtime({})
     conflict = PandratorMcpError("revision_conflict", "Selection changed.")
@@ -173,28 +275,44 @@ def test_historical_reads_and_assemblies_forward_side_and_keep_provenance(side):
     client._request_json = Mock(return_value={})
     client.list_generation_segments("session/a", generation_run_id="run-1", audio_version_side=side)
     assert client._request_json.call_args.kwargs["parameters"]["audio_version_side"] == side
-    client.create_output_assembly("session/a", generation_run_id="run-1", audio_version_side=side,
-                                  idempotency_key=KEY)
+    client.create_output_assembly(
+        "session/a", generation_run_id="run-1", audio_version_side=side, idempotency_key=KEY
+    )
     assert client._request_json.call_args.kwargs["body"] == {
-        "generation_run_id": "run-1", "audio_version_side": side
+        "generation_run_id": "run-1",
+        "audio_version_side": side,
     }
     application = Mock()
-    segment = {"id": "segment-1", "history_take_id": "take-before",
-               "takes": [{"id": "take-before", "rendered_voices": [{"scope": "narrator"}]}]}
+    segment = {
+        "id": "segment-1",
+        "history_take_id": "take-before",
+        "takes": [{"id": "take-before", "rendered_voices": [{"scope": "narrator"}]}],
+    }
     application.list_generation_segments.return_value = {"items": [segment]}
     application.create_output_assembly.return_value = {"id": "assembly-1", "status": "queued"}
     runtime = SimpleNamespace(require_application=lambda: application)
     for view in ("full", "compact"):
-        result = list_generation_segments(runtime, ListGenerationSegmentsInput(
-            session_id="session-1", generation_run_id="run-1", audio_version_side=side, view=view
-        ))
+        result = list_generation_segments(
+            runtime,
+            ListGenerationSegmentsInput(
+                session_id="session-1",
+                generation_run_id="run-1",
+                audio_version_side=side,
+                view=view,
+            ),
+        )
         assert result["items"][0]["history_take_id"] == "take-before"
         assert result["items"][0]["takes"][0]["rendered_voices"] == [{"scope": "narrator"}]
         assert application.list_generation_segments.call_args.kwargs["audio_version_side"] == side
-    outcome = assemble_generation_run(runtime, AssembleGenerationRunInput(
-        session_id="session-1", generation_run_id="run-1", audio_version_side=side,
-        idempotency_key=KEY
-    ))
+    outcome = assemble_generation_run(
+        runtime,
+        AssembleGenerationRunInput(
+            session_id="session-1",
+            generation_run_id="run-1",
+            audio_version_side=side,
+            idempotency_key=KEY,
+        ),
+    )
     assert application.create_output_assembly.call_args.kwargs["audio_version_side"] == side
     assert outcome.result["audio_version_side"] == side
 
@@ -207,7 +325,9 @@ def test_portable_inputs_reject_bad_guards_and_preserve_null_defaults():
     with pytest.raises(ValidationError):
         RecastVoicesInput(session_id="s", expected_selection_hash="", idempotency_key=KEY)
     with pytest.raises(ValidationError):
-        UndoRecastInput(generation_run_id="r", expected_selection_hash="hash", idempotency_key="bad")
+        UndoRecastInput(
+            generation_run_id="r", expected_selection_hash="hash", idempotency_key="bad"
+        )
     with pytest.raises(ValidationError):
         ListGenerationSegmentsInput(session_id="s", audio_version_side="invalid")
 
@@ -225,7 +345,9 @@ def test_export_variant_forwards_explicit_and_default_version_side(side, audio_m
     runtime = SimpleNamespace(require_application=lambda: application)
     # Plans come back in the compact summary view unless view="full" is asked for.
     assert plan_export_variant(runtime, PlanExportVariantInput(**arguments)).result == {
-        "id": "plan-1", "view": "summary", "omitted": []
+        "id": "plan-1",
+        "view": "summary",
+        "omitted": [],
     }
     expected_output = {
         "generation_run_id": "run-1",
@@ -249,9 +371,7 @@ def test_export_variant_forwards_explicit_and_default_version_side(side, audio_m
 def test_export_variant_audio_mode_is_optional_and_defaults_to_none():
     assert PlanExportVariantInput(session_id="session-1").audio_mode is None
     for value in ("preserve", "mixed", "dubbing_only"):
-        assert PlanExportVariantInput(
-            session_id="session-1", audio_mode=value
-        ).audio_mode == value
+        assert PlanExportVariantInput(session_id="session-1", audio_mode=value).audio_mode == value
     with pytest.raises(ValidationError):
         PlanExportVariantInput(session_id="session-1", audio_mode="dubbed")
 
@@ -289,7 +409,10 @@ def test_native_export_selector_omission_and_explicit_choices():
                 schema = tools[name].input_schema["properties"]["subtitle_selection"]
                 assert schema["default"] is None
                 assert next(branch["enum"] for branch in schema["anyOf"] if "enum" in branch) == [
-                    "auto", "source", "translation", "dual"
+                    "auto",
+                    "source",
+                    "translation",
+                    "dual",
                 ]
                 for selection in (None, "auto", "source", "translation", "dual"):
                     arguments = {"session_id": "session/a", "response_mode": "structured"}
@@ -300,9 +423,13 @@ def test_native_export_selector_omission_and_explicit_choices():
                     result = await client.call_tool(name, arguments)
                     assert not result.is_error
                     if "orchestrated" in name:
-                        output = result.structured_content["result"]["phases"][0]["arguments"]["overrides"]["output"]
+                        output = result.structured_content["result"]["phases"][0]["arguments"][
+                            "overrides"
+                        ]["output"]
                     else:
-                        output = application.create_workflow_plan.call_args.kwargs["overrides"]["output"]
+                        output = application.create_workflow_plan.call_args.kwargs["overrides"][
+                            "output"
+                        ]
                     if selection is None:
                         assert "subtitle_selection" not in output
                     else:

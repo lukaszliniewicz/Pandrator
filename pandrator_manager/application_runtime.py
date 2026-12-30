@@ -97,17 +97,14 @@ class ApplicationRuntime:
         self.manager_exposure = manager_exposure
         self.exposure = exposure or EndpointExposure(port=8097)
         self.environment = environment
-        self.shutdown_event = (
-            shutdown_event if shutdown_event is not None else threading.Event()
-        )
+        self.shutdown_event = shutdown_event if shutdown_event is not None else threading.Event()
 
     @contextmanager
     def lifecycle(self, action: str):
         if not self.application.lifecycle_lock.acquire(blocking=False):
             raise ManagerError(
                 "maintenance_in_progress",
-                "Manager maintenance is active; retry the runtime action "
-                "after it completes.",
+                "Manager maintenance is active; retry the runtime action after it completes.",
                 {"action": action},
                 409,
             )
@@ -120,8 +117,7 @@ class ApplicationRuntime:
                 operation = active[0]
                 raise ManagerError(
                     "maintenance_in_progress",
-                    "Manager maintenance is active; retry the runtime "
-                    "action after it completes.",
+                    "Manager maintenance is active; retry the runtime action after it completes.",
                     {
                         "action": action,
                         "active_operation_id": operation.id,
@@ -144,9 +140,7 @@ class ApplicationRuntime:
                 stoppable=stoppable,
             )
         except CancellationRequested as error:
-            raise RuntimeError(
-                "It was stopped before it had finished starting."
-            ) from error
+            raise RuntimeError("It was stopped before it had finished starting.") from error
 
     def emit_application_event(
         self,
@@ -186,11 +180,7 @@ class ApplicationRuntime:
         api_service = services.get(PANDRATOR_API_SERVICE)
         mcp_service = services.get(PANDRATOR_MCP_SERVICE)
         worker_services = [services[key] for key in PANDRATOR_WORKER_SERVICES if key in services]
-        state = (
-            str(component["inspection"]["state"])
-            if component is not None
-            else "absent"
-        )
+        state = str(component["inspection"]["state"]) if component is not None else "absent"
         installed = state in {"present", "degraded"}
         api_running = bool(api_service and api_service.process)
         worker_running = any(service.process is not None for service in worker_services)
@@ -287,21 +277,18 @@ class ApplicationRuntime:
             },
         )
 
-    def stop_launched_from_old_configuration(
-        self, selected: Collection[str]
-    ) -> list[str]:
-        if not {PANDRATOR_API_SERVICE, *PANDRATOR_WORKER_SERVICES}.intersection(
-            selected
-        ):
+    def stop_launched_from_old_configuration(self, selected: Collection[str]) -> list[str]:
+        if not {PANDRATOR_API_SERVICE, *PANDRATOR_WORKER_SERVICES}.intersection(selected):
             return []
         running = {
             service.id
             for service in self.supervisor.snapshot()
-            if service.process is not None
-            and service.id in PANDRATOR_SERVICE_STOP_ORDER
+            if service.process is not None and service.id in PANDRATOR_SERVICE_STOP_ORDER
         }
         current = {spec.service_id: spec for spec in self.runtime_specs()}
-        if all(self.supervisor.spec(service_id) == current.get(service_id) for service_id in running):
+        if all(
+            self.supervisor.spec(service_id) == current.get(service_id) for service_id in running
+        ):
             return []
         for service_id in PANDRATOR_SERVICE_STOP_ORDER:
             if service_id not in running:
@@ -330,12 +317,9 @@ class ApplicationRuntime:
         active = {
             service.id
             for service in self.supervisor.snapshot()
-            if service.process is not None
-            and service.id in application_service_ids
+            if service.process is not None and service.id in application_service_ids
         }
-        if active.intersection(
-            {PANDRATOR_API_SERVICE, *PANDRATOR_WORKER_SERVICES}
-        ):
+        if active.intersection({PANDRATOR_API_SERVICE, *PANDRATOR_WORKER_SERVICES}):
             return
         if PANDRATOR_MCP_SERVICE in active:
             self.supervisor.stop(PANDRATOR_MCP_SERVICE)
@@ -348,8 +332,7 @@ class ApplicationRuntime:
         if missing:
             raise ManagerError(
                 "application_runtime_missing",
-                "Pandrator's private runtime is missing. Review a Pandrator "
-                "repair to restore it.",
+                "Pandrator's private runtime is missing. Review a Pandrator repair to restore it.",
                 {"missing": missing},
                 409,
             )
@@ -504,9 +487,7 @@ class ApplicationRuntime:
                 if response.status_code in {404, 405}:
                     response = session.post(
                         f"{endpoint}/api/v1/auth/manager-bootstrap",
-                        headers={
-                            "Authorization": f"Bearer {self.client_secret}"
-                        },
+                        headers={"Authorization": f"Bearer {self.client_secret}"},
                         timeout=(3, 10),
                     )
             except requests.RequestException as error:
@@ -518,8 +499,7 @@ class ApplicationRuntime:
                 if not self.snapshot()["running"]:
                     raise ManagerError(
                         "application_changing",
-                        "Pandrator is being updated or stopped at the moment. "
-                        "Try again shortly.",
+                        "Pandrator is being updated or stopped at the moment. Try again shortly.",
                         http_status=409,
                     ) from error
                 raise ManagerError(
@@ -555,14 +535,11 @@ class ApplicationRuntime:
                 )
             ) as connection:
                 table = connection.execute(
-                    "SELECT 1 FROM sqlite_master "
-                    "WHERE type='table' AND name='owner_account'"
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='owner_account'"
                 ).fetchone()
                 if table is None:
                     return False
-                row = connection.execute(
-                    "SELECT COUNT(*) FROM owner_account"
-                ).fetchone()
+                row = connection.execute("SELECT COUNT(*) FROM owner_account").fetchone()
                 return bool(row and int(row[0]) > 0)
         except (OSError, sqlite3.Error, ValueError):
             return False
@@ -588,9 +565,7 @@ class ApplicationRuntime:
                     self.exposure.port or 8097
                 ),
                 "remote_enabled": self.exposure.remote_enabled,
-                "owner_authentication_initialized": (
-                    self.owner_authentication_initialized()
-                ),
+                "owner_authentication_initialized": (self.owner_authentication_initialized()),
             },
         }
 
@@ -610,8 +585,7 @@ class ApplicationRuntime:
         except ValueError as error:
             raise ManagerError(
                 "application_runtime_invalid",
-                "Pandrator's private runtime does not expose its authentication "
-                "command.",
+                "Pandrator's private runtime does not expose its authentication command.",
                 http_status=409,
             ) from error
         arguments = (
@@ -621,9 +595,7 @@ class ApplicationRuntime:
             *(("--replace",) if replace else ()),
         )
         try:
-            CommandRunner(
-                base_environment=self.application.context.environment
-            ).run(
+            CommandRunner(base_environment=self.application.context.environment).run(
                 CommandSpec(
                     argv=(api_spec.executable, *arguments),
                     cwd=Path(api_spec.cwd) if api_spec.cwd else None,
@@ -644,15 +616,9 @@ class ApplicationRuntime:
 
     def running_application_services(self) -> list[str]:
         running = {
-            service.id
-            for service in self.supervisor.snapshot()
-            if service.process is not None
+            service.id for service in self.supervisor.snapshot() if service.process is not None
         }
-        return [
-            service_id
-            for service_id in PANDRATOR_SERVICE_START_ORDER
-            if service_id in running
-        ]
+        return [service_id for service_id in PANDRATOR_SERVICE_START_ORDER if service_id in running]
 
     def start_again(self, service_ids: list[str]) -> None:
         for service_id in service_ids:
@@ -710,15 +676,10 @@ class ApplicationRuntime:
         if exposure.remote_enabled and not initialized and not owner_password:
             raise ManagerError(
                 "owner_password_required",
-                "Choose an owner password before exposing Pandrator to other "
-                "devices.",
+                "Choose an owner password before exposing Pandrator to other devices.",
                 http_status=422,
             )
-        if (
-            owner_password
-            and not secure_transport
-            and not is_loopback(remote_addr)
-        ):
+        if owner_password and not secure_transport and not is_loopback(remote_addr):
             raise ManagerError(
                 "secure_transport_required",
                 "Set the owner password locally or through HTTPS; it must not "
@@ -761,9 +722,7 @@ class ApplicationRuntime:
                 try:
                     self.stop()
                 except Exception as error:
-                    logging.exception(
-                        "Could not stop Pandrator after a failed network change"
-                    )
+                    logging.exception("Could not stop Pandrator after a failed network change")
                     if PANDRATOR_API_SERVICE in self.running_application_services():
                         raise ManagerError(
                             "network_change_incomplete",
@@ -783,9 +742,7 @@ class ApplicationRuntime:
                     ),
                 )
             except Exception:
-                logging.exception(
-                    "Could not restore the previous network configuration"
-                )
+                logging.exception("Could not restore the previous network configuration")
             specs_restored = True
             if application_installed:
                 try:
@@ -795,9 +752,7 @@ class ApplicationRuntime:
                             self.supervisor.replace_spec(specification)
                 except Exception:
                     specs_restored = False
-                    logging.exception(
-                        "Could not restore the previous Pandrator network spec"
-                    )
+                    logging.exception("Could not restore the previous Pandrator network spec")
             restarted = False
             if was_running and specs_restored:
                 try:

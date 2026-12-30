@@ -91,7 +91,9 @@ class SourceCleaningTests(unittest.TestCase):
         return epub_path
 
     def test_pipeline_uses_exact_per_phase_turn_limits(self):
-        document = build_source_document_from_text("Title\nChapter One\nNarration.", filename="sample.pdf")
+        document = build_source_document_from_text(
+            "Title\nChapter One\nNarration.", filename="sample.pdf"
+        )
         limits = {
             "metadata": 2,
             "navigation": 3,
@@ -106,7 +108,11 @@ class SourceCleaningTests(unittest.TestCase):
                 "block_ids": [document.blocks[0].block_id],
                 "reason": "deterministic cleanup",
             },
-            {"op": "mark_chapter", "block_id": document.blocks[1].block_id, "reason": "deterministic candidate"},
+            {
+                "op": "mark_chapter",
+                "block_id": document.blocks[1].block_id,
+                "reason": "deterministic candidate",
+            },
         ]
 
         with patch(
@@ -129,26 +135,29 @@ class SourceCleaningTests(unittest.TestCase):
             )
 
         configured_limits = [
-            call.kwargs["config"].max_iterations
-            for call in run_agent.call_args_list
+            call.kwargs["config"].max_iterations for call in run_agent.call_args_list
         ]
         configured_baselines = [
-            call.kwargs["config"].baseline_operations
-            for call in run_agent.call_args_list
+            call.kwargs["config"].baseline_operations for call in run_agent.call_args_list
         ]
         self.assertEqual(configured_limits, [limits[name] for name in PHASE_ORDER])
         self.assertTrue(
-            all(not hasattr(call.kwargs["config"], "temperature") for call in run_agent.call_args_list)
-        )
-        self.assertTrue(
-            all(not hasattr(call.kwargs["config"], "max_tokens") for call in run_agent.call_args_list)
-        )
-        self.assertEqual(configured_baselines, [[] for _ in PHASE_ORDER[:-1]] + [baseline_operations])
-        self.assertTrue(
             all(
-                "Title" not in call.args[0].plain_text()
+                not hasattr(call.kwargs["config"], "temperature")
                 for call in run_agent.call_args_list
             )
+        )
+        self.assertTrue(
+            all(
+                not hasattr(call.kwargs["config"], "max_tokens")
+                for call in run_agent.call_args_list
+            )
+        )
+        self.assertEqual(
+            configured_baselines, [[] for _ in PHASE_ORDER[:-1]] + [baseline_operations]
+        )
+        self.assertTrue(
+            all("Title" not in call.args[0].plain_text() for call in run_agent.call_args_list)
         )
         self.assertEqual(
             [phase.max_iterations for phase in result.phases],
@@ -180,9 +189,7 @@ class SourceCleaningTests(unittest.TestCase):
         self.assertNotIn("[[Chapter]]", document.blocks[0].text)
         source_inspection = document.attributes["epub_source_inspection_document"]
         self.assertEqual("epub", source_inspection["source_type"])
-        self.assertTrue(
-            any(block.get("raw_markup") for block in source_inspection["blocks"])
-        )
+        self.assertTrue(any(block.get("raw_markup") for block in source_inspection["blocks"]))
         self.assertNotIn(
             "[[Chapter]]",
             apply_cleaning_operations(
@@ -198,9 +205,7 @@ class SourceCleaningTests(unittest.TestCase):
         )
         self.assertEqual(document.language, "pl")
         self.assertTrue(document.metadata_candidates.get("title"))
-        self.assertTrue(
-            document.attributes["epub_baseline"]["raw_markup_tools_available"]
-        )
+        self.assertTrue(document.attributes["epub_baseline"]["raw_markup_tools_available"])
 
     def test_destructive_phase_requires_inspection_before_finishing(self):
         document = build_source_document_from_text(
@@ -293,7 +298,9 @@ class SourceCleaningTests(unittest.TestCase):
         book.add_item(chapter)
         book.add_item(epub.EpubNcx())
         book.add_item(epub.EpubNav())
-        book.toc = [epub.Link("body.xhtml", "本文", "body"),]
+        book.toc = [
+            epub.Link("body.xhtml", "本文", "body"),
+        ]
         book.spine = ["nav", chapter]
 
         epub.write_epub(epub_path, book)
@@ -329,7 +336,9 @@ class SourceCleaningTests(unittest.TestCase):
         book.add_item(chapter)
         book.add_item(epub.EpubNcx())
         book.add_item(epub.EpubNav())
-        book.toc = [epub.Link("opening.xhtml", "Opening", "opening"),]
+        book.toc = [
+            epub.Link("opening.xhtml", "Opening", "opening"),
+        ]
         book.spine = ["nav", chapter]
 
         epub.write_epub(epub_path, book)
@@ -368,7 +377,9 @@ class SourceCleaningTests(unittest.TestCase):
 
         # A real book is much longer than its contents list; the body must be too,
         # or deleting the whole list would take more than half of the remaining text.
-        body_filler = " ".join(["The river kept its own slow time between the mill and the bridge."] * 10)
+        body_filler = " ".join(
+            ["The river kept its own slow time between the mill and the bridge."] * 10
+        )
         chapter = epub.EpubHtml(title="Body", file_name="body.xhtml", lang="en")
         chapter.content = f"""
         <html>
@@ -437,7 +448,9 @@ class SourceCleaningTests(unittest.TestCase):
         book.add_item(body)
         book.add_item(epub.EpubNcx())
         book.add_item(epub.EpubNav())
-        book.toc = [epub.Link("body.xhtml", "Chapter One", "chapter-one"),]
+        book.toc = [
+            epub.Link("body.xhtml", "Chapter One", "chapter-one"),
+        ]
         book.spine = ["nav", body]
 
         epub.write_epub(epub_path, book)
@@ -483,7 +496,7 @@ class SourceCleaningTests(unittest.TestCase):
             invented orchard, its changing paths, and the work planned for spring.</p>
             <p>Their conversation continued through breakfast because each careful
             observation affected the next experiment and deserved a complete record.</p>
-            {''.join(links)}
+            {"".join(links)}
             <p>This substantial prose remains part of the chapter even though the
             reference list above links densely to many later documents in the spine.</p>
             <p>When evening arrived, the gardeners closed the ledger and left the
@@ -540,7 +553,9 @@ class SourceCleaningTests(unittest.TestCase):
         book.add_item(body)
         book.add_item(epub.EpubNcx())
         book.add_item(epub.EpubNav())
-        book.toc = [epub.Link("body.xhtml", "Chapter One", "chapter-one"),]
+        book.toc = [
+            epub.Link("body.xhtml", "Chapter One", "chapter-one"),
+        ]
         book.spine = ["nav", body]
 
         epub.write_epub(epub_path, book)
@@ -556,18 +571,16 @@ class SourceCleaningTests(unittest.TestCase):
 
         body = epub.EpubHtml(title="Body", file_name="body.xhtml", lang="en")
         if kind == "image_only":
-            body.content = (
-                '<html><body><img src="page-001.jpg" alt="" /></body></html>'
-            )
+            body.content = '<html><body><img src="page-001.jpg" alt="" /></body></html>'
         elif kind == "parser_empty":
-            body.content = "<html><body><font>" + (
-                "Invented readable source text remains outside recognized block tags. "
-                * 8
-            ) + "</font></body></html>"
+            body.content = (
+                "<html><body><font>"
+                + ("Invented readable source text remains outside recognized block tags. " * 8)
+                + "</font></body></html>"
+            )
         elif kind == "encrypted":
             body.content = (
-                "<html><body><p>This placeholder is replaced by opaque bytes.</p>"
-                "</body></html>"
+                "<html><body><p>This placeholder is replaced by opaque bytes.</p></body></html>"
             )
         elif kind == "empty":
             body.content = "<html><body><span></span></body></html>"
@@ -577,22 +590,20 @@ class SourceCleaningTests(unittest.TestCase):
         book.add_item(body)
         book.add_item(epub.EpubNcx())
         book.add_item(epub.EpubNav())
-        book.toc = [epub.Link("body.xhtml", "Body", "body"),]
+        book.toc = [
+            epub.Link("body.xhtml", "Body", "body"),
+        ]
         book.spine = ["nav", body]
         epub.write_epub(epub_path, book)
 
         if kind == "encrypted":
             rewritten_path = f"{epub_path}.rewritten"
             with zipfile.ZipFile(epub_path, "r") as source:
-                entries = [
-                    (info, source.read(info.filename))
-                    for info in source.infolist()
-                ]
+                entries = [(info, source.read(info.filename)) for info in source.infolist()]
             body_name = next(
                 info.filename
                 for info, _data in entries
-                if info.filename.endswith("/body.xhtml")
-                or info.filename == "body.xhtml"
+                if info.filename.endswith("/body.xhtml") or info.filename == "body.xhtml"
             )
             encryption_xml = f"""<?xml version="1.0" encoding="UTF-8"?>
             <encryption xmlns="urn:oasis:names:tc:opendocument:xmlns:container"
@@ -664,27 +675,19 @@ class SourceCleaningTests(unittest.TestCase):
         body.content = """
         <html><body><h1>Chapter One</h1><p>Invented narrative prose.</p></body></html>
         """
-        note_start = epub.EpubHtml(
-            title="ENDNOTES", file_name="notes-start.xhtml", lang="en"
-        )
+        note_start = epub.EpubHtml(title="ENDNOTES", file_name="notes-start.xhtml", lang="en")
         note_start.content = """
         <html><body><p>ENDNOTES</p><p>Notes are grouped by source chapter.</p></body></html>
         """
-        note_one = epub.EpubHtml(
-            title="Note Chapter I", file_name="notes-01.xhtml", lang="en"
-        )
+        note_one = epub.EpubHtml(title="Note Chapter I", file_name="notes-01.xhtml", lang="en")
         note_one.content = """
         <html><body><p class="chapter">Chapter I</p><p>1. Invented note one.</p></body></html>
         """
-        note_two = epub.EpubHtml(
-            title="Note Chapter II", file_name="notes-02.xhtml", lang="en"
-        )
+        note_two = epub.EpubHtml(title="Note Chapter II", file_name="notes-02.xhtml", lang="en")
         note_two.content = """
         <html><body><p class="chapter">Chapter II</p><p>2. Invented note two.</p></body></html>
         """
-        further = epub.EpubHtml(
-            title="Further Reading", file_name="further.xhtml", lang="en"
-        )
+        further = epub.EpubHtml(title="Further Reading", file_name="further.xhtml", lang="en")
         further.content = """
         <html><body><h1>Further Reading</h1><p>Invented bibliography prose.</p></body></html>
         """
@@ -780,7 +783,11 @@ class SourceCleaningTests(unittest.TestCase):
         book.add_item(epub.EpubNcx())
         book.add_item(epub.EpubNav())
         book.toc = [
-            epub.Link("body.xhtml#edition-note", "There are several editions of this ebook in the Project Gutenberg collection.", "edition-note"),
+            epub.Link(
+                "body.xhtml#edition-note",
+                "There are several editions of this ebook in the Project Gutenberg collection.",
+                "edition-note",
+            ),
             epub.Link("body.xhtml#titlepage", "A Christmas Carol", "titlepage"),
             epub.Link("body.xhtml#intro", "INTRODUCTION", "intro"),
             epub.Link("body.xhtml#contents", "CONTENTS", "contents"),
@@ -822,7 +829,9 @@ class SourceCleaningTests(unittest.TestCase):
         book.add_item(body)
         book.add_item(epub.EpubNcx())
         book.add_item(epub.EpubNav())
-        book.toc = [epub.Link("body.xhtml#chapter-1", "Chapter One", "chapter-one"),]
+        book.toc = [
+            epub.Link("body.xhtml#chapter-1", "Chapter One", "chapter-one"),
+        ]
         book.spine = ["nav", body]
 
         epub.write_epub(epub_path, book)
@@ -912,7 +921,9 @@ class SourceCleaningTests(unittest.TestCase):
             epub.Link("body.xhtml#chapter-1-title", "Signals and Structure", "chapter-one"),
             epub.Link("body.xhtml#chapter-1-section-1", "A nested section", "chapter-one-section"),
             epub.Link("body.xhtml#chapter-2-title", "The Next Signal", "chapter-two"),
-            epub.Link("body.xhtml#chapter-2-section-1", "Another nested section", "chapter-two-section"),
+            epub.Link(
+                "body.xhtml#chapter-2-section-1", "Another nested section", "chapter-two-section"
+            ),
         ]
         book.spine = ["nav", toc, body]
 
@@ -930,9 +941,17 @@ class SourceCleaningTests(unittest.TestCase):
         documents = []
         for file_name, heading, prose in (
             ("preface.xhtml", "Preface", "This preface explains how the book came to be written."),
-            ("introduction.xhtml", "Introduction", "This introduction gives the listener essential context."),
+            (
+                "introduction.xhtml",
+                "Introduction",
+                "This introduction gives the listener essential context.",
+            ),
             ("chapter.xhtml", "Chapter One", "The narrative chapter begins with a real event."),
-            ("acknowledgements.xhtml", "Acknowledgements", "The author thanks the people who supported the work."),
+            (
+                "acknowledgements.xhtml",
+                "Acknowledgements",
+                "The author thanks the people who supported the work.",
+            ),
         ):
             document = epub.EpubHtml(title=heading, file_name=file_name, lang="en")
             document.content = f"<html><body><h1>{heading}</h1><p>{prose}</p></body></html>"
@@ -941,7 +960,10 @@ class SourceCleaningTests(unittest.TestCase):
 
         book.add_item(epub.EpubNcx())
         book.add_item(epub.EpubNav())
-        book.toc = list(epub.Link(document.file_name, document.title, document.file_name) for document in documents)
+        book.toc = list(
+            epub.Link(document.file_name, document.title, document.file_name)
+            for document in documents
+        )
         book.spine = ["nav", *documents]
         epub.write_epub(epub_path, book)
         return epub_path
@@ -994,15 +1016,19 @@ class SourceCleaningTests(unittest.TestCase):
         book.set_language("en")
 
         body = epub.EpubHtml(title="Recipe One", file_name="recipe.xhtml", lang="en")
-        body.content = "<html><body><div id=\"recipe-one\"><img src=\"recipe.jpg\" /></div></body></html>"
+        body.content = (
+            '<html><body><div id="recipe-one"><img src="recipe.jpg" /></div></body></html>'
+        )
         toc = epub.EpubHtml(title="Contents", file_name="toc.xhtml", lang="en")
-        toc.content = "<html><body><nav id=\"toc\"><a href=\"recipe.xhtml#recipe-one\">Recipe One</a></nav></body></html>"
+        toc.content = '<html><body><nav id="toc"><a href="recipe.xhtml#recipe-one">Recipe One</a></nav></body></html>'
 
         book.add_item(body)
         book.add_item(toc)
         book.add_item(epub.EpubNcx())
         book.add_item(epub.EpubNav())
-        book.toc = [epub.Link("recipe.xhtml#recipe-one", "Recipe One", "recipe-one"),]
+        book.toc = [
+            epub.Link("recipe.xhtml#recipe-one", "Recipe One", "recipe-one"),
+        ]
         book.spine = ["nav", toc, body]
         epub.write_epub(epub_path, book)
         return epub_path
@@ -1032,17 +1058,17 @@ class SourceCleaningTests(unittest.TestCase):
         markup = tools.get_epub_markup_for_text("Rozdzial pierwszy")
         self.assertEqual(markup["match_count"], 2)
         occurrence_markups = [
-            tools.get_epub_markup_for_text("Rozdzial pierwszy", occurrence=occurrence)["target"]["raw_markup"]
+            tools.get_epub_markup_for_text("Rozdzial pierwszy", occurrence=occurrence)["target"][
+                "raw_markup"
+            ]
             for occurrence in range(1, markup["match_count"] + 1)
         ]
-        self.assertTrue(any("class=\"x7\"" in raw_markup for raw_markup in occurrence_markups))
+        self.assertTrue(any('class="x7"' in raw_markup for raw_markup in occurrence_markups))
 
     def test_epub_index_uses_spine_reading_order_before_manifest_order(self):
         document = build_epub_source_document(self._write_out_of_order_manifest_epub_fixture())
         narrative_blocks = [
-            block.text
-            for block in document.blocks
-            if "reading order" in block.text
+            block.text for block in document.blocks if "reading order" in block.text
         ]
 
         self.assertEqual(
@@ -1060,7 +1086,9 @@ class SourceCleaningTests(unittest.TestCase):
 
         self.assertEqual(overview["heading_tag_count"], 0)
         self.assertTrue(any("No semantic h1-h6" in item for item in overview["diagnostics"]))
-        first_entry = next(item for item in navigation["entries"] if item["title"] == "Rozdzial pierwszy")
+        first_entry = next(
+            item for item in navigation["entries"] if item["title"] == "Rozdzial pierwszy"
+        )
         self.assertGreaterEqual(first_entry["match_count"], 1)
         self.assertIn(
             "normalized_title_match",
@@ -1084,9 +1112,22 @@ class SourceCleaningTests(unittest.TestCase):
         result = apply_cleaning_operations(
             document,
             [
-                {"op": "set_metadata", "title": "雨の町", "author": "Yuki Tanaka", "language": "ja"},
-                {"op": "mark_chapter", "block_id": first_chapter.block_id, "title": first_chapter.text},
-                {"op": "mark_chapter", "block_id": second_chapter.block_id, "title": second_chapter.text},
+                {
+                    "op": "set_metadata",
+                    "title": "雨の町",
+                    "author": "Yuki Tanaka",
+                    "language": "ja",
+                },
+                {
+                    "op": "mark_chapter",
+                    "block_id": first_chapter.block_id,
+                    "title": first_chapter.text,
+                },
+                {
+                    "op": "mark_chapter",
+                    "block_id": second_chapter.block_id,
+                    "title": second_chapter.text,
+                },
             ],
         )
 
@@ -1100,7 +1141,9 @@ class SourceCleaningTests(unittest.TestCase):
         document = build_epub_source_document(epub_path)
         tools = SourceCleaningTools(document)
         footnotes = tools.find_footnote_candidates()
-        caption_block = next(block for block in document.blocks if block.text.startswith("Figure 1."))
+        caption_block = next(
+            block for block in document.blocks if block.text.startswith("Figure 1.")
+        )
         alt_block = next(block for block in document.blocks if block.text == "A map of the valley")
         note_block = next(block for block in document.blocks if "endnote-like" in block.text)
 
@@ -1244,9 +1287,7 @@ class SourceCleaningTests(unittest.TestCase):
             ["note", "prose-note"],
             [item["block_id"] for item in candidates],
         )
-        self.assertTrue(
-            all(item["evidence_strength"] == "medium" for item in candidates)
-        )
+        self.assertTrue(all(item["evidence_strength"] == "medium" for item in candidates))
         self.assertIn("deterministic_note_file", candidates[0]["reasons"])
         self.assertIn("note_file_prose", candidates[1]["reasons"])
 
@@ -1259,7 +1300,9 @@ class SourceCleaningTests(unittest.TestCase):
         href_selectors = selectors["selectors"]["href"]
         toc_selector = {"href": "toc.xhtml"}
         toc_preview = tools.preview_selector(toc_selector, max_blocks=5, include_raw_markup=True)
-        capped_preview = tools.preview_selector(toc_selector, max_blocks=40, include_raw_markup=True)
+        capped_preview = tools.preview_selector(
+            toc_selector, max_blocks=40, include_raw_markup=True
+        )
         raw_range = tools.preview_raw_markup_range(
             start_line=toc_preview["first_line"],
             end_line=toc_preview["last_line"],
@@ -1286,7 +1329,9 @@ class SourceCleaningTests(unittest.TestCase):
 
         self.assertNotIn("Chapter 40", result.cleaned_text)
         self.assertIn("The story begins here.", result.cleaned_text)
-        self.assertEqual(result.applied_operations[0]["details"]["deleted_blocks"], toc_preview["matched_blocks"])
+        self.assertEqual(
+            result.applied_operations[0]["details"]["deleted_blocks"], toc_preview["matched_blocks"]
+        )
 
     def test_bulk_chapter_marking_supports_selector_exclusions(self):
         epub_path = self._write_large_toc_epub_fixture()
@@ -1416,9 +1461,7 @@ class SourceCleaningTests(unittest.TestCase):
             extract_epub_with_diagnostics,
         )
 
-        result = extract_epub_with_diagnostics(
-            self._write_legacy_table_narrative_epub_fixture()
-        )
+        result = extract_epub_with_diagnostics(self._write_legacy_table_narrative_epub_fixture())
 
         self.assertTrue(result.ok)
         self.assertEqual("normal", result.category)
@@ -1579,9 +1622,7 @@ class SourceCleaningTests(unittest.TestCase):
                 allow_heading_fallback=False,
             )
         )
-        self.assertTrue(
-            chapters.is_navigation_label("Page 175")
-        )
+        self.assertTrue(chapters.is_navigation_label("Page 175"))
         self.assertFalse(
             chapters.is_chapter_block(
                 {"tag": "p", "text": "Book and Bed Shinjuku Hostel"},
@@ -1616,7 +1657,11 @@ class SourceCleaningTests(unittest.TestCase):
         )
         self.assertTrue(
             chapters.is_chapter_block(
-                {"tag": "h1", "classes": ["chaptertitle"], "text": "4. Baudolino falls in love with the empress"},
+                {
+                    "tag": "h1",
+                    "classes": ["chaptertitle"],
+                    "text": "4. Baudolino falls in love with the empress",
+                },
                 0,
                 lang="en",
                 allow_heading_fallback=False,
@@ -1779,13 +1824,9 @@ class SourceCleaningTests(unittest.TestCase):
                 {"text/body.xhtml#ch06": "6"},
             )
         )
-        self.assertTrue(
-            _has_divergent_toc_title_for_number("3", "Letter to a Hindu")
-        )
+        self.assertTrue(_has_divergent_toc_title_for_number("3", "Letter to a Hindu"))
         self.assertFalse(_has_divergent_toc_title_for_number("3", "3"))
-        self.assertFalse(
-            _has_divergent_toc_title_for_number("3", "3. An Invented Chapter")
-        )
+        self.assertFalse(_has_divergent_toc_title_for_number("3", "3. An Invented Chapter"))
         self.assertTrue(
             _is_toc_validated_parent_heading(
                 {"tag": "p", "text": "An Invented Work"},
@@ -1806,10 +1847,24 @@ class SourceCleaningTests(unittest.TestCase):
     def test_deterministic_chapter_id_and_footnote_filename_rules_require_specific_evidence(self):
         from pandrator.logic.source_cleaning.deterministic import chapters, footnotes
 
-        self.assertFalse(chapters.has_direct_chapter_semantics({"tag": "p", "id": "chi0000077", "text": "Dialogue."}))
-        self.assertTrue(chapters.has_direct_chapter_semantics({"tag": "h1", "id": "ch7", "text": "Chapter Seven"}))
-        self.assertTrue(chapters.has_direct_chapter_semantics({"tag": "h1", "id": "ch-iv", "text": "Chapter Four"}))
-        self.assertFalse(footnotes.is_footnote_file("Mihail_Notes_Off_The_Cuff_split_003.htm", 9000))
+        self.assertFalse(
+            chapters.has_direct_chapter_semantics(
+                {"tag": "p", "id": "chi0000077", "text": "Dialogue."}
+            )
+        )
+        self.assertTrue(
+            chapters.has_direct_chapter_semantics(
+                {"tag": "h1", "id": "ch7", "text": "Chapter Seven"}
+            )
+        )
+        self.assertTrue(
+            chapters.has_direct_chapter_semantics(
+                {"tag": "h1", "id": "ch-iv", "text": "Chapter Four"}
+            )
+        )
+        self.assertFalse(
+            footnotes.is_footnote_file("Mihail_Notes_Off_The_Cuff_split_003.htm", 9000)
+        )
         self.assertTrue(footnotes.is_footnote_file("chapter-001-fn.xhtml", 9000))
         self.assertFalse(footnotes.is_footnote_file("notes.xhtml", 9000, parsed_doc={"blocks": []}))
         self.assertTrue(
@@ -1985,13 +2040,19 @@ class SourceCleaningTests(unittest.TestCase):
             classify_footnote_improved,
         )
 
-        self.assertEqual("reference", classify_footnote_improved("Cf. Plato, Republic.", "en")["class"])
+        self.assertEqual(
+            "reference", classify_footnote_improved("Cf. Plato, Republic.", "en")["class"]
+        )
         self.assertEqual(
             "narrative",
-            classify_footnote_improved("In 1950 Mary Brown met John Smith and Anne Hall.", "en")["class"],
+            classify_footnote_improved("In 1950 Mary Brown met John Smith and Anne Hall.", "en")[
+                "class"
+            ],
         )
         started = time.perf_counter()
-        classify_footnote_improved("(" + "The distant hills remained silent. " * 2000 + " 1234)", "en")
+        classify_footnote_improved(
+            "(" + "The distant hills remained silent. " * 2000 + " 1234)", "en"
+        )
         self.assertLess(time.perf_counter() - started, 2.0)
 
     def test_deterministic_citation_filter_keeps_editorial_apparatus_note(self):
@@ -1999,7 +2060,7 @@ class SourceCleaningTests(unittest.TestCase):
             classify_footnote_improved,
         )
 
-        editorial = 'The Edited Draft has: “First Evenings” (p. 13).'
+        editorial = "The Edited Draft has: “First Evenings” (p. 13)."
         bibliography = "Invented Author, Sample Book (Example Press, 2019), p. 13."
 
         self.assertEqual(
@@ -2049,7 +2110,7 @@ class SourceCleaningTests(unittest.TestCase):
         soup = BeautifulSoup(
             '<html><body><p>The claim<a href="#note-1" epub:type="noteref">1</a> continues.</p>'
             '<nav epub:type="toc"><ol><li><a href="chapter.xhtml">Chapter One</a></li></ol></nav>'
-            '</body></html>',
+            "</body></html>",
             "html.parser",
         )
 
@@ -2057,8 +2118,12 @@ class SourceCleaningTests(unittest.TestCase):
         toc_item = soup.find("li")
         assert prose is not None
         assert toc_item is not None
-        prose_roles = _infer_role_candidates(prose, prose.get_text(" ", strip=True), "chapter.xhtml")
-        toc_roles = _infer_role_candidates(toc_item, toc_item.get_text(" ", strip=True), "nav.xhtml")
+        prose_roles = _infer_role_candidates(
+            prose, prose.get_text(" ", strip=True), "chapter.xhtml"
+        )
+        toc_roles = _infer_role_candidates(
+            toc_item, toc_item.get_text(" ", strip=True), "nav.xhtml"
+        )
 
         self.assertNotIn("navigation", prose_roles)
         self.assertNotIn("toc", prose_roles)
@@ -2092,7 +2157,9 @@ class SourceCleaningTests(unittest.TestCase):
         self.assertNotIn("footnote", generic_roles)
 
     def test_epub_index_reserves_chapter_role_for_strong_structure(self):
-        document = build_epub_source_document(self._write_structural_chapter_components_epub_fixture())
+        document = build_epub_source_document(
+            self._write_structural_chapter_components_epub_fixture()
+        )
         by_text = {block.text: block for block in document.blocks}
 
         self.assertIn("deterministic_chapter", by_text["Signals and Structure"].role_candidates)
@@ -2287,8 +2354,7 @@ class SourceCleaningTests(unittest.TestCase):
         document = build_source_document_from_text(
             "Front matter.",
             filename=(
-                "738eb431-db64-49c6-bb28-73c68359804e-"
-                "Schopenhauer, Arthur - Essays, Vol. 1.pdf"
+                "738eb431-db64-49c6-bb28-73c68359804e-Schopenhauer, Arthur - Essays, Vol. 1.pdf"
             ),
         )
 
@@ -2307,16 +2373,83 @@ class SourceCleaningTests(unittest.TestCase):
             source_path="sample.epub",
             filename="sample.epub",
             blocks=[
-                SourceBlock("title", "Sample Book", 1, 1, href="body.xhtml", tag="h1", role_candidates=["heading"]),
-                SourceBlock("toc-1", "Chapter I", 2, 2, href="body.xhtml", tag="p", classes=["toc"], role_candidates=["toc"]),
-                SourceBlock("toc-2", "Chapter II", 3, 3, href="body.xhtml", tag="p", classes=["toc"], role_candidates=["toc"]),
-                SourceBlock("toc-3", "Chapter III", 4, 4, href="body.xhtml", tag="p", classes=["toc"], role_candidates=["toc"]),
-                SourceBlock("toc-4", "Chapter IV", 5, 5, href="body.xhtml", tag="p", classes=["toc"], role_candidates=["toc"]),
+                SourceBlock(
+                    "title",
+                    "Sample Book",
+                    1,
+                    1,
+                    href="body.xhtml",
+                    tag="h1",
+                    role_candidates=["heading"],
+                ),
+                SourceBlock(
+                    "toc-1",
+                    "Chapter I",
+                    2,
+                    2,
+                    href="body.xhtml",
+                    tag="p",
+                    classes=["toc"],
+                    role_candidates=["toc"],
+                ),
+                SourceBlock(
+                    "toc-2",
+                    "Chapter II",
+                    3,
+                    3,
+                    href="body.xhtml",
+                    tag="p",
+                    classes=["toc"],
+                    role_candidates=["toc"],
+                ),
+                SourceBlock(
+                    "toc-3",
+                    "Chapter III",
+                    4,
+                    4,
+                    href="body.xhtml",
+                    tag="p",
+                    classes=["toc"],
+                    role_candidates=["toc"],
+                ),
+                SourceBlock(
+                    "toc-4",
+                    "Chapter IV",
+                    5,
+                    5,
+                    href="body.xhtml",
+                    tag="p",
+                    classes=["toc"],
+                    role_candidates=["toc"],
+                ),
                 SourceBlock("body", "The story begins.", 6, 6, href="body.xhtml", tag="p"),
-                SourceBlock("license-1", "START: FULL LICENSE", 7, 7, href="license.xhtml", tag="div"),
-                SourceBlock("license-2", "THE FULL PROJECT GUTENBERG LICENSE", 8, 8, href="license.xhtml", tag="h2"),
-                SourceBlock("license-3", "Project Gutenberg terms of use", 9, 9, href="license.xhtml", tag="div"),
-                SourceBlock("license-4", "Redistributing Project Gutenberg works", 10, 10, href="license.xhtml", tag="div"),
+                SourceBlock(
+                    "license-1", "START: FULL LICENSE", 7, 7, href="license.xhtml", tag="div"
+                ),
+                SourceBlock(
+                    "license-2",
+                    "THE FULL PROJECT GUTENBERG LICENSE",
+                    8,
+                    8,
+                    href="license.xhtml",
+                    tag="h2",
+                ),
+                SourceBlock(
+                    "license-3",
+                    "Project Gutenberg terms of use",
+                    9,
+                    9,
+                    href="license.xhtml",
+                    tag="div",
+                ),
+                SourceBlock(
+                    "license-4",
+                    "Redistributing Project Gutenberg works",
+                    10,
+                    10,
+                    href="license.xhtml",
+                    tag="div",
+                ),
             ],
         )
 
@@ -2419,9 +2552,7 @@ class SourceCleaningTests(unittest.TestCase):
         tools = SourceCleaningTools(document)
         repeated = tools.list_repeated_lines(min_repeats=3)
         page_number_blocks = [
-            block
-            for block in document.blocks
-            if "page_number" in block.role_candidates
+            block for block in document.blocks if "page_number" in block.role_candidates
         ]
 
         self.assertEqual(repeated[0]["text"], "Le Livre Etrange")
@@ -2549,30 +2680,50 @@ class SourceCleaningTests(unittest.TestCase):
 
     def test_page_continuation_respects_a_reviewed_chapter_boundary(self):
         cases = (
-            ("space", "A paragraph begins here", "and continues on the next page.",
-             "A paragraph begins here and continues on the next page."),
-            ("remove_hyphen", "An inter-", "national example continues here.",
-             "An international example continues here."),
-            ("keep_hyphen", "A well-", "known example continues here.",
-             "A well-known example continues here."),
+            (
+                "space",
+                "A paragraph begins here",
+                "and continues on the next page.",
+                "A paragraph begins here and continues on the next page.",
+            ),
+            (
+                "remove_hyphen",
+                "An inter-",
+                "national example continues here.",
+                "An international example continues here.",
+            ),
+            (
+                "keep_hyphen",
+                "A well-",
+                "known example continues here.",
+                "A well-known example continues here.",
+            ),
         )
         for mode, previous_text, continuation_text, joined_text in cases:
             with self.subTest(mode=mode):
                 previous = SourceBlock(
-                    block_id="pdf:1:1", text=previous_text,
-                    line_start=1, line_end=1, page=1,
+                    block_id="pdf:1:1",
+                    text=previous_text,
+                    line_start=1,
+                    line_end=1,
+                    page=1,
                 )
                 continuation = SourceBlock(
-                    block_id="pdf:2:1", text=continuation_text,
-                    line_start=2, line_end=2, page=2,
+                    block_id="pdf:2:1",
+                    text=continuation_text,
+                    line_start=2,
+                    line_end=2,
+                    page=2,
                     attributes={
                         "continuation_from_block_id": previous.block_id,
                         "continuation_join": mode,
                     },
                 )
                 document = SourceDocument(
-                    source_type="pdf_structured", source_path="fixture.pdf",
-                    filename="fixture.pdf", blocks=[previous, continuation],
+                    source_type="pdf_structured",
+                    source_path="fixture.pdf",
+                    filename="fixture.pdf",
+                    blocks=[previous, continuation],
                 )
                 original = document.to_dict()
                 control = apply_cleaning_operations(document, [])
@@ -2580,7 +2731,8 @@ class SourceCleaningTests(unittest.TestCase):
                 self.assertEqual(control.report["page_continuation_join_count"], 1)
 
                 mark = {
-                    "op": "mark_chapter", "block_id": previous.block_id,
+                    "op": "mark_chapter",
+                    "block_id": previous.block_id,
                     "title": "Chapter One",
                 }
                 result = apply_cleaning_operations(document, [mark])
@@ -2624,7 +2776,11 @@ class SourceCleaningTests(unittest.TestCase):
             {"op": "set_metadata", "title": "Title", "author": "Author", "language": "en"},
             {"op": "delete_range", "start_line": 1, "end_line": 1, "reason": "copyright"},
             {"op": "mark_chapter", "block_id": chapter_block.block_id, "title": "Chapter One"},
-            {"op": "delete_blocks", "block_ids": [document.blocks[3].block_id], "reason": "footnote"},
+            {
+                "op": "delete_blocks",
+                "block_ids": [document.blocks[3].block_id],
+                "reason": "footnote",
+            },
             {
                 "op": "replace_range",
                 "start_line": typo_block.line_start,
@@ -2658,7 +2814,9 @@ class SourceCleaningTests(unittest.TestCase):
         }
         self.assertTrue(expected_files.issubset(set(os.listdir(output_dir))))
         self.assertNotIn("raw_index.json", os.listdir(output_dir))
-        with open(os.path.join(output_dir, "cleaning_report.json"), "r", encoding="utf-8") as file_handle:
+        with open(
+            os.path.join(output_dir, "cleaning_report.json"), "r", encoding="utf-8"
+        ) as file_handle:
             report = json.load(file_handle)
         self.assertEqual(report["chapter_count"], 1)
         self.assertEqual(report["deleted_block_count"], 2)
@@ -2710,13 +2868,23 @@ class SourceCleaningTests(unittest.TestCase):
         self.assertEqual(1, len(result.applied_operations))
 
     def test_unmark_chapter_reverses_an_earlier_deterministic_marker(self):
-        document = build_source_document_from_text("Running Header\nNarration.", filename="sample.pdf")
+        document = build_source_document_from_text(
+            "Running Header\nNarration.", filename="sample.pdf"
+        )
         header = document.blocks[0]
         result = apply_cleaning_operations(
             document,
             [
-                {"op": "mark_chapter", "block_id": header.block_id, "reason": "deterministic candidate"},
-                {"op": "unmark_chapter", "block_id": header.block_id, "reason": "reviewed as a running header"},
+                {
+                    "op": "mark_chapter",
+                    "block_id": header.block_id,
+                    "reason": "deterministic candidate",
+                },
+                {
+                    "op": "unmark_chapter",
+                    "block_id": header.block_id,
+                    "reason": "reviewed as a running header",
+                },
             ],
         )
 
@@ -2725,7 +2893,9 @@ class SourceCleaningTests(unittest.TestCase):
         self.assertTrue(result.applied_operations[-1]["details"]["unmarked_chapter"])
 
     def test_chapter_agent_can_unmark_a_deterministic_baseline_marker(self):
-        document = build_source_document_from_text("Running Header\nNarration.", filename="sample.pdf")
+        document = build_source_document_from_text(
+            "Running Header\nNarration.", filename="sample.pdf"
+        )
         header = document.blocks[0]
         response = json.dumps(
             {
@@ -2749,7 +2919,11 @@ class SourceCleaningTests(unittest.TestCase):
                 max_iterations=1,
                 require_verified_finish_for_long_sources=False,
                 baseline_operations=[
-                    {"op": "mark_chapter", "block_id": header.block_id, "reason": "deterministic candidate"}
+                    {
+                        "op": "mark_chapter",
+                        "block_id": header.block_id,
+                        "reason": "deterministic candidate",
+                    }
                 ],
             ),
             completion_func=lambda **_kwargs: response,
@@ -2757,7 +2931,11 @@ class SourceCleaningTests(unittest.TestCase):
         cleaned = apply_cleaning_operations(
             document,
             [
-                {"op": "mark_chapter", "block_id": header.block_id, "reason": "deterministic candidate"},
+                {
+                    "op": "mark_chapter",
+                    "block_id": header.block_id,
+                    "reason": "deterministic candidate",
+                },
                 *agent_result.operations,
             ],
         )
@@ -2788,7 +2966,9 @@ class SourceCleaningTests(unittest.TestCase):
                     '"confidence":0.82,'
                     '"operations":['
                     '{"op":"delete_range","start_line":1,"end_line":1,"reason":"copyright"},'
-                    '{"op":"mark_chapter","block_id":"' + chapter_block.block_id + '","title":"Chapter One"}'
+                    '{"op":"mark_chapter","block_id":"'
+                    + chapter_block.block_id
+                    + '","title":"Chapter One"}'
                     "]"
                     "}\n"
                     "```"
@@ -2855,7 +3035,9 @@ class SourceCleaningTests(unittest.TestCase):
             [
                 (
                     '{"action":"finish","summary":"sampled chapters","confidence":0.5,"operations":['
-                    '{"op":"mark_chapter","block_id":"' + first_chapter.block_id + '","title":"Chapter I"}'
+                    '{"op":"mark_chapter","block_id":"'
+                    + first_chapter.block_id
+                    + '","title":"Chapter I"}'
                     "]}"
                 ),
                 (
@@ -2869,9 +3051,7 @@ class SourceCleaningTests(unittest.TestCase):
 
         result = run_source_cleaning_agent(
             document,
-            config=SourceCleaningAgentConfig(
-                phase_name="chapter_marking", max_iterations=3
-            ),
+            config=SourceCleaningAgentConfig(phase_name="chapter_marking", max_iterations=3),
             completion_func=lambda **_kwargs: next(responses),
         )
         cleaned = apply_cleaning_operations(document, result.operations)
@@ -2886,10 +3066,42 @@ class SourceCleaningTests(unittest.TestCase):
             source_path="sample.epub",
             filename="sample.epub",
             blocks=[
-                SourceBlock("toc-1", "Chapter I", 1, 1, href="body.xhtml", classes=["toc"], role_candidates=["toc"]),
-                SourceBlock("toc-2", "Chapter II", 2, 2, href="body.xhtml", classes=["toc"], role_candidates=["toc"]),
-                SourceBlock("toc-3", "Chapter III", 3, 3, href="body.xhtml", classes=["toc"], role_candidates=["toc"]),
-                SourceBlock("toc-4", "Chapter IV", 4, 4, href="body.xhtml", classes=["toc"], role_candidates=["toc"]),
+                SourceBlock(
+                    "toc-1",
+                    "Chapter I",
+                    1,
+                    1,
+                    href="body.xhtml",
+                    classes=["toc"],
+                    role_candidates=["toc"],
+                ),
+                SourceBlock(
+                    "toc-2",
+                    "Chapter II",
+                    2,
+                    2,
+                    href="body.xhtml",
+                    classes=["toc"],
+                    role_candidates=["toc"],
+                ),
+                SourceBlock(
+                    "toc-3",
+                    "Chapter III",
+                    3,
+                    3,
+                    href="body.xhtml",
+                    classes=["toc"],
+                    role_candidates=["toc"],
+                ),
+                SourceBlock(
+                    "toc-4",
+                    "Chapter IV",
+                    4,
+                    4,
+                    href="body.xhtml",
+                    classes=["toc"],
+                    role_candidates=["toc"],
+                ),
                 SourceBlock(
                     "body",
                     "The story begins here, in a long enough passage that the license is only a small part of the book.",
@@ -2898,9 +3110,19 @@ class SourceCleaningTests(unittest.TestCase):
                     href="body.xhtml",
                 ),
                 SourceBlock("license-1", "START: FULL LICENSE", 6, 6, href="license.xhtml"),
-                SourceBlock("license-2", "THE FULL PROJECT GUTENBERG LICENSE", 7, 7, href="license.xhtml"),
-                SourceBlock("license-3", "Project Gutenberg terms of use", 8, 8, href="license.xhtml"),
-                SourceBlock("license-4", "Redistributing Project Gutenberg works", 9, 9, href="license.xhtml"),
+                SourceBlock(
+                    "license-2", "THE FULL PROJECT GUTENBERG LICENSE", 7, 7, href="license.xhtml"
+                ),
+                SourceBlock(
+                    "license-3", "Project Gutenberg terms of use", 8, 8, href="license.xhtml"
+                ),
+                SourceBlock(
+                    "license-4",
+                    "Redistributing Project Gutenberg works",
+                    9,
+                    9,
+                    href="license.xhtml",
+                ),
             ],
         )
         responses = iter(
@@ -2917,9 +3139,7 @@ class SourceCleaningTests(unittest.TestCase):
 
         result = run_source_cleaning_agent(
             document,
-            config=SourceCleaningAgentConfig(
-                phase_name="chapter_marking", max_iterations=3
-            ),
+            config=SourceCleaningAgentConfig(phase_name="chapter_marking", max_iterations=3),
             completion_func=lambda **_kwargs: next(responses),
         )
         cleaned = apply_cleaning_operations(document, result.operations)
@@ -2939,7 +3159,9 @@ class SourceCleaningTests(unittest.TestCase):
         operations_json = json.dumps(operations)
         responses = iter(
             [
-                '{"action":"finish","summary":"too soon","confidence":0.2,"operations":' + operations_json + "}",
+                '{"action":"finish","summary":"too soon","confidence":0.2,"operations":'
+                + operations_json
+                + "}",
                 '{"action":"inspect_document_structure","arguments":{"max_documents":10}}',
                 '{"action":"finish","summary":"inspected and evaluated","confidence":0.8,"operations":'
                 + operations_json
@@ -3016,7 +3238,9 @@ class SourceCleaningTests(unittest.TestCase):
         request_sizes = []
 
         def fake_completion(**kwargs):
-            request_sizes.append(sum(len(str(item.get("content") or "")) for item in kwargs["messages"]))
+            request_sizes.append(
+                sum(len(str(item.get("content") or "")) for item in kwargs["messages"])
+            )
             return next(responses)
 
         result = run_source_cleaning_agent(
@@ -3091,7 +3315,7 @@ class SourceCleaningTests(unittest.TestCase):
 
     def test_parse_json_command_extracts_fenced_json(self):
         command, error = parse_json_command(
-            "Here is the command:\n```json\n{\"action\":\"find_metadata_candidates\",\"arguments\":{}}\n```"
+            'Here is the command:\n```json\n{"action":"find_metadata_candidates","arguments":{}}\n```'
         )
 
         self.assertFalse(error)
@@ -3331,23 +3555,96 @@ class SourceCleaningTests(unittest.TestCase):
             filename="sample.epub",
             metadata_candidates={"title": [{"value": "Sample Book"}]},
             blocks=[
-                SourceBlock("title", "Sample Book", 1, 1, href="body.xhtml", tag="h1", role_candidates=["heading"]),
-                SourceBlock("toc-1", "Chapter I", 2, 2, href="body.xhtml", tag="p", classes=["toc"], role_candidates=["toc"]),
-                SourceBlock("toc-2", "Chapter II", 3, 3, href="body.xhtml", tag="p", classes=["toc"], role_candidates=["toc"]),
-                SourceBlock("toc-3", "Chapter III", 4, 4, href="body.xhtml", tag="p", classes=["toc"], role_candidates=["toc"]),
-                SourceBlock("toc-4", "Chapter IV", 5, 5, href="body.xhtml", tag="p", classes=["toc"], role_candidates=["toc"]),
+                SourceBlock(
+                    "title",
+                    "Sample Book",
+                    1,
+                    1,
+                    href="body.xhtml",
+                    tag="h1",
+                    role_candidates=["heading"],
+                ),
+                SourceBlock(
+                    "toc-1",
+                    "Chapter I",
+                    2,
+                    2,
+                    href="body.xhtml",
+                    tag="p",
+                    classes=["toc"],
+                    role_candidates=["toc"],
+                ),
+                SourceBlock(
+                    "toc-2",
+                    "Chapter II",
+                    3,
+                    3,
+                    href="body.xhtml",
+                    tag="p",
+                    classes=["toc"],
+                    role_candidates=["toc"],
+                ),
+                SourceBlock(
+                    "toc-3",
+                    "Chapter III",
+                    4,
+                    4,
+                    href="body.xhtml",
+                    tag="p",
+                    classes=["toc"],
+                    role_candidates=["toc"],
+                ),
+                SourceBlock(
+                    "toc-4",
+                    "Chapter IV",
+                    5,
+                    5,
+                    href="body.xhtml",
+                    tag="p",
+                    classes=["toc"],
+                    role_candidates=["toc"],
+                ),
                 SourceBlock("body", "The story begins.", 6, 6, href="body.xhtml", tag="p"),
-                SourceBlock("end", "THE END", 7, 7, href="body.xhtml", tag="h3", role_candidates=["heading"]),
-                SourceBlock("license-1", "START: FULL LICENSE", 8, 8, href="license.xhtml", tag="div"),
-                SourceBlock("license-2", "THE FULL PROJECT GUTENBERG LICENSE", 9, 9, href="license.xhtml", tag="h2"),
-                SourceBlock("license-3", "Project Gutenberg terms of use", 10, 10, href="license.xhtml", tag="div"),
-                SourceBlock("license-4", "Redistributing Project Gutenberg works", 11, 11, href="license.xhtml", tag="div"),
+                SourceBlock(
+                    "end", "THE END", 7, 7, href="body.xhtml", tag="h3", role_candidates=["heading"]
+                ),
+                SourceBlock(
+                    "license-1", "START: FULL LICENSE", 8, 8, href="license.xhtml", tag="div"
+                ),
+                SourceBlock(
+                    "license-2",
+                    "THE FULL PROJECT GUTENBERG LICENSE",
+                    9,
+                    9,
+                    href="license.xhtml",
+                    tag="h2",
+                ),
+                SourceBlock(
+                    "license-3",
+                    "Project Gutenberg terms of use",
+                    10,
+                    10,
+                    href="license.xhtml",
+                    tag="div",
+                ),
+                SourceBlock(
+                    "license-4",
+                    "Redistributing Project Gutenberg works",
+                    11,
+                    11,
+                    href="license.xhtml",
+                    tag="div",
+                ),
             ],
         )
         result = apply_cleaning_operations(
             document,
             [
-                {"op": "delete_blocks", "block_ids": ["title", "end"], "reason": "bad broad cleanup"},
+                {
+                    "op": "delete_blocks",
+                    "block_ids": ["title", "end"],
+                    "reason": "bad broad cleanup",
+                },
             ],
         )
 
@@ -3364,42 +3661,47 @@ class SourceCleaningTests(unittest.TestCase):
     @patch("pandrator.logic.source_cleaning.deterministic.parser.unpack_epub_structure")
     def test_epub_adapter_pre_annotations(self, mock_unpack, mock_read_epub):
         from unittest.mock import MagicMock
-        
+
         # Setup mock book
         import ebooklib
+
         mock_item = MagicMock()
         mock_item.get_name.return_value = "text/chap1.xhtml"
         mock_item.get_type.return_value = ebooklib.ITEM_DOCUMENT
         mock_item.get_id.return_value = "chap1"
-        mock_item.get_content.return_value = b"<html><body><h1>Chapter 1</h1><p class='footnote'>Footnote text</p></body></html>"
-        
+        mock_item.get_content.return_value = (
+            b"<html><body><h1>Chapter 1</h1><p class='footnote'>Footnote text</p></body></html>"
+        )
+
         mock_book = MagicMock()
         mock_book.get_items.return_value = [mock_item]
         mock_book.spine = [("chap1", "yes")]
         mock_book.toc = []
         mock_read_epub.return_value = mock_book
-        
+
         # Setup mock unpacked EPUB structure
         mock_unpack.return_value = {
             "spine": [
-                {"href": "text/chap1.xhtml", "media_type": "application/xhtml+xml", "linear": "yes"},
-                {"href": "text/notes.xhtml", "media_type": "application/xhtml+xml", "linear": "no"}
+                {
+                    "href": "text/chap1.xhtml",
+                    "media_type": "application/xhtml+xml",
+                    "linear": "yes",
+                },
+                {"href": "text/notes.xhtml", "media_type": "application/xhtml+xml", "linear": "no"},
             ],
             "parsed_documents": {
                 "text/chap1.xhtml": {
                     "size": 100,
-                    "blocks": [{"tag": "h1", "text": "Chapter 1", "classes": []}]
+                    "blocks": [{"tag": "h1", "text": "Chapter 1", "classes": []}],
                 },
-                "text/notes.xhtml": {
-                    "size": 500,
-                    "blocks": []
-                }
-            }
+                "text/notes.xhtml": {"size": 500, "blocks": []},
+            },
         }
-        
+
         from pandrator.logic.source_cleaning.epub_adapter import build_source_document
+
         doc = build_source_document("dummy.epub")
-        
+
         # Verify the blocks got their deterministic roles
         self.assertTrue(len(doc.blocks) > 0)
         # Find chapter block
@@ -3511,7 +3813,9 @@ class SourceCleaningGuardTests(unittest.TestCase):
 
     def _document(self, lines: list[str] | None = None):
         return build_source_document_from_text(
-            "\n".join(lines or [f"Story line {number} with some words." for number in range(1, 41)]),
+            "\n".join(
+                lines or [f"Story line {number} with some words." for number in range(1, 41)]
+            ),
             filename="sample.pdf",
         )
 
@@ -3594,9 +3898,7 @@ class SourceCleaningGuardTests(unittest.TestCase):
         shorten = {"op": "replace_block", "block_id": first, "replacement": "Short."}
         delete = {"op": "delete_blocks", "block_ids": [second]}
 
-        self.assertEqual(
-            [second], apply_cleaning_operations(document, [delete]).deleted_block_ids
-        )
+        self.assertEqual([second], apply_cleaning_operations(document, [delete]).deleted_block_ids)
         refused = apply_cleaning_operations(document, [shorten, delete])
         self.assertEqual([], refused.deleted_block_ids)
         self.assertIn("100 of 101", refused.skipped_operations[0]["reason"])
@@ -3724,12 +4026,19 @@ class SourceCleaningGuardTests(unittest.TestCase):
         def failing_completion(**_kwargs):
             raise ProviderError("Invalid API key provided")
 
-        with patch(
-            "pandrator.logic.llm_handler._get_litellm_clients",
-            return_value=(failing_completion, None),
-        ), patch(
-            "pandrator.logic.llm_handler._resolve_model_request_details",
-            return_value={"model": "openai/test-model", "request_overrides": {}, "model_record": None},
+        with (
+            patch(
+                "pandrator.logic.llm_handler._get_litellm_clients",
+                return_value=(failing_completion, None),
+            ),
+            patch(
+                "pandrator.logic.llm_handler._resolve_model_request_details",
+                return_value={
+                    "model": "openai/test-model",
+                    "request_overrides": {},
+                    "model_record": None,
+                },
+            ),
         ):
             with self.assertRaises(llm_handler.LLMRequestError) as raised:
                 llm_handler.chat_completion_with_metadata(
@@ -3805,10 +4114,13 @@ class SourceCleaningGuardTests(unittest.TestCase):
 
     def test_a_deletion_that_is_too_large_is_returned_once(self):
         inspect = '{"action": "preview", "arguments": {"start_line": 1, "end_line": 10}}'
-        large = json.dumps({
-            "action": "finish", "confidence": 1,
-            "operations": [{"op": "delete_range", "start_line": 1, "end_line": 10}],
-        })
+        large = json.dumps(
+            {
+                "action": "finish",
+                "confidence": 1,
+                "operations": [{"op": "delete_range", "start_line": 1, "end_line": 10}],
+            }
+        )
         small = large.replace('"end_line": 10', '"end_line": 2')
         _document, result = self._finish_after(inspect, large, small, phase_name="navigation")
         self.assertEqual(2, result.operations[0]["end_line"])
@@ -3821,8 +4133,6 @@ class SourceCleaningGuardTests(unittest.TestCase):
         operation = json.loads('{"op": "delete_range", "start_line": 1e999, "end_line": 2}')
         result = apply_cleaning_operations(document, [operation])
         self.assertIn("could not read operation", result.skipped_operations[0]["reason"])
-
-
 
 
 class WrappedPlainTextIndexTests(unittest.TestCase):
@@ -3865,20 +4175,32 @@ class WrappedPlainTextIndexTests(unittest.TestCase):
         self.assertEqual(
             [block.text for block in document.blocks],
             [
-                "One.", "Two.", "CHAPTER TWO", "42", joined, "43", joined, joined, "44",
-                "CHAPTER III. The Pool of Tears", "In the year 1984 it ended.",
+                "One.",
+                "Two.",
+                "CHAPTER TWO",
+                "42",
+                joined,
+                "43",
+                joined,
+                joined,
+                "44",
+                "CHAPTER III. The Pool of Tears",
+                "In the year 1984 it ended.",
             ],
         )
         self.assertIn("page_number", document.blocks[3].role_candidates)
 
     def test_korean_lines_keep_the_space_where_they_were_wrapped(self):
         document = build_source_document_from_text(
-            '"그는 말했다\n끝났다."\n그리고 떠났다.\n\n그는「行く」と\n言った。', filename="book.txt"
+            '"그는 말했다\n끝났다."\n그리고 떠났다.\n\n그는「行く」と\n言った。',
+            filename="book.txt",
         )
         self.assertEqual(document.blocks[0].text, '"그는 말했다 끝났다." 그리고 떠났다.')
 
     def test_tabs_separate_words_instead_of_joining_them(self):
-        document = build_source_document_from_text("They walked\talong the road.\n\nNext.", filename="book.txt")
+        document = build_source_document_from_text(
+            "They walked\talong the road.\n\nNext.", filename="book.txt"
+        )
 
         self.assertEqual(document.blocks[0].text, "They walked along the road.")
 

@@ -275,11 +275,17 @@ def _complete_exports(
         if audio is not None:
             audio_path = directory / "export.mp3"
             audio_path.write_bytes(audio)
-            artifact_ids.append(case.services.artifacts.register(
-                audio_path, kind="mp3", role="export_audio_mp3", session_id=branch["session_id"],
-                parent_ids=[translations[branch["id"]].id], settings=settings,
-                metadata={"language": branch["target_language"]},
-            ).id)
+            artifact_ids.append(
+                case.services.artifacts.register(
+                    audio_path,
+                    kind="mp3",
+                    role="export_audio_mp3",
+                    session_id=branch["session_id"],
+                    parent_ids=[translations[branch["id"]].id],
+                    settings=settings,
+                    metadata={"language": branch["target_language"]},
+                ).id
+            )
         _finish_job(case, child["job_id"], {"artifact_ids": artifact_ids})
     return case.operations.get(
         operation["id"], principal=case.principal, target_identity=case.target

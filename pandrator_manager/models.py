@@ -96,9 +96,7 @@ class ComponentInstallOption(StrictModel):
         if not values:
             raise ValueError("Install options require at least one choice.")
         if self.default not in values:
-            raise ValueError(
-                f"Install option default {self.default!r} is not a declared choice."
-            )
+            raise ValueError(f"Install option default {self.default!r} is not a declared choice.")
         return self
 
 
@@ -496,9 +494,7 @@ class HealthProbeSpec(StrictModel):
         if self.kind == "tcp" and self.port is None:
             raise ValueError("TCP health probe requires a port.")
         if self.kind == "none" and (
-            self.expected_service
-            or self.expected_protocol
-            or self.expected_json
+            self.expected_service or self.expected_protocol or self.expected_json
         ):
             raise ValueError("Identity expectations require a typed health probe.")
         return self
@@ -531,11 +527,7 @@ class ManagedProcessSpec(StrictModel):
     @classmethod
     def _read_saved_specs(cls, value: Any) -> Any:
         if isinstance(value, dict) and "required" in value:
-            return {
-                key: item
-                for key, item in value.items()
-                if key != "required"
-            }
+            return {key: item for key, item in value.items() if key != "required"}
         return value
 
     @field_validator("ports")

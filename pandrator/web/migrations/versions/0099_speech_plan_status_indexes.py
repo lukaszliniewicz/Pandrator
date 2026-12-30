@@ -44,10 +44,7 @@ INDEXES: tuple[tuple[str, str, list[str | sa.TextClause]], ...] = (
             "revision_number",
             "id",
             "parent_revision_id",
-            *[
-                sa.text(f"json_extract(operation_json, '{path}')")
-                for path in HISTORY_PATHS
-            ],
+            *[sa.text(f"json_extract(operation_json, '{path}')") for path in HISTORY_PATHS],
         ],
     ),
     (
@@ -67,10 +64,7 @@ def _exists(name: str) -> bool:
     return (
         op.get_bind()
         .execute(
-            sa.text(
-                "SELECT 1 FROM sqlite_master "
-                "WHERE type = 'index' AND name = :name"
-            ),
+            sa.text("SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = :name"),
             {"name": name},
         )
         .first()

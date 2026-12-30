@@ -101,11 +101,7 @@ def _resolve_api_token(
         or row.user_id != actor.user_id
         or row.user_auth_revision != actor.auth_revision
         or row.revoked_at is not None
-        or (
-            require_unexpired
-            and row.expires_at is not None
-            and _aware(row.expires_at) <= now
-        )
+        or (require_unexpired and row.expires_at is not None and _aware(row.expires_at) <= now)
     ):
         return None
     subject = row.subject or f"api-token:{actor.token_id}"

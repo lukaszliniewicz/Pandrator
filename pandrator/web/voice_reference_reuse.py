@@ -37,12 +37,19 @@ def verified_sample_artifact(
 
 
 def reusable_design_reference(
-    session: Session, paths: DataPaths, voice: Voice, *, source_artifact_id: str,
-    source_sha256: str, transcript: str, language: str | None,
+    session: Session,
+    paths: DataPaths,
+    voice: Voice,
+    *,
+    source_artifact_id: str,
+    source_sha256: str,
+    transcript: str,
+    language: str | None,
 ) -> dict[str, Any] | None:
     """Reuse an equivalent current reference, as resolved by native synthesis."""
     samples = session.scalars(
-        select(VoiceSample).where(VoiceSample.voice_id == voice.id)
+        select(VoiceSample)
+        .where(VoiceSample.voice_id == voice.id)
         .order_by(VoiceSample.created_at.desc())
     )
     for sample in samples:
@@ -50,7 +57,11 @@ def reusable_design_reference(
             continue
         # Native synthesis resolves the newest ready sample. Reusing an older
         # match would leave that resolver on a different reference.
-        if not sample.transcript_reviewed or sample.transcript != transcript or sample.transcript_language != language:
+        if (
+            not sample.transcript_reviewed
+            or sample.transcript != transcript
+            or sample.transcript_language != language
+        ):
             return None
         artifact = session.get(Artifact, sample.artifact_id)
         metadata = dict(artifact.metadata_json or {}) if artifact else {}
@@ -67,8 +78,11 @@ def reusable_design_reference(
         except ValueError:
             return None
         return {
-            "status": "ready", "sample_id": sample.id, "artifact_id": artifact.id,
-            "sample_sha256": digest, "voice_revision": voice.revision,
+            "status": "ready",
+            "sample_id": sample.id,
+            "artifact_id": artifact.id,
+            "sample_sha256": digest,
+            "voice_revision": voice.revision,
             "reused_reference": True,
         }
     return None

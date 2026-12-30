@@ -25,9 +25,7 @@ def _approximate_size(value: int) -> str:
     while amount >= 1024 and index < len(units) - 1:
         amount /= 1024
         index += 1
-    formatted = (
-        f"{amount:.0f}" if amount >= 10 or index == 0 else f"{amount:.1f}"
-    )
+    formatted = f"{amount:.0f}" if amount >= 10 or index == 0 else f"{amount:.1f}"
     return f"{formatted} {units[index]}"
 
 

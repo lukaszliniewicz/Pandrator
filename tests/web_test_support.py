@@ -105,8 +105,7 @@ def place_test_sounds(
         session.add(variant)
         session.flush()
         cues = [
-            new_cue(variant.id, anchor, {"mode": "overlay"}, True, "ready")
-            for anchor in anchors
+            new_cue(variant.id, anchor, {"mode": "overlay"}, True, "ready") for anchor in anchors
         ]
         write_version(session, session_id, None, revision_id, cues)
         return [cue["logical_id"] for cue in cues]
@@ -126,6 +125,7 @@ def placed_test_sounds(database, session_id: str, cue_ids) -> list[tuple[str, st
             (cues[key]["placement_status"], cues[key]["anchor_json"].get("segment_id"))
             for key in cue_ids
         ]
+
 
 def append_job_log(queue, job_id, message, *, level="INFO", logger="", trace=""):
     with queue.database.session() as session:
@@ -186,9 +186,16 @@ def save_review(
     )
 
     prepared = service.prepare_review(
-        session_id, stage, expected_revision, values, dry_run=dry_run,
-        source_artifact_id=source_artifact_id, expected_source_hash=expected_source_hash,
-        db_session=db_session, attribution=attribution, reviewed_override=reviewed_override,
+        session_id,
+        stage,
+        expected_revision,
+        values,
+        dry_run=dry_run,
+        source_artifact_id=source_artifact_id,
+        expected_source_hash=expected_source_hash,
+        db_session=db_session,
+        attribution=attribution,
+        reviewed_override=reviewed_override,
         _prepared_canonical=_prepared_canonical,
         _prepared_composition_settings=_prepared_composition_settings,
         _prepared_composition_hash=_prepared_composition_hash,
@@ -230,11 +237,16 @@ def save_passage_review(
     from pandrator.web.subtitle_review import cleanup_review_publications
 
     prepared = service.prepare_passage_review(
-        session_id, stage, expected_revision, values, dry_run=dry_run,
+        session_id,
+        stage,
+        expected_revision,
+        values,
+        dry_run=dry_run,
         source_artifact_id=source_artifact_id,
         expected_source_hash=expected_source_hash,
         expected_composition_hash=expected_composition_hash,
-        attribution=attribution, reviewed_override=reviewed_override,
+        attribution=attribution,
+        reviewed_override=reviewed_override,
     )
     if isinstance(prepared, dict):
         return prepared
@@ -251,17 +263,35 @@ def save_passage_review(
 
 class SubtitleReviewService(_BaseSubtitleReviewService):
     def save_review(
-        self, session_id, stage, expected_revision, values, *, dry_run=False,
-        source_artifact_id=None, expected_source_hash=None, db_session=None,
-        published_paths=None, attribution=None, reviewed_override=None,
-        _prepared_canonical=None, _prepared_composition_settings=None,
+        self,
+        session_id,
+        stage,
+        expected_revision,
+        values,
+        *,
+        dry_run=False,
+        source_artifact_id=None,
+        expected_source_hash=None,
+        db_session=None,
+        published_paths=None,
+        attribution=None,
+        reviewed_override=None,
+        _prepared_canonical=None,
+        _prepared_composition_settings=None,
         _prepared_composition_hash=None,
     ):
         return save_review(
-            self, session_id, stage, expected_revision, values, dry_run=dry_run,
+            self,
+            session_id,
+            stage,
+            expected_revision,
+            values,
+            dry_run=dry_run,
             source_artifact_id=source_artifact_id,
-            expected_source_hash=expected_source_hash, db_session=db_session,
-            published_paths=published_paths, attribution=attribution,
+            expected_source_hash=expected_source_hash,
+            db_session=db_session,
+            published_paths=published_paths,
+            attribution=attribution,
             reviewed_override=reviewed_override,
             _prepared_canonical=_prepared_canonical,
             _prepared_composition_settings=_prepared_composition_settings,
@@ -269,16 +299,31 @@ class SubtitleReviewService(_BaseSubtitleReviewService):
         )
 
     def save_passage_review(
-        self, session_id, stage, expected_revision, values, *, dry_run=False,
-        source_artifact_id, expected_source_hash, expected_composition_hash,
-        attribution=None, reviewed_override=None,
+        self,
+        session_id,
+        stage,
+        expected_revision,
+        values,
+        *,
+        dry_run=False,
+        source_artifact_id,
+        expected_source_hash,
+        expected_composition_hash,
+        attribution=None,
+        reviewed_override=None,
     ):
         return save_passage_review(
-            self, session_id, stage, expected_revision, values, dry_run=dry_run,
+            self,
+            session_id,
+            stage,
+            expected_revision,
+            values,
+            dry_run=dry_run,
             source_artifact_id=source_artifact_id,
             expected_source_hash=expected_source_hash,
             expected_composition_hash=expected_composition_hash,
-            attribution=attribution, reviewed_override=reviewed_override,
+            attribution=attribution,
+            reviewed_override=reviewed_override,
         )
 
 
@@ -334,6 +379,7 @@ class AccountCommands(_BaseAccountCommands):
                 expected_auth_revision=expected_auth_revision,
                 ttl_seconds=ttl_seconds,
             )
+
 
 def import_sound(services_or_domain, path, display_name, *, workspace_id=None):
     from pandrator.web import sound_imports

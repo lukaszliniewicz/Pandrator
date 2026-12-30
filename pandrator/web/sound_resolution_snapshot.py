@@ -121,16 +121,17 @@ def capture(
     if cue_ids is None:
         included = [cue for cue in cues if cue["included"] and cue["logical_id"] in word_cues]
         segment_ids = {
-            value for cue in included
+            value
+            for cue in included
             if isinstance(value := cue["anchor_json"].get("segment_id"), str)
         }
         rows = active_rows(session, segment_ids, active)
         pending = [
-            cue["logical_id"]
-            for cue in included if cue["placement_status"] == "needs_placement"
+            cue["logical_id"] for cue in included if cue["placement_status"] == "needs_placement"
         ]
         stale = [
-            cue["logical_id"] for cue in included
+            cue["logical_id"]
+            for cue in included
             if cue["placement_status"] == "ready"
             and not current_ready(cue, rows, active, session_id)
         ]
@@ -159,7 +160,8 @@ def capture(
         segment_id = anchor.get("segment_id")
         segment = (
             plan_blocks.block_in_revision(session, active, segment_id)
-            if isinstance(segment_id, str) else None
+            if isinstance(segment_id, str)
+            else None
         )
         reason = None
         if segment is None or segment.removed:
@@ -181,9 +183,7 @@ def capture(
             reason = "missing_active_take" if not takes else "ambiguous_active_take"
         take = takes[0] if len(takes) == 1 else None
         if take is not None and take.artifact_id:
-            require_sound_input_access(
-                session, session_id, take.artifact_id, session_bound=True
-            )
+            require_sound_input_access(session, session_id, take.artifact_id, session_bound=True)
         artifact = (
             session.get(Artifact, take.artifact_id)
             if take is not None and take.artifact_id

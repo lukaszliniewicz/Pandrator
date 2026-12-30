@@ -29,9 +29,7 @@ PLACEHOLDER_API_KEY = "sk-placeholder"
 # LiteLLM and provider adapters use several spellings for an output-token
 # limit. Pandrator does not impose one: strip all known aliases at every
 # boundary where provider options enter the shared completion path.
-OUTPUT_LIMIT_OPTION_NAMES = frozenset(
-    {"maxtokens", "maxcompletiontokens", "maxoutputtokens"}
-)
+OUTPUT_LIMIT_OPTION_NAMES = frozenset({"maxtokens", "maxcompletiontokens", "maxoutputtokens"})
 
 
 def strip_output_limit_options(options: Any) -> dict[str, Any]:
@@ -47,8 +45,7 @@ def strip_output_limit_options(options: Any) -> dict[str, Any]:
     return {
         str(key): value
         for key, value in options.items()
-        if re.sub(r"[-_]", "", str(key).strip().lower())
-        not in OUTPUT_LIMIT_OPTION_NAMES
+        if re.sub(r"[-_]", "", str(key).strip().lower()) not in OUTPUT_LIMIT_OPTION_NAMES
     }
 
 
@@ -140,6 +137,7 @@ def default_model_record(model_id: str) -> dict[str, Any]:
 
 def _builtin_models(*model_ids: str) -> list[dict[str, Any]]:
     return [default_model_record(model_id) for model_id in model_ids]
+
 
 BUILTIN_PROVIDER_ORDER = ["openai", "gemini", "anthropic"]
 BUILTIN_PROVIDER_CONFIGS: dict[str, dict[str, Any]] = {
@@ -507,9 +505,7 @@ def _get_litellm_clients() -> tuple[Any, Any]:
     with _litellm_import_lock:
         if not _litellm_import_attempted:
             try:
-                litellm, litellm_completion, litellm_get_valid_models = (
-                    _import_litellm_clients()
-                )
+                litellm, litellm_completion, litellm_get_valid_models = _import_litellm_clients()
             except Exception as error:  # pragma: no cover - runtime dependency guard
                 _litellm_import_error = error
                 logging.warning(
@@ -551,17 +547,16 @@ def _introduce_newer_claude_model(resolved_model: str) -> None:
     if provider != "anthropic" or not isinstance(known, dict) or name in known:
         return
     if _NEWER_CLAUDE.fullmatch(name) and "claude-opus-5" in known:
-        abilities = {key: value for key, value in known["claude-opus-5"].items() if "cost" not in key}
+        abilities = {
+            key: value for key, value in known["claude-opus-5"].items() if "cost" not in key
+        }
         cast(Any, _litellm_module).register_model({name: abilities})
 
 
 def _litellm_unavailable_message(capability: str = "chat") -> str:
     detail = ""
     if _litellm_import_error is not None:
-        detail = (
-            f" ({type(_litellm_import_error).__name__}: "
-            f"{_litellm_import_error})"
-        )
+        detail = f" ({type(_litellm_import_error).__name__}: {_litellm_import_error})"
     return (
         f"LiteLLM {capability} support could not be loaded{detail}. "
         "Verify that the 'litellm' package and its dependencies are installed."
@@ -677,10 +672,7 @@ def _parse_models(raw_models: Any, provider: str) -> list[str]:
         split_items = re.split(r"[,\n;]", raw_models)
         candidate_items = [str(item) for item in split_items]
 
-    normalized_models = [
-        _normalize_model_id(model, provider)
-        for model in candidate_items
-    ]
+    normalized_models = [_normalize_model_id(model, provider) for model in candidate_items]
     return _dedupe_ordered(normalized_models)
 
 
@@ -711,9 +703,7 @@ def _request_reasoning_effort(
 def normalize_model_records(raw_models: Any, provider: str) -> list[dict[str, Any]]:
     """Normalize legacy string model IDs and current model-setting records."""
     raw_items = (
-        raw_models
-        if isinstance(raw_models, list)
-        else re.split(r"[,\n;]", str(raw_models or ""))
+        raw_models if isinstance(raw_models, list) else re.split(r"[,\n;]", str(raw_models or ""))
     )
     records_by_id: dict[str, dict[str, Any]] = {}
     for item in raw_items:
@@ -748,9 +738,7 @@ def _coerce_provider_record(item: Any) -> dict[str, Any] | None:
         return None
 
     explicit_provider = _normalize_provider_key(
-        item.get("provider")
-        or item.get("litellm_provider")
-        or provider_id
+        item.get("provider") or item.get("litellm_provider") or provider_id
     )
 
     if provider_id in BUILTIN_PROVIDER_CONFIGS:
@@ -777,9 +765,7 @@ def _coerce_provider_record(item: Any) -> dict[str, Any] | None:
             record["api_key"] = api_key
 
         record["is_custom"] = False
-        record["request_options"] = strip_output_limit_options(
-            item.get("request_options")
-        )
+        record["request_options"] = strip_output_limit_options(item.get("request_options"))
         return record
 
     api_base = _normalize_base_url(item.get("api_base") or item.get("base_url") or "")
@@ -820,9 +806,7 @@ def get_provider_configs(llm_settings: Any | None = None) -> list[dict[str, Any]
                 custom_configs[provider_id] = record
 
     ordered_providers: list[dict[str, Any]] = [
-        builtins[provider_id]
-        for provider_id in BUILTIN_PROVIDER_ORDER
-        if provider_id in builtins
+        builtins[provider_id] for provider_id in BUILTIN_PROVIDER_ORDER if provider_id in builtins
     ]
 
     sorted_custom = sorted(
@@ -839,14 +823,14 @@ def get_provider_configs(llm_settings: Any | None = None) -> list[dict[str, Any]
         provider["api_base"] = _normalize_base_url(provider.get("api_base"))
         provider["api_key_env"] = str(provider.get("api_key_env") or "").strip()
         provider["api_key"] = str(provider.get("api_key") or "").strip()
-        provider["request_options"] = strip_output_limit_options(
-            provider.get("request_options")
-        )
+        provider["request_options"] = strip_output_limit_options(provider.get("request_options"))
 
         models = normalize_model_records(provider.get("models", []), provider["provider"])
         if models:
             provider["models"] = models
-        elif provider["id"] in BUILTIN_PROVIDER_CONFIGS and not provider.get("models_explicit", False):
+        elif provider["id"] in BUILTIN_PROVIDER_CONFIGS and not provider.get(
+            "models_explicit", False
+        ):
             provider["models"] = copy.deepcopy(BUILTIN_PROVIDER_CONFIGS[provider["id"]]["models"])
         else:
             provider["models"] = []
@@ -921,9 +905,7 @@ def _with_query_params(url: str, params: dict[str, str]) -> str:
         if key not in params
     ]
     query.extend(params.items())
-    return urlunsplit(
-        (parts.scheme, parts.netloc, parts.path, urlencode(query), parts.fragment)
-    )
+    return urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(query), parts.fragment))
 
 
 def _first_models_page_url(endpoint: str, provider: str) -> str:
@@ -934,25 +916,19 @@ def _first_models_page_url(endpoint: str, provider: str) -> str:
     return endpoint
 
 
-def _next_models_page_url(
-    endpoint: str, provider: str, payload: Any
-) -> str:
+def _next_models_page_url(endpoint: str, provider: str, payload: Any) -> str:
     if not isinstance(payload, dict):
         return ""
     if provider == "gemini":
         token = payload.get("nextPageToken")
         if isinstance(token, str) and token.strip():
-            return _with_query_params(
-                endpoint, {"pageSize": "1000", "pageToken": token.strip()}
-            )
+            return _with_query_params(endpoint, {"pageSize": "1000", "pageToken": token.strip()})
         return ""
     if provider == "anthropic":
         if payload.get("has_more") is True:
             last_id = payload.get("last_id")
             if isinstance(last_id, str) and last_id.strip():
-                return _with_query_params(
-                    endpoint, {"limit": "1000", "after_id": last_id.strip()}
-                )
+                return _with_query_params(endpoint, {"limit": "1000", "after_id": last_id.strip()})
     return ""
 
 
@@ -1082,8 +1058,7 @@ def discover_provider_models(
             models=tuple(fallback_models),
             source="preserved",
             warning=(
-                "The provider adapter is blank, so the existing model catalogue "
-                "was preserved."
+                "The provider adapter is blank, so the existing model catalogue was preserved."
             ),
         )
 
@@ -1189,13 +1164,17 @@ def _provider_models_for_catalog(provider_config: dict[str, Any]) -> list[str]:
         return models
 
     provider_id = str(provider_config.get("id") or "").strip().lower()
-    if provider_id in BUILTIN_PROVIDER_CONFIGS and not provider_config.get("models_explicit", False):
+    if provider_id in BUILTIN_PROVIDER_CONFIGS and not provider_config.get(
+        "models_explicit", False
+    ):
         return _parse_models(BUILTIN_PROVIDER_CONFIGS[provider_id]["models"], provider)
 
     return []
 
 
-def _find_model_record(provider_config: dict[str, Any] | None, model_id: str) -> dict[str, Any] | None:
+def _find_model_record(
+    provider_config: dict[str, Any] | None, model_id: str
+) -> dict[str, Any] | None:
     if not provider_config:
         return None
     provider = str(provider_config.get("provider") or "openai")
@@ -1260,7 +1239,10 @@ def _builtin_provider_config_for_key(
             continue
         provider_id = str(provider.get("id") or "").strip()
         configured_provider_key = _normalize_provider_key(provider.get("provider"))
-        if provider_id == normalized_provider_key or configured_provider_key == normalized_provider_key:
+        if (
+            provider_id == normalized_provider_key
+            or configured_provider_key == normalized_provider_key
+        ):
             return provider
 
     return None
@@ -1279,8 +1261,7 @@ def _resolve_model_request_details(
 
     provider_configs = get_provider_configs(llm_settings)
     providers_by_id = {
-        str(provider.get("id") or "").strip(): provider
-        for provider in provider_configs
+        str(provider.get("id") or "").strip(): provider for provider in provider_configs
     }
     custom_provider_ids = {
         provider_id
@@ -1332,9 +1313,7 @@ def _resolve_model_request_details(
         resolved_model = _to_litellm_model_name(custom_provider_key, custom_model_id)
         api_base = str(provider.get("api_base") or "").strip()
         if custom_provider_key == "openai" and not api_base:
-            raise ValueError(
-                f"Custom provider '{custom_provider_id}' is missing an API base URL."
-            )
+            raise ValueError(f"Custom provider '{custom_provider_id}' is missing an API base URL.")
 
         request_overrides.update(provider_request_options(provider.get("request_options")))
 
@@ -1372,14 +1351,20 @@ def _resolve_model_request_details(
     provider_key = _provider_key_for_resolved_model(normalized_model)
     provider_config = _builtin_provider_config_for_key(provider_configs, provider_key)
     request_overrides.update(
-        provider_request_options(provider_config.get("request_options") if provider_config else None)
+        provider_request_options(
+            provider_config.get("request_options") if provider_config else None
+        )
     )
     provider_api_base = (
         _litellm_api_base(provider_key, provider_config.get("api_base")) if provider_config else ""
     )
     if provider_api_base:
         request_overrides["api_base"] = provider_api_base
-    resolved_api_key = _resolve_api_key(provider_config) if provider_config else _common_provider_api_key(provider_key)
+    resolved_api_key = (
+        _resolve_api_key(provider_config)
+        if provider_config
+        else _common_provider_api_key(provider_key)
+    )
     if provider_key == "vertex_ai" and resolved_api_key:
         request_overrides.setdefault("vertex_credentials", resolved_api_key)
     elif resolved_api_key:
@@ -1539,9 +1524,7 @@ def normalize_usage_tokens(usage: dict[str, Any]) -> dict[str, Any]:
     return normalized
 
 
-def _custom_model_cost(
-    usage: dict[str, Any], model_record: dict[str, Any] | None
-) -> float | None:
+def _custom_model_cost(usage: dict[str, Any], model_record: dict[str, Any] | None) -> float | None:
     if not model_record:
         return None
     input_rate = _model_optional_float(model_record.get("input_cost_per_million"))
@@ -1696,7 +1679,9 @@ def chat_completion_with_metadata(
     logging.info("LiteLLM chat request model=%s max_attempts=%d", resolved_model, max_attempts)
     for attempt in range(1, max_attempts + 1):
         if cancel_event is not None and cancel_event.is_set():
-            logging.info("LiteLLM chat request canceled before attempt %d/%d", attempt, max_attempts)
+            logging.info(
+                "LiteLLM chat request canceled before attempt %d/%d", attempt, max_attempts
+            )
             raise interrupted_error(partial_result())
         error: BaseException | None = None
         cancelled_result: ChatCompletionResult | None = None
@@ -1750,8 +1735,7 @@ def chat_completion_with_metadata(
                         f"reasoning_tokens={reasoning_tokens}"
                     )
                     error = RuntimeError(
-                        "LiteLLM returned neither visible content nor a tool call "
-                        f"({diagnostic})."
+                        f"LiteLLM returned neither visible content nor a tool call ({diagnostic})."
                     )
             except Exception as caught:
                 error = caught

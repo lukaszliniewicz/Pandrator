@@ -31,10 +31,26 @@ from .media_process import (
 
 WAVEFORM_MAX_SAMPLE_RATE = 8000
 PEAK_LEVEL_RE = re.compile(r"lavfi\.astats\.Overall\.Peak_level=(-?(?:inf|\d+(?:\.\d+)?))")
-_VIDEO_SUFFIXES = frozenset({
-    ".mp4", ".mkv", ".webm", ".mov", ".avi", ".m4v", ".mts", ".m2ts", ".m2t",
-    ".mpegts", ".ts", ".mpg", ".mpeg", ".vob", ".ogv", ".ogg",
-})
+_VIDEO_SUFFIXES = frozenset(
+    {
+        ".mp4",
+        ".mkv",
+        ".webm",
+        ".mov",
+        ".avi",
+        ".m4v",
+        ".mts",
+        ".m2ts",
+        ".m2t",
+        ".mpegts",
+        ".ts",
+        ".mpg",
+        ".mpeg",
+        ".vob",
+        ".ogv",
+        ".ogg",
+    }
+)
 
 
 def _probe_picture_duration_ms(
@@ -140,9 +156,7 @@ def generate_waveform_peaks(
     )
     window_start_ms = max(0, min(timeline_ms, int(start_ms or 0)))
     window_end_ms = (
-        timeline_ms
-        if end_ms is None
-        else max(window_start_ms, min(timeline_ms, int(end_ms)))
+        timeline_ms if end_ms is None else max(window_start_ms, min(timeline_ms, int(end_ms)))
     )
     if window_end_ms <= window_start_ms:
         raise ValueError("Waveform end_ms must be greater than start_ms.")

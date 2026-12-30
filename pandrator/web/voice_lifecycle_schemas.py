@@ -38,9 +38,7 @@ class VoiceReferenceImportRequest(BaseModel):
     @model_validator(mode="after")
     def _reviewed_transcript_is_required(self) -> VoiceReferenceImportRequest:
         if self.transcript_reviewed and not str(self.transcript or "").strip():
-            raise ValueError(
-                "A nonblank transcript is required when transcript_reviewed is true."
-            )
+            raise ValueError("A nonblank transcript is required when transcript_reviewed is true.")
         if self.end_seconds is not None and self.end_seconds <= self.start_seconds:
             raise ValueError("end_seconds must be greater than start_seconds.")
         return self

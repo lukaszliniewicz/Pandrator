@@ -158,9 +158,7 @@ def validate_automatic_narration_refresh(
         or record.status == "purging"
         or record.revision != guard.get("session_revision")
         or record.source_language != guard.get("source_language")
-        or not signature_matches(
-            session, revision.id, guard.get("plan_signature")
-        )
+        or not signature_matches(session, revision.id, guard.get("plan_signature"))
         or preparation_guard(session, session_id) != guard.get("preparation_guard")
         or _settings_fingerprint(resolved) != guard.get("settings_hash")
         or (revision.settings_json or {}).get("_source_artifact_id")
@@ -239,7 +237,9 @@ def prepare_audiobook_generation(
         if changed is None:
             # Older plans without a recorded preparation settings identity are
             # judged by their length budget alone.
-            if isinstance(recorded, dict) and _budget_identity(recorded) == _budget_identity(budget):
+            if isinstance(recorded, dict) and _budget_identity(recorded) == _budget_identity(
+                budget
+            ):
                 return response
             changed = []
         else:

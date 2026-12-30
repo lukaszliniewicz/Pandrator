@@ -40,9 +40,7 @@ class SubtitleEvidenceCacheTests(unittest.TestCase):
             background_maintenance=False,
         )
         self.services = self.app.extensions["pandrator"]["services"]
-        self.session = self.services.sessions.create(
-            "Evidence cache", workflow_kind="subtitles"
-        )
+        self.session = self.services.sessions.create("Evidence cache", workflow_kind="subtitles")
         source_dir = self.services.paths.sessions / self.session.storage_key
         source_dir.mkdir(parents=True, exist_ok=True)
         self.media_path = source_dir / "media.mp4"
@@ -54,9 +52,7 @@ class SubtitleEvidenceCacheTests(unittest.TestCase):
             session_id=self.session.id,
         )
         self.subtitle_path = source_dir / "source.srt"
-        self.subtitle_path.write_text(
-            "1\n00:00:10,000 --> 00:00:12,000\nhello\n", encoding="utf-8"
-        )
+        self.subtitle_path.write_text("1\n00:00:10,000 --> 00:00:12,000\nhello\n", encoding="utf-8")
         self.subtitle = self.services.artifacts.register(
             self.subtitle_path,
             kind="srt",
@@ -89,9 +85,7 @@ class SubtitleEvidenceCacheTests(unittest.TestCase):
             session.add(segment)
             session.flush()
             document.active_revision_id = revision.id
-            session.get(Artifact, self.subtitle.id).metadata_json = {
-                "revision_id": revision.id
-            }
+            session.get(Artifact, self.subtitle.id).metadata_json = {"revision_id": revision.id}
         self.document_id = document.id
         self.revision_id = revision.id
         self.config_variant = "config-a"
@@ -160,9 +154,7 @@ class SubtitleEvidenceCacheTests(unittest.TestCase):
             / self.session.storage_key
             / f"revision-{revision.revision_number}.srt"
         )
-        path.write_text(
-            "1\n00:00:10,000 --> 00:00:12,000\nhello\n", encoding="utf-8"
-        )
+        path.write_text("1\n00:00:10,000 --> 00:00:12,000\nhello\n", encoding="utf-8")
         return self.services.artifacts.register(
             path,
             kind="srt",
@@ -185,9 +177,7 @@ class SubtitleEvidenceCacheTests(unittest.TestCase):
             "stt_model": "mock-model",
             "test_option": self.config_variant,
         }
-        digest = hashlib.sha256(
-            f"{route}:{self.config_variant}".encode("utf-8")
-        ).hexdigest()
+        digest = hashlib.sha256(f"{route}:{self.config_variant}".encode("utf-8")).hexdigest()
         return {"stt": settings}, digest
 
     def _hydrate_stt(self, _database, _paths, settings, *, session_id):
@@ -270,9 +260,7 @@ class SubtitleEvidenceCacheTests(unittest.TestCase):
             lambda *_args: None,
             threading.Event(),
             force_refresh=(
-                payload.get("force_refresh", False)
-                if force_refresh is None
-                else force_refresh
+                payload.get("force_refresh", False) if force_refresh is None else force_refresh
             ),
         )
 
@@ -315,9 +303,7 @@ class SubtitleEvidenceCacheTests(unittest.TestCase):
             "llm_settings": {
                 "temperature": self.audio_settings["temperature"],
                 "api_key": "audio-cache-secret-must-not-persist",
-                "provider_configs": [
-                    {"id": "gemini", "api_key": "nested-secret"}
-                ],
+                "provider_configs": [{"id": "gemini", "api_key": "nested-secret"}],
             },
             "openai_compatible_custom": False,
         }
@@ -351,24 +337,25 @@ class SubtitleEvidenceCacheTests(unittest.TestCase):
         self.assertEqual(["parakeet", "whisper"], self.transcription_calls)
         self.assertEqual("completed", second_result["status"])
         reused = next(item for item in second_result["candidates"] if item["route"] == "parakeet")
-        self.assertEqual("whisper", next(item for item in second_result["candidates"] if item["route"] == "whisper")["route"])
-        self.assertNotEqual(original["id"], reused["id"])
-        self.assertNotEqual(
-            original["transcript_artifact_id"], reused["transcript_artifact_id"]
+        self.assertEqual(
+            "whisper",
+            next(item for item in second_result["candidates"] if item["route"] == "whisper")[
+                "route"
+            ],
         )
+        self.assertNotEqual(original["id"], reused["id"])
+        self.assertNotEqual(original["transcript_artifact_id"], reused["transcript_artifact_id"])
         self.assertEqual(first["record"]["id"], reused["reused_from"]["evidence_id"])
         self.assertNotIn("resolution", reused)
         self.assertEqual(
             "accepted",
-            self.services.subtitle_evidence.get(first["record"]["id"])["record"][
-                "resolution"
-            ]["action"],
+            self.services.subtitle_evidence.get(first["record"]["id"])["record"]["resolution"][
+                "action"
+            ],
         )
         self.assertEqual(
             {},
-            self.services.subtitle_evidence.get(second["record"]["id"])["record"][
-                "resolution"
-            ],
+            self.services.subtitle_evidence.get(second["record"]["id"])["record"]["resolution"],
         )
         with self.services.database.session() as session:
             new_record = session.get(SubtitleEvidence, second["record"]["id"])
@@ -381,7 +368,9 @@ class SubtitleEvidenceCacheTests(unittest.TestCase):
                 ).all()
             )
             self.assertEqual(next_source.id, new_record.source_artifact_id)
-            self.assertEqual(next_source.metadata_json["revision_id"], new_record.source_revision_id)
+            self.assertEqual(
+                next_source.metadata_json["revision_id"], new_record.source_revision_id
+            )
             self.assertEqual(new_record.id, new_transcript.metadata_json["evidence_id"])
             self.assertIn(next_source.id, parent_ids)
             self.assertIn(new_record.clip_artifact_id, parent_ids)
@@ -465,7 +454,9 @@ class SubtitleEvidenceCacheTests(unittest.TestCase):
 
     def _clip_paths(self):
         with self.services.database.session() as session:
-            rows = session.scalars(select(Artifact).where(Artifact.role == "subtitle_evidence_audio"))
+            rows = session.scalars(
+                select(Artifact).where(Artifact.role == "subtitle_evidence_audio")
+            )
             return [self.services.paths.managed_path(row.relative_path) for row in rows]
 
     def test_cache_does_not_cross_session_boundaries(self):
@@ -485,9 +476,7 @@ class SubtitleEvidenceCacheTests(unittest.TestCase):
                 session_id=other.id,
             )
             subtitle_path = other_dir / "source.srt"
-            subtitle_path.write_text(
-                "1\n00:00:10,000 --> 00:00:12,000\nhello\n", encoding="utf-8"
-            )
+            subtitle_path.write_text("1\n00:00:10,000 --> 00:00:12,000\nhello\n", encoding="utf-8")
             subtitle = self.services.artifacts.register(
                 subtitle_path,
                 kind="srt",
@@ -521,9 +510,7 @@ class SubtitleEvidenceCacheTests(unittest.TestCase):
                 )
                 session.flush()
                 document.active_revision_id = revision.id
-                session.get(Artifact, subtitle.id).metadata_json = {
-                    "revision_id": revision.id
-                }
+                session.get(Artifact, subtitle.id).metadata_json = {"revision_id": revision.id}
             request = self.services.subtitle_evidence.request(
                 other.id,
                 {
@@ -565,9 +552,7 @@ class SubtitleEvidenceCacheTests(unittest.TestCase):
                 "_audio_prompt",
                 return_value="changed prompt text",
             ):
-                prompt_changed = self._request(
-                    routes=("audio_llm",), audio_model_ids=(model_id,)
-                )
+                prompt_changed = self._request(routes=("audio_llm",), audio_model_ids=(model_id,))
                 self._run(prompt_changed)
                 self.assertEqual(2, len(self.audio_calls))
 
@@ -579,17 +564,13 @@ class SubtitleEvidenceCacheTests(unittest.TestCase):
                 self.assertEqual(3, len(self.audio_calls))
 
         candidate = reused_result["candidates"][0]
-        self.assertNotEqual(
-            first_result["candidates"][0]["id"], candidate["id"]
-        )
+        self.assertNotEqual(first_result["candidates"][0]["id"], candidate["id"])
         with self.services.database.session() as session:
             for written in (first_result["candidates"][0], candidate):
                 path = session.get(Artifact, written["transcript_artifact_id"]).relative_path
                 self.assertLessEqual(len(path), DEEPEST_PATH_BELOW_DATA_ROOT, path)
         self.assertTrue(re.search(r"^[a-f0-9]{64}$", candidate["cache"]["key_sha256"]))
-        self.assertTrue(
-            re.search(r"^[a-f0-9]{64}$", candidate["cache"]["configuration_sha256"])
-        )
+        self.assertTrue(re.search(r"^[a-f0-9]{64}$", candidate["cache"]["configuration_sha256"]))
         serialized = json.dumps(reused_result["candidates"])
         self.assertNotIn("cache-test-secret-must-not-persist", serialized)
         self.assertNotIn("audio-cache-secret-must-not-persist", serialized)

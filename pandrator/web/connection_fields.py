@@ -333,9 +333,7 @@ def _walk_host(
             yield from _walk_host(item, (*path, index), in_bag)
 
 
-def _walk(
-    value: Any, path: FieldPath, in_bag: bool = False
-) -> Iterator[tuple[FieldPath, bool]]:
+def _walk(value: Any, path: FieldPath, in_bag: bool = False) -> Iterator[tuple[FieldPath, bool]]:
     """Yield ``(path, is_host_field)`` for every set field of either tier.
 
     A connection subtree is reported once and searched only for host fields,

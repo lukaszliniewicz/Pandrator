@@ -191,9 +191,7 @@ def test_optional_timing_uses_the_provider_timed_interface_for_an_old_adapter():
 
     registry = TtsProviderRegistry()
     registry.register(OldAdapter())
-    result = synthesize_with_optional_timing(
-        registry, "Hello", {"service_id": "fixture"}
-    )
+    result = synthesize_with_optional_timing(registry, "Hello", {"service_id": "fixture"})
     assert result.audio is audio and result.speech_timing is None
     registry.close()
 

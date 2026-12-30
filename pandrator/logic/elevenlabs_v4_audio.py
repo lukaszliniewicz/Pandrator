@@ -29,12 +29,21 @@ MAX_WEBSOCKET_FRAME_BYTES = 8 * 1024 * 1024
 MAX_WEBSOCKET_AUDIO_BYTES = 32 * 1024 * 1024
 _WEBSOCKET_PATH = "/v1/text-to-dialogue/stream-input"
 _HTTP_PATH = "/v1/text-to-dialogue"
-_OUTPUT_FORMATS = frozenset({
-    "alaw_8000", "ulaw_8000", "mp3_22050_32", "mp3_24000_48",
-    *(f"mp3_44100_{bitrate}" for bitrate in (32, 64, 96, 128, 192)),
-    *(f"opus_48000_{bitrate}" for bitrate in (32, 64, 96, 128, 192)),
-    *(f"{codec}_{rate}" for codec in ("pcm", "wav") for rate in (8000, 16000, 22050, 24000, 32000, 44100, 48000)),
-})
+_OUTPUT_FORMATS = frozenset(
+    {
+        "alaw_8000",
+        "ulaw_8000",
+        "mp3_22050_32",
+        "mp3_24000_48",
+        *(f"mp3_44100_{bitrate}" for bitrate in (32, 64, 96, 128, 192)),
+        *(f"opus_48000_{bitrate}" for bitrate in (32, 64, 96, 128, 192)),
+        *(
+            f"{codec}_{rate}"
+            for codec in ("pcm", "wav")
+            for rate in (8000, 16000, 22050, 24000, 32000, 44100, 48000)
+        ),
+    }
+)
 
 
 def _validate_output_format(output_format: str) -> None:
@@ -88,18 +97,14 @@ def _handshake_status_code(error: BaseException) -> int:
                 continue
             if code:
                 return code
-        next_error = getattr(current, "__cause__", None) or getattr(
-            current, "__context__", None
-        )
+        next_error = getattr(current, "__cause__", None) or getattr(current, "__context__", None)
         current = next_error if isinstance(next_error, BaseException) else None
     return 0
 
 
 def _validate_text(text: str) -> None:
     if len(text) > ELEVENLABS_V4_MAX_REQUEST_CHARACTERS:
-        raise ValueError(
-            "ElevenLabs v4 dialogue input exceeds the 2000 character request limit."
-        )
+        raise ValueError("ElevenLabs v4 dialogue input exceeds the 2000 character request limit.")
 
 
 def _safe_base_url(base_url: str, *, websocket: bool = False) -> tuple[str, str, str]:
@@ -262,9 +267,7 @@ def stream_turbo_dialogue_audio(
     deadline = time.monotonic() + timeout
     text_sent = False
 
-    def failure(
-        message: str, *, status_code: int = 0, reason: str = ""
-    ) -> ElevenLabsRealtimeError:
+    def failure(message: str, *, status_code: int = 0, reason: str = "") -> ElevenLabsRealtimeError:
         return ElevenLabsRealtimeError(
             message,
             status_code=status_code,
@@ -275,9 +278,7 @@ def stream_turbo_dialogue_audio(
     def remaining() -> float:
         seconds = deadline - time.monotonic()
         if seconds <= 0:
-            raise failure(
-                "ElevenLabs realtime dialogue timed out before audio completed."
-            )
+            raise failure("ElevenLabs realtime dialogue timed out before audio completed.")
         # Deadline subtraction can round slightly above the requested budget
         # (e.g. 300.00000000000006 on Windows).
         return min(seconds, timeout)
@@ -298,9 +299,7 @@ def stream_turbo_dialogue_audio(
         try:
             initial: dict[str, object] = {"voices": [voice_id]}
             if "stability" in validated_settings:
-                initial["voice_settings"] = {
-                    "stability": validated_settings["stability"]
-                }
+                initial["voice_settings"] = {"stability": validated_settings["stability"]}
             check_tts_io()
             connection.send(json.dumps(initial, separators=(",", ":")))
             remaining()
@@ -321,9 +320,7 @@ def stream_turbo_dialogue_audio(
             while not final_received:
                 frame = connection.recv(timeout=remaining())
                 if not isinstance(frame, str):
-                    raise failure(
-                        "ElevenLabs realtime dialogue returned a malformed frame."
-                    )
+                    raise failure("ElevenLabs realtime dialogue returned a malformed frame.")
                 try:
                     message = json.loads(frame)
                 except (TypeError, ValueError):
@@ -331,19 +328,13 @@ def stream_turbo_dialogue_audio(
                         "ElevenLabs realtime dialogue returned a malformed frame."
                     ) from None
                 if not isinstance(message, dict):
-                    raise failure(
-                        "ElevenLabs realtime dialogue returned a malformed frame."
-                    )
+                    raise failure("ElevenLabs realtime dialogue returned a malformed frame.")
                 if "error" in message:
-                    raise failure(
-                        "ElevenLabs realtime dialogue returned an error frame."
-                    )
+                    raise failure("ElevenLabs realtime dialogue returned an error frame.")
                 if "audio" in message:
                     encoded = message["audio"]
                     if not isinstance(encoded, str):
-                        raise failure(
-                            "ElevenLabs realtime dialogue returned malformed audio."
-                        )
+                        raise failure("ElevenLabs realtime dialogue returned malformed audio.")
                     try:
                         chunk = base64.b64decode(encoded, validate=True)
                     except (binascii.Error, ValueError):
@@ -376,9 +367,7 @@ def stream_turbo_dialogue_audio(
     except ElevenLabsRealtimeError:
         raise
     except TimeoutError:
-        raise failure(
-            "ElevenLabs realtime dialogue timed out before audio completed."
-        ) from None
+        raise failure("ElevenLabs realtime dialogue timed out before audio completed.") from None
     except Exception as error:
         # Provider errors and websocket exceptions may include credentials,
         # request text, or endpoint details; never expose those values.

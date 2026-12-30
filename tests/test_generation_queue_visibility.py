@@ -1,4 +1,5 @@
 """Queue metadata explains why an edited recording still has stale audio."""
+
 from datetime import timedelta
 
 from sqlalchemy import event, select
@@ -66,9 +67,13 @@ def test_queued_replacement_reports_live_session_export_only():
     case.setUp()
     try:
         with case.database.session() as session:
-            blocker = Job(kind="export.variant", session_id=case.session_id,
-                          status="running", lease_expires_at=utcnow() + timedelta(minutes=1),
-                          progress_detail="Extending final frame")
+            blocker = Job(
+                kind="export.variant",
+                session_id=case.session_id,
+                status="running",
+                lease_expires_at=utcnow() + timedelta(minutes=1),
+                progress_detail="Extending final frame",
+            )
             ownership = job_creation_ownership(session, session_id=blocker.session_id)
             blocker.workspace_id = ownership.workspace_id
             blocker.project_id = ownership.project_id
@@ -78,11 +83,15 @@ def test_queued_replacement_reports_live_session_export_only():
         run = case._start(operation="regenerate", segment_ids=case.segment_ids[:1])
         assert run["queued_segment_ids"] == case.segment_ids[:1]
         assert run["waiting_for_job"] == {
-            "id": blocker_id, "kind": "export.variant", "progress_detail": "Extending final frame"
+            "id": blocker_id,
+            "kind": "export.variant",
+            "progress_detail": "Extending final frame",
         }
         with case.database.session() as session:
             session.get(Job, blocker_id).lease_expires_at = utcnow() - timedelta(seconds=1)
-        runs = case.client.get(f"/api/v1/sessions/{case.session_id}/generation-runs").get_json()["items"]
+        runs = case.client.get(f"/api/v1/sessions/{case.session_id}/generation-runs").get_json()[
+            "items"
+        ]
         assert next(item for item in runs if item["id"] == run["id"])["waiting_for_job"] is None
     finally:
         case.tearDown()
@@ -109,9 +118,7 @@ def test_queued_preview_blocker_is_exposed_by_get_list_and_compact_snapshot():
 
         list_response = case.client.get("/api/v1/jobs?limit=500")
         assert list_response.status_code == 200
-        listed = next(
-            item for item in list_response.get_json()["items"] if item["id"] == waiter_id
-        )
+        listed = next(item for item in list_response.get_json()["items"] if item["id"] == waiter_id)
         assert listed["waiting_for_job"] == expected
 
         snapshot_response = case.client.get("/api/v1/events/snapshot?view=compact")
@@ -172,9 +179,7 @@ def test_waiting_for_jobs_requires_live_matching_claim_and_owner_lease():
                     claim.lease_owner = "different-worker"
 
         with case.database.session() as session:
-            waiters = list(
-                session.scalars(select(Job).where(Job.id.in_(waiter_ids))).all()
-            )
+            waiters = list(session.scalars(select(Job).where(Job.id.in_(waiter_ids))).all())
             session.expunge_all()
         queue = case.app.extensions["pandrator"]["jobs"]
         named = waiting_for_jobs_in_test(queue, waiters)
@@ -262,9 +267,7 @@ def test_private_quick_transcription_is_never_reported_as_a_blocker():
 
         list_response = case.client.get("/api/v1/jobs?limit=500")
         assert list_response.status_code == 200
-        listed = next(
-            item for item in list_response.get_json()["items"] if item["id"] == waiter_id
-        )
+        listed = next(item for item in list_response.get_json()["items"] if item["id"] == waiter_id)
         assert listed["waiting_for_job"] is None
         assert "Private transcription diagnostic" not in list_response.get_data(as_text=True)
 
@@ -297,12 +300,8 @@ def test_waiting_for_jobs_uses_one_query_and_skips_query_without_candidates():
         statements.append(statement)
 
     try:
-        first_waiter, _, _ = _seed_waiting_pair(
-            case, requested_key="resource:batch:first"
-        )
-        second_waiter, _, _ = _seed_waiting_pair(
-            case, requested_key="resource:batch:second"
-        )
+        first_waiter, _, _ = _seed_waiting_pair(case, requested_key="resource:batch:first")
+        second_waiter, _, _ = _seed_waiting_pair(case, requested_key="resource:batch:second")
         no_resource = Job(kind="tts.preview")
         with case.database.session() as session:
             ownership = job_creation_ownership(session, session_id=no_resource.session_id)
@@ -311,9 +310,7 @@ def test_waiting_for_jobs_uses_one_query_and_skips_query_without_candidates():
             session.add(no_resource)
             session.flush()
             waiter_records = list(
-                session.scalars(
-                    select(Job).where(Job.id.in_((first_waiter, second_waiter)))
-                ).all()
+                session.scalars(select(Job).where(Job.id.in_((first_waiter, second_waiter)))).all()
             )
             session.expunge_all()
             no_resource_id = no_resource.id

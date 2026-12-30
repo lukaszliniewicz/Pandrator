@@ -144,9 +144,7 @@ class GenerationSelectedTakeTests(unittest.TestCase):
         )
 
         legacy = self.generation.list_segments(self.session_id)
-        explicit_full = self.generation.list_segments(
-            self.session_id, take_history="full"
-        )
+        explicit_full = self.generation.list_segments(self.session_id, take_history="full")
         self.assertEqual(legacy, explicit_full)
         self.assertEqual(
             {old_id, active_id},
@@ -154,12 +152,8 @@ class GenerationSelectedTakeTests(unittest.TestCase):
         )
         self.assertNotIn("take_history_loaded", legacy["items"][0])
 
-        selected = self.generation.list_segments(
-            self.session_id, take_history="selected"
-        )
-        for full_item, selected_item in zip(
-            explicit_full["items"], selected["items"], strict=True
-        ):
+        selected = self.generation.list_segments(self.session_id, take_history="selected")
+        for full_item, selected_item in zip(explicit_full["items"], selected["items"], strict=True):
             for key, value in full_item.items():
                 if key != "takes":
                     self.assertEqual(value, selected_item[key], key)
@@ -195,12 +189,24 @@ class GenerationSelectedTakeTests(unittest.TestCase):
         chosen_id, artifact_id = self.add_take(segment_id, active=False, status="stale")
         newer_id, _ = self.add_take(segment_id, active=True)
         with self.database.session() as session:
-            old = GenerationRun(session_id=self.session_id, plan_revision_id=self.revision_id,
-                                sequence_number=1, status="completed")
-            cutoff = GenerationRun(session_id=self.session_id, plan_revision_id=self.revision_id,
-                                   sequence_number=2, status="completed")
-            newer = GenerationRun(session_id=self.session_id, plan_revision_id=self.revision_id,
-                                  sequence_number=3, status="completed")
+            old = GenerationRun(
+                session_id=self.session_id,
+                plan_revision_id=self.revision_id,
+                sequence_number=1,
+                status="completed",
+            )
+            cutoff = GenerationRun(
+                session_id=self.session_id,
+                plan_revision_id=self.revision_id,
+                sequence_number=2,
+                status="completed",
+            )
+            newer = GenerationRun(
+                session_id=self.session_id,
+                plan_revision_id=self.revision_id,
+                sequence_number=3,
+                status="completed",
+            )
             session.add_all([old, cutoff, newer])
             session.flush()
             for take_id, run in ((before_id, old), (chosen_id, cutoff), (newer_id, newer)):
@@ -209,8 +215,12 @@ class GenerationSelectedTakeTests(unittest.TestCase):
                 take.created_at = datetime(2026, 1, 1, tzinfo=timezone.utc)
             session.get(Artifact, artifact_id).content_hash = "a" * 64
             cutoff_id = cutoff.id
-        options = {"generation_run_id": cutoff_id, "take_history": "selected",
-                   "view": "compact", "segment_ids": [segment_id]}
+        options = {
+            "generation_run_id": cutoff_id,
+            "take_history": "selected",
+            "view": "compact",
+            "segment_ids": [segment_id],
+        }
         item = self.generation.list_segments(self.session_id, **options)["items"][0]
         self.assertEqual(chosen_id, item["history_take_id"])
         self.assertEqual(chosen_id, item["effective_take"]["id"])
@@ -286,9 +296,7 @@ class GenerationSelectedTakeTests(unittest.TestCase):
                 )
 
     def test_selected_mode_hydrates_only_page_selection_and_its_artifact(self):
-        selected_id, selected_artifact_id = self.add_take(
-            self.segment_ids[0], active=True
-        )
+        selected_id, selected_artifact_id = self.add_take(self.segment_ids[0], active=True)
         _, history_artifact_id = self.add_take(
             self.segment_ids[0], active=False, metadata_size=12000
         )
@@ -318,9 +326,7 @@ class GenerationSelectedTakeTests(unittest.TestCase):
         self.assertEqual([selected_id], [take["id"] for take in item["takes"]])
         take_queries = [sql for sql, _ in statements if "from audio_takes" in sql]
         thin_queries = [
-            sql
-            for sql in take_queries
-            if "audio_takes.generation_segment_id in" in sql
+            sql for sql in take_queries if "audio_takes.generation_segment_id in" in sql
         ]
         hydrated_queries = [
             (sql, params)
@@ -355,9 +361,7 @@ class GenerationSelectedTakeTests(unittest.TestCase):
             if "from artifacts" in sql and "where artifacts.id in" in sql
         ]
         self.assertEqual(1, len(artifact_queries), artifact_queries)
-        artifact_columns = artifact_queries[0][0].split(
-            "from artifacts", maxsplit=1
-        )[0]
+        artifact_columns = artifact_queries[0][0].split("from artifacts", maxsplit=1)[0]
         self.assertIn("artifacts.id", artifact_columns)
         self.assertIn("artifacts.state", artifact_columns)
         self.assertIn("artifacts.metadata_json", artifact_columns)
@@ -389,9 +393,7 @@ class GenerationSelectedTakeTests(unittest.TestCase):
     def add_revision(self, number: int) -> str:
         with self.database.session() as session:
             plan = session.scalar(
-                select(GenerationPlan).where(
-                    GenerationPlan.session_id == self.session_id
-                )
+                select(GenerationPlan).where(GenerationPlan.session_id == self.session_id)
             )
             revision = GenerationPlanRevision(
                 plan_id=plan.id,
@@ -418,9 +420,7 @@ class GenerationSelectedTakeTests(unittest.TestCase):
 
     def resolved(self, run_id: str) -> dict[str, str]:
         with self.database.session() as session:
-            return resolve_generation_run_take_ids(
-                session, session.get(GenerationRun, run_id)
-            )
+            return resolve_generation_run_take_ids(session, session.get(GenerationRun, run_id))
 
     def test_answering_run_follows_one_link_within_one_session_and_plan(self):
         plain = self.add_run(1)
@@ -452,6 +452,7 @@ class GenerationSelectedTakeTests(unittest.TestCase):
         cross_session_writer = self.add_run(6, output_run_id=foreign_id)
 
         with self.database.session() as session:
+
             def answered(run_id: str) -> str:
                 return answering_run(session, session.get(GenerationRun, run_id)).id
 
@@ -517,9 +518,7 @@ class GenerationSelectedTakeTests(unittest.TestCase):
         parameters = build_openapi_document()["paths"][
             "/api/v1/sessions/{sessionId}/generation-segments"
         ]["get"]["parameters"]
-        take_history = next(
-            item for item in parameters if item["name"] == "take_history"
-        )
+        take_history = next(item for item in parameters if item["name"] == "take_history")
         self.assertEqual(["selected", "full"], take_history["schema"]["enum"])
         self.assertEqual("full", take_history["schema"]["default"])
 

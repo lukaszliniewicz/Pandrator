@@ -84,9 +84,7 @@ def test_equal_distance_gaps_choose_the_earlier_candidate():
 
 def test_no_safe_gap_in_continuous_speech():
     audio = voiced_clip([(0.0, 2.0)])
-    result = refine(
-        audio, estimate=0.8, words=[(0.0, 2.0)], speech=[(0.0, 2.0)]
-    )
+    result = refine(audio, estimate=0.8, words=[(0.0, 2.0)], speech=[(0.0, 2.0)])
     assert result["status"] == "needs_placement"
     assert result["reason"] == "no_safe_quiet_gap"
     assert result["chosen_frame"] is None
@@ -189,7 +187,13 @@ def test_search_and_guard_clipping_keep_boundary_inside_clip():
         speech=intervals,
     )
     assert result["status"] == "ready"
-    assert 0 <= result["gap_start_frame"] < result["chosen_frame"] < result["gap_end_frame"] <= len(audio)
+    assert (
+        0
+        <= result["gap_start_frame"]
+        < result["chosen_frame"]
+        < result["gap_end_frame"]
+        <= len(audio)
+    )
 
 
 @pytest.mark.parametrize(

@@ -31,19 +31,46 @@ def _run(command: list[str]) -> None:
 
 def _make_video(path: Path, fps: str, duration: int, audio_duration: int | None = None) -> None:
     audio = audio_duration if audio_duration is not None else duration
-    _run([
-        "ffmpeg", "-v", "error", "-y",
-        "-f", "lavfi", "-i", f"color=c=black:s=160x90:r={fps}:d={duration}",
-        "-f", "lavfi", "-i", f"sine=f=440:d={audio}",
-        "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", str(path),
-    ])
+    _run(
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            f"color=c=black:s=160x90:r={fps}:d={duration}",
+            "-f",
+            "lavfi",
+            "-i",
+            f"sine=f=440:d={audio}",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            "-c:a",
+            "aac",
+            str(path),
+        ]
+    )
 
 
 def _probe_durations(path: Path) -> dict[str, float]:
     result = subprocess.run(
-        ["ffprobe", "-v", "error", "-show_entries", "stream=codec_type,duration",
-         "-of", "json", str(path)],
-        check=True, capture_output=True, text=True,
+        [
+            "ffprobe",
+            "-v",
+            "error",
+            "-show_entries",
+            "stream=codec_type,duration",
+            "-of",
+            "json",
+            str(path),
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
     )
     return {
         stream["codec_type"]: float(stream["duration"])
@@ -72,7 +99,13 @@ def test_snapping_keeps_boundaries_on_one_frame_grid_without_gaps_or_overlaps() 
     for original, snapped_item in zip(ranges, snapped, strict=True):
         assert abs(snapped_item.start_ms - original.start_ms) <= frame_ms / 2 + 1
         assert abs(snapped_item.end_ms - original.end_ms) <= frame_ms / 2 + 1
-        assert abs((snapped_item.end_ms - snapped_item.start_ms) - (original.end_ms - original.start_ms)) <= frame_ms + 1
+        assert (
+            abs(
+                (snapped_item.end_ms - snapped_item.start_ms)
+                - (original.end_ms - original.start_ms)
+            )
+            <= frame_ms + 1
+        )
     for previous, current in zip(snapped, snapped[1:], strict=False):
         assert current.start_ms >= previous.end_ms
         assert abs(round(current.start_ms / frame_ms) - round(previous.end_ms / frame_ms)) == (
@@ -133,7 +166,10 @@ def test_media_edit_duration_comes_from_picture_when_audio_is_shorter(tmp_path: 
     assert info.frame_rate == pytest.approx(25.0)
     output = tmp_path / "short_sound_edited.mp4"
     command = build_removal_only_video_command(
-        str(source), str(output), [(0, info.duration_ms)], has_audio=True,
+        str(source),
+        str(output),
+        [(0, info.duration_ms)],
+        has_audio=True,
         frame_rate=info.frame_rate,
     )
     command[command.index("-preset") + 1] = "ultrafast"
@@ -149,20 +185,42 @@ def test_variable_frame_rate_render_keeps_captions_in_step(tmp_path: Path) -> No
     """Zoom, phone and screen recordings with pictures up to 2 s apart."""
 
     source = tmp_path / "vfr.mp4"
-    _run([
-        "ffmpeg", "-v", "error", "-y",
-        "-f", "lavfi", "-i", "testsrc=d=120:s=160x120:r=25",
-        "-f", "lavfi", "-i", "sine=d=120",
-        "-vf", "select='gte(t,60)+not(mod(n,43))'", "-fps_mode", "vfr",
-        "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", str(source),
-    ])
+    _run(
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc=d=120:s=160x120:r=25",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=d=120",
+            "-vf",
+            "select='gte(t,60)+not(mod(n,43))'",
+            "-fps_mode",
+            "vfr",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            "-c:a",
+            "aac",
+            str(source),
+        ]
+    )
     info = probe_media_timeline(source)
     assert info.variable_frame_rate is True
     assert info.frame_rate is not None
     frame_ms = 1000.0 / info.frame_rate
     ranges = snap_keep_ranges_to_frames(
-        [KeepRange(f"k{index}", index * 3000 + 137, index * 3000 + 137 + 2100, None)
-         for index in range(39)],
+        [
+            KeepRange(f"k{index}", index * 3000 + 137, index * 3000 + 137 + 2100, None)
+            for index in range(39)
+        ],
         info.frame_rate,
     )
     expected_ms = sum(item.end_ms - item.start_ms for item in ranges)
@@ -202,11 +260,13 @@ def test_unknown_frame_grid_keeps_millisecond_behaviour(
         ' "format": {"duration": "5.0"}}'
     )
     monkeypatch.setattr(
-        media_process, "run_media_process",
+        media_process,
+        "run_media_process",
         lambda *_args, **_kwargs: media_process.MediaProcessResult(0, payload),
     )
     monkeypatch.setattr(
-        media_process, "probe_audio_stream",
+        media_process,
+        "probe_audio_stream",
         lambda *_args, **_kwargs: media_process.AudioStreamInfo(5000, 16000, 1),
     )
     info = media_process.probe_media_timeline("unknown.mp4")
@@ -214,8 +274,12 @@ def test_unknown_frame_grid_keeps_millisecond_behaviour(
     assert info.frame_rate is None
     assert info.variable_frame_rate is False
     command = build_removal_only_video_command(
-        "unknown.mp4", "edited.mp4", [(0, 5000)], has_audio=True,
-        frame_rate=info.frame_rate, variable_frame_rate=info.variable_frame_rate,
+        "unknown.mp4",
+        "edited.mp4",
+        [(0, 5000)],
+        has_audio=True,
+        frame_rate=info.frame_rate,
+        variable_frame_rate=info.variable_frame_rate,
     )
     rendered = " ".join(command)
     assert "trim=start=0.000:end=5.000" in rendered
@@ -251,7 +315,8 @@ def test_what_the_whole_frames_cut_off_stays_inside_its_part() -> None:
     words = (MediaWord("Good", 1_000, 1_900), MediaWord("night", 2_001, 2_010))
     (cue,) = retime_cues(
         [MediaCue("all", 1_000, 2_010, "Good night", words=words, timing_source="words")],
-        ranges, frame_rate=25,
+        ranges,
+        frame_rate=25,
     )
     assert (cue.start_ms, cue.end_ms, cue.text) == (0, 1_000, "Good night")
     assert [(word.start_ms, word.end_ms) for word in cue.words] == [(0, 900), (999, 1_000)]

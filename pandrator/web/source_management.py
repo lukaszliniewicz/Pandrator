@@ -65,37 +65,33 @@ RESET_MODELS = (
 
 
 def _digest(value: Any) -> str:
-    return hashlib.sha256(
-        json.dumps(value, sort_keys=True, default=str).encode()
-    ).hexdigest()
+    return hashlib.sha256(json.dumps(value, sort_keys=True, default=str).encode()).hexdigest()
 
 
-def assert_session_idle(session, session_id: str, *, include_editing_dispatches: bool = True) -> None:
+def assert_session_idle(
+    session, session_id: str, *, include_editing_dispatches: bool = True
+) -> None:
     """Never race a worker or a leased external editing batch during a reset."""
     record = session.get(m.SessionRecord, session_id)
     if record is None or record.trashed_at is not None or record.status == "purging":
-        raise RevisionConflict("Restore the session before editing it. Permanent deletion cannot be undone.")
+        raise RevisionConflict(
+            "Restore the session before editing it. Permanent deletion cannot be undone."
+        )
     if session.scalar(
         select(m.Job.id)
         .where(m.Job.session_id == session_id, m.Job.status.in_(ACTIVE_JOB))
         .limit(1)
     ):
-        raise RevisionConflict(
-            "Stop or cancel active session work before changing its sources."
-        )
+        raise RevisionConflict("Stop or cancel active session work before changing its sources.")
     if session.scalar(
         select(m.GenerationRun.id)
         .where(
             m.GenerationRun.session_id == session_id,
-            m.GenerationRun.status.in_(
-                {"queued", "running", "pausing", "cancel_requested"}
-            ),
+            m.GenerationRun.status.in_({"queued", "running", "pausing", "cancel_requested"}),
         )
         .limit(1)
     ):
-        raise RevisionConflict(
-            "Stop or cancel audio generation before changing its sources."
-        )
+        raise RevisionConflict("Stop or cancel audio generation before changing its sources.")
     for model in DISPATCH_MODELS if include_editing_dispatches else ():
         if session.scalar(
             select(model.id)
@@ -148,9 +144,7 @@ def _source_status(session, session_id: str) -> dict[str, Any]:
         "session_revision": record.revision,
         "workflow_kind": record.workflow_kind,
         "primary": _source_payload(primary),
-        "media": _source_payload(media)
-        if media.resolution == "attached_media"
-        else None,
+        "media": _source_payload(media) if media.resolution == "attached_media" else None,
         "subtitle": subtitle,
         "blocked_reason": blocked,
     }
@@ -161,9 +155,7 @@ def _protected_artifacts(session, session_id: str) -> set[str]:
     # shared, even if the original artifact row happens to belong to this session.
     protected = set(
         session.scalars(
-            select(m.SourceAsset.artifact_id).where(
-                m.SourceAsset.artifact_id.is_not(None)
-            )
+            select(m.SourceAsset.artifact_id).where(m.SourceAsset.artifact_id.is_not(None))
         )
     )
     protected.update(session.scalars(select(m.VoiceSample.artifact_id)))
@@ -225,9 +217,7 @@ def _protected_artifacts(session, session_id: str) -> set[str]:
     return protected
 
 
-def _impact(
-    session, session_id: str, role: str, new_source_asset_id: str | None
-) -> dict[str, Any]:
+def _impact(session, session_id: str, role: str, new_source_asset_id: str | None) -> dict[str, Any]:
     if new_source_asset_id is not None:
         asset = session.get(m.SourceAsset, new_source_asset_id)
         if asset is None:
@@ -244,9 +234,7 @@ def _impact(
     owned = {}
     revision_rows = []
     for model in RESET_MODELS:
-        rows = list(
-            session.scalars(select(model).where(model.session_id == session_id))
-        )
+        rows = list(session.scalars(select(model).where(model.session_id == session_id)))
         owned[model.__tablename__] = len(rows)
         revision_rows.extend(
             (
@@ -283,12 +271,8 @@ def _impact(
         "blocked_reason": status["blocked_reason"],
         "destructive": role == "primary" and status["primary"] is not None,
         "counts": owned if role == "primary" else {},
-        "artifact_counts": dict(Counter(a.role for a in artifacts))
-        if role == "primary"
-        else {},
-        "derived_files": sum(a.id not in protected for a in artifacts)
-        if role == "primary"
-        else 0,
+        "artifact_counts": dict(Counter(a.role for a in artifacts)) if role == "primary" else {},
+        "derived_files": sum(a.id not in protected for a in artifacts) if role == "primary" else 0,
         "shared_files_retained": sum(a.id in protected for a in artifacts)
         if role == "primary"
         else 0,
@@ -320,9 +304,7 @@ def preview_source_change(
 ) -> dict[str, Any]:
     require_source_change_access(session, session_id, source_asset_id=new_source_asset_id)
     if role not in {"primary", "media"}:
-        raise ValueError(
-            "Source changes support the primary source or associated media."
-        )
+        raise ValueError("Source changes support the primary source or associated media.")
     return _impact(session, session_id, role, new_source_asset_id)
 
 
@@ -330,20 +312,9 @@ def _validate_source(services, session, source_asset_id: str | None, role: str):
     if source_asset_id is None:
         return None
     asset = session.get(m.SourceAsset, source_asset_id)
-    artifact = (
-        session.get(m.Artifact, asset.artifact_id)
-        if asset and asset.artifact_id
-        else None
-    )
-    if (
-        asset is None
-        or asset.state != "current"
-        or artifact is None
-        or artifact.state == "deleted"
-    ):
-        raise ValueError(
-            "Choose an available managed source before replacing the current input."
-        )
+    artifact = session.get(m.Artifact, asset.artifact_id) if asset and asset.artifact_id else None
+    if asset is None or asset.state != "current" or artifact is None or artifact.state == "deleted":
+        raise ValueError("Choose an available managed source before replacing the current input.")
     path = services.paths.managed_path(artifact.relative_path)
     if not path.is_file() or sha256_file(path) != artifact.content_hash:
         raise ValueError(
@@ -366,18 +337,14 @@ def _validate_source(services, session, source_asset_id: str | None, role: str):
                 "The replacement recording is not readable media. The current session was not reset."
             ) from error
         if not inspected["has_audio"] and not inspected["has_video"]:
-            raise ValueError(
-                "The replacement contains no usable audio or video stream."
-            )
+            raise ValueError("The replacement contains no usable audio or video stream.")
     elif asset.kind.lower().lstrip(".") == "pdf":
         import pymupdf as fitz
 
         try:
             with fitz.open(path) as document:
                 if document.needs_pass or document.page_count == 0:
-                    raise ValueError(
-                        "Use an unlocked, non-empty PDF as the replacement source."
-                    )
+                    raise ValueError("Use an unlocked, non-empty PDF as the replacement source.")
         except Exception as error:
             raise ValueError(
                 "The replacement PDF cannot be opened. The current session was not reset."
@@ -396,17 +363,13 @@ def _validate_source(services, session, source_asset_id: str | None, role: str):
     if profile == "subtitles":
         if path.stat().st_size > 32 * 1024 * 1024:
             raise ValueError("Subtitle sources must be 32 MiB or smaller.")
-        parse_subtitle_source(
-            read_caption_text(path), asset.kind.lower().lstrip(".")
-        )
+        parse_subtitle_source(read_caption_text(path), asset.kind.lower().lstrip("."))
     return asset
 
 
 def _reset_results(session, session_id: str) -> None:
     protected = _protected_artifacts(session, session_id)
-    for artifact in session.scalars(
-        select(m.Artifact).where(m.Artifact.session_id == session_id)
-    ):
+    for artifact in session.scalars(select(m.Artifact).where(m.Artifact.session_id == session_id)):
         if artifact.id in protected:
             # Do not let the session's legacy artifact fallback reselect an old
             # source. The library identity and all external references survive.
@@ -431,22 +394,17 @@ def _reset_results(session, session_id: str) -> None:
     session.flush()
 
 
-def _invalidate_recording_outputs(
-    session, session_id: str, old_media_id: str | None
-) -> None:
+def _invalidate_recording_outputs(session, session_id: str, old_media_id: str | None) -> None:
     if not old_media_id:
         return
     # Text and raw takes remain useful. Only timing evidence, assemblies, mixes
     # and exports depend on the recording's cut/timeline.
     for artifact in session.scalars(
-        select(m.Artifact).where(
-            m.Artifact.session_id == session_id, m.Artifact.state != "deleted"
-        )
+        select(m.Artifact).where(m.Artifact.session_id == session_id, m.Artifact.state != "deleted")
     ):
         role = artifact.role
         timing = any(
-            word in role
-            for word in ("word_timestamp", "alignment", "aligned_word", "media_edit")
+            word in role for word in ("word_timestamp", "alignment", "aligned_word", "media_edit")
         )
         output = role.startswith("export") or role in {
             "assembled_audio",
@@ -494,23 +452,17 @@ def change_source_in_session(
     require_source_change_access(session, session_id, source_asset_id=new_source_asset_id)
     status = _source_status(session, session_id)
     if status["session_revision"] != expected_revision:
-        raise RevisionConflict(
-            "The session changed. Review the source-change warning again."
-        )
+        raise RevisionConflict("The session changed. Review the source-change warning again.")
     impact = _impact(session, session_id, role, new_source_asset_id)
     if impact["impact_token"] != impact_token:
-        raise RevisionConflict(
-            "The affected work changed. Review the source-change warning again."
-        )
+        raise RevisionConflict("The affected work changed. Review the source-change warning again.")
     assert_session_idle(session, session_id)
     asset = _validate_source(services, session, new_source_asset_id, role)
     current = status[role]
     if current and asset and current["content_hash"] == asset.content_hash:
         return {**status, "unchanged": True}
     if role == "media" and not status["subtitle"]["supported"]:
-        raise ValueError(
-            "Separate associated media is available for subtitle-first sessions."
-        )
+        raise ValueError("Separate associated media is available for subtitle-first sessions.")
     if role == "primary":
         session.execute(
             delete(m.SessionSetting).where(
@@ -531,9 +483,7 @@ def change_source_in_session(
         )
     if role == "media":
         timing = session.get(m.SessionSetting, (session_id, "_recording_timing_review"))
-        required = bool(
-            current or (timing and (timing.value_json or {}).get("required"))
-        )
+        required = bool(current or (timing and (timing.value_json or {}).get("required")))
         if timing is None:
             timing = m.SessionSetting(
                 session_id=session_id, section="_recording_timing_review", value_json={}
@@ -545,9 +495,7 @@ def change_source_in_session(
         }
         timing.revision = (timing.revision or 0) + 1
     if asset is not None:
-        services.source_library.attach_in_session(
-            session, session_id, asset.id, role=role
-        )
+        services.source_library.attach_in_session(session, session_id, asset.id, role=role)
     record = session.get(m.SessionRecord, session_id)
     record.revision += 1
     record.updated_at = m.utcnow()
@@ -629,9 +577,7 @@ def start_new_source_session_in_session(
         )
     session.flush()
     if asset is not None:
-        services.source_library.attach_in_session(
-            session, created.id, asset.id, role="primary"
-        )
+        services.source_library.attach_in_session(session, created.id, asset.id, role="primary")
     session.flush()
     return {
         "session_id": created.id,
@@ -652,9 +598,7 @@ def cleanup_reset_files(services, session_id: str) -> dict[str, int]:
                 select(m.Artifact).where(
                     m.Artifact.session_id == session_id,
                     m.Artifact.state == "deleted",
-                    m.Artifact.metadata_json["source_reset_cleanup_pending"]
-                    .as_boolean()
-                    .is_(True),
+                    m.Artifact.metadata_json["source_reset_cleanup_pending"].as_boolean().is_(True),
                 )
             )
         )
@@ -705,7 +649,10 @@ def confirm_recording_timing(
 
 
 def require_recording_timing_review(
-    database, session_id: str, settings: dict[str, Any], *,
+    database,
+    session_id: str,
+    settings: dict[str, Any],
+    *,
     authorization_guard: Callable[[Session], None] | None = None,
     authorize_input: Callable[[Session, str], None] | None = None,
 ) -> None:
@@ -721,9 +668,7 @@ def require_recording_timing_review(
         if (
             timing
             and (timing.value_json or {}).get("required")
-            and resolve_media_source(
-                session, session_id, authorize_input=authorize_input
-            ).has_audio
+            and resolve_media_source(session, session_id, authorize_input=authorize_input).has_audio
         ):
             raise ValueError(
                 "The associated recording changed. Verify speech timing against it in the Source card before exporting a synchronized soundtrack."

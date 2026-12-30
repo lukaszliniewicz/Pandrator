@@ -262,9 +262,7 @@ def test_clone_rejects_foreign_workspace_before_plan_and_same_workspace_clone_ke
     foreign_before = _sound_plan_rows(sound, foreign_target_id)
     with sound.database.immediate_session() as db:
         with pytest.raises(ValueError, match="workspace"):
-            clone_sound_plan(
-                db, source_id, foreign_target_id, {}, carry_media_assets=True
-            )
+            clone_sound_plan(db, source_id, foreign_target_id, {}, carry_media_assets=True)
     assert _sound_plan_rows(sound, foreign_target_id) == foreign_before == ((), ())
 
     with sound.database.immediate_session() as db:
@@ -366,7 +364,9 @@ def test_variant_with_foreign_backing_artifact_is_rejected_atomically(
     sound = sound_harness
     # Keep the consumer's defense against rows predating library scope checks.
     config = Config()
-    config.set_main_option("script_location", str(Path(__file__).parents[1] / "pandrator/web/migrations"))
+    config.set_main_option(
+        "script_location", str(Path(__file__).parents[1] / "pandrator/web/migrations")
+    )
     config.set_main_option("sqlalchemy.url", sqlite_url(sound.database.path))
     command.downgrade(config, "0077_media_scope_consistency")
     session_id = sound.sessions["alpha_empty_target"].id

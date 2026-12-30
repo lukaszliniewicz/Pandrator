@@ -48,7 +48,10 @@ class TtsSynthesisResult:
 
 
 def synthesize_with_optional_timing(
-    provider: Any, text: str, settings: dict[str, Any], **options: Any,
+    provider: Any,
+    text: str,
+    settings: dict[str, Any],
+    **options: Any,
 ) -> TtsSynthesisResult:
     """Return audio with whatever native alignment the provider reports."""
     return provider.synthesize_with_timing(text, settings, **options)

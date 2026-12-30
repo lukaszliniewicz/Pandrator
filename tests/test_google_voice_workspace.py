@@ -62,9 +62,13 @@ def harness(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[DesignH
         session.flush()
         workspace_id, other_id, voice_id = workspace.id, other.id, voice.id
     service = {"models": [model], "adapter": "google", "api_base": "https://synthetic.invalid"}
-    monkeypatch.setattr(design, "configured_google_design_service", lambda *_args, **_kwargs: (service, "fake"))
     monkeypatch.setattr(
-        design, "_scope_for_payload", lambda *_args, **_kwargs: {"project": "fake-project", "fingerprint": "fake"}
+        design, "configured_google_design_service", lambda *_args, **_kwargs: (service, "fake")
+    )
+    monkeypatch.setattr(
+        design,
+        "_scope_for_payload",
+        lambda *_args, **_kwargs: {"project": "fake-project", "fingerprint": "fake"},
     )
     monkeypatch.setattr(
         design,

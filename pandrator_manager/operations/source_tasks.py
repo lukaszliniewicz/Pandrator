@@ -65,9 +65,7 @@ class ComponentSourceTasks:
         )
 
     @staticmethod
-    def _definition(
-        execution: OperationTaskContext, task: TaskSpec
-    ) -> ComponentDefinition:
+    def _definition(execution: OperationTaskContext, task: TaskSpec) -> ComponentDefinition:
         if not task.component_id:
             raise ValueError(f"Task {task.id} has no component owner.")
         return execution.registry.definition(task.component_id)
@@ -107,9 +105,13 @@ class ComponentSourceTasks:
             wanted = _same_commit(self._revision(target), kept_revision)
         else:
             wanted = release_tag is None or self._head_object(target) == release_object
-        if target.is_dir() and wanted and self._markers_present(
-            target,
-            definition.source_markers,
+        if (
+            target.is_dir()
+            and wanted
+            and self._markers_present(
+                target,
+                definition.source_markers,
+            )
         ):
             self._ensure_source_revision(target, definition)
             return {
@@ -162,9 +164,7 @@ class ComponentSourceTasks:
             _atomic_text(target / relative, content)
 
     @classmethod
-    def _ensure_source_revision(
-        cls, target: Path, definition: ComponentDefinition
-    ) -> None:
+    def _ensure_source_revision(cls, target: Path, definition: ComponentDefinition) -> None:
         """Ensure a reusable Git source tree is at its requested revision."""
 
         requested = definition.source_revision

@@ -148,11 +148,7 @@ def packaged_process_environment(
     """
 
     cleanup_process_temporaries(layout)
-    environment = dict(
-        host_process_environment()
-        if base_environment is None
-        else base_environment
-    )
+    environment = dict(host_process_environment() if base_environment is None else base_environment)
     if not bool(getattr(sys, "frozen", False)):
         return environment, None
     folder = _new_process_folder(layout)

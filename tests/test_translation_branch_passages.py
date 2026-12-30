@@ -93,7 +93,9 @@ def case(tmp_path, request):
     bootstrap = BootstrapTokenStore()
     token = bootstrap.issue()
     app = create_app(
-        data_root=tmp_path, testing=True, bootstrap_tokens=bootstrap,
+        data_root=tmp_path,
+        testing=True,
+        bootstrap_tokens=bootstrap,
         public_origin="https://pandrator.example",
     )
     services = cast(ApplicationServices, app.extensions["pandrator"]["services"])
@@ -107,9 +109,9 @@ def case(tmp_path, request):
     with client.session_transaction() as browser_state:
         resolved = services.auth.browser_sessions.resolve(browser_state["auth_session"])
     assert resolved is not None
-    target = services.identity.snapshot(
-        observed_origin="https://pandrator.example/"
-    ).model_dump(mode="json")
+    target = services.identity.snapshot(observed_origin="https://pandrator.example/").model_dump(
+        mode="json"
+    )
     principal = Principal(
         resolved.subject,
         resolved.kind,
@@ -145,12 +147,18 @@ def case(tmp_path, request):
         )
         with services.database.immediate_session() as db:
             project = create_project_in_session(
-                db, source.id, checkpoint.id, "Languages", source.revision,
+                db,
+                source.id,
+                checkpoint.id,
+                "Languages",
+                source.revision,
                 paths=services.paths,
             )["project"]
         with services.database.immediate_session() as db:
             project = create_branches_in_session(
-                db, project["id"], project["revision"],
+                db,
+                project["id"],
+                project["revision"],
                 [{"target_language": "de"}],
                 session_forks=services.session_forks,
                 paths=services.paths,
@@ -165,9 +173,9 @@ def case(tmp_path, request):
                 (start, end) for start, end, _ in SOURCE_CUES
             ], english
             english_ids = [r["id"] for r in english]
-            branch_dir = services.paths.sessions / db.get(
-                m.SessionRecord, branch["session_id"]
-            ).storage_key
+            branch_dir = (
+                services.paths.sessions / db.get(m.SessionRecord, branch["session_id"]).storage_key
+            )
         branch_dir.mkdir(parents=True, exist_ok=True)
         translation_path = branch_dir / "translation.srt"
         translation_path.write_text(
@@ -195,8 +203,12 @@ def case(tmp_path, request):
             for row, text in zip(english, TRANSLATION_CUES, strict=True)
         ]
         services.workflow_handlers._store_srt_document(
-            branch["session_id"], translation, "translation", language="de",
-            parent_artifact=branch_checkpoint, logical_passages=logical,
+            branch["session_id"],
+            translation,
+            "translation",
+            language="de",
+            parent_artifact=branch_checkpoint,
+            logical_passages=logical,
         )
         with services.database.immediate_session() as db:
             choose_artifact(db, branch["session_id"], "translate", translation.id)
@@ -224,9 +236,9 @@ def case(tmp_path, request):
         )
         with services.database.immediate_session() as db:
             for model in (ApiTokenWorkspaceGrant, ApiTokenProjectGrant):
-                for grant in db.scalars(select(model).where(
-                    model.token_id == outsider_record.id
-                )).all():
+                for grant in db.scalars(
+                    select(model).where(model.token_id == outsider_record.id)
+                ).all():
                     db.delete(grant)
         api = app.test_client()
         yield SimpleNamespace(
@@ -284,7 +296,8 @@ def _post(case, body, *, key=None, headers=None):
         merged["Idempotency-Key"] = key
     return case.api.post(
         f"/api/v1/translation-branches/{case.branch_id}/passages",
-        json=body, headers=merged,
+        json=body,
+        headers=merged,
     )
 
 
@@ -348,9 +361,7 @@ def test_s1_selected_translation_and_s2_shape_english_hashes_paging(case):
     rows = document["passages"]
     assert [r["id"] for r in rows] == case.english_ids
     assert [r["ordinal"] for r in rows] == [0, 1, 2]
-    for row, (start, end, english), german in zip(
-        rows, SOURCE_CUES, TRANSLATION_CUES, strict=True
-    ):
+    for row, (start, end, english), german in zip(rows, SOURCE_CUES, TRANSLATION_CUES, strict=True):
         assert row["start_ms"] == start and row["end_ms"] == end
         assert row["text"] == german
         assert row["text_sha256"] == _sha(german)
@@ -377,15 +388,25 @@ def test_s3_sparse_person_write_attribution_stable_ids_and_selection(case):
     export_path = case.services.paths.sessions / record.storage_key / "old-export.srt"
     export_path.write_text("1\n00:00:00,000 --> 00:00:01,000\nOld.\n", encoding="utf-8")
     old_export = case.services.artifacts.register(
-        export_path, kind="srt", role="export_subtitle_translation",
-        session_id=case.branch_session_id, parent_ids=[case.initial_artifact_id],
+        export_path,
+        kind="srt",
+        role="export_subtitle_translation",
+        session_id=case.branch_session_id,
+        parent_ids=[case.initial_artifact_id],
     )
 
     target = case.english_ids[1]
     body = _body(
-        case, before,
-        [(target, TRANSLATION_CUES[1], "Eine bessere zweite Quellenzeile.",
-          {"review_state": "uncertain", "review_note": "Name unsicher"})],
+        case,
+        before,
+        [
+            (
+                target,
+                TRANSLATION_CUES[1],
+                "Eine bessere zweite Quellenzeile.",
+                {"review_state": "uncertain", "review_note": "Name unsicher"},
+            )
+        ],
     )
     response = _post(case, body, key=str(uuid.uuid4()))
     assert response.status_code == 201, response.get_json()
@@ -445,8 +466,13 @@ def test_s3_sparse_person_write_attribution_stable_ids_and_selection(case):
 def test_s3_model_write_is_not_reviewed_but_still_deliberate(case):
     head = _head(case)
     pid = case.english_ids[0]
-    body = _body(case, head, [(pid, TRANSLATION_CUES[0], "Hallo aus dem Modell.", {})],
-                 on_behalf_of=MODEL, note="")
+    body = _body(
+        case,
+        head,
+        [(pid, TRANSLATION_CUES[0], "Hallo aus dem Modell.", {})],
+        on_behalf_of=MODEL,
+        note="",
+    )
     response = _post(case, body, key=str(uuid.uuid4()))
     assert response.status_code == 201, response.get_json()
     revision = _revision_of(case, response.get_json()["head"]["artifact_id"])
@@ -463,8 +489,13 @@ def test_s3_model_write_is_not_reviewed_but_still_deliberate(case):
 def test_s3_without_on_behalf_of_is_refused(case):
     head = _head(case)
     pid = case.english_ids[0]
-    body = _body(case, head, [(pid, TRANSLATION_CUES[0], "Hallo ohne Namen.", {})],
-                 on_behalf_of=None, note="")
+    body = _body(
+        case,
+        head,
+        [(pid, TRANSLATION_CUES[0], "Hallo ohne Namen.", {})],
+        on_behalf_of=None,
+        note="",
+    )
     response = _post(case, body, key=str(uuid.uuid4()))
     assert response.status_code == 422, response.get_json()
     assert _head(case)["artifact_id"] == head["artifact_id"]
@@ -483,9 +514,17 @@ def test_s3_actor_comes_from_principal_never_the_body(case):
 def test_s3_stale_head_none_then_passages_rebase(case):
     p_one, p_two = case.english_ids[0], case.english_ids[1]
     head1 = _head(case)
-    first = _post(case, _body(case, head1, [
-        (p_two, TRANSLATION_CUES[1], "Zweite Zeile, neu gefasst.", {}),
-    ]), key=str(uuid.uuid4()))
+    first = _post(
+        case,
+        _body(
+            case,
+            head1,
+            [
+                (p_two, TRANSLATION_CUES[1], "Zweite Zeile, neu gefasst.", {}),
+            ],
+        ),
+        key=str(uuid.uuid4()),
+    )
     assert first.status_code == 201, first.get_json()
     head2 = first.get_json()["head"]
 
@@ -493,22 +532,24 @@ def test_s3_stale_head_none_then_passages_rebase(case):
         (p_one, TRANSLATION_CUES[0], "Hallo, neu gefasst.", {}),
         (p_two, TRANSLATION_CUES[1], "Zweite Zeile, mein Entwurf.", {}),
     ]
-    refused = _post(case, _body(case, head1, stale_changes, rebase="none"),
-                    key=str(uuid.uuid4()))
+    refused = _post(case, _body(case, head1, stale_changes, rebase="none"), key=str(uuid.uuid4()))
     assert refused.status_code == 409, refused.get_json()
     error = refused.get_json()["error"]
     assert error["code"] == "head_moved"
     assert error["details"]["head"]["artifact_id"] == head2["artifact_id"]
-    assert error["details"]["conflicts"] == [{
-        "id": p_two,
-        "reason": "changed",
-        "current_text": "Zweite Zeile, neu gefasst.",
-        "current_sha256": _sha("Zweite Zeile, neu gefasst."),
-    }]
+    assert error["details"]["conflicts"] == [
+        {
+            "id": p_two,
+            "reason": "changed",
+            "current_text": "Zweite Zeile, neu gefasst.",
+            "current_sha256": _sha("Zweite Zeile, neu gefasst."),
+        }
+    ]
     assert _head(case)["artifact_id"] == head2["artifact_id"]
 
-    rebased = _post(case, _body(case, head1, stale_changes, rebase="passages"),
-                    key=str(uuid.uuid4()))
+    rebased = _post(
+        case, _body(case, head1, stale_changes, rebase="passages"), key=str(uuid.uuid4())
+    )
     assert rebased.status_code == 201, rebased.get_json()
     result = rebased.get_json()
     assert result["applied"] == [p_one]
@@ -523,13 +564,30 @@ def test_s3_rebase_gone_and_already_equal(case):
     p_one, p_two, p_three = case.english_ids
     head1 = _head(case)
     # Already equal to the live text counts as applied, even with a stale hash.
-    first = _post(case, _body(case, head1, [
-        (p_two, TRANSLATION_CUES[1], "Zweite Zeile, schon da.", {}),
-    ]), key=str(uuid.uuid4()))
+    first = _post(
+        case,
+        _body(
+            case,
+            head1,
+            [
+                (p_two, TRANSLATION_CUES[1], "Zweite Zeile, schon da.", {}),
+            ],
+        ),
+        key=str(uuid.uuid4()),
+    )
     assert first.status_code == 201, first.get_json()
-    equal = _post(case, _body(case, head1, [
-        (p_two, TRANSLATION_CUES[1], "Zweite Zeile, schon da.", {}),
-    ], rebase="passages"), key=str(uuid.uuid4()))
+    equal = _post(
+        case,
+        _body(
+            case,
+            head1,
+            [
+                (p_two, TRANSLATION_CUES[1], "Zweite Zeile, schon da.", {}),
+            ],
+            rebase="passages",
+        ),
+        key=str(uuid.uuid4()),
+    )
     assert equal.status_code == 201, equal.get_json()
     assert equal.get_json()["applied"] == [p_two]
     assert equal.get_json()["conflicts"] == []
@@ -537,15 +595,19 @@ def test_s3_rebase_gone_and_already_equal(case):
     # Delete the third passage with the canonical passage save, then try to
     # write it from the stale head: it is gone, and nothing can apply.
     head3 = _head(case)
-    column = case.services.subtitle_review.review(
-        case.branch_session_id, [head3["artifact_id"]]
-    )["columns"][0]
+    column = case.services.subtitle_review.review(case.branch_session_id, [head3["artifact_id"]])[
+        "columns"
+    ][0]
     assert column["revision"] == head3["revision"]
     values = [
         {
-            "id": row["id"], "text": row["text"], "speaker": row.get("speaker") or "",
-            "start_ms": row["start_ms"], "end_ms": row["end_ms"],
-            "starts_new_turn": False, "review_state": row.get("review_state") or "clear",
+            "id": row["id"],
+            "text": row["text"],
+            "speaker": row.get("speaker") or "",
+            "start_ms": row["start_ms"],
+            "end_ms": row["end_ms"],
+            "starts_new_turn": False,
+            "review_state": row.get("review_state") or "clear",
             "review_note": row.get("review_note") or "",
             "deleted": row["id"] == p_three,
         }
@@ -554,7 +616,10 @@ def test_s3_rebase_gone_and_already_equal(case):
     with execution_actor_scope(actor_from_principal(case.principal)):
         save_passage_review(
             case.services.subtitle_review,
-            case.branch_session_id, "translation", head3["revision"], values,
+            case.branch_session_id,
+            "translation",
+            head3["revision"],
+            values,
             source_artifact_id=head3["artifact_id"],
             expected_source_hash=head3["content_hash"],
             expected_composition_hash=column["composition_hash"],
@@ -562,15 +627,29 @@ def test_s3_rebase_gone_and_already_equal(case):
     head4 = _head(case)
     assert p_three not in [r["id"] for r in _passages(case)["passages"]]
 
-    gone = _post(case, _body(case, head1, [
-        (p_three, TRANSLATION_CUES[2], "Dritte Zeile, Entwurf.", {}),
-    ], rebase="passages"), key=str(uuid.uuid4()))
+    gone = _post(
+        case,
+        _body(
+            case,
+            head1,
+            [
+                (p_three, TRANSLATION_CUES[2], "Dritte Zeile, Entwurf.", {}),
+            ],
+            rebase="passages",
+        ),
+        key=str(uuid.uuid4()),
+    )
     assert gone.status_code == 409, gone.get_json()
     error = gone.get_json()["error"]
     assert error["code"] == "head_moved"
-    assert error["details"]["conflicts"] == [{
-        "id": p_three, "reason": "gone", "current_text": None, "current_sha256": None,
-    }]
+    assert error["details"]["conflicts"] == [
+        {
+            "id": p_three,
+            "reason": "gone",
+            "current_text": None,
+            "current_sha256": None,
+        }
+    ]
     assert _head(case)["artifact_id"] == head4["artifact_id"]
     assert p_one in case.english_ids  # fixture sanity for readers
 
@@ -578,11 +657,15 @@ def test_s3_rebase_gone_and_already_equal(case):
 def test_s3_unknown_empty_and_too_long_are_passage_invalid(case):
     head = _head(case)
     pid = case.english_ids[0]
-    body = _body(case, head, [
-        ("no-such-passage", "anything", "Text.", {}),
-        (pid, TRANSLATION_CUES[0], "   ", {}),
-        (case.english_ids[1], TRANSLATION_CUES[1], "x" * 20_001, {}),
-    ])
+    body = _body(
+        case,
+        head,
+        [
+            ("no-such-passage", "anything", "Text.", {}),
+            (pid, TRANSLATION_CUES[0], "   ", {}),
+            (case.english_ids[1], TRANSLATION_CUES[1], "x" * 20_001, {}),
+        ],
+    )
     response = _post(case, body, key=str(uuid.uuid4()))
     assert response.status_code == 422, response.get_json()
     error = response.get_json()["error"]
@@ -632,13 +715,21 @@ def test_s3_requires_idempotency_key(case):
 
 
 def test_scopes_and_outsider_token_are_refused(case):
-    assert _get(case, f"/api/v1/translation-branches/{case.branch_id}/passages",
-                headers=case.read_headers).status_code == 200
+    assert (
+        _get(
+            case,
+            f"/api/v1/translation-branches/{case.branch_id}/passages",
+            headers=case.read_headers,
+        ).status_code
+        == 200
+    )
     head = _head(case)
     pid = case.english_ids[0]
     refused = _post(
-        case, _body(case, head, [(pid, TRANSLATION_CUES[0], "Kein Schreibrecht.", {})]),
-        key=str(uuid.uuid4()), headers=case.read_headers,
+        case,
+        _body(case, head, [(pid, TRANSLATION_CUES[0], "Kein Schreibrecht.", {})]),
+        key=str(uuid.uuid4()),
+        headers=case.read_headers,
     )
     assert refused.status_code == 403, refused.get_json()
 
@@ -652,8 +743,10 @@ def test_scopes_and_outsider_token_are_refused(case):
         response = _get(case, path, headers=case.outsider_headers)
         assert response.status_code == 404, (path, response.get_json())
     refused_write = _post(
-        case, _body(case, head, [(pid, TRANSLATION_CUES[0], "Fremd.", {})]),
-        key=str(uuid.uuid4()), headers=case.outsider_headers,
+        case,
+        _body(case, head, [(pid, TRANSLATION_CUES[0], "Fremd.", {})]),
+        key=str(uuid.uuid4()),
+        headers=case.outsider_headers,
     )
     assert refused_write.status_code == 404, refused_write.get_json()
     refused_hold = _post_hold(case, _hold_body(case))
@@ -664,28 +757,35 @@ def test_scopes_and_outsider_token_are_refused(case):
         headers=case.read_headers,
     )
     assert read_only_hold.status_code == 403, read_only_hold.get_json()
-    assert _get(
-        case, f"/api/v1/translation-branches/{case.branch_id}/outputs?kind=dub_audio",
-        headers=case.read_headers,
-    ).status_code == 200
+    assert (
+        _get(
+            case,
+            f"/api/v1/translation-branches/{case.branch_id}/outputs?kind=dub_audio",
+            headers=case.read_headers,
+        ).status_code
+        == 200
+    )
 
-    assert case.api.get(
-        f"/api/v1/translation-branches/{case.branch_id}/passages"
-    ).status_code == 401
+    assert (
+        case.api.get(f"/api/v1/translation-branches/{case.branch_id}/passages").status_code == 401
+    )
 
 
 def test_browser_save_and_token_cue_save_attribution(case):
     head = _head(case)
-    column = case.services.subtitle_review.review(
-        case.branch_session_id, [head["artifact_id"]]
-    )["columns"][0]
+    column = case.services.subtitle_review.review(case.branch_session_id, [head["artifact_id"]])[
+        "columns"
+    ][0]
     pid = case.english_ids[2]
     passages = [
         {
             "id": row["id"],
-            "text": "Die dritte Zeile, vom Browser korrigiert." if row["id"] == pid else row["text"],
+            "text": "Die dritte Zeile, vom Browser korrigiert."
+            if row["id"] == pid
+            else row["text"],
             "speaker": row.get("speaker") or "",
-            "start_ms": row["start_ms"], "end_ms": row["end_ms"],
+            "start_ms": row["start_ms"],
+            "end_ms": row["end_ms"],
             "starts_new_turn": False,
             "review_state": row.get("review_state") or "clear",
             "review_note": row.get("review_note") or "",
@@ -722,9 +822,20 @@ def test_browser_save_and_token_cue_save_attribution(case):
     documents = case.services.subtitle_review.documents(case.branch_session_id)
     stage = documents["stages"]["translation"]
     allowed = (
-        "id", "turn_id", "source_passage_ids", "starts_new_turn", "origin_segment_id",
-        "split_boundary_id", "start_ms", "end_ms", "text", "speaker", "review_state",
-        "review_note", "evidence_ids", "uncertain_source_cue_ids",
+        "id",
+        "turn_id",
+        "source_passage_ids",
+        "starts_new_turn",
+        "origin_segment_id",
+        "split_boundary_id",
+        "start_ms",
+        "end_ms",
+        "text",
+        "speaker",
+        "review_state",
+        "review_note",
+        "evidence_ids",
+        "uncertain_source_cue_ids",
     )
     segments = [
         {key: segment[key] for key in allowed if key in segment}
@@ -752,7 +863,8 @@ def test_browser_save_and_token_cue_save_attribution(case):
 def test_subtitle_export_artifact_records_translation_lineage(case):
     queue = JobQueue(case.database)
     job = WorkflowService(case.database, queue).run_stage(
-        case.branch_session_id, "export",
+        case.branch_session_id,
+        "export",
         {"export_mode": "subtitles", "subtitle_selection": "translation"},
     )
     payload = deepcopy(queue.get(job.id).payload_json)
@@ -763,11 +875,10 @@ def test_subtitle_export_artifact_records_translation_lineage(case):
         result = handlers.export(payload, lambda *_: None, threading.Event())
     assert result["artifact_ids"]
     with case.database.session() as db:
-        candidates = [
-            db.get(m.Artifact, artifact_id) for artifact_id in result["artifact_ids"]
-        ]
+        candidates = [db.get(m.Artifact, artifact_id) for artifact_id in result["artifact_ids"]]
         subtitle_exports = [
-            artifact for artifact in candidates
+            artifact
+            for artifact in candidates
             if str(artifact.role).startswith("export") and "subtitle" in str(artifact.role)
         ]
         assert subtitle_exports, f"no subtitle export artifact in {result['artifact_ids']}"
@@ -793,22 +904,25 @@ def test_export_manifest_carries_translation_lineage(case):
         target_identity=case.target,
         idempotency_key="lineage-preview-1",
     )
-    confirmations = sorted({
-        item
-        for child in operation["children"]
-        for item in child.get("preview", {}).get("required_confirmations", [])
-    })
+    confirmations = sorted(
+        {
+            item
+            for child in operation["children"]
+            for item in child.get("preview", {}).get("required_confirmations", [])
+        }
+    )
     started = case.operations.execute(
-        operation["id"], operation["preview_digest"], confirmations,
-        principal=case.principal, target_identity=case.target,
+        operation["id"],
+        operation["preview_digest"],
+        confirmations,
+        principal=case.principal,
+        target_identity=case.target,
         idempotency_key="lineage-execute-1",
     )
     child = started["children"][0]
     with case.database.session() as db:
         record = db.get(m.SessionRecord, case.branch_session_id)
-    export_path = (
-        case.services.paths.sessions / record.storage_key / "manifest-export.srt"
-    )
+    export_path = case.services.paths.sessions / record.storage_key / "manifest-export.srt"
     export_path.write_text(
         "1\n00:00:00,000 --> 00:00:02,000\nHallo von der Quelle.\n\n"
         "2\n00:00:03,000 --> 00:00:05,000\nEine zweite Quellenzeile.\n\n"
@@ -816,7 +930,9 @@ def test_export_manifest_carries_translation_lineage(case):
         encoding="utf-8",
     )
     exported = case.services.artifacts.register(
-        export_path, kind="srt", role="export_subtitle_translation",
+        export_path,
+        kind="srt",
+        role="export_subtitle_translation",
         session_id=case.branch_session_id,
         parent_ids=[case.initial_artifact_id],
         metadata={"language": "de"},
@@ -828,8 +944,10 @@ def test_export_manifest_carries_translation_lineage(case):
         job.lease_generation = 1
         job.lease_expires_at = m.utcnow() + timedelta(minutes=5)
     case.services.jobs.complete(
-        child["job_id"], "lineage-test-worker",
-        {"artifact_ids": [exported.id]}, lease_generation=1,
+        child["job_id"],
+        "lineage-test-worker",
+        {"artifact_ids": [exported.id]},
+        lease_generation=1,
     )
 
     response = case.client.get(
@@ -839,8 +957,7 @@ def test_export_manifest_carries_translation_lineage(case):
     languages = response.get_json()["manifest"]["languages"]
     assert languages[0]["artifacts"][0]["artifact_id"] == exported.id
     assert (
-        languages[0]["artifacts"][0]["source_translation_artifact_id"]
-        == case.initial_artifact_id
+        languages[0]["artifacts"][0]["source_translation_artifact_id"] == case.initial_artifact_id
     )
     assert languages[0]["artifacts"][0]["source_translation_revision"] == 1
 
@@ -854,13 +971,22 @@ def _translate_freshness(case):
 
 
 def _browser_cue_save(case, transform):
-    stage = case.services.subtitle_review.documents(
-        case.branch_session_id
-    )["stages"]["translation"]
+    stage = case.services.subtitle_review.documents(case.branch_session_id)["stages"]["translation"]
     allowed = (
-        "id", "turn_id", "source_passage_ids", "starts_new_turn", "origin_segment_id",
-        "split_boundary_id", "start_ms", "end_ms", "text", "speaker", "review_state",
-        "review_note", "evidence_ids", "uncertain_source_cue_ids",
+        "id",
+        "turn_id",
+        "source_passage_ids",
+        "starts_new_turn",
+        "origin_segment_id",
+        "split_boundary_id",
+        "start_ms",
+        "end_ms",
+        "text",
+        "speaker",
+        "review_state",
+        "review_note",
+        "evidence_ids",
+        "uncertain_source_cue_ids",
     )
     segments = [
         {key: segment[key] for key in allowed if key in segment}
@@ -893,7 +1019,8 @@ def _dispatch_translation(case, translations):
     assert created.status_code == 201, created.get_json()
     claimed = case.client.post(
         f"/api/v1/dispatch-runs/{created.get_json()['id']}/claim",
-        json={}, headers={**case.csrf_headers, "Idempotency-Key": str(uuid.uuid4())},
+        json={},
+        headers={**case.csrf_headers, "Idempotency-Key": str(uuid.uuid4())},
     )
     assert claimed.status_code == 200, claimed.get_json()
     claim = claimed.get_json()
@@ -913,37 +1040,63 @@ def test_s3_stale_write_after_cue_delete_reports_gone(case):
     # Dispatch output ids are positional (p000001, p000002, ...), the same
     # numbering a cue save renumbers to, so a stale write can land on the
     # wrong passage unless the window is checked.
-    _dispatch_translation(case, [
-        {"cue_id": 1, "text": "Hallo von der Quelle."},
-        {"cue_id": 2, "text": "Eine zweite Quellenzeile."},
-        {"cue_id": 3, "text": "Die dritte Quellenzeile."},
-    ])
+    _dispatch_translation(
+        case,
+        [
+            {"cue_id": 1, "text": "Hallo von der Quelle."},
+            {"cue_id": 2, "text": "Eine zweite Quellenzeile."},
+            {"cue_id": 3, "text": "Die dritte Quellenzeile."},
+        ],
+    )
     rows = _passages(case)["passages"]
     ids = [row["id"] for row in rows]
     assert ids == ["p000001", "p000002", "p000003"]
     head = _head(case)
-    made = _post(case, _body(case, head, [
-        (ids[1], rows[1]["text"], "Ja.", {}),
-        (ids[2], rows[2]["text"], "Ja.", {}),
-    ]), key=str(uuid.uuid4()))
+    made = _post(
+        case,
+        _body(
+            case,
+            head,
+            [
+                (ids[1], rows[1]["text"], "Ja.", {}),
+                (ids[2], rows[2]["text"], "Ja.", {}),
+            ],
+        ),
+        key=str(uuid.uuid4()),
+    )
     assert made.status_code == 201, made.get_json()
     head_b = made.get_json()["head"]
 
     _browser_cue_save(case, lambda segments: segments[1:])
     live = _passages(case)["passages"]
     assert [(r["id"], r["start_ms"], r["text"]) for r in live] == [
-        ("p000001", 3000, "Ja."), ("p000002", 6000, "Ja."),
+        ("p000001", 3000, "Ja."),
+        ("p000002", 6000, "Ja."),
     ]
 
-    stale = _post(case, _body(case, head_b, [
-        (ids[1], "Ja.", "Nein, das zweite.", {}),
-    ], rebase="passages"), key=str(uuid.uuid4()))
+    stale = _post(
+        case,
+        _body(
+            case,
+            head_b,
+            [
+                (ids[1], "Ja.", "Nein, das zweite.", {}),
+            ],
+            rebase="passages",
+        ),
+        key=str(uuid.uuid4()),
+    )
     assert stale.status_code == 409, stale.get_json()
     error = stale.get_json()["error"]
     assert error["code"] == "head_moved"
-    assert error["details"]["conflicts"] == [{
-        "id": ids[1], "reason": "gone", "current_text": None, "current_sha256": None,
-    }]
+    assert error["details"]["conflicts"] == [
+        {
+            "id": ids[1],
+            "reason": "gone",
+            "current_text": None,
+            "current_sha256": None,
+        }
+    ]
     assert [r["text"] for r in _passages(case)["passages"]] == ["Ja.", "Ja."]
 
 
@@ -959,16 +1112,33 @@ def test_s3_race_between_plan_and_publish_replans_once(case, monkeypatch):
         prepared = original(*args, **kwargs)
         if not fired["done"] and not kwargs.get("dry_run"):
             fired["done"] = True
-            other = _post(case, _body(case, head1, [
-                (ids[2], rows[2]["text"], "Andere Zeile.", {}),
-            ]), key=str(uuid.uuid4()))
+            other = _post(
+                case,
+                _body(
+                    case,
+                    head1,
+                    [
+                        (ids[2], rows[2]["text"], "Andere Zeile.", {}),
+                    ],
+                ),
+                key=str(uuid.uuid4()),
+            )
             assert other.status_code == 201, other.get_json()
         return prepared
 
     monkeypatch.setattr(review, "prepare_passage_review", racing)
-    mine = _post(case, _body(case, head1, [
-        (ids[0], rows[0]["text"], "Meine Zeile.", {}),
-    ], rebase="passages"), key=str(uuid.uuid4()))
+    mine = _post(
+        case,
+        _body(
+            case,
+            head1,
+            [
+                (ids[0], rows[0]["text"], "Meine Zeile.", {}),
+            ],
+            rebase="passages",
+        ),
+        key=str(uuid.uuid4()),
+    )
     assert mine.status_code == 201, mine.get_json()
     result = mine.get_json()
     assert result["applied"] == [ids[0]]
@@ -981,18 +1151,26 @@ def test_s3_race_between_plan_and_publish_replans_once(case, monkeypatch):
 def test_s3_noop_writes_no_revision(case):
     head = _head(case)
     pid = case.english_ids[0]
-    response = _post(case, _body(case, head, [
-        (pid, TRANSLATION_CUES[0], TRANSLATION_CUES[0], {}),
-    ]), key=str(uuid.uuid4()))
+    response = _post(
+        case,
+        _body(
+            case,
+            head,
+            [
+                (pid, TRANSLATION_CUES[0], TRANSLATION_CUES[0], {}),
+            ],
+        ),
+        key=str(uuid.uuid4()),
+    )
     assert response.status_code == 201, response.get_json()
     result = response.get_json()
     assert result["head"]["artifact_id"] == head["artifact_id"]
     assert result["applied"] == [pid]
     assert result["conflicts"] == []
     assert result["rebased_from"] is None
-    revisions = _get(
-        case, f"/api/v1/translation-branches/{case.branch_id}/revisions"
-    ).get_json()["items"]
+    revisions = _get(case, f"/api/v1/translation-branches/{case.branch_id}/revisions").get_json()[
+        "items"
+    ]
     assert len(revisions) == 1
 
 
@@ -1000,9 +1178,17 @@ def test_selected_older_revision_is_served_and_written(case):
     rows = _passages(case)["passages"]
     ids = [row["id"] for row in rows]
     head1 = _head(case)
-    made = _post(case, _body(case, head1, [
-        (ids[1], rows[1]["text"], "Zweite, neue Fassung.", {}),
-    ]), key=str(uuid.uuid4()))
+    made = _post(
+        case,
+        _body(
+            case,
+            head1,
+            [
+                (ids[1], rows[1]["text"], "Zweite, neue Fassung.", {}),
+            ],
+        ),
+        key=str(uuid.uuid4()),
+    )
     assert made.status_code == 201, made.get_json()
     head2 = made.get_json()["head"]
     with execution_actor_scope(actor_from_principal(case.principal)):
@@ -1018,18 +1204,31 @@ def test_selected_older_revision_is_served_and_written(case):
         == head1["artifact_id"]
     )
 
-    refused = _post(case, _body(case, head2, [
-        (ids[0], rows[0]["text"], "Auf der neueren Fassung.", {}),
-    ]), key=str(uuid.uuid4()))
-    assert refused.status_code == 409, refused.get_json()
-    assert (
-        refused.get_json()["error"]["details"]["head"]["artifact_id"]
-        == head1["artifact_id"]
+    refused = _post(
+        case,
+        _body(
+            case,
+            head2,
+            [
+                (ids[0], rows[0]["text"], "Auf der neueren Fassung.", {}),
+            ],
+        ),
+        key=str(uuid.uuid4()),
     )
+    assert refused.status_code == 409, refused.get_json()
+    assert refused.get_json()["error"]["details"]["head"]["artifact_id"] == head1["artifact_id"]
 
-    written = _post(case, _body(case, head1, [
-        (ids[0], rows[0]["text"], "Auf der gewählten Fassung.", {}),
-    ]), key=str(uuid.uuid4()))
+    written = _post(
+        case,
+        _body(
+            case,
+            head1,
+            [
+                (ids[0], rows[0]["text"], "Auf der gewählten Fassung.", {}),
+            ],
+        ),
+        key=str(uuid.uuid4()),
+    )
     assert written.status_code == 201, written.get_json()
     texts = {r["id"]: r["text"] for r in _passages(case)["passages"]}
     assert texts[ids[0]] == "Auf der gewählten Fassung."
@@ -1043,9 +1242,7 @@ def test_no_selected_translation_s1_s2_s3_agree(case):
     head = _head(case)
     pid = case.english_ids[0]
     with case.database.immediate_session() as db:
-        selection = db.get(
-            m.SessionStageSelection, (case.branch_session_id, "translate")
-        )
+        selection = db.get(m.SessionStageSelection, (case.branch_session_id, "translate"))
         assert selection is not None
         db.delete(selection)
         artifact = db.get(m.Artifact, case.initial_artifact_id)
@@ -1070,7 +1267,8 @@ def test_no_selected_translation_s1_s2_s3_agree(case):
     refused = _post(
         case,
         _body(
-            case, head,
+            case,
+            head,
             [(pid, TRANSLATION_CUES[0], "Auf der veralteten Fassung.", {})],
             rebase="passages",
         ),
@@ -1080,13 +1278,18 @@ def test_no_selected_translation_s1_s2_s3_agree(case):
     error = refused.get_json()["error"]
     assert error["code"] == "head_moved"
     assert error["details"]["head"] is None
-    assert error["details"]["conflicts"] == [{
-        "id": pid, "reason": "gone", "current_text": None, "current_sha256": None,
-    }]
+    assert error["details"]["conflicts"] == [
+        {
+            "id": pid,
+            "reason": "gone",
+            "current_text": None,
+            "current_sha256": None,
+        }
+    ]
 
-    revisions = _get(
-        case, f"/api/v1/translation-branches/{case.branch_id}/revisions"
-    ).get_json()["items"]
+    revisions = _get(case, f"/api/v1/translation-branches/{case.branch_id}/revisions").get_json()[
+        "items"
+    ]
     assert len(revisions) == 1
     assert revisions[0]["selected"] is False
 
@@ -1102,9 +1305,17 @@ def test_s3_noop_replay_after_head_moved_and_key_conflict(case):
     assert first.status_code == 201, first.get_json()
     assert first.get_json()["head"]["artifact_id"] == head["artifact_id"]
 
-    moved = _post(case, _body(case, head, [
-        (pid, TRANSLATION_CUES[0], "Neu geschrieben.", {}),
-    ]), key=str(uuid.uuid4()))
+    moved = _post(
+        case,
+        _body(
+            case,
+            head,
+            [
+                (pid, TRANSLATION_CUES[0], "Neu geschrieben.", {}),
+            ],
+        ),
+        key=str(uuid.uuid4()),
+    )
     assert moved.status_code == 201, moved.get_json()
     head_b = moved.get_json()["head"]
     assert head_b["artifact_id"] != head["artifact_id"]
@@ -1139,9 +1350,17 @@ def test_s3_noop_race_does_not_store_a_stale_head(case, monkeypatch):
         context = original(*args, **kwargs)
         if not fired["done"]:
             fired["done"] = True
-            other = _post(case, _body(case, head_a, [
-                (pid, TRANSLATION_CUES[0], "Andere Fassung.", {}),
-            ]), key=str(uuid.uuid4()))
+            other = _post(
+                case,
+                _body(
+                    case,
+                    head_a,
+                    [
+                        (pid, TRANSLATION_CUES[0], "Andere Fassung.", {}),
+                    ],
+                ),
+                key=str(uuid.uuid4()),
+            )
             assert other.status_code == 201, other.get_json()
             head_b.update(other.get_json()["head"])
         return context
@@ -1170,9 +1389,7 @@ def test_s3_no_head_answers_head_moved_before_passage_validation(case):
     # A fresh branch has no live head and its expected artifact is gone, so
     # nothing can be validated against it: the caller gets the conflict.
     with case.database.immediate_session() as db:
-        selection = db.get(
-            m.SessionStageSelection, (case.branch_session_id, "translate")
-        )
+        selection = db.get(m.SessionStageSelection, (case.branch_session_id, "translate"))
         assert selection is not None
         db.delete(selection)
         artifact = db.get(m.Artifact, case.initial_artifact_id)
@@ -1197,32 +1414,64 @@ def test_s3_no_head_answers_head_moved_before_passage_validation(case):
 def test_s3_review_field_change_needs_a_matching_hash(case):
     head = _head(case)
     pid = case.english_ids[0]
-    noop = _post(case, _body(case, head, [
-        (pid, TRANSLATION_CUES[0], TRANSLATION_CUES[0], {}),
-    ]), key=str(uuid.uuid4()))
+    noop = _post(
+        case,
+        _body(
+            case,
+            head,
+            [
+                (pid, TRANSLATION_CUES[0], TRANSLATION_CUES[0], {}),
+            ],
+        ),
+        key=str(uuid.uuid4()),
+    )
     assert noop.status_code == 201, noop.get_json()
 
     # Equal text, but a review field changed on a hash the caller never read.
-    stale = _body(case, head, [(
-        pid, "Ein anderer früherer Text.", TRANSLATION_CUES[0],
-        {"review_note": "Neue Notiz"},
-    )])
+    stale = _body(
+        case,
+        head,
+        [
+            (
+                pid,
+                "Ein anderer früherer Text.",
+                TRANSLATION_CUES[0],
+                {"review_note": "Neue Notiz"},
+            )
+        ],
+    )
     stale["passages"][0]["expected_text_sha256"] = _sha("Ein anderer früherer Text.")
     refused = _post(case, stale, key=str(uuid.uuid4()))
     assert refused.status_code == 409, refused.get_json()
     assert refused.get_json()["error"]["code"] == "head_moved"
-    assert refused.get_json()["error"]["details"]["conflicts"] == [{
-        "id": pid, "reason": "changed", "current_text": TRANSLATION_CUES[0],
-        "current_sha256": _sha(TRANSLATION_CUES[0]),
-    }]
+    assert refused.get_json()["error"]["details"]["conflicts"] == [
+        {
+            "id": pid,
+            "reason": "changed",
+            "current_text": TRANSLATION_CUES[0],
+            "current_sha256": _sha(TRANSLATION_CUES[0]),
+        }
+    ]
     rows = {r["id"]: r for r in _passages(case)["passages"]}
     assert rows[pid]["review_note"] == ""
 
     # The same review change with the live hash still applies.
-    fresh = _post(case, _body(case, head, [(
-        pid, TRANSLATION_CUES[0], TRANSLATION_CUES[0],
-        {"review_note": "Neue Notiz"},
-    )]), key=str(uuid.uuid4()))
+    fresh = _post(
+        case,
+        _body(
+            case,
+            head,
+            [
+                (
+                    pid,
+                    TRANSLATION_CUES[0],
+                    TRANSLATION_CUES[0],
+                    {"review_note": "Neue Notiz"},
+                )
+            ],
+        ),
+        key=str(uuid.uuid4()),
+    )
     assert fresh.status_code == 201, fresh.get_json()
     rows = {r["id"]: r for r in _passages(case)["passages"]}
     assert rows[pid]["review_note"] == "Neue Notiz"
@@ -1232,16 +1481,29 @@ def test_s3_noop_reports_rebased_from(case):
     rows = _passages(case)["passages"]
     ids = [row["id"] for row in rows]
     head1 = _head(case)
-    written = _post(case, _body(case, head1, [
-        (ids[1], rows[1]["text"], "Zweite, neue Fassung.", {}),
-    ]), key=str(uuid.uuid4()))
+    written = _post(
+        case,
+        _body(
+            case,
+            head1,
+            [
+                (ids[1], rows[1]["text"], "Zweite, neue Fassung.", {}),
+            ],
+        ),
+        key=str(uuid.uuid4()),
+    )
     assert written.status_code == 201, written.get_json()
     head2 = written.get_json()["head"]
 
     # Already equal on the new head, based on the old one: a rebased no-op.
-    stale = _body(case, head1, [
-        (ids[1], rows[1]["text"], "Zweite, neue Fassung.", {}),
-    ], rebase="passages")
+    stale = _body(
+        case,
+        head1,
+        [
+            (ids[1], rows[1]["text"], "Zweite, neue Fassung.", {}),
+        ],
+        rebase="passages",
+    )
     noop = _post(case, stale, key=str(uuid.uuid4()))
     assert noop.status_code == 201, noop.get_json()
     assert noop.get_json()["head"]["artifact_id"] == head2["artifact_id"]
@@ -1302,9 +1564,17 @@ def test_s3_selection_change_before_publish_replans(case, monkeypatch):
     rows = _passages(case)["passages"]
     ids = [row["id"] for row in rows]
     head1 = _head(case)
-    made = _post(case, _body(case, head1, [
-        (ids[1], rows[1]["text"], "Zweite, neue Fassung.", {}),
-    ]), key=str(uuid.uuid4()))
+    made = _post(
+        case,
+        _body(
+            case,
+            head1,
+            [
+                (ids[1], rows[1]["text"], "Zweite, neue Fassung.", {}),
+            ],
+        ),
+        key=str(uuid.uuid4()),
+    )
     assert made.status_code == 201, made.get_json()
     head2 = made.get_json()["head"]
 
@@ -1318,22 +1588,33 @@ def test_s3_selection_change_before_publish_replans(case, monkeypatch):
             fired["done"] = True
             with execution_actor_scope(actor_from_principal(case.principal)):
                 with case.database.immediate_session() as db:
-                    choose_artifact(
-                        db, case.branch_session_id, "translate", head1["artifact_id"]
-                    )
+                    choose_artifact(db, case.branch_session_id, "translate", head1["artifact_id"])
         return prepared
 
     monkeypatch.setattr(review, "prepare_passage_review", selecting)
-    response = _post(case, _body(case, head2, [
-        (ids[0], rows[0]["text"], "Auf der neueren Fassung.", {}),
-    ]), key=str(uuid.uuid4()))
+    response = _post(
+        case,
+        _body(
+            case,
+            head2,
+            [
+                (ids[0], rows[0]["text"], "Auf der neueren Fassung.", {}),
+            ],
+        ),
+        key=str(uuid.uuid4()),
+    )
     assert response.status_code == 409, response.get_json()
     error = response.get_json()["error"]
     assert error["code"] == "head_moved"
     assert error["details"]["head"]["artifact_id"] == head1["artifact_id"]
-    assert len(_get(
-        case, f"/api/v1/translation-branches/{case.branch_id}/revisions"
-    ).get_json()["items"]) == 2
+    assert (
+        len(
+            _get(case, f"/api/v1/translation-branches/{case.branch_id}/revisions").get_json()[
+                "items"
+            ]
+        )
+        == 2
+    )
 
 
 def test_s1_composition_hash_is_null_without_a_saved_hash(case):
@@ -1451,9 +1732,7 @@ def test_s5_hold_create_replay_conflict_release_and_s1(case):
     assert conflict.get_json()["error"]["code"] == "idempotency_key_conflict"
 
     project = _get(case, f"/api/v1/translation-projects/{case.project['id']}").get_json()
-    branch = next(
-        item for item in project["project"]["branches"] if item["id"] == case.branch_id
-    )
+    branch = next(item for item in project["project"]["branches"] if item["id"] == case.branch_id)
     assert branch["holds"] == [hold]
     listed = _get(case, f"/api/v1/translation-branches/{case.branch_id}/holds")
     assert listed.status_code == 200
@@ -1491,13 +1770,11 @@ def test_s5_hold_create_replay_conflict_release_and_s1(case):
             "note": "Reviewed by the owner.",
         }
     project = _get(case, f"/api/v1/translation-projects/{case.project['id']}").get_json()
-    branch = next(
-        item for item in project["project"]["branches"] if item["id"] == case.branch_id
-    )
+    branch = next(item for item in project["project"]["branches"] if item["id"] == case.branch_id)
     assert branch["holds"] == []
-    assert _get(
-        case, f"/api/v1/translation-branches/{case.branch_id}/holds"
-    ).get_json() == {"holds": []}
+    assert _get(case, f"/api/v1/translation-branches/{case.branch_id}/holds").get_json() == {
+        "holds": []
+    }
     second = _release_hold(
         case,
         hold["id"],
@@ -1513,13 +1790,11 @@ def test_s5_expired_hold_is_not_live_and_does_not_refuse(case):
     hold = created.get_json()["hold"]
     assert hold["expires_at"] is not None and hold["expires_at"].endswith("+00:00")
     project = _get(case, f"/api/v1/translation-projects/{case.project['id']}").get_json()
-    branch = next(
-        item for item in project["project"]["branches"] if item["id"] == case.branch_id
-    )
+    branch = next(item for item in project["project"]["branches"] if item["id"] == case.branch_id)
     assert branch["holds"] == []
-    assert _get(
-        case, f"/api/v1/translation-branches/{case.branch_id}/holds"
-    ).get_json() == {"holds": []}
+    assert _get(case, f"/api/v1/translation-branches/{case.branch_id}/holds").get_json() == {
+        "holds": []
+    }
     dispatched = case.api.post(
         f"/api/v1/sessions/{case.branch_session_id}/dispatch-runs",
         json={
@@ -1604,12 +1879,10 @@ def test_s5_released_and_overridden_holds_are_readable_with_include_all(case):
         ),
     ).get_json()["hold"]
 
-    assert _get(
-        case, f"/api/v1/translation-branches/{case.branch_id}/holds"
-    ).get_json() == {"holds": []}
-    response = _get(
-        case, f"/api/v1/translation-branches/{case.branch_id}/holds?include=all"
-    )
+    assert _get(case, f"/api/v1/translation-branches/{case.branch_id}/holds").get_json() == {
+        "holds": []
+    }
+    response = _get(case, f"/api/v1/translation-branches/{case.branch_id}/holds?include=all")
     assert response.status_code == 200, response.get_json()
     by_id = {item["id"]: item for item in response.get_json()["holds"]}
     assert set(by_id) == {hold["id"], expired["id"]}
@@ -1691,11 +1964,14 @@ def test_s5_hold_refuses_generation_dispatch_and_speech_dispatch_and_allows_subt
     assert refused_generation.get_json()["error"]["code"] == "review_hold_active"
     assert refused_generation.get_json()["error"]["details"] == {"holds": [hold]}
     with case.database.session() as db:
-        assert db.scalar(
-            select(m.GenerationRun.id).where(
-                m.GenerationRun.session_id == case.branch_session_id
+        assert (
+            db.scalar(
+                select(m.GenerationRun.id).where(
+                    m.GenerationRun.session_id == case.branch_session_id
+                )
             )
-        ) is None
+            is None
+        )
 
     preview = case.api.post(
         f"/api/v1/translation-projects/{case.project['id']}/operations/preview",
@@ -1736,9 +2012,7 @@ def test_s5_hold_refuses_generation_dispatch_and_speech_dispatch_and_allows_subt
 def test_hold_refuses_dispatch_submit_finalize_and_claim_fails_open_job(case):
     from pandrator.web.review_holds import ReviewHoldActive
 
-    queued_job = case.services.jobs.enqueue(
-        "noop", {}, session_id=case.branch_session_id
-    )
+    queued_job = case.services.jobs.enqueue("noop", {}, session_id=case.branch_session_id)
     checkpoint_id = case.branch["source_checkpoint_artifact_id"]
     created = case.client.post(
         f"/api/v1/sessions/{case.branch_session_id}/dispatch-runs",
@@ -1840,9 +2114,7 @@ def test_hold_refuses_dispatch_submit_finalize_and_claim_fails_open_job(case):
         )
     with case.database.session() as db:
         assert db.get(m.DispatchRun, second["id"]).status == "finalizing"
-    second_hold_response = _post_hold(
-        case, _hold_body(case, label="Finalize hold")
-    )
+    second_hold_response = _post_hold(case, _hold_body(case, label="Finalize hold"))
     assert second_hold_response.status_code == 201, second_hold_response.get_json()
     second_hold = second_hold_response.get_json()["hold"]
     with pytest.raises(ReviewHoldActive) as caught:
@@ -1915,7 +2187,11 @@ def test_s2_pairs_passages_with_english_from_a_corrected_input(case):
         corrected_ids = [row["id"] for row in corrected_rows]
 
     translation_path = branch_dir / "corrected-translation.srt"
-    new_texts = ("Hallo aus der korrigierten Quelle.", "Eine neue zweite Zeile.", "Die dritte neue Zeile.")
+    new_texts = (
+        "Hallo aus der korrigierten Quelle.",
+        "Eine neue zweite Zeile.",
+        "Die dritte neue Zeile.",
+    )
     translation_path.write_text(
         _srt([(s, e, t) for (s, e, _), t in zip(corrected_cues, new_texts, strict=True)]),
         encoding="utf-8",
@@ -1945,8 +2221,12 @@ def test_s2_pairs_passages_with_english_from_a_corrected_input(case):
         for row, text in zip(corrected_rows, new_texts, strict=True)
     ]
     case.services.workflow_handlers._store_srt_document(
-        case.branch_session_id, translated, "translation", language="de",
-        parent_artifact=corrected, logical_passages=logical,
+        case.branch_session_id,
+        translated,
+        "translation",
+        language="de",
+        parent_artifact=corrected,
+        logical_passages=logical,
     )
     with execution_actor_scope(actor_from_principal(case.principal)):
         with case.database.immediate_session() as db:
@@ -2197,12 +2477,8 @@ def test_s7_branch_outputs_keep_dub_lineage_before_and_after_stamping(case):
     subtitle_response = _get(
         case, f"/api/v1/translation-branches/{case.branch_id}/outputs?kind=subtitles"
     )
-    assert [item["artifact_id"] for item in subtitle_response.get_json()["items"]] == [
-        subtitle.id
-    ]
-    invalid = _get(
-        case, f"/api/v1/translation-branches/{case.branch_id}/outputs?kind=audio"
-    )
+    assert [item["artifact_id"] for item in subtitle_response.get_json()["items"]] == [subtitle.id]
+    invalid = _get(case, f"/api/v1/translation-branches/{case.branch_id}/outputs?kind=audio")
     assert invalid.status_code == 422
 
 
@@ -2232,17 +2508,13 @@ def _lineage_artifact(
     db.add(artifact)
     db.flush()
     for parent_id in parents or []:
-        db.add(
-            m.ArtifactEdge(parent_artifact_id=parent_id, child_artifact_id=identifier)
-        )
+        db.add(m.ArtifactEdge(parent_artifact_id=parent_id, child_artifact_id=identifier))
     db.flush()
     return artifact
 
 
 def _lineage_translation(case, db, identifier: str, revision_number: int):
-    document = m.Document(
-        session_id=case.branch_session_id, stage="translation", language="de"
-    )
+    document = m.Document(session_id=case.branch_session_id, stage="translation", language="de")
     db.add(document)
     db.flush()
     revision = m.DocumentRevision(
@@ -2324,9 +2596,7 @@ def test_s7_assembly_lineage_ignores_the_sixty_four_node_limit_and_first_take(ca
             parents=take_ids,
         )
 
-    response = _get(
-        case, f"/api/v1/translation-branches/{case.branch_id}/outputs?kind=dub_audio"
-    )
+    response = _get(case, f"/api/v1/translation-branches/{case.branch_id}/outputs?kind=dub_audio")
     assert response.status_code == 200, response.get_json()
     items = response.get_json()["items"]
     item = next(row for row in items if row["artifact_id"] == assembly_id)
@@ -2360,13 +2630,9 @@ def test_s7_assembly_lineage_uses_the_plan_not_an_inherited_first_take(case):
             parents=[take_id],
         )
 
-    response = _get(
-        case, f"/api/v1/translation-branches/{case.branch_id}/outputs?kind=dub_audio"
-    )
+    response = _get(case, f"/api/v1/translation-branches/{case.branch_id}/outputs?kind=dub_audio")
     assert response.status_code == 200, response.get_json()
-    item = next(
-        row for row in response.get_json()["items"] if row["artifact_id"] == assembly_id
-    )
+    item = next(row for row in response.get_json()["items"] if row["artifact_id"] == assembly_id)
     assert item["source_translation_artifact_id"] == new_id
     assert item["source_translation_revision"] == 2
 
@@ -2452,9 +2718,7 @@ def test_refresh_fails_child_when_s3_write_moves_head_during_tts(case):
             "selected_branch_ids": [case.branch_id],
             "expected_project_revision": case.project["revision"],
             "action": "refresh_outputs",
-            "expected_translation_artifact_ids": {
-                case.branch_id: case.initial_artifact_id
-            },
+            "expected_translation_artifact_ids": {case.branch_id: case.initial_artifact_id},
             "outputs": ["subtitles"],
             "override_hold_ids": [],
             "override_note": "",
@@ -2467,9 +2731,7 @@ def test_refresh_fails_child_when_s3_write_moves_head_during_tts(case):
         {
             value
             for child in operation["children"]
-            for value in child.get("preview", {}).get(
-                "required_confirmations", []
-            )
+            for value in child.get("preview", {}).get("required_confirmations", [])
         }
     )
     started = case.api.post(
@@ -2572,7 +2834,8 @@ def test_dispatch_translation_ids_and_english_rules(case):
     run = created.get_json()
     claimed = case.client.post(
         f"/api/v1/dispatch-runs/{run['id']}/claim",
-        json={}, headers={**case.csrf_headers, "Idempotency-Key": str(uuid.uuid4())},
+        json={},
+        headers={**case.csrf_headers, "Idempotency-Key": str(uuid.uuid4())},
     )
     assert claimed.status_code == 200, claimed.get_json()
     claim = claimed.get_json()
@@ -2661,15 +2924,18 @@ def test_s5_holds_cap_live_holds_per_branch_at_fifty(case):
     assert refused.status_code == 409, refused.get_json()
     assert refused.get_json()["error"]["code"] == "too_many_holds"
     with case.database.session() as db:
-        assert len(
-            list(
-                db.scalars(
-                    select(m.TranslationBranchHold).where(
-                        m.TranslationBranchHold.branch_id == case.branch_id
+        assert (
+            len(
+                list(
+                    db.scalars(
+                        select(m.TranslationBranchHold).where(
+                            m.TranslationBranchHold.branch_id == case.branch_id
+                        )
                     )
                 )
             )
-        ) == 51
+            == 51
+        )
 
 
 def test_s5_hold_create_rejects_unrepresentable_expiry(case):
@@ -2876,9 +3142,7 @@ def test_refresh_rechecks_selected_translation_inside_export_publication(case):
             "selected_branch_ids": [case.branch_id],
             "expected_project_revision": case.project["revision"],
             "action": "refresh_outputs",
-            "expected_translation_artifact_ids": {
-                case.branch_id: case.initial_artifact_id
-            },
+            "expected_translation_artifact_ids": {case.branch_id: case.initial_artifact_id},
             "outputs": ["subtitles"],
             "override_hold_ids": [],
             "override_note": "",
@@ -2948,10 +3212,7 @@ def test_refresh_rechecks_selected_translation_inside_export_publication(case):
     child = finished.get_json()["children"][0]
     assert child["state"] == "failed", child
     assert child["error"]["code"] == "translation_moved"
-    assert (
-        child["error"]["details"]["selected_translation"]["artifact_id"]
-        == other.id
-    )
+    assert child["error"]["details"]["selected_translation"]["artifact_id"] == other.id
     with case.database.session() as db:
         exports = list(
             db.scalars(

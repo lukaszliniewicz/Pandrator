@@ -636,14 +636,11 @@ def test_session_create_assigns_initial_folder_and_replays_without_refencing(
             expected_revisions={folder["id"]: folder["revision"] + 1},
         )
         memberships = session.scalars(
-            select(ProjectFolderMembership).where(
-                ProjectFolderMembership.folder_id == folder["id"]
-            )
+            select(ProjectFolderMembership).where(ProjectFolderMembership.folder_id == folder["id"])
         ).all()
         current_folder = session.get(ProjectFolder, folder["id"])
         membership_values = [
-            (membership.project_session_id, membership.project_id)
-            for membership in memberships
+            (membership.project_session_id, membership.project_id) for membership in memberships
         ]
         current_folder_revision = current_folder.revision if current_folder is not None else None
 
@@ -666,11 +663,14 @@ def test_session_create_without_initial_folder_stays_unfiled(
 
     assert response.status_code == 201, response.get_json()
     with creation_case.database.snapshot_session() as session:
-        assert session.scalar(
-            select(ProjectFolderMembership).where(
-                ProjectFolderMembership.folder_id == folder["id"]
+        assert (
+            session.scalar(
+                select(ProjectFolderMembership).where(
+                    ProjectFolderMembership.folder_id == folder["id"]
+                )
             )
-        ) is None
+            is None
+        )
         current_folder = session.get(ProjectFolder, folder["id"])
         assert current_folder is not None and current_folder.revision == folder["revision"]
 

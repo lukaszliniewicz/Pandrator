@@ -27,7 +27,11 @@ def resolve_data_root(value: str | os.PathLike[str] | None = None) -> Path:
     """Resolve the explicit, environment, or platform-default data root."""
 
     selected = value or os.environ.get("PANDRATOR_DATA_DIR")
-    return Path(selected).expanduser().resolve() if selected else _platform_default_data_root().resolve()
+    return (
+        Path(selected).expanduser().resolve()
+        if selected
+        else _platform_default_data_root().resolve()
+    )
 
 
 def _is_within(path: Path, root: Path) -> bool:
@@ -142,4 +146,3 @@ class DataPaths:
         if not _is_within(candidate, self.root):
             raise PathBoundaryError(f"Path is not managed by this data root: {path}")
         return candidate.relative_to(self.root).as_posix()
-

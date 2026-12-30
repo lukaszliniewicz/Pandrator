@@ -440,4 +440,3 @@ class SubtitleAdoptionPublicationTests(unittest.TestCase):
         with self.database.session() as session:
             accepted = _validate_source(services, session, asset_id, "primary")
             self.assertEqual(asset_id, accepted.id)
-

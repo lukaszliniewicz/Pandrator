@@ -23,6 +23,7 @@ GPU_VENDORS = {
     "0x106b": "Apple",
 }
 
+
 def _normalized_hex(value: object) -> str:
     raw = str(value or "").strip().lower()
     if not raw:
@@ -40,7 +41,12 @@ def _vendor_name(vendor_id: object = "", *labels: object) -> str:
     joined = " ".join(str(label or "") for label in labels).lower()
     if "nvidia" in joined:
         return "NVIDIA"
-    if "amd" in joined or "advanced micro devices" in joined or "ati" in joined or "radeon" in joined:
+    if (
+        "amd" in joined
+        or "advanced micro devices" in joined
+        or "ati" in joined
+        or "radeon" in joined
+    ):
         return "AMD"
     if "intel" in joined:
         return "Intel"
@@ -67,7 +73,7 @@ def _pci_device_id(value: object) -> str:
     # nvidia-smi writes the vendor in the low 16 bits of pci.device_id.
     if number > 0xFFFF:
         number >>= 16
-    return f"0x{number & 0xffff:04x}"
+    return f"0x{number & 0xFFFF:04x}"
 
 
 def _device(
@@ -128,11 +134,19 @@ def _merge_gpu_devices(devices: list[dict[str, Any]], candidates: list[dict[str,
             continue
         if "vulkan" in candidate.get("sources", []):
             matching["name"] = candidate["name"]
-        matching["vendor"] = matching.get("vendor") if matching.get("vendor") != "Unknown" else candidate.get("vendor")
+        matching["vendor"] = (
+            matching.get("vendor")
+            if matching.get("vendor") != "Unknown"
+            else candidate.get("vendor")
+        )
         matching["vendor_id"] = matching.get("vendor_id") or candidate.get("vendor_id")
         matching["device_id"] = matching.get("device_id") or candidate.get("device_id")
-        matching["vram_mb"] = max(int(matching.get("vram_mb") or 0), int(candidate.get("vram_mb") or 0))
-        matching["sources"] = sorted(set(matching.get("sources", [])) | set(candidate.get("sources", [])))
+        matching["vram_mb"] = max(
+            int(matching.get("vram_mb") or 0), int(candidate.get("vram_mb") or 0)
+        )
+        matching["sources"] = sorted(
+            set(matching.get("sources", [])) | set(candidate.get("sources", []))
+        )
         matching["apis"] = sorted(set(matching.get("apis", [])) | set(candidate.get("apis", [])))
         if candidate.get("_bus_id") and not matching.get("_bus_id"):
             matching["_bus_id"] = candidate["_bus_id"]
@@ -182,8 +196,13 @@ def _linux_pci_name(card: Path) -> str:
         return ""
     try:
         slot = (card / "device").resolve().name
-        result = subprocess.run([executable, "-s", slot], capture_output=True, text=True, timeout=3, check=True)
-        match = re.search(r"(?:VGA compatible controller|3D controller|Display controller):\s*(.+?)(?:\s+\(rev [^)]+\))?$", result.stdout.strip())
+        result = subprocess.run(
+            [executable, "-s", slot], capture_output=True, text=True, timeout=3, check=True
+        )
+        match = re.search(
+            r"(?:VGA compatible controller|3D controller|Display controller):\s*(.+?)(?:\s+\(rev [^)]+\))?$",
+            result.stdout.strip(),
+        )
         return match.group(1).strip() if match else ""
     except (OSError, subprocess.SubprocessError):
         return ""
@@ -205,7 +224,9 @@ def _probe_linux_drm(root: Path | None = None) -> list[dict[str, Any]]:
         except OSError:
             continue
         try:
-            vram_bytes = int((card / "device" / "mem_info_vram_total").read_text(encoding="ascii").strip())
+            vram_bytes = int(
+                (card / "device" / "mem_info_vram_total").read_text(encoding="ascii").strip()
+            )
         except (OSError, ValueError):
             vram_bytes = 0
         vendor = _vendor_name(vendor_id)
@@ -310,11 +331,7 @@ def _probe_windows_display_devices() -> list[dict[str, Any]]:
             break
         index += 1
         name = str(display.DeviceString or "").strip()
-        if (
-            not name
-            or display.StateFlags & 0x00000008
-            or _windows_display_name_skipped(name)
-        ):
+        if not name or display.StateFlags & 0x00000008 or _windows_display_name_skipped(name):
             continue
         device_key = str(display.DeviceKey or "")
         guid = _windows_display_guid(device_key)
@@ -345,9 +362,7 @@ def _probe_windows_registry_display_devices() -> list[dict[str, Any]]:
     except ImportError:
         return []
     try:
-        class_key = winreg.OpenKey(
-            winreg.HKEY_LOCAL_MACHINE, _WINDOWS_DISPLAY_CLASS_KEY
-        )
+        class_key = winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, _WINDOWS_DISPLAY_CLASS_KEY)
     except (OSError, TypeError, ValueError):
         return []
     devices: list[dict[str, Any]] = []
@@ -365,9 +380,7 @@ def _probe_windows_registry_display_devices() -> list[dict[str, Any]]:
                     description, _ = winreg.QueryValueEx(key, "DriverDesc")
                     matching_id, _ = winreg.QueryValueEx(key, "MatchingDeviceId")
                     try:
-                        memory, _ = winreg.QueryValueEx(
-                            key, "HardwareInformation.qwMemorySize"
-                        )
+                        memory, _ = winreg.QueryValueEx(key, "HardwareInformation.qwMemorySize")
                     except (OSError, TypeError, ValueError):
                         memory = 0
             except (OSError, TypeError, ValueError):
@@ -440,9 +453,13 @@ def _probe_macos_displays() -> list[dict[str, Any]]:
         devices.append(
             _device(
                 name,
-                vendor_id="0x106b" if "apple" in f"{name} {row.get('spdisplays_vendor', '')}".casefold() else "",
+                vendor_id="0x106b"
+                if "apple" in f"{name} {row.get('spdisplays_vendor', '')}".casefold()
+                else "",
                 device_id=row.get("spdisplays_device-id"),
-                vram_mb=_memory_label_mb(row.get("spdisplays_vram") or row.get("spdisplays_vram_shared")),
+                vram_mb=_memory_label_mb(
+                    row.get("spdisplays_vram") or row.get("spdisplays_vram_shared")
+                ),
                 source="macos-system-profiler",
                 apis=["metal"],
             )
@@ -455,12 +472,16 @@ def _probe_vulkan() -> list[dict[str, Any]]:
     if not executable:
         return []
     try:
-        result = subprocess.run([executable, "--summary"], capture_output=True, text=True, timeout=8, check=True)
+        result = subprocess.run(
+            [executable, "--summary"], capture_output=True, text=True, timeout=8, check=True
+        )
     except (OSError, subprocess.SubprocessError):
         return []
     devices: list[dict[str, Any]] = []
     for block in re.split(r"(?m)^GPU\d+:\s*$", result.stdout)[1:]:
-        values = dict(re.findall(r"(?m)^\s*(deviceName|deviceType|vendorID|deviceID)\s*=\s*(.+?)\s*$", block))
+        values = dict(
+            re.findall(r"(?m)^\s*(deviceName|deviceType|vendorID|deviceID)\s*=\s*(.+?)\s*$", block)
+        )
         name = str(values.get("deviceName") or "").strip()
         device_type = str(values.get("deviceType") or "").strip()
         if not name or "CPU" in device_type or "llvmpipe" in name.casefold():
@@ -479,7 +500,12 @@ def _probe_vulkan() -> list[dict[str, Any]]:
 
 def probe_gpu() -> dict[str, Any]:
     devices: list[dict[str, Any]] = []
-    for candidates in (_probe_nvidia_smi(), _probe_linux_drm(), _probe_windows_video_controllers(), _probe_macos_displays()):
+    for candidates in (
+        _probe_nvidia_smi(),
+        _probe_linux_drm(),
+        _probe_windows_video_controllers(),
+        _probe_macos_displays(),
+    ):
         _merge_gpu_devices(devices, candidates)
     # Linux DRM has reliable memory data while Vulkan usually provides the
     # friendlier marketing name. On Windows/macOS the native display APIs are

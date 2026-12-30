@@ -74,7 +74,12 @@ def _inventory(*packages: dict[str, object]) -> dict[str, object]:
         {"id": "minimax_h3", "category": "dialogue", "tasks": ["tts"]},
         {"id": "pocket_tts", "category": "speech", "tasks": ["tts"]},
     ]
-    return {"runtime_version": "0.8.1", "source_url": "https://example.test", "families": families, "packages": list(packages)}
+    return {
+        "runtime_version": "0.8.1",
+        "source_url": "https://example.test",
+        "families": families,
+        "packages": list(packages),
+    }
 
 
 def _write_inventory(tmp_path: Path, payload: dict[str, object]) -> Path:
@@ -132,9 +137,7 @@ def test_available_digest_verified_speech_packages_project_and_infer_tasks(tmp_p
     projected = {package.id: package for package in load_audio_cpp_packages(path)}
     assert projected["ordinary_chatterbox"].task == "clon"
     assert projected["moss_voice_design"].task == "vdes"
-    assert projected["pocket_tts_german_q8_0"].config_path == (
-        "models/PocketTTS-GGUF/german"
-    )
+    assert projected["pocket_tts_german_q8_0"].config_path == ("models/PocketTTS-GGUF/german")
     assert projected["pocket_tts_german_q8_0"].load_options == {"language": "german"}
     assert projected["pocket_tts_german_q8_0"].repository == "another/repo"
     assert projected["pocket_tts_german_q8_0"].revision == "2" * 40
@@ -153,7 +156,9 @@ def test_invalid_paths_digests_non_speech_and_multiple_gguf_are_not_eligible(tmp
     catalogue_only = _package("dialogue_model", "minimax_h3")
 
     rows = validated_inventory_packages(
-        _write_inventory(tmp_path, _inventory(multiple, bad_digest, bad_path, non_speech, catalogue_only))
+        _write_inventory(
+            tmp_path, _inventory(multiple, bad_digest, bad_path, non_speech, catalogue_only)
+        )
     )
     assert rows == ()
 
@@ -204,7 +209,20 @@ def test_spec_pinning_uses_each_package_repository_revision_and_exact_manifest(t
 def test_manual_package_layout_is_pinned_at_the_downloader_package_level(tmp_path):
     package = MODEL_PACKAGES["pocket_tts_english_q8_0"]
     spec = tmp_path / "pocket_tts.json"
-    spec.write_text(json.dumps({"packages": [{"id": package.id, "files": ["stale.gguf"], "strip_prefix":"wrong", "target_directory":"wrong"}]}))
+    spec.write_text(
+        json.dumps(
+            {
+                "packages": [
+                    {
+                        "id": package.id,
+                        "files": ["stale.gguf"],
+                        "strip_prefix": "wrong",
+                        "target_directory": "wrong",
+                    }
+                ]
+            }
+        )
+    )
     FilesystemTaskHandler._pin_audio_cpp_model_specs(tmp_path, [package])
     pinned = json.loads(spec.read_text())["packages"][0]
     assert pinned["strip_prefix"] == package.target_directory
@@ -217,9 +235,15 @@ def test_removed_kitten_id_keeps_its_original_weights_and_is_added_once(tmp_path
     assert legacy.revision == "73b762c95b07c4f0675c927c25d65741b8dab7da"
     assert legacy.sha256[0] == "e97920ca5053f9fcd4de638dcd8114ed2510d4291a93257473a8843c3ff349ad"
     spec = tmp_path / "kitten_tts2.json"
-    spec.write_text(json.dumps({
-        "family": "kitten_tts2", "packages": [{"id": "kitten_tts2_q8_v2"}],
-    }), encoding="utf-8")
+    spec.write_text(
+        json.dumps(
+            {
+                "family": "kitten_tts2",
+                "packages": [{"id": "kitten_tts2_q8_v2"}],
+            }
+        ),
+        encoding="utf-8",
+    )
     FilesystemTaskHandler._pin_audio_cpp_model_specs(tmp_path, [legacy])
     once = spec.read_bytes()
     FilesystemTaskHandler._pin_audio_cpp_model_specs(tmp_path, [legacy])
@@ -231,8 +255,13 @@ def test_removed_kitten_id_keeps_its_original_weights_and_is_added_once(tmp_path
     # model_manager_v2 flattens every package before selecting an install ID.
     # One incomplete compatibility row therefore breaks unrelated installs.
     assert {
-        "id", "display_name", "target_directory", "format", "precision",
-        "files", "download",
+        "id",
+        "display_name",
+        "target_directory",
+        "format",
+        "precision",
+        "files",
+        "download",
     } <= rows[1].keys()
     assert rows[1]["display_name"] == legacy.label
     assert rows[1]["download"]["revision"] == legacy.revision

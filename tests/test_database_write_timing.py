@@ -23,9 +23,7 @@ from pandrator.web.database import Database, WriteTiming, write_scope
 def database(tmp_path):
     instance = Database(tmp_path / "timing.sqlite3")
     with instance.session() as session:
-        session.execute(
-            text("CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT NOT NULL)")
-        )
+        session.execute(text("CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT NOT NULL)"))
     try:
         yield instance
     finally:
@@ -105,8 +103,7 @@ def test_only_a_slow_hold_logs_a_warning(database, timings, monkeypatch, caplog)
     warnings = [
         record
         for record in caplog.records
-        if record.levelno == logging.WARNING
-        and "Slow database write" in record.getMessage()
+        if record.levelno == logging.WARNING and "Slow database write" in record.getMessage()
     ]
     assert len(warnings) == 1
     assert "tests:slow" in warnings[0].getMessage()
@@ -117,11 +114,7 @@ def test_only_a_slow_hold_logs_a_warning(database, timings, monkeypatch, caplog)
         with database.session() as session:
             insert(session, "fast")
             time.sleep(0.03)
-    assert not [
-        record
-        for record in caplog.records
-        if "Slow database write" in record.getMessage()
-    ]
+    assert not [record for record in caplog.records if "Slow database write" in record.getMessage()]
 
 
 def test_a_raising_observer_does_not_stop_the_commit(database, monkeypatch):
@@ -132,9 +125,7 @@ def test_a_raising_observer_does_not_stop_the_commit(database, monkeypatch):
     with database.session() as session:
         insert(session, "committed")
     with database.session() as session:
-        assert session.execute(text("SELECT body FROM notes")).scalars().all() == [
-            "committed"
-        ]
+        assert session.execute(text("SELECT body FROM notes")).scalars().all() == ["committed"]
 
 
 def test_a_contending_writer_waits_for_the_lock(database, timings):
@@ -188,9 +179,9 @@ def test_an_api_request_labels_its_writes(monkeypatch, tmp_path):
     app = create_app(data_root=tmp_path, testing=True, bootstrap_tokens=bootstrap)
     try:
         client = app.test_client()
-        csrf_token = client.post(
-            "/api/v1/auth/bootstrap", json={"token": token}
-        ).get_json()["csrf_token"]
+        csrf_token = client.post("/api/v1/auth/bootstrap", json={"token": token}).get_json()[
+            "csrf_token"
+        ]
         collected.clear()
         created = client.post(
             "/api/v1/sessions",
@@ -357,9 +348,7 @@ def test_a_change_waits_for_a_reader_before_it_counts_as_not_stored(database, di
         reader.close()
 
 
-def test_only_the_commit_that_met_the_error_waits_for_a_reader(
-    database, disk, monkeypatch, caplog
-):
+def test_only_the_commit_that_met_the_error_waits_for_a_reader(database, disk, monkeypatch, caplog):
     monkeypatch.setattr(database_module, "STORE_WAIT_SECONDS", 1.0)
     reader = sqlite3.connect(database.path, isolation_level=None)
     reader.execute("BEGIN")
@@ -383,9 +372,7 @@ def test_only_the_commit_that_met_the_error_waits_for_a_reader(
     assert rows(database) == 2
 
 
-def test_a_change_does_not_wait_for_a_commit_that_waits_for_a_reader(
-    database, disk, monkeypatch
-):
+def test_a_change_does_not_wait_for_a_commit_that_waits_for_a_reader(database, disk, monkeypatch):
     sync = log_sync(database)
     waiting, reader_is_gone = threading.Event(), threading.Event()
 

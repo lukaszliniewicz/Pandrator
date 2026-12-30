@@ -75,9 +75,7 @@ def settings(before: int = 2, after: int = 1, **overrides) -> dict[str, object]:
 def test_context_sizes_follow_the_modes_and_the_maxima():
     assert context_sizes({}) == (2, 1)
     assert context_sizes({"tts_context_mode": "off"}) == (0, 0)
-    assert context_sizes(
-        {"tts_context_mode": "before", "performance_context_before": 5}
-    ) == (5, 0)
+    assert context_sizes({"tts_context_mode": "before", "performance_context_before": 5}) == (5, 0)
     # A stored null is the default, as the window reads it.
     assert context_sizes({"performance_context_before": None}) == (2, 1)
     with pytest.raises(ValueError, match="Context before must be an integer between 0 and 20"):
@@ -116,9 +114,7 @@ def test_the_whole_revision_still_reads_every_block_it_lists(revision):
 )
 def test_a_target_reads_its_neighbours_only(revision, around, before, after, expected):
     session, revision_id = revision
-    units = semantic_context_units(
-        session, revision_id, around=around, before=before, after=after
-    )
+    units = semantic_context_units(session, revision_id, around=around, before=before, after=after)
     assert [unit["id"] for unit in units] == expected
 
 
@@ -130,16 +126,14 @@ def test_the_window_over_the_neighbours_is_the_window_over_the_whole(
 ):
     session, revision_id = revision
     whole = semantic_context_units(session, revision_id)
-    near = semantic_context_units(
-        session, revision_id, around=around, before=before, after=after
-    )
+    near = semantic_context_units(session, revision_id, around=around, before=before, after=after)
     # The reduced list is the whole list's own blocks, in the same order.
     ids = [unit["id"] for unit in near]
     assert ids == [unit["id"] for unit in whole if unit["id"] in set(ids)]
     values = settings(before, after, tts_context_mode=mode)
-    assert semantic_context_window(
-        near, values, target_ids=around
-    ) == semantic_context_window(whole, values, target_ids=around)
+    assert semantic_context_window(near, values, target_ids=around) == semantic_context_window(
+        whole, values, target_ids=around
+    )
 
 
 @pytest.fixture
@@ -218,15 +212,13 @@ def test_the_window_over_a_page_or_a_sparse_set_is_the_window_over_the_whole(
 ):
     session, revision_id = long_revision
     whole = semantic_context_units(session, revision_id)
-    near = semantic_context_units(
-        session, revision_id, around=around, before=before, after=after
-    )
+    near = semantic_context_units(session, revision_id, around=around, before=before, after=after)
     ids = [unit["id"] for unit in near]
     assert ids == [unit["id"] for unit in whole if unit["id"] in set(ids)]
     values = settings(before, after)
-    assert semantic_context_window(
-        near, values, target_ids=around
-    ) == semantic_context_window(whole, values, target_ids=around)
+    assert semantic_context_window(near, values, target_ids=around) == semantic_context_window(
+        whole, values, target_ids=around
+    )
 
 
 def test_a_page_reads_its_window_in_a_fixed_number_of_selects(long_revision):
@@ -248,9 +240,7 @@ def test_plan_signature_includes_an_edit_that_is_not_flushed_yet(revision):
     session, revision_id = revision
     before = plan_signature(session, revision_id)
     block = session.scalars(
-        select(m.GenerationSegment).where(
-            m.GenerationSegment.plan_revision_id == revision_id
-        )
+        select(m.GenerationSegment).where(m.GenerationSegment.plan_revision_id == revision_id)
     ).first()
     block.text = f"{block.text} edited"
     pending = plan_signature(session, revision_id)

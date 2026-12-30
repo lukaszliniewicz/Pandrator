@@ -79,33 +79,25 @@ class MediaExportSelection:
     audio_mode: str
 
 
-def resolve_export_inputs(
-    context: OutputWorkflowContext, payload: dict[str, Any]
-) -> ExportInputs:
+def resolve_export_inputs(context: OutputWorkflowContext, payload: dict[str, Any]) -> ExportInputs:
     """Load queued sources and the selected assembly before creating outputs."""
     session_id = str(payload.get("session_id") or "")
     settings = dict(payload.get("settings") or {})
     from .source_management import require_recording_timing_review
 
     require_recording_timing_review(
-        context.database, session_id, settings,
+        context.database,
+        session_id,
+        settings,
         **output_access_options(context),
     )
     raw_export_contract = payload.get("export_contract")
-    if raw_export_contract is not None and not isinstance(
-        raw_export_contract, dict
-    ):
-        raise ValueError(
-            "The queued export contract is malformed; submit the export again."
-        )
+    if raw_export_contract is not None and not isinstance(raw_export_contract, dict):
+        raise ValueError("The queued export contract is malformed; submit the export again.")
     resolved_settings_snapshot = payload.get("resolved_settings_snapshot")
     output_settings_snapshot = build_output_settings_snapshot(
         settings,
-        (
-            resolved_settings_snapshot
-            if isinstance(resolved_settings_snapshot, dict)
-            else None
-        ),
+        (resolved_settings_snapshot if isinstance(resolved_settings_snapshot, dict) else None),
     )
     record = context._session_record(session_id)
     uses_generated_audio = export_uses_generated_audio(
@@ -141,9 +133,14 @@ def resolve_export_inputs(
         selected_text = selected_artifacts(session, session_id)
         pinned_subtitles = (
             resolve_subtitle_track_snapshot(
-                context, session, session_id, payload["subtitle_track_snapshot"], current,
+                context,
+                session,
+                session_id,
+                payload["subtitle_track_snapshot"],
+                current,
             )
-            if "subtitle_track_snapshot" in payload else None
+            if "subtitle_track_snapshot" in payload
+            else None
         )
         contract_source_id = (
             str(raw_export_contract.get("source_artifact_id") or "")
@@ -158,13 +155,8 @@ def resolve_export_inputs(
                     "The source captured by this export contract is no longer available. "
                     "Submit the export again."
                 )
-            expected_source_hash = str(
-                raw_export_contract.get("source_content_hash") or ""
-            )
-            if (
-                expected_source_hash
-                and contract_source.content_hash != expected_source_hash
-            ):
+            expected_source_hash = str(raw_export_contract.get("source_content_hash") or "")
+            if expected_source_hash and contract_source.content_hash != expected_source_hash:
                 raise ValueError(
                     "The source captured by this export contract changed. Submit the export again."
                 )
@@ -177,42 +169,26 @@ def resolve_export_inputs(
             compatibility_source = resolve_media_source(
                 session, session_id, authorize_input=getattr(context, "_authorize_input", None)
             ).artifact
-            attached_sources = (
-                [compatibility_source] if compatibility_source else []
-            )
+            attached_sources = [compatibility_source] if compatibility_source else []
         known_ids = {item.id for item in current}
-        current.extend(
-            item for item in attached_sources if item.id not in known_ids
-        )
+        current.extend(item for item in attached_sources if item.id not in known_ids)
         selected_assembly = None
         selected_audio = None
         selected_run_id = str(settings.get("generation_run_id") or "").strip()
-        pinned_assembly_artifact_id = str(
-            payload.get("pinned_assembly_artifact_id") or ""
-        ).strip()
+        pinned_assembly_artifact_id = str(payload.get("pinned_assembly_artifact_id") or "").strip()
         if pinned_assembly_artifact_id and not selected_run_id:
-            raise ValueError(
-                "A pinned assembly requires a selected generation run."
-            )
+            raise ValueError("A pinned assembly requires a selected generation run.")
         if pinned_assembly_artifact_id and not uses_generated_audio:
             raise ValueError(
-                "A pinned assembly is not valid for an export that does not use "
-                "generated audio."
+                "A pinned assembly is not valid for an export that does not use generated audio."
             )
         if selected_run_id and uses_generated_audio:
             generation_run = session.get(GenerationRun, selected_run_id)
             if generation_run is None or generation_run.session_id != session_id:
-                raise ValueError(
-                    "The selected generation run does not belong to this session."
-                )
+                raise ValueError("The selected generation run does not belong to this session.")
             if generation_run.status != "completed" and generation_run.audio_version_json is None:
-                raise ValueError(
-                    "Only a completed generation run can be exported."
-                )
-            if (
-                isinstance(resolved_settings_snapshot, dict)
-                or pinned_assembly_artifact_id
-            ):
+                raise ValueError("Only a completed generation run can be exported.")
+            if isinstance(resolved_settings_snapshot, dict) or pinned_assembly_artifact_id:
                 from .workspace import find_matching_output_assembly
 
                 selected_assembly, _expected_snapshot, _expected_hash = (
@@ -233,7 +209,9 @@ def resolve_export_inputs(
                 from .generation_audio_version_assembly import audio_version_assembly_selection
 
                 version_selection, _version_rows = audio_version_assembly_selection(
-                    session, session_id, generation_run,
+                    session,
+                    session_id,
+                    generation_run,
                     str(settings.get("audio_version_side") or "after"),
                 )
                 # Compatibility for older direct API/MCP callers that pinned a
@@ -262,21 +240,19 @@ def resolve_export_inputs(
                     candidate
                     for candidate in legacy_candidates
                     if (
-                        (candidate.settings_json or {}).get("audio_version_side", "after") == str(settings.get("audio_version_side") or "after")
-                        and (version_selection is None or all(
-                            (candidate.settings_json or {}).get(key) == value
-                            for key, value in version_selection.items()
-                        ))
+                        (candidate.settings_json or {}).get("audio_version_side", "after")
+                        == str(settings.get("audio_version_side") or "after")
                         and (
-                        not str(
-                            (candidate.settings_json or {}).get("plan_revision_id")
-                            or ""
+                            version_selection is None
+                            or all(
+                                (candidate.settings_json or {}).get(key) == value
+                                for key, value in version_selection.items()
+                            )
                         )
-                        or str(
-                            (candidate.settings_json or {}).get("plan_revision_id")
-                            or ""
-                        )
-                        == generation_run.plan_revision_id
+                        and (
+                            not str((candidate.settings_json or {}).get("plan_revision_id") or "")
+                            or str((candidate.settings_json or {}).get("plan_revision_id") or "")
+                            == generation_run.plan_revision_id
                         )
                     )
                 ]
@@ -285,9 +261,7 @@ def resolve_export_inputs(
                         "Multiple assemblies are available for the selected audio "
                         "version. Submit the export again from the Output page."
                     )
-                selected_assembly = (
-                    legacy_candidates[0] if legacy_candidates else None
-                )
+                selected_assembly = legacy_candidates[0] if legacy_candidates else None
             if selected_assembly is None:
                 previous_assembly = session.scalar(
                     select(OutputAssembly.id).where(
@@ -303,16 +277,12 @@ def resolve_export_inputs(
                         "synchronization/output settings changed. Reassemble it "
                         "before exporting."
                     )
-                raise ValueError(
-                    "Assemble the selected generation run before exporting it."
-                )
+                raise ValueError("Assemble the selected generation run before exporting it.")
             if selected_assembly.artifact_id:
                 authorize_output_input(context, session, selected_assembly.artifact_id)
             selected_audio = session.get(Artifact, selected_assembly.artifact_id)
             if selected_audio is None or selected_audio.state != "current":
-                raise ValueError(
-                    "The selected generation run assembly is unavailable."
-                )
+                raise ValueError("The selected generation run assembly is unavailable.")
         assembled_audio_candidates = tuple(
             item for item in current if item.role == "assembled_audio"
         )
@@ -326,9 +296,7 @@ def resolve_export_inputs(
                 assembled_audio_details = tuple(
                     describe_assemblies(session, session_id, assembled_audio_candidates)
                 )
-            expected_assembly = str(
-                payload.get("expected_assembly_artifact_id") or ""
-            ).strip()
+            expected_assembly = str(payload.get("expected_assembly_artifact_id") or "").strip()
             if expected_assembly and uses_generated_audio:
                 refresh_pin = payload.get("refresh_translation_pin")
                 refresh_child = (
@@ -338,9 +306,7 @@ def resolve_export_inputs(
                 )
                 if refresh_child or exports_current_recordings(settings):
                     matching = [
-                        item
-                        for item in assembled_audio_candidates
-                        if item.id == expected_assembly
+                        item for item in assembled_audio_candidates if item.id == expected_assembly
                     ]
                     if len(matching) != 1:
                         raise ValueError(
@@ -350,9 +316,7 @@ def resolve_export_inputs(
                     selected_audio = matching[0]
                     authorize_output_input(context, session, selected_audio.id)
                     assembled_audio_candidates = (selected_audio,)
-                elif [item.id for item in assembled_audio_candidates] != [
-                    expected_assembly
-                ]:
+                elif [item.id for item in assembled_audio_candidates] != [expected_assembly]:
                     # The plan measured one assembly; a timing edit and a new
                     # assembly after queueing must not swap in unreviewed audio.
                     raise ValueError(
@@ -364,20 +328,13 @@ def resolve_export_inputs(
         for role in SUBTITLE_TRACK_ROLES:
             by_role.pop(role, None)
         by_role.update(pinned_subtitles)
-    if (
-        not selected_run_id
-        and len(assembled_audio_candidates) > 1
-        and uses_generated_audio
-    ):
+    if not selected_run_id and len(assembled_audio_candidates) > 1 and uses_generated_audio:
         raise ValueError(ambiguous_versions_message(assembled_audio_details))
     if not selected_run_id and uses_generated_audio:
         refusal = assembled_format_refusal(
-            selected_audio or (
-                assembled_audio_candidates[0] if len(assembled_audio_candidates) == 1 else None
-            ),
-            export_target_audio_format(
-                workflow_kind=record.workflow_kind, settings=settings
-            ),
+            selected_audio
+            or (assembled_audio_candidates[0] if len(assembled_audio_candidates) == 1 else None),
+            export_target_audio_format(workflow_kind=record.workflow_kind, settings=settings),
         )
         if refusal:
             raise ValueError(refusal)
@@ -495,17 +452,19 @@ def select_media_export(inputs: ExportInputs) -> MediaExportSelection:
         and contract.source_resolution == "derived_media_edit"
     )
     requires_edited_media = (
-        record.workflow_kind == "media_edit" and export_mode == "media"
-    ) or (
-        record.workflow_kind == "media_edit"
-        and export_mode == "audio"
-        and canonical_audio_mode in {"mixed", "dubbing_only"}
-    ) or (
-        record.workflow_kind == "voiceover"
-        and export_mode in {"media", "audio"}
-        and (
-            media_edit_plan is not None
-            or any(item.role == "media_edit_media" for item in attached_sources)
+        (record.workflow_kind == "media_edit" and export_mode == "media")
+        or (
+            record.workflow_kind == "media_edit"
+            and export_mode == "audio"
+            and canonical_audio_mode in {"mixed", "dubbing_only"}
+        )
+        or (
+            record.workflow_kind == "voiceover"
+            and export_mode in {"media", "audio"}
+            and (
+                media_edit_plan is not None
+                or any(item.role == "media_edit_media" for item in attached_sources)
+            )
         )
     )
     if derived_media_export:
@@ -513,11 +472,7 @@ def select_media_export(inputs: ExportInputs) -> MediaExportSelection:
         # the cut its speech plan was made from.
         assert contract is not None
         edited_media = next(
-            (
-                item
-                for item in attached_sources
-                if item.id == contract.source_artifact_id
-            ),
+            (item for item in attached_sources if item.id == contract.source_artifact_id),
             None,
         )
         if (
@@ -539,9 +494,7 @@ def select_media_export(inputs: ExportInputs) -> MediaExportSelection:
                 "The rendered media edit is no longer available; render it again before exporting."
             )
         if edited_media.id != contract.source_artifact_id:
-            raise ValueError(
-                "The selected media edit changed after this export was queued."
-            )
+            raise ValueError("The selected media edit changed after this export was queued.")
         if (
             contract.source_content_hash
             and edited_media.content_hash != contract.source_content_hash
@@ -550,14 +503,11 @@ def select_media_export(inputs: ExportInputs) -> MediaExportSelection:
                 "The rendered media edit no longer matches its immutable export contract."
             )
         edited_metadata = (
-            edited_media.metadata_json
-            if isinstance(edited_media.metadata_json, dict)
-            else {}
+            edited_media.metadata_json if isinstance(edited_media.metadata_json, dict) else {}
         )
         if not (
             active_media_edit_revision is not None
-            and str(edited_metadata.get("revision_id") or "")
-            == active_media_edit_revision.id
+            and str(edited_metadata.get("revision_id") or "") == active_media_edit_revision.id
             and str(edited_metadata.get("content_hash") or "")
             == active_media_edit_revision.content_hash
         ):
@@ -584,29 +534,19 @@ def select_media_export(inputs: ExportInputs) -> MediaExportSelection:
         ),
     )
     selected_subtitles = (
-        [source_subtitle]
-        if source_subtitle and subtitle_selection in {"source", "dual"}
-        else []
-    ) + (
-        [translated]
-        if translated and subtitle_selection in {"translation", "dual"}
-        else []
-    )
+        [source_subtitle] if source_subtitle and subtitle_selection in {"source", "dual"} else []
+    ) + ([translated] if translated and subtitle_selection in {"translation", "dual"} else [])
     # "No subtitles" only suppresses tracks on a media render. A
     # subtitle/text-only request still uses the selected document.
     selected_subtitles = (
         [item for item in selected_subtitles if item]
-        if export_mode != "media"
-        or subtitle_mode != "none"
-        or upload_media is None
+        if export_mode != "media" or subtitle_mode != "none" or upload_media is None
         else []
     )
     if canonical_audio_mode is None:
         audio_mode = "source"
     else:
-        if canonical_audio_mode in {"preserve", "mixed"} and not (
-            upload_media or upload_audio
-        ):
+        if canonical_audio_mode in {"preserve", "mixed"} and not (upload_media or upload_audio):
             raise ValueError(
                 "The requested source-audio export has no attached source. "
                 "Attach the intended source or choose Voiceover only."
@@ -619,8 +559,7 @@ def select_media_export(inputs: ExportInputs) -> MediaExportSelection:
         audio_mode = audio_mode_by_setting[canonical_audio_mode]
     dubbing_audio = (
         select_generated_audio(inputs, legacy_role="dubbing_audio")
-        if export_mode in {"media", "audio"}
-        and audio_mode in {"dubbed", "mixed"}
+        if export_mode in {"media", "audio"} and audio_mode in {"dubbed", "mixed"}
         else selected_audio
     )
     if (

@@ -25,9 +25,13 @@ class VoiceReferenceSetupTests(unittest.TestCase):
         prepare_web_test_data_root(self.temporary.name)
         bootstrap = BootstrapTokenStore()
         token = bootstrap.issue()
-        self.app = create_app(data_root=self.temporary.name, testing=True, bootstrap_tokens=bootstrap)
+        self.app = create_app(
+            data_root=self.temporary.name, testing=True, bootstrap_tokens=bootstrap
+        )
         self.client = self.app.test_client()
-        self.csrf = self.client.post("/api/v1/auth/bootstrap", json={"token": token}).get_json()["csrf_token"]
+        self.csrf = self.client.post("/api/v1/auth/bootstrap", json={"token": token}).get_json()[
+            "csrf_token"
+        ]
 
     def tearDown(self):
         self.app.extensions["pandrator"]["database"].dispose()
@@ -40,31 +44,43 @@ class VoiceReferenceSetupTests(unittest.TestCase):
     def _designed(self):
         extension = self.app.extensions["pandrator"]
         voice = self.client.post(
-            "/api/v1/voices", json={"name": "Exact designed", "language": "en"},
+            "/api/v1/voices",
+            json={"name": "Exact designed", "language": "en"},
             headers=self._headers(),
         ).get_json()
         source = extension["paths"].artifacts / "tts-previews" / "exact.wav"
         source.parent.mkdir(parents=True, exist_ok=True)
         source.write_bytes(silent_wav())
         preview = extension["artifacts"].register(
-            source, kind="audio", role="tts_voice_preview", metadata={
-                "service_id": "audio_cpp", "service_adapter": "audio_cpp",
-                "model": "breeze_tts_2_q8_0", "preview_text": "Exact reviewed words.",
-                "language": "en", "generation_prompt": "Calm narrator.",
+            source,
+            kind="audio",
+            role="tts_voice_preview",
+            metadata={
+                "service_id": "audio_cpp",
+                "service_adapter": "audio_cpp",
+                "model": "breeze_tts_2_q8_0",
+                "preview_text": "Exact reviewed words.",
+                "language": "en",
+                "generation_prompt": "Calm narrator.",
             },
         )
         body = {
-            "artifact_id": preview.id, "transcript": "Exact reviewed words.",
-            "language": "en", "expected_voice_revision": voice["revision"],
+            "artifact_id": preview.id,
+            "transcript": "Exact reviewed words.",
+            "language": "en",
+            "expected_voice_revision": voice["revision"],
         }
         response = self.client.post(
-            f"/api/v1/voices/{voice['id']}/samples/from-preview", json=body,
+            f"/api/v1/voices/{voice['id']}/samples/from-preview",
+            json=body,
             headers=self._headers("initial-prepare-key"),
         )
         self.assertEqual(202, response.status_code, response.get_json())
         handler = WorkflowHandlers(extension["database"], extension["paths"])
         receipt = handler.normalize_voice_recording(
-            response.get_json()["payload_json"], lambda *_: None, threading.Event(),
+            response.get_json()["payload_json"],
+            lambda *_: None,
+            threading.Event(),
         )
         body["expected_voice_revision"] = receipt["voice_revision"]
         return extension, voice, preview, source, body, receipt, handler
@@ -74,7 +90,10 @@ class VoiceReferenceSetupTests(unittest.TestCase):
         with extension["database"].session() as session:
             before = session.scalar(select(func.count()).select_from(Job))
             artifact = session.get(Artifact, receipt["artifact_id"])
-            self.assertEqual(REFERENCE_PREPARATION_PROFILE, artifact.metadata_json["reference_preparation_profile"])
+            self.assertEqual(
+                REFERENCE_PREPARATION_PROFILE,
+                artifact.metadata_json["reference_preparation_profile"],
+            )
             provenance = artifact.metadata_json["sample_provenance"]
             self.assertEqual(preview.content_hash, provenance["source_preview_sha256"])
         path = f"/api/v1/voices/{voice['id']}/samples/from-preview"
@@ -113,9 +132,13 @@ class VoiceReferenceSetupTests(unittest.TestCase):
             artifact.metadata_json = metadata
             output = extension["paths"].managed_path(artifact.relative_path)
         output.write_bytes(b"changed normalized bytes")
-        self.assertEqual(202, self.client.post(path, json=body, headers=self._headers()).status_code)
+        self.assertEqual(
+            202, self.client.post(path, json=body, headers=self._headers()).status_code
+        )
         output.unlink()
-        self.assertEqual(202, self.client.post(path, json=body, headers=self._headers()).status_code)
+        self.assertEqual(
+            202, self.client.post(path, json=body, headers=self._headers()).status_code
+        )
 
     def test_source_and_provenance_hash_changes_prevent_reuse(self):
         extension, voice, _, source, body, receipt, _ = self._designed()
@@ -123,16 +146,26 @@ class VoiceReferenceSetupTests(unittest.TestCase):
         with extension["database"].session() as session:
             artifact = session.get(Artifact, receipt["artifact_id"])
             metadata = dict(artifact.metadata_json)
-            metadata["sample_provenance"] = {**metadata["sample_provenance"], "source_preview_sha256": "0" * 64}
+            metadata["sample_provenance"] = {
+                **metadata["sample_provenance"],
+                "source_preview_sha256": "0" * 64,
+            }
             artifact.metadata_json = metadata
-        self.assertEqual(202, self.client.post(path, json=body, headers=self._headers()).status_code)
+        self.assertEqual(
+            202, self.client.post(path, json=body, headers=self._headers()).status_code
+        )
         source.write_bytes(b"changed design bytes")
-        self.assertEqual(409, self.client.post(path, json=body, headers=self._headers()).status_code)
+        self.assertEqual(
+            409, self.client.post(path, json=body, headers=self._headers()).status_code
+        )
 
     def test_publication_pins_exact_sample_and_rejects_changed_hash_and_payload(self):
         extension, voice, _, _, _, receipt, _ = self._designed()
         path = f"/api/v1/voices/{voice['id']}/providers/audio_cpp"
-        headers = {**self._headers("exact-publication-key"), "If-Match": str(receipt["voice_revision"])}
+        headers = {
+            **self._headers("exact-publication-key"),
+            "If-Match": str(receipt["voice_revision"]),
+        }
         pins = {"sample_id": receipt["sample_id"], "sample_sha256": receipt["sample_sha256"]}
         published = self.client.post(path, json=pins, headers=headers)
         self.assertEqual(202, published.status_code, published.get_json())
@@ -147,24 +180,45 @@ class VoiceReferenceSetupTests(unittest.TestCase):
             artifact = session.get(Artifact, receipt["artifact_id"])
             output = extension["paths"].managed_path(artifact.relative_path)
         output.write_bytes(b"changed normalized bytes")
-        rejected = self.client.post(path, json=pins, headers={**headers, "Idempotency-Key": "changed-publication-key"})
+        rejected = self.client.post(
+            path, json=pins, headers={**headers, "Idempotency-Key": "changed-publication-key"}
+        )
         self.assertEqual(409, rejected.status_code)
 
     def _pinned(self, voice, receipt):
-        return {"voice_id": voice["id"], "service_id": "audio_cpp",
-                "expected_voice_revision": receipt["voice_revision"],
-                "sample_id": receipt["sample_id"], "sample_artifact_id": receipt["artifact_id"],
-                "sample_sha256": receipt["sample_sha256"]}
+        return {
+            "voice_id": voice["id"],
+            "service_id": "audio_cpp",
+            "expected_voice_revision": receipt["voice_revision"],
+            "sample_id": receipt["sample_id"],
+            "sample_artifact_id": receipt["artifact_id"],
+            "sample_sha256": receipt["sample_sha256"],
+        }
 
     @execution_actor_scope(HostActor("pandrator-cli"))
     def test_native_registration_reuse_and_endpoint_text_invalidation(self):
         extension, voice, _, _, _, prepared, handler = self._designed()
-        settings = {"id": "audio_cpp", "name": "audio.cpp", "adapter": "audio_cpp", "api_base": "http://local/a"}
-        with mock.patch("pandrator.web.workflow_voice.hydrate_tts_settings", return_value={}), mock.patch(
-            "pandrator.logic.tts_handler.get_service_config", side_effect=lambda *_: settings
-        ), mock.patch.object(handler.tts_providers, "upload_voice") as upload:
-            first = handler.publish_voice(self._pinned(voice, prepared), lambda *_: None, threading.Event())
-            second = handler.publish_voice(self._pinned(voice, {**prepared, "voice_revision": first["voice_revision"]}), lambda *_: None, threading.Event())
+        settings = {
+            "id": "audio_cpp",
+            "name": "audio.cpp",
+            "adapter": "audio_cpp",
+            "api_base": "http://local/a",
+        }
+        with (
+            mock.patch("pandrator.web.workflow_voice.hydrate_tts_settings", return_value={}),
+            mock.patch(
+                "pandrator.logic.tts_handler.get_service_config", side_effect=lambda *_: settings
+            ),
+            mock.patch.object(handler.tts_providers, "upload_voice") as upload,
+        ):
+            first = handler.publish_voice(
+                self._pinned(voice, prepared), lambda *_: None, threading.Event()
+            )
+            second = handler.publish_voice(
+                self._pinned(voice, {**prepared, "voice_revision": first["voice_revision"]}),
+                lambda *_: None,
+                threading.Event(),
+            )
             self.assertTrue(second["reused_registration"])
             # The catalogue to read afterwards is that of the voice's workspace.
             with extension["database"].session() as session:
@@ -173,7 +227,11 @@ class VoiceReferenceSetupTests(unittest.TestCase):
             self.assertEqual(published_to, second["workspace_id"])
             self.assertEqual(first["voice_revision"], second["voice_revision"])
             settings["api_base"] = "http://local/b"
-            third = handler.publish_voice(self._pinned(voice, {**prepared, "voice_revision": second["voice_revision"]}), lambda *_: None, threading.Event())
+            third = handler.publish_voice(
+                self._pinned(voice, {**prepared, "voice_revision": second["voice_revision"]}),
+                lambda *_: None,
+                threading.Event(),
+            )
             self.assertFalse(third["reused_registration"])
             with extension["database"].session() as session:
                 sample = session.get(VoiceSample, prepared["sample_id"])
@@ -181,11 +239,17 @@ class VoiceReferenceSetupTests(unittest.TestCase):
                 stored = session.get(Voice, voice["id"])
                 stored.revision += 1
                 revision = stored.revision
-            fourth = handler.publish_voice(self._pinned(voice, {**prepared, "voice_revision": revision}), lambda *_: None, threading.Event())
+            fourth = handler.publish_voice(
+                self._pinned(voice, {**prepared, "voice_revision": revision}),
+                lambda *_: None,
+                threading.Event(),
+            )
             self.assertFalse(fourth["reused_registration"])
             replacement_path = extension["paths"].voices / voice["id"] / "replacement.wav"
             replacement_path.write_bytes(silent_wav())
-            replacement = extension["artifacts"].register(replacement_path, kind="audio", role="voice_sample")
+            replacement = extension["artifacts"].register(
+                replacement_path, kind="audio", role="voice_sample"
+            )
             with extension["database"].session() as session:
                 voice_workspace_id = session.get(Voice, voice["id"]).workspace_id
                 sample = VoiceSample(
@@ -199,8 +263,15 @@ class VoiceReferenceSetupTests(unittest.TestCase):
                 session.flush()
                 stored = session.get(Voice, voice["id"])
                 stored.revision += 1
-                replacement_receipt = {"sample_id": sample.id, "artifact_id": replacement.id, "sample_sha256": replacement.content_hash, "voice_revision": stored.revision}
-            fifth = handler.publish_voice(self._pinned(voice, replacement_receipt), lambda *_: None, threading.Event())
+                replacement_receipt = {
+                    "sample_id": sample.id,
+                    "artifact_id": replacement.id,
+                    "sample_sha256": replacement.content_hash,
+                    "voice_revision": stored.revision,
+                }
+            fifth = handler.publish_voice(
+                self._pinned(voice, replacement_receipt), lambda *_: None, threading.Event()
+            )
             self.assertFalse(fifth["reused_registration"])
             upload.assert_not_called()
 
@@ -208,20 +279,34 @@ class VoiceReferenceSetupTests(unittest.TestCase):
     def test_worker_pins_prevent_provider_side_effects_on_hash_artifact_and_revision_drift(self):
         extension, voice, _, _, _, prepared, handler = self._designed()
         payload = self._pinned(voice, prepared)
-        for change in ({"sample_sha256": "0" * 64}, {"sample_artifact_id": "another-artifact"}, {"expected_voice_revision": 999}):
-            with mock.patch.object(handler.tts_providers, "upload_voice") as upload, self.assertRaises(ValueError):
-                handler.publish_voice({**payload, **change, "service_id": "kobold_qwen"}, lambda *_: None, threading.Event())
+        for change in (
+            {"sample_sha256": "0" * 64},
+            {"sample_artifact_id": "another-artifact"},
+            {"expected_voice_revision": 999},
+        ):
+            with (
+                mock.patch.object(handler.tts_providers, "upload_voice") as upload,
+                self.assertRaises(ValueError),
+            ):
+                handler.publish_voice(
+                    {**payload, **change, "service_id": "kobold_qwen"},
+                    lambda *_: None,
+                    threading.Event(),
+                )
             upload.assert_not_called()
+
         def change_revision(*_):
             with extension["database"].session() as session:
                 session.get(Voice, voice["id"]).revision += 1
+
         with self.assertRaisesRegex(ValueError, "changed before provider upload"):
             handler.publish_voice(payload, change_revision, threading.Event())
 
     def test_legacy_default_route_also_pins_normalized_sample(self):
         _, voice, _, _, _, prepared, _ = self._designed()
         response = self.client.post(
-            f"/api/v1/voices/{voice['id']}/providers/audio_cpp", json={},
+            f"/api/v1/voices/{voice['id']}/providers/audio_cpp",
+            json={},
             headers={**self._headers(), "If-Match": str(prepared["voice_revision"])},
         )
         self.assertEqual(202, response.status_code)
@@ -233,9 +318,15 @@ class VoiceReferenceSetupTests(unittest.TestCase):
         _, voice, _, _, body, _, _ = self._designed()
         path = f"/api/v1/voices/{voice['id']}/samples/from-preview"
         request = {**body, "recipe_signature": "a" * 64}
-        response = self.client.post(path, json=request, headers=self._headers("recipe-signature-key"))
+        response = self.client.post(
+            path, json=request, headers=self._headers("recipe-signature-key")
+        )
         self.assertEqual(200, response.status_code)
-        conflict = self.client.post(path, json={**request, "recipe_signature": "b" * 64}, headers=self._headers("recipe-signature-key"))
+        conflict = self.client.post(
+            path,
+            json={**request, "recipe_signature": "b" * 64},
+            headers=self._headers("recipe-signature-key"),
+        )
         self.assertEqual("idempotency_conflict", conflict.get_json()["error"]["code"])
 
     @execution_actor_scope(HostActor("pandrator-cli"))
@@ -264,10 +355,23 @@ class VoiceReferenceSetupTests(unittest.TestCase):
             headers={**self._headers("older-exact-sample-key"), "If-Match": str(revision)},
         )
         self.assertEqual(202, response.status_code, response.get_json())
-        with mock.patch("pandrator.web.workflow_voice.hydrate_tts_settings", return_value={}), mock.patch(
-            "pandrator.logic.tts_handler.get_service_config", return_value={"id": "kobold_qwen", "adapter": "kobold_qwen", "voice_reference_text": "optional"}
-        ), mock.patch.object(handler.tts_providers, "upload_voice", return_value="owned-old") as upload:
-            result = handler.publish_voice(response.get_json()["payload_json"], lambda *_: None, threading.Event())
+        with (
+            mock.patch("pandrator.web.workflow_voice.hydrate_tts_settings", return_value={}),
+            mock.patch(
+                "pandrator.logic.tts_handler.get_service_config",
+                return_value={
+                    "id": "kobold_qwen",
+                    "adapter": "kobold_qwen",
+                    "voice_reference_text": "optional",
+                },
+            ),
+            mock.patch.object(
+                handler.tts_providers, "upload_voice", return_value="owned-old"
+            ) as upload,
+        ):
+            result = handler.publish_voice(
+                response.get_json()["payload_json"], lambda *_: None, threading.Event()
+            )
         self.assertEqual(prepared["sample_id"], result["sample_id"])
         with extension["database"].session() as session:
             self.assertEqual(session.get(Voice, voice["id"]).workspace_id, result["workspace_id"])
@@ -292,12 +396,20 @@ class VoiceReferenceSetupTests(unittest.TestCase):
                     metadata.pop("reference_preparation_profile", None)
                 elif field == "source":
                     metadata["reference_preparation_profile"] = REFERENCE_PREPARATION_PROFILE
-                    metadata["sample_provenance"] = {**metadata["sample_provenance"], "source_preview_artifact_id": "another-preview"}
+                    metadata["sample_provenance"] = {
+                        **metadata["sample_provenance"],
+                        "source_preview_artifact_id": "another-preview",
+                    }
                 else:
-                    metadata["sample_provenance"] = {**metadata["sample_provenance"], "source_preview_artifact_id": body["artifact_id"]}
+                    metadata["sample_provenance"] = {
+                        **metadata["sample_provenance"],
+                        "source_preview_artifact_id": body["artifact_id"],
+                    }
                     session.get(VoiceSample, prepared["sample_id"]).transcript_reviewed = False
                 artifact.metadata_json = metadata
-            self.assertEqual(202, self.client.post(path, json=body, headers=self._headers()).status_code)
+            self.assertEqual(
+                202, self.client.post(path, json=body, headers=self._headers()).status_code
+            )
 
     @execution_actor_scope(HostActor("pandrator-cli"))
     def test_hash_change_during_provider_configuration_is_checked_before_upload(self):
@@ -305,13 +417,22 @@ class VoiceReferenceSetupTests(unittest.TestCase):
         with extension["database"].session() as session:
             artifact = session.get(Artifact, prepared["artifact_id"])
             output = extension["paths"].managed_path(artifact.relative_path)
+
         def configure(*_):
             output.write_bytes(b"changed after initial pin check")
             return {"id": "kobold_qwen", "adapter": "kobold_qwen"}
-        with mock.patch("pandrator.web.workflow_voice.hydrate_tts_settings", return_value={}), mock.patch(
-            "pandrator.logic.tts_handler.get_service_config", side_effect=configure
-        ), mock.patch.object(handler.tts_providers, "upload_voice") as upload, self.assertRaises(ValueError):
-            handler.publish_voice({**self._pinned(voice, prepared), "service_id": "kobold_qwen"}, lambda *_: None, threading.Event())
+
+        with (
+            mock.patch("pandrator.web.workflow_voice.hydrate_tts_settings", return_value={}),
+            mock.patch("pandrator.logic.tts_handler.get_service_config", side_effect=configure),
+            mock.patch.object(handler.tts_providers, "upload_voice") as upload,
+            self.assertRaises(ValueError),
+        ):
+            handler.publish_voice(
+                {**self._pinned(voice, prepared), "service_id": "kobold_qwen"},
+                lambda *_: None,
+                threading.Event(),
+            )
         upload.assert_not_called()
 
     @execution_actor_scope(HostActor("pandrator-cli"))
@@ -334,15 +455,26 @@ class VoiceReferenceSetupTests(unittest.TestCase):
             revision = stored.revision
         request = {"sample_id": prepared["sample_id"], "sample_sha256": prepared["sample_sha256"]}
         response = self.client.post(
-            f"/api/v1/voices/{voice['id']}/providers/audio_cpp", json=request,
+            f"/api/v1/voices/{voice['id']}/providers/audio_cpp",
+            json=request,
             headers={**self._headers("native-historical-pin-key"), "If-Match": str(revision)},
         )
         self.assertEqual(409, response.status_code)
         self.assertEqual("current_reference_required", response.get_json()["error"]["code"])
-        with mock.patch("pandrator.web.workflow_voice.hydrate_tts_settings", return_value={}), mock.patch(
-            "pandrator.logic.tts_handler.get_service_config", return_value={"id": "audio_cpp", "adapter": "audio_cpp"}
-        ), mock.patch.object(handler.tts_providers, "upload_voice") as upload, self.assertRaisesRegex(ValueError, "newest ready local reference"):
-            handler.publish_voice(self._pinned(voice, {**prepared, "voice_revision": revision}), lambda *_: None, threading.Event())
+        with (
+            mock.patch("pandrator.web.workflow_voice.hydrate_tts_settings", return_value={}),
+            mock.patch(
+                "pandrator.logic.tts_handler.get_service_config",
+                return_value={"id": "audio_cpp", "adapter": "audio_cpp"},
+            ),
+            mock.patch.object(handler.tts_providers, "upload_voice") as upload,
+            self.assertRaisesRegex(ValueError, "newest ready local reference"),
+        ):
+            handler.publish_voice(
+                self._pinned(voice, {**prepared, "voice_revision": revision}),
+                lambda *_: None,
+                threading.Event(),
+            )
         upload.assert_not_called()
         with extension["database"].session() as session:
             stored = session.get(Voice, voice["id"])

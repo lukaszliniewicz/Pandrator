@@ -46,11 +46,17 @@ def probes(case, monkeypatch):
     def probe(_paths):
         count.append(1)
         return {
-            "ffmpeg": {"available": True, "path": PROGRAM, "burn_path": "C:\\Users\\Some Body\\ff.exe"},
+            "ffmpeg": {
+                "available": True,
+                "path": PROGRAM,
+                "burn_path": "C:\\Users\\Some Body\\ff.exe",
+            },
             "stt": {
                 "executable": "\\\\server\\share\\crispasr.exe",
                 "reason": f"The program {PROGRAM} did not start. See https://example.org/help.",
-                "models": [{"repository": "ggerganov/whisper.cpp", "label": "VA-API (AMD / Intel)"}],
+                "models": [
+                    {"repository": "ggerganov/whisper.cpp", "label": "VA-API (AMD / Intel)"}
+                ],
             },
         }
 
@@ -130,9 +136,7 @@ def test_another_account_reads_no_path(case, owner, probes, monkeypatch):
 def test_a_guest_with_a_management_link_reads_no_path(case, owner, probes):
     session_id = output_of(case, owner, "Shared book")
     sharing = {"expected_revision": 0, "enabled": True, "public_origin": "http://localhost"}
-    shared = case.client.put(
-        "/api/v1/admin/public-sharing", json=sharing, headers=owner.headers
-    )
+    shared = case.client.put("/api/v1/admin/public-sharing", json=sharing, headers=owner.headers)
     assert shared.status_code == 200, shared.get_json()
     with case.database.snapshot_session() as session:
         project_id = session.get(SessionRecord, session_id).project_id
@@ -161,29 +165,43 @@ def test_what_a_person_wrote_is_not_cut_for_containing_a_stroke() -> None:
     wrote = "Speak /softly/ and clearly."
     begins = "/softly/ at first, then out loud."
     words = {
-        "generation_prompt": wrote, "negative_prompt": begins, "prompt": begins,
-        "instructions": begins, "style_instructions": wrote, "instruction": begins,
-        "general_direction": begins, "direction": wrote, "directions": [begins],
-        "description": begins, "voice_description": wrote, "notes": [wrote, begins],
-        "goal": begins, "session_context": begins, "lyrics": begins, "question": begins,
+        "generation_prompt": wrote,
+        "negative_prompt": begins,
+        "prompt": begins,
+        "instructions": begins,
+        "style_instructions": wrote,
+        "instruction": begins,
+        "general_direction": begins,
+        "direction": wrote,
+        "directions": [begins],
+        "description": begins,
+        "voice_description": wrote,
+        "notes": [wrote, begins],
+        "goal": begins,
+        "session_context": begins,
+        "lyrics": begins,
+        "question": begins,
         "stt_hotwords": begins,
         # The terms are a person's words, whatever they are.
         "glossary": {"and/or": "/or/", "url": "/address/", "/detail/": begins},
     }
     assert without_host_details(words) == words
     # Where things lie and run stays hidden.
-    hidden = without_host_details({
-        "executable": PROGRAM,
-        "base_url": "http://192.168.1.4:8020",
-        "message": f"http://192.168.1.4:8020 did not run {PROGRAM}.",
-        "result_summary": {"path": PROGRAM},
-        "context": {"api_base": "http://192.168.1.4:8020", "detail": "from 192.168.1.4"},
-    })
+    hidden = without_host_details(
+        {
+            "executable": PROGRAM,
+            "base_url": "http://192.168.1.4:8020",
+            "message": f"http://192.168.1.4:8020 did not run {PROGRAM}.",
+            "result_summary": {"path": PROGRAM},
+            "context": {"api_base": "http://192.168.1.4:8020", "detail": "from 192.168.1.4"},
+        }
+    )
     assert "somebody" not in json.dumps(hidden) and "192.168" not in json.dumps(hidden)
 
     # A context is also a table of the program's own fields, each judged by its name.
-    table = {"source_profile": "document", "audio_path": "/home/someone/book.wav",
-             "note": "Speak /softly/"}
-    assert without_host_details({"context": table}) == {
-        "context": {**table, "audio_path": None}
+    table = {
+        "source_profile": "document",
+        "audio_path": "/home/someone/book.wav",
+        "note": "Speak /softly/",
     }
+    assert without_host_details({"context": table}) == {"context": {**table, "audio_path": None}}

@@ -32,9 +32,7 @@ def test_catalogue_resources_use_utf8_with_legacy_windows_default(monkeypatch, l
     loader = getattr(audio_cpp_catalogue, loader_name)
     loader.cache_clear()
     try:
-        resource = Path(audio_cpp_catalogue.__file__).with_name(
-            f"audio_cpp_{loader_name}.json"
-        )
+        resource = Path(audio_cpp_catalogue.__file__).with_name(f"audio_cpp_{loader_name}.json")
         expected = json.loads(resource.read_bytes().decode("utf-8"))
         assert loader() == expected
     finally:
@@ -208,9 +206,7 @@ def test_unsafe_filename_family_and_package_paths_are_rejected(tmp_path: Path) -
         "glob",
         {
             "family": "glob",
-            "packages": [
-                {"id": "glob_pkg", "target_directory": "models", "files": ["*.gguf"]}
-            ],
+            "packages": [{"id": "glob_pkg", "target_directory": "models", "files": ["*.gguf"]}],
         },
     )
     with pytest.raises(SnapshotError):
@@ -253,9 +249,7 @@ def test_manifest_resolution_preserves_missing_and_gated_entries(tmp_path: Path)
 
 
 def _git_blob_id(content: bytes) -> str:
-    return hashlib.sha1(
-        b"blob " + str(len(content)).encode("ascii") + b"\0" + content
-    ).hexdigest()
+    return hashlib.sha1(b"blob " + str(len(content)).encode("ascii") + b"\0" + content).hexdigest()
 
 
 def test_large_tokenizer_sidecar_is_hashed_at_immutable_revision() -> None:
@@ -277,8 +271,7 @@ def test_large_tokenizer_sidecar_is_hashed_at_immutable_revision() -> None:
     assert detail["size"] == len(content)
     assert detail["sha256"] == hashlib.sha256(content).hexdigest()
     assert client.file_calls == [
-        "https://huggingface.co/fixture/repo/resolve/"
-        f"{revision}/Fixture-GGUF/tokenizer.json"
+        f"https://huggingface.co/fixture/repo/resolve/{revision}/Fixture-GGUF/tokenizer.json"
     ]
 
 
@@ -332,9 +325,7 @@ def test_small_file_client_enforces_network_and_cached_upper_bounds(tmp_path: Pa
         opener=lambda *_args, **_kwargs: _Response(at_limit),
         retries=0,
     )
-    assert len(client.get_small_file("https://huggingface.co/fixture/at-limit")) == len(
-        at_limit
-    )
+    assert len(client.get_small_file("https://huggingface.co/fixture/at-limit")) == len(at_limit)
 
     too_large = b"x" * (MAX_SMALL_FILE_BYTES + 1)
     client = MetadataClient(

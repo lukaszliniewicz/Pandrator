@@ -17,7 +17,10 @@ from .voice_provider_effects import voice_provider_effect_summary
 
 
 def job_projects(
-    database: Database, records: Iterable[Job], *, db_session: Session | None = None,
+    database: Database,
+    records: Iterable[Job],
+    *,
+    db_session: Session | None = None,
 ) -> dict[str, dict[str, Any]]:
     """Resolve authoritative job-session labels in the caller's authorized snapshot."""
     items = list(records)
@@ -31,10 +34,14 @@ def job_projects(
     with db_session.no_autoflush:
         projects = {
             row.id: row
-            for row in db_session.execute(select(
-                SessionRecord.id, SessionRecord.name, SessionRecord.trashed_at,
-                SessionRecord.status,
-            ).where(SessionRecord.id.in_(ids)))
+            for row in db_session.execute(
+                select(
+                    SessionRecord.id,
+                    SessionRecord.name,
+                    SessionRecord.trashed_at,
+                    SessionRecord.status,
+                ).where(SessionRecord.id.in_(ids))
+            )
         }
     return {
         job_id: {
@@ -75,7 +82,11 @@ def job_payload(
             "session_id",
             "workflow_run_id",
             "status",
-            *(("payload_json", "result_json") if include_details and record.kind != PROJECT_COPY_JOB_KIND else ()),
+            *(
+                ("payload_json", "result_json")
+                if include_details and record.kind != PROJECT_COPY_JOB_KIND
+                else ()
+            ),
             "progress",
             "progress_detail",
             "error_code",
@@ -95,7 +106,9 @@ def job_payload(
     payload["project"] = project
     if include_details and record.kind == PROJECT_COPY_JOB_KIND:
         payload["payload_json"] = {}
-        payload["result_json"] = public_copy_job_result(record.id) if record.status == "succeeded" else None
+        payload["result_json"] = (
+            public_copy_job_result(record.id) if record.status == "succeeded" else None
+        )
     if include_details and record.kind == "tts.preview":
         payload["payload_json"] = public_preview_payload(record.payload_json)
     run_id = (
@@ -109,7 +122,11 @@ def job_payload(
         and isinstance(run_id, str)
         else None
     )
-    if include_details and record.kind in {"voice.publish", "voice.unpublish", "voice.google_design"}:
+    if include_details and record.kind in {
+        "voice.publish",
+        "voice.unpublish",
+        "voice.google_design",
+    }:
         effect = voice_provider_effect_summary(getattr(record, "external_effect_json", None))
         if effect is not None:
             payload["external_effect"] = effect

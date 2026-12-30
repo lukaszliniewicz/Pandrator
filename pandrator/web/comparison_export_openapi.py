@@ -48,9 +48,7 @@ def comparison_export_paths() -> dict:
                     "required": True,
                     "content": {
                         "application/json": {
-                            "schema": {
-                                "$ref": "#/components/schemas/ComparisonExportRequest"
-                            }
+                            "schema": {"$ref": "#/components/schemas/ComparisonExportRequest"}
                         }
                     },
                 },
@@ -65,10 +63,16 @@ def comparison_export_paths() -> dict:
                     },
                     "400": {"description": "An idempotency key is required or invalid."},
                     "401": {"description": "Authentication required."},
-                    "403": {"description": "Current session processing permission or a required scope is missing."},
+                    "403": {
+                        "description": "Current session processing permission or a required scope is missing."
+                    },
                     "404": {"description": "The session, run, segment, or artifact was not found."},
-                    "409": {"description": "The idempotency key conflicts or is still in progress."},
-                    "422": {"description": "The selection, source audio, or export options are invalid."},
+                    "409": {
+                        "description": "The idempotency key conflicts or is still in progress."
+                    },
+                    "422": {
+                        "description": "The selection, source audio, or export options are invalid."
+                    },
                 },
             }
         }

@@ -45,6 +45,7 @@ def register_workspace_recovery_routes(app: DomainBlueprints, context: RouteCont
                 return guards.error_response(
                     "validation_error", "The workspace recovery request is invalid.", 422
                 )
+
         return wrapped
 
     @app.get("/api/v1/admin/workspace-recovery")
@@ -62,11 +63,18 @@ def register_workspace_recovery_routes(app: DomainBlueprints, context: RouteCont
     @errors
     def workspace_manager_recover(workspace_id: str):
         request.max_content_length = 8 * 1024
-        payload = WorkspaceManagerRecoveryRequest.model_validate(request.get_json(silent=True) or {})
+        payload = WorkspaceManagerRecoveryRequest.model_validate(
+            request.get_json(silent=True) or {}
+        )
         with services.database.immediate_session() as session:
             enabled(session)
             result = recovery.promote(
-                session, guards.access_context(), workspace_id, payload.user_id,
+                session,
+                guards.access_context(),
+                workspace_id,
+                payload.user_id,
                 expected_revision=payload.expected_revision,
             )
-            return jsonify(WorkspaceManagerRecoveryResponse.model_validate(result).model_dump(mode="json"))
+            return jsonify(
+                WorkspaceManagerRecoveryResponse.model_validate(result).model_dump(mode="json")
+            )

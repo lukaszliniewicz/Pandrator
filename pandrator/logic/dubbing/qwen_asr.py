@@ -75,14 +75,36 @@ QWEN3_ASR_LANGUAGE_CODES = (
 # Compatibility helper for callers displaying a language name. CrispASR
 # receives the codes above through -l, never these labels.
 QWEN3_ASR_LANGUAGE_LABELS = {
-    "zh": "Chinese", "en": "English", "yue": "Cantonese", "ar": "Arabic",
-    "de": "German", "fr": "French", "es": "Spanish", "pt": "Portuguese",
-    "id": "Indonesian", "it": "Italian", "ko": "Korean", "ru": "Russian",
-    "th": "Thai", "vi": "Vietnamese", "ja": "Japanese", "tr": "Turkish",
-    "hi": "Hindi", "ms": "Malay", "nl": "Dutch", "sv": "Swedish",
-    "da": "Danish", "fi": "Finnish", "pl": "Polish", "cs": "Czech",
-    "fil": "Filipino", "fa": "Persian", "el": "Greek", "hu": "Hungarian",
-    "mk": "Macedonian", "ro": "Romanian",
+    "zh": "Chinese",
+    "en": "English",
+    "yue": "Cantonese",
+    "ar": "Arabic",
+    "de": "German",
+    "fr": "French",
+    "es": "Spanish",
+    "pt": "Portuguese",
+    "id": "Indonesian",
+    "it": "Italian",
+    "ko": "Korean",
+    "ru": "Russian",
+    "th": "Thai",
+    "vi": "Vietnamese",
+    "ja": "Japanese",
+    "tr": "Turkish",
+    "hi": "Hindi",
+    "ms": "Malay",
+    "nl": "Dutch",
+    "sv": "Swedish",
+    "da": "Danish",
+    "fi": "Finnish",
+    "pl": "Polish",
+    "cs": "Czech",
+    "fil": "Filipino",
+    "fa": "Persian",
+    "el": "Greek",
+    "hu": "Hungarian",
+    "mk": "Macedonian",
+    "ro": "Romanian",
 }
 
 QWEN3_CHUNK_MODES = ("auto", "fixed", "vad", "none")
@@ -139,6 +161,7 @@ def timing_plan_for_language(code: str) -> str:
         return "canary_ctc_fallback"
     return "unsupported"
 
+
 _BACKENDS = ("auto", "cpu", "cuda", "vulkan", "metal")
 
 
@@ -147,9 +170,7 @@ class QwenASRError(RuntimeError):
 
 
 def normalize_qwen_asr_model(raw_value: str | None) -> str:
-    normalized = (
-        str(raw_value or "").strip().lower().replace("-", "_").replace(" ", "_")
-    )
+    normalized = str(raw_value or "").strip().lower().replace("-", "_").replace(" ", "_")
     if not normalized:
         return DEFAULT_QWEN3_ASR_MODEL
     # Accept a trailing ``_hf`` native-checkpoint marker without inventing
@@ -159,15 +180,12 @@ def normalize_qwen_asr_model(raw_value: str | None) -> str:
     if normalized in QWEN3_ASR_MODELS:
         return normalized
     raise QwenASRError(
-        f"Unknown Qwen3 ASR model {raw_value!r}; use one of "
-        f"{', '.join(QWEN3_ASR_MODELS)}."
+        f"Unknown Qwen3 ASR model {raw_value!r}; use one of {', '.join(QWEN3_ASR_MODELS)}."
     )
 
 
 def normalize_vocal_isolation(raw_value: str | None) -> str:
-    normalized = (
-        str(raw_value or "").strip().lower().replace("-", "_").replace(" ", "_")
-    )
+    normalized = str(raw_value or "").strip().lower().replace("-", "_").replace(" ", "_")
     if normalized in {"", "off", "none", "disabled"}:
         return "off"
     if normalized in {"bs-roformer", "bs_roformer", "bs"}:
@@ -220,10 +238,14 @@ def _setting(settings: dict, name: str, default: Any) -> Any:
 
 
 def _normalize_backend(settings: dict) -> str:
-    backend = str(
-        _setting(settings, "qwen_asr_backend", None)
-        or _setting(settings, "stt_compute_backend", "auto")
-    ).strip().lower()
+    backend = (
+        str(
+            _setting(settings, "qwen_asr_backend", None)
+            or _setting(settings, "stt_compute_backend", "auto")
+        )
+        .strip()
+        .lower()
+    )
     backend = "auto" if backend == "best" else backend
     if backend not in _BACKENDS:
         raise QwenASRError(f"Unsupported CrispASR Qwen backend: {backend}")
@@ -273,8 +295,7 @@ def _normalize_chunk_mode(settings: dict) -> str:
     mode = str(_setting(settings, "qwen_asr_chunk_mode", "auto")).strip().lower()
     if mode not in QWEN3_CHUNK_MODES:
         raise QwenASRError(
-            f"Unknown qwen_asr_chunk_mode {mode!r}; use one of "
-            f"{', '.join(QWEN3_CHUNK_MODES)}."
+            f"Unknown qwen_asr_chunk_mode {mode!r}; use one of {', '.join(QWEN3_CHUNK_MODES)}."
         )
     return "fixed" if mode == "none" else mode
 
@@ -333,9 +354,7 @@ def _verify_qwen_runtime(executable: str) -> None:
     path = Path(executable)
     resolved = path if path.is_file() else Path(shutil.which(executable) or "")
     if not resolved.is_file():
-        raise QwenASRError(
-            "CrispASR executable was not found; install CrispASR v0.8.36 or later."
-        )
+        raise QwenASRError("CrispASR executable was not found; install CrispASR v0.8.36 or later.")
     stat = resolved.stat()
     version = _runtime_version_for_file(str(resolved), stat.st_mtime_ns, stat.st_size)
     if version < (0, 8, 36):
@@ -357,16 +376,14 @@ def ensure_asr_model(
     except ProcessCancelled:
         raise
     except Exception as error:
-        raise QwenASRError(f"Qwen3 ASR model {normalized} could not be provisioned: {error}") from error
+        raise QwenASRError(
+            f"Qwen3 ASR model {normalized} could not be provisioned: {error}"
+        ) from error
 
 
-def ensure_aligner_model(
-    settings: dict, cancel_event: threading.Event | None = None
-) -> Path:
+def ensure_aligner_model(settings: dict, cancel_event: threading.Event | None = None) -> Path:
     try:
-        return crispasr_qwen_assets.ensure_asset(
-            "qwen3_forced_aligner", settings, cancel_event
-        )
+        return crispasr_qwen_assets.ensure_asset("qwen3_forced_aligner", settings, cancel_event)
     except ProcessCancelled:
         raise
     except Exception as error:
@@ -394,9 +411,7 @@ def _run_tool(
         before_io()
     check_cancelled(cancel_event)
     timeout_value = float(timeout) if timeout is not None else None
-    if timeout_value is not None and (
-        not math.isfinite(timeout_value) or timeout_value <= 0
-    ):
+    if timeout_value is not None and (not math.isfinite(timeout_value) or timeout_value <= 0):
         raise QwenASRError("Qwen3 ASR timeout must be finite seconds.")
     combined = threading.Event()
     stop = threading.Event()
@@ -408,10 +423,7 @@ def _run_tool(
             if cancel_event is not None and cancel_event.is_set():
                 combined.set()
                 return
-            if (
-                timeout_value is not None
-                and time.monotonic() - started >= timeout_value
-            ):
+            if timeout_value is not None and time.monotonic() - started >= timeout_value:
                 expired.set()
                 combined.set()
                 return
@@ -430,9 +442,7 @@ def _run_tool(
                     # Crisp-only installations still use the cross-process
                     # lock and the guard's default local-server check.
                     guard_executable = command[0]
-            with native_audio_cpp_guard(
-                [str(guard_executable), "--backend", backend], combined
-            ):
+            with native_audio_cpp_guard([str(guard_executable), "--backend", backend], combined):
                 if before_io is not None:
                     before_io()
                 return run_cancellable(
@@ -553,7 +563,9 @@ def transcribe(
     require_word_timestamps: bool = True,
     before_io: Callable[[], None] | None = None,
 ) -> crispasr.CrispASRTranscriptionResult:
-    hook_options: crispasr._BeforeIoOptions = {"before_io": before_io} if before_io is not None else {}
+    hook_options: crispasr._BeforeIoOptions = (
+        {"before_io": before_io} if before_io is not None else {}
+    )
     if before_io is not None:
         before_io()
     check_cancelled(cancel_event)
@@ -615,6 +627,7 @@ def transcribe(
             float(_setting(options, "crispasr_vad_max_speech_seconds", 300)),
         ),
     }
+
     def bounded_run(command: list[str], **_kwargs: Any) -> Any:
         try:
             return _run_tool(

@@ -23,12 +23,8 @@ _MAX_VOICE_LENGTH = 120
 _MAX_PROJECT_LENGTH = 160
 _MAX_LOCATION_LENGTH = 80
 
-_VERTEX_INVALID_CREDENTIAL_WARNING = (
-    "Vertex credentials must be valid service-account JSON."
-)
-_VERTEX_GLOBAL_LOCATION_WARNING = (
-    "Gemini 3.8 TTS on Vertex requires the global location."
-)
+_VERTEX_INVALID_CREDENTIAL_WARNING = "Vertex credentials must be valid service-account JSON."
+_VERTEX_GLOBAL_LOCATION_WARNING = "Gemini 3.8 TTS on Vertex requires the global location."
 _WORKSPACE_CREDENTIAL_WARNING = "Choose a speech connection configured for this workspace."
 
 
@@ -69,13 +65,9 @@ def _credential_scope(
 
 def left_out_speed(tts_settings: dict[str, Any]) -> str:
     """The note for a run whose model has no speed control, else nothing."""
-    selected = str(
-        tts_settings.get("service") or tts_settings.get("tts_service") or ""
-    ).strip()
+    selected = str(tts_settings.get("service") or tts_settings.get("tts_service") or "").strip()
     service_config = tts_handler.get_service_config(tts_settings, selected) or {}
-    service_id = tts_handler._normalize_service_id(
-        str(service_config.get("id") or selected)
-    )
+    service_id = tts_handler._normalize_service_id(str(service_config.get("id") or selected))
     if service_id != "audio_cpp" and service_config.get("adapter") != "audio_cpp":
         return ""
     model = str(
@@ -85,9 +77,7 @@ def left_out_speed(tts_settings: dict[str, Any]) -> str:
         or ""
     ).strip()
     metadata = tts_handler._audio_cpp_model_metadata(model, service_config)
-    return left_out_speed_note(
-        tts_settings, str(metadata.get("family") or "").lower(), model
-    )
+    return left_out_speed_note(tts_settings, str(metadata.get("family") or "").lower(), model)
 
 
 def generation_provider_preflight(
@@ -111,9 +101,7 @@ def generation_provider_preflight(
     raw_tts = snapshot.get("tts")
     tts_settings = raw_tts if isinstance(raw_tts, dict) else {}
     selected_service = str(
-        tts_settings.get("service")
-        or tts_settings.get("tts_service")
-        or DEFAULT_TTS_SERVICE_ID
+        tts_settings.get("service") or tts_settings.get("tts_service") or DEFAULT_TTS_SERVICE_ID
     ).strip()
     service_config = tts_handler.get_service_config(tts_settings, selected_service) or {}
     service_id = tts_handler._normalize_service_id(
@@ -141,7 +129,9 @@ def generation_provider_preflight(
     ).strip()
 
     projection: dict[str, Any] = {
-        "service": _bounded_text(service_config.get("name") or selected_service, _MAX_SERVICE_LENGTH),
+        "service": _bounded_text(
+            service_config.get("name") or selected_service, _MAX_SERVICE_LENGTH
+        ),
         "route_id": _bounded_text(service_id, _MAX_ROUTE_ID_LENGTH),
         "model": _bounded_text(model, _MAX_MODEL_LENGTH),
         "voice": _bounded_text(voice, _MAX_VOICE_LENGTH),
@@ -206,12 +196,9 @@ def generation_provider_preflight(
             projection["configuration_warning"] = _WORKSPACE_CREDENTIAL_WARNING
         return projection
 
-    configured_project = _bounded_text(
-        service_config.get("vertex_project"), _MAX_PROJECT_LENGTH
-    )
+    configured_project = _bounded_text(service_config.get("vertex_project"), _MAX_PROJECT_LENGTH)
     location = _bounded_text(
-        service_config.get("vertex_location")
-        or tts_handler.VERTEX_AUDIO_DEFAULT_LOCATION,
+        service_config.get("vertex_location") or tts_handler.VERTEX_AUDIO_DEFAULT_LOCATION,
         _MAX_LOCATION_LENGTH,
     )
     configuration_warnings: list[str] = []
@@ -244,8 +231,7 @@ def generation_provider_preflight(
         project_resolution = "credential"
     elif not configured_project and uses_application_default:
         project = _bounded_text(
-            os.environ.get("GOOGLE_CLOUD_PROJECT")
-            or os.environ.get("GCLOUD_PROJECT"),
+            os.environ.get("GOOGLE_CLOUD_PROJECT") or os.environ.get("GCLOUD_PROJECT"),
             _MAX_PROJECT_LENGTH,
         )
         project_resolution = "environment" if project else "runtime"

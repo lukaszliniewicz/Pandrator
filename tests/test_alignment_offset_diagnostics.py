@@ -179,8 +179,7 @@ def test_source_timing_offsets_use_final_fallback_cues_with_words():
 
 def test_source_timing_offsets_use_odd_even_medians_and_nearest_rank_p95():
     odd_originals = tuple(
-        _cue(f"odd-{index}", 10000 + index * 5000, 12000 + index * 5000)
-        for index in range(3)
+        _cue(f"odd-{index}", 10000 + index * 5000, 12000 + index * 5000) for index in range(3)
     )
     odd_deltas = (-30, 10, 20)
     odd_final = tuple(
@@ -188,8 +187,7 @@ def test_source_timing_offsets_use_odd_even_medians_and_nearest_rank_p95():
         for cue, delta in zip(odd_originals, odd_deltas, strict=True)
     )
     even_originals = tuple(
-        _cue(f"even-{index}", 30000 + index * 5000, 32000 + index * 5000)
-        for index in range(4)
+        _cue(f"even-{index}", 30000 + index * 5000, 32000 + index * 5000) for index in range(4)
     )
     even_deltas = (-30, 10, 20, 40)
     even_final = tuple(
@@ -259,16 +257,12 @@ def test_mocked_alignment_exposes_offsets_without_changing_timing_metrics(tmp_pa
     result = align_caption_cues(
         normalized,
         (original,),
-        ctc_runner=lambda *_args: [
-            {"word": "Caption", "start": 1.1, "end": 1.4}
-        ],
+        ctc_runner=lambda *_args: [{"word": "Caption", "start": 1.1, "end": 1.4}],
     )
 
     assert len(result.cues) == 1
     assert (result.cues[0].start_ms, result.cues[0].end_ms) == (1100, 1400)
-    assert [(word.start_ms, word.end_ms) for word in result.cues[0].words] == [
-        (1100, 1400)
-    ]
+    assert [(word.start_ms, word.end_ms) for word in result.cues[0].words] == [(1100, 1400)]
     assert result.diagnostics.alignment_coverage == 1.0
     assert result.diagnostics.alignment_confidence == 0.75
     assert result.metrics["source_timing_offsets"]["start"]["median_delta_ms"] == 100
@@ -320,9 +314,7 @@ def test_mocked_workflow_aggregates_offsets_after_asr_fallback(tmp_path):
                             "start_ms": 4100,
                             "end_ms": 4400,
                             "text": "Hello",
-                            "words": [
-                                {"text": "Hello", "start_ms": 4100, "end_ms": 4400}
-                            ],
+                            "words": [{"text": "Hello", "start_ms": 4100, "end_ms": 4400}],
                         }
                     ],
                 }

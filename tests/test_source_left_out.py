@@ -32,9 +32,9 @@ def app_case(tmp_path):
     client = app.test_client()
     token = bootstrap.issue()
     headers = {
-        "X-CSRF-Token": client.post(
-            "/api/v1/auth/bootstrap", json={"token": token}
-        ).get_json()["csrf_token"]
+        "X-CSRF-Token": client.post("/api/v1/auth/bootstrap", json={"token": token}).get_json()[
+            "csrf_token"
+        ]
     }
     yield app, client, headers
     app.extensions["pandrator"]["database"].dispose()
@@ -87,9 +87,7 @@ def test_list_and_put_back_by_id_and_reason(app_case):
 
     # The source card reads these two from the artifact it shows.
     shown = client.get(f"/api/v1/artifacts?session_id={session_id}", headers=headers).get_json()
-    metadata = next(
-        item for item in shown["items"] if item["id"] == clean_id
-    )["metadata_json"]
+    metadata = next(item for item in shown["items"] if item["id"] == clean_id)["metadata_json"]
     assert metadata["left_out_counts"] == {"publishing_details": 2}
     assert metadata["left_out_word_share"] > 0
 
@@ -350,21 +348,20 @@ def test_every_click_order_keeps_the_list_order(app_case, at_end):
     base_paragraphs = ["One.", "Two.", "Three."]
     entries = [
         LeftOut("A.", "publishing_details", "before Chapter 1", before="Two.", before_index=1),
-        LeftOut("B1.\n\nB2.", "publishing_details", "before Chapter 1", before="Two.", before_index=1),
+        LeftOut(
+            "B1.\n\nB2.", "publishing_details", "before Chapter 1", before="Two.", before_index=1
+        ),
         LeftOut("C.", "publishing_details", "before Chapter 1", before="Two.", before_index=1),
     ]
     if at_end:
         entries = [
-            replace(entry, before="", before_index=3, place="at the end")
-            for entry in entries
+            replace(entry, before="", before_index=3, place="at the end") for entry in entries
         ]
     expected = ["One.", "A.", "B1.", "B2.", "C.", "Two.", "Three."]
     if at_end:
         expected = ["One.", "Two.", "Three.", "A.", "B1.", "B2.", "C."]
     for order in itertools.permutations(("A.", "B1.\n\nB2.", "C.")):
-        session_id, clean_id, _source_id = _create_and_clean(
-            app, client, headers, GUTENBERG_TEXT
-        )
+        session_id, clean_id, _source_id = _create_and_clean(app, client, headers, GUTENBERG_TEXT)
         services = _services(app)
         with services.database.session() as db_session:
             clean = db_session.get(Artifact, clean_id)
@@ -385,9 +382,7 @@ def test_every_click_order_keeps_the_list_order(app_case, at_end):
                 f"/api/v1/sessions/{session_id}/sources/{current_id}/left-out",
                 headers=headers,
             ).get_json()
-            chosen = next(
-                item["id"] for item in listed["entries"] if item["text"] == click
-            )
+            chosen = next(item["id"] for item in listed["entries"] if item["text"] == click)
             restored = client.post(
                 f"/api/v1/sessions/{session_id}/sources/{current_id}/left-out/restore",
                 json={"entry_ids": [chosen]},
@@ -397,9 +392,7 @@ def test_every_click_order_keeps_the_list_order(app_case, at_end):
             current_id = restored.get_json()["artifact_id"]
         with services.database.session() as db_session:
             final = db_session.get(Artifact, current_id)
-        final_text = services.paths.managed_path(final.relative_path).read_text(
-            encoding="utf-8"
-        )
+        final_text = services.paths.managed_path(final.relative_path).read_text(encoding="utf-8")
         assert final_text.split("\n\n") == expected, order
 
 
@@ -444,9 +437,7 @@ def test_two_passages_one_paragraph_and_a_lost_anchor():
     assert shifts == [(0, 1, 0), (1, 1, 1)]
 
     chapter_text = (
-        "[[Chapter]]Chapter One\n\n"
-        + before
-        + "\n\n[[Chapter]]Chapter Two\n\nAnother paragraph."
+        "[[Chapter]]Chapter One\n\n" + before + "\n\n[[Chapter]]Chapter Two\n\nAnother paragraph."
     )
     orphan = LeftOut(
         "A foreword taken for a legal page.",
@@ -464,28 +455,38 @@ def test_two_passages_one_paragraph_and_a_lost_anchor():
 def test_duplicate_paragraph_and_shortened_paragraph_use_their_place():
     cleaned = "Repeated line.\n\nRepeated line."
     first = LeftOut(
-        "First preface passage.", "publishing_details", "before Chapter 1",
-        before="Repeated line.", before_index=0,
+        "First preface passage.",
+        "publishing_details",
+        "before Chapter 1",
+        before="Repeated line.",
+        before_index=0,
     )
     second = LeftOut(
-        "Second preface passage.", "publishing_details", "before Chapter 1",
-        before="Repeated line.", before_index=1,
+        "Second preface passage.",
+        "publishing_details",
+        "before Chapter 1",
+        before="Repeated line.",
+        before_index=1,
     )
     restored, placements, shifts = insert_passages(cleaned, [first, second])
     assert placements == []
     assert set(shifts) == {(0, 1, 0), (1, 1, 1)}
     assert restored == (
-        "First preface passage.\n\nRepeated line.\n\n"
-        "Second preface passage.\n\nRepeated line."
+        "First preface passage.\n\nRepeated line.\n\nSecond preface passage.\n\nRepeated line."
     )
 
     shortened = LeftOut(
         "The treaty was signed in the warm spring of that forgotten year.",
-        "model_left_out", "Chapter 1, page 3",
-        before="The treaty was signed in the spring.", before_index=0,
-        replaces=True, word_count=4,
+        "model_left_out",
+        "Chapter 1, page 3",
+        before="The treaty was signed in the spring.",
+        before_index=0,
+        replaces=True,
+        word_count=4,
     )
-    exchanged, placements, shifts = insert_passages("The treaty was signed in the spring.", [shortened])
+    exchanged, placements, shifts = insert_passages(
+        "The treaty was signed in the spring.", [shortened]
+    )
     assert placements == []
     assert shifts == []
     assert exchanged == shortened.text

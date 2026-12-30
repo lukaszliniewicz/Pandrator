@@ -144,9 +144,7 @@ def test_named_users_and_team_members_and_managers_read_only_the_proved_workspac
     monkeypatch.setattr(voice_routes, "ensure_bundled_voice", observe_initializer)
 
     assert voice_names(members.alice.get("/api/v1/voices")) == ["Alice private voice"]
-    own = members.alice.get(
-        "/api/v1/voices", query_string={"workspace_id": alice_home}
-    )
+    own = members.alice.get("/api/v1/voices", query_string={"workspace_id": alice_home})
     assert voice_names(own) == ["Alice private voice"]
     assert own.get_json()["workspace_id"] == alice_home
 
@@ -157,9 +155,7 @@ def test_named_users_and_team_members_and_managers_read_only_the_proved_workspac
     assert member_names == ["Team voice"]
     assert team_list.get_json()["workspace_id"] == members.workspace_id
     assert voice_names(
-        members.alice.get(
-            "/api/v1/voices", query_string={"session_id": source["id"]}
-        )
+        members.alice.get("/api/v1/voices", query_string={"session_id": source["id"]})
     ) == ["Team voice"]
 
     promote(case, members)
@@ -169,19 +165,11 @@ def test_named_users_and_team_members_and_managers_read_only_the_proved_workspac
     assert voice_names(manager_list) == member_names
 
     assert voice_names(case.client.get("/api/v1/voices")) == ["Initial private voice"]
-    assert voice_names(foreign_client.get("/api/v1/voices")) == [
-        "Foreign admin private voice"
-    ]
+    assert voice_names(foreign_client.get("/api/v1/voices")) == ["Foreign admin private voice"]
     for response in (
-        foreign_client.get(
-            "/api/v1/voices", query_string={"workspace_id": initial_workspace}
-        ),
-        foreign_client.get(
-            "/api/v1/voices", query_string={"workspace_id": members.workspace_id}
-        ),
-        foreign_client.get(
-            "/api/v1/voices", query_string={"session_id": source["id"]}
-        ),
+        foreign_client.get("/api/v1/voices", query_string={"workspace_id": initial_workspace}),
+        foreign_client.get("/api/v1/voices", query_string={"workspace_id": members.workspace_id}),
+        foreign_client.get("/api/v1/voices", query_string={"session_id": source["id"]}),
     ):
         voice_names(response, status=404)
     assert initializer_calls == []
@@ -223,11 +211,11 @@ def test_project_only_token_and_unavailable_or_mixed_roots_are_opaque(
         session_reads.append((session_id, result.workspace_id, action))
         return result
 
-    def observe_workspace_access(db_session, access, workspace_id=None, *, action=WorkspaceAction.READ):
+    def observe_workspace_access(
+        db_session, access, workspace_id=None, *, action=WorkspaceAction.READ
+    ):
         workspace_checks.append((workspace_id, action))
-        return actual_workspace_access(
-            db_session, access, workspace_id, action=action
-        )
+        return actual_workspace_access(db_session, access, workspace_id, action=action)
 
     monkeypatch.setattr(voice_routes, "require_session_access", observe_session_access)
     monkeypatch.setattr(voice_routes, "require_workspace_access", observe_workspace_access)
@@ -255,15 +243,15 @@ def test_project_only_token_and_unavailable_or_mixed_roots_are_opaque(
     errors = []
     for response in (mismatch, missing_workspace, missing_session, foreign_project):
         voice_names(response, status=404)
-        errors.append((response.get_json()["error"]["code"], response.get_json()["error"]["message"]))
+        errors.append(
+            (response.get_json()["error"]["code"], response.get_json()["error"]["message"])
+        )
     assert errors == [("not_found", "Voice workspace not found.")] * len(errors)
 
     validation_errors = []
     for parameter in ("workspace_id", "session_id"):
         for invalid in ("", " ", "x" * 81):
-            response = members.alice.get(
-                "/api/v1/voices", query_string={parameter: invalid}
-            )
+            response = members.alice.get("/api/v1/voices", query_string={parameter: invalid})
             voice_names(response, status=422)
             validation_errors.append(
                 (response.get_json()["error"]["code"], response.get_json()["error"]["message"])
@@ -315,9 +303,7 @@ def test_membership_removal_password_reset_and_token_scope_loss_fence_retries(
     grant = AccountCommands(case.database).issue_password_reset(
         case.actor, members.alice_id, expected_auth_revision=revision
     )
-    AccountCommands(case.database).redeem_password_reset(
-        grant.raw_token, PASSWORD + " replaced"
-    )
+    AccountCommands(case.database).redeem_password_reset(grant.raw_token, PASSWORD + " replaced")
     assert members.alice.get("/api/v1/voices").status_code == 401
 
 
@@ -345,9 +331,7 @@ def test_named_get_head_do_not_hydrate_and_workspace_policy_queries_do_not_scale
 
         event.listen(case.database.engine, "before_cursor_execute", capture)
         try:
-            response = client.get(
-                "/api/v1/voices", query_string={"workspace_id": workspace_id}
-            )
+            response = client.get("/api/v1/voices", query_string={"workspace_id": workspace_id})
         finally:
             event.remove(case.database.engine, "before_cursor_execute", capture)
         assert response.status_code == 200, response.get_json()
@@ -370,9 +354,10 @@ def test_named_get_head_do_not_hydrate_and_workspace_policy_queries_do_not_scale
     assert voice_names(empty) == []
     assert empty.get_json()["workspace_id"] == workspace_id
     assert domain_counts(case) == before_empty
-    assert alice_client.head(
-        "/api/v1/voices", query_string={"workspace_id": workspace_id}
-    ).status_code == 200
+    assert (
+        alice_client.head("/api/v1/voices", query_string={"workspace_id": workspace_id}).status_code
+        == 200
+    )
     assert domain_counts(case) == before_empty
 
     seed_voice(case, workspace_id, "Only voice")
@@ -381,9 +366,10 @@ def test_named_get_head_do_not_hydrate_and_workspace_policy_queries_do_not_scale
     assert voice_names(one_voice) == ["Only voice"]
     assert one_voice.get_json()["workspace_id"] == workspace_id
     assert domain_counts(case) == before_one
-    assert alice_client.head(
-        "/api/v1/voices", query_string={"workspace_id": workspace_id}
-    ).status_code == 200
+    assert (
+        alice_client.head("/api/v1/voices", query_string={"workspace_id": workspace_id}).status_code
+        == 200
+    )
     assert domain_counts(case) == before_one
     with case.database.immediate_session() as session:
         for index in range(8):
@@ -400,7 +386,8 @@ def test_named_get_head_do_not_hydrate_and_workspace_policy_queries_do_not_scale
     assert len(nine_voice.get_json()["items"]) == 9
     assert nine_voice.get_json()["workspace_id"] == workspace_id
     assert empty_policy_queries == one_voice_policy_queries == nine_voice_policy_queries
-    assert alice_client.head(
-        "/api/v1/voices", query_string={"workspace_id": workspace_id}
-    ).status_code == 200
+    assert (
+        alice_client.head("/api/v1/voices", query_string={"workspace_id": workspace_id}).status_code
+        == 200
+    )
     assert domain_counts(case) == after_nine_voice_read

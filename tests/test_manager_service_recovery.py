@@ -327,9 +327,7 @@ class ServiceRecoveryTests(unittest.TestCase):
             executable=sys.executable,
             arguments=("-c", "import time; time.sleep(600)"),
             cwd=str(self.base),
-            readiness=HealthProbeSpec(
-                kind="tcp", host="127.0.0.1", port=9, timeout_seconds=0.2
-            ),
+            readiness=HealthProbeSpec(kind="tcp", host="127.0.0.1", port=9, timeout_seconds=0.2),
             startup_timeout_seconds=30,
             shutdown_timeout_seconds=1,
         )
@@ -350,9 +348,7 @@ class ServiceRecoveryTests(unittest.TestCase):
 
         def restore() -> None:
             try:
-                self.supervisor.restore_desired(
-                    lifecycle_lock=self.application.lifecycle_lock
-                )
+                self.supervisor.restore_desired(lifecycle_lock=self.application.lifecycle_lock)
             except BaseException as error:
                 errors.append(error)
 
@@ -448,9 +444,7 @@ class ServiceRecoveryTests(unittest.TestCase):
             try:
                 results.append(
                     self.supervisor.restore_desired(
-                        lifecycle_lock=_WaitForStopBeforeSecond(
-                            self.application.lifecycle_lock
-                        )
+                        lifecycle_lock=_WaitForStopBeforeSecond(self.application.lifecycle_lock)
                     )
                 )
             except BaseException as error:
@@ -461,9 +455,7 @@ class ServiceRecoveryTests(unittest.TestCase):
             stopped.append(self.supervisor.stop("second.service"))
             stop_done.set()
 
-        with mock.patch.object(
-            supervisor_runtime, "NO_PROBE_SURVIVAL_SECONDS", 0.2
-        ):
+        with mock.patch.object(supervisor_runtime, "NO_PROBE_SURVIVAL_SECONDS", 0.2):
             restorer = threading.Thread(target=restore, daemon=True)
             self.addCleanup(restorer.join, 10)
             restorer.start()
@@ -482,17 +474,11 @@ class ServiceRecoveryTests(unittest.TestCase):
         self.assertFalse(stopped[0].desired_running)
         self.assertNotIn("second.service", self.supervisor._runtime)
         self.assertFalse(
-            (
-                self.application.context.layout.logs
-                / "services"
-                / "second.service.log"
-            ).exists()
+            (self.application.context.layout.logs / "services" / "second.service.log").exists()
         )
 
     def test_stopping_the_service_being_restored_goes_on_to_the_next(self) -> None:
-        never_ready = HealthProbeSpec(
-            kind="tcp", host="127.0.0.1", port=9, timeout_seconds=0.2
-        )
+        never_ready = HealthProbeSpec(kind="tcp", host="127.0.0.1", port=9, timeout_seconds=0.2)
         self._restore_service("first.service", readiness=never_ready)
         self._restore_service("second.service")
         results: list[dict[str, str]] = []
@@ -552,11 +538,7 @@ class ServiceRecoveryTests(unittest.TestCase):
         self.assertNotIn("second.service", self.supervisor._specs)
         self.assertNotIn("second.service", self.supervisor._runtime)
         self.assertFalse(
-            (
-                self.application.context.layout.logs
-                / "services"
-                / "second.service.log"
-            ).exists()
+            (self.application.context.layout.logs / "services" / "second.service.log").exists()
         )
 
     def _api(self):
@@ -688,9 +670,7 @@ class ServiceRecoveryTests(unittest.TestCase):
             executable=sys.executable,
             arguments=("-c", "pass"),
             cwd=str(self.base),
-            readiness=HealthProbeSpec(
-                kind="tcp", host="127.0.0.1", port=9, timeout_seconds=0.1
-            ),
+            readiness=HealthProbeSpec(kind="tcp", host="127.0.0.1", port=9, timeout_seconds=0.1),
         )
         worker_spec = ManagedProcessSpec(
             service_id="pandrator.worker",
@@ -700,9 +680,7 @@ class ServiceRecoveryTests(unittest.TestCase):
             arguments=("-c", "pass"),
             cwd=str(self.base),
             dependencies=("pandrator.api",),
-            readiness=HealthProbeSpec(
-                kind="tcp", host="127.0.0.1", port=9, timeout_seconds=0.1
-            ),
+            readiness=HealthProbeSpec(kind="tcp", host="127.0.0.1", port=9, timeout_seconds=0.1),
         )
         self.supervisor.register(api_spec)
         self.supervisor.register(worker_spec)
@@ -721,9 +699,8 @@ class ServiceRecoveryTests(unittest.TestCase):
             outcomes.append(spec.service_id)
             return None
 
-        with mock.patch.object(
-            self.supervisor, "_start_one_tracked", side_effect=tracked
-        ):
+        with mock.patch.object(self.supervisor, "_start_one_tracked", side_effect=tracked):
+
             def start_worker():
                 from pandrator_manager.errors import CancellationRequested
 
@@ -756,9 +733,7 @@ class ServiceRecoveryTests(unittest.TestCase):
             executable=sys.executable,
             arguments=("-c", "pass"),
             cwd=str(self.base),
-            readiness=HealthProbeSpec(
-                kind="tcp", host="127.0.0.1", port=9, timeout_seconds=0.1
-            ),
+            readiness=HealthProbeSpec(kind="tcp", host="127.0.0.1", port=9, timeout_seconds=0.1),
         )
         worker_spec = ManagedProcessSpec(
             service_id="pandrator.worker",
@@ -768,9 +743,7 @@ class ServiceRecoveryTests(unittest.TestCase):
             arguments=("-c", "pass"),
             cwd=str(self.base),
             dependencies=("pandrator.api",),
-            readiness=HealthProbeSpec(
-                kind="tcp", host="127.0.0.1", port=9, timeout_seconds=0.1
-            ),
+            readiness=HealthProbeSpec(kind="tcp", host="127.0.0.1", port=9, timeout_seconds=0.1),
         )
         self.supervisor.register(api_spec)
         self.supervisor.register(worker_spec)
@@ -803,9 +776,7 @@ class ServiceRecoveryTests(unittest.TestCase):
             except CancellationRequested:
                 pass
 
-        with mock.patch.object(
-            self.supervisor, "_start_one_tracked", side_effect=tracked
-        ):
+        with mock.patch.object(self.supervisor, "_start_one_tracked", side_effect=tracked):
             api_thread = threading.Thread(target=start_api, daemon=True)
             api_thread.start()
             self.addCleanup(release.set)
@@ -858,9 +829,7 @@ class ServiceRecoveryTests(unittest.TestCase):
             except CancellationRequested:
                 outcomes.append("stopped")
 
-        with mock.patch.object(
-            self.supervisor, "_start_one_tracked", side_effect=tracked
-        ):
+        with mock.patch.object(self.supervisor, "_start_one_tracked", side_effect=tracked):
             threads = [threading.Thread(target=start, daemon=True) for _ in range(2)]
             self.addCleanup(release.set)
             for thread in threads:
@@ -887,9 +856,7 @@ class ServiceRecoveryTests(unittest.TestCase):
             executable=sys.executable,
             arguments=("-c", "import time; time.sleep(600)"),
             cwd=str(self.base),
-            readiness=HealthProbeSpec(
-                kind="tcp", host="127.0.0.1", port=9, timeout_seconds=0.2
-            ),
+            readiness=HealthProbeSpec(kind="tcp", host="127.0.0.1", port=9, timeout_seconds=0.2),
             startup_timeout_seconds=60,
             shutdown_timeout_seconds=1,
         )
@@ -927,9 +894,7 @@ class ServiceRecoveryTests(unittest.TestCase):
             executable=sys.executable,
             arguments=("-c", "import time; time.sleep(600)"),
             cwd=str(self.base),
-            readiness=HealthProbeSpec(
-                kind="tcp", host="127.0.0.1", port=9, timeout_seconds=0.2
-            ),
+            readiness=HealthProbeSpec(kind="tcp", host="127.0.0.1", port=9, timeout_seconds=0.2),
             startup_timeout_seconds=30,
             shutdown_timeout_seconds=1,
         )
@@ -1122,11 +1087,14 @@ class ServiceRecoveryTests(unittest.TestCase):
             if event_type == "service.starting":
                 raise _StopInterrupted()
 
-        with mock.patch.object(
-            self.application.context.event_sink,
-            "emit",
-            side_effect=interrupt_start if starting else emit,
-        ), self.assertRaises(_StopInterrupted):
+        with (
+            mock.patch.object(
+                self.application.context.event_sink,
+                "emit",
+                side_effect=interrupt_start if starting else emit,
+            ),
+            self.assertRaises(_StopInterrupted),
+        ):
             engine._execute(operation.id)
         process = self.supervisor._runtime["fixture.service"].process
         assert process is not None
@@ -1146,7 +1114,9 @@ class ServiceRecoveryTests(unittest.TestCase):
 
     def _assert_original_restored(self, application, supervisor):
         self.assertEqual(application.store.configuration_revision(), 1)
-        self.assertEqual(active_component_path(application.context.layout, "fixture"), self.original_slot)
+        self.assertEqual(
+            active_component_path(application.context.layout, "fixture"), self.original_slot
+        )
         self.assertEqual(supervisor.spec("fixture.service"), self.original_spec)
         self._assert_running(supervisor)
         self.assertIsNotNone(self.replacement_process.poll())
@@ -1169,7 +1139,9 @@ class ServiceRecoveryTests(unittest.TestCase):
         engine = self._engine(application, supervisor)
         engine._recover_interrupted()
         engine._execute(operation.id)
-        self.assertEqual(application.store.get_operation(operation.id).state, OperationState.SUCCEEDED)
+        self.assertEqual(
+            application.store.get_operation(operation.id).state, OperationState.SUCCEEDED
+        )
         self.assertEqual(application.store.configuration_revision(), 2)
         self._assert_running(supervisor)
         active = active_component_path(application.context.layout, "fixture")
@@ -1197,7 +1169,9 @@ class ServiceRecoveryTests(unittest.TestCase):
         engine._recover_interrupted()
         application.store.request_cancellation(operation.id)
         engine._execute(operation.id)
-        self.assertEqual(application.store.get_operation(operation.id).state, OperationState.CANCELLED)
+        self.assertEqual(
+            application.store.get_operation(operation.id).state, OperationState.CANCELLED
+        )
         self._assert_original_restored(application, supervisor)
         assert new_slot is not None
         self.assertFalse(new_slot.exists())
@@ -1228,7 +1202,9 @@ class ServiceRecoveryTests(unittest.TestCase):
             self._engine(
                 self.application, self.supervisor, handler=_ValidationFailedHandler()
             )._execute(operation.id)
-        self.assertEqual(self.application.store.get_operation(operation.id).state, OperationState.FAILED)
+        self.assertEqual(
+            self.application.store.get_operation(operation.id).state, OperationState.FAILED
+        )
         self.assertEqual(len(handles), 2)  # Replacement launch, then original service restoration.
         self.replacement_process = handles[0]
         self._assert_original_restored(self.application, self.supervisor)
@@ -1249,12 +1225,16 @@ class ServiceRecoveryTests(unittest.TestCase):
         engine = self._engine(application, supervisor)
         engine._recover_interrupted()
         engine._execute(operation.id)
-        self.assertEqual(application.store.get_operation(operation.id).state, OperationState.RECOVERY_REQUIRED)
+        self.assertEqual(
+            application.store.get_operation(operation.id).state, OperationState.RECOVERY_REQUIRED
+        )
         self.assertIsNone(self.replacement_process.poll())
         self.assertEqual(journal.read_bytes(), evidence)
         self.assertEqual(application.store.configuration_revision(), 1)
         self.assertEqual(supervisor.spec("fixture.service"), self._spec(application))
-        self.assertNotEqual(active_component_path(application.context.layout, "fixture"), self.original_slot)
+        self.assertNotEqual(
+            active_component_path(application.context.layout, "fixture"), self.original_slot
+        )
 
     def test_validation_missing_supervisor_preserves_recorded_child_slot(self):
         operation = self._interrupt_validation(starting=True)
@@ -1264,7 +1244,9 @@ class ServiceRecoveryTests(unittest.TestCase):
         engine._recover_interrupted()
         application.store.request_cancellation(operation.id)
         engine._execute(operation.id)
-        self.assertEqual(application.store.get_operation(operation.id).state, OperationState.RECOVERY_REQUIRED)
+        self.assertEqual(
+            application.store.get_operation(operation.id).state, OperationState.RECOVERY_REQUIRED
+        )
         self.assertEqual(active_component_path(application.context.layout, "fixture"), slot)
         assert slot is not None
         self.assertTrue(slot.exists())
@@ -1285,8 +1267,12 @@ class ServiceRecoveryTests(unittest.TestCase):
 
         with mock.patch.object(service_tasks, "_atomic_json", side_effect=fail_validation_write):
             self._engine(self.application, self.supervisor)._execute(operation.id)
-        self.assertEqual(self.application.store.get_operation(operation.id).state, OperationState.FAILED)
-        self.assertEqual(active_component_path(self.application.context.layout, "fixture"), self.original_slot)
+        self.assertEqual(
+            self.application.store.get_operation(operation.id).state, OperationState.FAILED
+        )
+        self.assertEqual(
+            active_component_path(self.application.context.layout, "fixture"), self.original_slot
+        )
         self.assertEqual(self.supervisor.spec("fixture.service"), self.original_spec)
         self._assert_running(self.supervisor)
         self.assertFalse((self.application.context.layout.staging / operation.id).exists())
@@ -1303,10 +1289,14 @@ class ServiceRecoveryTests(unittest.TestCase):
         with mock.patch.object(supervisor, "stop", wraps=supervisor.stop) as stop:
             engine._execute(operation.id)
         stop.assert_not_called()
-        self.assertEqual(application.store.get_operation(operation.id).state, OperationState.RECOVERY_REQUIRED)
+        self.assertEqual(
+            application.store.get_operation(operation.id).state, OperationState.RECOVERY_REQUIRED
+        )
         self.assertIsNone(self.replacement_process.poll())
         self.assertEqual(supervisor.spec("fixture.service"), foreign)
-        self.assertNotEqual(active_component_path(application.context.layout, "fixture"), self.original_slot)
+        self.assertNotEqual(
+            active_component_path(application.context.layout, "fixture"), self.original_slot
+        )
 
     def test_replace_callback_is_not_called_for_running_service(self):
         self._install()
@@ -1347,11 +1337,17 @@ class ServiceRecoveryTests(unittest.TestCase):
             processes.append(process)
             return process
 
-        with mock.patch(
-            "pandrator_manager.supervisor.runtime.subprocess.Popen", side_effect=capture
-        ), mock.patch.object(
-            self.application.store, "save_service", side_effect=OSError("injected identity save failure")
-        ), self.assertRaisesRegex(OSError, "injected identity save failure"):
+        with (
+            mock.patch(
+                "pandrator_manager.supervisor.runtime.subprocess.Popen", side_effect=capture
+            ),
+            mock.patch.object(
+                self.application.store,
+                "save_service",
+                side_effect=OSError("injected identity save failure"),
+            ),
+            self.assertRaisesRegex(OSError, "injected identity save failure"),
+        ):
             self.supervisor.start("fixture.service")
         self.assertEqual(len(processes), 1)
         self.addCleanup(self._reap, processes[0])
@@ -1404,7 +1400,9 @@ class ServiceRecoveryTests(unittest.TestCase):
             return replace(spec, before_replace=checkpoint)
 
         engine = self._engine(self.application, self.supervisor)
-        with mock.patch.object(self.supervisor, "replace_spec", side_effect=interrupt_after_checkpoint):
+        with mock.patch.object(
+            self.supervisor, "replace_spec", side_effect=interrupt_after_checkpoint
+        ):
             with self.assertRaises(_StopInterrupted):
                 engine._execute(operation.id)
         self.assertEqual(self.supervisor.spec("fixture.service"), self.original_spec)
@@ -1415,9 +1413,13 @@ class ServiceRecoveryTests(unittest.TestCase):
         engine._recover_interrupted()
         application.store.request_cancellation(operation.id)
         engine._execute(operation.id)
-        self.assertEqual(application.store.get_operation(operation.id).state, OperationState.CANCELLED)
+        self.assertEqual(
+            application.store.get_operation(operation.id).state, OperationState.CANCELLED
+        )
         self.assertEqual(supervisor.spec("fixture.service"), self.original_spec)
-        self.assertEqual(active_component_path(application.context.layout, "fixture"), self.original_slot)
+        self.assertEqual(
+            active_component_path(application.context.layout, "fixture"), self.original_slot
+        )
         self._assert_running(supervisor)
         assert new_slot is not None
         self.assertFalse(new_slot.exists())

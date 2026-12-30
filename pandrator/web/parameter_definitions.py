@@ -679,18 +679,41 @@ _METADATA: dict[str, dict[str, dict[str, object]]] = {
         "tts_concurrent_requests": {"minimum": 1, "maximum": 8, "unit": "requests"},
         "temperature": {"value_type": "number", "applicability": "XTTS only."},
         "length_penalty": {"value_type": "number", "applicability": "XTTS only."},
-        "repetition_penalty": {"value_type": "number", "applicability": "XTTS, with compatible adapters potentially using the common fallback."},
+        "repetition_penalty": {
+            "value_type": "number",
+            "applicability": "XTTS, with compatible adapters potentially using the common fallback.",
+        },
         "top_k": {"value_type": "integer", "applicability": "XTTS only."},
         "top_p": {"value_type": "number", "applicability": "XTTS only."},
         "do_sample": {"value_type": "boolean", "applicability": "XTTS only."},
         "num_beams": {"value_type": "integer", "applicability": "XTTS only."},
         "enable_text_splitting": {"value_type": "boolean", "applicability": "XTTS only."},
-        "stream_chunk_size": {"value_type": "integer", "applicability": "XTTS only.", "unit": "provider-defined"},
-        "gpt_cond_len": {"value_type": "integer", "applicability": "XTTS only.", "unit": "provider-defined"},
-        "gpt_cond_chunk_len": {"value_type": "integer", "applicability": "XTTS only.", "unit": "provider-defined"},
-        "max_ref_len": {"value_type": "integer", "applicability": "XTTS only.", "unit": "provider-defined"},
+        "stream_chunk_size": {
+            "value_type": "integer",
+            "applicability": "XTTS only.",
+            "unit": "provider-defined",
+        },
+        "gpt_cond_len": {
+            "value_type": "integer",
+            "applicability": "XTTS only.",
+            "unit": "provider-defined",
+        },
+        "gpt_cond_chunk_len": {
+            "value_type": "integer",
+            "applicability": "XTTS only.",
+            "unit": "provider-defined",
+        },
+        "max_ref_len": {
+            "value_type": "integer",
+            "applicability": "XTTS only.",
+            "unit": "provider-defined",
+        },
         "sound_norm_refs": {"value_type": "boolean", "applicability": "XTTS only."},
-        "overlap_wav_len": {"value_type": "integer", "applicability": "XTTS only.", "unit": "provider-defined"},
+        "overlap_wav_len": {
+            "value_type": "integer",
+            "applicability": "XTTS only.",
+            "unit": "provider-defined",
+        },
         "voxcpm_cfg_value": {
             "minimum": 0.01,
             "maximum": 20,
@@ -760,7 +783,9 @@ _METADATA: dict[str, dict[str, dict[str, object]]] = {
         },
         "fishs2_verbose": {
             "value_type": "boolean",
-            "nullable": True,"applicability": "FishS2 only; unset uses the wrapper default."},
+            "nullable": True,
+            "applicability": "FishS2 only; unset uses the wrapper default.",
+        },
         "silero_stress_mode": {"applicability": "Silero only."},
         "silero_sample_rate": {
             "minimum": 1,

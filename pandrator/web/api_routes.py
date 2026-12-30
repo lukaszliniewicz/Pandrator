@@ -291,7 +291,6 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
     inline_credential_error = context.guards.inline_credential_error
     require_scope = context.guards.require_scope
 
-
     idempotency = MutationIdempotency(context)
     mutation_idempotency_key = idempotency.require_key
     idempotency_failure = idempotency.failure
@@ -477,7 +476,8 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
             try:
                 with database.snapshot_session() as account_session:
                     account = account_state_in_session(
-                        account_session, principal.user_id,
+                        account_session,
+                        principal.user_id,
                         auth_revision=principal.auth_revision,
                     )
             except PermissionError:
@@ -501,7 +501,9 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
                 "initialized": auth.initialized(),
                 "authenticated": principal is not None,
                 "csrf_token": session.get("csrf_token")
-                if principal is not None and principal.browser_session_id is not None and guest is None
+                if principal is not None
+                and principal.browser_session_id is not None
+                and guest is None
                 else None,
                 "principal": (
                     {
@@ -511,11 +513,17 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
                         "client_id": principal.client_id,
                         "user_id": principal.user_id,
                         "auth_revision": principal.auth_revision,
-                        "display_name": guest.link["label"] if guest else (account.display_name if account else None),
+                        "display_name": guest.link["label"]
+                        if guest
+                        else (account.display_name if account else None),
                         "login_name": None if guest else (account.login_name if account else None),
                         "role": (
-                            "administrator" if account.is_instance_admin and guest is None else "user"
-                        ) if account else None,
+                            "administrator"
+                            if account.is_instance_admin and guest is None
+                            else "user"
+                        )
+                        if account
+                        else None,
                     }
                     if principal is not None
                     else None
@@ -555,8 +563,12 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
             if not auth.solo_access_allowed(account.user_id, account.auth_revision):
                 raise PermissionError("Named-account access is not enabled.")
             establish_browser_session(
-                auth, account, subject=grant.subject, principal_kind=grant.kind,
-                scopes=grant.scopes, client_id=grant.client_id,
+                auth,
+                account,
+                subject=grant.subject,
+                principal_kind=grant.kind,
+                scopes=grant.scopes,
+                client_id=grant.client_id,
             )
         except (PermissionError, ValueError):
             return error_response(
@@ -585,7 +597,9 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
         try:
             token = issue_manager_browser_token(auth, bootstrap)
         except PermissionError:
-            return error_response("administrator_required", "The initial Administrator is inactive.", 403)
+            return error_response(
+                "administrator_required", "The initial Administrator is inactive.", 403
+            )
         if token is None:
             return jsonify({"login_required": True})
         return jsonify(
@@ -604,13 +618,13 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
         authentication_error = manager_authentication_error()
         if authentication_error is not None:
             return authentication_error
-        payload = ManagerBootstrapRequest.model_validate(
-            request.get_json(silent=True) or {}
-        )
+        payload = ManagerBootstrapRequest.model_validate(request.get_json(silent=True) or {})
         try:
             account = auth.initial_account()
         except PermissionError:
-            return error_response("administrator_required", "The initial Administrator is inactive.", 403)
+            return error_response(
+                "administrator_required", "The initial Administrator is inactive.", 403
+            )
         extra_policy = normalize_scopes(
             os.environ.get("PANDRATOR_MCP_BOOTSTRAP_EXTRA_SCOPES", ""),
             allow_empty=True,
@@ -676,17 +690,18 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
                 "invalid_credentials",
                 "The sign-in details are incorrect.",
                 401,
-                {"retry_after_seconds": outcome.retry_after}
-                if outcome.retry_after
-                else None,
+                {"retry_after_seconds": outcome.retry_after} if outcome.retry_after else None,
             )
             if outcome.retry_after:
                 response.headers["Retry-After"] = str(outcome.retry_after)
             return response, status
         try:
             establish_browser_session(
-                auth, outcome.account, subject=f"user:{outcome.account.user_id}",
-                principal_kind="owner_session", scopes=auth.browser_scopes(outcome.account)
+                auth,
+                outcome.account,
+                subject=f"user:{outcome.account.user_id}",
+                principal_kind="owner_session",
+                scopes=auth.browser_scopes(outcome.account),
             )
         except (PermissionError, ValueError):
             return error_response("invalid_credentials", "The sign-in details are incorrect.", 401)
@@ -753,8 +768,14 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
             if not selected_scopes <= actor.scopes:
                 raise PermissionError("The requested scopes exceed this credential.")
             with database.immediate_session() as token_session:
-                require_actor_in_session(token_session, actor, required_scopes=selected_scopes | {"app.credentials.write"})
-                resources = require_delegation_resources(token_session, actor, default_personal_resources(token_session, actor.user_id))
+                require_actor_in_session(
+                    token_session,
+                    actor,
+                    required_scopes=selected_scopes | {"app.credentials.write"},
+                )
+                resources = require_delegation_resources(
+                    token_session, actor, default_personal_resources(token_session, actor.user_id)
+                )
                 token, raw = auth.create_api_token_in_session(
                     token_session,
                     payload.label,
@@ -779,9 +800,7 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
                     "token": raw,
                     "subject": token.subject,
                     "scopes": list(token.scopes_json or []),
-                    "expires_at": (
-                        token.expires_at.isoformat() if token.expires_at else None
-                    ),
+                    "expires_at": (token.expires_at.isoformat() if token.expires_at else None),
                     "target_instance_id": token.target_instance_id,
                 }
             ),
@@ -826,13 +845,17 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
     register_service_routes(app, context, idempotency=idempotency)
 
     register_session_list_routes(
-        app, context, _session_payload=lambda record: _session_payload(record),
+        app,
+        context,
+        _session_payload=lambda record: _session_payload(record),
     )
 
     register_settings_routes(app, context)
 
     register_session_lifecycle_routes(
-        app, context, idempotency=idempotency,
+        app,
+        context,
+        idempotency=idempotency,
         _session_payload=lambda record: _session_payload(record),
     )
 
@@ -876,9 +899,7 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
 
     from .subtitle_source_routes import register_subtitle_source_routes
 
-    register_subtitle_source_routes(
-        app, services, require_scope, error_response
-    )
+    register_subtitle_source_routes(app, services, require_scope, error_response)
     from .source_passage_routes import register_source_passage_routes
 
     register_source_passage_routes(app, context)
@@ -919,7 +940,11 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
     from .translation_project_routes import register_translation_project_routes
 
     register_translation_project_routes(
-        app, services, require_scope, error_response, context.guards.principal,
+        app,
+        services,
+        require_scope,
+        error_response,
+        context.guards.principal,
         access_context=context.guards.access_context,
     )
     from .project_operation_routes import register_project_operation_routes
@@ -942,9 +967,7 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
             requested_kind = str(request.args.get("kind") or "").strip()
             if requested_kind:
                 statement = statement.where(AgentRun.kind == requested_kind)
-            records = list(
-                db_session.scalars(statement.order_by(AgentRun.created_at.desc())).all()
-            )
+            records = list(db_session.scalars(statement.order_by(AgentRun.created_at.desc())).all())
             return jsonify(
                 {
                     "items": [
@@ -988,7 +1011,9 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
         ):
             return rejected
         try:
-            result = services.agent_runs.create(session_id, payload.source_artifact_id, payload.settings)
+            result = services.agent_runs.create(
+                session_id, payload.source_artifact_id, payload.settings
+            )
         except KeyError:
             return error_response("not_found", "Project or source artifact not found.", 404)
         except AgentRunAdmissionError as error:
@@ -1002,9 +1027,7 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
             try:
                 require_current_agent_run_access(db_session, run_id, ProjectAction.READ)
             except KeyError:
-                return error_response(
-                    "not_found", "Agentic cleaning run not found.", 404
-                )
+                return error_response("not_found", "Agentic cleaning run not found.", 404)
             records = list(
                 db_session.scalars(
                     select(AgentStep)
@@ -1067,7 +1090,10 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
             scopes.add("app.run")
         try:
             require_actor_in_session(
-                db_session, access.actor, required_scopes=scopes, require_admin=True,
+                db_session,
+                access.actor,
+                required_scopes=scopes,
+                require_admin=True,
             )
         except PermissionError:
             if privileged is not None:
@@ -1077,7 +1103,8 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
     def bundle_replay_job(db_session, access, job_id, *, session_id=None):
         saved = require_job_access(db_session, access, job_id, JobAction.RUN)
         if (
-            saved.kind != "session.bundle.export" or saved.session_id is None
+            saved.kind != "session.bundle.export"
+            or saved.session_id is None
             or (session_id is not None and saved.session_id != session_id)
         ):
             raise JobNotFound()
@@ -1112,24 +1139,36 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
                             raise JobNotFound()
                         bundle_replay_job(db_session, access, existing.resource_id)
                     reservation = services.idempotency.begin(
-                        db_session, principal=idempotency.principal(),
-                        operation_id="exportSessionBundle", idempotency_key=key,
+                        db_session,
+                        principal=idempotency.principal(),
+                        operation_id="exportSessionBundle",
+                        idempotency_key=key,
                         payload=canonical,
                     )
                     if reservation.replayed:
                         bundle_replay_job(
-                            db_session, access, reservation.record.resource_id,
+                            db_session,
+                            access,
+                            reservation.record.resource_id,
                             session_id=command.session_id,
                         )
                         return replay_idempotency(reservation)
                 job = enqueue_bundle_export_in_session(
-                    db_session, access, jobs, command, max_attempts=max_attempts,
+                    db_session,
+                    access,
+                    jobs,
+                    command,
+                    max_attempts=max_attempts,
                 )
                 result = _job_payload(job)
                 if reservation is not None:
                     services.idempotency.complete(
-                        db_session, reservation, response=result, status_code=202,
-                        resource_kind="job", resource_id=job.id,
+                        db_session,
+                        reservation,
+                        response=result,
+                        status_code=202,
+                        resource_kind="job",
+                        resource_id=job.id,
                     )
         except KeyError:
             return error_response("not_found", "Project or bundle job not found.", 404)
@@ -1151,9 +1190,7 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
     @app.post("/api/v1/session-bundles/import")
     @require_scope("app.run")
     def session_bundle_import():
-        payload = BundleImportRequest.model_validate(
-            request.get_json(silent=True) or {}
-        )
+        payload = BundleImportRequest.model_validate(request.get_json(silent=True) or {})
         source_artifact_id = payload.source_artifact_id or ""
         if payload.upload_id is not None:
             try:
@@ -1188,18 +1225,22 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
             return error_response("validation_error", "Unknown job list view.", 422)
         with database.snapshot_session() as db_session:
             items = work.diagnostic_list_in_session(
-                db_session, context.guards.access_context(),
+                db_session,
+                context.guards.access_context(),
                 request.args.get("limit", 100, type=int),
                 session_id=request.args.get("session_id"),
                 kind=request.args.get("kind"),
             )
-            waiting_for_jobs = work.waiting_for_jobs_in_session(db_session, context.guards.access_context(), items)
+            waiting_for_jobs = work.waiting_for_jobs_in_session(
+                db_session, context.guards.access_context(), items
+            )
             projects = job_projects(database, items, db_session=db_session)
             return jsonify(
                 {
                     "items": [
                         _job_payload(
-                            item, include_details=view != "compact",
+                            item,
+                            include_details=view != "compact",
                             waiting_for_job=waiting_for_jobs.get(item.id),
                             project=projects.get(item.id),
                         )
@@ -1220,9 +1261,15 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
                 body.setdefault("session_id", payload.session_id)
             command = BundleExportJobPayload.model_validate(body)
             if payload.session_id is not None and payload.session_id.strip() != command.session_id:
-                return error_response("validation_error", "This request does not belong to this project. Reload the page and try again.", 422)
+                return error_response(
+                    "validation_error",
+                    "This request does not belong to this project. Reload the page and try again.",
+                    422,
+                )
             return bundle_export_response(
-                command, max_attempts=payload.max_attempts, raw_submission=True,
+                command,
+                max_attempts=payload.max_attempts,
+                raw_submission=True,
             )
         access = context.guards.access_context()
         try:
@@ -1232,11 +1279,19 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
                     return error_response(
                         "job_operation_required",
                         "Use the workflow, generation, voice, sound or model endpoint for this job.",
-                        422, {"kind": payload.kind, "supported_kinds": ["noop", "session.bundle.export"]},
+                        422,
+                        {
+                            "kind": payload.kind,
+                            "supported_kinds": ["noop", "session.bundle.export"],
+                        },
                     )
                 command = parse_diagnostic_payload(payload.payload)
                 job = enqueue_diagnostic_in_session(
-                    db_session, access, jobs, command, session_id=payload.session_id,
+                    db_session,
+                    access,
+                    jobs,
+                    command,
+                    session_id=payload.session_id,
                     max_attempts=payload.max_attempts,
                 )
                 result = _job_payload(job)
@@ -1253,8 +1308,12 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
     def job_get(job_id: str):
         try:
             with database.snapshot_session() as db_session:
-                job = work.diagnostic_get_in_session(db_session, context.guards.access_context(), job_id)
-                waiting_for_jobs = work.waiting_for_jobs_in_session(db_session, context.guards.access_context(), [job])
+                job = work.diagnostic_get_in_session(
+                    db_session, context.guards.access_context(), job_id
+                )
+                waiting_for_jobs = work.waiting_for_jobs_in_session(
+                    db_session, context.guards.access_context(), [job]
+                )
                 projects = job_projects(database, [job], db_session=db_session)
                 return jsonify(
                     _job_payload(
@@ -1273,16 +1332,21 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
         try:
             with database.snapshot_session() as db_session:
                 events = work.diagnostic_events_in_session(
-                    db_session, context.guards.access_context(), job_id,
+                    db_session,
+                    context.guards.access_context(),
+                    job_id,
                     request.args.get("limit", 1000, type=int),
                 )
                 payload = [
-                    redact_inline_secrets({
-                        "id": event.id,
-                        "event_type": event.event_type,
-                        "payload_json": event.payload_json,
-                        "created_at": event.created_at.isoformat(),
-                    }) for event in events
+                    redact_inline_secrets(
+                        {
+                            "id": event.id,
+                            "event_type": event.event_type,
+                            "payload_json": event.payload_json,
+                            "created_at": event.created_at.isoformat(),
+                        }
+                    )
+                    for event in events
                 ]
         except KeyError:
             return error_response("not_found", "Job not found.", 404)
@@ -1291,9 +1355,7 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
     def _query_values(name: str) -> tuple[str, ...]:
         values: list[str] = []
         for supplied in request.args.getlist(name):
-            values.extend(
-                item.strip() for item in str(supplied).split(",") if item.strip()
-            )
+            values.extend(item.strip() for item in str(supplied).split(",") if item.strip())
         return tuple(values)
 
     @app.get("/api/v1/work")
@@ -1301,7 +1363,8 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
     def work_list():
         with database.snapshot_session() as db_session:
             items = work.list_in_session(
-                db_session, context.guards.access_context(),
+                db_session,
+                context.guards.access_context(),
                 session_id=str(request.args.get("session_id") or "").strip() or None,
                 kinds=_query_values("kind"),
                 states=_query_values("state"),
@@ -1320,7 +1383,11 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
     def work_get(job_id: str):
         try:
             with database.snapshot_session() as db_session:
-                return jsonify(work.get_in_session(db_session, context.guards.access_context(), job_id).model_dump(mode="json"))
+                return jsonify(
+                    work.get_in_session(
+                        db_session, context.guards.access_context(), job_id
+                    ).model_dump(mode="json")
+                )
         except KeyError:
             return error_response("not_found", "Work item not found.", 404)
 
@@ -1354,9 +1421,15 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
 
         side = request.args.get("audio_version_side", "after")
         if side not in {"before", "after"}:
-            return error_response("validation_error", "audio_version_side must be before or after", 422)
+            return error_response(
+                "validation_error", "audio_version_side must be before or after", 422
+            )
         try:
-            return jsonify(get_generation_run_coverage(database, run_id, audio_version_side="before" if side == "before" else "after"))
+            return jsonify(
+                get_generation_run_coverage(
+                    database, run_id, audio_version_side="before" if side == "before" else "after"
+                )
+            )
         except KeyError:
             return error_response("not_found", "Generation run not found.", 404)
         except ValueError as error:
@@ -1368,7 +1441,9 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
         try:
             with database.snapshot_session() as db_session:
                 page = work.events_in_session(
-                    db_session, context.guards.access_context(), job_id,
+                    db_session,
+                    context.guards.access_context(),
+                    job_id,
                     after=request.args.get("after", 0, type=int) or 0,
                     limit=request.args.get("limit", 200, type=int) or 200,
                 )
@@ -1389,9 +1464,7 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
         try:
             with database.immediate_session() as db_session:
                 access = context.guards.access_context()
-                work.diagnostic_get_in_session(
-                    db_session, access, job_id, action=JobAction.CANCEL
-                )
+                work.diagnostic_get_in_session(db_session, access, job_id, action=JobAction.CANCEL)
                 reservation = services.idempotency.begin(
                     db_session,
                     principal=principal,
@@ -1464,8 +1537,8 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
         audio_impact=lambda session_id, stage_key: stage_audio_impact(
             workflows, workflow_handlers, session_id, stage_key
         ),
-        choose_artifact=lambda session, session_id, stage_key, artifact_id: (
-            choose_artifact(session, session_id, stage_key, artifact_id)
+        choose_artifact=lambda session, session_id, stage_key, artifact_id: choose_artifact(
+            session, session_id, stage_key, artifact_id
         ),
         clear_selection=lambda session, session_id, stage_key: clear_selection(
             session, session_id, stage_key
@@ -1492,9 +1565,7 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
                 )
             )
         except KeyError:
-            return error_response(
-                "not_found", "Project or subtitle document not found.", 404
-            )
+            return error_response("not_found", "Project or subtitle document not found.", 404)
         except ValueError as error:
             return error_response("validation_error", str(error), 422)
 
@@ -1515,28 +1586,35 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
             artifact_ids = request.args.getlist("artifact_id")
             return jsonify(subtitle_review.review(session_id, artifact_ids))
         except KeyError:
-            return error_response(
-                "not_found", "Subtitle artifact not found in this project.", 404
-            )
+            return error_response("not_found", "Subtitle artifact not found in this project.", 404)
         except ValueError as error:
             return error_response("validation_error", str(error), 422)
 
     def save_subtitle_mutation(session_id: str, stage: str, *, canonical: bool):
         body = request.get_json(silent=True) or {}
-        payload = (SubtitlePassageReviewRequest.model_validate(body) if canonical
-                   else SubtitleReviewRequest.model_validate(body))
+        payload = (
+            SubtitlePassageReviewRequest.model_validate(body)
+            if canonical
+            else SubtitleReviewRequest.model_validate(body)
+        )
         idempotency_key, idempotency_error = mutation_idempotency_key()
         if idempotency_error is not None:
             return idempotency_error
         try:
             if isinstance(payload, SubtitlePassageReviewRequest):
                 result = services.subtitle_mutations.save_passage_review(
-                    session_id, stage, payload, principal=idempotency.principal(),
+                    session_id,
+                    stage,
+                    payload,
+                    principal=idempotency.principal(),
                     idempotency_key=idempotency_key,
                 )
             else:
                 result = services.subtitle_mutations.save_review(
-                    session_id, stage, payload, principal=idempotency.principal(),
+                    session_id,
+                    stage,
+                    payload,
+                    principal=idempotency.principal(),
                     idempotency_key=idempotency_key,
                 )
         except (IdempotencyConflict, IdempotencyInProgress) as error:
@@ -1567,9 +1645,7 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
     @context.guards.require_scope("app.run")
     def subtitle_evidence_create(session_id: str):
         request.max_content_length = 32 * 1024
-        payload = SubtitleEvidenceCreateRequest.model_validate(
-            request.get_json(silent=True) or {}
-        )
+        payload = SubtitleEvidenceCreateRequest.model_validate(request.get_json(silent=True) or {})
         values = payload.model_dump(mode="json")
         if not values.get("force_refresh"):
             values.pop("force_refresh", None)
@@ -1590,9 +1666,18 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
                         payload={"session_id": session_id, **values},
                     )
                     if reservation.response is not None:
-                        if reservation.record.resource_kind != "subtitle_evidence" or not reservation.record.resource_id:
+                        if (
+                            reservation.record.resource_kind != "subtitle_evidence"
+                            or not reservation.record.resource_id
+                        ):
                             raise KeyError("Subtitle evidence not found.")
-                        require_evidence_access(db_session, access, reservation.record.resource_id, ProjectAction.RUN, expected_session_id=session_id)
+                        require_evidence_access(
+                            db_session,
+                            access,
+                            reservation.record.resource_id,
+                            ProjectAction.RUN,
+                            expected_session_id=session_id,
+                        )
                         result, status_code = reservation.response
                         response = jsonify(result)
                         response.status_code = status_code
@@ -1601,9 +1686,7 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
                 # Only a new request is held to the project's present engine.
                 require_guest_recognition(database, db_session, session_id, values)
                 with execution_actor_scope(access.actor):
-                    result = subtitle_evidence.request_in_session(
-                        db_session, session_id, values
-                    )
+                    result = subtitle_evidence.request_in_session(db_session, session_id, values)
                 record = db_session.get(SubtitleEvidence, str(result["record"]["id"]))
                 assert record is not None and record.session_id == session_id
                 result["record"]["revision"] = evidence_revision(record)
@@ -1617,9 +1700,7 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
                         resource_id=str(result["record"]["id"]),
                     )
         except KeyError:
-            return error_response(
-                "not_found", "Project or subtitle artifact not found.", 404
-            )
+            return error_response("not_found", "Project or subtitle artifact not found.", 404)
         except (IdempotencyConflict, IdempotencyInProgress) as error:
             return idempotency_failure(error)
         except ValueError as error:
@@ -1634,16 +1715,24 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
         include_referenced = request.args.get("include_referenced", "false")
         source_artifact_id = request.args.get("source_artifact_id") or None
         if include_referenced not in {"true", "false"}:
-            return error_response("validation_error", "include_referenced must be true or false.", 422)
+            return error_response(
+                "validation_error", "include_referenced must be true or false.", 422
+            )
         if include_referenced == "true" and not source_artifact_id:
-            return error_response("validation_error", "Choose a subtitle artifact to include its saved evidence.", 422)
+            return error_response(
+                "validation_error", "Choose a subtitle artifact to include its saved evidence.", 422
+            )
         try:
             with database.snapshot_session() as db_session:
-                return jsonify(list_evidence_in_session(
-                    db_session, context.guards.access_context(), session_id,
-                    source_artifact_id,
-                    include_referenced=include_referenced == "true",
-                ))
+                return jsonify(
+                    list_evidence_in_session(
+                        db_session,
+                        context.guards.access_context(),
+                        session_id,
+                        source_artifact_id,
+                        include_referenced=include_referenced == "true",
+                    )
+                )
         except KeyError:
             return error_response("not_found", "Project not found.", 404)
         except ValueError as error:
@@ -1654,7 +1743,11 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
     def subtitle_evidence_get(evidence_id: str):
         try:
             with database.snapshot_session() as db_session:
-                return jsonify(get_evidence_in_session(db_session, context.guards.access_context(), evidence_id))
+                return jsonify(
+                    get_evidence_in_session(
+                        db_session, context.guards.access_context(), evidence_id
+                    )
+                )
         except KeyError:
             return error_response("not_found", "Subtitle evidence not found.", 404)
 
@@ -1662,9 +1755,7 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
     @context.guards.require_scope("app.write")
     def subtitle_evidence_resolve(session_id: str, evidence_id: str):
         request.max_content_length = 128 * 1024
-        payload = SubtitleEvidenceResolveRequest.model_validate(
-            request.get_json(silent=True) or {}
-        )
+        payload = SubtitleEvidenceResolveRequest.model_validate(request.get_json(silent=True) or {})
         values = payload.model_dump(mode="json")
         if values.get("expected_revision") is None:
             values.pop("expected_revision", None)
@@ -1675,7 +1766,13 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
         try:
             with database.immediate_session() as db_session:
                 access = context.guards.access_context()
-                record, _root = require_evidence_access(db_session, access, evidence_id, ProjectAction.REVIEW, expected_session_id=session_id)
+                record, _root = require_evidence_access(
+                    db_session,
+                    access,
+                    evidence_id,
+                    ProjectAction.REVIEW,
+                    expected_session_id=session_id,
+                )
                 if idempotency_key is not None:
                     principal = context.guards.principal()
                     assert principal is not None
@@ -1691,21 +1788,32 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
                         },
                     )
                     if reservation.response is not None:
-                        if reservation.record.resource_kind != "subtitle_evidence" or reservation.record.resource_id != evidence_id:
+                        if (
+                            reservation.record.resource_kind != "subtitle_evidence"
+                            or reservation.record.resource_id != evidence_id
+                        ):
                             raise KeyError("Subtitle evidence not found.")
                         result, status_code = reservation.response
                         response = jsonify(result)
                         response.status_code = status_code
                         response.headers["Idempotency-Replayed"] = "true"
                         return response
-                require_evidence_revision(record, payload.expected_revision, required=installation_mode_in_session(db_session).enabled)
+                require_evidence_revision(
+                    record,
+                    payload.expected_revision,
+                    required=installation_mode_in_session(db_session).enabled,
+                )
                 result = subtitle_evidence.resolve_in_session(
-                        db_session, session_id, evidence_id, values
-                    )
+                    db_session, session_id, evidence_id, values
+                )
                 result["record"]["revision"] = evidence_revision(record)
                 services.audit.record_command_in_session(
-                    db_session, access, action="subtitle_evidence.resolve",
-                    workspace_id=evidence_id, resource_kind="subtitle_evidence", metadata={},
+                    db_session,
+                    access,
+                    action="subtitle_evidence.resolve",
+                    workspace_id=evidence_id,
+                    resource_kind="subtitle_evidence",
+                    metadata={},
                 )
                 if reservation is not None:
                     services.idempotency.complete(
@@ -1738,7 +1846,9 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
         try:
             with database.immediate_session() as db_session:
                 work.diagnostic_get_in_session(
-                    db_session, context.guards.access_context(), job_id,
+                    db_session,
+                    context.guards.access_context(),
+                    job_id,
                     action=JobAction.CANCEL,
                 )
                 return jsonify(_job_payload(jobs.request_cancel_in_session(db_session, job_id)))
@@ -1765,7 +1875,9 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
             access = context.guards.access_context()
             bounds = work.event_bounds_in_session(db_session)
             items = work.diagnostic_list_in_session(db_session, access, 40)
-            waiting_for_jobs = work.waiting_for_jobs_in_session(db_session, context.guards.access_context(), items)
+            waiting_for_jobs = work.waiting_for_jobs_in_session(
+                db_session, context.guards.access_context(), items
+            )
             projects = job_projects(database, items, db_session=db_session)
             session_items = [
                 _session_payload(item) for item in list_session_records(db_session, access)
@@ -1773,25 +1885,29 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
             memberships = session_project_memberships(
                 database, [item["id"] for item in session_items], db_session=db_session
             )
-            metadata = session_access_payloads(db_session, access, [item["id"] for item in session_items]) if auth.collaboration_enabled() else {}
+            metadata = (
+                session_access_payloads(db_session, access, [item["id"] for item in session_items])
+                if auth.collaboration_enabled()
+                else {}
+            )
             for item in session_items:
                 item["translation_project"] = memberships.get(item["id"])
                 item.update(metadata.get(item["id"], {}))
             job_items = [
                 _job_payload(
-                    item, include_details=view != "compact",
+                    item,
+                    include_details=view != "compact",
                     waiting_for_job=waiting_for_jobs.get(item.id),
                     project=projects.get(item.id),
-                ) for item in items
+                )
+                for item in items
             ]
         return jsonify(
             {
                 "cursor": bounds.latest,
                 "retained_after": bounds.retained_after,
                 "sessions": {"items": session_items},
-                "jobs": {
-                    "items": job_items
-                },
+                "jobs": {"items": job_items},
                 "capabilities": capability_payload,
             }
         )
@@ -1901,9 +2017,7 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
         temporary = paths.temporary / f"upload-{uuid.uuid4()}.part"
         form_session_id = request.form.get("session_id") or None
         form_workspace_id = request.form.get("workspace_id") or None
-        if (
-            query_session_id and form_session_id and query_session_id != form_session_id
-        ) or (
+        if (query_session_id and form_session_id and query_session_id != form_session_id) or (
             query_workspace_id and form_workspace_id and query_workspace_id != form_workspace_id
         ):
             return error_response("validation_error", "Upload selectors must agree.", 422)
@@ -1911,19 +2025,21 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
         requested_workspace_id = query_workspace_id or form_workspace_id
         attach_values = request.form.getlist("attach_to_session")
         if len(attach_values) > 1 or (attach_values and attach_values[0] not in {"true", "false"}):
-            return error_response("validation_error", "attach_to_session must be true or false.", 422)
+            return error_response(
+                "validation_error", "attach_to_session must be true or false.", 422
+            )
         attach_to_session = not attach_values or attach_values[0] == "true"
         purpose = str(request.form.get("purpose") or "source").strip().lower()
         if purpose not in {"source", "cover"}:
-            return error_response(
-                "validation_error", "Unsupported upload purpose.", 422
-            )
+            return error_response("validation_error", "Unsupported upload purpose.", 422)
         if purpose == "cover" and not requested_session_id:
             return error_response(
                 "validation_error", "Cover artwork must belong to a project.", 422
             )
         if not attach_to_session and (not requested_session_id or purpose != "source"):
-            return error_response("validation_error", "Staged source uploads require an explicit project.", 422)
+            return error_response(
+                "validation_error", "Staged source uploads require an explicit project.", 422
+            )
         try:
             with database.snapshot_session() as unit:
                 require_upload_creation_access(
@@ -1938,6 +2054,7 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
                         413,
                     )
                 from PIL import Image, UnidentifiedImageError
+
                 try:
                     with Image.open(temporary) as image:
                         if image.format not in {"JPEG", "PNG", "WEBP"}:
@@ -1983,16 +2100,17 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
             try:
                 temporary.unlink(missing_ok=True)
             except OSError:
-                flask_app.logger.warning("Could not remove staged upload %s", temporary, exc_info=True)
+                flask_app.logger.warning(
+                    "Could not remove staged upload %s", temporary, exc_info=True
+                )
 
     @app.post("/api/v1/uploads/init")
     @context.guards.require_scope("app.write")
     def chunk_upload_init():
-        payload = ChunkUploadInitialize.model_validate(
-            request.get_json(silent=True) or {}
-        )
+        payload = ChunkUploadInitialize.model_validate(request.get_json(silent=True) or {})
         canonical_payload = payload.model_dump(
-            mode="json", exclude={"workspace_id"} if payload.workspace_id is None else set(),
+            mode="json",
+            exclude={"workspace_id"} if payload.workspace_id is None else set(),
         )
         if payload.attach_to_session:
             canonical_payload.pop("attach_to_session", None)
@@ -2017,8 +2135,10 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
                     if reservation.response is not None:
                         result, status_code = reservation.response
                         replay_record = chunk_uploads._scoped_record(
-                            db_session, str(result.get("id") or ""),
-                            workspace_id=payload.workspace_id, action=ProjectAction.EDIT,
+                            db_session,
+                            str(result.get("id") or ""),
+                            workspace_id=payload.workspace_id,
+                            action=ProjectAction.EDIT,
                             validate_result=True,
                         )
                         if replay_record.attach_to_session is not payload.attach_to_session:
@@ -2095,13 +2215,8 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
     @app.put("/api/v1/uploads/<upload_id>/chunks/<int:index>")
     @require_scope("app.write")
     def chunk_upload_write(upload_id: str, index: int):
-        if (
-            request.content_length is not None
-            and request.content_length > 16 * 1024 * 1024
-        ):
-            return error_response(
-                "chunk_too_large", "Upload chunks may not exceed 16 MiB.", 413
-            )
+        if request.content_length is not None and request.content_length > 16 * 1024 * 1024:
+            return error_response("chunk_too_large", "Upload chunks may not exceed 16 MiB.", 413)
         try:
             result = chunk_uploads.write_chunk(
                 upload_id,
@@ -2161,9 +2276,7 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
                     raise ArtifactNotFound()
                 path = paths.managed_path(artifact.relative_path)
                 if path.suffix.lower() != ".pdf" or not path.is_file():
-                    return error_response(
-                        "invalid_pdf", "Artifact is not an available PDF.", 422
-                    )
+                    return error_response("invalid_pdf", "Artifact is not an available PDF.", 422)
                 first_page_side = request.args.get("first_page_side", "right")
                 try:
                     return jsonify(inspect_pdf(path, first_page_side=first_page_side))
@@ -2211,9 +2324,7 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
             except PronunciationScopeInvalid as error:
                 return error_response("validation_error", str(error), 422)
             except (WorkspaceNotFound, ProjectNotFound, SessionNotFound):
-                return error_response(
-                    "not_found", "Pronunciation workspace not found.", 404
-                )
+                return error_response("not_found", "Pronunciation workspace not found.", 404)
 
         return wrapped
 
@@ -2248,14 +2359,10 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
     @require_scope("app.write")
     @pronunciation_errors
     def pronunciation_create():
-        payload = PronunciationCreate.model_validate(
-            request.get_json(silent=True) or {}
-        )
+        payload = PronunciationCreate.model_validate(request.get_json(silent=True) or {})
         values = payload.model_dump()
         requested_workspace = values.pop("workspace_id")
-        session_id = (
-            values.get("session_id") if values.get("scope") == "session" else None
-        )
+        session_id = values.get("session_id") if values.get("scope") == "session" else None
         with database.snapshot_session() as db_session:
             access = require_pronunciation_workspace(
                 db_session,
@@ -2287,16 +2394,10 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
                 "If-Match must contain the current pronunciation revision.",
                 428,
             )
-        payload = PronunciationUpdate.model_validate(
-            request.get_json(silent=True) or {}
-        )
+        payload = PronunciationUpdate.model_validate(request.get_json(silent=True) or {})
         changes = payload.model_dump(exclude_unset=True)
         requested_workspace = changes.pop("workspace_id", None)
-        session_id = (
-            changes.get("session_id")
-            if changes.get("scope") == "session"
-            else None
-        )
+        session_id = changes.get("session_id") if changes.get("scope") == "session" else None
         with database.snapshot_session() as db_session:
             access = require_pronunciation_workspace(
                 db_session,
@@ -2315,11 +2416,7 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
         except KeyError:
             return error_response("not_found", "Pronunciation not found.", 404)
         except ValueError as error:
-            code = (
-                "revision_conflict"
-                if "another client" in str(error)
-                else "validation_error"
-            )
+            code = "revision_conflict" if "another client" in str(error) else "validation_error"
             status = 409 if code == "revision_conflict" else 422
             return error_response(code, str(error), status)
         response = jsonify(updated)
@@ -2347,9 +2444,7 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
                 write=True,
             )
         try:
-            pronunciations.delete(
-                entry_id, expected_revision, workspace_id=access.id
-            )
+            pronunciations.delete(entry_id, expected_revision, workspace_id=access.id)
         except KeyError:
             return error_response("not_found", "Pronunciation not found.", 404)
         except ValueError as error:
@@ -2359,9 +2454,7 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
     @app.get("/api/v1/audit/events")
     @require_scope("app.admin")
     def audit_events():
-        principal_subject = (
-            str(request.args.get("principal_subject") or "").strip() or None
-        )
+        principal_subject = str(request.args.get("principal_subject") or "").strip() or None
         return jsonify(
             {
                 "items": services.audit.list(
@@ -2370,7 +2463,6 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
                 )
             }
         )
-
 
     @app.get("/api/v1/rvc/models")
     @require_scope("app.read")
@@ -2383,9 +2475,7 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
         return jsonify(
             {
                 "available": available,
-                "items": rvc_handler.get_rvc_models()
-                if available
-                else [],
+                "items": rvc_handler.get_rvc_models() if available else [],
             }
         )
 
@@ -2396,12 +2486,11 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
             workspace_id = require_local_tool_workspace(
                 db_session, LocalToolOperation.RVC_MODEL_WRITE
             )
-        payload = RvcModelUploadRequest.model_validate(
-            request.get_json(silent=True) or {}
-        )
+        payload = RvcModelUploadRequest.model_validate(request.get_json(silent=True) or {})
         with database.snapshot_session() as db_session:
             require_local_tool_inputs(
-                db_session, LocalToolOperation.RVC_MODEL_WRITE,
+                db_session,
+                LocalToolOperation.RVC_MODEL_WRITE,
                 artifact_ids=[payload.pth_artifact_id, payload.index_artifact_id],
                 workspace_id=workspace_id,
             )
@@ -2409,25 +2498,25 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
             try:
                 _record, source = artifacts.resolve(artifact_id)
             except KeyError:
-                return error_response(
-                    "not_found", "An RVC upload artifact was not found.", 404
-                )
+                return error_response("not_found", "An RVC upload artifact was not found.", 404)
             if not source.is_file():
-                return error_response(
-                    "artifact_missing", "An RVC upload artifact is missing.", 410
-                )
+                return error_response("artifact_missing", "An RVC upload artifact is missing.", 410)
         with database.immediate_session() as db_session:
             require_local_tool_inputs(
-                db_session, LocalToolOperation.RVC_MODEL_WRITE,
+                db_session,
+                LocalToolOperation.RVC_MODEL_WRITE,
                 artifact_ids=[payload.pth_artifact_id, payload.index_artifact_id],
                 workspace_id=workspace_id,
             )
             owner = artifact_job_ownership(
-                db_session, [payload.pth_artifact_id, payload.index_artifact_id],
+                db_session,
+                [payload.pth_artifact_id, payload.index_artifact_id],
                 project_scoped=False,
             )
             job = jobs.enqueue_in_session(
-                db_session, "rvc.model.upload", payload.model_dump(),
+                db_session,
+                "rvc.model.upload",
+                payload.model_dump(),
                 workspace_id=owner.workspace_id,
                 resource_keys=["service:rvc"],
             )
@@ -2437,9 +2526,7 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
     @require_scope("app.run")
     def rvc_convert():
         with database.snapshot_session() as db_session:
-            workspace_id = require_local_tool_workspace(
-                db_session, LocalToolOperation.RVC_CONVERT
-            )
+            workspace_id = require_local_tool_workspace(db_session, LocalToolOperation.RVC_CONVERT)
         payload = RvcConvertRequest.model_validate(request.get_json(silent=True) or {})
         if rejected := inline_credential_error(payload.settings):
             return rejected
@@ -2449,9 +2536,11 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
             return rejected
         with database.snapshot_session() as db_session:
             require_local_tool_inputs(
-                db_session, LocalToolOperation.RVC_CONVERT,
+                db_session,
+                LocalToolOperation.RVC_CONVERT,
                 artifact_ids=[payload.source_artifact_id],
-                session_id=payload.session_id, workspace_id=workspace_id,
+                session_id=payload.session_id,
+                workspace_id=workspace_id,
             )
         try:
             artifacts.resolve(payload.source_artifact_id)
@@ -2465,17 +2554,22 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
             )
         with database.immediate_session() as db_session:
             require_local_tool_inputs(
-                db_session, LocalToolOperation.RVC_CONVERT,
+                db_session,
+                LocalToolOperation.RVC_CONVERT,
                 artifact_ids=[payload.source_artifact_id],
-                session_id=payload.session_id, workspace_id=workspace_id,
+                session_id=payload.session_id,
+                workspace_id=workspace_id,
             )
             owner = artifact_job_ownership(
                 db_session, [payload.source_artifact_id], session_id=payload.session_id
             )
             job = jobs.enqueue_in_session(
-                db_session, "rvc.convert", payload.model_dump(),
+                db_session,
+                "rvc.convert",
+                payload.model_dump(),
                 session_id=payload.session_id,
-                workspace_id=owner.workspace_id, project_id=owner.project_id,
+                workspace_id=owner.workspace_id,
+                project_id=owner.project_id,
                 resource_keys=["service:rvc", "gpu:default"],
             )
         return jsonify(_job_payload(job)), 202

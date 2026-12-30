@@ -195,10 +195,7 @@ def run(case, admitted):
     services = case.app.extensions["pandrator"]["services"]
     # Consume the actual application registry and public WorkflowHandlers adapter.
     registry = services.workflow_handlers.handler_registry
-    assert (
-        unwrap(registry["subtitle.evidence"])
-        == services.workflow_handlers.run_subtitle_evidence
-    )
+    assert unwrap(registry["subtitle.evidence"]) == services.workflow_handlers.run_subtitle_evidence
     assert Worker(services.jobs, "evidence-http-worker", registry).run_once()
     job = services.jobs.get(admitted["record"]["job_id"])
     assert job.status == "succeeded", (job.status, job.error_message)
@@ -484,19 +481,26 @@ def test_resolution_audit_failure_rolls_back_body_provenance_and_new_receipt(
 
 
 def test_denied_worker_start_is_stopped_for_other_reviewers_without_get_writes(
-    case: AuthCase, monkeypatch, local_provider_boundary,
+    case: AuthCase,
+    monkeypatch,
+    local_provider_boundary,
 ):
     members = team(case, monkeypatch)
     src = source(case, members.alice, members.ah, workspace_id=members.workspace_id)
     accepted = admit(members.alice, members.ah, src)
     workspace = body(members.owner.get(f"/api/v1/workspaces/{members.workspace_id}"))
-    body(members.owner.delete(
-        f"/api/v1/workspaces/{members.workspace_id}/members/{members.alice_id}",
-        json={"expected_revision": workspace["revision"]}, headers=members.oh,
-    ))
+    body(
+        members.owner.delete(
+            f"/api/v1/workspaces/{members.workspace_id}/members/{members.alice_id}",
+            json={"expected_revision": workspace["revision"]},
+            headers=members.oh,
+        )
+    )
     services = case.app.extensions["pandrator"]["services"]
     assert Worker(
-        services.jobs, "denied-evidence-start", services.workflow_handlers.handler_registry,
+        services.jobs,
+        "denied-evidence-start",
+        services.workflow_handlers.handler_registry,
     ).run_once()
     job = services.jobs.get(accepted["record"]["job_id"])
     assert job.status == "failed" and not local_provider_boundary
@@ -506,11 +510,20 @@ def test_denied_worker_start_is_stopped_for_other_reviewers_without_get_writes(
     assert current["status"] == "failed"
     assert current["error_message"] == "Evidence processing stopped before completion."
     assert raw_evidence(case, accepted["record"]["id"]) == before
-    stopped = body(resolve(
-        members.bob, members.bh, src, accepted,
-        {"action": "uncertain", "note": "The team will check this recording manually.",
-         "expected_revision": current["revision"]}, "decide-after-denied-start",
-    ))["record"]
+    stopped = body(
+        resolve(
+            members.bob,
+            members.bh,
+            src,
+            accepted,
+            {
+                "action": "uncertain",
+                "note": "The team will check this recording manually.",
+                "expected_revision": current["revision"],
+            },
+            "decide-after-denied-start",
+        )
+    )["record"]
     assert stopped["status"] == "uncertain"
     assert services.jobs.get(job.id).status == "failed"
 

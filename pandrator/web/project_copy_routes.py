@@ -53,8 +53,12 @@ def register_project_copy_routes(app: DomainBlueprints, context: RouteContext) -
         request.max_content_length = 128 * 1024
         payload = ProjectCopyPreviewRequest.model_validate(request.get_json(silent=True) or {})
         result = copying.preview(
-            guards.access_context(), project_id, payload.destination_workspace_id,
-            destination_connections=[item.model_dump(mode="json") for item in payload.destination_connections],
+            guards.access_context(),
+            project_id,
+            payload.destination_workspace_id,
+            destination_connections=[
+                item.model_dump(mode="json") for item in payload.destination_connections
+            ],
         )
         return jsonify(ProjectCopyPreview.model_validate(result).model_dump(mode="json"))
 
@@ -75,7 +79,9 @@ def register_project_copy_routes(app: DomainBlueprints, context: RouteContext) -
             payload.destination_workspace_id,
             expected_fingerprint=payload.expected_fingerprint,
             name=payload.name,
-            destination_connections=[item.model_dump(mode="json") for item in payload.destination_connections],
+            destination_connections=[
+                item.model_dump(mode="json") for item in payload.destination_connections
+            ],
             idempotency_key=request.headers.get("Idempotency-Key"),
         )
         g.audit_resource_kind, g.audit_resource_id = "job", result["id"]

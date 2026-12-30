@@ -136,9 +136,11 @@ def copied_evidence_context(session, session_id, takes):
     Copied audio's provenance names the revision its block arrived in, which
     later revisions may still list; read the block there.
     """
-    owner = session.execute(select(m.Project.workspace_id, m.Project.id, m.SessionRecord.id)
+    owner = session.execute(
+        select(m.Project.workspace_id, m.Project.id, m.SessionRecord.id)
         .join(m.SessionRecord, m.SessionRecord.project_id == m.Project.id)
-        .where(m.SessionRecord.id == session_id)).one_or_none()
+        .where(m.SessionRecord.id == session_id)
+    ).one_or_none()
     arrived: dict[str, list[str]] = {}
     for block_id, revision_id in plan_blocks.first_revisions(
         session, {take.generation_segment_id for take in takes}
@@ -147,12 +149,19 @@ def copied_evidence_context(session, session_id, takes):
     segments = {}
     for revision_id, identifiers in arrived.items():
         for offset in range(0, len(identifiers), 500):
-            for segment in session.scalars(select(m.GenerationSegment)
-                .join(m.GenerationPlanRevision, m.GenerationPlanRevision.id == m.GenerationSegment.plan_revision_id)
+            for segment in session.scalars(
+                select(m.GenerationSegment)
+                .join(
+                    m.GenerationPlanRevision,
+                    m.GenerationPlanRevision.id == m.GenerationSegment.plan_revision_id,
+                )
                 .join(m.GenerationPlan, m.GenerationPlan.id == m.GenerationPlanRevision.plan_id)
-                .where(m.GenerationSegment.id.in_(identifiers[offset:offset + 500]),
-                       m.GenerationSegment.plan_revision_id == revision_id,
-                       m.GenerationPlan.session_id == session_id)):
+                .where(
+                    m.GenerationSegment.id.in_(identifiers[offset : offset + 500]),
+                    m.GenerationSegment.plan_revision_id == revision_id,
+                    m.GenerationPlan.session_id == session_id,
+                )
+            ):
                 segments[segment.id] = segment
     return owner, segments
 
@@ -185,17 +194,19 @@ def _recorded_snapshots(session, session_id, recorded):
             _load(session, m.GenerationRun, [value for value in parents if value]).values()
         )
         runs.update({run.id: run for run in frontier})
-    copied_candidates = [take for take in takes.values()
-        if take.generation_run_id is None and take.artifact_id in artifacts
+    copied_candidates = [
+        take
+        for take in takes.values()
+        if take.generation_run_id is None
+        and take.artifact_id in artifacts
         and isinstance(artifacts[take.artifact_id].metadata_json, dict)
-        and "copied_speech_provenance" in artifacts[take.artifact_id].metadata_json]
+        and "copied_speech_provenance" in artifacts[take.artifact_id].metadata_json
+    ]
     copied_segments = {}
     copied_wrappers = {}
     owner = None
     if copied_candidates:
-        owner, copied_segments = copied_evidence_context(
-            session, session_id, copied_candidates
-        )
+        owner, copied_segments = copied_evidence_context(session, session_id, copied_candidates)
     result = {}
     for segment_id, selected in recorded.items():
         take = takes.get(selected["id"])
@@ -222,16 +233,24 @@ def _recorded_snapshots(session, session_id, recorded):
             if segment_id in result:
                 break
             artifact = artifacts.get(take.artifact_id)
-            if (take.generation_run_id is None and artifact is not None
-                    and isinstance(artifact.metadata_json, dict)
-                    and "copied_speech_provenance" in artifact.metadata_json):
-                copied = _copied_recording(take, artifact, owner, copied_segments.get(take.generation_segment_id), copied_wrappers)
+            if (
+                take.generation_run_id is None
+                and artifact is not None
+                and isinstance(artifact.metadata_json, dict)
+                and "copied_speech_provenance" in artifact.metadata_json
+            ):
+                copied = _copied_recording(
+                    take,
+                    artifact,
+                    owner,
+                    copied_segments.get(take.generation_segment_id),
+                    copied_wrappers,
+                )
                 if copied is not None:
                     result[segment_id] = copied
                     break
             take = takes.get(take.parent_take_id)
     return result
-
 
 
 def copied_recording_entry(take, artifact, owner, segment, wrappers):
@@ -241,18 +260,26 @@ def copied_recording_entry(take, artifact, owner, segment, wrappers):
     owned, finite evidence: no secret, no unowned artifact, no forged text.
     Returns ``(snapshot, entry)`` or None when the evidence does not stand.
     """
-    if (artifact is None or take.generation_run_id is not None or artifact.kind != "audio"
-            or artifact.role != "generation_take" or artifact.state != "current"):
+    if (
+        artifact is None
+        or take.generation_run_id is not None
+        or artifact.kind != "audio"
+        or artifact.role != "generation_take"
+        or artifact.state != "current"
+    ):
         return None
     from .recorded_speech_contracts import (
         PROVENANCE_KEY,
         validate_recorded_snapshot,
         validate_speech_provenance,
     )
+
     metadata = artifact.metadata_json
     if not isinstance(metadata, dict) or PROVENANCE_KEY not in metadata:
         return None
-    if owner is None or (artifact.workspace_id, artifact.project_id, artifact.session_id) != tuple(owner):
+    if owner is None or (artifact.workspace_id, artifact.project_id, artifact.session_id) != tuple(
+        owner
+    ):
         return None
     try:
         if artifact.id not in wrappers:
@@ -273,9 +300,13 @@ def copied_recording_entry(take, artifact, owner, segment, wrappers):
         snapshot = wrapper["segments"].get(identifier)
         if segment is None:
             return None
-        snapshot = validate_recorded_snapshot(snapshot, segment_id=identifier,
-            revision_id=segment.plan_revision_id, text=segment.optimized_text or segment.text,
-            allow_saved_selections=wrapper["version"] == 2)
+        snapshot = validate_recorded_snapshot(
+            snapshot,
+            segment_id=identifier,
+            revision_id=segment.plan_revision_id,
+            text=segment.optimized_text or segment.text,
+            allow_saved_selections=wrapper["version"] == 2,
+        )
         frozen = snapshot["generation_control_snapshot"]
         if frozen is None:
             return None
@@ -402,7 +433,15 @@ def _scopes(segment, entry, controls, validated=None):
 
 
 def _effective(
-    session, context, binding, base, *, frozen=None, slot_key=None, session_id=None, as_live=False,
+    session,
+    context,
+    binding,
+    base,
+    *,
+    frozen=None,
+    slot_key=None,
+    session_id=None,
+    as_live=False,
 ):
     """Fingerprint one effective voice; ``as_live`` words a run's own copy as the
     library voice it was captured from, or gives "" when it has no such record."""
@@ -415,24 +454,44 @@ def _effective(
                 raise ValueError("The recorded cast assignment is absent from its run snapshot.")
             if frozen is None and session_id is not None:
                 resolved = resolve_project_cast_binding(
-                    session, session_id, binding, base, slot_key, context._service_config_cache,
-                    _proofs=context._retained_proofs, _registry=context._registry,
+                    session,
+                    session_id,
+                    binding,
+                    base,
+                    slot_key,
+                    context._service_config_cache,
+                    _proofs=context._retained_proofs,
+                    _registry=context._registry,
                 )
             if resolved is None:
                 resolved = resolve_binding(
-                    session, binding, base, context._service_config_cache, context._registry,
+                    session,
+                    binding,
+                    base,
+                    context._service_config_cache,
+                    context._registry,
                     workspace_id=context.workspace_id,
                 )
         if PROJECT_SPEECH_INPUT_KEY in resolved or PROJECT_SPEECH_BINDING_KEY in resolved:
             if session_id is None:
                 raise ValueError("The recorded cast reference has no project owner.")
             resolved = validate_retained_cast_resolution(
-                session, session_id, binding, base, resolved, context._service_config_cache,
-                _proofs=context._retained_proofs, _registry=context._registry,
+                session,
+                session_id,
+                binding,
+                base,
+                resolved,
+                context._service_config_cache,
+                _proofs=context._retained_proofs,
+                _registry=context._registry,
             )
         key = cast_resolution_key(binding, slot_key, schema_version=version)
         settings = apply_resolved_binding(
-            binding, base, {key: resolved}, slot_key=slot_key, schema_version=version,
+            binding,
+            base,
+            {key: resolved},
+            slot_key=slot_key,
+            schema_version=version,
             _service_config_cache=context._service_config_cache,
         )
     else:
@@ -661,7 +720,9 @@ def prepare_recast(
                 baseline if baseline else ({}, {}, None, None, None)
             )
             old_frozen = old_snapshot.get("generation_control_snapshot") or {}
-            old_segment_frozen = segment_cast_snapshot(old_frozen, recorded_segment_id or segment.id)
+            old_segment_frozen = segment_cast_snapshot(
+                old_frozen, recorded_segment_id or segment.id
+            )
             old_controls = old_entry.get("controls", old_frozen.get("controls"))
             old_base = performance_runtime_settings(old_snapshot)
             old_base_voice = (old_controls or {}).get("_base_voice_settings") or {}
@@ -738,8 +799,13 @@ def prepare_recast(
                         stable_hash(old_base_voice),
                     )
                     recorded_effective = partial(
-                        _effective, session, context, old_binding, old_base,
-                        frozen=old_segment_frozen, slot_key=old_slot_key,
+                        _effective,
+                        session,
+                        context,
+                        old_binding,
+                        old_base,
+                        frozen=old_segment_frozen,
+                        slot_key=old_slot_key,
                         session_id=session_id,
                     )
                     old_fp = recorded_fingerprints(recorded_voice, recorded_effective)
@@ -747,7 +813,8 @@ def prepare_recast(
                     # from are one voice, though their fingerprints differ.
                     same_voice = old_fp == new_fp or (
                         PROJECT_SPEECH_SOURCE_KEY in (recorded_resolution or old_base)
-                        and new_fp == recorded_fingerprints(
+                        and new_fp
+                        == recorded_fingerprints(
                             (*recorded_voice, "as-live"),
                             partial(recorded_effective, as_live=True),
                         )
@@ -863,7 +930,9 @@ def prepare_recast(
                             else None
                         )
                         recorded_resolution = (
-                            lookup_cast_resolution(old_segment_frozen, historical_binding, assignment["slot_key"])
+                            lookup_cast_resolution(
+                                old_segment_frozen, historical_binding, assignment["slot_key"]
+                            )
                             if not is_selected and historical_binding is not None
                             else None
                         ) or {}
@@ -874,15 +943,27 @@ def prepare_recast(
                         ):
                             assert historical_binding is not None
                             retained_resolution = validate_retained_cast_resolution(
-                                session, session_id, historical_binding, old_base, recorded_resolution,
+                                session,
+                                session_id,
+                                historical_binding,
+                                old_base,
+                                recorded_resolution,
                                 context._service_config_cache,
                             )
-                        elif not is_selected and binding is None and retained_generation_input(old_base) is not None:
+                        elif (
+                            not is_selected
+                            and binding is None
+                            and retained_generation_input(old_base) is not None
+                        ):
                             fallback = _base_binding(old_base)
                             retained_resolution = _retained_fallback_resolution(old_base, fallback)
                             assert retained_resolution is not None
                             retained_resolution = validate_retained_cast_resolution(
-                                session, session_id, fallback, old_base, retained_resolution,
+                                session,
+                                session_id,
+                                fallback,
+                                old_base,
+                                retained_resolution,
                                 context._service_config_cache,
                             )
                         if (
@@ -936,14 +1017,18 @@ def prepare_recast(
                         assignment = _assignment_for_scope(scoped_controls, scope)
                         binding = assignment["binding"]
                         if binding is None:
-                            raise ValueError("The preserved speaker reference has no explicit cast assignment.")
+                            raise ValueError(
+                                "The preserved speaker reference has no explicit cast assignment."
+                            )
                         resolution = {
                             **deepcopy(retained_resolution),
                             PROJECT_SPEECH_SELECTOR_KEY: _binding_key(binding),
                         }
                         key = cast_resolution_key(binding, assignment["slot_key"], schema_version=2)
                         if key in carried and carried[key] != resolution:
-                            raise ValueError("The preserved cast scope has conflicting recorded references.")
+                            raise ValueError(
+                                "The preserved cast scope has conflicting recorded references."
+                            )
                         carried[key] = resolution
                     if carried:
                         scoped_controls["_retained_cast_resolutions"] = carried

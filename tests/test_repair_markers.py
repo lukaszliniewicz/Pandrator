@@ -53,7 +53,5 @@ def test_generation_run_history_still_exposes_the_names_it_always_exported():
 
 def test_the_marker_module_imports_nothing_from_the_application():
     source = inspect.getsource(repair_markers)
-    imports = [
-        line for line in source.splitlines() if line.startswith(("import ", "from "))
-    ]
+    imports = [line for line in source.splitlines() if line.startswith(("import ", "from "))]
     assert imports == ["from __future__ import annotations"]

@@ -68,7 +68,9 @@ def _executable(name: str) -> str:
 
 
 def probe_soundtrack_media(
-    path: Path, *, before_io: Callable[[], None] | None = None,
+    path: Path,
+    *,
+    before_io: Callable[[], None] | None = None,
     progress: Callable[[float | None, str | None], None] | None = None,
     detail: str = "Measuring the loudness",
 ) -> dict[str, Any]:
@@ -227,7 +229,9 @@ def resolve_video_tail_extension_ms(
 
 
 def run_audio_command(
-    command: list[str], cancel_event: threading.Event, *,
+    command: list[str],
+    cancel_event: threading.Event,
+    *,
     before_io: Callable[[], None] | None = None,
 ) -> str:
     """Run one cancellable FFmpeg audio command and return what it logged."""
@@ -262,7 +266,9 @@ def run_audio_command(
 
 
 def measure_audio_levels(
-    path: Path, cancel_event: threading.Event, *,
+    path: Path,
+    cancel_event: threading.Event,
+    *,
     before_io: Callable[[], None] | None = None,
 ) -> dict[str, float]:
     """True peak and integrated loudness of the first audio stream.
@@ -275,15 +281,28 @@ def measure_audio_levels(
     try:
         log = run_audio_command(
             [
-                _executable("ffmpeg"), "-nostdin", "-hide_banner", "-nostats",
-                *LOCAL_MEDIA_INPUT_OPTIONS, "-i", str(path),
-                "-map", "0:a:0", "-vn", "-sn", "-dn",
+                _executable("ffmpeg"),
+                "-nostdin",
+                "-hide_banner",
+                "-nostats",
+                *LOCAL_MEDIA_INPUT_OPTIONS,
+                "-i",
+                str(path),
+                "-map",
+                "0:a:0",
+                "-vn",
+                "-sn",
+                "-dn",
                 # framelog=verbose keeps the per-frame lines out of the log.
-                "-af", "ebur128=peak=true:framelog=verbose", "-f", "null", "-",
+                "-af",
+                "ebur128=peak=true:framelog=verbose",
+                "-f",
+                "null",
+                "-",
             ],
             cancel_event,
         )
-        summary = log[log.rindex("Summary:"):]
+        summary = log[log.rindex("Summary:") :]
         loudness = re.search(r"I:\s*(-?[\d.]+) LUFS", summary)
         peak = re.search(r"Peak:\s*(-?[\d.]+) dBFS", summary)
         if loudness is None or peak is None:
@@ -300,7 +319,9 @@ def measure_audio_levels(
 
 
 def finish_peak_levels(
-    path: Path, cancel_event: threading.Event, *,
+    path: Path,
+    cancel_event: threading.Event,
+    *,
     encode_again: Callable[[Path, float], None] | None = None,
     before_io: Callable[[], None] | None = None,
 ) -> dict[str, float]:
@@ -358,15 +379,17 @@ def ensure_soundtrack_master(
     if audio_mode in {"mixed", "source"} and source_path is None:
         raise ValueError("This soundtrack needs an associated original recording.")
     if audio_mode in {"mixed", "dubbed"} and speech_path is None:
-        raise ValueError(
-            "Assemble the selected generated speech before exporting its soundtrack."
-        )
-    reference = probe_soundtrack_media(
-        source_path, progress=step, **output_io_options(handler)
-    ) if source_path is not None else None
-    generated = probe_soundtrack_media(
-        speech_path, progress=step, **output_io_options(handler)
-    ) if speech_path is not None else None
+        raise ValueError("Assemble the selected generated speech before exporting its soundtrack.")
+    reference = (
+        probe_soundtrack_media(source_path, progress=step, **output_io_options(handler))
+        if source_path is not None
+        else None
+    )
+    generated = (
+        probe_soundtrack_media(speech_path, progress=step, **output_io_options(handler))
+        if speech_path is not None
+        else None
+    )
     generated_duration = generated["duration"] if generated is not None else 0
     if audio_mode in {"mixed", "source"}:
         if reference is None:
@@ -376,16 +399,13 @@ def ensure_soundtrack_master(
                 "The original recording has no audio stream. Choose voiceover-only audio."
             )
     match_reference = (
-        bool(settings.get("audio_match_source_duration", True))
-        and reference is not None
+        bool(settings.get("audio_match_source_duration", True)) and reference is not None
     )
     tail_extension_ms = int(tail_extension_ms or 0)
     if tail_extension_ms < 0:
         raise ValueError("tail_extension_ms must not be negative.")
     reference_duration = (
-        reference.get("video_duration") or reference["duration"]
-        if reference is not None
-        else 0
+        reference.get("video_duration") or reference["duration"] if reference is not None else 0
     )
     if (
         match_reference
@@ -445,11 +465,7 @@ def ensure_soundtrack_master(
         "sample_rate": SAMPLE_RATE,
         "match_reference": match_reference,
         "tail_extension_ms": tail_extension_ms,
-        "mix": (
-            {key: settings.get(key) for key in MIX_KEYS}
-            if audio_mode == "mixed"
-            else {}
-        ),
+        "mix": ({key: settings.get(key) for key in MIX_KEYS} if audio_mode == "mixed" else {}),
     }
     if audio_mode == "source" or (
         audio_mode == "mixed" and source_path is not None and needs_picture_in_use(source_path)
@@ -471,24 +487,31 @@ def ensure_soundtrack_master(
             .order_by(Artifact.created_at.desc())
             .limit(1)
         )
-        if (
-            cached is not None
-            and handler.paths.managed_path(cached.relative_path).is_file()
-        ):
+        if cached is not None and handler.paths.managed_path(cached.relative_path).is_file():
             session.expunge(cached)
             return cached
     from .output_storage import estimated_pcm_bytes, reserve_output_space
 
-    destination = (
-        handler._operation_dir(session_id, "soundtracks") / f"soundtrack-{new_id()}.wav"
-    )
+    destination = handler._operation_dir(session_id, "soundtracks") / f"soundtrack-{new_id()}.wav"
     check_output_io(handler)
-    reserve_output_space(handler, destination.parent, estimated_pcm_bytes(samples * 1000 / SAMPLE_RATE),
-                         label="soundtrack", preserve_existing=True)
+    reserve_output_space(
+        handler,
+        destination.parent,
+        estimated_pcm_bytes(samples * 1000 / SAMPLE_RATE),
+        label="soundtrack",
+        preserve_existing=True,
+    )
     temporary = destination.with_name(f".{destination.stem}.partial.wav")
     command = [_executable("ffmpeg"), "-nostdin", "-v", "error", "-y"]
     if audio_mode == "mixed":
-        command += [*LOCAL_MEDIA_INPUT_OPTIONS, "-i", str(source_path), *LOCAL_MEDIA_INPUT_OPTIONS, "-i", str(speech_path)]
+        command += [
+            *LOCAL_MEDIA_INPUT_OPTIONS,
+            "-i",
+            str(source_path),
+            *LOCAL_MEDIA_INPUT_OPTIONS,
+            "-i",
+            str(speech_path),
+        ]
         graph = build_mix_filter_complex(
             source_gain_db=settings.get("mix_source_gain_db", 0.0),
             voice_gain_db=settings.get("mix_voice_gain_db", 0.0),
@@ -504,7 +527,11 @@ def ensure_soundtrack_master(
         )
         graph += f";[mixed]aresample={SAMPLE_RATE},apad,atrim=end_sample={samples}[soundtrack]"
     else:
-        command += [*LOCAL_MEDIA_INPUT_OPTIONS, "-i", str(source_path if audio_mode == "source" else speech_path)]
+        command += [
+            *LOCAL_MEDIA_INPUT_OPTIONS,
+            "-i",
+            str(source_path if audio_mode == "source" else speech_path),
+        ]
         graph = f"[0:a:0]aresample={SAMPLE_RATE},apad,atrim=end_sample={samples}[soundtrack]"
         if audio_mode == "source":
             graph = (
@@ -526,8 +553,11 @@ def ensure_soundtrack_master(
         "-c:a",
         "pcm_s24le",
         str(temporary),
-        *(timeline_video_null_output(source_path)
-          if source_path is not None and audio_mode != "dubbed" else []),
+        *(
+            timeline_video_null_output(source_path)
+            if source_path is not None and audio_mode != "dubbed"
+            else []
+        ),
     ]
     try:
         if step is not None:
@@ -539,7 +569,8 @@ def ensure_soundtrack_master(
         if cancel_event.is_set():
             raise InterruptedError("Soundtrack export cancelled.")
         temporary.replace(destination)
-        return publish_output(handler,
+        return publish_output(
+            handler,
             destination,
             kind="audio",
             role="soundtrack_master",
@@ -552,7 +583,9 @@ def ensure_soundtrack_master(
                 "duration_ms": samples * 1000 / SAMPLE_RATE,
                 "tail_extension_ms": tail_extension_ms,
                 "language": (
-                    (speech.metadata_json or {}).get("speech_language") if speech is not None else None
+                    (speech.metadata_json or {}).get("speech_language")
+                    if speech is not None
+                    else None
                 )
                 or settings.get("target_language")
                 or settings.get("language"),
@@ -561,8 +594,11 @@ def ensure_soundtrack_master(
                 # takes the speech's lineage or none, never the recording's.
                 **output_lineage_metadata(
                     handler,
-                    [speech.id] if speech is not None
-                    else [source.id] if source is not None else [],
+                    [speech.id]
+                    if speech is not None
+                    else [source.id]
+                    if source is not None
+                    else [],
                 ),
             },
         )
@@ -590,18 +626,13 @@ def export_soundtrack_file(
         bitrate = str(
             settings.get("bitrate") or ("320k" if format_name == "mp3" else "160k")
         ).lower()
-        if (
-            not re.fullmatch(r"[1-9][0-9]{0,2}k", bitrate)
-            or not 8 <= int(bitrate[:-1]) <= 512
-        ):
+        if not re.fullmatch(r"[1-9][0-9]{0,2}k", bitrate) or not 8 <= int(bitrate[:-1]) <= 512:
             raise ValueError("Audio bitrate must be between 8k and 512k.")
         codecs[format_name][-1] = bitrate
     if format_name not in codecs:
         raise ValueError("Audio-only export supports WAV, FLAC, MP3 or Opus.")
     destination = destination.with_suffix("." + format_name)
-    temporary = destination.with_name(
-        f".{destination.stem}-{new_id()}.partial.{format_name}"
-    )
+    temporary = destination.with_name(f".{destination.stem}-{new_id()}.partial.{format_name}")
     metadata = dict(master.metadata_json or {})
     from .output_storage import reserve_output_space
 
@@ -616,7 +647,10 @@ def export_soundtrack_file(
     audio_language_origin = (
         "generated_text" if spoken else "soundtrack_master" if audio_language else "none"
     )
-    if not audio_language and (metadata.get("soundtrack") or {}).get("audio_mode") in {"dubbed", "mixed"}:
+    if not audio_language and (metadata.get("soundtrack") or {}).get("audio_mode") in {
+        "dubbed",
+        "mixed",
+    }:
         # A translation branch keeps the speech language on the session record,
         # so the master's settings-derived tag is often empty there.
         from .export_subtitles import speech_track_language
@@ -663,8 +697,13 @@ def export_soundtrack_file(
     check_output_io(handler)
     # Encoded audio may be slightly larger than PCM for very short inputs;
     # a second complete input-size allowance covers supported output formats.
-    reserve_output_space(handler, destination.parent, 2 * source_path.stat().st_size + 65536,
-                         label="audio export", preserve_existing=True)
+    reserve_output_space(
+        handler,
+        destination.parent,
+        2 * source_path.stat().st_size + 65536,
+        label="audio export",
+        preserve_existing=True,
+    )
     try:
         if format_name == "wav" and not needs_limit:
             if cancel_event.is_set():
@@ -673,20 +712,31 @@ def export_soundtrack_file(
             shutil.copyfile(source_path, temporary)
         else:
             encode(temporary, limit=needs_limit)
-        with heartbeat_progress(step, "Measuring the loudness", ceiling=0.98) if step is not None else nullcontext():
-            levels = finish_peak_levels(
-                temporary, cancel_event,
-                encode_again=(
-                    (lambda target, gain_db: encode(target, limit=True, gain_db=gain_db))
-                    if format_name in {"mp3", "opus"} else None
-                ),
-                **output_io_options(handler),
-            ) if finished else {}
+        with (
+            heartbeat_progress(step, "Measuring the loudness", ceiling=0.98)
+            if step is not None
+            else nullcontext()
+        ):
+            levels = (
+                finish_peak_levels(
+                    temporary,
+                    cancel_event,
+                    encode_again=(
+                        (lambda target, gain_db: encode(target, limit=True, gain_db=gain_db))
+                        if format_name in {"mp3", "opus"}
+                        else None
+                    ),
+                    **output_io_options(handler),
+                )
+                if finished
+                else {}
+            )
         if cancel_event.is_set():
             raise InterruptedError("Soundtrack export cancelled.")
         temporary.replace(destination)
         mode = metadata.get("soundtrack", {}).get("audio_mode", "dubbed")
-        return publish_output(handler,
+        return publish_output(
+            handler,
             destination,
             kind="export",
             role=f"export_{mode}_audio",

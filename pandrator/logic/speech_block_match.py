@@ -173,9 +173,7 @@ def match_blocks(old: Sequence[str], new: Sequence[str]) -> list[BlockMatch]:
     b_bound_at = {offset: position for position, offset in enumerate(b_bounds)}
     shared = {(0, 0), (len(old_at), len(new_at))}
     for start, other_start, length in stretches:
-        for position in range(
-            bisect_left(a_bounds, start), bisect_right(a_bounds, start + length)
-        ):
+        for position in range(bisect_left(a_bounds, start), bisect_right(a_bounds, start + length)):
             other = b_bound_at.get(a_bounds[position] - start + other_start)
             if other is not None:
                 shared.add((position, other))

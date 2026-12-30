@@ -22,9 +22,7 @@ from .models import GenerationPlanRevision, GenerationRun
 
 # A run in one of these states left blocks of its plan without audio, or is
 # stopping and will.
-_INTERRUPTED = frozenset(
-    {"pausing", "paused", "cancel_requested", "canceled", "failed", "partial"}
-)
+_INTERRUPTED = frozenset({"pausing", "paused", "cancel_requested", "canceled", "failed", "partial"})
 # As far as a replayed settings source is followed (``workspace``).
 _MAX_ANCESTORS = 50
 
@@ -44,9 +42,7 @@ def _plan_history(session: Session, revision_id: str) -> set[str]:
     return seen
 
 
-def interrupted_run_to_complete(
-    session: Session, session_id: str, revision_id: str
-) -> str | None:
+def interrupted_run_to_complete(session: Session, session_id: str, revision_id: str) -> str | None:
     """The interrupted whole-plan run that voicing the missing blocks completes.
 
     The newest run of the whole plan decides, and so does one that was itself

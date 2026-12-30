@@ -130,10 +130,7 @@ def table_counts(case):
         m.Artifact,
     )
     with case.database.snapshot_session() as session:
-        return [
-            session.scalar(select(func.count()).select_from(table))
-            for table in tables
-        ]
+        return [session.scalar(select(func.count()).select_from(table)) for table in tables]
 
 
 def test_sample_speaks_wav_with_the_narration_request_and_stores_nothing(case):
@@ -236,18 +233,14 @@ def test_sample_refuses_401_and_hides_the_key(case, caplog, content_type, body):
         with sample_server(responder) as (server, seen, _stop):
             response = case.client.post(
                 SAMPLE_PATH,
-                json=sample_body(
-                    f"http://127.0.0.1:{server.server_port}", api_key=SECRET
-                ),
+                json=sample_body(f"http://127.0.0.1:{server.server_port}", api_key=SECRET),
                 headers={"X-CSRF-Token": case.csrf},
             )
 
     assert response.status_code == 502
     payload = response.get_json()
     assert payload["error"]["code"] == "speech_sample_failed"
-    assert payload["error"]["message"] == (
-        "The service answered 401: invalid key [REDACTED]"
-    )
+    assert payload["error"]["message"] == ("The service answered 401: invalid key [REDACTED]")
     assert SECRET not in response.get_data(as_text=True)
     assert SECRET not in caplog.text
     assert len(seen) == 1
@@ -480,10 +473,7 @@ def test_sample_never_takes_googles_own_route(case, monkeypatch):
     )
 
     assert response.status_code == 502
-    assert (
-        "Gemini is a service of its own in the list"
-        in response.get_json()["error"]["message"]
-    )
+    assert "Gemini is a service of its own in the list" in response.get_json()["error"]["message"]
     assert calls == []
 
 

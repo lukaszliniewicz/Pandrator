@@ -51,9 +51,7 @@ def _stable_hash(value: Any) -> str:
 
 def resolve_mode(*, stale_only: bool = False, missing_only: bool = False) -> str:
     if stale_only and missing_only:
-        raise ValueError(
-            "Stale-only and missing-only generation are mutually exclusive."
-        )
+        raise ValueError("Stale-only and missing-only generation are mutually exclusive.")
     if missing_only:
         return "missing"
     if stale_only:
@@ -77,11 +75,7 @@ def stored_identity_fingerprint(artifact_metadata: Any) -> str:
     """
     from .generation_audio_identity import IDENTITY_KEY
 
-    actual = (
-        artifact_metadata.get(IDENTITY_KEY)
-        if isinstance(artifact_metadata, dict)
-        else None
-    )
+    actual = artifact_metadata.get(IDENTITY_KEY) if isinstance(artifact_metadata, dict) else None
     if not isinstance(actual, dict):
         return "none"
     return _stable_hash(actual)
@@ -115,8 +109,7 @@ def collect_row_state(session: Any, bound_revision_id: str | None) -> dict[str, 
         )
     )
     segments: dict[str, dict[str, Any]] = {
-        row[0]: {"ordinal": row[1], "status": row[2], "revision": row[3]}
-        for row in segment_rows
+        row[0]: {"ordinal": row[1], "status": row[2], "revision": row[3]} for row in segment_rows
     }
     actives: dict[str, list[dict[str, Any]]] = {}
     segment_ids = list(segments)
@@ -150,21 +143,14 @@ def collect_row_state(session: Any, bound_revision_id: str | None) -> dict[str, 
         takes.sort(key=lambda item: item["id"])
     artifacts: dict[str, dict[str, Any]] = {}
     artifact_ids = list(
-        {
-            take["artifact_id"]
-            for takes in actives.values()
-            for take in takes
-            if take["artifact_id"]
-        }
+        {take["artifact_id"] for takes in actives.values() for take in takes if take["artifact_id"]}
     )
     for offset in range(0, len(artifact_ids), 500):
         chunk = artifact_ids[offset : offset + 500]
         if not chunk:
             continue
         for row in session.execute(
-            select(Artifact.id, Artifact.state, Artifact.content_hash).where(
-                Artifact.id.in_(chunk)
-            )
+            select(Artifact.id, Artifact.state, Artifact.content_hash).where(Artifact.id.in_(chunk))
         ):
             artifacts[row[0]] = {"state": row[1], "content_hash": row[2]}
     active_runs = [
@@ -215,9 +201,7 @@ def _resolve_takes(
     for segment_id, takes in state["actives"].items():
         if segment_id not in state["segments"] or not takes:
             continue
-        latest_by_id[segment_id] = max(
-            takes, key=lambda item: (item["created_at"], item["id"])
-        )
+        latest_by_id[segment_id] = max(takes, key=lambda item: (item["created_at"], item["id"]))
         available = [
             item
             for item in takes
@@ -273,9 +257,7 @@ def recorded_with_other_settings(
     from .models import Artifact, AudioTake
 
     stopped = _expected_by_stopped_run(session, stopped_run_id)
-    pending, asked_at = _still_to_record(
-        session, stopped_run_id, set(preserve_take_ids)
-    )
+    pending, asked_at = _still_to_record(session, stopped_run_id, set(preserve_take_ids))
     segment_by_take = {take_id: block for block, take_id in preserve_take_ids.items()}
     take_ids = list(segment_by_take)
     changed: set[str] = set()
@@ -378,8 +360,7 @@ def _expected_by_stopped_run(session: Any, run_id: str) -> list[dict[str, Any]]:
                     GenerationRun.id == run_id,
                     and_(
                         GenerationRun.output_generation_run_id == run_id,
-                        snapshot["generation_selection_scope"].as_string()
-                        == "completion",
+                        snapshot["generation_selection_scope"].as_string() == "completion",
                     ),
                 )
             )
@@ -474,9 +455,7 @@ def compute_selection(
             chunk = take_ids[offset : offset + 500]
             if not chunk:
                 continue
-            for take in session.scalars(
-                select(AudioTake).where(AudioTake.id.in_(chunk))
-            ):
+            for take in session.scalars(select(AudioTake).where(AudioTake.id.in_(chunk))):
                 orm_takes[take.id] = take
         artifact_ids = list(state["artifacts"])
         orm_artifacts: dict[str, Any] = {}
@@ -484,9 +463,7 @@ def compute_selection(
             chunk = artifact_ids[offset : offset + 500]
             if not chunk:
                 continue
-            for artifact in session.scalars(
-                select(Artifact).where(Artifact.id.in_(chunk))
-            ):
+            for artifact in session.scalars(select(Artifact).where(Artifact.id.in_(chunk))):
                 orm_artifacts[artifact.id] = artifact
         for segment_id in state["segments"]:
             segment = orm_segments.get(segment_id)
@@ -499,9 +476,7 @@ def compute_selection(
                 expected = context.for_segment(segment)
             else:
                 if beyond is None:
-                    beyond = AudioIdentityContext(
-                        session, settings_beyond_scope(resolved_snapshot)
-                    )
+                    beyond = AudioIdentityContext(session, settings_beyond_scope(resolved_snapshot))
                 expected = beyond.for_segment(segment)
             expected_fp_by_id[segment_id] = _stable_hash(expected)
             orm_take = orm_takes.get(candidate["id"]) if candidate else None
@@ -552,9 +527,7 @@ def compute_selection(
             candidate["status"] if candidate is not None else None,
             candidate["artifact_id"] if candidate is not None else None,
             candidate_artifact["state"] if candidate_artifact is not None else None,
-            candidate_artifact["content_hash"]
-            if candidate_artifact is not None
-            else None,
+            candidate_artifact["content_hash"] if candidate_artifact is not None else None,
             latest["id"] if latest is not None else None,
             latest["status"] if latest is not None else None,
             latest["artifact_id"] if latest is not None else None,
@@ -590,9 +563,7 @@ def compute_selection(
             elif meta["status"] != "completed" or not has_completed_audio:
                 reasons["edited_or_failed"] += 1
             else:
-                reasons[
-                    _REUSE_TO_REASON.get(reuse_by_id[segment_id], "identity_unknown")
-                ] += 1
+                reasons[_REUSE_TO_REASON.get(reuse_by_id[segment_id], "identity_unknown")] += 1
         elif has_completed_audio and candidate is not None:
             preserve_take_ids[segment_id] = candidate["id"]
 
@@ -628,8 +599,7 @@ def compute_selection(
         "generate_segment_ids": generate_ids,
         "preserve_take_ids": preserve_take_ids,
         "preserve_identity_fingerprints": {
-            block_id: actual_fp_by_id[block_id]
-            for block_id in preserve_take_ids
+            block_id: actual_fp_by_id[block_id] for block_id in preserve_take_ids
         }
         if mode == "stale"
         else {},

@@ -34,8 +34,7 @@ def upgrade() -> None:
         op.create_index("ix_jobs_available_at", "jobs", ["available_at"])
 
     resource_columns = {
-        column["name"]
-        for column in sa.inspect(connection).get_columns("resource_claims")
+        column["name"] for column in sa.inspect(connection).get_columns("resource_claims")
     }
     if "lease_generation" not in resource_columns:
         with op.batch_alter_table("resource_claims") as batch:
@@ -52,8 +51,7 @@ def upgrade() -> None:
 def downgrade() -> None:
     connection = op.get_bind()
     resource_columns = {
-        column["name"]
-        for column in sa.inspect(connection).get_columns("resource_claims")
+        column["name"] for column in sa.inspect(connection).get_columns("resource_claims")
     }
     if "lease_generation" in resource_columns:
         with op.batch_alter_table("resource_claims") as batch:

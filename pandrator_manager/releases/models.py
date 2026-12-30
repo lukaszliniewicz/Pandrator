@@ -101,9 +101,7 @@ class ReleasePayload(StrictModel):
             self.key_rotation is not None
             and self.key_rotation.activates_at_sequence <= self.sequence
         ):
-            raise ValueError(
-                "Rotated keys must activate after the authorizing release."
-            )
+            raise ValueError("Rotated keys must activate after the authorizing release.")
         return self
 
 
@@ -169,7 +167,5 @@ class ReleaseBundleMetadata(StrictModel):
     @model_validator(mode="after")
     def validate_runtime_kind(self) -> "ReleaseBundleMetadata":
         if self.product == "pandrator" and self.runtime_kind != "python":
-            raise ValueError(
-                "Pandrator application bundles require a Python runtime."
-            )
+            raise ValueError("Pandrator application bundles require a Python runtime.")
         return self

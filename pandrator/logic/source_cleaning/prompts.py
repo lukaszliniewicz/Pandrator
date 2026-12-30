@@ -9,6 +9,7 @@ from .selectors import selector_supported_keys
 # Public API
 # ---------------------------------------------------------------------------
 
+
 def build_system_prompt(remove_footnotes: bool = False, phase_name: str = "metadata") -> str:
     prompt = _phase_system_prompt(remove_footnotes, phase_name)
     if phase_name == "metadata":
@@ -65,6 +66,7 @@ def build_initial_user_prompt(
 # ---------------------------------------------------------------------------
 # Phase 1 — Metadata extraction
 # ---------------------------------------------------------------------------
+
 
 def _metadata_system_prompt() -> str:
     return """
@@ -128,16 +130,21 @@ def _metadata_user_prompt(
     }
     parts = [
         "Extract metadata for this source. Use find_metadata_candidates first, "
-        "then inspect front matter as needed.\n\n" + json.dumps(summary, ensure_ascii=False, indent=2)
+        "then inspect front matter as needed.\n\n"
+        + json.dumps(summary, ensure_ascii=False, indent=2)
     ]
     if previous_phase_summaries:
-        parts.append("\nPrevious phases:\n" + json.dumps(previous_phase_summaries, ensure_ascii=False, indent=2))
+        parts.append(
+            "\nPrevious phases:\n"
+            + json.dumps(previous_phase_summaries, ensure_ascii=False, indent=2)
+        )
     return "\n".join(parts)
 
 
 # ---------------------------------------------------------------------------
 # Phase 2 — Navigation / TOC removal
 # ---------------------------------------------------------------------------
+
 
 def _navigation_system_prompt() -> str:
     return """
@@ -225,13 +232,17 @@ def _navigation_user_prompt(
         + json.dumps(summary, ensure_ascii=False, indent=2)
     ]
     if previous_phase_summaries:
-        parts.append("\nPrevious phases:\n" + json.dumps(previous_phase_summaries, ensure_ascii=False, indent=2))
+        parts.append(
+            "\nPrevious phases:\n"
+            + json.dumps(previous_phase_summaries, ensure_ascii=False, indent=2)
+        )
     return "\n".join(parts)
 
 
 # ---------------------------------------------------------------------------
 # Phase 3 — Boilerplate / copyright removal
 # ---------------------------------------------------------------------------
+
 
 def _boilerplate_system_prompt(remove_footnotes: bool = False) -> str:
     footnote_line = (
@@ -296,9 +307,7 @@ def _boilerplate_system_prompt(remove_footnotes: bool = False) -> str:
         '{"action":"analyze_cleanup_structure","arguments":{"max_candidates":15}}\n'
         '{"action":"search","arguments":{"query":"copyright OR rights reserved OR ISBN OR published by OR produced by OR digitized by","mode":"plain","case_sensitive":false,"max_hits":15}}\n'
         '{"action":"regex_search","arguments":{"pattern":"...","flags":"i","max_hits":20}}\n'
-        '{"action":"batch","arguments":{"commands":[...]}}'
-        + footnote_tool
-        + "\n"
+        '{"action":"batch","arguments":{"commands":[...]}}' + footnote_tool + "\n"
         "\n"
         "Finish command — only delete_range, delete_blocks, delete_by_selector are accepted:\n"
         "{\n"
@@ -360,13 +369,17 @@ def _boilerplate_user_prompt(
         + json.dumps(summary, ensure_ascii=False, indent=2)
     ]
     if previous_phase_summaries:
-        parts.append("\nPrevious phases:\n" + json.dumps(previous_phase_summaries, ensure_ascii=False, indent=2))
+        parts.append(
+            "\nPrevious phases:\n"
+            + json.dumps(previous_phase_summaries, ensure_ascii=False, indent=2)
+        )
     return "\n".join(parts)
 
 
 # ---------------------------------------------------------------------------
 # Phase 4 — Repeated element removal
 # ---------------------------------------------------------------------------
+
 
 def _repeated_elements_system_prompt() -> str:
     return """
@@ -443,13 +456,17 @@ def _repeated_elements_user_prompt(
         + json.dumps(summary, ensure_ascii=False, indent=2)
     ]
     if previous_phase_summaries:
-        parts.append("\nPrevious phases:\n" + json.dumps(previous_phase_summaries, ensure_ascii=False, indent=2))
+        parts.append(
+            "\nPrevious phases:\n"
+            + json.dumps(previous_phase_summaries, ensure_ascii=False, indent=2)
+        )
     return "\n".join(parts)
 
 
 # ---------------------------------------------------------------------------
 # Phase 5 — Chapter marking
 # ---------------------------------------------------------------------------
+
 
 def _chapter_marking_system_prompt() -> str:
     return """
@@ -553,13 +570,17 @@ def _chapter_marking_user_prompt(
         + json.dumps(summary, ensure_ascii=False, indent=2)
     ]
     if previous_phase_summaries:
-        parts.append("\nPrevious phases:\n" + json.dumps(previous_phase_summaries, ensure_ascii=False, indent=2))
+        parts.append(
+            "\nPrevious phases:\n"
+            + json.dumps(previous_phase_summaries, ensure_ascii=False, indent=2)
+        )
     return "\n".join(parts)
 
 
 # ---------------------------------------------------------------------------
 # Shared helpers
 # ---------------------------------------------------------------------------
+
 
 def _short_text(text: str, max_chars: int = 240) -> str:
     normalized = " ".join(str(text or "").split())

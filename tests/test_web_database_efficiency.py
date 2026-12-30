@@ -99,10 +99,13 @@ class WebDatabaseEfficiencyTests(unittest.TestCase):
                     workflow_kind="voiceover",
                 )
                 source_path = paths.uploads / "attached-source.srt"
-                source_path.write_text("1\n00:00:00,000 --> 00:00:01,000\nHello.\n", encoding="utf-8")
+                source_path.write_text(
+                    "1\n00:00:00,000 --> 00:00:01,000\nHello.\n", encoding="utf-8"
+                )
                 with database.session() as session:
                     source = ArtifactService(database, paths).register_in_session(
-                        session, source_path,
+                        session,
+                        source_path,
                         session_id=None,
                         kind="srt",
                         role="upload",
@@ -164,9 +167,7 @@ class WebDatabaseEfficiencyTests(unittest.TestCase):
                     adopted = adopt_subtitle_source_in_session(
                         session, ArtifactService(database, paths), record.id, source.id
                     )
-                stages = WorkflowService(database, JobQueue(database)).snapshot(
-                    record.id
-                )["stages"]
+                stages = WorkflowService(database, JobQueue(database)).snapshot(record.id)["stages"]
                 by_key = {stage["key"]: stage for stage in stages}
                 self.assertEqual("ready", by_key["translate"]["status"])
                 self.assertEqual(
@@ -270,9 +271,9 @@ class WebDatabaseEfficiencyTests(unittest.TestCase):
 
                 generation = next(
                     stage
-                    for stage in WorkflowService(database, JobQueue(database)).snapshot(
-                        record.id
-                    )["stages"]
+                    for stage in WorkflowService(database, JobQueue(database)).snapshot(record.id)[
+                        "stages"
+                    ]
                     if stage["key"] == "generate_audio"
                 )
                 self.assertEqual(newer_job.id, generation["job_id"])
@@ -503,8 +504,7 @@ class WebDatabaseEfficiencyTests(unittest.TestCase):
                 with closing(sqlite3.connect(path)) as connection:
                     return {
                         name: connection.execute(
-                            "SELECT sql FROM sqlite_master "
-                            "WHERE type = 'index' AND name = ?",
+                            "SELECT sql FROM sqlite_master WHERE type = 'index' AND name = ?",
                             (name,),
                         ).fetchone()[0]
                         for name in names
@@ -529,8 +529,7 @@ class WebDatabaseEfficiencyTests(unittest.TestCase):
                 self.assertEqual(remaining, [])
                 # An index left behind by an interrupted upgrade is accepted.
                 connection.execute(
-                    "CREATE INDEX idx_jobs_session_status_id "
-                    "ON jobs (session_id, status, id)"
+                    "CREATE INDEX idx_jobs_session_status_id ON jobs (session_id, status, id)"
                 )
                 connection.commit()
             upgrade_database(database_path)
@@ -559,8 +558,7 @@ class WebDatabaseEfficiencyTests(unittest.TestCase):
             def columns() -> dict[str, tuple]:
                 with closing(sqlite3.connect(database_path)) as connection:
                     return {
-                        row[1]: row[2:]
-                        for row in connection.execute("PRAGMA table_info(jobs)")
+                        row[1]: row[2:] for row in connection.execute("PRAGMA table_info(jobs)")
                     }
 
             self.assertNotIn("quick", columns())
@@ -638,9 +636,7 @@ class WebDatabaseEfficiencyTests(unittest.TestCase):
             with closing(sqlite3.connect(database_path)) as connection:
                 self.assertEqual(
                     SCHEMA_HEAD,
-                    connection.execute(
-                        "SELECT version_num FROM alembic_version"
-                    ).fetchone()[0],
+                    connection.execute("SELECT version_num FROM alembic_version").fetchone()[0],
                 )
             self.assertLess(elapsed, 30.0)
 

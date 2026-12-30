@@ -65,9 +65,7 @@ def _table_names(path: Path) -> set[str]:
     with closing(sqlite3.connect(path)) as connection:
         return {
             str(row[0])
-            for row in connection.execute(
-                "SELECT name FROM sqlite_master WHERE type='table'"
-            )
+            for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")
         }
 
 
@@ -90,21 +88,15 @@ def test_a_failed_migration_leaves_the_old_revision_and_the_old_release_starts(
     with monkeypatch.context() as patch:
         migrations = tmp_path / "migrations"
         shutil.copytree(database_module.MIGRATIONS, migrations)
-        (migrations / "versions" / "0101_first_step.py").write_text(
-            _FIRST, encoding="utf-8"
-        )
-        (migrations / "versions" / "0102_failing_step.py").write_text(
-            _SECOND, encoding="utf-8"
-        )
+        (migrations / "versions" / "0101_first_step.py").write_text(_FIRST, encoding="utf-8")
+        (migrations / "versions" / "0102_failing_step.py").write_text(_SECOND, encoding="utf-8")
         patch.setattr(database_module, "MIGRATIONS", migrations)
         patch.setattr(database_module, "SCHEMA_HEAD", "0102_failing_step")
         with pytest.raises(RuntimeError, match="the last step failed"):
             upgrade_database(paths.database)
 
     with closing(sqlite3.connect(paths.database)) as connection:
-        revision = connection.execute(
-            "SELECT version_num FROM alembic_version"
-        ).fetchone()
+        revision = connection.execute("SELECT version_num FROM alembic_version").fetchone()
     assert revision == (SCHEMA_HEAD,)
     tables = _table_names(paths.database)
     assert "first_upgrade_step" not in tables

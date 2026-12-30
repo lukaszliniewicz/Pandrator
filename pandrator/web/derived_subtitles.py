@@ -38,9 +38,7 @@ def passage_packet(
     rows: list[dict[str, Any]], source: Artifact, content_hash: str | None
 ) -> dict[str, Any]:
     """Build the passage packet before the writer is taken."""
-    transient = Artifact(
-        content_hash=content_hash, metadata_json={"revision_id": "pending"}
-    )
+    transient = Artifact(content_hash=content_hash, metadata_json={"revision_id": "pending"})
     attach_passages(transient, rows, source=source)
     return transient.metadata_json["logical_passages"]
 

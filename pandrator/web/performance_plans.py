@@ -133,9 +133,7 @@ Return each ID exactly once in order. You may add dialogue, speaker identities, 
 
 
 def _aware(value: datetime | None) -> datetime | None:
-    return (
-        value.replace(tzinfo=timezone.utc) if value and value.tzinfo is None else value
-    )
+    return value.replace(tzinfo=timezone.utc) if value and value.tzinfo is None else value
 
 
 def _has_active_lease(batch: m.PerformanceBatch, now: datetime) -> bool:
@@ -162,9 +160,7 @@ def _assert_same_revision(
         selected_plan
         if selected_plan is not None
         else session.scalar(
-            select(m.GenerationPlan).where(
-                m.GenerationPlan.session_id == plan.session_id
-            )
+            select(m.GenerationPlan).where(m.GenerationPlan.session_id == plan.session_id)
         )
     )
     if (
@@ -227,18 +223,12 @@ class TransientPlan:
 PlanLike = m.PerformancePlan | TransientPlan
 
 
-def _units(
-    session, plan: PlanLike, block_ids: list[str] | None = None
-) -> list[dict[str, Any]]:
+def _units(session, plan: PlanLike, block_ids: list[str] | None = None) -> list[dict[str, Any]]:
     """The plan's units, or those an unsaved preview plan holds."""
 
     if isinstance(plan, TransientPlan):
         wanted = None if block_ids is None else {str(value) for value in block_ids}
-        return [
-            unit
-            for unit in plan.units
-            if wanted is None or str(unit["id"]) in wanted
-        ]
+        return [unit for unit in plan.units if wanted is None or str(unit["id"]) in wanted]
     return performance_entries.units(session, plan, block_ids)
 
 
@@ -379,7 +369,10 @@ def _public_unit(
 
 
 def _matches_filter(
-    filter_name: str, unit: dict[str, Any], record: dict[str, Any] | None, structure: dict[str, Any] | None
+    filter_name: str,
+    unit: dict[str, Any],
+    record: dict[str, Any] | None,
+    structure: dict[str, Any] | None,
 ) -> bool:
     if filter_name == "all":
         return True
@@ -396,7 +389,8 @@ def _matches_filter(
     if filter_name == "unresolved":
         return any(
             span.get("dialogue")
-            and not span.get("speaker_id") and span.get("voice_category") == "unspecified"
+            and not span.get("speaker_id")
+            and span.get("voice_category") == "unspecified"
             for span in spans
         )
     raise ValueError(
@@ -502,13 +496,9 @@ def _block_units(
                 .order_by(m.GenerationSegment.ordinal)
             )
         )
-        context_units = {
-            item["id"]: item for item in semantic_context_units(session, revision_id)
-        }
+        context_units = {item["id"]: item for item in semantic_context_units(session, revision_id)}
     else:
-        context_units = {
-            segment.id: semantic_context_unit(segment) for segment in segments
-        }
+        context_units = {segment.id: semantic_context_unit(segment) for segment in segments}
     for segment in segments:
         spoken = segment.optimized_text or segment.text
         if not spoken.strip():
@@ -518,16 +508,19 @@ def _block_units(
                 f"Block {segment.ordinal} exceeds the bounded performance-planning input size; review its speech segmentation first."
             )
         provenance = segment.speech_block_provenance_json or {}
-        yield segment, {
-            **context_units[segment.id],
-            "ordinal": segment.ordinal,
-            "spoken_text": spoken,
-            "text_hash": content_hash(spoken),
-            "source_hash": block_hashes[segment.id],
-            "voice": segment.voice or "",
-            "paragraph_break_after": segment.paragraph_break_after,
-            "timing": {key: provenance[key] for key in _TIMING_KEYS if key in provenance},
-        }
+        yield (
+            segment,
+            {
+                **context_units[segment.id],
+                "ordinal": segment.ordinal,
+                "spoken_text": spoken,
+                "text_hash": content_hash(spoken),
+                "source_hash": block_hashes[segment.id],
+                "voice": segment.voice or "",
+                "paragraph_break_after": segment.paragraph_break_after,
+                "timing": {key: provenance[key] for key in _TIMING_KEYS if key in provenance},
+            },
+        )
 
 
 # What a plan unit records about its block, for plans made before units kept
@@ -623,9 +616,7 @@ def _draft_settings(
     return settings
 
 
-def _copy_unit(
-    unit: dict[str, Any], record: Mapping[str, Any] | None
-) -> dict[str, Any]:
+def _copy_unit(unit: dict[str, Any], record: Mapping[str, Any] | None) -> dict[str, Any]:
     """Give a fresh unit what a copy of this record holds.
 
     The unit takes the record's markup, or, for a record without markup, the
@@ -674,9 +665,7 @@ def _edited_records(
     for item in items:
         key = item["segment_id"]
         if key in seen or key not in units:
-            raise ValueError(
-                "Manual edits must name distinct segments in this speech plan."
-            )
+            raise ValueError("Manual edits must name distinct segments in this speech plan.")
         seen.add(key)
         record = _normalize_item(plan, units[key], item, automatic=False)
         if previous.get(key, {}).get("locked") and not unlock_locked:
@@ -708,9 +697,7 @@ def _holding_records(
 ) -> dict[str, dict[str, Any]]:
     """The adopted plan's records that still fit its revision's blocks."""
 
-    if signature_matches(
-        session, adopted.plan_revision_id, adopted.base_signature, live=signature
-    ):
+    if signature_matches(session, adopted.plan_revision_id, adopted.base_signature, live=signature):
         return performance_entries.annotations(session, adopted, block_ids)
     return {
         key: entry["annotation"]
@@ -763,10 +750,7 @@ def create_plan(
         raise ValueError("Speaker analysis requires XML annotation format.")
     controls = get_generation_controls(session, session_id)
     characters = controls.get("characters") or []
-    if (
-        selected is None
-        or selected.active_revision_id != request.expected_plan_revision_id
-    ):
+    if selected is None or selected.active_revision_id != request.expected_plan_revision_id:
         raise RevisionConflict(
             "Select the intended speech-plan revision before planning performance."
         )
@@ -854,10 +838,14 @@ def create_plan(
                 else _unchanged_entries(session, previous, units, source_annotations)
             )
         else:
-            source_signature, source_hashes = plan_signature_parts(session, previous.plan_revision_id)
+            source_signature, source_hashes = plan_signature_parts(
+                session, previous.plan_revision_id
+            )
             current_annotations = source_annotations
             if not signature_matches(
-                session, previous.plan_revision_id, previous.base_signature,
+                session,
+                previous.plan_revision_id,
+                previous.base_signature,
                 live=source_signature,
             ):
                 # Its own revision was edited after the plan was made: first
@@ -865,7 +853,10 @@ def create_plan(
                 source_units = [
                     unit
                     for _segment, unit in _block_units(
-                        session, previous.plan_revision_id, None, source_hashes,
+                        session,
+                        previous.plan_revision_id,
+                        None,
+                        source_hashes,
                         check_size=False,
                     )
                 ]
@@ -873,8 +864,13 @@ def create_plan(
                     session, previous, source_units, source_annotations
                 )
             from .audiobook_resegmentation import copy_unchanged_annotations
+
             all_previous = copy_unchanged_annotations(
-                session, previous, selected.active_revision_id, units, characters,
+                session,
+                previous,
+                selected.active_revision_id,
+                units,
+                characters,
                 annotations=current_annotations,
                 context_settings=_context_settings(previous),
             )
@@ -893,11 +889,7 @@ def create_plan(
         }
     elif request.mode != "manual":
         # Reanalysis keeps the adopted plan's locked choices that still hold.
-        seed = {
-            key: value
-            for key, value in adopted_entries.items()
-            if value.get("locked")
-        }
+        seed = {key: value for key, value in adopted_entries.items() if value.get("locked")}
     if adopted and annotation_format != "xml":
         _refuse_dropped_speakers(_holding_records(session, adopted, signature), seed)
     for unit in units:
@@ -918,8 +910,7 @@ def create_plan(
         adopted=adopted,
         copied_from=copied_from,
         dictionary=(characters, controls.get("revision") or 0)
-        if annotation_format == "xml"
-        or any(record_markup(value) for value in seed.values())
+        if annotation_format == "xml" or any(record_markup(value) for value in seed.values())
         else None,
     )
     plan = m.PerformancePlan(
@@ -958,9 +949,7 @@ def create_plan(
     # analysed, after a person has begun.
     for index, ids in enumerate(groups):
         session.add(
-            m.PerformanceBatch(
-                performance_plan_id=plan.id, ordinal=index, segment_ids_json=ids
-            )
+            m.PerformanceBatch(performance_plan_id=plan.id, ordinal=index, segment_ids_json=ids)
         )
     session.flush()
     return plan
@@ -994,7 +983,9 @@ def describe_plan(
         known_ids = performance_entries.unit_map(session, plan, segment_ids)
         unknown_ids = [segment_id for segment_id in segment_ids if segment_id not in known_ids]
         if unknown_ids:
-            raise ValueError("Unknown segment ID(s) in performance plan: " + ", ".join(unknown_ids[:10]))
+            raise ValueError(
+                "Unknown segment ID(s) in performance plan: " + ", ".join(unknown_ids[:10])
+            )
         selected_ids = set(segment_ids)
 
     # Counts come from the entries' columns and the batches are read once for
@@ -1006,14 +997,11 @@ def describe_plan(
         select(m.GenerationPlan).where(m.GenerationPlan.session_id == plan.session_id)
     )
     on_revision = (
-        selected_plan is not None
-        and selected_plan.active_revision_id == plan.plan_revision_id
+        selected_plan is not None and selected_plan.active_revision_id == plan.plan_revision_id
     )
     signature = plan_signature(session, plan.plan_revision_id) if on_revision else None
     try:
-        _assert_current(
-            session, plan, selected_plan=selected_plan, base_signature=signature
-        )
+        _assert_current(session, plan, selected_plan=selected_plan, base_signature=signature)
         stale = False
     except RevisionConflict:
         stale = True
@@ -1031,9 +1019,7 @@ def describe_plan(
             # The judgement reads a whole unit only for the blocks whose text
             # changed; this branch needs the counts and the first review
             # blocks, so it passes no records of its own.
-            validity = plan_validity(
-                session, plan, plan.plan_revision_id, counts_only=True
-            )
+            validity = plan_validity(session, plan, plan.plan_revision_id, counts_only=True)
             changed_count = len(validity.changed_ids)
             review_count = len(validity.review)
             review_segments = [
@@ -1096,9 +1082,7 @@ def describe_plan(
                         expected_text=str(unit["spoken_text"]),
                         characters=_characters(plan),
                     ).public()
-            public_items.append(
-                annotation_unit(unit, record_annotation(record), structure)
-            )
+            public_items.append(annotation_unit(unit, record_annotation(record), structure))
         else:
             public_items.append(_public_unit(plan, unit, record, structure))
 
@@ -1113,7 +1097,9 @@ def describe_plan(
         "version": plan.version,
         "job_id": plan.job_id,
         "job_status": job.status if job else None,
-        "settings": deepcopy(plan.settings_json) if is_full else summary_settings(plan.settings_json),
+        "settings": deepcopy(plan.settings_json)
+        if is_full
+        else summary_settings(plan.settings_json),
         "stale": stale,
         "changed_segment_count": changed_count,
         "review_segment_count": review_count,
@@ -1185,9 +1171,7 @@ def _context_settings(plan: m.PerformancePlan) -> dict[str, Any]:
     }
 
 
-def batch_prompt(
-    session, plan: m.PerformancePlan, batch: m.PerformanceBatch
-) -> dict[str, Any]:
+def batch_prompt(session, plan: m.PerformancePlan, batch: m.PerformanceBatch) -> dict[str, Any]:
     units = _unit_map(session, plan, list(batch.segment_ids_json))
     contexts = semantic_context_window(
         _units(session, plan),
@@ -1227,7 +1211,9 @@ def batch_prompt(
         "annotation_schema": PerformanceAnnotation.model_json_schema(),
         "purpose": _purpose(plan),
         "result_schema": PerformanceResult.model_json_schema(),
-        "effective_model_name": plan.settings_json.get("effective_model_name") or plan.settings_json.get("model_name") or "",
+        "effective_model_name": plan.settings_json.get("effective_model_name")
+        or plan.settings_json.get("model_name")
+        or "",
         "annotation_format": "xml" if xml_mode else "pssml",
         "workflow_kind": plan.settings_json["workflow_kind"],
         "general_direction": plan.settings_json.get("general_direction", ""),
@@ -1246,9 +1232,7 @@ def batch_prompt(
     return result
 
 
-def claim_batch(
-    session, plan: m.PerformancePlan, *, lease_seconds: int = 900
-) -> dict[str, Any]:
+def claim_batch(session, plan: m.PerformancePlan, *, lease_seconds: int = 900) -> dict[str, Any]:
     _assert_current(session, plan, editable=True)
     if not 30 <= lease_seconds <= 3600:
         raise ValueError("Lease duration must be 30–3600 seconds.")
@@ -1257,8 +1241,7 @@ def claim_batch(
         (
             b
             for b in _batches(session, plan.id)
-            if b.status == "pending"
-            or (b.status == "leased" and not _has_active_lease(b, now))
+            if b.status == "pending" or (b.status == "leased" and not _has_active_lease(b, now))
         ),
         None,
     )
@@ -1266,9 +1249,7 @@ def claim_batch(
         return {
             "plan_id": plan.id,
             "batch": None,
-            "complete": all(
-                b.status == "completed" for b in _batches(session, plan.id)
-            ),
+            "complete": all(b.status == "completed" for b in _batches(session, plan.id)),
         }
     batch.status = "leased"
     batch.lease_token = secrets.token_hex(24)
@@ -1341,9 +1322,7 @@ def submit_batch(
         raise ValueError("Delivery analysis cannot propose character identities.")
     ids = [item.segment_id for item in result.items]
     if ids != batch.segment_ids_json:
-        raise ValueError(
-            "Return every actionable segment_id exactly once, in the supplied order."
-        )
+        raise ValueError("Return every actionable segment_id exactly once, in the supplied order.")
     expires_at = _aware(batch.lease_expires_at)
     if (
         batch.status not in {"leased", "completed"}
@@ -1369,14 +1348,17 @@ def submit_batch(
                 plan, units[item.segment_id], item, automatic=True, characters=characters
             )
             annotation = record_annotation(record) or {}
-            if not plan.settings_json.get("allow_vocalizations") and any(
-                e["kind"] != "pause" for e in annotation.get("events", [])
-            ) and _annotation_format(plan) != "xml":
+            if (
+                not plan.settings_json.get("allow_vocalizations")
+                and any(e["kind"] != "pause" for e in annotation.get("events", []))
+                and _annotation_format(plan) != "xml"
+            ):
                 raise ValueError("This analysis did not authorize added vocalizations.")
             annotations[item.segment_id] = record
         digest = content_hash(
             {"annotations": annotations, "character_proposals": result.character_proposals}
-            if result.character_proposals else annotations
+            if result.character_proposals
+            else annotations
         )
         if batch.status == "completed":
             if batch.response_hash == digest:
@@ -1390,9 +1372,7 @@ def submit_batch(
         batch.status, batch.response_hash = "completed", digest
         # The plan's entries carry the accepted records from now on, and a
         # manual record is left as it is.
-        performance_entries.set_annotations(
-            session, plan, annotations, manual=False
-        )
+        performance_entries.set_annotations(session, plan, annotations, manual=False)
         if controls is not None:
             plan.settings_json = {
                 **plan.settings_json,
@@ -1419,9 +1399,7 @@ def edit_annotations(
 ) -> dict[str, Any]:
     _assert_current(session, plan, editable=True)
     if plan.version != expected_version:
-        raise RevisionConflict(
-            "Performance annotations changed. Refresh before editing."
-        )
+        raise RevisionConflict("Performance annotations changed. Refresh before editing.")
     keys = [item["segment_id"] for item in items]
     edited = _edited_records(
         session,
@@ -1472,10 +1450,7 @@ def adopt_plan(
                 "The adopted speech annotations changed after this draft was created. Create a new draft to preserve them."
             )
     batches = _batches(session, plan.id)
-    if any(
-        _has_active_lease(b, m.utcnow())
-        for b in batches
-    ):
+    if any(_has_active_lease(b, m.utcnow()) for b in batches):
         raise RevisionConflict(
             "Release active analysis leases before adopting the performance plan."
         )
@@ -1496,9 +1471,7 @@ def adopt_plan(
         # its protection and its reason included, unless the draft started
         # that block from other markup.
         holding = (
-            _holding_records(session, adopted, plan.base_signature, missing)
-            if adopted
-            else {}
+            _holding_records(session, adopted, plan.base_signature, missing) if adopted else {}
         )
         accepted: dict[str, dict[str, Any]] = {}
         legacy: list[dict[str, Any]] = []
@@ -1581,9 +1554,7 @@ def amend_adopted_plan(
         or source.plan_revision_id != revision_id
         or source.status != "adopted"
         or _annotation_format(source) != "xml"
-        or not signature_matches(
-            session, revision_id, source.base_signature, live=signature
-        )
+        or not signature_matches(session, revision_id, source.base_signature, live=signature)
     ):
         return None
     adopted = _adopted_plan(session, revision_id)
@@ -1610,9 +1581,7 @@ def amend_adopted_plan(
         and state.source_hash == block_hashes.get(block_id)
     }
     unit_blocks.update(
-        _spoken_blocks(
-            session, revision_id, [b for b in block_hashes if b not in unit_blocks]
-        )
+        _spoken_blocks(session, revision_id, [b for b in block_hashes if b not in unit_blocks])
     )
     touched = {item["segment_id"] for item in items}
     if not touched <= unit_blocks:
@@ -1679,9 +1648,7 @@ def amend_adopted_plan(
             adopted=source,
             copied_from={
                 "plan_id": source.id,
-                "copied_count": sum(
-                    state.has_record for state in entry_states.values()
-                ),
+                "copied_count": sum(state.has_record for state in entry_states.values()),
                 "skipped_count": 0,
             },
             dictionary=(controls.get("characters") or [], controls.get("revision") or 0),
@@ -1774,7 +1741,9 @@ def _derived_record(
             target.id,
             {
                 "speech_xml": xml,
-                "locked": any(entry.get("locked") is True for entry in entries if entry is not None),
+                "locked": any(
+                    entry.get("locked") is True for entry in entries if entry is not None
+                ),
                 "reason": reasons.pop() if len(reasons) == 1 else "",
             },
             characters,
@@ -1859,9 +1828,7 @@ def carry_adopted_plan(
     if source is None:
         return None
     if source_parts is None:
-        source_signature, source_hashes = plan_signature_parts(
-            session, source_revision_id
-        )
+        source_signature, source_hashes = plan_signature_parts(session, source_revision_id)
     else:
         source_signature, source_hashes = source_parts
         if os.environ.get(VERIFY_ENV) == "1" and plan_signature_parts(
@@ -1891,12 +1858,9 @@ def carry_adopted_plan(
     unmapped = sorted(block for block in kept if lineage.get(block) != [block])
     if unmapped:
         raise AssertionError(
-            "A block the new revision keeps is not carried as itself: "
-            + ", ".join(unmapped[:5])
+            "A block the new revision keeps is not carried as itself: " + ", ".join(unmapped[:5])
         )
-    entry_states = performance_entries.kept_states(
-        session, source, source_revision_id, revision_id
-    )
+    entry_states = performance_entries.kept_states(session, source, source_revision_id, revision_id)
     listed: set[str] = set()
     rewritten: set[str] = set()
     for block_id, state in entry_states.items():
@@ -1907,9 +1871,7 @@ def carry_adopted_plan(
         # this code writes: markup in its own root, a hash that is still the
         # block's, and the four structure fields. A stale plan's unit keeps
         # what it was planned with, so only its markup can need rewriting.
-        current = state.has_structure and state.source_hash == block_hashes.get(
-            block_id
-        )
+        current = state.has_structure and state.source_hash == block_hashes.get(block_id)
         # A stale plan's unit moves its hash along when the hash was the
         # source block's and the block's own hash changed between the two
         # revisions (a kept block marked removed): that unit is rewritten.
@@ -1927,14 +1889,11 @@ def carry_adopted_plan(
         for child in children:
             parents.setdefault(child, []).append(old)
     created = (
-        {child for children in lineage.values() for child in children}
-        | set(created_without_source)
+        {child for children in lineage.values() for child in children} | set(created_without_source)
     ) - kept
     # Read units and records only for what is rewritten and for the blocks the
     # edit created a block from.
-    read_ids = sorted(
-        rewritten | {old for block in created for old in parents.get(block, [])}
-    )
+    read_ids = sorted(rewritten | {old for block in created for old in parents.get(block, [])})
     characters = _characters(source)
     source_annotations: dict[str, dict[str, Any]] = (
         performance_entries.annotations(session, source, read_ids) if read_ids else {}
@@ -1952,9 +1911,7 @@ def carry_adopted_plan(
                 block_ids=read_ids,
             ).entries.items()
         }
-    source_units = (
-        performance_entries.unit_map(session, source, read_ids) if read_ids else {}
-    )
+    source_units = performance_entries.unit_map(session, source, read_ids) if read_ids else {}
     source_spoken = {
         block_id: optimized_text or text or ""
         for block_id, text, optimized_text in session.execute(
@@ -2157,8 +2114,7 @@ def carry_adopted_plan(
     )
     if shared != listed:
         raise AssertionError(
-            "A carry listed the wrong entries: "
-            + ", ".join(sorted(shared ^ listed)[:5])
+            "A carry listed the wrong entries: " + ", ".join(sorted(shared ^ listed)[:5])
         )
     performance_entries.write_plan(
         session,
@@ -2214,9 +2170,7 @@ def rename_blocks(
         return
     plans = list(
         session.scalars(
-            select(m.PerformancePlan).where(
-                m.PerformancePlan.plan_revision_id == revision_id
-            )
+            select(m.PerformancePlan).where(m.PerformancePlan.plan_revision_id == revision_id)
         )
     )
     if not plans:
@@ -2241,9 +2195,7 @@ def rename_blocks(
             # As when a plan is carried to a new revision, markup is checked
             # against the text its entry was planned with.
             text = str(
-                (unit.get("spoken_text") if unit is not None else None)
-                or spoken.get(new_id)
-                or ""
+                (unit.get("spoken_text") if unit is not None else None) or spoken.get(new_id) or ""
             )
             try:
                 if unit is not None:
@@ -2255,9 +2207,7 @@ def rename_blocks(
                 if record is not None and (xml := record_markup(record)) is not None:
                     record = {
                         **record,
-                        SPEECH_XML_KEY: moved_markup(
-                            xml, old_id, new_id, text, characters
-                        ),
+                        SPEECH_XML_KEY: moved_markup(xml, old_id, new_id, text, characters),
                     }
             except ValueError:
                 # Markup that no longer validates is not kept, as in
@@ -2269,18 +2219,14 @@ def rename_blocks(
         moved_batches = [
             batch
             for batch in session.scalars(
-                select(m.PerformanceBatch).where(
-                    m.PerformanceBatch.performance_plan_id == plan.id
-                )
+                select(m.PerformanceBatch).where(m.PerformanceBatch.performance_plan_id == plan.id)
             )
             if _batch_mentions(batch, renamed)
         ]
         for batch in moved_batches:
             listed = list(batch.segment_ids_json or [])
             if any(value in renamed for value in listed):
-                batch.segment_ids_json = [
-                    renamed.get(value, value) for value in listed
-                ]
+                batch.segment_ids_json = [renamed.get(value, value) for value in listed]
 
 
 def _batch_mentions(batch: m.PerformanceBatch, renamed: Mapping[str, str]) -> bool:
@@ -2333,15 +2279,9 @@ def follow_block_edits(
     )
     if validity.review:
         return
-    targets = [
-        block_id
-        for block_id in validity.changed_ids
-        if block_id in validity.entries
-    ]
+    targets = [block_id for block_id in validity.changed_ids if block_id in validity.entries]
     targets.extend(
-        block_id
-        for block_id in edited
-        if block_id in validity.entries and block_id not in targets
+        block_id for block_id in edited if block_id in validity.entries and block_id not in targets
     )
     if not targets:
         return
@@ -2377,9 +2317,7 @@ def follow_block_edits(
     session.flush()
 
 
-def has_review_blocks(
-    session, plan: m.PerformancePlan, *, live: str | None = None
-) -> bool:
+def has_review_blocks(session, plan: m.PerformancePlan, *, live: str | None = None) -> bool:
     """Whether a block of the plan's own revision needs a new review.
 
     A plan that fits its revision as a whole has none and is not judged, as
@@ -2398,9 +2336,7 @@ def has_review_blocks(
                 f"{plan.plan_revision_id}: its blocks changed before the "
                 "review answer was read."
             )
-    if signature_matches(
-        session, plan.plan_revision_id, plan.base_signature, live=live
-    ):
+    if signature_matches(session, plan.plan_revision_id, plan.base_signature, live=live):
         return False
     return bool(plan_validity(session, plan, plan.plan_revision_id, counts_only=True).review)
 
@@ -2610,9 +2546,7 @@ def freeze_performance_snapshot(
     stored snapshot can still carry a scope, set by
     ``narrow_performance_snapshot`` after the pause map is built.
     """
-    if plan is not None and (
-        plan.plan_revision_id != revision_id or plan.status != "adopted"
-    ):
+    if plan is not None and (plan.plan_revision_id != revision_id or plan.status != "adopted"):
         raise ValueError("Pre-read performance plan does not match the adopted revision.")
     if plan is None:
         plan = session.scalar(
@@ -2624,15 +2558,9 @@ def freeze_performance_snapshot(
         if plan is None:
             raise ValueError(no_adopted_performance_plan_message(session, revision_id))
     signature = (
-        base_signature
-        if base_signature is not None
-        else plan_signature(session, revision_id)
+        base_signature if base_signature is not None else plan_signature(session, revision_id)
     )
-    scope = (
-        None
-        if block_ids is None
-        else list(dict.fromkeys(str(value) for value in block_ids))
-    )
+    scope = None if block_ids is None else list(dict.fromkeys(str(value) for value in block_ids))
     review_ids: list[str] | None = None
     if not signature_matches(session, revision_id, plan.base_signature, live=signature):
         # The judgement reads the records it freezes (the unchanged entries
@@ -2659,9 +2587,7 @@ def freeze_performance_snapshot(
         }
     if "character_dictionary" in plan.settings_json:
         dictionary = deepcopy(plan.settings_json.get("character_dictionary") or [])
-        dictionary_revision = plan.settings_json.get(
-            "character_dictionary_revision", 0
-        )
+        dictionary_revision = plan.settings_json.get("character_dictionary_revision", 0)
     else:
         # A block's own markup was written against the project's characters,
         # and a plan with no dictionary of its own has nothing else to read it
@@ -2690,9 +2616,7 @@ def freeze_performance_snapshot(
     snapshot["performance_snapshot"] = frozen
 
 
-def narrow_performance_snapshot(
-    snapshot: dict[str, Any], block_ids: Iterable[str]
-) -> None:
+def narrow_performance_snapshot(snapshot: dict[str, Any], block_ids: Iterable[str]) -> None:
     """Keep the frozen annotations of ``block_ids`` and name them as the scope.
 
     A run of some blocks freezes the whole snapshot so that its pause map can
@@ -2708,9 +2632,7 @@ def narrow_performance_snapshot(
     wanted = set(scope)
     annotations = frozen.get("annotations") or {}
     frozen["annotations"] = {
-        block_id: value
-        for block_id, value in annotations.items()
-        if block_id in wanted
+        block_id: value for block_id, value in annotations.items() if block_id in wanted
     }
     frozen["scope"] = scope
 
@@ -2728,9 +2650,7 @@ def performance_for_segment(
         if outside_frozen_scope(frozen, segment_id):
             # Absence in a scoped freeze is not a change: say which it is.
             raise ValueError(OUTSIDE_FROZEN_SCOPE)
-        raise ValueError(
-            "The generation segment is absent from the adopted performance snapshot."
-        )
+        raise ValueError("The generation segment is absent from the adopted performance snapshot.")
     if entry.get("text_hash") != content_hash(text):
         raise ValueError(
             "Spoken text changed after performance adoption. Review the performance plan again."
@@ -2738,9 +2658,7 @@ def performance_for_segment(
     return record_annotation(entry.get("annotation"))
 
 
-def speech_markup_for_segment(
-    snapshot: dict[str, Any], segment_id: str, text: str
-) -> str | None:
+def speech_markup_for_segment(snapshot: dict[str, Any], segment_id: str, text: str) -> str | None:
     """Return frozen canonical XML after validating its segment text hash."""
 
     frozen = snapshot.get("performance_snapshot") or {}
@@ -2748,9 +2666,7 @@ def speech_markup_for_segment(
     if entry is None:
         if outside_frozen_scope(frozen, segment_id):
             raise ValueError(OUTSIDE_FROZEN_SCOPE)
-        raise ValueError(
-            "The generation segment is absent from the adopted performance snapshot."
-        )
+        raise ValueError("The generation segment is absent from the adopted performance snapshot.")
     if entry.get("text_hash") != content_hash(text):
         raise ValueError(
             "Spoken text changed after performance adoption. Review the performance plan again."
@@ -2787,14 +2703,16 @@ def _prepare_previews(session, plan: PlanLike, settings, segment_ids) -> _Previe
     if not isinstance(plan, TransientPlan):
         _assert_current(session, plan)
     controls = get_generation_controls(session, plan.session_id)
-    characters = list({
-        item["id"]: item for item in [*_characters(plan), *controls["characters"]]
-    }.values())
+    characters = list(
+        {item["id"]: item for item in [*_characters(plan), *controls["characters"]]}.values()
+    )
     targets = set(segment_ids)
     return _PreviewState(
         plan,
         _unit_map(session, plan, list(targets)),
-        {} if isinstance(plan, TransientPlan) else performance_entries.annotations(session, plan, targets),
+        {}
+        if isinstance(plan, TransientPlan)
+        else performance_entries.annotations(session, plan, targets),
         characters,
         controls,
         semantic_context_window(
@@ -2846,7 +2764,9 @@ def preview_segment(
     if session is not None and speech_xml is not None:
         if controls is None:
             controls = get_generation_controls(session, plan.session_id)
-        characters = list({item["id"]: item for item in [*characters, *controls["characters"]]}.values())
+        characters = list(
+            {item["id"]: item for item in [*characters, *controls["characters"]]}.values()
+        )
     stage("database_and_cast")
     if annotation is not None or speech_xml is not None:
         selected_record = _normalize_item(
@@ -2868,13 +2788,17 @@ def preview_segment(
     else:
         selected_record = {}
     stage("normalization")
-    contexts = _prepared.contexts if _prepared else semantic_context_window(
-        _context_units(session, plan, {segment_id}, settings),
-        {
-            **settings,
-            "tts_context_mode": settings.get("tts_context_mode") or "off",
-        },
-        target_ids={segment_id},
+    contexts = (
+        _prepared.contexts
+        if _prepared
+        else semantic_context_window(
+            _context_units(session, plan, {segment_id}, settings),
+            {
+                **settings,
+                "tts_context_mode": settings.get("tts_context_mode") or "off",
+            },
+            target_ids={segment_id},
+        )
     )
     prepared = {
         **settings,
@@ -2900,23 +2824,48 @@ def preview_segment(
     )
     stage("markup_parse")
     from .generation_cast_runtime import preview_render_parts
-    parts = preview_render_parts(session, plan.session_id, unit["spoken_text"], segment_id, prepared, xml, unit.get("speaker"), controls=controls)
+
+    parts = preview_render_parts(
+        session,
+        plan.session_id,
+        unit["spoken_text"],
+        segment_id,
+        prepared,
+        xml,
+        unit.get("speaker"),
+        controls=controls,
+    )
     stage("cast_resolution")
     compiled_parts = [
-        {"start": part["start"], "end": part["end"], "text": part["text"],
-         "voice": part["settings"].get("voice") or part["settings"].get("speaker") or "",
-         "voice_source": part["voice_source"], "fallback": part["fallback"],
-         **compile_performance(part["text"], part["settings"]).public()}
+        {
+            "start": part["start"],
+            "end": part["end"],
+            "text": part["text"],
+            "voice": part["settings"].get("voice") or part["settings"].get("speaker") or "",
+            "voice_source": part["voice_source"],
+            "fallback": part["fallback"],
+            **compile_performance(part["text"], part["settings"]).public(),
+        }
         for part in parts
     ]
-    compiled = compiled_parts[0] if len(compiled_parts) == 1 else {
-        "transcript": unit["spoken_text"],
-        "input": "\n\n".join(f"Part {index + 1}:\n{part['input']}" for index, part in enumerate(compiled_parts)),
-        "instructions": "",
-        "capabilities": resolve_capabilities(prepared),
-        "report": [{**item, "message": f"Part {index + 1}: {item['message']}"} for index, part in enumerate(compiled_parts) for item in part["report"]],
-        "fingerprint": content_hash([part.get("fingerprint") for part in compiled_parts]),
-    }
+    compiled = (
+        compiled_parts[0]
+        if len(compiled_parts) == 1
+        else {
+            "transcript": unit["spoken_text"],
+            "input": "\n\n".join(
+                f"Part {index + 1}:\n{part['input']}" for index, part in enumerate(compiled_parts)
+            ),
+            "instructions": "",
+            "capabilities": resolve_capabilities(prepared),
+            "report": [
+                {**item, "message": f"Part {index + 1}: {item['message']}"}
+                for index, part in enumerate(compiled_parts)
+                for item in part["report"]
+            ],
+            "fingerprint": content_hash([part.get("fingerprint") for part in compiled_parts]),
+        }
+    )
     stage("compilation")
     timings["total"] = round((perf_counter() - started) * 1000, 3)
     return {
@@ -2959,7 +2908,10 @@ def run_analysis(handlers, payload, progress, cancel_event) -> dict[str, Any]:
             request_timeout_seconds=600,
             session_id=session_id,
         )
-        if plan.settings_json.get("effective_model_name") and model_name != plan.settings_json["effective_model_name"]:
+        if (
+            plan.settings_json.get("effective_model_name")
+            and model_name != plan.settings_json["effective_model_name"]
+        ):
             raise RevisionConflict("The frozen performance analysis model is unavailable.")
         if not plan.settings_json.get("effective_model_name"):
             plan.settings_json = {**plan.settings_json, "effective_model_name": model_name}
@@ -3015,11 +2967,7 @@ def run_analysis(handlers, payload, progress, cancel_event) -> dict[str, Any]:
                         usage.add(partial)
                     raise
                 usage.add(response)
-                raw = (
-                    response
-                    if isinstance(response, str)
-                    else getattr(response, "content", "")
-                )
+                raw = response if isinstance(response, str) else getattr(response, "content", "")
                 parsed, _ = _extract_json(raw)
                 try:
                     result = PerformanceResult.model_validate(parsed)
@@ -3030,10 +2978,7 @@ def run_analysis(handlers, payload, progress, cancel_event) -> dict[str, Any]:
                             plan,
                             claimed["batch_id"],
                             claimed["lease_token"],
-                            [
-                                item.model_dump(mode="json", by_alias=True)
-                                for item in result.items
-                            ],
+                            [item.model_dump(mode="json", by_alias=True) for item in result.items],
                             character_proposals=result.character_proposals,
                         )
                     break

@@ -64,7 +64,9 @@ def register_source_left_out_routes(app: DomainBlueprints, context: RouteContext
                     )
                 )
         except (AccessDenied, LeftOutNotFound, SessionNotFound, KeyError):
-            return error_response("not_found", "The cleaned text or left-out list was not found.", 404)
+            return error_response(
+                "not_found", "The cleaned text or left-out list was not found.", 404
+            )
         except LeftOutError as error:
             return error_response(error.code, str(error), error.status)
 
@@ -109,9 +111,7 @@ def register_source_left_out_routes(app: DomainBlueprints, context: RouteContext
                     artifacts=services.artifacts,
                     entry_ids=body.get("entry_ids"),
                     reason=body.get("reason"),
-                    expected_clean_text_artifact_id=body.get(
-                        "expected_clean_text_artifact_id"
-                    ),
+                    expected_clean_text_artifact_id=body.get("expected_clean_text_artifact_id"),
                     expected_content_hash=body.get("expected_content_hash"),
                     take_back=bool(body.get("take_back")),
                 )
@@ -126,7 +126,9 @@ def register_source_left_out_routes(app: DomainBlueprints, context: RouteContext
                     )
             return jsonify(result)
         except (AccessDenied, LeftOutNotFound, SessionNotFound, KeyError):
-            return error_response("not_found", "The cleaned text or left-out list was not found.", 404)
+            return error_response(
+                "not_found", "The cleaned text or left-out list was not found.", 404
+            )
         except (RevisionConflict, LeftOutRevisionConflict) as error:
             return error_response("revision_conflict", str(error), 409)
         except LeftOutError as error:

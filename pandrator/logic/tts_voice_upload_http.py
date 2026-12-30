@@ -77,9 +77,7 @@ def _upload_speaker_voice_openai_compatible(
     normalized_mode = str(mode or "").strip().lower()
     first_voice_filename = os.path.basename(wav_file_paths[0])
     fallback_voice_name = os.path.splitext(first_voice_filename)[0]
-    resolved_voice_id = (
-        str(voice_id or fallback_voice_name).strip() or fallback_voice_name
-    )
+    resolved_voice_id = str(voice_id or fallback_voice_name).strip() or fallback_voice_name
     before_io_error: Exception | None = None
 
     def invoke_before_io() -> None:

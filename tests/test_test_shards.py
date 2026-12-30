@@ -77,6 +77,6 @@ def test_times_are_added_up_per_file_and_system(tmp_path):
             encoding="utf-8",
         )
     assert test_shards.record(tmp_path) == {"windows": {"tests/test_a.py": 4}, "linux": {}}
-    assert test_shards.short_files(["tests/test_a.py", "tests/test_b.py"], {"tests/test_a.py": 4}) == [
-        "tests/test_b.py"
-    ]
+    assert test_shards.short_files(
+        ["tests/test_a.py", "tests/test_b.py"], {"tests/test_a.py": 4}
+    ) == ["tests/test_b.py"]

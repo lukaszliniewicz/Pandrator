@@ -41,9 +41,7 @@ def _check_video_command_start(
         check_video_cancelled(cancel_event)
 
 
-def _run_video_command_after_start(
-    command: list[str], cancel_event: threading.Event
-) -> None:
+def _run_video_command_after_start(command: list[str], cancel_event: threading.Event) -> None:
     try:
         run_cancellable(
             command,
@@ -193,15 +191,20 @@ def render_soft_subtitle_video(
     if transcode_video:
         _require_encoder(options)
     command = build_multi_soft_subtitle_command(
-        str(source), tracks, str(destination), transcode_video=transcode_video,
+        str(source),
+        tracks,
+        str(destination),
+        transcode_video=transcode_video,
         tail_extension_seconds=tail_extension_seconds if transcode_video else 0.0,
-        drop_chapters=True, **_encoding_kwargs(options),
+        drop_chapters=True,
+        **_encoding_kwargs(options),
     )
     step = StepProgress(progress, value=0.65)
     step(
         0.65,
         "Encoding the video with selectable subtitles"
-        if transcode_video else "Mixing selectable subtitles into the video",
+        if transcode_video
+        else "Mixing selectable subtitles into the video",
     )
     if transcode_video:
         with heartbeat_progress(step, "Encoding the video", ceiling=0.88):
@@ -210,12 +213,16 @@ def render_soft_subtitle_video(
     return _run_with_fallback(
         command,
         lambda: build_multi_soft_subtitle_command(
-            str(source), tracks, str(destination), transcode_video=True,
+            str(source),
+            tracks,
+            str(destination),
+            transcode_video=True,
             # The source is already extended when preparation ran (fast or
             # full transcode); the fallback compatibility transcode must not
             # extend a second time.
             tail_extension_seconds=0.0,
-            drop_chapters=True, **_encoding_kwargs(options, fallback=True),
+            drop_chapters=True,
+            **_encoding_kwargs(options, fallback=True),
         ),
         options,
         remux_error_label="Selectable-subtitle MP4 remuxing failed",
@@ -251,9 +258,12 @@ def render_burned_subtitle_video(
     burn_options = replace(options, ffmpeg_executable=burn_ffmpeg)
     _require_encoder(burn_options)
     command = build_add_subtitles_command(
-        str(source), str(subtitle), str(destination),
+        str(source),
+        str(subtitle),
+        str(destination),
         tail_extension_seconds=tail_extension_seconds,
-        drop_chapters=True, **_encoding_kwargs(burn_options),
+        drop_chapters=True,
+        **_encoding_kwargs(burn_options),
     )
     step = StepProgress(progress, value=0.65)
     step(0.65, "Encoding the video with burned subtitles")
@@ -268,18 +278,24 @@ def render_burned_subtitle_video(
 
 
 def render_transcoded_video(
-    source: Path, destination: Path, options: VideoEncodingOptions,
-    *, tail_extension_seconds: float = 0.0,
-    progress: Progress, cancel_event: threading.Event,
+    source: Path,
+    destination: Path,
+    options: VideoEncodingOptions,
+    *,
+    tail_extension_seconds: float = 0.0,
+    progress: Progress,
+    cancel_event: threading.Event,
     before_io: Callable[[], None] | None = None,
 ) -> None:
     from pandrator.logic.dubbing.video_muxing import build_video_transcode_command
 
     _require_encoder(options)
     command = build_video_transcode_command(
-        str(source), str(destination),
+        str(source),
+        str(destination),
         tail_extension_seconds=tail_extension_seconds,
-        drop_chapters=True, **_encoding_kwargs(options),
+        drop_chapters=True,
+        **_encoding_kwargs(options),
     )
     step = StepProgress(progress, value=0.65)
     step(0.65, "Encoding the video")
@@ -294,8 +310,13 @@ def render_transcoded_video(
 
 
 def render_web_video(
-    source: Path, destination: Path, options: VideoEncodingOptions,
-    *, tail_extension_ms: int, progress: Progress, cancel_event: threading.Event,
+    source: Path,
+    destination: Path,
+    options: VideoEncodingOptions,
+    *,
+    tail_extension_ms: int,
+    progress: Progress,
+    cancel_event: threading.Event,
     before_io: Callable[[], None] | None = None,
 ) -> bool:
     from pandrator.logic.dubbing.video_muxing import (
@@ -311,15 +332,20 @@ def render_web_video(
         else "Preparing the web-optimized video",
     )
     command = build_web_optimized_remux_command(
-        str(source), str(destination), ffmpeg_executable=options.ffmpeg_executable,
-        audio_codec=options.audio_codec, audio_bitrate=options.audio_bitrate,
+        str(source),
+        str(destination),
+        ffmpeg_executable=options.ffmpeg_executable,
+        audio_codec=options.audio_codec,
+        audio_bitrate=options.audio_bitrate,
         drop_chapters=True,
     )
     return _run_with_fallback(
         command,
         lambda: build_video_transcode_command(
-            str(source), str(destination), drop_chapters=True,
-            **_encoding_kwargs(options, fallback=True)
+            str(source),
+            str(destination),
+            drop_chapters=True,
+            **_encoding_kwargs(options, fallback=True),
         ),
         options,
         remux_error_label="Web-optimized MP4 remuxing failed",

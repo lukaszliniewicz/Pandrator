@@ -114,7 +114,7 @@ def test_single_interior_direction_keeps_its_exact_anchor():
 def test_repeated_identical_directions_keep_anchors_across_undirected_gap():
     parsed = parse_speech_markup(
         '<segment id="s">Start <span><pace>brisk</pace>one</span> and '
-        '<span><pace>brisk</pace>two</span> end</segment>',
+        "<span><pace>brisk</pace>two</span> end</segment>",
         expected_segment_id="s",
         expected_text="Start one and two end",
     )
@@ -327,7 +327,7 @@ def test_expected_text_and_literal_escaped_xml_are_exact():
 
 
 def test_document_node_depth_and_size_bounds_are_enforced():
-    too_deep = "<segment id=\"s\">" + "<span>" * 24 + "x" + "</span>" * 24 + "</segment>"
+    too_deep = '<segment id="s">' + "<span>" * 24 + "x" + "</span>" * 24 + "</segment>"
     with pytest.raises(ValueError, match="depth"):
         parse_speech_markup(too_deep, expected_segment_id="s")
 
@@ -496,9 +496,7 @@ def test_assign_segment_id_must_be_a_non_empty_string(assigned):
 
 def test_none_assigns_nothing_and_the_written_id_is_still_the_one_expected():
     assert (
-        parse_speech_markup(
-            '<segment id="a">Text.</segment>', expected_segment_id="a"
-        ).segment_id
+        parse_speech_markup('<segment id="a">Text.</segment>', expected_segment_id="a").segment_id
         == "a"
     )
     with pytest.raises(ValueError, match="does not match expected_segment_id"):

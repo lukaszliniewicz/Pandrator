@@ -281,7 +281,9 @@ class WorkspaceLayout:
 
     def service_root(self, component_id: str) -> Path:
         safe_id = str(component_id).strip().lower()
-        if not safe_id or any(character not in "abcdefghijklmnopqrstuvwxyz0123456789_-" for character in safe_id):
+        if not safe_id or any(
+            character not in "abcdefghijklmnopqrstuvwxyz0123456789_-" for character in safe_id
+        ):
             raise ValueError("Component ID is not filesystem-safe.")
         return self.services / safe_id
 

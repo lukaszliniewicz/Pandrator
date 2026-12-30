@@ -31,9 +31,7 @@ class GetPerformancePlanInput(PerformancePlanInput):
     segment_ids: list[str] | None = Field(default=None, max_length=100)
     offset: int = Field(default=0, ge=0)
     limit: int = Field(default=25, ge=1, le=100)
-    filter: Literal[
-        "all", "directed", "unreviewed", "locked", "dialogue", "unresolved"
-    ] = "all"
+    filter: Literal["all", "directed", "unreviewed", "locked", "dialogue", "unresolved"] = "all"
 
     @model_validator(mode="after")
     def unique_segment_ids(self):
@@ -99,7 +97,7 @@ class PerformanceItemInput(ToolInput):
     segment_id: str = Field(min_length=1, max_length=80)
     annotation: dict[str, Any] | None = Field(
         default=None,
-        description="pandrator.performance/v1 annotation; use the exact annotation_schema returned by claim. Never include transcript edits or provider markup."
+        description="pandrator.performance/v1 annotation; use the exact annotation_schema returned by claim. Never include transcript edits or provider markup.",
     )
     speech_xml: str | None = Field(default=None, max_length=256 * 1024)
     locked: bool = False

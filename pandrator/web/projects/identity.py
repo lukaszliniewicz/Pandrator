@@ -18,20 +18,14 @@ def _validated_project(session: Session, project_id: str) -> Project:
         raise ValueError(f"Project {project_id!r} does not exist.")
     workspace = session.get(Workspace, project.workspace_id)
     if workspace is None:
-        raise ValueError(
-            f"Project {project_id!r} references a missing workspace."
-        )
+        raise ValueError(f"Project {project_id!r} references a missing workspace.")
     if workspace.state != "active":
-        raise ValueError(
-            f"Project {project_id!r} belongs to an inactive workspace."
-        )
+        raise ValueError(f"Project {project_id!r} belongs to an inactive workspace.")
     if project.source_session_id is None:
         raise ValueError(f"Project {project_id!r} has no source session.")
     source = session.get(SessionRecord, project.source_session_id)
     if source is None or source.project_id != project.id:
-        raise ValueError(
-            f"Project {project_id!r} has an inconsistent source-session assignment."
-        )
+        raise ValueError(f"Project {project_id!r} has an inconsistent source-session assignment.")
     return project
 
 
@@ -52,17 +46,11 @@ def create_session_project(
                 if workspace.id != project.workspace_id:
                     raise ValueError("The requested workspace does not own this project.")
             if record.project_id is not None and record.project_id != project.id:
-                raise ValueError(
-                    "The session record is already assigned to another project."
-                )
-            existing = (
-                session.get(SessionRecord, record.id) if record.id is not None else None
-            )
+                raise ValueError("The session record is already assigned to another project.")
+            existing = session.get(SessionRecord, record.id) if record.id is not None else None
             if existing is not None and existing is not record:
                 if existing.project_id != project.id:
-                    raise ValueError(
-                        "The existing session record is not assigned to this project."
-                    )
+                    raise ValueError("The existing session record is not assigned to this project.")
                 return project
 
             record.project_id = project.id
@@ -71,9 +59,7 @@ def create_session_project(
         return project
 
     if record.project_id is not None:
-        raise ValueError(
-            "Pass the existing project_id explicitly for an assigned session record."
-        )
+        raise ValueError("Pass the existing project_id explicitly for an assigned session record.")
     if record in session.new:
         raise ValueError(
             "Call create_session_project before adding the session record to the session."
@@ -117,30 +103,22 @@ def session_project(session: Session, session_id: str) -> Project:
         raise KeyError(record.project_id)
     workspace = session.get(Workspace, project.workspace_id)
     if workspace is None:
-        raise ValueError(
-            f"Project {project.id!r} references a missing workspace."
-        )
+        raise ValueError(f"Project {project.id!r} references a missing workspace.")
 
     if project.source_session_id is None:
         raise ValueError(f"Project {project.id!r} has no source session.")
     source = session.get(SessionRecord, project.source_session_id)
     if source is None or source.project_id != project.id:
-        raise ValueError(
-            f"Project {project.id!r} has an inconsistent source-session assignment."
-        )
+        raise ValueError(f"Project {project.id!r} has an inconsistent source-session assignment.")
     translation = session.scalar(
-        select(TranslationProject).where(
-            TranslationProject.source_session_id == source.id
-        )
+        select(TranslationProject).where(TranslationProject.source_session_id == source.id)
     )
     if (
         translation is not None
         and translation.project_root_id is not None
         and translation.project_root_id != project.id
     ):
-        raise ValueError(
-            f"Project {project.id!r} has an inconsistent translation-root assignment."
-        )
+        raise ValueError(f"Project {project.id!r} has an inconsistent translation-root assignment.")
     return project
 
 
@@ -154,29 +132,21 @@ def sync_project_name(session: Session, source_session_id: str) -> None:
 
     project = session.get(Project, source.project_id)
     if project is None:
-        raise ValueError(
-            f"Session {source_session_id!r} references a missing project."
-        )
+        raise ValueError(f"Session {source_session_id!r} references a missing project.")
     if project.source_session_id != source.id:
         return
     if source.project_id != project.id:
-        raise ValueError(
-            f"Source session {source_session_id!r} is assigned to another project."
-        )
+        raise ValueError(f"Source session {source_session_id!r} is assigned to another project.")
 
     translation = session.scalar(
-        select(TranslationProject).where(
-            TranslationProject.source_session_id == source.id
-        )
+        select(TranslationProject).where(TranslationProject.source_session_id == source.id)
     )
     if (
         translation is not None
         and translation.project_root_id is not None
         and translation.project_root_id != project.id
     ):
-        raise ValueError(
-            f"Translation project for source {source.id!r} references another root."
-        )
+        raise ValueError(f"Translation project for source {source.id!r} references another root.")
     next_name = translation.name if translation is not None else source.name
     if project.name != next_name:
         project.name = next_name
@@ -194,9 +164,7 @@ def delete_empty_project(session: Session, project_id: str | None) -> None:
         return
 
     has_sessions = session.scalar(
-        select(SessionRecord.id)
-        .where(SessionRecord.project_id == project.id)
-        .limit(1)
+        select(SessionRecord.id).where(SessionRecord.project_id == project.id).limit(1)
     )
     if has_sessions is not None:
         return
@@ -212,9 +180,7 @@ def delete_empty_project(session: Session, project_id: str | None) -> None:
     # job/usage receipts keep the minimal project root without retaining this cache.
     session.execute(delete(ResearchCacheEntry).where(ResearchCacheEntry.project_id == project.id))
 
-    has_retained_work = session.scalar(
-        select(Job.id).where(Job.project_id == project.id).limit(1)
-    )
+    has_retained_work = session.scalar(select(Job.id).where(Job.project_id == project.id).limit(1))
     if has_retained_work is not None:
         return
     has_usage = session.scalar(

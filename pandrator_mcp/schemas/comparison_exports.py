@@ -25,21 +25,15 @@ class ComparisonExportInput(ToolInput):
     clips: list[ComparisonExportClipInput] | None = Field(
         default=None, min_length=1, max_length=100
     )
-    generation_run_ids: list[str] | None = Field(
-        default=None, min_length=2, max_length=2
-    )
-    segment_ids: list[str] | None = Field(
-        default=None, min_length=1, max_length=50
-    )
+    generation_run_ids: list[str] | None = Field(default=None, min_length=2, max_length=2)
+    segment_ids: list[str] | None = Field(default=None, min_length=1, max_length=50)
     gap_ms: int = Field(default=350, ge=0, le=10_000)
     output_format: Literal["wav", "mp3"] = "wav"
     idempotency_key: IdempotencyKey
 
     @model_validator(mode="after")
     def validate_clip_selection(self) -> "ComparisonExportInput":
-        convenience_present = (
-            self.generation_run_ids is not None or self.segment_ids is not None
-        )
+        convenience_present = self.generation_run_ids is not None or self.segment_ids is not None
         if self.clips is not None:
             if convenience_present:
                 raise ValueError(
@@ -47,9 +41,7 @@ class ComparisonExportInput(ToolInput):
                 )
             return self
         if self.generation_run_ids is None or self.segment_ids is None:
-            raise ValueError(
-                "Supply clips or both generation_run_ids and segment_ids."
-            )
+            raise ValueError("Supply clips or both generation_run_ids and segment_ids.")
         if len(set(self.generation_run_ids)) != 2:
             raise ValueError("generation_run_ids must contain exactly two unique IDs.")
         if len(set(self.segment_ids)) != len(self.segment_ids):

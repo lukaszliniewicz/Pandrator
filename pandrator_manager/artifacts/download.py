@@ -215,9 +215,7 @@ class ArtifactDownloader:
         if destination.is_file() and self.matches(destination, spec):
             return ArtifactDownloadResult(destination, True)
         if offline:
-            raise FileNotFoundError(
-                "The verified artifact is not available in the local cache."
-            )
+            raise FileNotFoundError("The verified artifact is not available in the local cache.")
         self._cleanup_stale_parts(destination)
         delays = (*self.retry_delays, None)
         index = 0
@@ -236,9 +234,7 @@ class ArtifactDownloader:
                     size = part.stat().st_size
                 except OSError:
                     size = 0
-                reached_end = (
-                    spec.size_bytes is not None and size >= spec.size_bytes
-                )
+                reached_end = spec.size_bytes is not None and size >= spec.size_bytes
                 advanced = size >= longest + _PROGRESS_BYTES or reached_end
                 longest = max(longest, size)
                 if advanced:
@@ -262,9 +258,7 @@ class ArtifactDownloader:
 
     @staticmethod
     def _part_path(spec: ArtifactSpec, destination: Path) -> Path:
-        return destination.parent / (
-            f".{destination.name}.{spec.sha256.lower()[:16]}.part"
-        )
+        return destination.parent / (f".{destination.name}.{spec.sha256.lower()[:16]}.part")
 
     @staticmethod
     def _cleanup_stale_parts(destination: Path) -> None:
@@ -396,10 +390,7 @@ class ArtifactDownloader:
         if resume and part.is_file():
             n, digest = self._hash_part(part)
             if spec.size_bytes is not None and n >= spec.size_bytes:
-                if (
-                    n == spec.size_bytes
-                    and digest.hexdigest().lower() == spec.sha256.lower()
-                ):
+                if n == spec.size_bytes and digest.hexdigest().lower() == spec.sha256.lower():
                     self._put_in_place(part, destination, spec)
                     return
                 self._discard_part(part)
@@ -441,9 +432,7 @@ class ArtifactDownloader:
                 if final_scheme != "https":
                     raise ValueError("Artifact redirect left HTTPS.")
                 if status == 206:
-                    parsed = self._parse_content_range(
-                        response.headers.get("Content-Range")
-                    )
+                    parsed = self._parse_content_range(response.headers.get("Content-Range"))
                     fits = False
                     start = end = total = None
                     if parsed is not None:
@@ -452,29 +441,18 @@ class ArtifactDownloader:
                         length_ok = True
                         if content_length is not None:
                             try:
-                                length_ok = (
-                                    int(content_length) == end - start + 1
-                                )
+                                length_ok = int(content_length) == end - start + 1
                             except ValueError:
                                 length_ok = False
-                        metadata_ok = (
-                            spec.size_bytes is None or total == spec.size_bytes
-                        )
+                        metadata_ok = spec.size_bytes is None or total == spec.size_bytes
                         fits = (
-                            start == n
-                            and length_ok
-                            and metadata_ok
-                            and total <= self.maximum_bytes
+                            start == n and length_ok and metadata_ok and total <= self.maximum_bytes
                         )
                         if start == n and metadata_ok and total > self.maximum_bytes:
-                            raise ValueError(
-                                "Artifact exceeds the configured maximum size."
-                            )
+                            raise ValueError("Artifact exceeds the configured maximum size.")
                     if not fits or start is None or end is None or total is None:
                         if range_restart_used:
-                            raise ValueError(
-                                "Artifact Content-Range does not fit the download."
-                            )
+                            raise ValueError("Artifact Content-Range does not fit the download.")
                         self._discard_part(part)
                         n = 0
                         digest = hashlib.sha256()
@@ -497,27 +475,18 @@ class ArtifactDownloader:
                         digest = hashlib.sha256()
                     encoding = response.headers.get("Content-Encoding", "identity")
                     declared_header = (
-                        response.headers.get("Content-Length")
-                        if encoding == "identity"
-                        else None
+                        response.headers.get("Content-Length") if encoding == "identity" else None
                     )
                     declared_size = None
                     if declared_header:
                         declared_size = int(declared_header)
                         if declared_size > self.maximum_bytes:
-                            raise ValueError(
-                                "Artifact exceeds the configured maximum size."
-                            )
-                        if (
-                            spec.size_bytes is not None
-                            and declared_size != spec.size_bytes
-                        ):
+                            raise ValueError("Artifact exceeds the configured maximum size.")
+                        if spec.size_bytes is not None and declared_size != spec.size_bytes:
                             raise ValueError(
                                 "Artifact Content-Length does not match signed metadata."
                             )
-                    whole_size = (
-                        declared_size if declared_size is not None else spec.size_bytes
-                    )
+                    whole_size = declared_size if declared_size is not None else spec.size_bytes
                     response_declared = declared_size
                     expected_response = declared_size
                     received_start = 0
@@ -610,8 +579,7 @@ class ArtifactDownloader:
             total_written = received_start + received
             if status == 206:
                 if (
-                    expected_response is not None
-                    and received < expected_response
+                    expected_response is not None and received < expected_response
                 ) or total_written < int(whole_size or 0):
                     raise IncompleteDownload(
                         f"Artifact download ended early: {total_written} of {whole_size} bytes."

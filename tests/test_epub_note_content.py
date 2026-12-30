@@ -24,9 +24,9 @@ def note(document, fragment):
 
 NESTED_NOTES = (
     '<div class="fn"><a id="FTN-1" href="body.xhtml#Ref-FTN-1">a</a> '
-    '<div>First note only.</div></div>'
+    "<div>First note only.</div></div>"
     '<div class="fn"><a id="FTN-2" href="body.xhtml#Ref-FTN-2">b</a> '
-    '<div>Second distinct note.</div></div>'
+    "<div>Second distinct note.</div></div>"
 )
 
 
@@ -45,7 +45,7 @@ def test_scoped_note_preserves_multiple_paragraphs_and_incidental_ids():
     document = parse(
         '<aside id="note1"><p>First paragraph.</p>'
         '<p><span id="page7"></span>Second paragraph.</p></aside>'
-        '<p>Following narrative must remain separate.</p>'
+        "<p>Following narrative must remain separate.</p>"
     )
     text, consumed = note(document, "note1")
     assert text == "First paragraph. Second paragraph."
@@ -55,9 +55,9 @@ def test_scoped_note_preserves_multiple_paragraphs_and_incidental_ids():
 def test_unwrapped_note_stops_at_next_inline_anchor():
     document = parse(
         '<p><a id="note1" href="body.xhtml#back1">1</a></p>'
-        '<p>First body.</p><p>Continuation.</p>'
+        "<p>First body.</p><p>Continuation.</p>"
         '<p><a id="note2" href="body.xhtml#back2">2</a></p>'
-        '<p>Second body.</p>'
+        "<p>Second body.</p>"
     )
     assert note(document, "note1")[0] == "First body. Continuation."
     assert note(document, "note2")[0] == "Second body."
@@ -71,9 +71,10 @@ def test_leaf_note_marker_stops_at_its_enclosing_container(inline_id):
         else '<p id="note1"><a epub:type="backlink" href="#ref1">1</a></p>'
     )
     document = parse(
-        '<aside epub:type="footnote">' + marker
-        + '<p>Actual note.</p><p>Note continuation.</p></aside>'
-        '<p>Following narrative.</p><p>Final narrative without an ID.</p>'
+        '<aside epub:type="footnote">'
+        + marker
+        + "<p>Actual note.</p><p>Note continuation.</p></aside>"
+        "<p>Following narrative.</p><p>Final narrative without an ID.</p>"
     )
     text, consumed = note(document, "note1")
     assert text == "Actual note. Note continuation."
@@ -88,13 +89,13 @@ def test_extraction_keeps_narrative_after_a_leaf_note_marker_in_place(tmp_path):
     book.set_language("en")
     chapter = epub.EpubHtml(title="Chapter", file_name="chapter.xhtml")
     chapter.content = (
-        '<h1>Chapter</h1>'
+        "<h1>Chapter</h1>"
         '<p id="ref1">First claim<a epub:type="noteref" href="#note1">1</a>.</p>'
-        '<p>Middle narrative.</p>'
+        "<p>Middle narrative.</p>"
         '<aside epub:type="footnote">'
         '<p id="note1"><a epub:type="backlink" href="#ref1">1</a></p>'
-        '<p>Actual note.</p></aside>'
-        '<p>Following narrative.</p><p>Final narrative without an ID.</p>'
+        "<p>Actual note.</p></aside>"
+        "<p>Following narrative.</p><p>Final narrative without an ID.</p>"
     )
     book.add_item(chapter)
     book.add_item(epub.EpubNcx())
@@ -104,8 +105,13 @@ def test_extraction_keeps_narrative_after_a_leaf_note_marker_in_place(tmp_path):
     epub.write_epub(str(path), book)
     text = extract_clean_epub(str(path), filter_citations=False)
     assert "[Footnote: Actual note.]" in text
-    paragraphs = ["First claim", "Actual note.", "Middle narrative.",
-                  "Following narrative.", "Final narrative without an ID."]
+    paragraphs = [
+        "First claim",
+        "Actual note.",
+        "Middle narrative.",
+        "Following narrative.",
+        "Final narrative without an ID.",
+    ]
     assert all(text.count(paragraph) == 1 for paragraph in paragraphs)
     positions = [text.index(paragraph) for paragraph in paragraphs]
     assert positions == sorted(positions)
@@ -125,7 +131,7 @@ def test_note_aliases_on_one_container_resolve_the_same_body():
 def test_explicit_backlink_labels_are_not_spoken_as_note_text(label):
     document = parse(
         f'<div><a id="FTN-135" href="body.xhtml#Ref-FTN-135">{label}</a>'
-        '<div>Actual note body.</div></div>'
+        "<div>Actual note body.</div></div>"
     )
     assert note(document, "FTN-135")[0] == "Actual note body."
 
@@ -133,7 +139,7 @@ def test_explicit_backlink_labels_are_not_spoken_as_note_text(label):
 def test_hyperlinked_prose_prefix_is_preserved():
     document = parse(
         '<aside id="note1"><a href="sources.xhtml#bibliography">Evidence</a>'
-        '<p>Continues in a child paragraph.</p></aside>'
+        "<p>Continues in a child paragraph.</p></aside>"
     )
     assert note(document, "note1")[0] == "Evidence Continues in a child paragraph."
 
@@ -149,7 +155,7 @@ def test_extraction_places_each_nested_note_at_its_own_reference(tmp_path):
         '<p>Second claim<a epub:type="noteref" href="notes.xhtml#FTN-2">2</a>.</p>'
     )
     notes = epub.EpubHtml(title="Notes", file_name="notes.xhtml")
-    notes.content = '<section epub:type="endnotes">' + NESTED_NOTES + '</section>'
+    notes.content = '<section epub:type="endnotes">' + NESTED_NOTES + "</section>"
     book.add_item(body)
     book.add_item(notes)
     book.add_item(epub.EpubNcx())

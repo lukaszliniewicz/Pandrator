@@ -253,11 +253,7 @@ def _resolve_sources(
 
 def _safe_directory_components(paths: DataPaths, relative_path: str) -> Path:
     parts = PurePosixPath(relative_path).parts
-    if (
-        not parts
-        or PurePosixPath(relative_path).is_absolute()
-        or ".." in parts
-    ):
+    if not parts or PurePosixPath(relative_path).is_absolute() or ".." in parts:
         raise PathBoundaryError("Invalid private staging directory.")
     current = paths.root
     root_stat = current.lstat()
@@ -276,11 +272,7 @@ def _safe_directory_components(paths: DataPaths, relative_path: str) -> Path:
 
 def _ensure_private_parent_directories(paths: DataPaths, relative_path: str) -> Path:
     parts = PurePosixPath(relative_path).parts
-    if (
-        not parts
-        or PurePosixPath(relative_path).is_absolute()
-        or ".." in parts
-    ):
+    if not parts or PurePosixPath(relative_path).is_absolute() or ".." in parts:
         raise PathBoundaryError("Invalid private staging directory.")
     current = paths.root
     root_stat = current.lstat()
@@ -304,9 +296,7 @@ def _ensure_private_parent_directories(paths: DataPaths, relative_path: str) -> 
     return managed
 
 
-def _create_attempt_directory(
-    paths: DataPaths, copy_id: str
-) -> tuple[Path, str, int, int]:
+def _create_attempt_directory(paths: DataPaths, copy_id: str) -> tuple[Path, str, int, int]:
     relative_copy_root = PurePosixPath("artifacts", "project-copies", copy_id).as_posix()
     attempt_path: Path | None = None
     attempt_device: int | None = None
@@ -362,7 +352,14 @@ def _attempt_directory_if_safe(paths: DataPaths, relative_path: str) -> Path | N
             return None
         managed = paths.managed_path(relative_path)
         return managed if managed == current else None
-    except (FileNotFoundError, NotADirectoryError, OSError, PathBoundaryError, RuntimeError, ValueError):
+    except (
+        FileNotFoundError,
+        NotADirectoryError,
+        OSError,
+        PathBoundaryError,
+        RuntimeError,
+        ValueError,
+    ):
         return None
 
 
@@ -393,9 +390,9 @@ def _open_source(source: _ResolvedSource) -> BinaryIO:
     descriptor = os.open(source.path, flags)
     try:
         opened_stat = os.fstat(descriptor)
-        if (
-            not stat.S_ISREG(opened_stat.st_mode)
-            or (opened_stat.st_dev, opened_stat.st_ino) != (source.device, source.inode)
+        if not stat.S_ISREG(opened_stat.st_mode) or (opened_stat.st_dev, opened_stat.st_ino) != (
+            source.device,
+            source.inode,
         ):
             raise _SourceChangedError()
         return os.fdopen(descriptor, "rb")
@@ -549,9 +546,7 @@ def stage_project_files(
             try:
                 directory_descriptor = os.open(
                     attempt_path,
-                    os.O_RDONLY
-                    | getattr(os, "O_DIRECTORY", 0)
-                    | getattr(os, "O_NOFOLLOW", 0),
+                    os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0),
                 )
                 try:
                     os.fsync(directory_descriptor)

@@ -29,10 +29,7 @@ def preview_speech_selection_batch(
 ) -> ToolOutcome:
     """Compile an atomic set of original-codepoint speech edits without applying it."""
 
-    changes = [
-        change.model_dump(mode="json", exclude_unset=True)
-        for change in arguments.changes
-    ]
+    changes = [change.model_dump(mode="json", exclude_unset=True) for change in arguments.changes]
     body = {"changes": changes, "detailed_preview": arguments.detailed_preview}
     result = runtime.require_application().preview_speech_selection_batch(
         arguments.session_id, body=body
@@ -75,8 +72,7 @@ def apply_speech_selection_batch(
     # Re-dump child objects explicitly: an explicit null must stay distinct from
     # an omitted nested patch field (voice/delivery clears are meaningful).
     body["changes"] = [
-        change.model_dump(mode="json", exclude_unset=True)
-        for change in arguments.changes
+        change.model_dump(mode="json", exclude_unset=True) for change in arguments.changes
     ]
     result = runtime.require_application().apply_speech_selection_batch(
         arguments.session_id,
@@ -107,9 +103,7 @@ def apply_speech_selection_batch(
                     "idempotency_key": generation_key,
                     "settings_source": "current",
                 },
-                reason=(
-                    "Regenerate only the changed segments using the current session settings."
-                ),
+                reason=("Regenerate only the changed segments using the current session settings."),
             )
         ],
     )
@@ -142,11 +136,7 @@ def register_speech_editor_tools(
                     field_name,
                     inspect.Parameter.KEYWORD_ONLY,
                     annotation=field_annotation,
-                    default=(
-                        inspect.Parameter.empty
-                        if field.is_required()
-                        else field.default
-                    ),
+                    default=(inspect.Parameter.empty if field.is_required() else field.default),
                 )
             )
         response_annotation = Literal["standard", "structured"]
@@ -162,9 +152,7 @@ def register_speech_editor_tools(
         invoke.__name__ = name
         invoke.__doc__ = description
         invoke.__annotations__ = annotations_map
-        invoke.__signature__ = inspect.Signature(
-            parameters, return_annotation=dict[str, Any]
-        )
+        invoke.__signature__ = inspect.Signature(parameters, return_annotation=dict[str, Any])
         server.tool(name=name, title=title, annotations=annotation)(invoke)
 
     make_tool(

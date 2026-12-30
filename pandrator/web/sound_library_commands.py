@@ -84,19 +84,27 @@ def _require_candidate_workspace(
     candidate: SoundVariant,
     workspace_id: str,
 ) -> None:
-    if candidate.item_id is not None and session.scalar(
-        select(SoundItem.id).where(
-            SoundItem.id == candidate.item_id,
-            SoundItem.workspace_id == workspace_id,
+    if (
+        candidate.item_id is not None
+        and session.scalar(
+            select(SoundItem.id).where(
+                SoundItem.id == candidate.item_id,
+                SoundItem.workspace_id == workspace_id,
+            )
         )
-    ) is None:
+        is None
+    ):
         raise ValueError("The candidate references a missing or foreign sound item.")
-    if candidate.artifact_id is not None and session.scalar(
-        select(Artifact.id).where(
-            Artifact.id == candidate.artifact_id,
-            Artifact.workspace_id == workspace_id,
+    if (
+        candidate.artifact_id is not None
+        and session.scalar(
+            select(Artifact.id).where(
+                Artifact.id == candidate.artifact_id,
+                Artifact.workspace_id == workspace_id,
+            )
         )
-    ) is None:
+        is None
+    ):
         raise ValueError("The candidate references a missing or foreign sound artifact.")
     sound_variant_workspace(session, candidate, workspace_id=workspace_id)
 
@@ -106,13 +114,17 @@ def _require_item_workspace(
     item: SoundItem,
     workspace_id: str,
 ) -> None:
-    if item.preferred_variant_id is not None and session.scalar(
-        select(SoundVariant.id).where(
-            SoundVariant.id == item.preferred_variant_id,
-            SoundVariant.item_id == item.id,
-            SoundVariant.workspace_id == workspace_id,
+    if (
+        item.preferred_variant_id is not None
+        and session.scalar(
+            select(SoundVariant.id).where(
+                SoundVariant.id == item.preferred_variant_id,
+                SoundVariant.item_id == item.id,
+                SoundVariant.workspace_id == workspace_id,
+            )
         )
-    ) is None:
+        is None
+    ):
         raise ValueError("The sound item references a missing or foreign preferred variant.")
     sound_item_workspace(session, item, workspace_id=workspace_id)
 

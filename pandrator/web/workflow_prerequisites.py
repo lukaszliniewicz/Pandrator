@@ -88,7 +88,10 @@ class WorkflowPrerequisiteService:
         self.paths = paths
 
     def _latest_stage_input(
-        self, session_id: str, prerequisite_roles: tuple[str, ...], *,
+        self,
+        session_id: str,
+        prerequisite_roles: tuple[str, ...],
+        *,
         authorization_guard: Callable[[Session], None] | None = None,
         authorize_input: Callable[[Session, str], None] | None = None,
     ) -> Artifact | None:
@@ -126,7 +129,10 @@ class WorkflowPrerequisiteService:
             return result
 
     def _requested_translation_input(
-        self, session_id: str, artifact_id: str, *,
+        self,
+        session_id: str,
+        artifact_id: str,
+        *,
         authorization_guard: Callable[[Session], None] | None = None,
         authorize_input: Callable[[Session, str], None] | None = None,
     ) -> Artifact | None:
@@ -230,8 +236,7 @@ class WorkflowPrerequisiteService:
             translation_parent = str(input_choices.get("translation") or "source")
             generation_parent = str(input_choices.get("generation") or "source")
             translation_required = (
-                outcome_includes(transformations, "translate")
-                or generation_parent == "translation"
+                outcome_includes(transformations, "translate") or generation_parent == "translation"
             )
             if (
                 outcome_includes(transformations, "correct")
@@ -346,8 +351,7 @@ class WorkflowPrerequisiteService:
         settings_evidence = "settings_hash" if fallback else None
         stored_fingerprint = stored if isinstance(stored, dict) and stored else None
         stored_dispatch = bool(
-            stored_fingerprint is not None
-            and stored_fingerprint.get("executor") == "dispatch"
+            stored_fingerprint is not None and stored_fingerprint.get("executor") == "dispatch"
         )
         dispatch_checked = False
         if stage_key in {"correct", "translate"} and not fallback:
@@ -376,10 +380,14 @@ class WorkflowPrerequisiteService:
             # The artifact's own role decides what a correction result stands
             # for, so a corrected translation recorded before the fingerprint
             # named its output role still counts for the translation stage.
-            if evidence is not None and dispatch_result_stage(
-                str(evidence.get("dispatch_kind") or ""),
-                str(evidence.get("output_role") or existing.role or ""),
-            ) == stage_key:
+            if (
+                evidence is not None
+                and dispatch_result_stage(
+                    str(evidence.get("dispatch_kind") or ""),
+                    str(evidence.get("output_role") or existing.role or ""),
+                )
+                == stage_key
+            ):
                 dispatch_checked = True
                 if stage_key == "correct":
                     settings_match = True
@@ -439,9 +447,7 @@ class WorkflowPrerequisiteService:
             if preparation is not None:
                 stored, current = preparation
                 changed_fields = sorted(
-                    key
-                    for key in set(stored) | set(current)
-                    if stored.get(key) != current.get(key)
+                    key for key in set(stored) | set(current) if stored.get(key) != current.get(key)
                 )
                 if changed_fields:
                     settings_reason = "settings_changed"
@@ -472,9 +478,7 @@ class WorkflowPrerequisiteService:
             if not expected_language or stored_language == expected_language:
                 settings_match = True
                 settings_evidence = (
-                    "reviewed_revision"
-                    if metadata.get("reviewed") is True
-                    else "saved_review"
+                    "reviewed_revision" if metadata.get("reviewed") is True else "saved_review"
                 )
             else:
                 settings_reason = "settings_changed"
@@ -519,9 +523,7 @@ class WorkflowPrerequisiteService:
             )
             if not source_match:
                 with self.database.session() as session:
-                    source_match = _derives_from(
-                        session, source.id, existing.id, existing.role
-                    )
+                    source_match = _derives_from(session, source.id, existing.id, existing.role)
             if (
                 not source_match
                 and deliberate
@@ -608,19 +610,13 @@ class WorkflowPrerequisiteService:
                 session, session_id, settings, existing, captured_tts=captured_tts
             )
 
-    def _current_target_language(
-        self, session_id: str, settings: dict[str, Any]
-    ) -> str:
+    def _current_target_language(self, session_id: str, settings: dict[str, Any]) -> str:
         """Target language a translation stage would use now, casefolded."""
 
         requested = str(settings.get("target_language") or "").strip().casefold()
         if requested:
             return requested
-        return (
-            str(self._session_record(session_id).target_language or "")
-            .strip()
-            .casefold()
-        )
+        return str(self._session_record(session_id).target_language or "").strip().casefold()
 
     def settings_mismatches(
         self, session_id: str, target_stage: str = "generate_audio"
@@ -728,10 +724,9 @@ class WorkflowPrerequisiteService:
         resolved, _ = settings_service.resolve(session_id, sections)
         evaluated: list[dict[str, Any]] = []
         for definition in runnable:
-            stage_settings_for_stage = (
-                (stage_settings or {}).get(definition.key)
-                or _stage_settings(definition.key, resolved)
-            )
+            stage_settings_for_stage = (stage_settings or {}).get(
+                definition.key
+            ) or _stage_settings(definition.key, resolved)
             input_roles = self._continuation_input_roles(
                 definition.key,
                 definition.prerequisite_roles,

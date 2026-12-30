@@ -323,7 +323,9 @@ OPENAI_TTS_MODELS = [
 ]
 
 
-OPENAI_GENERATION_PROMPT_MODELS = [model for model in OPENAI_TTS_MODELS if model.startswith("gpt-4o-mini-tts")]
+OPENAI_GENERATION_PROMPT_MODELS = [
+    model for model in OPENAI_TTS_MODELS if model.startswith("gpt-4o-mini-tts")
+]
 
 
 GEMINI_TTS_MODELS = [
@@ -418,16 +420,36 @@ GEMINI_TTS_VOICES = [
 ]
 
 _GOOGLE_VOICE_CHARACTERISTICS = {
-    "Achernar": "Soft", "Achird": "Friendly", "Algenib": "Gravelly",
-    "Algieba": "Smooth", "Alnilam": "Firm", "Aoede": "Breezy",
-    "Autonoe": "Bright", "Callirrhoe": "Easy-going", "Charon": "Informative",
-    "Despina": "Smooth", "Enceladus": "Breathy", "Erinome": "Clear",
-    "Fenrir": "Excitable", "Gacrux": "Mature", "Iapetus": "Clear",
-    "Kore": "Firm", "Laomedeia": "Upbeat", "Leda": "Youthful",
-    "Orus": "Firm", "Puck": "Upbeat", "Pulcherrima": "Forward",
-    "Rasalgethi": "Informative", "Sadachbia": "Lively", "Sadaltager": "Knowledgeable",
-    "Schedar": "Even", "Sulafat": "Warm", "Umbriel": "Easy-going",
-    "Vindemiatrix": "Gentle", "Zephyr": "Bright", "Zubenelgenubi": "Casual",
+    "Achernar": "Soft",
+    "Achird": "Friendly",
+    "Algenib": "Gravelly",
+    "Algieba": "Smooth",
+    "Alnilam": "Firm",
+    "Aoede": "Breezy",
+    "Autonoe": "Bright",
+    "Callirrhoe": "Easy-going",
+    "Charon": "Informative",
+    "Despina": "Smooth",
+    "Enceladus": "Breathy",
+    "Erinome": "Clear",
+    "Fenrir": "Excitable",
+    "Gacrux": "Mature",
+    "Iapetus": "Clear",
+    "Kore": "Firm",
+    "Laomedeia": "Upbeat",
+    "Leda": "Youthful",
+    "Orus": "Firm",
+    "Puck": "Upbeat",
+    "Pulcherrima": "Forward",
+    "Rasalgethi": "Informative",
+    "Sadachbia": "Lively",
+    "Sadaltager": "Knowledgeable",
+    "Schedar": "Even",
+    "Sulafat": "Warm",
+    "Umbriel": "Easy-going",
+    "Vindemiatrix": "Gentle",
+    "Zephyr": "Bright",
+    "Zubenelgenubi": "Casual",
 }
 _GOOGLE_PREBUILT_VOICE_METADATA = {
     voice: {"display_name": voice, "description": characteristic, "type": "prebuilt"}
@@ -478,7 +500,9 @@ DEFAULT_TTS_PRICING = {
 }
 for _snapshot in ("gpt-4o-mini-tts-2025-12-15", "gpt-4o-mini-tts-2025-03-20"):
     DEFAULT_TTS_PRICING[_snapshot] = copy.deepcopy(DEFAULT_TTS_PRICING["gpt-4o-mini-tts"])
-DEFAULT_TTS_PRICING["gemini-2.5-flash-lite-preview-tts"] = copy.deepcopy(DEFAULT_TTS_PRICING["gemini-2.5-flash-tts"])
+DEFAULT_TTS_PRICING["gemini-2.5-flash-lite-preview-tts"] = copy.deepcopy(
+    DEFAULT_TTS_PRICING["gemini-2.5-flash-tts"]
+)
 
 
 def _default_tts_pricing(
@@ -494,10 +518,7 @@ def _default_tts_pricing(
             "eleven_flash_v2_5": 40.0,
             "eleven_turbo_v2_5": 40.0,
         }
-        return {
-            model: {"input_cost_per_million_characters": rate}
-            for model, rate in rates.items()
-        }
+        return {model: {"input_cost_per_million_characters": rate} for model, rate in rates.items()}
     pricing = copy.deepcopy(DEFAULT_TTS_PRICING)
     # Both Google pricing pages advertise these launch list prices through
     # 2026-12-31, followed by the regular list prices from 2027-01-01.
@@ -712,9 +733,7 @@ def _normalize_adapter_config(raw_config) -> dict[str, object]:
     generation_prompt_models = config.get(GENERATION_PROMPT_MODELS_FIELD)
     if isinstance(generation_prompt_models, list):
         metadata[GENERATION_PROMPT_MODELS_FIELD] = [
-            str(model).strip()
-            for model in generation_prompt_models
-            if str(model).strip()
+            str(model).strip() for model in generation_prompt_models if str(model).strip()
         ]
 
     normalized = {
@@ -727,9 +746,7 @@ def _normalize_adapter_config(raw_config) -> dict[str, object]:
         "request_defaults": normalized_defaults,
         "auth_mode": str(config.get("auth_mode") or "bearer").strip().lower(),
         "credential_required": _coerce_bool(config.get("credential_required"), False),
-        "voice_reference_text": str(
-            config.get("voice_reference_text") or "ignored"
-        ).strip()
+        "voice_reference_text": str(config.get("voice_reference_text") or "ignored").strip()
         or "ignored",
     }
     for key in ("supports_voice_cloning", "supports_voice_deletion"):
@@ -857,9 +874,7 @@ def _default_service_config_templates() -> list[dict[str, object]]:
     }
     configs: list[dict[str, object]] = []
     for service_id, api_base in local_services:
-        models, default_model, voices, default_voice, prebuilt = local_catalogues[
-            service_id
-        ]
+        models, default_model, voices, default_voice, prebuilt = local_catalogues[service_id]
         record = {
             "id": service_id,
             "name": FIRST_CLASS_SERVICE_NAMES[service_id],
@@ -876,11 +891,14 @@ def _default_service_config_templates() -> list[dict[str, object]]:
             PREBUILT_VOICE_PROVIDER_FIELD: prebuilt,
             "supports_voice_cloning": service_id in VOICE_CLONING_SERVICE_IDS,
             "supports_voice_deletion": service_id in VOICE_DELETION_SERVICE_IDS,
-            "voice_reference_text": VOICE_REFERENCE_TEXT_MODES.get(
-                service_id, "ignored"
-            ),
+            "voice_reference_text": VOICE_REFERENCE_TEXT_MODES.get(service_id, "ignored"),
             "model_voice_modes": {
-                model: "cloning" if service_id == "kobold_qwen" and model == "Voice Cloning" else "prebuilt" if prebuilt else "cloning" for model in models
+                model: "cloning"
+                if service_id == "kobold_qwen" and model == "Voice Cloning"
+                else "prebuilt"
+                if prebuilt
+                else "cloning"
+                for model in models
             },
         }
         if service_id == "audio_cpp":
@@ -922,9 +940,7 @@ def _default_service_config_templates() -> list[dict[str, object]]:
                 KOBOLD_QWEN_DEFAULT_MODEL: "prebuilt",
                 "Voice Cloning": "cloning",
             }
-            record[GENERATION_PROMPT_MODELS_FIELD] = list(
-                KOBOLD_QWEN_GENERATION_PROMPT_MODELS
-            )
+            record[GENERATION_PROMPT_MODELS_FIELD] = list(KOBOLD_QWEN_GENERATION_PROMPT_MODELS)
         configs.append(record)
     configs.extend(
         [
@@ -994,7 +1010,14 @@ def _default_service_config_templates() -> list[dict[str, object]]:
                 "api_key": "",
                 "is_custom": False,
                 "adapter": ELEVENLABS_NATIVE_ADAPTER,
-                "models": ["eleven_v4", "eleven_v4_turbo", "eleven_v3", ELEVENLABS_TTS_DEFAULT_MODEL, "eleven_flash_v2_5", "eleven_turbo_v2_5"],
+                "models": [
+                    "eleven_v4",
+                    "eleven_v4_turbo",
+                    "eleven_v3",
+                    ELEVENLABS_TTS_DEFAULT_MODEL,
+                    "eleven_flash_v2_5",
+                    "eleven_turbo_v2_5",
+                ],
                 "default_model": ELEVENLABS_TTS_DEFAULT_MODEL,
                 GENERATION_PROMPT_MODELS_FIELD: ["eleven_v4", "eleven_v4_turbo", "eleven_v3"],
                 "voices": [],
@@ -1033,15 +1056,10 @@ def _tts_release_pricing_snapshots(provider: str) -> list[dict[str, dict[str, fl
         date(2027, 1, 1),
         date.today(),
     )
-    return [
-        _default_tts_pricing(provider, as_of=day)
-        for day in dict.fromkeys(dates)
-    ]
+    return [_default_tts_pricing(provider, as_of=day) for day in dict.fromkeys(dates)]
 
 
-def _tts_pricing_matches_release(
-    provider: str, model_id: str, entry: Mapping[str, object]
-) -> bool:
+def _tts_pricing_matches_release(provider: str, model_id: str, entry: Mapping[str, object]) -> bool:
     values = {key: value for key, value in entry.items() if key != TTS_OWN_PRICE_FIELD}
     return any(
         isinstance(known := snapshot.get(model_id), dict) and values == known
@@ -1148,9 +1166,7 @@ def _merge_service_config(
         current_pricing = record.get("pricing")
         if first_class:
             merged_pricing = (
-                copy.deepcopy(current_pricing)
-                if isinstance(current_pricing, dict)
-                else {}
+                copy.deepcopy(current_pricing) if isinstance(current_pricing, dict) else {}
             )
             provider = str(record.get("provider") or service_id)
             for model_id, override in raw_pricing.items():
@@ -1181,9 +1197,7 @@ def _merge_service_config(
         else:
             record["pricing"] = copy.deepcopy(raw_pricing)
     if PREBUILT_VOICE_PROVIDER_FIELD in raw_record:
-        record[PREBUILT_VOICE_PROVIDER_FIELD] = bool(
-            raw_record[PREBUILT_VOICE_PROVIDER_FIELD]
-        )
+        record[PREBUILT_VOICE_PROVIDER_FIELD] = bool(raw_record[PREBUILT_VOICE_PROVIDER_FIELD])
     for key in (
         "model_catalog",
         "model_voice_modes",
@@ -1307,9 +1321,7 @@ def _service_config_cache_key(tts_settings, _cache: dict | None = None) -> str:
     if _cache is not None:
         # The entry holds the inputs themselves, so no id can be reused while
         # the cache lives.
-        _cache[_INPUTS_KEY_MEMO] = [(inputs, key), *(remembered or ())][
-            :_INPUTS_KEY_MEMO_SIZE
-        ]
+        _cache[_INPUTS_KEY_MEMO] = [(inputs, key), *(remembered or ())][:_INPUTS_KEY_MEMO_SIZE]
     return key
 
 
@@ -1320,12 +1332,14 @@ def _service_config_cache_key(tts_settings, _cache: dict | None = None) -> str:
 # to every caller, while the rest is the caller's own plain copy. Freezing only
 # these keeps the read-only subclasses out of the application at large, where
 # contract validators and access policies check exact types.
-_SHARED_READ_ONLY_FIELDS = frozenset({
-    "model_catalog",
-    "voice_metadata",
-    "expressive_capabilities",
-    "voice_catalogues",
-})
+_SHARED_READ_ONLY_FIELDS = frozenset(
+    {
+        "model_catalog",
+        "voice_metadata",
+        "expressive_capabilities",
+        "voice_catalogues",
+    }
+)
 
 
 # Finished builds shared for the life of the process. The audio.cpp catalogue
@@ -1398,9 +1412,7 @@ def _shared_service_configs(
     they produce equal records and the last one stored wins.
     """
     selected_service_id = (
-        _normalize_service_id(_selected_service_id)
-        if _selected_service_id is not None
-        else None
+        _normalize_service_id(_selected_service_id) if _selected_service_id is not None else None
     )
     # A selected-service build leaves the request cache as it found it.
     inputs_key = _service_config_cache_key(
@@ -1425,10 +1437,7 @@ def _shared_service_configs(
         return finished
     templates = _default_service_config_templates()
     if selected_service_id is not None:
-        templates = [
-            item for item in templates
-            if str(item.get("id") or "") == selected_service_id
-        ]
+        templates = [item for item in templates if str(item.get("id") or "") == selected_service_id]
     services = {str(item["id"]): item for item in templates}
     replaced_service_ids: set[str] = set()
 
@@ -1442,9 +1451,7 @@ def _shared_service_configs(
         for raw_record in raw_configs:
             if not isinstance(raw_record, dict):
                 continue
-            service_id = _normalize_service_id(
-                raw_record.get("id") or raw_record.get("name")
-            )
+            service_id = _normalize_service_id(raw_record.get("id") or raw_record.get("name"))
             if service_id not in services:
                 continue
             services[service_id] = _merge_service_config(
@@ -1458,9 +1465,7 @@ def _shared_service_configs(
             services[service_id] = copy.deepcopy(service)
 
     first_class = [
-        services[service_id]
-        for service_id in FIRST_CLASS_SERVICE_ORDER
-        if service_id in services
+        services[service_id] for service_id in FIRST_CLASS_SERVICE_ORDER if service_id in services
     ]
     if selected_service_id is None:
         first_class.extend(get_provider_configs(tts_settings))
@@ -1501,10 +1506,7 @@ def get_service_configs(
     if _fields is None:
         return copy.deepcopy(services)
     return copy.deepcopy(
-        [
-            {key: value for key, value in service.items() if key in _fields}
-            for service in services
-        ]
+        [{key: value for key, value in service.items() if key in _fields} for service in services]
     )
 
 
@@ -1537,9 +1539,7 @@ def get_service_config(
                 return _public_service_record(service)
 
             projected = {
-                key: value
-                for key, value in service.items()
-                if _fields is None or key in _fields
+                key: value for key, value in service.items() if _fields is None or key in _fields
             }
             model_catalog = projected.get("model_catalog")
             if _model_catalog_id is not None and isinstance(model_catalog, list):
@@ -1548,8 +1548,7 @@ def get_service_config(
                     copy.deepcopy(record)
                     for record in model_catalog
                     if isinstance(record, dict)
-                    and str(record.get("id") or "").strip().casefold()
-                    == normalized_model_id
+                    and str(record.get("id") or "").strip().casefold() == normalized_model_id
                 ]
             # Selected keys follow the record's own rule: the heavy fields are
             # shared, everything else is the caller's own deep copy. The
@@ -1558,17 +1557,13 @@ def get_service_config(
     return None
 
 
-
-
 def get_provider_configs(
     tts_settings,
     *,
     _selected_provider_id: str | None = None,
 ) -> list[dict[str, object]]:
     selected_provider_id = (
-        _normalize_provider_id(_selected_provider_id)
-        if _selected_provider_id is not None
-        else None
+        _normalize_provider_id(_selected_provider_id) if _selected_provider_id is not None else None
     )
     custom_configs: dict[str, dict[str, object]] = {}
 
@@ -1578,16 +1573,11 @@ def get_provider_configs(
             if not isinstance(raw_provider, dict):
                 continue
 
-            raw_id = str(
-                raw_provider.get("id") or raw_provider.get("name") or ""
-            ).strip()
+            raw_id = str(raw_provider.get("id") or raw_provider.get("name") or "").strip()
             provider_id = _normalize_provider_id(raw_id)
             if (
                 not provider_id
-                or (
-                    selected_provider_id is not None
-                    and provider_id != selected_provider_id
-                )
+                or (selected_provider_id is not None and provider_id != selected_provider_id)
                 or _normalize_service_id(provider_id) in FIRST_CLASS_SERVICE_IDS
             ):
                 continue
@@ -1606,8 +1596,7 @@ def get_provider_configs(
                 continue
             record = {
                 "id": provider_id,
-                "name": str(raw_provider.get("name") or provider_id).strip()
-                or provider_id,
+                "name": str(raw_provider.get("name") or provider_id).strip() or provider_id,
                 "provider": provider_key,
                 "api_base": api_base,
                 "api_key_env": str(raw_provider.get("api_key_env") or "").strip(),
@@ -1646,8 +1635,7 @@ def get_provider_configs(
                     if models and adapter != AZURE_SPEECH_ADAPTER
                     else (
                         _provider_default_model(provider_key)
-                        if adapter in {OPENAI_COMPAT_ADAPTER, AUDIO_CPP_ADAPTER}
-                        and not profile_id
+                        if adapter in {OPENAI_COMPAT_ADAPTER, AUDIO_CPP_ADAPTER} and not profile_id
                         else ""
                     )
                 )
@@ -1677,8 +1665,7 @@ def get_provider_configs(
                     if voices and adapter != AZURE_SPEECH_ADAPTER
                     else (
                         _provider_default_voice(provider_key)
-                        if adapter in {OPENAI_COMPAT_ADAPTER, AUDIO_CPP_ADAPTER}
-                        and not profile_id
+                        if adapter in {OPENAI_COMPAT_ADAPTER, AUDIO_CPP_ADAPTER} and not profile_id
                         else ""
                     )
                 )
@@ -1704,9 +1691,7 @@ def get_provider_configs(
                 "pricing",
             ):
                 value = raw_provider.get(key)
-                if isinstance(value, dict) or (
-                    key == "model_catalog" and isinstance(value, list)
-                ):
+                if isinstance(value, dict) or (key == "model_catalog" and isinstance(value, list)):
                     record[key] = copy.deepcopy(value)
             for key in (
                 "voice_reference_text",
@@ -1717,8 +1702,7 @@ def get_provider_configs(
                     record[key] = (
                         _coerce_bool(raw_provider.get(key), False)
                         if key != "voice_reference_text"
-                        else str(raw_provider.get(key) or "ignored").strip()
-                        or "ignored"
+                        else str(raw_provider.get(key) or "ignored").strip() or "ignored"
                     )
             if isinstance(raw_provider.get(GENERATION_PROMPT_MODELS_FIELD), list):
                 record[GENERATION_PROMPT_MODELS_FIELD] = [
@@ -1760,7 +1744,9 @@ def _refresh_legacy_azure_mai_catalogue(record: dict) -> None:
     for old_model, old_voice in (record.get("default_voices") or {}).items():
         selected_model = AZURE_SPEECH_LEGACY_MODEL_ALIASES.get(old_model, old_model)
         voice_stem, colon, voice_model = str(old_voice).rpartition(":")
-        selected_voice = voice_stem + colon + AZURE_SPEECH_LEGACY_MODEL_ALIASES.get(voice_model, voice_model)
+        selected_voice = (
+            voice_stem + colon + AZURE_SPEECH_LEGACY_MODEL_ALIASES.get(voice_model, voice_model)
+        )
         if selected_voice in profile["voice_catalogues"].get(selected_model, []):
             defaults[selected_model] = selected_voice
     for key in ("models", "voices", "model_catalog", "voice_catalogues", "voice_metadata"):
@@ -1815,9 +1801,7 @@ def _normalize_audio_provider(raw_provider: str | None) -> str:
     return provider if provider in SUPPORTED_AUDIO_PROVIDERS else ""
 
 
-def _infer_audio_provider(
-    name: str, base_url: str, raw_provider: str | None = None
-) -> str:
+def _infer_audio_provider(name: str, base_url: str, raw_provider: str | None = None) -> str:
     explicit = _normalize_audio_provider(raw_provider)
     if explicit:
         return explicit
@@ -1907,8 +1891,6 @@ def _normalize_voice_for_provider(voice_name: str, provider: str) -> str:
     return voice_map.get(normalized.lower(), normalized)
 
 
-
-
 def _audio_cpp_model_metadata(model: str, endpoint: dict) -> dict[str, object]:
     return _audio_cpp_model_metadata_owner._audio_cpp_model_metadata(
         model,
@@ -1929,16 +1911,17 @@ def _provider_for_tts_service(raw_service: str | None) -> str:
         return ELEVENLABS_PROVIDER
     return ""
 
+
 def _endpoint_string_list(record: Mapping[str, object], key: str) -> list[str]:
     """Return the string list carried by a heterogeneous provider record."""
     values = record.get(key)
     return [str(value) for value in values] if isinstance(values, list) else []
 
+
 def _service_audio_endpoint(tts_settings, provider: str, _cache=None) -> dict[str, object]:
     normalized_provider = (
         AUDIO_CPP_ADAPTER
-        if str(provider or "").strip().lower().replace("-", "_")
-        in {"audio_cpp", "audiocpp"}
+        if str(provider or "").strip().lower().replace("-", "_") in {"audio_cpp", "audiocpp"}
         else _normalize_audio_provider(provider)
     )
     service = get_service_config(tts_settings, normalized_provider, _cache)
@@ -1946,9 +1929,7 @@ def _service_audio_endpoint(tts_settings, provider: str, _cache=None) -> dict[st
         service = get_service_config({}, normalized_provider, _cache) or {}
     base_url = str(service.get("api_base") or "").strip()
     if normalized_provider == AUDIO_CPP_ADAPTER:
-        base_url = str(
-            _read_setting(tts_settings, "audio_cpp_base_url", "") or base_url
-        ).strip()
+        base_url = str(_read_setting(tts_settings, "audio_cpp_base_url", "") or base_url).strip()
 
     return {
         "name": normalized_provider,
@@ -1990,6 +1971,7 @@ def _service_audio_endpoint(tts_settings, provider: str, _cache=None) -> dict[st
         "default_voices_by_language": service.get("default_voices_by_language") or {},
         "voice_reference_text": str(service.get("voice_reference_text") or "ignored"),
     }
+
 
 def _parse_openai_audio_endpoints(tts_settings: dict) -> dict[str, dict[str, object]]:
     endpoints: dict[str, dict[str, object]] = {}
@@ -2038,23 +2020,17 @@ def _parse_openai_audio_endpoints(tts_settings: dict) -> dict[str, dict[str, obj
             "speech_path": str(provider_record.get("speech_path") or ""),
             "models_path": str(provider_record.get("models_path") or ""),
             "voices_path": str(provider_record.get("voices_path") or ""),
-            "request_fields": dict(request_fields) if isinstance(
-                request_fields := provider_record.get("request_fields"), dict
-            ) else {},
-            "request_defaults": dict(request_defaults) if isinstance(
-                request_defaults := provider_record.get("request_defaults"), dict
-            ) else {},
+            "request_fields": dict(request_fields)
+            if isinstance(request_fields := provider_record.get("request_fields"), dict)
+            else {},
+            "request_defaults": dict(request_defaults)
+            if isinstance(request_defaults := provider_record.get("request_defaults"), dict)
+            else {},
             "auth_mode": str(provider_record.get("auth_mode") or "bearer"),
             "model_catalog": copy.deepcopy(provider_record.get("model_catalog") or []),
-            "voice_catalogues": copy.deepcopy(
-                provider_record.get("voice_catalogues") or {}
-            ),
-            "voice_metadata": copy.deepcopy(
-                provider_record.get("voice_metadata") or {}
-            ),
-            "default_voices": copy.deepcopy(
-                provider_record.get("default_voices") or {}
-            ),
+            "voice_catalogues": copy.deepcopy(provider_record.get("voice_catalogues") or {}),
+            "voice_metadata": copy.deepcopy(provider_record.get("voice_metadata") or {}),
+            "default_voices": copy.deepcopy(provider_record.get("default_voices") or {}),
             "default_voices_by_language": copy.deepcopy(
                 provider_record.get("default_voices_by_language") or {}
             ),
@@ -2065,6 +2041,7 @@ def _parse_openai_audio_endpoints(tts_settings: dict) -> dict[str, dict[str, obj
         }
 
     return endpoints
+
 
 def resolve_openai_audio_endpoint(
     tts_settings: dict,

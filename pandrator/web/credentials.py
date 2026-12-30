@@ -107,9 +107,7 @@ _TEXT_SECRET_ASSIGNMENT = re.compile(
     r"(?i)\b(api[_-]?key|access[_-]?token|refresh[_-]?token|authorization|password|secret)"
     r"(\s*[:=]\s*)([^\s,;]+)"
 )
-_REDACTION_PLACEHOLDER_VALUES = frozenset(
-    {"sk-placeholder", "lm-studio", "ollama", "none", "test"}
-)
+_REDACTION_PLACEHOLDER_VALUES = frozenset({"sk-placeholder", "lm-studio", "ollama", "none", "test"})
 _REDACTION_MIN_WORD_LENGTH = 4
 _REDACTION_MIN_SUBSTRING_LENGTH = 8
 _KEY_TOKEN_PATTERNS = (
@@ -134,10 +132,7 @@ class ResolvedCredential:
     def configured(self) -> bool:
         return bool(
             self.value
-            or (
-                self.environment_variable
-                and os.environ.get(self.environment_variable, "").strip()
-            )
+            or (self.environment_variable and os.environ.get(self.environment_variable, "").strip())
         )
 
     def resolved_value(self) -> str:
@@ -212,9 +207,7 @@ def _settings_credential_namespace(
 
 
 def normalize_credential_id(value: object) -> str:
-    normalized = re.sub(r"[^a-z0-9._-]+", "-", str(value or "").strip().lower()).strip(
-        "-"
-    )
+    normalized = re.sub(r"[^a-z0-9._-]+", "-", str(value or "").strip().lower()).strip("-")
     if not normalized:
         raise ValueError("Credential identifiers must include letters or numbers.")
     return normalized
@@ -616,9 +609,7 @@ def _resolve_secret_reference_in_namespace(
 
     value = str(reference or "").strip()
     fallback = str(fallback_environment_variable or "").strip()
-    preloaded_values = _preloaded_values_for_namespace(
-        namespace, preloaded_database_credentials
-    )
+    preloaded_values = _preloaded_values_for_namespace(namespace, preloaded_database_credentials)
     if not value:
         if namespace.host_credentials_allowed:
             return ResolvedCredential(
@@ -652,10 +643,11 @@ def _resolve_secret_reference_in_namespace(
                 source="environment" if fallback else "none",
             )
         return ResolvedCredential()
-    if (
-        not namespace.host_credentials_allowed
-        and credential_backend(value) in {"environment", "keyring", "file"}
-    ):
+    if not namespace.host_credentials_allowed and credential_backend(value) in {
+        "environment",
+        "keyring",
+        "file",
+    }:
         raise ValueError(_HOST_CREDENTIAL_REQUIRED)
     if value.startswith(ENVIRONMENT_REFERENCE_PREFIX):
         environment_variable = value[len(ENVIRONMENT_REFERENCE_PREFIX) :].strip()
@@ -669,9 +661,7 @@ def _resolve_secret_reference_in_namespace(
         target = value[len(KEYRING_REFERENCE_PREFIX) :].strip()
         service, separator, username = target.partition("/")
         if not separator or not service or not username:
-            raise ValueError(
-                "Keyring secret references must use keyring:<service>/<username>."
-            )
+            raise ValueError("Keyring secret references must use keyring:<service>/<username>.")
         try:
             keyring, _backend = _load_keyring()
             secret_value = str(keyring.get_password(service, username) or "")
@@ -709,9 +699,7 @@ def _resolve_secret_reference_in_namespace(
         if not isinstance(payload, dict):
             raise ValueError("The headless secrets file must contain a JSON object.")
         return ResolvedCredential(value=str(payload.get(key) or ""), source="file")
-    raise ValueError(
-        "Secret references must use db:, env:, keyring:, file-path:, or legacy file:."
-    )
+    raise ValueError("Secret references must use db:, env:, keyring:, file-path:, or legacy file:.")
 
 
 def _delete_keyring_reference(reference: str) -> bool:
@@ -733,9 +721,7 @@ def _delete_keyring_reference(reference: str) -> bool:
                 return True
         except Exception:
             pass
-        raise RuntimeError(
-            "The old operating-system credential could not be removed."
-        ) from error
+        raise RuntimeError("The old operating-system credential could not be removed.") from error
     return True
 
 
@@ -749,10 +735,11 @@ def delete_managed_reference(
     """Delete an app-controlled value; environment variables/files remain external."""
 
     namespace = credential_namespace(session, workspace_id)
-    if (
-        not namespace.host_credentials_allowed
-        and credential_backend(reference) in {"environment", "keyring", "file"}
-    ):
+    if not namespace.host_credentials_allowed and credential_backend(reference) in {
+        "environment",
+        "keyring",
+        "file",
+    }:
         raise ValueError(_HOST_CREDENTIAL_REQUIRED)
     if reference.startswith(DATABASE_REFERENCE_PREFIX):
         key = reference_key(reference)
@@ -798,9 +785,7 @@ def check_credential_reference(
     current = str(current_reference or "").strip()
     submitted = str(secret_value or "").strip()
     if selected not in {"database", "environment", "keyring", "file"}:
-        raise ValueError(
-            "Credential storage must be database, environment, keyring, or file."
-        )
+        raise ValueError("Credential storage must be database, environment, keyring, or file.")
     if (
         delete_previous
         and current
@@ -816,17 +801,18 @@ def check_credential_reference(
             raise ValueError(
                 "Enter the credential value before moving it to the operating-system store."
             )
-        if not staged_in_batch and not resolve_secret_reference(
-            database, paths, desired, workspace_id=namespace.workspace_id
-        ).configured:
+        if (
+            not staged_in_batch
+            and not resolve_secret_reference(
+                database, paths, desired, workspace_id=namespace.workspace_id
+            ).configured
+        ):
             raise ValueError(
                 "The operating-system credential store does not contain this credential."
             )
     elif selected == "environment":
         if submitted:
-            raise ValueError(
-                "Do not send a credential value when using an environment variable."
-            )
+            raise ValueError("Do not send a credential value when using an environment variable.")
         if not resolve_secret_reference(
             database,
             paths,
@@ -970,9 +956,7 @@ def configure_credential_reference(
             )
     elif selected == "environment":
         if submitted:
-            raise ValueError(
-                "Do not send a credential value when using an environment variable."
-            )
+            raise ValueError("Do not send a credential value when using an environment variable.")
         desired = environment_reference(locator)
         resolved = resolve_secret_reference(
             database, paths, desired, workspace_id=namespace.workspace_id
@@ -1136,8 +1120,7 @@ def _project_database_credentials(
                 StoredCredential.workspace_id == namespace.workspace_id,
                 StoredCredential.key.in_(keys),
             )
-        )
-        .all()
+        ).all()
         if keys
         else []
     )
@@ -1162,8 +1145,7 @@ def resolve_provider_credentials(
         if not namespace.host_credentials_allowed:
             if any(
                 str(reference or "").strip()
-                and credential_backend(reference)
-                in {"environment", "keyring", "file"}
+                and credential_backend(reference) in {"environment", "keyring", "file"}
                 for _provider_id, reference, _fallback_environment_variable, _shared in inputs
             ):
                 raise ValueError(_HOST_CREDENTIAL_REQUIRED)
@@ -1250,8 +1232,7 @@ def _is_sensitive_name(name: str) -> bool:
 def contains_inline_secret(value: Any) -> bool:
     if isinstance(value, dict):
         return any(
-            is_sensitive_field(key) or contains_inline_secret(item)
-            for key, item in value.items()
+            is_sensitive_field(key) or contains_inline_secret(item) for key, item in value.items()
         )
     if isinstance(value, list):
         return any(contains_inline_secret(item) for item in value)
@@ -1443,9 +1424,7 @@ def _prepare_tts_settings_for_storage(
                 database,
                 paths,
                 key=check_key,
-                current_reference=str(
-                    previous_record.get("secret_ref") or existing_reference
-                ),
+                current_reference=str(previous_record.get("secret_ref") or existing_reference),
                 backend=requested_backend or "database",
                 locator=requested_locator,
                 secret_value=submitted_key,
@@ -1493,8 +1472,7 @@ def _prepare_tts_settings_for_storage(
                     key=key,
                     label=f"{record.get('name') or item.service_id} API key",
                     current_reference=str(
-                        item.previous_record.get("secret_ref")
-                        or item.existing_reference
+                        item.previous_record.get("secret_ref") or item.existing_reference
                     ),
                     backend=item.requested_backend or "database",
                     locator=item.requested_locator,
@@ -1705,9 +1683,7 @@ def _prepare_stt_settings_for_storage(
                 database,
                 paths,
                 key=check_key,
-                current_reference=str(
-                    previous_record.get("secret_ref") or existing_reference
-                ),
+                current_reference=str(previous_record.get("secret_ref") or existing_reference),
                 backend=requested_backend or "database",
                 locator=requested_locator,
                 secret_value=submitted_key,
@@ -1764,8 +1740,7 @@ def _prepare_stt_settings_for_storage(
                     key=key,
                     label=f"{record.get('name') or item.service_id} API key",
                     current_reference=str(
-                        item.previous_record.get("secret_ref")
-                        or item.existing_reference
+                        item.previous_record.get("secret_ref") or item.existing_reference
                     ),
                     backend=item.requested_backend or "database",
                     locator=item.requested_locator,
@@ -2180,24 +2155,18 @@ def _is_redaction_placeholder(secret_value: str) -> bool:
 
 
 def _redacts_inside_text(secret_value: str) -> bool:
-    return (
-        len(secret_value) >= _REDACTION_MIN_SUBSTRING_LENGTH
-        and not _is_redaction_placeholder(secret_value)
+    return len(secret_value) >= _REDACTION_MIN_SUBSTRING_LENGTH and not _is_redaction_placeholder(
+        secret_value
     )
 
 
 def _redacts_as_whole_word(secret_value: str) -> bool:
-    return (
-        _REDACTION_MIN_WORD_LENGTH
-        <= len(secret_value)
-        < _REDACTION_MIN_SUBSTRING_LENGTH
-        and not _is_redaction_placeholder(secret_value)
-    )
+    return _REDACTION_MIN_WORD_LENGTH <= len(
+        secret_value
+    ) < _REDACTION_MIN_SUBSTRING_LENGTH and not _is_redaction_placeholder(secret_value)
 
 
-def redact_secret_text(
-    value: object, secret_values: list[str] | tuple[str, ...] = ()
-) -> str:
+def redact_secret_text(value: object, secret_values: list[str] | tuple[str, ...] = ()) -> str:
     """Remove known values and common inline assignments from diagnostic text."""
 
     text = str(value or "")
@@ -2342,9 +2311,7 @@ class SecretRedactor:
     @contextmanager
     def scoped_values(self, values: Iterable[str]) -> Iterator[None]:
         current_values = _SCOPED_REDACTION_VALUES.get()
-        added_values = tuple(
-            value for value in values if isinstance(value, str) and value
-        )
+        added_values = tuple(value for value in values if isinstance(value, str) and value)
         token = _SCOPED_REDACTION_VALUES.set((*current_values, *added_values))
         try:
             yield

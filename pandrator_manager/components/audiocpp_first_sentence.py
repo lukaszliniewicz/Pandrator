@@ -88,11 +88,7 @@ def supported_languages(model_info: Mapping[str, Any]) -> list[str]:
         value = support.get("languages") if isinstance(support, Mapping) else None
     if not isinstance(value, list):
         return []
-    return [
-        str(item)
-        for item in value
-        if isinstance(item, str) and item.strip()
-    ]
+    return [str(item) for item in value if isinstance(item, str) and item.strip()]
 
 
 def has_ready_voice(model_info: Mapping[str, Any]) -> bool:
@@ -181,11 +177,7 @@ def _family_voice_option(family: str) -> Mapping[str, Any] | None:
     if not isinstance(families, list):
         return None
     row = next(
-        (
-            item
-            for item in families
-            if isinstance(item, dict) and item.get("id") == family
-        ),
+        (item for item in families if isinstance(item, dict) and item.get("id") == family),
         None,
     )
     options = ((row or {}).get("options") or {}).get("request")
@@ -195,8 +187,7 @@ def _family_voice_option(family: str) -> Mapping[str, Any] | None:
         (
             option
             for option in options
-            if isinstance(option, dict)
-            and option.get("name") in {"voice_id", "voice", "speaker"}
+            if isinstance(option, dict) and option.get("name") in {"voice_id", "voice", "speaker"}
         ),
         None,
     )

@@ -83,9 +83,7 @@ def confirmation_app(tmp_path: Path):
     token = tokens.issue()
     app = create_app(data_root=paths.root, testing=True, bootstrap_tokens=tokens)
     http = app.test_client()
-    csrf = http.post("/api/v1/auth/bootstrap", json={"token": token}).get_json()[
-        "csrf_token"
-    ]
+    csrf = http.post("/api/v1/auth/bootstrap", json={"token": token}).get_json()["csrf_token"]
     client = ApplicationClient(
         local_registry("http://127.0.0.1:8097").bind("local"),
         CredentialResolver(()),
@@ -174,14 +172,10 @@ def test_the_plan_next_action_leaves_consent_open_until_the_person_agrees(
                 "external_provider",
                 "estimated_cost_unknown",
             }
-            assert all(
-                item["message"] for item in action["needs_your_users_consent"]
-            )
+            assert all(item["message"] for item in action["needs_your_users_consent"])
             assert "person" in action["reason"]
 
-            refused_result = await client.call_tool(
-                action["tool"], action["arguments"]
-            )
+            refused_result = await client.call_tool(action["tool"], action["arguments"])
             failed, failure = _parse(refused_result, action["tool"])
             assert failed is True
             assert failure["code"] == "confirmation_required"
@@ -195,9 +189,7 @@ def test_the_plan_next_action_leaves_consent_open_until_the_person_agrees(
                 "accepted_confirmations": plan["required_confirmations"],
                 "idempotency_key": "confirm:execute:1",
             }
-            failed, result = _parse(
-                await client.call_tool(action["tool"], allowed), action["tool"]
-            )
+            failed, result = _parse(await client.call_tool(action["tool"], allowed), action["tool"])
             assert failed is False, result
             assert result["work"]["id"]
 
@@ -226,9 +218,7 @@ def test_tool_search_finds_the_right_tool_for_most_common_requests() -> None:
                             tool.name.removeprefix("pandrator_"),
                             tool.title or "",
                             tool.description or "",
-                            " ".join(
-                                (tool.input_schema or {}).get("properties", {})
-                            ),
+                            " ".join((tool.input_schema or {}).get("properties", {})),
                         ]
                     )
                 ),
@@ -238,10 +228,7 @@ def test_tool_search_finds_the_right_tool_for_most_common_requests() -> None:
 
     def _words(text: str) -> list[str]:
         tokens = re.findall(r"[a-z0-9]+", text.lower().replace("_", " "))
-        return [
-            token[:-1] if token.endswith("s") and len(token) > 3 else token
-            for token in tokens
-        ]
+        return [token[:-1] if token.endswith("s") and len(token) > 3 else token for token in tokens]
 
     instructions, documents = asyncio.run(describe())
     assert instructions.startswith("Pandrator makes audiobooks from books and texts")
@@ -266,9 +253,7 @@ def test_tool_search_finds_the_right_tool_for_most_common_requests() -> None:
                 if count:
                     value += (
                         math.log(
-                            1
-                            + (total - frequencies[token] + 0.5)
-                            / (frequencies[token] + 0.5)
+                            1 + (total - frequencies[token] + 0.5) / (frequencies[token] + 0.5)
                         )
                         * count
                         * 2.2
@@ -281,7 +266,5 @@ def test_tool_search_finds_the_right_tool_for_most_common_requests() -> None:
             if value > 0
         ]
 
-    found = sum(
-        expected in search(query)[:5] for query, expected in SEARCH_REQUESTS
-    )
+    found = sum(expected in search(query)[:5] for query, expected in SEARCH_REQUESTS)
     assert found >= 10, f"only {found} of {len(SEARCH_REQUESTS)} found"

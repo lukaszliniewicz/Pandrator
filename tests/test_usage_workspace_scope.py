@@ -100,7 +100,9 @@ class UsageCase:
 
 def _use_predecessor(database: Database, revision: str) -> None:
     config = Config()
-    config.set_main_option("script_location", str(Path(__file__).parents[1] / "pandrator/web/migrations"))
+    config.set_main_option(
+        "script_location", str(Path(__file__).parents[1] / "pandrator/web/migrations")
+    )
     config.set_main_option("sqlalchemy.url", sqlite_url(database.path))
     command.downgrade(config, revision)
 
@@ -223,7 +225,9 @@ def test_conflicting_inputs_do_not_create_or_overwrite_a_receipt(
     assert (after.workspace_id, after.project_id) == (before.workspace_id, before.project_id)
 
 
-def test_every_attempt_at_a_unit_adds_to_its_one_row_under_two_writers(usage_case: UsageCase) -> None:
+def test_every_attempt_at_a_unit_adds_to_its_one_row_under_two_writers(
+    usage_case: UsageCase,
+) -> None:
     case = usage_case
     agent = case.agent()
     barrier = threading.Barrier(2)
@@ -302,7 +306,9 @@ def test_stored_scope_cannot_be_repaired_or_granted_by_raw_usage_json(
     # Persisted NULL ownership is only representable in the real predecessor.
     # Keep the defensive no-repair check without weakening current constraints.
     config = Config()
-    config.set_main_option("script_location", str(Path(__file__).parents[1] / "pandrator/web/migrations"))
+    config.set_main_option(
+        "script_location", str(Path(__file__).parents[1] / "pandrator/web/migrations")
+    )
     config.set_main_option("sqlalchemy.url", sqlite_url(case.database.path))
     command.downgrade(config, "0074_actor_attribution")
     case.record()
@@ -418,11 +424,7 @@ def test_actual_hard_purge_retains_cost_owner_while_nulling_deleted_links(
             session_id=record.id, source_artifact_id=artifact.id, job_id=job.id, status="completed"
         )
         session.add_all([generation, agent])
-        session.execute(
-            update(Job)
-            .where(Job.id == job.id)
-            .values(status="completed")
-        )
+        session.execute(update(Job).where(Job.id == job.id).values(status="completed"))
         session.flush()
         generation_id, agent_id = generation.id, agent.id
     case.record(

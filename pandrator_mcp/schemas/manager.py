@@ -108,39 +108,27 @@ class ManagerDesiredComponentInput(ToolInput):
                     "commands, credentials, or connection endpoints."
                 )
             if normalized in _MODEL_OPTION_KEYS and not isinstance(item, list):
-                raise ValueError(
-                    "Manager model options must be nonempty ID lists."
-                )
+                raise ValueError("Manager model options must be nonempty ID lists.")
             if isinstance(item, list):
                 if str(key) != normalized:
-                    raise ValueError(
-                        "Manager model option keys must be models or add_models."
-                    )
+                    raise ValueError("Manager model option keys must be models or add_models.")
                 if normalized not in _MODEL_OPTION_KEYS:
                     raise ValueError(
-                        "Manager component options accept lists only for "
-                        "models and add_models."
+                        "Manager component options accept lists only for models and add_models."
                     )
                 if not item:
-                    raise ValueError(
-                        "Manager model selections must contain at least one ID."
-                    )
+                    raise ValueError("Manager model selections must contain at least one ID.")
                 if len(item) != len(set(item)):
                     raise ValueError("Manager model IDs must be unique.")
                 if any(
-                    not isinstance(model_id, str)
-                    or _MODEL_ID.fullmatch(model_id) is None
+                    not isinstance(model_id, str) or _MODEL_ID.fullmatch(model_id) is None
                     for model_id in item
                 ):
                     raise ValueError("A Manager model ID is invalid.")
             if isinstance(item, float) and not math.isfinite(item):
-                raise ValueError(
-                    "Manager component options must be finite JSON values."
-                )
+                raise ValueError("Manager component options must be finite JSON values.")
             if isinstance(item, str) and len(item) > 500:
-                raise ValueError(
-                    "Manager component option values are too long."
-                )
+                raise ValueError("Manager component option values are too long.")
         encoded = json.dumps(
             value,
             ensure_ascii=False,
@@ -148,21 +136,16 @@ class ManagerDesiredComponentInput(ToolInput):
             allow_nan=False,
         ).encode("utf-8")
         if len(encoded) > 32 * 1024:
-            raise ValueError(
-                "Manager component options exceed the MCP size limit."
-            )
+            raise ValueError("Manager component options exceed the MCP size limit.")
         return value
 
     @model_validator(mode="after")
     def validate_model_options(self) -> "ManagerDesiredComponentInput":
         selected = {
-            str(key).strip().lower().replace("-", "_")
-            for key in self.options
+            str(key).strip().lower().replace("-", "_") for key in self.options
         }.intersection(_MODEL_OPTION_KEYS)
         if selected and self.component_id != "audio_cpp":
-            raise ValueError(
-                "Manager model selections are supported only for audio_cpp."
-            )
+            raise ValueError("Manager model selections are supported only for audio_cpp.")
         if selected == _MODEL_OPTION_KEYS:
             raise ValueError("Specify either models or add_models, not both.")
         return self
@@ -179,18 +162,11 @@ class PlanComponentChangeInput(ToolInput):
 
     @model_validator(mode="after")
     def validate_component_intent(self) -> "PlanComponentChangeInput":
-        identifiers = [
-            component.component_id for component in self.components
-        ]
+        identifiers = [component.component_id for component in self.components]
         if len(identifiers) != len(set(identifiers)):
-            raise ValueError(
-                "A component may appear only once in a Manager plan."
-            )
+            raise ValueError("A component may appear only once in a Manager plan.")
         should_be_present = self.kind != "remove"
-        if any(
-            component.present != should_be_present
-            for component in self.components
-        ):
+        if any(component.present != should_be_present for component in self.components):
             raise ValueError(
                 "Remove plans require present=false; install, update, "
                 "and repair plans require present=true."
@@ -246,14 +222,7 @@ class ControlRuntimeInput(ToolInput):
     @model_validator(mode="after")
     def validate_runtime_target(self) -> "ControlRuntimeInput":
         if self.runtime_target == "application" and self.service_ids:
-            raise ValueError(
-                "Application runtime control cannot include service IDs."
-            )
-        if (
-            self.runtime_target == "managed_services"
-            and not self.service_ids
-        ):
-            raise ValueError(
-                "Managed runtime control requires explicit service IDs."
-            )
+            raise ValueError("Application runtime control cannot include service IDs.")
+        if self.runtime_target == "managed_services" and not self.service_ids:
+            raise ValueError("Managed runtime control requires explicit service IDs.")
         return self

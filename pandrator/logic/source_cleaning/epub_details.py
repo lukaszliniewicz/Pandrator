@@ -67,7 +67,9 @@ def _authors(metadata: ElementTree.Element) -> str:
     }
     names = []
     for creator in metadata.iter(f"{_DC}creator"):
-        role = _words(creator.get(f"{_OPF}role")).lower() or roles.get(str(creator.get("id") or ""), "")
+        role = _words(creator.get(f"{_OPF}role")).lower() or roles.get(
+            str(creator.get("id") or ""), ""
+        )
         name = _words(creator.text)
         if name and role in {"", "aut"} and name not in names:
             names.append(name)
@@ -150,7 +152,10 @@ def read_epub_details(epub_path: str) -> EpubDetails:
         cover, suffix = package.cover()
 
         def first(name: str) -> str:
-            return next((_words(item.text) for item in metadata.iter(f"{_DC}{name}") if _words(item.text)), "")
+            return next(
+                (_words(item.text) for item in metadata.iter(f"{_DC}{name}") if _words(item.text)),
+                "",
+            )
 
         return EpubDetails(
             title=first("title"),

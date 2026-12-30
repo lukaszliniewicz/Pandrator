@@ -148,17 +148,20 @@ class TextPreprocessorTests(unittest.TestCase):
             ("clauses", 1, False),
         ):
             with self.subTest(policy=policy, threshold=threshold):
-                rows = preprocess_text(source, {
-                    "language": "en",
-                    "tts_service": "XTTS",
-                    "audiobook_preparation": True,
-                    "max_sentence_length": 350,
-                    "enable_sentence_appending": True,
-                    "enable_nemo_normalization": False,
-                    "normalize_all_caps": False,
-                    "audiobook_sentence_packing": policy,
-                    "audiobook_sentence_packing_threshold": threshold,
-                })
+                rows = preprocess_text(
+                    source,
+                    {
+                        "language": "en",
+                        "tts_service": "XTTS",
+                        "audiobook_preparation": True,
+                        "max_sentence_length": 350,
+                        "enable_sentence_appending": True,
+                        "enable_nemo_normalization": False,
+                        "normalize_all_caps": False,
+                        "audiobook_sentence_packing": policy,
+                        "audiobook_sentence_packing_threshold": threshold,
+                    },
+                )
                 blocks = [row["original_sentence"] for row in rows]
                 self.assertEqual(source, " ".join(blocks))
                 self.assertTrue(all(len(block) <= 350 for block in blocks))
@@ -170,14 +173,17 @@ class TextPreprocessorTests(unittest.TestCase):
     @patch("pandrator.logic.text_preprocessor.sentence_segmenter.split_text")
     def test_whole_sentence_mode_respects_cjk_terminal_quotes_without_appending(self, split_text):
         split_text.return_value = ["「確かに、", "次の句です。」", "別の文です。"]
-        rows = preprocess_text("「確かに、次の句です。」別の文です。", {
-            "language": "ja",
-            "audiobook_preparation": True,
-            "audiobook_sentence_packing": "sentences",
-            "enable_sentence_appending": False,
-            "enable_nemo_normalization": False,
-            "max_sentence_length": 350,
-        })
+        rows = preprocess_text(
+            "「確かに、次の句です。」別の文です。",
+            {
+                "language": "ja",
+                "audiobook_preparation": True,
+                "audiobook_sentence_packing": "sentences",
+                "enable_sentence_appending": False,
+                "enable_nemo_normalization": False,
+                "max_sentence_length": 350,
+            },
+        )
         self.assertEqual(
             [row["original_sentence"] for row in rows],
             ["「確かに、次の句です。」", "別の文です。"],
@@ -195,39 +201,45 @@ class TextPreprocessorTests(unittest.TestCase):
         }
         for language, text in examples.items():
             with self.subTest(language=language):
-                result = preprocess_text(text, {
-                    "language": language,
-                    "enable_nemo_normalization": False,
-                    "enable_sentence_splitting": False,
-                    "enable_sentence_appending": False,
-                    "remove_diacritics": False,
-                    "remove_quotation_marks": False,
-                    "normalize_all_caps": False,
-                    "max_sentence_length": 200,
-                    "tts_service": "audio_cpp",
-                })
+                result = preprocess_text(
+                    text,
+                    {
+                        "language": language,
+                        "enable_nemo_normalization": False,
+                        "enable_sentence_splitting": False,
+                        "enable_sentence_appending": False,
+                        "remove_diacritics": False,
+                        "remove_quotation_marks": False,
+                        "normalize_all_caps": False,
+                        "max_sentence_length": 200,
+                        "tts_service": "audio_cpp",
+                    },
+                )
                 self.assertEqual([row["original_sentence"] for row in result], [text])
 
     @patch("pandrator.logic.text_preprocessor.sentence_segmenter.split_text")
     def test_explicit_quote_removal_preserves_french_apostrophes(self, split_text):
         split_text.side_effect = lambda text: [text]
-        result = preprocess_text("« L’esprit s’ouvre à l’expérience. »", {
-            "language": "fr",
-            "enable_nemo_normalization": False,
-            "enable_sentence_splitting": False,
-            "enable_sentence_appending": False,
-            "remove_quotation_marks": True,
-            "max_sentence_length": 200,
-            "tts_service": "audio_cpp",
-        })
+        result = preprocess_text(
+            "« L’esprit s’ouvre à l’expérience. »",
+            {
+                "language": "fr",
+                "enable_nemo_normalization": False,
+                "enable_sentence_splitting": False,
+                "enable_sentence_appending": False,
+                "remove_quotation_marks": True,
+                "max_sentence_length": 200,
+                "tts_service": "audio_cpp",
+            },
+        )
         self.assertEqual(result[0]["original_sentence"], "L’esprit s’ouvre à l’expérience.")
 
     def test_terminal_punctuation_before_nested_closing_marks(self):
-        text = 'He asked “Stop!』'
+        text = "He asked “Stop!』"
         self.assertEqual(_ensure_line_terminal_punctuation(text), text)
         self.assertEqual(
-            _ensure_line_terminal_punctuation('He asked “Stop”』'),
-            'He asked “Stop”』.',
+            _ensure_line_terminal_punctuation("He asked “Stop”』"),
+            "He asked “Stop”』.",
         )
 
     def test_trailing_comma_semicolon_and_colon_become_full_stop_in_place(self):
@@ -277,9 +289,7 @@ class TextPreprocessorTests(unittest.TestCase):
         for language in ("el", "el-GR", "EL", "el_gr"):
             for source, expected in cases:
                 with self.subTest(language=language, source=source):
-                    self.assertEqual(
-                        _ensure_line_terminal_punctuation(source, language), expected
-                    )
+                    self.assertEqual(_ensure_line_terminal_punctuation(source, language), expected)
 
     def test_other_languages_still_replace_a_trailing_greek_question_mark(self):
         for language in ("en", "fr", "de", "ru", "", None):
@@ -292,9 +302,7 @@ class TextPreprocessorTests(unittest.TestCase):
                 ("«Τι κάνεις\u037e»", "«Τι κάνεις\u037e»"),
             ):
                 with self.subTest(language=language, source=source):
-                    self.assertEqual(
-                        _ensure_line_terminal_punctuation(source, language), expected
-                    )
+                    self.assertEqual(_ensure_line_terminal_punctuation(source, language), expected)
         self.assertEqual(_ensure_line_terminal_punctuation("Τι κάνεις;"), "Τι κάνεις.")
 
     def test_automatic_language_keeps_a_trailing_question_mark_in_mostly_greek_paragraphs(
@@ -322,9 +330,7 @@ class TextPreprocessorTests(unittest.TestCase):
         for language in ("auto", "AUTO"):
             for source, expected in cases:
                 with self.subTest(language=language, source=source):
-                    self.assertEqual(
-                        _ensure_line_terminal_punctuation(source, language), expected
-                    )
+                    self.assertEqual(_ensure_line_terminal_punctuation(source, language), expected)
         with self.subTest("each paragraph is judged on its own letters"):
             self.assertEqual(
                 _ensure_line_terminal_punctuation("Τι κάνεις;\n\nHe paused;", "auto"),
@@ -335,9 +341,7 @@ class TextPreprocessorTests(unittest.TestCase):
     def test_preprocess_text_keeps_greek_question_marks_in_legacy_and_audiobook_modes(
         self, _split_text
     ):
-        source = (
-            "Τι κάνεις;\n\n«Τι κάνεις;»\n\nΠού πας\u037e\n\nΑγαπητέ πατέρα,\n\nΚαλά."
-        )
+        source = "Τι κάνεις;\n\n«Τι κάνεις;»\n\nΠού πας\u037e\n\nΑγαπητέ πατέρα,\n\nΚαλά."
         greek = ["Τι κάνεις;", "«Τι κάνεις;»", "Πού πας\u037e", "Αγαπητέ πατέρα.", "Καλά."]
         expected = {
             "el": greek,
@@ -347,9 +351,7 @@ class TextPreprocessorTests(unittest.TestCase):
         }
         for language, sentences in expected.items():
             for audiobook_preparation in (False, True):
-                with self.subTest(
-                    language=language, audiobook_preparation=audiobook_preparation
-                ):
+                with self.subTest(language=language, audiobook_preparation=audiobook_preparation):
                     rows = preprocess_text(
                         source,
                         {
@@ -365,9 +367,7 @@ class TextPreprocessorTests(unittest.TestCase):
                     self.assertEqual([row["original_sentence"] for row in rows], sentences)
 
     @patch("pandrator.logic.text_preprocessor.sentence_segmenter.split_text")
-    def test_greek_question_mark_ends_a_sentence_when_whole_sentences_are_kept(
-        self, split_text
-    ):
+    def test_greek_question_mark_ends_a_sentence_when_whole_sentences_are_kept(self, split_text):
         split_text.return_value = ["Τι κάνεις;", "Καλά είμαι."]
         expected = {
             "el": ["Τι κάνεις;", "Καλά είμαι."],
@@ -401,9 +401,7 @@ class TextPreprocessorTests(unittest.TestCase):
         ]
         for sentences, expected in cases:
             with self.subTest(sentences=sentences):
-                self.assertEqual(
-                    _coalesce_nonterminal_sentence_splits(sentences, "auto"), expected
-                )
+                self.assertEqual(_coalesce_nonterminal_sentence_splits(sentences, "auto"), expected)
 
     def test_trailing_dash_keeps_cutoff_without_appending_full_stop(self):
         cases = [
@@ -504,14 +502,14 @@ class TextPreprocessorTests(unittest.TestCase):
             "enable_sentence_appending": False,
             "remove_diacritics": False,
             "remove_quotation_marks": False,
-            "tts_service": "XTTS"
+            "tts_service": "XTTS",
         }
         text = "This is a test—with a dash. And “fancy quotes”."
         sentences = preprocess_text(text, settings)
-        
+
         self.assertEqual(len(sentences), 2)
         self.assertEqual(sentences[0]["original_sentence"], "This is a test—with a dash.")
-        self.assertEqual(sentences[1]["original_sentence"], 'And “fancy quotes”.')
+        self.assertEqual(sentences[1]["original_sentence"], "And “fancy quotes”.")
 
     @patch("pandrator.logic.text_preprocessor.nemo_normalizer.normalize_text_for_tts")
     @patch("pandrator.logic.text_preprocessor.sentence_segmenter.split_text")
@@ -640,25 +638,27 @@ class TextPreprocessorTests(unittest.TestCase):
             settings,
         )
 
-        self.assertEqual(sentences[0]["original_sentence"], "The last sentence of the previous chapter.")
+        self.assertEqual(
+            sentences[0]["original_sentence"], "The last sentence of the previous chapter."
+        )
         self.assertEqual(sentences[0]["paragraph"], "yes")
         self.assertEqual(sentences[1]["original_sentence"], "STAVE TWO")
         self.assertEqual(sentences[1]["chapter"], "yes")
 
     def test_punctuation_split_keeps_closing_quote_with_previous_part(self):
         text = (
-            'This long passage keeps building pressure inside a quoted clause with enough words '
+            "This long passage keeps building pressure inside a quoted clause with enough words "
             'to require a split and then Scrooge answered "Never," and the sentence continues '
-            'with more material after the quotation so the second part should not begin with a quote.'
+            "with more material after the quotation so the second part should not begin with a quote."
         )
 
-        for opening, closing in [('"', '"'), ('“', '”'), ('„', '“')]:
-            quoted = text.replace('"Never,"', f'{opening}Never,{closing}')
+        for opening, closing in [('"', '"'), ("“", "”"), ("„", "“")]:
+            quoted = text.replace('"Never,"', f"{opening}Never,{closing}")
             with self.subTest(closing=closing):
                 split_index = find_best_split_index(quoted, "en", 160)
                 self.assertIsNotNone(split_index)
                 self.assertNotEqual(quoted[split_index], closing)
-                self.assertTrue(quoted[:split_index].rstrip().endswith(',' + closing))
+                self.assertTrue(quoted[:split_index].rstrip().endswith("," + closing))
 
     def test_conjunction_fallback_chooses_balanced_split(self):
         text = (
@@ -752,6 +752,7 @@ class TextPreprocessorTests(unittest.TestCase):
 
         self.assertEqual(result[0]["original_sentence"], "これはテストです。")
 
+
 class AudiobookSegmentationTests(unittest.TestCase):
     @staticmethod
     def row(text, paragraph="no", **extra):
@@ -773,9 +774,7 @@ class AudiobookSegmentationTests(unittest.TestCase):
             self.row("Four.", paragraph="yes"),
         ]
 
-        packed = append_short_sentences(
-            rows, 16, audiobook_preparation=True
-        )
+        packed = append_short_sentences(rows, 16, audiobook_preparation=True)
 
         self.assertEqual(
             [row["original_sentence"] for row in packed],
@@ -805,9 +804,7 @@ class AudiobookSegmentationTests(unittest.TestCase):
         last = "The river passed beneath the stone bridge and disappeared beyond the fields."
         self.assertGreater(len(oversized), 350)
 
-        parts = split_long_sentences_2(
-            self.row(oversized), 350, "en", audiobook_preparation=True
-        )
+        parts = split_long_sentences_2(self.row(oversized), 350, "en", audiobook_preparation=True)
         rows = [self.row(first), *parts, self.row(last, paragraph="yes")]
         preserved = append_short_sentences(
             rows,
@@ -816,23 +813,26 @@ class AudiobookSegmentationTests(unittest.TestCase):
             audiobook_preparation=True,
         )
 
-        self.assertEqual([row["original_sentence"] for row in preserved], [
-            first, *(part["original_sentence"] for part in parts), last,
-        ])
+        self.assertEqual(
+            [row["original_sentence"] for row in preserved],
+            [
+                first,
+                *(part["original_sentence"] for part in parts),
+                last,
+            ],
+        )
         self.assertTrue(all(row.get("split_part") is None for row in (preserved[0], preserved[-1])))
         self.assertTrue(all(row.get("split_part") is not None for row in preserved[1:-1]))
         self.assertTrue(all(len(row["original_sentence"]) <= 350 for row in preserved))
-        self.assertEqual(["no"] * (len(preserved) - 1) + ["yes"], [
-            row["paragraph"] for row in preserved
-        ])
+        self.assertEqual(
+            ["no"] * (len(preserved) - 1) + ["yes"], [row["paragraph"] for row in preserved]
+        )
         self.assertEqual(
             " ".join(" ".join(row["original_sentence"] for row in preserved).split()),
             " ".join(" ".join([first, oversized, last]).split()),
         )
 
-        compact = append_short_sentences(
-            rows, 350, audiobook_preparation=True
-        )
+        compact = append_short_sentences(rows, 350, audiobook_preparation=True)
         self.assertEqual(len(compact), 2)
         self.assertTrue(compact[0]["original_sentence"].startswith(first))
         self.assertTrue(compact[0]["original_sentence"].endswith(parts[0]["original_sentence"]))
@@ -858,7 +858,11 @@ class AudiobookSegmentationTests(unittest.TestCase):
 
         for parts, word_limit, byte_limit in (
             (_limit_segment_words(source, 20, "en", audiobook_preparation=True), 20, None),
-            (_limit_segment_tokenizer_bytes(source, 145, "en", audiobook_preparation=True), None, 145),
+            (
+                _limit_segment_tokenizer_bytes(source, 145, "en", audiobook_preparation=True),
+                None,
+                145,
+            ),
         ):
             with self.subTest(parts=len(parts), word_limit=word_limit, byte_limit=byte_limit):
                 self.assertGreater(len(parts), 1)
@@ -882,13 +886,16 @@ class AudiobookSegmentationTests(unittest.TestCase):
                         all(len(row["original_sentence"].split()) <= word_limit for row in packed)
                     )
                 if byte_limit is not None:
-                    self.assertTrue(all(
-                        sum(
-                            3 if character == " " else len(character.encode("utf-8"))
-                            for character in row["original_sentence"]
-                        ) <= byte_limit
-                        for row in packed
-                    ))
+                    self.assertTrue(
+                        all(
+                            sum(
+                                3 if character == " " else len(character.encode("utf-8"))
+                                for character in row["original_sentence"]
+                            )
+                            <= byte_limit
+                            for row in packed
+                        )
+                    )
 
     def test_preserving_mode_still_packs_complete_sentences_with_all_budgets(self):
         rows = [
@@ -953,9 +960,7 @@ class AudiobookSegmentationTests(unittest.TestCase):
             audiobook_preparation=True,
         )
         self.assertEqual(len(by_words), 2)
-        self.assertTrue(
-            all(len(row["original_sentence"].split()) <= 3 for row in by_words)
-        )
+        self.assertTrue(all(len(row["original_sentence"].split()) <= 3 for row in by_words))
 
         by_bytes = append_short_sentences(
             rows,
@@ -974,15 +979,9 @@ class AudiobookSegmentationTests(unittest.TestCase):
             "Élan carried several important letters through the old city.",
             paragraph="yes",
         )
-        word_parts = _limit_segment_words(
-            source, 4, "en", audiobook_preparation=True
-        )
-        byte_parts = _limit_segment_tokenizer_bytes(
-            source, 24, "en", audiobook_preparation=True
-        )
-        self.assertTrue(
-            all(len(part["original_sentence"].split()) <= 4 for part in word_parts)
-        )
+        word_parts = _limit_segment_words(source, 4, "en", audiobook_preparation=True)
+        byte_parts = _limit_segment_tokenizer_bytes(source, 24, "en", audiobook_preparation=True)
+        self.assertTrue(all(len(part["original_sentence"].split()) <= 4 for part in word_parts))
         self.assertTrue(
             all(
                 sum(
@@ -1043,9 +1042,7 @@ class AudiobookSegmentationTests(unittest.TestCase):
 
     def test_audiobook_split_prefers_clause_punctuation_and_balanced_whitespace(self):
         sentence = "a" * 49 + ";" + "b" * 49
-        split_index = find_best_split_index(
-            sentence, "en", 80, audiobook_preparation=True
-        )
+        split_index = find_best_split_index(sentence, "en", 80, audiobook_preparation=True)
         self.assertEqual(split_index, 50)
 
         punctuation_before_nearby_space = "a" * 68 + "; " + "b" * 50
@@ -1081,9 +1078,7 @@ class AudiobookSegmentationTests(unittest.TestCase):
             speech_boundary_after="paragraph",
         )
 
-        parts = split_long_sentences_2(
-            source, 48, "en", audiobook_preparation=True
-        )
+        parts = split_long_sentences_2(source, 48, "en", audiobook_preparation=True)
 
         self.assertGreater(len(parts), 2)
         self.assertTrue(all(0 < len(part["original_sentence"]) <= 48 for part in parts))
@@ -1133,9 +1128,7 @@ class AudiobookSegmentationTests(unittest.TestCase):
         )
 
         self.assertTrue(_is_numeric_comma_boundary("1,234", 2, "comma"))
-        self.assertEqual(
-            _extend_split_index_past_closing_punctuation('“Stop!” next', 6), 7
-        )
+        self.assertEqual(_extend_split_index_past_closing_punctuation("“Stop!” next", 6), 7)
 
 
 class TextPipelineCacheSeamTests(unittest.TestCase):
@@ -1171,8 +1164,12 @@ class TextPipelineCacheSeamTests(unittest.TestCase):
         text = "The first sentence has 3 words. A second one.\n\nA new paragraph."
 
         with (
-            patch("pandrator.logic.nemo_normalizer._cache_identity", return_value={"language": "en"}),
-            patch("pandrator.logic.sentence_segmenter._cache_identity", return_value={"model": "stub"}),
+            patch(
+                "pandrator.logic.nemo_normalizer._cache_identity", return_value={"language": "en"}
+            ),
+            patch(
+                "pandrator.logic.sentence_segmenter._cache_identity", return_value={"model": "stub"}
+            ),
             patch("pandrator.logic.nemo_normalizer._get_normalizer", return_value=normalizer),
             patch("pandrator.logic.sentence_segmenter._create_segmenter", return_value=segmenter),
             patch.object(sentence_segmenter, "_SEGMENTER", None),
@@ -1234,8 +1231,6 @@ class TextPipelineCacheSeamTests(unittest.TestCase):
         self.assertIsNone(active())
 
 
-
-
 WRAPPED_PLAIN_TEXT = (
     "Chapter one begins here.\n\n"
     "It is a truth universally acknowledged, that a single man in\n"
@@ -1283,13 +1278,17 @@ class PlainTextMarksWrappedLinesAndCapsTests(unittest.TestCase):
     def test_numbers_across_a_wrapped_line_are_read_whole(self):
         if importlib.util.find_spec("nemo_text_processing") is None:
             self.skipTest("NeMo text processing is not installed")
-        self.assertIn("five million dollars", " ".join(_prepared_sentences(WRAPPED_PLAIN_TEXT, nemo=True)))
+        self.assertIn(
+            "five million dollars", " ".join(_prepared_sentences(WRAPPED_PLAIN_TEXT, nemo=True))
+        )
 
     def test_wrapped_chinese_lines_join_without_a_space(self):
         from pandrator.logic.text_preprocessor import _prepare_plain_text_marks
 
         self.assertEqual("这是北京。", _prepare_plain_text_marks("这是北\n京。"))
-        self.assertEqual('He said "yes" and left.', _prepare_plain_text_marks('He said "yes"\nand left.'))
+        self.assertEqual(
+            'He said "yes" and left.', _prepare_plain_text_marks('He said "yes"\nand left.')
+        )
 
     def test_acronyms_keep_their_capitals_with_an_ending(self):
         from pandrator.logic.text_preprocessor import normalize_all_caps_words
@@ -1372,7 +1371,9 @@ class PlainTextMarksWrappedLinesAndCapsTests(unittest.TestCase):
         )
 
         self.assertTrue(all(len(part["original_sentence"]) <= 200 for part in parts))
-        self.assertEqual(" ".join(part["original_sentence"] for part in parts).split(), english.split())
+        self.assertEqual(
+            " ".join(part["original_sentence"] for part in parts).split(), english.split()
+        )
 
     def test_unspaced_cjk_refusal_quotes_the_first_80_characters(self):
         passage = "これは句読点のない文章です" * 8

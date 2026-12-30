@@ -27,11 +27,25 @@ from tests.test_settings_workspace_access import put
 
 
 def defaults(p, **overrides):
-    value = {"service": "audio_cpp", "model": MODEL, "voice": "workshop-reference",
-             "language": "en", "voice_mode_version": 1, "performance_enabled": False,
-             "casting_enabled": False, **overrides}
-    body(put(p.r.f.users.owner, p.r.f.users.oh, "defaults.tts", value,
-             workspace=p.r.f.users.workspace_id))
+    value = {
+        "service": "audio_cpp",
+        "model": MODEL,
+        "voice": "workshop-reference",
+        "language": "en",
+        "voice_mode_version": 1,
+        "performance_enabled": False,
+        "casting_enabled": False,
+        **overrides,
+    }
+    body(
+        put(
+            p.r.f.users.owner,
+            p.r.f.users.oh,
+            "defaults.tts",
+            value,
+            workspace=p.r.f.users.workspace_id,
+        )
+    )
     return value
 
 
@@ -39,10 +53,15 @@ def defaults(p, **overrides):
 def run_project(project):
     p = project
     defaults(p)
-    plan = p.r.f.services.generation.create_plan(p.source["id"], source_revision_id=None,
-        settings={}, segments=[{"text": "A run-owned narration sentence.", "language": "en"}])
-    return SimpleNamespace(p=p, service=p.r.f.services.generation,
-        revision=plan["active_revision_id"])
+    plan = p.r.f.services.generation.create_plan(
+        p.source["id"],
+        source_revision_id=None,
+        settings={},
+        segments=[{"text": "A run-owned narration sentence.", "language": "en"}],
+    )
+    return SimpleNamespace(
+        p=p, service=p.r.f.services.generation, revision=plan["active_revision_id"]
+    )
 
 
 def stages(monkeypatch):
@@ -63,31 +82,52 @@ def state(p):
         return (
             session.scalar(select(func.count()).select_from(m.SessionSetting)),
             session.scalar(select(func.count()).select_from(m.ProjectSpeechReference)),
-            [(row.id, row.settings_json, row.operation_json) for row in session.scalars(select(m.GenerationPlanRevision))],
+            [
+                (row.id, row.settings_json, row.operation_json)
+                for row in session.scalars(select(m.GenerationPlanRevision))
+            ],
             [(row.id, row.active_revision_id) for row in session.scalars(select(m.GenerationPlan))],
         )
 
 
-@pytest.mark.parametrize("legacy,managed,performance", [(False, False, False), (True, False, False),
-    (False, True, False), (False, False, True)])
-def test_inherited_or_whole_run_capture_is_atomic_and_does_not_save(run_project, legacy, managed, performance):
+@pytest.mark.parametrize(
+    "legacy,managed,performance",
+    [(False, False, False), (True, False, False), (False, True, False), (False, False, True)],
+)
+def test_inherited_or_whole_run_capture_is_atomic_and_does_not_save(
+    run_project, legacy, managed, performance
+):
     g, p = run_project, run_project.p
     if performance:
         from pandrator.logic.speech_performance import content_hash
         from pandrator.web.speech_plan_context import plan_signature
 
         with p.r.f.case.database.immediate_session() as session:
-            segment = session.scalar(select(m.GenerationSegment).where(m.GenerationSegment.plan_revision_id == g.revision))
+            segment = session.scalar(
+                select(m.GenerationSegment).where(
+                    m.GenerationSegment.plan_revision_id == g.revision
+                )
+            )
             assert segment is not None
-            plan = m.PerformancePlan(session_id=p.source["id"], plan_revision_id=g.revision,
-                base_signature=plan_signature(session, g.revision), status="adopted")
+            plan = m.PerformancePlan(
+                session_id=p.source["id"],
+                plan_revision_id=g.revision,
+                base_signature=plan_signature(session, g.revision),
+                status="adopted",
+            )
             session.add(plan)
             session.flush()
             performance_entries.write_plan(
                 session,
                 plan,
-                [{"id": segment.id, "ordinal": segment.ordinal,
-                  "spoken_text": segment.text, "text_hash": content_hash(segment.text)}],
+                [
+                    {
+                        "id": segment.id,
+                        "ordinal": segment.ordinal,
+                        "spoken_text": segment.text,
+                        "text_hash": content_hash(segment.text),
+                    }
+                ],
                 {segment.id: {"decision": "none"}},
             )
     before = state(p)
@@ -115,7 +155,9 @@ def test_inherited_or_whole_run_capture_is_atomic_and_does_not_save(run_project,
 
 def test_metadata_preview_omits_carrier_and_staging(run_project, monkeypatch):
     g, p = run_project, run_project.p
-    monkeypatch.setattr(preparation, "capture_speech_selection", lambda *_a, **_k: pytest.fail("preview captured"))
+    monkeypatch.setattr(
+        preparation, "capture_speech_selection", lambda *_a, **_k: pytest.fail("preview captured")
+    )
     prepared = g.service.prepare_start(p.source["id"], retain_speech_inputs=False)
     assert "_speech_preparation" not in prepared
     json.dumps(prepared)
@@ -137,8 +179,9 @@ def test_publication_failure_rolls_back_and_cleans_private_files(run_project, mo
         prepared["frozen_snapshot"]["tts"][PROJECT_SPEECH_INPUT_KEY]["content_hash"] = "0" * 64
     elif tamper == "staged_pin":
         material = next(iter(carrier._materials.values()))
-        material.prepared = replace(material.prepared,
-            snapshot=replace(material.prepared.snapshot, content_hash="0" * 64))
+        material.prepared = replace(
+            material.prepared, snapshot=replace(material.prepared.snapshot, content_hash="0" * 64)
+        )
     try:
         with pytest.raises((ValueError, RuntimeError)):
             with p.r.f.case.database.immediate_session() as session:
@@ -158,12 +201,16 @@ def test_preparation_failures_cleanup_without_escaping_carrier(run_project, monk
     g, p = run_project, run_project.p
     created = stages(monkeypatch)
     if failure == "preflight":
-        monkeypatch.setattr("pandrator.web.generation_provider_preflight.generation_provider_preflight",
-            lambda *_a, **_k: {"configuration_warning": "synthetic preflight failure"})
+        monkeypatch.setattr(
+            "pandrator.web.generation_provider_preflight.generation_provider_preflight",
+            lambda *_a, **_k: {"configuration_warning": "synthetic preflight failure"},
+        )
     elif failure == "freeze":
         # The local import is intentional; fail the later identity build after staging.
-        monkeypatch.setattr("pandrator.web.generation_audio_identity.plan_audio_identities",
-            lambda *_a, **_k: (_ for _ in ()).throw(ValueError("synthetic freeze failure")))
+        monkeypatch.setattr(
+            "pandrator.web.generation_audio_identity.plan_audio_identities",
+            lambda *_a, **_k: (_ for _ in ()).throw(ValueError("synthetic freeze failure")),
+        )
     calls = 0
 
     def before_io():
@@ -180,7 +227,9 @@ def test_preparation_failures_cleanup_without_escaping_carrier(run_project, monk
 
 def test_null_alias_is_explicit_and_detects_late_rebinding(run_project):
     g, p = run_project, run_project.p
-    prepared = g.service.prepare_start(p.source["id"], run_override={"tts": {"voice": "unbound-alias"}})
+    prepared = g.service.prepare_start(
+        p.source["id"], run_override={"tts": {"voice": "unbound-alias"}}
+    )
     assert prepared["frozen_snapshot"]["tts"][PROJECT_SPEECH_INPUT_KEY] is None
     try:
         with p.r.f.case.database.immediate_session() as session:
@@ -188,13 +237,27 @@ def test_null_alias_is_explicit_and_detects_late_rebinding(run_project):
     finally:
         g.service.cleanup_prepared_start(prepared)
     with p.r.f.case.database.snapshot_session() as session:
-        assert session.get_one(m.GenerationRun, result["id"]).settings_snapshot_json["tts"][PROJECT_SPEECH_INPUT_KEY] is None
+        assert (
+            session.get_one(m.GenerationRun, result["id"]).settings_snapshot_json["tts"][
+                PROJECT_SPEECH_INPUT_KEY
+            ]
+            is None
+        )
     assert input_paths(p) == []
     # A null selection is frozen too: later alias registration cannot bind it.
-    prepared = g.service.prepare_start(p.source["id"], run_override={"tts": {"voice": "late-alias"}})
+    prepared = g.service.prepare_start(
+        p.source["id"], run_override={"tts": {"voice": "late-alias"}}
+    )
     with p.r.f.case.database.immediate_session() as session:
-        session.get_one(m.Voice, p.r.voice["id"]).metadata_json = {"providers": {"audio_cpp": {
-            "status": "ready", "resource_kind": "linked_reference", "voice_id": "late-alias"}}}
+        session.get_one(m.Voice, p.r.voice["id"]).metadata_json = {
+            "providers": {
+                "audio_cpp": {
+                    "status": "ready",
+                    "resource_kind": "linked_reference",
+                    "voice_id": "late-alias",
+                }
+            }
+        }
     try:
         with pytest.raises(ValueError):
             with p.r.f.case.database.immediate_session() as session:
@@ -203,12 +266,22 @@ def test_null_alias_is_explicit_and_detects_late_rebinding(run_project):
         g.service.cleanup_prepared_start(prepared)
 
 
-def test_project_only_fresh_denied_before_capture_and_saved_reuse_after_deletion(run_project, monkeypatch):
+def test_project_only_fresh_denied_before_capture_and_saved_reuse_after_deletion(
+    run_project, monkeypatch
+):
     p = run_project.p
-    _token, bearer = scoped_token(p.r.f.case, p.r.f.users.alice_id,
-        {"app.read", "app.write", "app.run"}, project=p.source["project_id"])
+    _token, bearer = scoped_token(
+        p.r.f.case,
+        p.r.f.users.alice_id,
+        {"app.read", "app.write", "app.run"},
+        project=p.source["project_id"],
+    )
     original = preparation.capture_speech_selection
-    monkeypatch.setattr(preparation, "capture_speech_selection", lambda *_a, **_k: pytest.fail("protected library body"))
+    monkeypatch.setattr(
+        preparation,
+        "capture_speech_selection",
+        lambda *_a, **_k: pytest.fail("protected library body"),
+    )
     path = f"/api/v1/sessions/{p.source['id']}/generation-runs"
     denied = p.r.f.users.alice.post(path, json={}, headers=headers(bearer, "fresh-project-denied"))
     assert denied.status_code == 404, denied.get_json()
@@ -219,12 +292,27 @@ def test_project_only_fresh_denied_before_capture_and_saved_reuse_after_deletion
         session.delete(session.get_one(m.VoiceSample, p.r.sid))
         session.delete(session.get_one(m.Voice, p.r.voice["id"]))
     p.r.path.unlink()
-    monkeypatch.setattr(preparation, "capture_speech_selection", lambda *_a, **_k: pytest.fail("saved reread"))
-    result = body(p.r.f.users.alice.post(path, json={}, headers=headers(bearer, "saved-project-run")), 202)
+    monkeypatch.setattr(
+        preparation, "capture_speech_selection", lambda *_a, **_k: pytest.fail("saved reread")
+    )
+    result = body(
+        p.r.f.users.alice.post(path, json={}, headers=headers(bearer, "saved-project-run")), 202
+    )
     with p.r.f.case.database.snapshot_session() as session:
-        assert session.get_one(m.GenerationRun, result["id"]).settings_snapshot_json["tts"][PROJECT_SPEECH_INPUT_KEY] == pin
-    carried = body(p.r.f.users.alice.post(path, json={"settings_source": "run",
-        "settings_source_run_id": result["id"]}, headers=headers(bearer, "carried-project-run")), 202)
+        assert (
+            session.get_one(m.GenerationRun, result["id"]).settings_snapshot_json["tts"][
+                PROJECT_SPEECH_INPUT_KEY
+            ]
+            == pin
+        )
+    carried = body(
+        p.r.f.users.alice.post(
+            path,
+            json={"settings_source": "run", "settings_source_run_id": result["id"]},
+            headers=headers(bearer, "carried-project-run"),
+        ),
+        202,
+    )
     assert carried["id"] != result["id"]
 
 
@@ -233,13 +321,17 @@ def test_keyed_retry_reuses_one_published_graph(run_project, monkeypatch):
     path = f"/api/v1/sessions/{p.source['id']}/generation-runs"
     auth = headers(p.r.f.users.ah, "one-run-reference")
     result = body(p.r.f.users.alice.post(path, json={}, headers=auth), 202)
-    monkeypatch.setattr(preparation, "capture_speech_selection", lambda *_a, **_k: pytest.fail("retry staged"))
+    monkeypatch.setattr(
+        preparation, "capture_speech_selection", lambda *_a, **_k: pytest.fail("retry staged")
+    )
     replay = p.r.f.users.alice.post(path, json={}, headers=auth)
     assert body(replay, 202) == result and replay.headers["Idempotency-Replayed"] == "true"
     assert len(input_paths(p)) == 2
 
 
-def test_admission_inference_reads_run_owned_bytes_and_derived_edge_after_source_deletion(project, monkeypatch):
+def test_admission_inference_reads_run_owned_bytes_and_derived_edge_after_source_deletion(
+    project, monkeypatch
+):
     p, r = project, project.r
     defaults(p)
     g = admit_generation(p)
@@ -249,7 +341,11 @@ def test_admission_inference_reads_run_owned_bytes_and_derived_edge_after_source
         session.delete(session.get_one(m.VoiceSample, r.sid))
         session.delete(session.get_one(m.Voice, r.voice["id"]))
     r.path.unlink()
-    monkeypatch.setattr(g.handlers, "prepare_audio_cpp_voice_reference", lambda *_a, **_k: pytest.fail("legacy library reader"))
+    monkeypatch.setattr(
+        g.handlers,
+        "prepare_audio_cpp_voice_reference",
+        lambda *_a, **_k: pytest.fail("legacy library reader"),
+    )
     calls = transport(monkeypatch)
     assert g.worker.run_once()
     job = r.f.services.jobs.get(g.result["job_id"])
@@ -266,41 +362,82 @@ def test_admission_inference_reads_run_owned_bytes_and_derived_edge_after_source
 def test_authoritative_filter_does_not_invoke_missing_selection(mode, monkeypatch):
     from pandrator.web import project_tts_settings as binder
 
-    settings = {"service": "gemini" if mode == "other_adapter" else "audio_cpp",
-                "model": MODEL, "voice": "unused"}
-    monkeypatch.setattr(binder, "resolve_capabilities", lambda _settings: {"model": MODEL, "voice_mode": mode})
+    settings = {
+        "service": "gemini" if mode == "other_adapter" else "audio_cpp",
+        "model": MODEL,
+        "voice": "unused",
+    }
+    monkeypatch.setattr(
+        binder, "resolve_capabilities", lambda _settings: {"model": MODEL, "voice_mode": mode}
+    )
     snapshot = {"tts": settings}
-    binder.bind_project_tts_reference(MagicMock(), "unused", snapshot,
-        _missing_selection=lambda *_a: pytest.fail("ineligible selection captured"))
+    binder.bind_project_tts_reference(
+        MagicMock(),
+        "unused",
+        snapshot,
+        _missing_selection=lambda *_a: pytest.fail("ineligible selection captured"),
+    )
     assert PROJECT_SPEECH_INPUT_KEY not in snapshot["tts"]
 
 
-@pytest.mark.parametrize("excluded", ["cast", "performance", "selected", "rvc", "physical", "saved"])
+@pytest.mark.parametrize(
+    "excluded", ["cast", "performance", "selected", "rvc", "physical", "saved"]
+)
 def test_unused_narrator_does_not_capture_library(run_project, monkeypatch, excluded):
     from pandrator.web.project_speech_references import put_project_speech_reference
     from pandrator.web.speech_input_contracts import SpeechInputOwner
 
     g, p = run_project, run_project.p
-    settings = {"service": "audio_cpp", "model": MODEL, "voice": "workshop-reference",
-        "voice_mode_version": 0}
-    selector = {"voice": settings["voice"], "voice_id": None, "service": "audio_cpp", "model": MODEL}
+    settings = {
+        "service": "audio_cpp",
+        "model": MODEL,
+        "voice": "workshop-reference",
+        "voice_mode_version": 0,
+    }
+    selector = {
+        "voice": settings["voice"],
+        "voice_id": None,
+        "service": "audio_cpp",
+        "model": MODEL,
+    }
     if excluded in {"cast", "performance"}:
         settings["casting_enabled" if excluded == "cast" else "performance_enabled"] = True
     with p.r.f.case.database.immediate_session() as session:
-        segment = session.scalar(select(m.GenerationSegment).where(m.GenerationSegment.plan_revision_id == g.revision))
+        segment = session.scalar(
+            select(m.GenerationSegment).where(m.GenerationSegment.plan_revision_id == g.revision)
+        )
         assert segment is not None
         if excluded == "physical":
             segment.voice = "a-block-choice"
         if excluded == "saved":
-            put_project_speech_reference(session, p.source["id"], f"segment:{segment.id}",
-                selector={"voice": "logical-choice"}, binding={"adapter": "audio_cpp", "model": MODEL,
-                    "voice": "logical-choice", "display_name": "Logical"}, pin=None, expected_revision=0,
-                authorization_guard=lambda _s: None)
-    carrier = preparation.GenerationSpeechPreparation(p.r.f.case.database, p.r.f.services.paths,
+            put_project_speech_reference(
+                session,
+                p.source["id"],
+                f"segment:{segment.id}",
+                selector={"voice": "logical-choice"},
+                binding={
+                    "adapter": "audio_cpp",
+                    "model": MODEL,
+                    "voice": "logical-choice",
+                    "display_name": "Logical",
+                },
+                pin=None,
+                expected_revision=0,
+                authorization_guard=lambda _s: None,
+            )
+    carrier = preparation.GenerationSpeechPreparation(
+        p.r.f.case.database,
+        p.r.f.services.paths,
         SpeechInputOwner(p.r.f.users.workspace_id, p.source["project_id"], p.source["id"]),
-        g.revision, operation="rvc" if excluded == "rvc" else "generate",
-        selected_override={"tts": {"voice": "alternate"}} if excluded == "selected" else {})
-    monkeypatch.setattr(preparation, "capture_speech_selection", lambda *_a, **_k: pytest.fail("unused narrator captured"))
+        g.revision,
+        operation="rvc" if excluded == "rvc" else "generate",
+        selected_override={"tts": {"voice": "alternate"}} if excluded == "selected" else {},
+    )
+    monkeypatch.setattr(
+        preparation,
+        "capture_speech_selection",
+        lambda *_a, **_k: pytest.fail("unused narrator captured"),
+    )
     with p.r.f.case.database.snapshot_session() as session:
         assert carrier.missing_selection(session, selector, settings) is None
     carrier.cleanup()
@@ -314,12 +451,19 @@ def test_fresh_membership_loss_after_staging_prevents_run_and_cleans(run_project
     def revoke(*args, **kwargs):
         prepared = original(*args, **kwargs)
         with p.r.f.case.database.immediate_session() as session:
-            session.delete(session.get_one(m.WorkspaceMembership, (p.r.f.users.workspace_id, p.r.f.users.alice_id)))
+            session.delete(
+                session.get_one(
+                    m.WorkspaceMembership, (p.r.f.users.workspace_id, p.r.f.users.alice_id)
+                )
+            )
         return prepared
 
     monkeypatch.setattr(preparation, "prepare_speech_input", revoke)
-    response = p.r.f.users.alice.post(f"/api/v1/sessions/{p.source['id']}/generation-runs",
-        json={}, headers=headers(p.r.f.users.ah, "run-staging-membership-loss"))
+    response = p.r.f.users.alice.post(
+        f"/api/v1/sessions/{p.source['id']}/generation-runs",
+        json={},
+        headers=headers(p.r.f.users.ah, "run-staging-membership-loss"),
+    )
     assert response.status_code == 404, response.get_json()
     assert created and all(not p.r.f.services.paths.managed_path(path).exists() for path in created)
     assert input_paths(p) == []
@@ -363,8 +507,14 @@ def test_admission_io_rechecks_actual_job_after_files_are_staged(run_project, mo
 
     monkeypatch.setattr(speech_inputs, "stage_file", stage)
     monkeypatch.setattr(preparation, "prepare_speech_input", prepare)
-    queued = body(p.r.f.users.alice.post(f"/api/v1/sessions/{p.source['id']}/generation-admissions",
-        json={}, headers=headers(p.r.f.users.ah, f"fresh-admission-{fence}")), 202)
+    queued = body(
+        p.r.f.users.alice.post(
+            f"/api/v1/sessions/{p.source['id']}/generation-admissions",
+            json={},
+            headers=headers(p.r.f.users.ah, f"fresh-admission-{fence}"),
+        ),
+        202,
+    )
     handlers = p.r.f.case.app.extensions["pandrator"]["workflow_handlers"]
     worker = Worker(p.r.f.services.jobs, "run-input-fence", handlers.handlers())
     assert worker.run_once()
@@ -372,7 +522,12 @@ def test_admission_io_rechecks_actual_job_after_files_are_staged(run_project, mo
     assert input_paths(p) == []
     with p.r.f.case.database.snapshot_session() as session:
         assert session.scalar(select(func.count()).select_from(m.GenerationRun)) == 0
-        assert session.scalar(select(func.count()).select_from(m.Job).where(m.Job.kind == "generation.run")) == 0
+        assert (
+            session.scalar(
+                select(func.count()).select_from(m.Job).where(m.Job.kind == "generation.run")
+            )
+            == 0
+        )
         assert not (session.get_one(m.Job, queued["id"]).result_json or {}).get("generation_run_id")
 
 
@@ -383,10 +538,20 @@ def test_legacy_inline_reference_is_preserved_without_new_capture(run_project, m
 
     g, p = run_project, run_project.p
     inline = base64.b64encode(silent_wav()).decode("ascii")
-    monkeypatch.setattr(preparation, "capture_speech_selection", lambda *_a, **_k: pytest.fail("inline library capture"))
-    prepared = g.service.prepare_start(p.source["id"], run_override={"tts": {
-        "audio_cpp_voice_ref": inline, "audio_cpp_reference_text": "Legacy inline reference.",
-    }})
+    monkeypatch.setattr(
+        preparation,
+        "capture_speech_selection",
+        lambda *_a, **_k: pytest.fail("inline library capture"),
+    )
+    prepared = g.service.prepare_start(
+        p.source["id"],
+        run_override={
+            "tts": {
+                "audio_cpp_voice_ref": inline,
+                "audio_cpp_reference_text": "Legacy inline reference.",
+            }
+        },
+    )
     try:
         tts = prepared["frozen_snapshot"]["tts"]
         assert tts["audio_cpp_voice_ref"] == inline
@@ -407,14 +572,30 @@ def source_settings():
     )
 
     pin = {"version": 1, "artifact_id": str(uuid4()), "content_hash": "a" * 64}
-    binding = {"adapter": "audio_cpp", "model": MODEL, "voice": "workshop-reference", "display_name": "Reference"}
-    return {"service": "audio_cpp", "model": MODEL, "voice": binding["voice"],
-        PROJECT_SPEECH_INPUT_KEY: pin, PROJECT_SPEECH_BINDING_KEY: binding,
-        PROJECT_SPEECH_SOURCE_KEY: {"version": 1, "pin": dict(pin), "binding": dict(binding),
-            "source_voice_reference_hash": "b" * 64}}
+    binding = {
+        "adapter": "audio_cpp",
+        "model": MODEL,
+        "voice": "workshop-reference",
+        "display_name": "Reference",
+    }
+    return {
+        "service": "audio_cpp",
+        "model": MODEL,
+        "voice": binding["voice"],
+        PROJECT_SPEECH_INPUT_KEY: pin,
+        PROJECT_SPEECH_BINDING_KEY: binding,
+        PROJECT_SPEECH_SOURCE_KEY: {
+            "version": 1,
+            "pin": dict(pin),
+            "binding": dict(binding),
+            "source_voice_reference_hash": "b" * 64,
+        },
+    }
 
 
-@pytest.mark.parametrize("change", ["valid", "extra", "version", "null", "pin", "binding", "hash", "binding_extra"])
+@pytest.mark.parametrize(
+    "change", ["valid", "extra", "version", "null", "pin", "binding", "hash", "binding_extra"]
+)
 def test_source_compatibility_metadata_is_exact_and_bound(change):
     from pandrator.web.generation_audio_identity import source_voice_reference_hash
     from pandrator.web.speech_input_contracts import PROJECT_SPEECH_SOURCE_KEY
@@ -447,20 +628,41 @@ def test_legacy_source_hash_preserves_version1_exact_bytes(reviewed):
     from pandrator.web.settings_policy import stable_hash as _hash
 
     def audio_cpp_source_reference_hash(
-        sample_id: str, artifact_id: str, audio_hash: str, reviewed_reference_text: str,
+        sample_id: str,
+        artifact_id: str,
+        audio_hash: str,
+        reviewed_reference_text: str,
     ) -> str:
-        return voice_reference_hash([audio_cpp_reference_identity(
-            sample_id, artifact_id, audio_hash, reviewed_reference_text, True,
-        )])
+        return voice_reference_hash(
+            [
+                audio_cpp_reference_identity(
+                    sample_id,
+                    artifact_id,
+                    audio_hash,
+                    reviewed_reference_text,
+                    True,
+                )
+            ]
+        )
 
-    reference = {"sample_id": "sample", "artifact_id": "artifact", "content_hash": "a" * 64,
-        "transcript_hash": _hash("Reviewed text." if reviewed else "")}
-    assert audio_cpp_reference_identity("sample", "artifact", "a" * 64,
-        "  Reviewed text.  ", reviewed) == reference
+    reference = {
+        "sample_id": "sample",
+        "artifact_id": "artifact",
+        "content_hash": "a" * 64,
+        "transcript_hash": _hash("Reviewed text." if reviewed else ""),
+    }
+    assert (
+        audio_cpp_reference_identity("sample", "artifact", "a" * 64, "  Reviewed text.  ", reviewed)
+        == reference
+    )
     expected = _hash(sorted({_hash(reference)}))
     assert voice_reference_hash([reference, reference]) == expected
-    assert audio_cpp_source_reference_hash("sample", "artifact", "a" * 64,
-        "Reviewed text." if reviewed else "") == expected
+    assert (
+        audio_cpp_source_reference_hash(
+            "sample", "artifact", "a" * 64, "Reviewed text." if reviewed else ""
+        )
+        == expected
+    )
 
 
 @pytest.mark.parametrize("direction", ["legacy_take", "retained_take", "changed", "invalid"])
@@ -478,25 +680,40 @@ def test_reference_compatibility_preserves_other_reuse_guards(direction):
     segment, take = m.GenerationSegment(status="completed"), m.AudioTake(status="completed")
     artifact = m.Artifact(state="current", metadata_json={IDENTITY_KEY: actual})
     reason = take_reuse_reason(segment, take, artifact, expected)
-    assert reason == ("voice_reference_changed" if direction in {"changed", "invalid"} else "reusable")
-    assert take_reuse_reason(segment, take, artifact, {**expected, "settings_hash": "changed"}) == "generation_settings_changed"
+    assert reason == (
+        "voice_reference_changed" if direction in {"changed", "invalid"} else "reusable"
+    )
+    assert (
+        take_reuse_reason(segment, take, artifact, {**expected, "settings_hash": "changed"})
+        == "generation_settings_changed"
+    )
     # A compatible reference must never hide changed delivery.
     if direction in {"legacy_take", "retained_take"}:
-        assert take_reuse_reason(segment, take, artifact,
-            {**expected, "performance_request_hash": "changed"}) == "performance_changed"
+        assert (
+            take_reuse_reason(
+                segment, take, artifact, {**expected, "performance_request_hash": "changed"}
+            )
+            == "performance_changed"
+        )
 
 
 def test_source_metadata_is_private_in_project_layers():
     from pandrator.web.project_settings_policy import _connection_override, public_project_settings
     from pandrator.web.speech_input_contracts import PROJECT_SPEECH_SOURCE_KEY
 
-    value = {"tts": {"nested": [{PROJECT_SPEECH_SOURCE_KEY: source_settings()[PROJECT_SPEECH_SOURCE_KEY]}]}}
+    value = {
+        "tts": {
+            "nested": [{PROJECT_SPEECH_SOURCE_KEY: source_settings()[PROJECT_SPEECH_SOURCE_KEY]}]
+        }
+    }
     assert _connection_override(value)
     assert public_project_settings(value) == {"tts": {"nested": [{}]}}
 
 
 @pytest.mark.parametrize("saved", [False, True])
-def test_current_and_selected_history_reuse_retained_narrator_and_worker_identity(project, monkeypatch, saved):
+def test_current_and_selected_history_reuse_retained_narrator_and_worker_identity(
+    project, monkeypatch, saved
+):
     from pandrator.web.generation_audio_identity import (
         IDENTITY_KEY,
         AudioIdentityContext,
@@ -514,17 +731,30 @@ def test_current_and_selected_history_reuse_retained_narrator_and_worker_identit
     assert r.f.services.jobs.get(g.result["job_id"]).status == "succeeded"
     assert len(calls) == 1
     current = r.f.services.generation.list_segments(p.source["id"])["items"][0]
-    history = r.f.services.generation.list_segments(p.source["id"],
-        generation_run_id=g.result["generation_run_id"])["items"][0]
-    assert current["has_reusable_take"] and history["has_reusable_take"], (current["audio_reuse_reason"], history["audio_reuse_reason"])
+    history = r.f.services.generation.list_segments(
+        p.source["id"], generation_run_id=g.result["generation_run_id"]
+    )["items"][0]
+    assert current["has_reusable_take"] and history["has_reusable_take"], (
+        current["audio_reuse_reason"],
+        history["audio_reuse_reason"],
+    )
     with r.f.case.database.snapshot_session() as session:
         run = session.get_one(m.GenerationRun, g.result["generation_run_id"])
-        segment = session.scalar(select(m.GenerationSegment).where(m.GenerationSegment.plan_revision_id == run.plan_revision_id))
+        segment = session.scalar(
+            select(m.GenerationSegment).where(
+                m.GenerationSegment.plan_revision_id == run.plan_revision_id
+            )
+        )
         take = session.scalar(select(m.AudioTake).where(m.AudioTake.generation_run_id == run.id))
         assert segment is not None and take is not None and take.artifact_id is not None
         identity = run.settings_snapshot_json["generation_audio_identities"][segment.id]
-        assert session.get_one(m.Artifact, take.artifact_id).metadata_json[IDENTITY_KEY] == identity_for_storage(identity)
-        assert AudioIdentityContext(session, run.settings_snapshot_json).for_segment(segment) == identity
+        assert session.get_one(m.Artifact, take.artifact_id).metadata_json[
+            IDENTITY_KEY
+        ] == identity_for_storage(identity)
+        assert (
+            AudioIdentityContext(session, run.settings_snapshot_json).for_segment(segment)
+            == identity
+        )
         assert (PROJECT_SPEECH_SOURCE_KEY in run.settings_snapshot_json["tts"]) is not saved
 
 
@@ -549,8 +779,9 @@ def test_inherited_current_view_still_rejects_changed_source(project, monkeypatc
         with r.f.case.database.immediate_session() as session:
             session.get_one(m.VoiceSample, r.sid).transcript = "Changed reviewed reference."
     current = r.f.services.generation.list_segments(p.source["id"])["items"][0]
-    history = r.f.services.generation.list_segments(p.source["id"],
-        generation_run_id=g.result["generation_run_id"])["items"][0]
+    history = r.f.services.generation.list_segments(
+        p.source["id"], generation_run_id=g.result["generation_run_id"]
+    )["items"][0]
     assert not current["has_reusable_take"], current
     assert history["has_reusable_take"], history
 
@@ -566,12 +797,22 @@ def test_current_saved_narrator_survives_deleted_origin_with_project_read(projec
         session.delete(session.get_one(m.VoiceSample, r.sid))
         session.delete(session.get_one(m.Voice, r.voice["id"]))
     r.path.unlink()
-    monkeypatch.setattr("pandrator.web.voice_library.resolve_audio_cpp_voice_reference",
-        lambda *_a, **_k: pytest.fail("saved current view read library"))
-    monkeypatch.setattr("pandrator.web.generation_audio_identity.voice_reference_index",
-        lambda *_a, **_k: pytest.fail("saved current view indexed library"))
-    _token, bearer = scoped_token(r.f.case, r.f.users.alice_id, {"app.read"}, project=p.source["project_id"])
-    result = body(r.f.users.alice.get(f"/api/v1/sessions/{p.source['id']}/generation-segments", headers=bearer))
+    monkeypatch.setattr(
+        "pandrator.web.voice_library.resolve_audio_cpp_voice_reference",
+        lambda *_a, **_k: pytest.fail("saved current view read library"),
+    )
+    monkeypatch.setattr(
+        "pandrator.web.generation_audio_identity.voice_reference_index",
+        lambda *_a, **_k: pytest.fail("saved current view indexed library"),
+    )
+    _token, bearer = scoped_token(
+        r.f.case, r.f.users.alice_id, {"app.read"}, project=p.source["project_id"]
+    )
+    result = body(
+        r.f.users.alice.get(
+            f"/api/v1/sessions/{p.source['id']}/generation-segments", headers=bearer
+        )
+    )
     assert result["items"][0]["has_reusable_take"], result
 
 
@@ -581,28 +822,49 @@ def test_one_identity_context_keeps_two_sessions_saved_pins_separate(run_project
     g, p, r = run_project, run_project.p, run_project.p.r
     body(save(p))
     first = reference(p).pin
-    other = body(r.f.users.alice.post("/api/v1/sessions", json={"name": "Other retained narrator",
-        "workspace_id": r.f.users.workspace_id}, headers=headers(r.f.users.ah, "other-root-narrator")), 201)
+    other = body(
+        r.f.users.alice.post(
+            "/api/v1/sessions",
+            json={"name": "Other retained narrator", "workspace_id": r.f.users.workspace_id},
+            headers=headers(r.f.users.ah, "other-root-narrator"),
+        ),
+        201,
+    )
     second = SimpleNamespace(r=r, source=other, path=f"/api/v1/sessions/{other['id']}/settings/tts")
     with r.f.case.database.immediate_session() as session:
         session.get_one(m.VoiceSample, r.sid).transcript = "A different saved narrator input."
     body(save(second, key="second-root-narrator"))
     second_pin = reference(second).pin
     assert first is not None and second_pin is not None and first != second_pin
-    other_plan = g.service.create_plan(other["id"], source_revision_id=None, settings={},
-        segments=[{"text": "Other session text.", "language": "en"}])
+    other_plan = g.service.create_plan(
+        other["id"],
+        source_revision_id=None,
+        settings={},
+        segments=[{"text": "Other session text.", "language": "en"}],
+    )
     snapshot, _digest = g.service.settings.resolve(p.source["id"])
-    monkeypatch.setattr("pandrator.web.voice_library.resolve_audio_cpp_voice_reference",
-        lambda *_a, **_k: pytest.fail("saved root indexed live source"))
+    monkeypatch.setattr(
+        "pandrator.web.voice_library.resolve_audio_cpp_voice_reference",
+        lambda *_a, **_k: pytest.fail("saved root indexed live source"),
+    )
     with r.f.case.database.snapshot_session() as session:
-        one = session.scalar(select(m.GenerationSegment).where(m.GenerationSegment.plan_revision_id == g.revision))
-        two = session.scalar(select(m.GenerationSegment).where(m.GenerationSegment.plan_revision_id == other_plan["active_revision_id"]))
+        one = session.scalar(
+            select(m.GenerationSegment).where(m.GenerationSegment.plan_revision_id == g.revision)
+        )
+        two = session.scalar(
+            select(m.GenerationSegment).where(
+                m.GenerationSegment.plan_revision_id == other_plan["active_revision_id"]
+            )
+        )
         assert one is not None and two is not None
         context = AudioIdentityContext(session, snapshot)
         first_identity = context.for_segment(one)
         second_identity = context.for_segment(two)
         assert first_identity["voice_reference_hash"] != second_identity["voice_reference_hash"]
-        pins = {key[0]: settings[PROJECT_SPEECH_INPUT_KEY] for key, settings in context.effective_settings_cache.items()}
+        pins = {
+            key[0]: settings[PROJECT_SPEECH_INPUT_KEY]
+            for key, settings in context.effective_settings_cache.items()
+        }
         assert pins == {p.source["id"]: first, other["id"]: second_pin}
         assert context.for_segment(one) == first_identity
 
@@ -621,7 +883,9 @@ def test_binder_replacement_and_ineligibility_clear_source_compatibility(run_pro
     stored = reference(p)
     settings = source_settings()
     settings[PROJECT_SPEECH_BINDING_KEY]["voice"] = "previous-choice"
-    settings[PROJECT_SPEECH_SELECTOR_KEY] = speech_reference_selector_hash({"voice": "previous-choice"})
+    settings[PROJECT_SPEECH_SELECTOR_KEY] = speech_reference_selector_hash(
+        {"voice": "previous-choice"}
+    )
     snapshot = {"tts": settings}
     with p.r.f.case.database.snapshot_session() as session:
         bind_project_tts_reference(session, p.source["id"], snapshot)
@@ -647,8 +911,11 @@ def test_a_step_by_step_run_speaks_with_the_voice_kept_in_the_project(run_projec
     stored = reference(p)
     settings, _digest = run_project.service.settings.resolve(p.source["id"])
     with p.r.f.case.database.snapshot_session() as session:
-        selector = session.scalar(select(m.ProjectSpeechReference.selector_json).where(
-            m.ProjectSpeechReference.slot_key == "tts"))
+        selector = session.scalar(
+            select(m.ProjectSpeechReference.selector_json).where(
+                m.ProjectSpeechReference.slot_key == "tts"
+            )
+        )
     runtime = adapt_runtime_settings("tts", settings["tts"])
     assert runtime["service"] != settings["tts"]["service"]
     monkeypatch.setattr(
@@ -676,20 +943,29 @@ def test_voice_rebinding_strips_narrator_source_compatibility():
     from pandrator.web.speech_input_contracts import PROJECT_SPEECH_SOURCE_KEY
 
     settings = source_settings()
-    alternate = filter_segment_tts_override({"voice_mode_version": 1, "casting_enabled": False}, settings)
+    alternate = filter_segment_tts_override(
+        {"voice_mode_version": 1, "casting_enabled": False}, settings
+    )
     assert PROJECT_SPEECH_SOURCE_KEY not in alternate
     binding = {"voice": "another-choice"}
-    applied = apply_resolved_binding(binding, settings,
-        {cast_resolution_key(binding): {"voice": "another-choice"}})
+    applied = apply_resolved_binding(
+        binding, settings, {cast_resolution_key(binding): {"voice": "another-choice"}}
+    )
     assert applied["voice"] == "another-choice" and PROJECT_SPEECH_SOURCE_KEY not in applied
 
 
-def test_read_only_managed_narrator_normalization_never_fabricates_retained_pin(run_project, monkeypatch):
+def test_read_only_managed_narrator_normalization_never_fabricates_retained_pin(
+    run_project, monkeypatch
+):
     from pandrator.web.project_tts_settings import bind_project_tts_reference
 
     p = run_project.p
-    snapshot = {"tts": {"service": "audio_cpp", "model": MODEL, "voice_id": p.r.voice["id"], "voice": ""}}
-    monkeypatch.setattr(preparation, "capture_speech_selection", lambda *_a, **_k: pytest.fail("read-only capture"))
+    snapshot = {
+        "tts": {"service": "audio_cpp", "model": MODEL, "voice_id": p.r.voice["id"], "voice": ""}
+    }
+    monkeypatch.setattr(
+        preparation, "capture_speech_selection", lambda *_a, **_k: pytest.fail("read-only capture")
+    )
     with p.r.f.case.database.snapshot_session() as session:
         bind_project_tts_reference(session, p.source["id"], snapshot, _resolve_missing_managed=True)
     assert snapshot["tts"]["voice"] == "workshop-reference"
@@ -721,7 +997,8 @@ def test_start_response_equals_the_run_list_payload(run_project):
         # only difference between a start's response and the stored run.
         return {
             key: value.replace("+00:00", "") if key in {"created_at", "updated_at"} else value
-            for key, value in payload.items() if key not in added
+            for key, value in payload.items()
+            if key not in added
         }
 
     assert stored(started) == stored(listed[started["id"]])

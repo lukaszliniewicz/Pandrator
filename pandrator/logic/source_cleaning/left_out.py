@@ -24,18 +24,57 @@ LEFT_OUT_REASONS: dict[str, str] = {
 
 # Whole words or phrases; "note" must not match "another" and "toc" not "stock".
 _REASON_HINTS: tuple[tuple[str, tuple[str, ...]], ...] = (
-    ("table_of_contents", (
-        "table of contents", "contents", "toc", "spis treści",
-        "inhaltsverzeichnis", "sommaire", "índice",
-    )),
+    (
+        "table_of_contents",
+        (
+            "table of contents",
+            "contents",
+            "toc",
+            "spis treści",
+            "inhaltsverzeichnis",
+            "sommaire",
+            "índice",
+        ),
+    ),
     ("page_number", ("page number", "page numbers", "folio", "page label", "pageno")),
     ("running_head", ("running head", "running heads", "header", "headers", "footer", "marginal")),
-    ("illustration_text", ("illustration", "illustrations", "image", "caption", "figure", "visual")),
-    ("note", ("footnote", "footnotes", "endnote", "endnotes", "note", "notes", "citation", "citations", "reference", "references", "backlink")),
-    ("publishing_details", (
-        "publishing", "publisher", "copyright", "imprint", "title page", "gutenberg",
-        "isbn", "legal", "boilerplate", "colophon", "front matter", "end matter",
-    )),
+    (
+        "illustration_text",
+        ("illustration", "illustrations", "image", "caption", "figure", "visual"),
+    ),
+    (
+        "note",
+        (
+            "footnote",
+            "footnotes",
+            "endnote",
+            "endnotes",
+            "note",
+            "notes",
+            "citation",
+            "citations",
+            "reference",
+            "references",
+            "backlink",
+        ),
+    ),
+    (
+        "publishing_details",
+        (
+            "publishing",
+            "publisher",
+            "copyright",
+            "imprint",
+            "title page",
+            "gutenberg",
+            "isbn",
+            "legal",
+            "boilerplate",
+            "colophon",
+            "front matter",
+            "end matter",
+        ),
+    ),
 )
 
 BEFORE_CHARS = 200
@@ -193,7 +232,12 @@ def _block_id(block: Any) -> str:
 
 def _entry_key(entry: LeftOut) -> tuple[str, str, str, int | None, int, bool]:
     return (
-        entry.text, entry.reason, entry.place, entry.before_index, entry.replaces, entry.part,
+        entry.text,
+        entry.reason,
+        entry.place,
+        entry.before_index,
+        entry.replaces,
+        entry.part,
     )
 
 
@@ -219,7 +263,9 @@ def leave_out(
 ) -> tuple[list[Any], list[LeftOut]]:
     """Remove the selected blocks and return one entry for each."""
     removed = {
-        index if isinstance(index, int) else next(
+        index
+        if isinstance(index, int)
+        else next(
             (pos for pos, block in enumerate(blocks) if _block_id(block) == str(index)),
             -1,
         )
@@ -282,9 +328,7 @@ def cleaned_paragraphs(cleaned_text: str) -> list[str]:
     return [cleaned_text[start:end] for start, end in paragraph_spans(cleaned_text)]
 
 
-def slot_before(
-    ordered_keys: list[Any], kept_paragraph: dict[Any, int]
-) -> dict[Any, int | None]:
+def slot_before(ordered_keys: list[Any], kept_paragraph: dict[Any, int]) -> dict[Any, int | None]:
     """One pass from the end: paragraph after each position, kept ones included.
 
     A left-out block gets the next kept paragraph; an entry standing behind a
@@ -359,14 +403,15 @@ def finalize_left_out(
                 entry,
                 before="" if index is None else paragraphs[index],
                 before_index=index,
-                place=human_place(chapter_title=places[-1 if index is None else index], page=entry.page)
+                place=human_place(
+                    chapter_title=places[-1 if index is None else index], page=entry.page
+                )
                 if name_places
                 else entry.place,
             )
         )
     return [
-        replace(entry, order=position)
-        for position, entry in enumerate(merge_left_out(finalized))
+        replace(entry, order=position) for position, entry in enumerate(merge_left_out(finalized))
     ]
 
 

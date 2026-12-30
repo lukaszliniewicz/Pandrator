@@ -148,9 +148,7 @@ def _load_first_pass(handler: Any, run_id: str) -> _FirstPassState | None:
                 # The takes assembly would use: a run that wrote into another
                 # answers as that run, and a standalone regenerate keeps the
                 # audio its guards pin.
-                AudioTake.id.in_(
-                    list(resolve_generation_run_take_ids(session, run).values())
-                ),
+                AudioTake.id.in_(list(resolve_generation_run_take_ids(session, run).values())),
                 AudioTake.status == "completed",
                 Artifact.state == "current",
             )
@@ -237,9 +235,7 @@ def _load_source_cuts(
         if source is None:
             return None, False
         try:
-            cut_ancestors, _explicit_media = _lineage_artifacts(
-                session, session_id, source
-            )
+            cut_ancestors, _explicit_media = _lineage_artifacts(session, session_id, source)
         except ValueError:
             # Provenance chain broken (deleted/unattached parent): only
             # conservatively block when the source itself is cut-derived.
@@ -319,9 +315,7 @@ def _stage_group_revision(
 
     if len(members) < 2:
         raise ValueError("A regroup group needs at least two passages.")
-    plan = session.scalar(
-        select(GenerationPlan).where(GenerationPlan.session_id == session_id)
-    )
+    plan = session.scalar(select(GenerationPlan).where(GenerationPlan.session_id == session_id))
     if plan is None or str(plan.active_revision_id) != current_revision_id:
         raise RevisionConflict("The generation plan changed in another client.")
     current = session.get(GenerationPlanRevision, current_revision_id)
@@ -348,15 +342,11 @@ def _stage_group_revision(
         for member in members
     }
     if len(turn_ids) > 1:
-        raise ValueError(
-            "Regroup candidates cannot cross a preserved utterance turn boundary."
-        )
+        raise ValueError("Regroup candidates cannot cross a preserved utterance turn boundary.")
     turn_id = next(iter(turn_ids), "")
 
     texts = [(member.text or "").strip() for member in members]
-    speeches = [
-        ((member.optimized_text or member.text) or "").strip() for member in members
-    ]
+    speeches = [((member.optimized_text or member.text) or "").strip() for member in members]
     if any(not text for text in texts) or any(not text for text in speeches):
         raise ValueError("Regroup candidates must have usable text.")
     # Japanese and Chinese passages join without a space.
@@ -408,9 +398,7 @@ def _stage_group_revision(
             *[
                 plan_id
                 for member in members
-                for plan_id in GenerationService._speech_plan_ids(
-                    member.speech_plan_json
-                )
+                for plan_id in GenerationService._speech_plan_ids(member.speech_plan_json)
             ]
         ],
     }
@@ -420,17 +408,11 @@ def _stage_group_revision(
         {
             "text": merged_text,
             "optimized_text": (
-                merged_speech
-                if any(member.optimized_text for member in members)
-                else None
+                merged_speech if any(member.optimized_text for member in members) else None
             ),
             "source_segment_ids_json": list(
                 dict.fromkeys(
-                    [
-                        ref
-                        for member in members
-                        for ref in (member.source_segment_ids_json or [])
-                    ]
+                    [ref for member in members for ref in (member.source_segment_ids_json or [])]
                 )
             ),
             "speech_block_provenance_json": provenance,
@@ -440,9 +422,7 @@ def _stage_group_revision(
                 "parent_segment_ids": list(member_ids),
                 "parent_revision_ids": [current.id] * len(members),
                 "removed_boundary_before": deepcopy(
-                    (members[-1].speech_block_provenance_json or {}).get(
-                        "boundary_before"
-                    )
+                    (members[-1].speech_block_provenance_json or {}).get("boundary_before")
                 ),
             },
             "speaker": members[0].speaker,
@@ -479,8 +459,7 @@ def _stage_group_revision(
         # merged segment, so a trio (or pair) stays fully inspectable and
         # revertible through the immutable history.
         "mapping": [
-            {"source_segment_id": member_id, "new_segments": ["merged"]}
-            for member_id in member_ids
+            {"source_segment_id": member_id, "new_segments": ["merged"]} for member_id in member_ids
         ],
     }
     revision_number = (
@@ -524,9 +503,7 @@ def _stage_group_revision(
     session.flush()
 
     first_position = next(
-        index
-        for index, segment in enumerate(current_segments)
-        if segment.id == member_ids[0]
+        index for index, segment in enumerate(current_segments) if segment.id == member_ids[0]
     )
     merged_segment = new_segments[first_position]
     lineage: dict[str, list[str]] = {}
@@ -549,11 +526,7 @@ def _stage_group_revision(
     # made from (a merge member and a carried block alike).
     plan_blocks.add_parents(
         session,
-        [
-            (child, source)
-            for source, children in lineage.items()
-            for child in children
-        ],
+        [(child, source) for source, children in lineage.items() for child in children],
     )
     revision.operation_json = deepcopy(operation_json)
     revision.content_hash = stable_hash(
@@ -611,10 +584,7 @@ def repair_regroup_blocks(
             select(GenerationRun.id)
             .where(
                 GenerationRun.session_id == session_id,
-                GenerationRun.settings_snapshot_json[
-                    REGROUP_MARKER_KEY
-                ].as_string()
-                == run_id,
+                GenerationRun.settings_snapshot_json[REGROUP_MARKER_KEY].as_string() == run_id,
             )
             .limit(1)
         )
@@ -638,9 +608,7 @@ def repair_regroup_blocks(
     try:
         regroup = normalize_regroup_settings(tts_settings)
     except ValueError:
-        logger.warning(
-            "Voiceover regroup skipped; the stored regroup settings are invalid."
-        )
+        logger.warning("Voiceover regroup skipped; the stored regroup settings are invalid.")
         return {
             "regrouped_groups": 0,
             "regroup_attempted_groups": 0,
@@ -667,16 +635,12 @@ def repair_regroup_blocks(
             "regroup_status": "skipped_first_pass_evidence_missing",
             "regroup_reason": "first_pass_evidence_missing",
         }
-    source_cuts, edited_known = _load_source_cuts(
-        handler, session_id, source_revision_id
-    )
+    source_cuts, edited_known = _load_source_cuts(handler, session_id, source_revision_id)
     if edited_known and source_cuts is None:
         # Known cut-derived input but the persisted keep_ranges mapping is
         # missing or uncertain: regrouping anywhere could bridge a removed
         # section, so select nothing and keep every first-pass take.
-        logger.warning(
-            "Voiceover regroup skipped; the edited source cut mapping is unavailable."
-        )
+        logger.warning("Voiceover regroup skipped; the edited source cut mapping is unavailable.")
         return {
             "regrouped_groups": 0,
             "regroup_attempted_groups": 0,
@@ -734,9 +698,7 @@ def repair_regroup_blocks(
         repair_reason: str | None = "generation_failed"
         try:
             with handler.database.immediate_session() as session:
-                choices, source_take_signature = _selection_state(
-                    session, current_revision_id
-                )
+                choices, source_take_signature = _selection_state(session, current_revision_id)
                 if not take_ids or choices != take_ids:
                     # A choice made after the first pass wins over the audio
                     # used to select this group.
@@ -880,21 +842,13 @@ def repair_regroup_blocks(
                     else -1
                 )
             group_span = max(
-                passage.end_ms
-                for passage in first_pass.passages
-                if passage.key in group
-            ) - min(
-                passage.start_ms
-                for passage in first_pass.passages
-                if passage.key in group
-            )
+                passage.end_ms for passage in first_pass.passages if passage.key in group
+            ) - min(passage.start_ms for passage in first_pass.passages if passage.key in group)
             if not regenerated_group_fits(
                 total_duration,
                 group_span,
                 max_mismatch_ms=regroup["speech_block_regroup_max_mismatch_ms"],
-                max_mismatch_percent=regroup[
-                    "speech_block_regroup_max_mismatch_percent"
-                ],
+                max_mismatch_percent=regroup["speech_block_regroup_max_mismatch_percent"],
             ):
                 # Unsuitable regeneration: retain the original takes. The
                 # staged revision and run stay in history but are never
@@ -904,16 +858,13 @@ def repair_regroup_blocks(
                 continue
             with handler.database.immediate_session() as session:
                 plan = session.scalar(
-                    select(GenerationPlan).where(
-                        GenerationPlan.session_id == session_id
-                    )
+                    select(GenerationPlan).where(GenerationPlan.session_id == session_id)
                 )
                 if (
                     stop.is_set()
                     or plan.active_revision_id != current_revision_id
                     or plan_signature(session, current_revision_id) != source_signature
-                    or _selection_state(session, current_revision_id)[1]
-                    != source_take_signature
+                    or _selection_state(session, current_revision_id)[1] != source_take_signature
                 ):
                     repair_status, repair_reason = (
                         ("stopped", "generation_stopped")

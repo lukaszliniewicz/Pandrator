@@ -51,9 +51,7 @@ def test_auto_routes_cjk_and_cantonese_to_qwen(language):
 
 
 def test_explicit_selection_and_audio_language_are_authoritative():
-    assert not qwen.uses_qwen(
-        {"source_language": "en", "target_language": "ja"}, "English source"
-    )
+    assert not qwen.uses_qwen({"source_language": "en", "target_language": "ja"}, "English source")
     assert not qwen.uses_qwen(
         {"source_language": "ja", "caption_alignment_ctc_model": "canary-ctc-aligner"}
     )
@@ -70,29 +68,21 @@ def test_native_sample_offsets_are_seconds_and_confidence_is_not_fabricated():
     assert result == [{"word": "日本", "start": 0.1, "end": 0.5}]
 
 
-@pytest.mark.parametrize(
-    "start,end", [(float("nan"), 100), (-1, 100), (100, 100), (100, 16001)]
-)
+@pytest.mark.parametrize("start,end", [(float("nan"), 100), (-1, 100), (100, 100), (100, 16001)])
 def test_invalid_or_out_of_audio_native_timing_is_rejected(start, end):
     with pytest.raises(qwen.QwenAlignmentError):
-        qwen.parse_words(
-            [{"word": "日本", "start_sample": start, "end_sample": end}], 1
-        )
+        qwen.parse_words([{"word": "日本", "start_sample": start, "end_sample": end}], 1)
 
 
 def test_original_punctuation_and_decomposed_kana_are_restored():
     text = "「か\u3099くせい」は日本語を学びます。"
     values = [
         {"word": word, "start": n, "end": n + 0.8}
-        for n, word in enumerate(
-            ["がくせい", "は", "日", "本", "語", "を", "学", "びます"]
-        )
+        for n, word in enumerate(["がくせい", "は", "日", "本", "語", "を", "学", "びます"])
     ]
     restored = qwen.restore_surfaces(text, values)
     assert "".join(item["word"] for item in restored) == text
-    assert [(r["start"], r["end"]) for r in restored] == [
-        (r["start"], r["end"]) for r in values
-    ]
+    assert [(r["start"], r["end"]) for r in restored] == [(r["start"], r["end"]) for r in values]
 
 
 @pytest.mark.parametrize("word", ["日本", "日本語です違う", "にほんごです"])
@@ -159,15 +149,11 @@ def test_units_crossing_caption_boundary_are_not_interpolated():
         )
 
 
-def test_native_batch_uses_one_unicode_json_sequence_and_isolates_bad_output(
-    tmp_path, monkeypatch
-):
+def test_native_batch_uses_one_unicode_json_sequence_and_isolates_bad_output(tmp_path, monkeypatch):
     model = tmp_path / "model.gguf"
     model.write_bytes(b"GGUF")
     monkeypatch.setattr(qwen, "ensure_model", lambda *args: model)
-    monkeypatch.setattr(
-        qwen, "resolve_executable", lambda settings: tmp_path / "audiocpp_cli"
-    )
+    monkeypatch.setattr(qwen, "resolve_executable", lambda settings: tmp_path / "audiocpp_cli")
     audio = wav(tmp_path / "音声.wav")
     text = tmp_path / "字幕.txt"
     text.write_text("日本語です。", encoding="utf-8")
@@ -177,9 +163,7 @@ def test_native_batch_uses_one_unicode_json_sequence_and_isolates_bad_output(
         calls.append(command)
         assert "--text" not in command
         sequence = json.loads(
-            Path(command[command.index("--request-sequence") + 1]).read_text(
-                encoding="utf-8"
-            )
+            Path(command[command.index("--request-sequence") + 1]).read_text(encoding="utf-8")
         )
         assert len(sequence["requests"]) == 2
         assert all(row["language"] == "Japanese" for row in sequence["requests"])
@@ -192,9 +176,7 @@ def test_native_batch_uses_one_unicode_json_sequence_and_isolates_bad_output(
                     "end_sample": 16000,
                 }
             ]
-            (base.parent / f"words_request_{index}.json").write_text(
-                json.dumps(payload)
-            )
+            (base.parent / f"words_request_{index}.json").write_text(json.dumps(payload))
         return subprocess.CompletedProcess(command, 0)
 
     output_a, output_b = tmp_path / "a.json", tmp_path / "b.json"
@@ -215,13 +197,9 @@ def test_long_or_unsupported_input_does_not_download_models(tmp_path, monkeypatc
     text = tmp_path / "words.txt"
     text.write_text("hello")
     with pytest.raises(qwen.QwenAlignmentError, match="300 seconds"):
-        qwen.run_alignment(
-            audio, text, tmp_path / "out.json", {"source_language": "en"}
-        )
+        qwen.run_alignment(audio, text, tmp_path / "out.json", {"source_language": "en"})
     with pytest.raises(qwen.QwenAlignmentError, match="unsupported_qwen"):
-        qwen.run_alignment(
-            audio, text, tmp_path / "out.json", {"source_language": "pl"}
-        )
+        qwen.run_alignment(audio, text, tmp_path / "out.json", {"source_language": "pl"})
     ensure.assert_not_called()
 
 
@@ -238,7 +216,9 @@ def test_cancellation_prevents_download_and_execution(tmp_path):
         )
 
 
-def test_cache_download_checks_digest_and_reuses_verified_file(tmp_path, monkeypatch, host_model_acquisition):
+def test_cache_download_checks_digest_and_reuses_verified_file(
+    tmp_path, monkeypatch, host_model_acquisition
+):
     data = b"GGUF-test-model"
     monkeypatch.setattr(qwen, "MODEL_SIZE", len(data))
     monkeypatch.setattr(qwen, "MODEL_SHA256", hashlib.sha256(data).hexdigest())
@@ -251,25 +231,21 @@ def test_cache_download_checks_digest_and_reuses_verified_file(tmp_path, monkeyp
     assert opener.call_count == 1
 
 
-def test_partial_or_corrupt_download_never_replaces_cached_model(tmp_path, monkeypatch, host_model_acquisition):
+def test_partial_or_corrupt_download_never_replaces_cached_model(
+    tmp_path, monkeypatch, host_model_acquisition
+):
     monkeypatch.setattr(qwen, "MODEL_SIZE", 30)
     monkeypatch.setattr(qwen, "MODEL_SHA256", "0" * 64)
     settings = {"qwen_aligner_cache_dir": str(tmp_path)}
     with pytest.raises(qwen.QwenAlignmentError, match="verification"):
-        qwen.ensure_model(
-            settings, opener=lambda *args, **kwargs: io.BytesIO(b"partial")
-        )
+        qwen.ensure_model(settings, opener=lambda *args, **kwargs: io.BytesIO(b"partial"))
     assert not qwen.cache_path(settings).exists()
     assert not list(tmp_path.glob(".qwen-download-*"))
 
 
-def test_caption_native_batches_are_bounded_and_coverage_does_not_exceed_one(
-    tmp_path, monkeypatch
-):
+def test_caption_native_batches_are_bounded_and_coverage_does_not_exceed_one(tmp_path, monkeypatch):
     audio = wav(tmp_path / "source.wav", 40)
-    cues = tuple(
-        MediaCue(str(i), i * 2000, i * 2000 + 1000, "日本語です。") for i in range(17)
-    )
+    cues = tuple(MediaCue(str(i), i * 2000, i * 2000 + 1000, "日本語です。") for i in range(17))
     calls = []
 
     def batch_runner(requests, settings, **kwargs):
@@ -297,9 +273,7 @@ def test_caption_native_batches_are_bounded_and_coverage_does_not_exceed_one(
     assert 0 <= result.diagnostics.alignment_coverage <= 1
 
 
-def test_missing_runtime_preserves_caption_timing_with_diagnostic(
-    tmp_path, monkeypatch
-):
+def test_missing_runtime_preserves_caption_timing_with_diagnostic(tmp_path, monkeypatch):
     monkeypatch.setattr(
         qwen,
         "run_batch",
@@ -341,9 +315,7 @@ def test_moss_qwen_failure_retains_native_turns(tmp_path, monkeypatch):
     assert updated["pandrator_forced_alignment"]["failed_turns"] == 1
 
 
-def test_moss_qwen_words_keep_speaker_and_absolute_sample_offsets(
-    tmp_path, monkeypatch
-):
+def test_moss_qwen_words_keep_speaker_and_absolute_sample_offsets(tmp_path, monkeypatch):
     audio = wav(tmp_path / "source.wav")
     payload = {
         "transcription": [
@@ -359,9 +331,7 @@ def test_moss_qwen_words_keep_speaker_and_absolute_sample_offsets(
         "run_batch",
         lambda *args, **kwargs: [[{"word": "日本語です", "start": 0.5, "end": 2.0}]],
     )
-    qwen.align_moss_turns(
-        audio, payload, {"stt_language": "ja", "moss_ctc_padding_seconds": 0.5}
-    )
+    qwen.align_moss_turns(audio, payload, {"stt_language": "ja", "moss_ctc_padding_seconds": 0.5})
     word = payload["transcription"][0]["words"][0]
     assert word["text"] == "日本語です。"
     assert word["offsets"] == {"from": 1000, "to": 2500}
@@ -412,9 +382,7 @@ def test_pre_aligned_japanese_units_are_reused_by_media_edit():
 
 
 def test_capability_discovery_does_not_download_or_hash_models(tmp_path, monkeypatch):
-    monkeypatch.setattr(
-        qwen, "resolve_executable", lambda settings: tmp_path / "audiocpp_cli"
-    )
+    monkeypatch.setattr(qwen, "resolve_executable", lambda settings: tmp_path / "audiocpp_cli")
     monkeypatch.setattr(
         qwen, "ensure_model", Mock(side_effect=AssertionError("read-only discovery"))
     )

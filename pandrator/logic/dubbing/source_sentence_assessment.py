@@ -52,9 +52,20 @@ SOURCE_PASSAGE_POLICY_VERSION = "source_provisional_v1"
 
 #: Languages whose Latin abbreviation protection is applied.  Unknown, mixed
 #: or CJK codes use universal guards only (see module docstring).
-_LATIN_ABBREVIATION_LANGUAGES = frozenset({
-    "en", "de", "fr", "es", "it", "pt", "pl", "nl", "cs", "hu",
-})
+_LATIN_ABBREVIATION_LANGUAGES = frozenset(
+    {
+        "en",
+        "de",
+        "fr",
+        "es",
+        "it",
+        "pt",
+        "pl",
+        "nl",
+        "cs",
+        "hu",
+    }
+)
 
 _COMPLETE_TERMINALS = frozenset(".!?。！？")
 _ELLIPSIS_CHARS = frozenset("…‥")
@@ -109,15 +120,14 @@ def token_ends_ellipsis(tokens, position: int) -> bool:
     time so synthetic single-letter tails (``w.'') cannot trip it.
     """
     index = position - 1
-    while index >= 0 and tokens[index] and all(
-        char in CLOSING_MARKS for char in tokens[index]
-    ):
+    while index >= 0 and tokens[index] and all(char in CLOSING_MARKS for char in tokens[index]):
         index -= 1
     if index < 0:
         return False
     stripped = _strip_closings(tokens[index])
-    return (bool(stripped) and (stripped[-1] in _ELLIPSIS_CHARS
-            or stripped.endswith("...") or stripped.endswith("..")))
+    return bool(stripped) and (
+        stripped[-1] in _ELLIPSIS_CHARS or stripped.endswith("...") or stripped.endswith("..")
+    )
 
 
 def left_sentence_kind(left_text: str, language_code: object = "en") -> str:
@@ -176,7 +186,9 @@ def _period_is_protected(stripped: str, language_code: object) -> bool:
 
 
 def is_genuine_source_sentence(
-    left_text: str, right_text: str = "", language_code: object = "en",
+    left_text: str,
+    right_text: str = "",
+    language_code: object = "en",
 ) -> bool:
     """Return True only for a complete SOURCE sentence terminal.
 
@@ -259,8 +271,27 @@ def follower_is_fragmentary(tail_text: str, language_code: object = "en") -> boo
 #: without an entry (unknown/mixed/CJK) get no filler rule at all rather
 #: than inheriting English backchannels.
 FILLER_WORDS: dict[str, frozenset] = {
-    "en": frozenset({"yeah", "yes", "yep", "yup", "uh", "um", "erm", "er",
-                      "oh", "ah", "okay", "ok", "well", "so", "no", "hi", "hey"}),
+    "en": frozenset(
+        {
+            "yeah",
+            "yes",
+            "yep",
+            "yup",
+            "uh",
+            "um",
+            "erm",
+            "er",
+            "oh",
+            "ah",
+            "okay",
+            "ok",
+            "well",
+            "so",
+            "no",
+            "hi",
+            "hey",
+        }
+    ),
     "de": frozenset({"ja", "nein", "nee", "äh", "ähm", "oh", "also", "na", "okay"}),
     "fr": frozenset({"oui", "non", "euh", "ben", "oh", "okay"}),
     "es": frozenset({"sí", "no", "eh", "pues", "bueno", "vale"}),
@@ -295,7 +326,9 @@ def is_filler_sentence(text: str, language_code: object = "en") -> bool:
 
 
 def source_clause_rank(
-    left_text: str, right_text: str = "", language_code: object = "en",
+    left_text: str,
+    right_text: str = "",
+    language_code: object = "en",
 ) -> int | None:
     """Rank a non-sentence seam SOURCE-side: strong 1, weak 2, conjunction 3.
 
@@ -310,8 +343,12 @@ def source_clause_rank(
     if stripped:
         terminal = stripped[-1]
         if terminal in _STRONG_MARKS or terminal in _WEAK_MARKS:
-            if (terminal in _NUMERIC_SEPARATORS and len(stripped) > 1
-                    and stripped[-2].isdigit() and follower.isdigit()):
+            if (
+                terminal in _NUMERIC_SEPARATORS
+                and len(stripped) > 1
+                and stripped[-2].isdigit()
+                and follower.isdigit()
+            ):
                 return None
             return 1 if terminal in _STRONG_MARKS else 2
     resolved = resolve_source_language(language_code)
@@ -346,8 +383,7 @@ def head_until_genuine(text: str, language_code: object = "en") -> str:
 
 def _head_has_ellipsis(head: str) -> bool:
     stripped = head.strip()
-    return ("…" in stripped or "‥" in stripped or "..." in stripped
-            or stripped.endswith(".."))
+    return "…" in stripped or "‥" in stripped or "..." in stripped or stripped.endswith("..")
 
 
 def hold_short_sentence_reason(
@@ -382,8 +418,7 @@ def hold_short_sentence_reason(
     if len(leader) >= min_chars or not head.strip():
         return None
     repetition = repetition_kind(leader, head)
-    if (repetition in ("exact", "rhetorical_extension")
-            and _head_has_ellipsis(head)):
+    if repetition in ("exact", "rhetorical_extension") and _head_has_ellipsis(head):
         return "exact_repetition_ellipsis"
     if not is_filler_sentence(leader, language_code):
         return None
@@ -392,8 +427,7 @@ def hold_short_sentence_reason(
             return "filler_scrap"
         return None
     tiny = head_until_genuine(head, language_code)
-    if (len(tiny) < min_chars
-            and len(_ALNUM_TAIL_RE.findall(tiny)) <= FILLER_SCRAP_MAX_WORDS):
+    if len(tiny) < min_chars and len(_ALNUM_TAIL_RE.findall(tiny)) <= FILLER_SCRAP_MAX_WORDS:
         return "filler_scrap"
     return None
 

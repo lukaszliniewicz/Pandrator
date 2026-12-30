@@ -32,6 +32,7 @@ class _AdoptionLookupCache:
         self.project_owners = {}
         self.workspace_states = {}
 
+
 # These are the columns created by the historical model and migrations.  In
 # particular, integer/JSON Python-side defaults never became SQL defaults.
 _OLD_COLUMNS: dict[str, tuple[type[sa.types.TypeEngine[Any]], int | None, bool, bool]] = {

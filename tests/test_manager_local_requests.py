@@ -84,5 +84,6 @@ class LocalProbesIgnoreSystemProxyTests(unittest.TestCase):
         self.assertEqual(result.state, HealthState.HEALTHY)
         self.assertEqual(self.proxy.requests, [])
 
+
 if __name__ == "__main__":
     unittest.main()

@@ -21,7 +21,9 @@ from .tts_language_support import tts_language_support
 _OPENAI_TTS_SOURCE = "https://developers.openai.com/api/docs/guides/text-to-speech"
 _GEMINI_TTS_SOURCE = "https://ai.google.dev/gemini-api/docs/speech-generation"
 _VERTEX_TTS_SOURCE = "https://docs.cloud.google.com/text-to-speech/docs/gemini-tts"
-_VERTEX_38_TTS_SOURCE = "https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/text-to-speech/overview"
+_VERTEX_38_TTS_SOURCE = (
+    "https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/text-to-speech/overview"
+)
 _ELEVENLABS_TTS_SOURCE = "https://elevenlabs.io/docs/overview/models"
 _AZURE_TTS_SOURCE = "https://learn.microsoft.com/en-us/azure/ai-services/speech-service/mai-voices"
 
@@ -71,8 +73,14 @@ _AZURE_SPEECH_ADAPTER = "azure_speech"
 _AUDIO_CPP_ADAPTER = "audio_cpp"
 _ELEVENLABS_ADAPTER = "elevenlabs_native"
 _IMPLEMENTED_CAPABILITIES = {
-    "prebuilt_voices", "voice_cloning", "voice_design", "instructions",
-    "emotion_control", "vocal_events", "semantic_context", "acoustic_context",
+    "prebuilt_voices",
+    "voice_cloning",
+    "voice_design",
+    "instructions",
+    "emotion_control",
+    "vocal_events",
+    "semantic_context",
+    "acoustic_context",
     "multilingual",
 }
 _NON_MODEL_REQUEST_SELECTORS = {
@@ -295,7 +303,18 @@ def _feature_capabilities(
     )
 
     capabilities = set(_string_list(model_metadata.get("capabilities"))) & _IMPLEMENTED_CAPABILITIES
-    capabilities.difference_update({"prebuilt_voices", "voice_cloning", "instructions", "emotion_control", "voice_design", "vocal_events", "semantic_context", "acoustic_context"})
+    capabilities.difference_update(
+        {
+            "prebuilt_voices",
+            "voice_cloning",
+            "instructions",
+            "emotion_control",
+            "voice_design",
+            "vocal_events",
+            "semantic_context",
+            "acoustic_context",
+        }
+    )
     if voice_mode in {"prebuilt", "hybrid"}:
         capabilities.add("prebuilt_voices")
     if voice_mode in {"cloning", "optional_cloning", "hybrid"}:
@@ -320,22 +339,19 @@ def _feature_capabilities(
         upstream_features = copy.deepcopy(upstream)
     else:
         upstream_features = {}
-        if (
-            provider_id == "openai" and model_id.startswith("gpt-4o-mini-tts")
-        ) or (
-            provider_id in {"gemini", "vertex_ai"}
-            and model_id in _KNOWN_GEMINI_MODELS
+        if (provider_id == "openai" and model_id.startswith("gpt-4o-mini-tts")) or (
+            provider_id in {"gemini", "vertex_ai"} and model_id in _KNOWN_GEMINI_MODELS
         ):
             upstream_features.update(instructions=True, emotion_control=True)
             if provider_id in {"gemini", "vertex_ai"} and model_id in {
-                "gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts"
+                "gemini-3.8-flash-tts",
+                "gemini-3.8-flash-lite-tts",
             }:
                 upstream_features.update(voice_design=True, voice_cloning=True)
         elif provider_id == "azure" and adapter == _AZURE_SPEECH_ADAPTER:
             voice_metadata = model_metadata.get("voice_metadata")
             if isinstance(voice_metadata, dict) and any(
-                isinstance(value, dict) and value.get("styles")
-                for value in voice_metadata.values()
+                isinstance(value, dict) and value.get("styles") for value in voice_metadata.values()
             ):
                 upstream_features["emotion_control"] = True
 
@@ -347,8 +363,12 @@ def _feature_capabilities(
         pandrator_features = {}
     pandrator_features.setdefault("speech_generation", "request_supported")
     pandrator_features["instructions"] = control_profile.get("instructions", "none")
-    pandrator_features["voice_design"] = "documented" if control_profile.get("voice_design") else "none"
-    pandrator_features["emotion_control"] = emotion.get("mode", "none") if isinstance(emotion, Mapping) else "none"
+    pandrator_features["voice_design"] = (
+        "documented" if control_profile.get("voice_design") else "none"
+    )
+    pandrator_features["emotion_control"] = (
+        emotion.get("mode", "none") if isinstance(emotion, Mapping) else "none"
+    )
     if control_profile.get("event_tags"):
         pandrator_features["vocal_events"] = ", ".join(control_profile["event_tags"].keys())
     else:
@@ -362,9 +382,7 @@ def _feature_capabilities(
         if has_styles:
             capabilities.add("emotion_control")
             pandrator_features["emotion_control"] = "discrete_styles"
-            azure_style_note = (
-                "Expressive styles are selected with azure_speech_style and are available only on voices that advertise them; this does not imply general pSSML support or styles on every voice."
-            )
+            azure_style_note = "Expressive styles are selected with azure_speech_style and are available only on voices that advertise them; this does not imply general pSSML support or styles on every voice."
         else:
             pandrator_features["emotion_control"] = "none"
             azure_style_note = ""
@@ -382,19 +400,23 @@ def _feature_capabilities(
     # A generic profile's coarse service-level flags do not establish support
     # for its individual model. It may retain explicit model_catalog claims.
     explicit_model_mode = bool(str(model_metadata.get("voice_mode") or "").strip())
-    if not allow_provider_defaults and not model_metadata.get("capabilities") and not control_profile.get("upstream_model_id"):
+    if (
+        not allow_provider_defaults
+        and not model_metadata.get("capabilities")
+        and not control_profile.get("upstream_model_id")
+    ):
         if not explicit_model_mode:
-            capabilities.difference_update(
-                {"prebuilt_voices", "voice_cloning", "voice_design"}
-            )
-        capabilities.difference_update(
-            {"instructions", "emotion_control", "vocal_events"}
-        )
+            capabilities.difference_update({"prebuilt_voices", "voice_cloning", "voice_design"})
+        capabilities.difference_update({"instructions", "emotion_control", "vocal_events"})
         if not model_metadata.get("upstream_features"):
             upstream_features = {}
         if not isinstance(model_metadata.get("pandrator_features"), dict):
-            pandrator_features.update(instructions="none", voice_design="none",
-                emotion_control="none", vocal_events="none")
+            pandrator_features.update(
+                instructions="none",
+                voice_design="none",
+                emotion_control="none",
+                vocal_events="none",
+            )
 
     instruction_scope = control_profile.get("instruction_scope")
     instruction_scope_text = (
@@ -410,7 +432,9 @@ def _feature_capabilities(
     if provider_id == "elevenlabs" and model_id == "eleven_turbo_v2_5":
         capability_notes = _capability_notes(
             capability_notes,
-            ["Upstream marks this model deprecated and recommends eleven_flash_v2_5 for new selections."],
+            [
+                "Upstream marks this model deprecated and recommends eleven_flash_v2_5 for new selections."
+            ],
         )
     if control_profile.get("voice_design_workflow") == "resource_creation":
         pandrator_features["voice_design"] = "request_supported"
@@ -444,9 +468,7 @@ def _build_item(
 ) -> dict[str, Any]:
     family = str(model_metadata.get("family") or provider_id)
     family_label = str(
-        model_metadata.get("family_label")
-        or model_metadata.get("display_name")
-        or provider_name
+        model_metadata.get("family_label") or model_metadata.get("display_name") or provider_name
     )
     voice_mode = _normalized_voice_mode(
         model_id,
@@ -466,7 +488,10 @@ def _build_item(
         allow_provider_defaults=allow_provider_defaults,
     )
     if config is not None and config.get("kind") == "local":
-        availability = {"status": "managed_service", "reason": "Manage via this Pandrator provider."}
+        availability = {
+            "status": "managed_service",
+            "reason": "Manage via this Pandrator provider.",
+        }
     else:
         availability = {
             "status": "external_service",
@@ -550,9 +575,7 @@ def _catalogue_rows() -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
     from .tts_provider_profiles import list_tts_provider_profiles
 
     configs = [
-        item
-        for item in _default_service_configs()
-        if isinstance(item, dict) and item.get("id")
+        item for item in _default_service_configs() if isinstance(item, dict) and item.get("id")
     ]
     default_provider_ids = {str(item["id"]) for item in configs}
     profile_providers, profile_metadata = _profile_rows(
@@ -580,13 +603,25 @@ def _catalogue_rows() -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
         metadata = copy.deepcopy(raw)
         if figures := measured(model_id):
             metadata["measured"] = figures
-        control_profile = capabilities_for_model(model_id, backend="audio_cpp",
+        control_profile = capabilities_for_model(
+            model_id,
+            backend="audio_cpp",
             family=str(metadata.get("family") or ""),
             voice_mode=str(metadata.get("voice_mode") or ""),
-            backend_version=str(audio_cpp_inventory().get("runtime_version") or ""))
+            backend_version=str(audio_cpp_inventory().get("runtime_version") or ""),
+        )
         metadata["expressive_capabilities"] = control_profile
         capabilities = set(_string_list(metadata.get("capabilities"))) & _IMPLEMENTED_CAPABILITIES
-        capabilities.difference_update({"instructions", "emotion_control", "voice_design", "vocal_events", "semantic_context", "acoustic_context"})
+        capabilities.difference_update(
+            {
+                "instructions",
+                "emotion_control",
+                "voice_design",
+                "vocal_events",
+                "semantic_context",
+                "acoustic_context",
+            }
+        )
         if control_profile["instructions"] != "none":
             capabilities.add("instructions")
         if control_profile["emotion"]["mode"] != "none":
@@ -656,7 +691,8 @@ def _catalogue_rows() -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
                 metadata.setdefault("family", "elevenlabs_tts")
                 metadata.setdefault("family_label", "ElevenLabs TTS")
             if provider_id in {"gemini", "vertex_ai"} and model_id in {
-                "gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts"
+                "gemini-3.8-flash-tts",
+                "gemini-3.8-flash-lite-tts",
             }:
                 metadata.setdefault(
                     "description",
@@ -672,11 +708,22 @@ def _catalogue_rows() -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
                 if "lite" in model_id:
                     metadata.setdefault("recommended_for", "Lower-cost, high-volume narration")
             elif provider_id == "gemini" and model_id in _KNOWN_GEMINI_MODELS:
-                metadata.setdefault("description", "Legacy TTS model. Choose a 3.8 model for new work.")
+                metadata.setdefault(
+                    "description", "Legacy TTS model. Choose a 3.8 model for new work."
+                )
                 metadata["upstream_status"] = "deprecated"
-            if provider_id == "openai" and model_id in {"gpt-4o-mini-tts", "gpt-4o-mini-tts-2025-12-15", "gpt-4o-mini-tts-2025-03-20", "tts-1", "tts-1-hd"}:
+            if provider_id == "openai" and model_id in {
+                "gpt-4o-mini-tts",
+                "gpt-4o-mini-tts-2025-12-15",
+                "gpt-4o-mini-tts-2025-03-20",
+                "tts-1",
+                "tts-1-hd",
+            }:
                 metadata["upstream_status"] = "deprecated"
-                metadata.setdefault("description", "Deprecated by OpenAI; scheduled shutdown 6 January 2027. Existing selections remain supported until the provider removes them.")
+                metadata.setdefault(
+                    "description",
+                    "Deprecated by OpenAI; scheduled shutdown 6 January 2027. Existing selections remain supported until the provider removes them.",
+                )
                 metadata["sources"] = ["https://developers.openai.com/api/docs/deprecations"]
             if model_id == default_model and not metadata.get("recommended_for"):
                 metadata["recommended_for"] = "Default starting model"
@@ -737,7 +784,9 @@ def _catalogue_rows() -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
             features = rows[key].setdefault("pandrator_features", {})
             features["capability_notes"] = _capability_notes(
                 features.get("capability_notes"),
-                ["Upstream marks this model deprecated and recommends eleven_flash_v2_5 for new selections."],
+                [
+                    "Upstream marks this model deprecated and recommends eleven_flash_v2_5 for new selections."
+                ],
             )
 
     # Provider profiles absent from canonical defaults remain discoverable by
@@ -769,9 +818,7 @@ def _catalogue_rows() -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
     for (provider_id, model_id), aliases in _REQUEST_MODEL_ALIASES.items():
         canonical = rows.get((provider_id, model_id))
         if canonical is None:
-            raise RuntimeError(
-                f"Model catalogue alias target {provider_id}:{model_id} is missing."
-            )
+            raise RuntimeError(f"Model catalogue alias target {provider_id}:{model_id} is missing.")
         canonical["request_aliases"] = sorted(
             set([*_string_list(canonical.get("request_aliases")), *aliases])
         )
@@ -868,14 +915,14 @@ def catalogue_page(
             from .language_capabilities import language_matches
 
             if not any(
-                language_matches(str(value), language)
-                for value in row["supported_languages"]
+                language_matches(str(value), language) for value in row["supported_languages"]
             ):
                 continue
         permission = row.get("commercial_use", "unknown")
-        if commercial_use and permission != commercial_use and not (
-            commercial_use == "permitted"
-            and permission == "permitted_with_attribution"
+        if (
+            commercial_use
+            and permission != commercial_use
+            and not (commercial_use == "permitted" and permission == "permitted_with_attribution")
         ):
             continue
         if normalized_capability and normalized_capability not in row.get("capabilities", []):

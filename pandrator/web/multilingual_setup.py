@@ -59,8 +59,7 @@ def validate_source(
     if source_language and source_language.strip().lower() != "auto":
         language = canonical_language(source_language)
         if any(
-            translation_language_conflict(language, target)
-            for target in setup.target_languages
+            translation_language_conflict(language, target) for target in setup.target_languages
         ):
             raise ValueError("A target language repeats the source language.")
     return [stage for stage in included_stages if stage not in _DEFERRED_STAGES]

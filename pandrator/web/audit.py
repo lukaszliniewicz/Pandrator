@@ -116,13 +116,21 @@ class AuditService:
         if type(context) is not AccessContext:
             raise TypeError("An access context is required.")
         allowed = {
-            "user_id", "invitation_id", "role", "state", "revision",
-            "expected_revision", "invited_by_user_id", "mode",
-            "source_project_id", "destination_workspace_id", "fingerprint", "job_id",
+            "user_id",
+            "invitation_id",
+            "role",
+            "state",
+            "revision",
+            "expected_revision",
+            "invited_by_user_id",
+            "mode",
+            "source_project_id",
+            "destination_workspace_id",
+            "fingerprint",
+            "job_id",
         }
         if set(metadata) - allowed or any(
-            value is not None and type(value) not in (str, int, bool)
-            for value in metadata.values()
+            value is not None and type(value) not in (str, int, bool) for value in metadata.values()
         ):
             raise ValueError("Command audit metadata must be content-free.")
         actor = context.actor
@@ -131,10 +139,16 @@ class AuditService:
             principal_subject=actor.subject,
             principal_kind=actor.principal_kind,
             scopes_json=sorted(actor.scopes),
-            action=action[:160], method="COMMAND", path="",
-            resource_kind=resource_kind, resource_id=workspace_id,
-            outcome="succeeded", status_code=200, duration_ms=0,
-            metadata_json=dict(metadata), created_at=utcnow(),
+            action=action[:160],
+            method="COMMAND",
+            path="",
+            resource_kind=resource_kind,
+            resource_id=workspace_id,
+            outcome="succeeded",
+            status_code=200,
+            duration_ms=0,
+            metadata_json=dict(metadata),
+            created_at=utcnow(),
         )
         session.add(event)
         session.flush()
@@ -332,9 +346,7 @@ class AuditService:
         return self.database.path.parent / "audit-pending"
 
     @staticmethod
-    def _add_actor(
-        session: Session, event_id: int, actor: ExecutionActor | None
-    ) -> None:
+    def _add_actor(session: Session, event_id: int, actor: ExecutionActor | None) -> None:
         stored = actor_to_storage(actor)
         if stored is not None:
             session.add(AuditActorRecord(audit_event_id=event_id, **stored))
@@ -404,7 +416,9 @@ class AuditService:
                 actor = None
                 if stored_actor is not None:
                     if not isinstance(stored_actor, dict) or set(stored_actor) != {
-                        "user_id", "auth_revision", "context_json"
+                        "user_id",
+                        "auth_revision",
+                        "context_json",
                     }:
                         raise ValueError("Invalid pending audit actor")
                     actor = actor_from_storage(**stored_actor)
@@ -432,11 +446,7 @@ class AuditService:
                         self._add_actor(session, event.id, actor)
                     else:
                         stored = session.get(AuditActorRecord, existing)
-                        existing_actor = (
-                            self._read_actor(stored)
-                            if stored is not None
-                            else None
-                        )
+                        existing_actor = self._read_actor(stored) if stored is not None else None
                         if actor_to_storage(existing_actor) != actor_to_storage(actor):
                             raise ValueError("Pending audit actor does not match the saved event")
                 if deadline is not None and time.monotonic() >= deadline:

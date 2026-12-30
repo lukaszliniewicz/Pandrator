@@ -40,9 +40,30 @@ logger = logging.getLogger(__name__)
 _SPEAKER_PREFIX_RE = re.compile(r"^\[(?P<speaker>SPEAKER[^\]]*)\]:\s*", re.IGNORECASE)
 SAME_SPEAKER_OVERLAP_TOLERANCE_MS = 120
 _FUNCTION_WORDS = {word for words in CONJUNCTIONS.values() for word in words} | {
-    "a", "an", "the", "to", "of", "in", "with", "from", "can", "could",
-    "would", "should", "der", "die", "das", "ein", "eine", "mit", "von",
-    "zu", "w", "z", "na", "do",
+    "a",
+    "an",
+    "the",
+    "to",
+    "of",
+    "in",
+    "with",
+    "from",
+    "can",
+    "could",
+    "would",
+    "should",
+    "der",
+    "die",
+    "das",
+    "ein",
+    "eine",
+    "mit",
+    "von",
+    "zu",
+    "w",
+    "z",
+    "na",
+    "do",
 }
 
 
@@ -191,9 +212,7 @@ def _subtitle_to_part(
             },
             source_references=[subtitle.index],
         ),
-        risk_flags=(
-            ["speaker_unknown"] if speaker_metadata_expected and not speaker else []
-        ),
+        risk_flags=(["speaker_unknown"] if speaker_metadata_expected and not speaker else []),
     )
 
 
@@ -215,8 +234,16 @@ def _should_merge_parts(
     # pack another complete thought into it merely because characters fit.
     if "hesitation_bridged" in {*previous.risk_flags, *current.risk_flags}:
         return False
-    display_length = len(previous.text) + len(current.text) + len(fragment_separator(previous.text, current.text))
-    speech_length = len(previous.optimized_text) + len(current.optimized_text) + len(fragment_separator(previous.optimized_text, current.optimized_text))
+    display_length = (
+        len(previous.text)
+        + len(current.text)
+        + len(fragment_separator(previous.text, current.text))
+    )
+    speech_length = (
+        len(previous.optimized_text)
+        + len(current.optimized_text)
+        + len(fragment_separator(previous.optimized_text, current.optimized_text))
+    )
     if max(display_length, speech_length) > max_chars:
         return False
 
@@ -281,10 +308,7 @@ def _repair_diarization_flicker(
             gap_ms = current.start_ms - previous.end_ms
             if _sentence_is_complete(previous.text, gap_ms):
                 break
-            if (
-                gap_ms < -SAME_SPEAKER_OVERLAP_TOLERANCE_MS
-                or gap_ms > continuation_threshold_ms
-            ):
+            if gap_ms < -SAME_SPEAKER_OVERLAP_TOLERANCE_MS or gap_ms > continuation_threshold_ms:
                 break
             if previous.turn_id != current.turn_id:
                 break
@@ -297,9 +321,7 @@ def _repair_diarization_flicker(
         distinct_speakers = set(speaker_keys)
         transitions = sum(left != right for left, right in pairwise(speaker_keys))
         short_fragments = sum(len(part.text) <= 40 for part in run)
-        has_opaque_speaker = any(
-            not key or key.startswith("unknown-cue:") for key in speaker_keys
-        )
+        has_opaque_speaker = any(not key or key.startswith("unknown-cue:") for key in speaker_keys)
         if (
             len(run) >= 4
             and transitions >= 3
@@ -308,9 +330,7 @@ def _repair_diarization_flicker(
             and not has_opaque_speaker
         ):
             anchor = run[0]
-            references = sorted(
-                {subtitle for item in run for subtitle in item.subtitles}
-            )
+            references = sorted({subtitle for item in run for subtitle in item.subtitles})
             repair_event = _event(
                 "repair_diarization_flicker",
                 "diarization_flicker_repaired",
@@ -409,10 +429,7 @@ def _join_variant(
         f"{previous_text}{separator}{current_text}".strip(),
         [
             *previous_spans,
-            *[
-                (start + offset, end + offset, subtitle)
-                for start, end, subtitle in current_spans
-            ],
+            *[(start + offset, end + offset, subtitle) for start, end, subtitle in current_spans],
         ],
     )
 
@@ -477,7 +494,7 @@ def _break_cost(
     after = text[position : position + 200].lstrip()
     if not before:
         return 30.0
-    terminal = before.rstrip('\"\'»”’)]}')
+    terminal = before.rstrip("\"'»”’)]}")
     last = terminal[-1:] or before[-1]
     complete = last in SENTENCE_ENDS
     if last == "." and period_is_non_boundary(before, after):
@@ -529,9 +546,9 @@ def _cut_positions(
     positions = {0, len(text)}
     if source_boundaries_only:
         positions.update(
-            end for end in {end for _start, end, _subtitle in spans}
-            if classify_boundary(text[:end], text[end:], language_code=language_code)
-            is not None
+            end
+            for end in {end for _start, end, _subtitle in spans}
+            if classify_boundary(text[:end], text[end:], language_code=language_code) is not None
         )
     else:
         positions.update(offset for offset, _kind in natural_split_candidates(text, language_code))
@@ -584,11 +601,7 @@ def _partition_variant_exact(
         return None
     language_code = resolve_speech_language(language_code)
     preferred_breaks = {end for _start, end, _subtitle in spans}
-    tiers = (
-        {}
-        if source_boundaries_only
-        else conjunction_tiers(text, language_code=language_code)
-    )
+    tiers = {} if source_boundaries_only else conjunction_tiers(text, language_code=language_code)
     conjunction_breaks = frozenset(tiers)
     strong_conjunction_breaks = frozenset(
         offset for offset, tier in tiers.items() if tier == "comma_led"
@@ -631,7 +644,8 @@ def _partition_variant_exact(
                     if (
                         part_count > 1
                         and not source_boundaries_only
-                        and len(segment) < min(
+                        and len(segment)
+                        < min(
                             4 if language_code in {"zh-cn", "ja", "ko"} else 10,
                             max_chars,
                         )
@@ -645,9 +659,7 @@ def _partition_variant_exact(
                         and len(text[end:].strip()) < parts_left
                     ):
                         continue
-                    balance_cost = (
-                        (len(segment) - target) / max(target, 1.0)
-                    ) ** 2 * 12.0
+                    balance_cost = ((len(segment) - target) / max(target, 1.0)) ** 2 * 12.0
                     shortfall = max(0, min_chars - len(segment))
                     quality_cost = balance_cost + (shortfall * shortfall * 0.3)
                     quality_cost += break_costs[end]
@@ -802,9 +814,7 @@ def _whole_caption_parts(
     refs = sorted(set(utterance.subtitles))
     if len(refs) < 2:
         return None
-    oversized = _oversized_caption_error(
-        utterance, max_chars, reviewed_speech=reviewed_speech
-    )
+    oversized = _oversized_caption_error(utterance, max_chars, reviewed_speech=reviewed_speech)
     if oversized is not None:
         raise oversized
 
@@ -814,8 +824,7 @@ def _whole_caption_parts(
     def fits(first: int, last: int) -> bool:
         group = refs[first : last + 1]
         return all(
-            sum(lengths.get(reference, 0) for reference in group) + len(group) - 1
-            <= max_chars
+            sum(lengths.get(reference, 0) for reference in group) + len(group) - 1 <= max_chars
             for lengths in (display_lengths, speech_lengths)
         )
 
@@ -845,18 +854,12 @@ def _whole_caption_parts(
     result: list[_SpeechPart] = []
     for part_index, group in enumerate(groups):
         group_set = set(group)
-        display_spans = [
-            span for span in utterance.text_spans if span[2] in group_set
-        ]
-        speech_spans = [
-            span for span in utterance.optimized_spans if span[2] in group_set
-        ]
+        display_spans = [span for span in utterance.text_spans if span[2] in group_set]
+        speech_spans = [span for span in utterance.optimized_spans if span[2] in group_set]
         display_start = min((span[0] for span in display_spans), default=0)
         display_end = max((span[1] for span in display_spans), default=len(utterance.text))
         speech_start = min((span[0] for span in speech_spans), default=0)
-        speech_end = max(
-            (span[1] for span in speech_spans), default=len(utterance.optimized_text)
-        )
+        speech_end = max((span[1] for span in speech_spans), default=len(utterance.optimized_text))
         timings = {
             reference: value
             for reference, value in utterance.timings.items()
@@ -898,12 +901,8 @@ def _whole_caption_parts(
                 text=utterance.text[display_start:display_end].strip(),
                 optimized_text=utterance.optimized_text[speech_start:speech_end].strip(),
                 subtitles=group,
-                start_ms=min(
-                    (value[0] for value in timings.values()), default=utterance.start_ms
-                ),
-                end_ms=max(
-                    (value[1] for value in timings.values()), default=utterance.end_ms
-                ),
+                start_ms=min((value[0] for value in timings.values()), default=utterance.start_ms),
+                end_ms=max((value[1] for value in timings.values()), default=utterance.end_ms),
                 speaker=utterance.speaker,
                 turn_id=utterance.turn_id,
                 speaker_key=utterance.speaker_key,
@@ -940,34 +939,39 @@ def _split_utterance(
     preserve_source_boundaries: bool = False,
 ) -> list[_SpeechPart]:
     language_code = resolve_speech_language(language_code)
-    display_conjunctions = frozenset(
-        conjunction_split_positions(utterance.text, language_code)
-    )
+    display_conjunctions = frozenset(conjunction_split_positions(utterance.text, language_code))
     speech_conjunctions = frozenset(
         conjunction_split_positions(utterance.optimized_text, language_code)
     )
+
     def split_with_shared_window() -> list[_SpeechPart]:
         # A capacity limit may require a natural seam inside a passage. These
         # are independent TTS requests, not new measured subtitle timings.
         # Shared source references keep their audio in one alignment window.
         parts = _split_utterance(
-            utterance, language_code, min_chars, max_chars,
+            utterance,
+            language_code,
+            min_chars,
+            max_chars,
             reviewed_speech=reviewed_speech,
         )
         for part in parts:
             part.risk_flags.append("shared_passage_timing")
-            part.formation_events.append(_event(
-                "split_for_natural_speech", "shared_passage_capacity_split",
-                "Natural TTS chunks retain their source passage timing envelope; "
-                "no internal cue timestamps are inferred.",
-                measurements={
-                    "source_start_ms": utterance.start_ms,
-                    "source_end_ms": utterance.end_ms,
-                    "timing_basis": "shared_source_window",
-                    "max_chars": max_chars,
-                },
-                source_references=part.subtitles,
-            ))
+            part.formation_events.append(
+                _event(
+                    "split_for_natural_speech",
+                    "shared_passage_capacity_split",
+                    "Natural TTS chunks retain their source passage timing envelope; "
+                    "no internal cue timestamps are inferred.",
+                    measurements={
+                        "source_start_ms": utterance.start_ms,
+                        "source_end_ms": utterance.end_ms,
+                        "timing_basis": "shared_source_window",
+                        "max_chars": max_chars,
+                    },
+                    source_references=part.subtitles,
+                )
+            )
         return parts
 
     if preserve_source_boundaries and any(
@@ -979,7 +983,9 @@ def _split_utterance(
     # the display copy under the TTS cap would manufacture tiny speech chunks.
     display_max = max(len(utterance.text), 1) if reviewed_speech else max_chars
     display_positions = _cut_positions(
-        utterance.text, utterance.text_spans, language_code,
+        utterance.text,
+        utterance.text_spans,
+        language_code,
         source_boundaries_only=preserve_source_boundaries,
     )
     same_text = (
@@ -987,9 +993,15 @@ def _split_utterance(
         and utterance.text == utterance.optimized_text
         and utterance.text_spans == utterance.optimized_spans
     )
-    speech_positions = display_positions if same_text else _cut_positions(
-        utterance.optimized_text, utterance.optimized_spans, language_code,
-        source_boundaries_only=preserve_source_boundaries,
+    speech_positions = (
+        display_positions
+        if same_text
+        else _cut_positions(
+            utterance.optimized_text,
+            utterance.optimized_spans,
+            language_code,
+            source_boundaries_only=preserve_source_boundaries,
+        )
     )
     # Character/sentence-count hints can demand unnecessary extra fragments.
     # Search only feasible natural partitions, starting with the fewest that the
@@ -1053,14 +1065,10 @@ def _split_utterance(
             # Prefer natural subchunks sharing the real envelope over forcing
             # an awkward cut just to keep passage references disjoint.
             return split_with_shared_window()
-        oversized = _oversized_caption_error(
-            utterance, max_chars, reviewed_speech=reviewed_speech
-        )
+        oversized = _oversized_caption_error(utterance, max_chars, reviewed_speech=reviewed_speech)
         if oversized is not None:
             raise oversized
-        whole_parts = _whole_caption_parts(
-            utterance, max_chars, reviewed_speech=reviewed_speech
-        )
+        whole_parts = _whole_caption_parts(utterance, max_chars, reviewed_speech=reviewed_speech)
         if whole_parts is not None:
             return whole_parts
         raise UnsplittableSpeechBlockError(
@@ -1083,9 +1091,7 @@ def _split_utterance(
         )
 
     result: list[_SpeechPart] = []
-    for part_index, (display, speech) in enumerate(
-        zip(display_parts, speech_parts, strict=True)
-    ):
+    for part_index, (display, speech) in enumerate(zip(display_parts, speech_parts, strict=True)):
         display_text, display_start, display_end, display_refs = display
         speech_text, speech_start, speech_end, speech_refs = speech
         references = sorted({*display_refs, *speech_refs})
@@ -1096,9 +1102,7 @@ def _split_utterance(
             for reference in references
             if reference in utterance.timings
         }
-        start_ms = min(
-            (value[0] for value in timings.values()), default=utterance.start_ms
-        )
+        start_ms = min((value[0] for value in timings.values()), default=utterance.start_ms)
         end_ms = max((value[1] for value in timings.values()), default=utterance.end_ms)
         display_spans = _rebase_partition_spans(
             utterance.text_spans,
@@ -1341,26 +1345,15 @@ def create_speech_blocks(
     generation_mode = normalize_generation_mode(generation_mode)
     continuation_threshold = max(
         0,
-        int(
-            merge_threshold
-            if continuation_threshold_ms is None
-            else continuation_threshold_ms
-        ),
+        int(merge_threshold if continuation_threshold_ms is None else continuation_threshold_ms),
     )
     maximum_internal_gap = max(
         0,
-        int(
-            continuation_threshold
-            if max_internal_gap_ms is None
-            else max_internal_gap_ms
-        ),
+        int(continuation_threshold if max_internal_gap_ms is None else max_internal_gap_ms),
     )
     language_code = resolve_speech_language(target_language)
     subtitles = parse_srt(srt_content)
-    optimized_subtitles = (
-        parse_srt(speech_srt_content)
-        if speech_srt_content is not None else None
-    )
+    optimized_subtitles = parse_srt(speech_srt_content) if speech_srt_content is not None else None
     if optimized_subtitles is not None and [item.index for item in subtitles] != [
         item.index for item in optimized_subtitles
     ]:
@@ -1404,15 +1397,16 @@ def create_speech_blocks(
             if event.get("reason_code") == "unfinished_pause_bridged"
         )
         combined_span_ms = (
-            max(previous.end_ms, part.end_ms) - previous.start_ms
-            if previous is not None else 0
+            max(previous.end_ms, part.end_ms) - previous.start_ms if previous is not None else 0
         )
         bridge_pause = bool(
             previous is not None
             and gap_ms is not None
             and all(
                 may_bridge_unfinished_pause(
-                    left, right, gap_ms,
+                    left,
+                    right,
+                    gap_ms,
                     ordinary_gap_ms=maximum_internal_gap,
                     continuation_gap_ms=continuation_threshold,
                     language_code=language_code,
@@ -1425,9 +1419,7 @@ def create_speech_blocks(
                 )
             )
         )
-        within_bridge_span = (
-            not bridged_pause_ms or combined_span_ms <= MAX_CONTINUATION_SPAN_MS
-        )
+        within_bridge_span = not bridged_pause_ms or combined_span_ms <= MAX_CONTINUATION_SPAN_MS
         if (
             previous is not None
             and gap_ms is not None
@@ -1443,8 +1435,7 @@ def create_speech_blocks(
                 or (
                     len(part.optimized_text) <= max_chars
                     and all(
-                        end - start <= max_chars
-                        for start, end, _ref in previous.optimized_spans
+                        end - start <= max_chars for start, end, _ref in previous.optimized_spans
                     )
                 )
             )
@@ -1466,19 +1457,22 @@ def create_speech_blocks(
                 )
             )
             if bridge_pause:
-                combined.formation_events.append(_event(
-                    "bridge_unfinished_pause", "unfinished_pause_bridged",
-                    "Source hesitation bridged to keep an unfinished phrase intact.",
-                    measurements={
-                        "gap_ms": gap_ms,
-                        "ordinary_gap_ms": maximum_internal_gap,
-                        "continuation_threshold_ms": continuation_threshold,
-                        "bridged_pause_total_ms": bridged_pause_ms + gap_ms,
-                        "combined_span_ms": combined_span_ms,
-                        "timing_basis": "source_passage_windows",
-                    },
-                    source_references=sorted({*previous.subtitles, *part.subtitles}),
-                ))
+                combined.formation_events.append(
+                    _event(
+                        "bridge_unfinished_pause",
+                        "unfinished_pause_bridged",
+                        "Source hesitation bridged to keep an unfinished phrase intact.",
+                        measurements={
+                            "gap_ms": gap_ms,
+                            "ordinary_gap_ms": maximum_internal_gap,
+                            "continuation_threshold_ms": continuation_threshold,
+                            "bridged_pause_total_ms": bridged_pause_ms + gap_ms,
+                            "combined_span_ms": combined_span_ms,
+                            "timing_basis": "source_passage_windows",
+                        },
+                        source_references=sorted({*previous.subtitles, *part.subtitles}),
+                    )
+                )
                 combined.risk_flags.append("hesitation_bridged")
             if gap_ms is not None and gap_ms < 0:
                 combined.risk_flags.append("timing_overlap")
@@ -1524,8 +1518,12 @@ def create_speech_blocks(
                     reason_code = "complete_utterance_boundary"
                     summary = "Complete utterance boundary retained."
                 if (
-                    reason_code in {"internal_gap_limit", "continuation_gap_limit", "continuation_span_limit"}
-                    and classify_boundary(previous.optimized_text, part.optimized_text, language_code=language_code) is None
+                    reason_code
+                    in {"internal_gap_limit", "continuation_gap_limit", "continuation_span_limit"}
+                    and classify_boundary(
+                        previous.optimized_text, part.optimized_text, language_code=language_code
+                    )
+                    is None
                 ):
                     part.risk_flags.append("timing_forced_fragment")
                     summary += " No natural speech seam was found; review this forced boundary."

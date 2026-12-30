@@ -170,7 +170,9 @@ class SpeechPlanAudioReuseTests(unittest.TestCase):
                     if different_document
                     else source_document
                 )
-                session.add_all([source_document, target_document] if different_document else [source_document])
+                session.add_all(
+                    [source_document, target_document] if different_document else [source_document]
+                )
                 session.flush()
                 source_document_revision = m.DocumentRevision(
                     document_id=source_document.id,
@@ -286,7 +288,9 @@ class SpeechPlanAudioReuseTests(unittest.TestCase):
             for index in range(count):
                 if narration:
                     source_refs = ["source-unit-1"]
-                    target_segment_refs = list(target_refs) if target_refs is not None else source_refs.copy()
+                    target_segment_refs = (
+                        list(target_refs) if target_refs is not None else source_refs.copy()
+                    )
                 else:
                     source_refs = [source_cues[index].id]
                     target_segment_refs = (
@@ -370,8 +374,7 @@ class SpeechPlanAudioReuseTests(unittest.TestCase):
                 )
 
             source_takes = [
-                stamp_take(segment, index)
-                for index, segment in enumerate(source_segments)
+                stamp_take(segment, index) for index, segment in enumerate(source_segments)
             ]
             extra_take_ids: dict[str, list[str]] = {}
             if extra_takes:
@@ -442,9 +445,7 @@ class SpeechPlanAudioReuseTests(unittest.TestCase):
                 session, source_revision_id, target_revision_id, snapshot
             )
             inherited = session.scalar(
-                select(m.AudioTake).where(
-                    m.AudioTake.generation_segment_id == target_segment.id
-                )
+                select(m.AudioTake).where(m.AudioTake.generation_segment_id == target_segment.id)
             )
             self.assertEqual(
                 (1, 1, {"synthesized_text_changed": 1}),
@@ -494,16 +495,12 @@ class SpeechPlanAudioReuseTests(unittest.TestCase):
         with self.database.session() as session:
             source_times_before = list(
                 session.scalars(
-                    select(m.Segment.start_ms).where(
-                        m.Segment.id.in_(case["source_cue_ids"])
-                    )
+                    select(m.Segment.start_ms).where(m.Segment.id.in_(case["source_cue_ids"]))
                 )
             )
             target_times_before = list(
                 session.scalars(
-                    select(m.Segment.start_ms).where(
-                        m.Segment.id.in_(case["target_cue_ids"])
-                    )
+                    select(m.Segment.start_ms).where(m.Segment.id.in_(case["target_cue_ids"]))
                 )
             )
             receipt = inherit_rebuilt_plan_audio(
@@ -519,9 +516,7 @@ class SpeechPlanAudioReuseTests(unittest.TestCase):
                 source_times_before,
                 list(
                     session.scalars(
-                        select(m.Segment.start_ms).where(
-                            m.Segment.id.in_(case["source_cue_ids"])
-                        )
+                        select(m.Segment.start_ms).where(m.Segment.id.in_(case["source_cue_ids"]))
                     )
                 ),
             )
@@ -529,9 +524,7 @@ class SpeechPlanAudioReuseTests(unittest.TestCase):
                 target_times_before,
                 list(
                     session.scalars(
-                        select(m.Segment.start_ms).where(
-                            m.Segment.id.in_(case["target_cue_ids"])
-                        )
+                        select(m.Segment.start_ms).where(m.Segment.id.in_(case["target_cue_ids"]))
                     )
                 ),
             )
@@ -719,9 +712,7 @@ class SpeechPlanAudioReuseTests(unittest.TestCase):
             self.assertEqual(0, receipt["reused_audio_count"])
             target_takes = list(
                 session.scalars(
-                    select(m.AudioTake).where(
-                        m.AudioTake.generation_segment_id == target_id
-                    )
+                    select(m.AudioTake).where(m.AudioTake.generation_segment_id == target_id)
                 ).all()
             )
             self.assertEqual(
@@ -790,9 +781,7 @@ class SpeechPlanAudioReuseTests(unittest.TestCase):
             )
             session.add(foreign_artifact)
             session.flush()
-            take = session.scalar(
-                select(m.AudioTake).where(m.AudioTake.artifact_id == artifact.id)
-            )
+            take = session.scalar(select(m.AudioTake).where(m.AudioTake.artifact_id == artifact.id))
             take.artifact_id = foreign_artifact.id
             receipt = inherit_rebuilt_plan_audio(
                 session,
@@ -998,7 +987,9 @@ class SpeechPlanAudioReuseTests(unittest.TestCase):
     def test_ambiguous_parent_block_does_not_hide_the_grandparent(self):
         case = self._make_case(extra_ancestors=1, extra_takes=True)
         with self.database.session() as session:
-            parent_segment = plan_blocks.block_by_id(session, case["ancestor_segment_ids"][case["ancestor_revision_ids"][0]][0])
+            parent_segment = plan_blocks.block_by_id(
+                session, case["ancestor_segment_ids"][case["ancestor_revision_ids"][0]][0]
+            )
             session.add(
                 m.GenerationSegment(
                     plan_revision_id=parent_segment.plan_revision_id,
@@ -1048,8 +1039,7 @@ class SpeechPlanAudioReuseTests(unittest.TestCase):
             self.assertIsNone(
                 session.scalar(
                     select(m.AudioTake).where(
-                        m.AudioTake.generation_segment_id
-                        == case["target_segment_ids"][0]
+                        m.AudioTake.generation_segment_id == case["target_segment_ids"][0]
                     )
                 )
             )
@@ -1178,7 +1168,9 @@ class SpeechPlanAudioReuseTests(unittest.TestCase):
         with self.database.session() as session:
             text_setting = session.get(m.SessionSetting, (session_id, "text"))
             if text_setting is None:
-                text_setting = m.SessionSetting(session_id=session_id, section="text", value_json={})
+                text_setting = m.SessionSetting(
+                    session_id=session_id, section="text", value_json={}
+                )
                 session.add(text_setting)
             text_setting.value_json = {
                 **dict(text_setting.value_json or {}),
@@ -1189,6 +1181,7 @@ class SpeechPlanAudioReuseTests(unittest.TestCase):
                 **dict(outcome.value_json or {}),
                 "transformations": {"llm_tts_optimization": True},
             }
+
         def model_settings(*_args, **_kwargs):
             return SimpleNamespace(
                 provider_configs=[], default_model="fake/model", request_timeout_seconds=1
@@ -1214,10 +1207,13 @@ class SpeechPlanAudioReuseTests(unittest.TestCase):
                 cost_sources=["test"],
             )
 
-        with patch(
-            "pandrator.web.speech_plan_preparation.build_llm_settings",
-            side_effect=model_settings,
-        ), patch("pandrator.web.tts_optimization.optimize_texts", side_effect=optimize):
+        with (
+            patch(
+                "pandrator.web.speech_plan_preparation.build_llm_settings",
+                side_effect=model_settings,
+            ),
+            patch("pandrator.web.tts_optimization.optimize_texts", side_effect=optimize),
+        ):
             prepared = run_speech_preparation(
                 self.services["workflow_handlers"],
                 job_payload,
@@ -1287,7 +1283,6 @@ class SpeechPlanAudioReuseTests(unittest.TestCase):
             )
             self.assertTrue(session.get(m.AudioTake, inherited.id).is_active)
 
-
     def test_a_kept_block_counts_its_own_audio_as_reused(self):
         session_id = self._new_session("kept audio")
         handlers = self.services["workflow_handlers"]
@@ -1296,9 +1291,7 @@ class SpeechPlanAudioReuseTests(unittest.TestCase):
             {"text": "The second block has no recording yet."},
             {"text": "The third block changes."},
         ]
-        first, first_ids = handlers._store_generation_plan(
-            session_id, records, settings={}
-        )
+        first, first_ids = handlers._store_generation_plan(session_id, records, settings={})
         source_path = self.root / "kept-audio-source.txt"
         source_path.write_text("The first block keeps its recording.\n", encoding="utf-8")
         source = self.services["artifacts"].register(
@@ -1393,9 +1386,7 @@ class SpeechPlanAudioReuseTests(unittest.TestCase):
             {**record, "paragraph_break_after": True} if index == 0 else record
             for index, record in enumerate(records)
         ]
-        second, second_ids = self._store_records(
-            session_id, again, force_new=True
-        )
+        second, second_ids = self._store_records(session_id, again, force_new=True)
         self.assertNotEqual(first_ids[0], second_ids[0])
         return {
             "session_id": session_id,
@@ -1422,9 +1413,7 @@ class SpeechPlanAudioReuseTests(unittest.TestCase):
             return {
                 block_id: list(
                     session.scalars(
-                        select(m.AudioTake).where(
-                            m.AudioTake.generation_segment_id == block_id
-                        )
+                        select(m.AudioTake).where(m.AudioTake.generation_segment_id == block_id)
                     )
                 )
                 for block_id in case["second_ids"]
@@ -1477,9 +1466,7 @@ class SpeechPlanAudioReuseTests(unittest.TestCase):
             {"text": records[3]["text"] + " " + records[4]["text"]},
             {**records[5], "paragraph_break_after": True},
         ]
-        second, second_ids = self._store_records(
-            session_id, again, force_new=True
-        )
+        second, second_ids = self._store_records(session_id, again, force_new=True)
         recorded = []
         real_context = AudioIdentityContext
 
@@ -1510,9 +1497,7 @@ class SpeechPlanAudioReuseTests(unittest.TestCase):
             takes_by_block = {
                 block_id: list(
                     session.scalars(
-                        select(m.AudioTake).where(
-                            m.AudioTake.generation_segment_id == block_id
-                        )
+                        select(m.AudioTake).where(m.AudioTake.generation_segment_id == block_id)
                     )
                 )
                 for block_id in second_ids
@@ -1524,18 +1509,12 @@ class SpeechPlanAudioReuseTests(unittest.TestCase):
         for new_block, old_index in ((second_ids[0], 0),):
             self.assertEqual("completed", rows[new_block].status)
             self.assertEqual(1, len(takes_by_block[new_block]))
-            self.assertEqual(
-                take_ids[old_index], takes_by_block[new_block][0].parent_take_id
-            )
-            self.assertEqual(
-                artifact_ids[old_index], takes_by_block[new_block][0].artifact_id
-            )
+            self.assertEqual(take_ids[old_index], takes_by_block[new_block][0].parent_take_id)
+            self.assertEqual(artifact_ids[old_index], takes_by_block[new_block][0].artifact_id)
         # The kept block has its own take alone.
         self.assertEqual(1, len(takes_by_block[second_ids[1]]))
         self.assertIsNone(takes_by_block[second_ids[1]][0].parent_take_id)
-        self.assertEqual(
-            artifact_ids[1], takes_by_block[second_ids[1]][0].artifact_id
-        )
+        self.assertEqual(artifact_ids[1], takes_by_block[second_ids[1]][0].artifact_id)
         # The edited block and the joined one need new audio.
         for new_block in (second_ids[2], second_ids[3]):
             self.assertEqual("ready", rows[new_block].status)
@@ -1648,8 +1627,7 @@ class SpeechPlanAudioReuseTests(unittest.TestCase):
     def test_one_block_written_again_among_many_uses_the_narrowed_context(self):
         session_id = self._new_session("narrowed identity")
         records = [
-            {"text": f"Narration record number {index} stays as it was."}
-            for index in range(12)
+            {"text": f"Narration record number {index} stays as it was."} for index in range(12)
         ]
         first, first_ids = self._store_records(session_id, records)
         with self.database.session() as session:
@@ -1671,12 +1649,8 @@ class SpeechPlanAudioReuseTests(unittest.TestCase):
             ]
         again = [dict(record) for record in records]
         again[5] = {**again[5], "paragraph_break_after": True}
-        second, second_ids = self._store_records(
-            session_id, again, force_new=True
-        )
-        new_block = next(
-            block_id for block_id in second_ids if block_id not in first_ids
-        )
+        second, second_ids = self._store_records(session_id, again, force_new=True)
+        new_block = next(block_id for block_id in second_ids if block_id not in first_ids)
         recorded = []
         real_context = AudioIdentityContext
 
@@ -1697,9 +1671,7 @@ class SpeechPlanAudioReuseTests(unittest.TestCase):
                     self._snapshot(session, session_id),
                 )
             inherited = session.scalar(
-                select(m.AudioTake).where(
-                    m.AudioTake.generation_segment_id == new_block
-                )
+                select(m.AudioTake).where(m.AudioTake.generation_segment_id == new_block)
             )
             status = plan_blocks.block_by_id(session, new_block).status
         self.assertEqual([[new_block]], recorded)

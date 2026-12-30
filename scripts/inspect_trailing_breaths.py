@@ -26,9 +26,15 @@ def inspect_take(path: Path, previews: Path | None, index: int) -> dict:
                 writer.setparams((channels, 2, rate, 0, "NONE", ""))
                 writer.writeframes(pcm)
                 writer.writeframes(bytes((rate // 2) * channels * 2))
-                writer.writeframes(apply_tail(
-                    pcm, rate, channels, bounds, ends_at_eof=bounds[1] * channels * 2 == len(pcm),
-                ))
+                writer.writeframes(
+                    apply_tail(
+                        pcm,
+                        rate,
+                        channels,
+                        bounds,
+                        ends_at_eof=bounds[1] * channels * 2 == len(pcm),
+                    )
+                )
             result["comparison"] = str(target)
     return result
 
@@ -36,7 +42,9 @@ def inspect_take(path: Path, previews: Path | None, index: int) -> dict:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("takes", type=Path, nargs="+")
-    parser.add_argument("--previews", type=Path, help="New directory for original/processed tail pairs")
+    parser.add_argument(
+        "--previews", type=Path, help="New directory for original/processed tail pairs"
+    )
     args = parser.parse_args()
     try:
         if args.previews:

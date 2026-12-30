@@ -41,15 +41,10 @@ def test_key_semantics_and_known_caveats_are_explained():
     moss_vad = PARAMETER_DEFINITIONS["stt"]["moss_vad_enabled"]
     assert "MOSS" in moss_vad["description"]
     assert "crispasr_vad_enabled" in moss_vad["description"]
-    assert (
-        "Azure" in PARAMETER_DEFINITIONS["stt"]["stt_transcribe_style"]["applicability"]
-    )
+    assert "Azure" in PARAMETER_DEFINITIONS["stt"]["stt_transcribe_style"]["applicability"]
     assert "nothing is sent" in PARAMETER_DEFINITIONS["tts"]["top_p"]["description"]
     assert "XTTS" in PARAMETER_DEFINITIONS["tts"]["top_p"]["applicability"]
-    assert (
-        "speech-block"
-        in PARAMETER_DEFINITIONS["tts"]["speech_block_max_chars"]["applicability"]
-    )
+    assert "speech-block" in PARAMETER_DEFINITIONS["tts"]["speech_block_max_chars"]["applicability"]
     assert "4x" in PARAMETER_DEFINITIONS["audio"]["synchronization_speed"]["caveat"]
     assert PARAMETER_DEFINITIONS["tts"]["speed"]["unit"] == "provider-defined"
     assert "destructive" in PARAMETER_DEFINITIONS["text"]["remove_diacritics"]["caveat"]
@@ -92,10 +87,7 @@ def test_each_filter_and_intersection_restricts_results():
         "translation",
         "output",
     }
-    assert all(
-        item["section"] == "tts"
-        for item in _items(sections=["tts"], query="provider-only")
-    )
+    assert all(item["section"] == "tts" for item in _items(sections=["tts"], query="provider-only"))
 
 
 def test_the_default_is_that_of_the_kind_of_project():
@@ -120,9 +112,7 @@ def test_query_is_case_insensitive_and_searches_metadata():
 
 def test_blank_filters_do_not_count_as_an_actual_filter():
     with pytest.raises(ValueError):
-        describe_parameters(
-            sections=[" ", "\t"], names=[""], workflow_kind=" ", query=" "
-        )
+        describe_parameters(sections=[" ", "\t"], names=[""], workflow_kind=" ", query=" ")
 
 
 @pytest.mark.parametrize(
@@ -170,9 +160,7 @@ def test_every_builtin_default_is_described_and_read():
     source = ast.parse((root / "pandrator/web/settings_policy.py").read_text(encoding="utf-8"))
     skip_ranges = []
     for node in source.body:
-        target = getattr(node, "target", None) or (
-            getattr(node, "targets", [None])[0]
-        )
+        target = getattr(node, "target", None) or (getattr(node, "targets", [None])[0])
         if getattr(target, "id", "") in {"BUILTIN_DEFAULTS", "RUNTIME_SETTING_ALIASES"}:
             skip_ranges.append((node.lineno, node.end_lineno))
     names = set()
@@ -221,8 +209,7 @@ def test_every_builtin_default_is_described_and_read():
             if alias:
                 candidates.append(alias)
             if not any(
-                candidate in names
-                or any(candidate.startswith(prefix) for prefix in prefixes)
+                candidate in names or any(candidate.startswith(prefix) for prefix in prefixes)
                 for candidate in candidates
             ):
                 unread.append(f"{section}.{name}")

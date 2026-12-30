@@ -73,11 +73,13 @@ def test_pinned_source_records_bind_exact_packages_and_keep_source_revisions():
         package["id"]
         for package in packages.values()
         if catalogue.package_metadata(package["id"])["entry_role"] != "component"
-        and (package["family"] in {"omnivoice", "fish_audio", "higgs_audio_tts"}
-        or (
-            package["family"] == "dots_tts"
-            and package["id"].startswith(("dots_tts_mf_", "dots_tts_soar_"))
-        ))
+        and (
+            package["family"] in {"omnivoice", "fish_audio", "higgs_audio_tts"}
+            or (
+                package["family"] == "dots_tts"
+                and package["id"].startswith(("dots_tts_mf_", "dots_tts_soar_"))
+            )
+        )
     }
     actual_source_bound_models = {
         model_id

@@ -99,9 +99,7 @@ class VoiceCleanupWorkerTests(unittest.TestCase):
                 source = paths.uploads / "reference.wav"
                 source.write_bytes(silent_wav())
                 artifacts = ArtifactService(database, paths)
-                upload = artifacts.register(
-                    source, kind="audio", role="recording_upload"
-                )
+                upload = artifacts.register(source, kind="audio", role="recording_upload")
                 # Any import of the cleanup helper must fail loudly here; the
                 # default path must never touch it.
                 with mock.patch.dict(
@@ -141,18 +139,12 @@ class VoiceCleanupWorkerTests(unittest.TestCase):
                 source = paths.uploads / "noisy.wav"
                 source.write_bytes(silent_wav())
                 artifacts = ArtifactService(database, paths)
-                upload = artifacts.register(
-                    source, kind="audio", role="recording_upload"
-                )
+                upload = artifacts.register(source, kind="audio", role="recording_upload")
                 raw_hash = sha256_file(artifacts.resolve(upload.id)[1])
                 calls: dict = {}
                 with mock.patch.dict(
                     sys.modules,
-                    {
-                        "pandrator.logic.audio_cpp_processing": stub_cleanup_module(
-                            calls
-                        )
-                    },
+                    {"pandrator.logic.audio_cpp_processing": stub_cleanup_module(calls)},
                 ):
                     result = WorkflowHandlers(database, paths).normalize_voice_recording(
                         {
@@ -166,9 +158,7 @@ class VoiceCleanupWorkerTests(unittest.TestCase):
                         threading.Event(),
                     )
                 # The helper received a 48 kHz mono preprocess file, not the raw.
-                self.assertEqual(
-                    {"model": "deepfilternet2"}, calls["settings"]
-                )
+                self.assertEqual({"model": "deepfilternet2"}, calls["settings"])
                 self.assertIsNotNone(calls["cancel_event"])
                 self.assertEqual(1, calls["source_channels"])
                 self.assertEqual(48000, calls["source_rate"])
@@ -213,9 +203,7 @@ class VoiceCleanupWorkerTests(unittest.TestCase):
                 source = paths.uploads / "noisy.wav"
                 source.write_bytes(silent_wav())
                 artifacts = ArtifactService(database, paths)
-                upload = artifacts.register(
-                    source, kind="audio", role="recording_upload"
-                )
+                upload = artifacts.register(source, kind="audio", role="recording_upload")
                 calls: dict = {}
                 cleanup_stub = stub_cleanup_module(
                     calls, failure=RuntimeError("DeepFilterNet2 failed")
@@ -243,9 +231,7 @@ class VoiceCleanupWorkerTests(unittest.TestCase):
                         [],
                         list(
                             session.scalars(
-                                select(VoiceSample).where(
-                                    VoiceSample.voice_id == voice_id
-                                )
+                                select(VoiceSample).where(VoiceSample.voice_id == voice_id)
                             )
                         ),
                     )
@@ -291,9 +277,7 @@ class VoiceCleanupWorkerTests(unittest.TestCase):
                         [],
                         list(
                             session.scalars(
-                                select(VoiceSample).where(
-                                    VoiceSample.voice_id == voice_id
-                                )
+                                select(VoiceSample).where(VoiceSample.voice_id == voice_id)
                             )
                         ),
                     )
@@ -311,9 +295,9 @@ class VoiceCleanupRouteTests(unittest.TestCase):
             data_root=self.temporary.name, testing=True, bootstrap_tokens=bootstrap
         )
         self.client = self.app.test_client()
-        self.csrf = self.client.post(
-            "/api/v1/auth/bootstrap", json={"token": token}
-        ).get_json()["csrf_token"]
+        self.csrf = self.client.post("/api/v1/auth/bootstrap", json={"token": token}).get_json()[
+            "csrf_token"
+        ]
         self.database = self.app.extensions["pandrator"]["database"]
 
     def tearDown(self):
@@ -342,9 +326,7 @@ class VoiceCleanupRouteTests(unittest.TestCase):
         self.assertEqual(422, response.status_code, response.get_json())
         with self.database.session() as session:
             self.assertEqual([], list(session.scalars(select(Job)).all()))
-            self.assertEqual(
-                voice["revision"], session.get(Voice, voice["id"]).revision
-            )
+            self.assertEqual(voice["revision"], session.get(Voice, voice["id"]).revision)
 
     @execution_actor_scope(HostActor("pandrator-cli"))
     def test_upload_and_replace_pass_flag_to_job(self):
@@ -390,9 +372,7 @@ class VoiceCleanupRouteTests(unittest.TestCase):
         with self.database.session() as session:
             keys = session.get(Job, plain.get_json()["id"]).resource_keys_json
         self.assertEqual([f"voice:{voice['id']}"], keys)
-        self.assertEqual(
-            "none", plain.get_json()["payload_json"]["noise_reduction"]
-        )
+        self.assertEqual("none", plain.get_json()["payload_json"]["noise_reduction"])
 
         # Seed one saved sample through the worker, then replace it by revision.
         extension = self.app.extensions["pandrator"]
@@ -471,9 +451,7 @@ class VoiceCleanupRouteTests(unittest.TestCase):
         )
         self.assertEqual(422, response.status_code, response.get_json())
         with self.database.session() as session:
-            self.assertEqual(
-                job_count, len(list(session.scalars(select(Job)).all()))
-            )
+            self.assertEqual(job_count, len(list(session.scalars(select(Job)).all())))
             self.assertEqual(revision, session.get(Voice, voice["id"]).revision)
 
 
@@ -525,15 +503,22 @@ def test_recording_request_failure_leaves_no_orphans(recording_route_case, repla
         Path(destination).write_bytes(b"partial recording")
         raise OSError("injected save failure")
 
-    target, attribute = (artifacts, "register_in_session") if failure == "registration" else (jobs, "enqueue_in_session")
+    target, attribute = (
+        (artifacts, "register_in_session")
+        if failure == "registration"
+        else (jobs, "enqueue_in_session")
+    )
     original = getattr(target, attribute)
 
     def write_then_fail(*args, **kwargs):
         original(*args, **kwargs)
         raise OSError(f"injected {failure} failure")
 
-    patcher = (mock.patch("werkzeug.datastructures.FileStorage.save", partial_save)
-               if failure == "save" else mock.patch.object(target, attribute, side_effect=write_then_fail))
+    patcher = (
+        mock.patch("werkzeug.datastructures.FileStorage.save", partial_save)
+        if failure == "save"
+        else mock.patch.object(target, attribute, side_effect=write_then_fail)
+    )
     with patcher, pytest.raises(OSError, match=f"injected {failure} failure"):
         case.client.post(
             url,
@@ -562,9 +547,7 @@ def normalization_case(tmp_path):
             voice = Voice(
                 name="S2 reference",
                 workspace_id=initial_personal_workspace(session).id,
-                metadata_json={
-                    "providers": {"test": {"voice_id": "reference", "status": "ready"}}
-                },
+                metadata_json={"providers": {"test": {"voice_id": "reference", "status": "ready"}}},
             )
             session.add(voice)
             session.flush()
@@ -592,10 +575,19 @@ def normalization_case(tmp_path):
         upload = artifacts.register(source, kind="audio", role="recording_upload")
         handlers = WorkflowHandlers(database, paths)
         yield types.SimpleNamespace(
-            database=database, paths=paths, handlers=handlers, voice_id=voice_id,
-            sample_id=sample_id, old_path=old_path, source=source,
-            payload={"voice_id": voice_id, "source_artifact_id": upload.id,
-                     "expected_voice_revision": 1, "reviewed_transcript": "New words"},
+            database=database,
+            paths=paths,
+            handlers=handlers,
+            voice_id=voice_id,
+            sample_id=sample_id,
+            old_path=old_path,
+            source=source,
+            payload={
+                "voice_id": voice_id,
+                "source_artifact_id": upload.id,
+                "expected_voice_revision": 1,
+                "reviewed_transcript": "New words",
+            },
         )
     finally:
         database.dispose()
@@ -605,12 +597,17 @@ def normalization_state(case):
     with case.database.session() as session:
         voice = session.get(Voice, case.voice_id)
         return (
-            voice.revision, voice.metadata_json,
+            voice.revision,
+            voice.metadata_json,
             sorted((a.id, a.state) for a in session.scalars(select(Artifact))),
-            sorted((e.parent_artifact_id, e.child_artifact_id)
-                   for e in session.scalars(select(ArtifactEdge))),
-            sorted((s.id, s.artifact_id, s.transcript, s.transcript_language, s.transcript_reviewed)
-                   for s in session.scalars(select(VoiceSample))),
+            sorted(
+                (e.parent_artifact_id, e.child_artifact_id)
+                for e in session.scalars(select(ArtifactEdge))
+            ),
+            sorted(
+                (s.id, s.artifact_id, s.transcript, s.transcript_language, s.transcript_reviewed)
+                for s in session.scalars(select(VoiceSample))
+            ),
         )
 
 
@@ -629,14 +626,20 @@ def test_normalization_owner_runs_with_explicit_standalone_context(
     case = normalization_case
     handlers = case.handlers
     context = VoiceWorkflowContext(
-        database=case.database, paths=case.paths, artifacts=handlers.artifacts,
-        tts_providers=handlers.tts_providers, manager_bridge=handlers.manager_bridge,
-        _resolve_input=handlers._resolve_input, _session_dir=handlers._session_dir,
+        database=case.database,
+        paths=case.paths,
+        artifacts=handlers.artifacts,
+        tts_providers=handlers.tts_providers,
+        manager_bridge=handlers.manager_bridge,
+        _resolve_input=handlers._resolve_input,
+        _session_dir=handlers._session_dir,
         _scaled_progress_callback=_scaled_progress_callback,
     )
     raw = case.source.read_bytes()
     with mock.patch("pandrator.web.workflow_voice.run_media_process", fake_normalization):
-        result = normalize_voice_recording(context, case.payload, lambda *_args: None, threading.Event())
+        result = normalize_voice_recording(
+            context, case.payload, lambda *_args: None, threading.Event()
+        )
     artifact, output = handlers.artifacts.resolve(result["artifact_id"])
     assert artifact.role == "voice_sample"
     assert wav_params(output) == (1, 24000)
@@ -683,22 +686,26 @@ def test_normalization_failure_removes_only_uncommitted_output(
         raise RuntimeError("S2 registration failed after flush")
 
     def fail_commit(connection):
-        voice_revision = connection.scalar(
-            select(Voice.revision).where(Voice.id == case.voice_id)
-        )
+        voice_revision = connection.scalar(select(Voice.revision).where(Voice.id == case.voice_id))
         if voice_revision == 2:
             reached.append(failure)
             raise RuntimeError("S2 commit rejected")
 
     with ExitStack() as stack:
         stack.enter_context(mock.patch("pandrator.web.workflow_voice.run_media_process", ffmpeg))
-        stack.enter_context(mock.patch.dict(sys.modules, {
-            "pandrator.logic.audio_cpp_processing": stub_cleanup_module({})
-        }))
+        stack.enter_context(
+            mock.patch.dict(
+                sys.modules, {"pandrator.logic.audio_cpp_processing": stub_cleanup_module({})}
+            )
+        )
         if failure == "prepare":
-            stack.enter_context(mock.patch.object(case.handlers.artifacts, "prepare_registration", fail_prepare))
+            stack.enter_context(
+                mock.patch.object(case.handlers.artifacts, "prepare_registration", fail_prepare)
+            )
         elif failure == "registration":
-            stack.enter_context(mock.patch.object(case.handlers.artifacts, "register_in_session", fail_registration))
+            stack.enter_context(
+                mock.patch.object(case.handlers.artifacts, "register_in_session", fail_registration)
+            )
         elif failure == "commit":
             event.listen(case.database.engine, "commit", fail_commit)
             stack.callback(event.remove, case.database.engine, "commit", fail_commit)
@@ -739,7 +746,10 @@ def test_postcommit_failure_preserves_new_normalized_sample(normalization_case, 
         assert sample.transcript == "New words"
         assert sample.transcript_reviewed
         assert session.get(Voice, case.voice_id).revision == 2
-        assert session.get(Voice, case.voice_id).metadata_json["providers"]["test"]["status"] == "stale"
+        assert (
+            session.get(Voice, case.voice_id).metadata_json["providers"]["test"]["status"]
+            == "stale"
+        )
         _, output = case.handlers.artifacts.resolve(artifact.id)
         assert output != case.old_path
         assert wav_params(output) == (1, 24000)
@@ -763,13 +773,18 @@ def test_canceled_normalization_preserves_existing_reference(normalization_case,
 
     with (
         mock.patch("pandrator.web.workflow_voice.run_media_process", ffmpeg),
-        mock.patch.dict(sys.modules, {
-            "pandrator.logic.audio_cpp_processing": stub_cleanup_module({})
-        }),
+        mock.patch.dict(
+            sys.modules, {"pandrator.logic.audio_cpp_processing": stub_cleanup_module({})}
+        ),
     ):
         result = case.handlers.normalize_voice_recording(
-            {**case.payload, "replace_sample_id": case.sample_id, "noise_reduction": noise_reduction},
-            lambda *_args: None, cancel,
+            {
+                **case.payload,
+                "replace_sample_id": case.sample_id,
+                "noise_reduction": noise_reduction,
+            },
+            lambda *_args: None,
+            cancel,
         )
     assert result == {}
     assert normalization_state(case) == before

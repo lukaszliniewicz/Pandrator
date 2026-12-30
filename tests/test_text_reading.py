@@ -37,23 +37,91 @@ FRENCH_SRT = (
 # Seventeen languages and the 27 code pages they were saved in (single and
 # repeated text). Every case must come back letter for letter.
 ENCODING_CASES = [
-    ("pl", "Zażółć gęślą jaźń. Pani Łucja poszła na dworzec, ponieważ pociąg miał przyjechać o świcie; nikt jednak nie wiedział, czy śnieg go nie zatrzyma.", ("cp1250", "iso8859_2")),
-    ("cs", "Posadila se na kufr a počítala světla. Zítra, slečno, řekl nosič docela vlídně, vlak přijede zítra; žádný sníh ho nezastaví.", ("cp1250", "iso8859_2")),
-    ("hu", "Leült a bőröndjére, és megszámolta a lámpákat. Holnap, kisasszony, mondta a hordár, a vonat holnap jön; őszintén.", ("cp1250", "iso8859_2")),
-    ("ru", "Она села на свой сундук и пересчитала фонари. Завтра, барышня, сказал носильщик не без доброты, поезд придёт завтра.", ("cp1251", "koi8_r", "cp866", "iso8859_5")),
-    ("uk", "Вона сіла на свою валізу й порахувала ліхтарі. Завтра, панно, сказав носій, поїзд прийде завтра, їй-богу.", ("cp1251", "koi8_u")),
-    ("ja", "彼女はトランクに腰を下ろし、駅の灯りを数えた。明日ですよ、お嬢さん、と赤帽が言った。列車は明日来ます。", ("cp932", "euc_jp")),
-    ("zh", "她坐在箱子上，数着车站的灯。明天，小姐，搬运工和气地说，火车明天才来。没有人知道雪会不会停。", ("gb18030",)),
-    ("zt", "她坐在箱子上，數著車站的燈。明天，小姐，搬運工和氣地說，火車明天才來。沒有人知道雪會不會停。", ("big5",)),
-    ("ko", "그녀는 트렁크 위에 앉아 역의 등불을 세었다. 내일입니다, 아가씨, 하고 짐꾼이 친절하게 말했다.", ("cp949",)),
-    ("de", "Sie setzte sich auf ihren Koffer und zählte die Laternen. Morgen, gnädiges Fräulein, sagte der Träger, nicht unfreundlich; für heute ist Schluß.", ("cp1252", "cp850")),
-    ("fr", "Elle s’assit sur sa malle et compta les réverbères. Demain, mademoiselle, dit le porteur, l’été dernier déjà… c’était pareil.", ("cp1252",)),
-    ("es", "Se sentó sobre su baúl y contó las farolas. Mañana, señorita, dijo el mozo, ¿no lo sabía usted? El tren llegará mañana.", ("cp1252",)),
-    ("el", "Κάθισε πάνω στο μπαούλο της και μέτρησε τα φώτα. Αύριο, δεσποινίς, είπε ο αχθοφόρος, όχι χωρίς καλοσύνη.", ("cp1253", "iso8859_7")),
-    ("tr", "Sandığının üstüne oturdu ve ışıkları saydı. Yarın, küçük hanım, dedi hamal, tren yarın gelecek; şimdi değil.", ("cp1254",)),
-    ("he", "היא ישבה על המזוודה וספרה את האורות. מחר, גברתי, אמר הסבל, הרכבת תבוא מחר.", ("cp1255",)),
-    ("ar", "جلست على حقيبتها وعدت المصابيح. غدا يا آنسة قال الحمال بلطف، سيأتي القطار غدا.", ("cp1256",)),
-    ("lt", "Ji atsisėdo ant savo lagamino ir suskaičiavo žibintus. Rytoj, panele, tarė nešikas, traukinys atvyks rytoj.", ("cp1257",)),
+    (
+        "pl",
+        "Zażółć gęślą jaźń. Pani Łucja poszła na dworzec, ponieważ pociąg miał przyjechać o świcie; nikt jednak nie wiedział, czy śnieg go nie zatrzyma.",
+        ("cp1250", "iso8859_2"),
+    ),
+    (
+        "cs",
+        "Posadila se na kufr a počítala světla. Zítra, slečno, řekl nosič docela vlídně, vlak přijede zítra; žádný sníh ho nezastaví.",
+        ("cp1250", "iso8859_2"),
+    ),
+    (
+        "hu",
+        "Leült a bőröndjére, és megszámolta a lámpákat. Holnap, kisasszony, mondta a hordár, a vonat holnap jön; őszintén.",
+        ("cp1250", "iso8859_2"),
+    ),
+    (
+        "ru",
+        "Она села на свой сундук и пересчитала фонари. Завтра, барышня, сказал носильщик не без доброты, поезд придёт завтра.",
+        ("cp1251", "koi8_r", "cp866", "iso8859_5"),
+    ),
+    (
+        "uk",
+        "Вона сіла на свою валізу й порахувала ліхтарі. Завтра, панно, сказав носій, поїзд прийде завтра, їй-богу.",
+        ("cp1251", "koi8_u"),
+    ),
+    (
+        "ja",
+        "彼女はトランクに腰を下ろし、駅の灯りを数えた。明日ですよ、お嬢さん、と赤帽が言った。列車は明日来ます。",
+        ("cp932", "euc_jp"),
+    ),
+    (
+        "zh",
+        "她坐在箱子上，数着车站的灯。明天，小姐，搬运工和气地说，火车明天才来。没有人知道雪会不会停。",
+        ("gb18030",),
+    ),
+    (
+        "zt",
+        "她坐在箱子上，數著車站的燈。明天，小姐，搬運工和氣地說，火車明天才來。沒有人知道雪會不會停。",
+        ("big5",),
+    ),
+    (
+        "ko",
+        "그녀는 트렁크 위에 앉아 역의 등불을 세었다. 내일입니다, 아가씨, 하고 짐꾼이 친절하게 말했다.",
+        ("cp949",),
+    ),
+    (
+        "de",
+        "Sie setzte sich auf ihren Koffer und zählte die Laternen. Morgen, gnädiges Fräulein, sagte der Träger, nicht unfreundlich; für heute ist Schluß.",
+        ("cp1252", "cp850"),
+    ),
+    (
+        "fr",
+        "Elle s’assit sur sa malle et compta les réverbères. Demain, mademoiselle, dit le porteur, l’été dernier déjà… c’était pareil.",
+        ("cp1252",),
+    ),
+    (
+        "es",
+        "Se sentó sobre su baúl y contó las farolas. Mañana, señorita, dijo el mozo, ¿no lo sabía usted? El tren llegará mañana.",
+        ("cp1252",),
+    ),
+    (
+        "el",
+        "Κάθισε πάνω στο μπαούλο της και μέτρησε τα φώτα. Αύριο, δεσποινίς, είπε ο αχθοφόρος, όχι χωρίς καλοσύνη.",
+        ("cp1253", "iso8859_7"),
+    ),
+    (
+        "tr",
+        "Sandığının üstüne oturdu ve ışıkları saydı. Yarın, küçük hanım, dedi hamal, tren yarın gelecek; şimdi değil.",
+        ("cp1254",),
+    ),
+    (
+        "he",
+        "היא ישבה על המזוודה וספרה את האורות. מחר, גברתי, אמר הסבל, הרכבת תבוא מחר.",
+        ("cp1255",),
+    ),
+    (
+        "ar",
+        "جلست على حقيبتها وعدت المصابيح. غدا يا آنسة قال الحمال بلطف، سيأتي القطار غدا.",
+        ("cp1256",),
+    ),
+    (
+        "lt",
+        "Ji atsisėdo ant savo lagamino ir suskaičiavo žibintus. Rytoj, panele, tarė nešikas, traukinys atvyks rytoj.",
+        ("cp1257",),
+    ),
 ]
 
 
@@ -170,9 +238,14 @@ def test_a_short_caption_is_not_read_as_an_east_asian_one(text, encoding):
 @pytest.mark.parametrize(
     ("text", "encoding"),
     [
-        ("こんにちは。", "cp932"), ("どこですか？", "euc_jp"), ("明日来ます", "cp932"),
-        ("她坐在箱子上，数着车站的灯。", "gb18030"), ("我們走吧", "big5"), ("안녕하세요", "cp949"),
-        ("謝謝", "big5"), ("警察署", "cp932"),
+        ("こんにちは。", "cp932"),
+        ("どこですか？", "euc_jp"),
+        ("明日来ます", "cp932"),
+        ("她坐在箱子上，数着车站的灯。", "gb18030"),
+        ("我們走吧", "big5"),
+        ("안녕하세요", "cp949"),
+        ("謝謝", "big5"),
+        ("警察署", "cp932"),
     ],
 )
 def test_a_short_east_asian_caption_is_still_read(text, encoding):
@@ -193,7 +266,8 @@ def test_a_very_large_upload_is_judged_by_its_beginning(tmp_path, monkeypatch):
     seen: list[int] = []
     decode = text_reading.decode_text_bytes
     monkeypatch.setattr(
-        text_reading, "decode_text_bytes",
+        text_reading,
+        "decode_text_bytes",
         lambda raw, name: seen.append(len(raw)) or decode(raw, name),
     )
     book = tmp_path / "upload.part"
@@ -210,7 +284,9 @@ def test_a_very_large_upload_is_judged_by_its_beginning(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("encoding", ["utf-8", "utf-8-sig", "utf-16", "utf-32"])
 @pytest.mark.parametrize(
-    "text", ["Zażółć gęślą 謝謝.\n", "Zażółć gęślą 謝謝. ", "話"], ids=["lines", "one-line", "signs"]
+    "text",
+    ["Zażółć gęślą 謝謝.\n", "Zażółć gęślą 謝謝. ", "話"],
+    ids=["lines", "one-line", "signs"],
 )
 def test_the_beginning_of_a_large_upload_ends_with_a_whole_character(
     tmp_path, monkeypatch, encoding, text
@@ -227,8 +303,12 @@ def test_the_beginning_of_a_large_upload_ends_with_a_whole_character(
 
 @pytest.mark.parametrize(
     ("encoding", "text"),
-    [("cp932", "警察署の前で待っていました。"), ("big5", "他在警察局前面等了很久。"),
-     ("gb18030", "他在警察局前面等了很久。"), ("cp949", "그는 경찰서 앞에서 기다렸다.")],
+    [
+        ("cp932", "警察署の前で待っていました。"),
+        ("big5", "他在警察局前面等了很久。"),
+        ("gb18030", "他在警察局前面等了很久。"),
+        ("cp949", "그는 경찰서 앞에서 기다렸다."),
+    ],
 )
 def test_one_long_line_is_judged_in_the_encoding_of_the_whole_file(
     tmp_path, monkeypatch, encoding, text
@@ -383,9 +463,7 @@ def web(tmp_path):
 
 
 def _multipart(client, headers, data: bytes, name: str):
-    return client.post(
-        "/api/v1/uploads", data={"file": (io.BytesIO(data), name)}, headers=headers
-    )
+    return client.post("/api/v1/uploads", data={"file": (io.BytesIO(data), name)}, headers=headers)
 
 
 def _chunked(client, headers, data: bytes, name: str):
@@ -439,9 +517,9 @@ def test_earlier_damage_does_not_keep_a_cut_character_in_a_marked_upload(
     # A stray byte, or half a surrogate pair, near the start of one long line.
     stray = b"\x81" if encoding == "utf-8-sig" else b"\x00\xd8"
     mark = "".encode(encoding)
-    rest = ("\U0001d11e" * 2_000).encode(encoding)[len(mark):]
+    rest = ("\U0001d11e" * 2_000).encode(encoding)[len(mark) :]
     book = tmp_path / "upload.part"
-    book.write_bytes(mark + "a".encode(encoding)[len(mark):] * 600 + stray + rest)
+    book.write_bytes(mark + "a".encode(encoding)[len(mark) :] * 600 + stray + rest)
     for limit in range(2_000, 2_005):
         monkeypatch.setattr(text_reading, "_UPLOAD_CHECK_BYTES", limit)
 

@@ -78,14 +78,10 @@ def check_wav_output_limit(
         refuse_wav_output_if_too_long(duration_ms, sample_rate_hz, channels)
 
 
-def refuse_wav_output_if_too_long(
-    duration_ms: float, sample_rate_hz: int, channels: int
-) -> None:
+def refuse_wav_output_if_too_long(duration_ms: float, sample_rate_hz: int, channels: int) -> None:
     """Refuse a WAV book before any block is read, naming the formats that work."""
     estimated_bytes = (
-        math.ceil(duration_ms * sample_rate_hz / 1000)
-        * channels
-        * PCM_SAMPLE_WIDTH_BYTES
+        math.ceil(duration_ms * sample_rate_hz / 1000) * channels * PCM_SAMPLE_WIDTH_BYTES
     )
     if estimated_bytes > WAV_RIFF_LIMIT_BYTES:
         hours = wav_hours_limit(sample_rate_hz, channels)
@@ -110,7 +106,11 @@ class AudioSilenceInsertion:
     duration_ms: int
 
     def __post_init__(self) -> None:
-        for name, maximum in (("offset_frames", 2**53 - 1), ("sample_rate_hz", 768000), ("duration_ms", 3600000)):
+        for name, maximum in (
+            ("offset_frames", 2**53 - 1),
+            ("sample_rate_hz", 768000),
+            ("duration_ms", 3600000),
+        ):
             value = getattr(self, name)
             minimum = 1 if name == "sample_rate_hz" else 0
             if type(value) is not int or not minimum <= value <= maximum:
@@ -121,8 +121,13 @@ def silence_frame_offsets(
     insertions: tuple[AudioSilenceInsertion, ...], rate: int, source_frames: int
 ) -> tuple[tuple[int, int], ...]:
     """Scale source boundaries once; never include previously inserted frames."""
-    values = tuple((round(item.offset_frames * rate / item.sample_rate_hz),
-                    round(item.duration_ms * rate / 1000)) for item in insertions)
+    values = tuple(
+        (
+            round(item.offset_frames * rate / item.sample_rate_hz),
+            round(item.duration_ms * rate / 1000),
+        )
+        for item in insertions
+    )
     if any(offset > source_frames for offset, _ in values):
         raise ValueError("Silence insertion is outside the source PCM frames.")
     return values
@@ -151,8 +156,10 @@ class AudioAssemblyPart:
         values = tuple(self.internal_silences)
         if any(not isinstance(item, AudioSilenceInsertion) for item in values):
             raise ValueError("Internal silences must be AudioSilenceInsertion values.")
-        if any(left.offset_frames * right.sample_rate_hz > right.offset_frames * left.sample_rate_hz
-               for left, right in zip(values, values[1:], strict=False)):
+        if any(
+            left.offset_frames * right.sample_rate_hz > right.offset_frames * left.sample_rate_hz
+            for left, right in zip(values, values[1:], strict=False)
+        ):
             raise ValueError("Internal silence offsets must be sorted.")
         object.__setattr__(self, "internal_silences", values)
         for field_name in (
@@ -330,7 +337,11 @@ def build_audio_assembly_plan(
     timeline_ms = 0
     for part in ordered:
         timeline_ms += part.silence_before_ms
-        timeline_ms += part.expected_duration_ms + part.silence_after_ms + sum(item.duration_ms for item in part.internal_silences)
+        timeline_ms += (
+            part.expected_duration_ms
+            + part.silence_after_ms
+            + sum(item.duration_ms for item in part.internal_silences)
+        )
     chapter_values = tuple(
         AudioChapter(
             part_index=int(part_index),
@@ -361,9 +372,7 @@ def _fade_filter(part: AudioAssemblyPart) -> str:
         duration_ms = min(part.fade_out_ms, part.expected_duration_ms)
         start_ms = max(0, part.expected_duration_ms - duration_ms)
         if duration_ms > 0:
-            filters.append(
-                f"afade=t=out:st={start_ms / 1000:.6f}:d={duration_ms / 1000:.6f}"
-            )
+            filters.append(f"afade=t=out:st={start_ms / 1000:.6f}:d={duration_ms / 1000:.6f}")
     return ",".join(filters)
 
 
@@ -523,9 +532,12 @@ def _copy_direct_pcm_wav(
             or reader.getnchannels() != encoding.channels
         ):
             return None
-        insertions = silence_frame_offsets(part.internal_silences, encoding.sample_rate_hz, reader.getnframes())
+        insertions = silence_frame_offsets(
+            part.internal_silences, encoding.sample_rate_hz, reader.getnframes()
+        )
         bounds = None
         if part.remove_breath:
+
             def read_tail(start: int) -> bytes:
                 reader.setpos(start)
                 tail = reader.readframes(reader.getnframes() - start)
@@ -554,14 +566,22 @@ def _copy_direct_pcm_wav(
                     frames = fades.apply(frames, source_position, encoding.channels)
                 if bounds is not None and source_position + count > bounds[0]:
                     frames = apply_tail(
-                        frames, encoding.sample_rate_hz, encoding.channels, bounds, source_position,
+                        frames,
+                        encoding.sample_rate_hz,
+                        encoding.channels,
+                        bounds,
+                        source_position,
                         ends_at_eof=bounds[1] == reader.getnframes(),
                     )
                 writer.writeframesraw(frames)
                 source_position += count
                 copied += count
-            _write_silence(writer, silence_frames, encoding.sample_width_bytes * encoding.channels,
-                           cancel_event=cancel_event)
+            _write_silence(
+                writer,
+                silence_frames,
+                encoding.sample_width_bytes * encoding.channels,
+                cancel_event=cancel_event,
+            )
             copied += silence_frames
     return copied, output_bounds
 
@@ -584,9 +604,7 @@ def _copy_normalized_wav(
         before_io=before_io,
     )
     if copied is None:
-        raise MediaProcessError(
-            f"Normalized PCM parameters do not match for {source.name}."
-        )
+        raise MediaProcessError(f"Normalized PCM parameters do not match for {source.name}.")
     return copied
 
 
@@ -681,9 +699,7 @@ def _assemble_streaming(
     with tempfile.TemporaryDirectory(prefix=".assembly-stream-", dir=work_dir) as temporary:
         temporary_path = Path(temporary)
         encoded = temporary_path / f"encoded.{encoding.output_format}"
-        timeline = (
-            encoded if encoding.output_format == "wav" else temporary_path / "timeline.pcm"
-        )
+        timeline = encoded if encoding.output_format == "wav" else temporary_path / "timeline.pcm"
         if before_io is not None:
             before_io()
         with _timeline_writer(timeline, encoding) as writer:
@@ -735,9 +751,7 @@ def _assemble_streaming(
                     normalized.unlink(missing_ok=True)
                 copied_frames, bounds = copied
                 breath_ranges.append(bounds)
-                part_durations.append(
-                    int(round(copied_frames * 1000 / encoding.sample_rate_hz))
-                )
+                part_durations.append(int(round(copied_frames * 1000 / encoding.sample_rate_hz)))
                 total_frames += copied_frames
                 part_end_frames.append(total_frames)
 
@@ -818,6 +832,4 @@ def pcm_duration_ms(path: str | os.PathLike[str]) -> int:
     """Return a PCM WAV duration from its header without decoding samples."""
 
     with wave.open(str(path), "rb") as reader:
-        return int(
-            math.ceil(reader.getnframes() * 1000 / max(1, reader.getframerate()))
-        )
+        return int(math.ceil(reader.getnframes() * 1000 / max(1, reader.getframerate())))

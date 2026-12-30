@@ -23,15 +23,23 @@ def register_project_sharing_routes(app: DomainBlueprints, context: RouteContext
     services, guards = context.services, context.guards
 
     def audit(
-        session: Session, context: AccessContext, *, action: str,
-        project_id: str, metadata: dict[str, str | int],
+        session: Session,
+        context: AccessContext,
+        *,
+        action: str,
+        project_id: str,
+        metadata: dict[str, str | int],
     ) -> None:
         audit_metadata: dict[str, str | int | bool | None] = {
             key: value for key, value in metadata.items()
         }
         services.audit.record_command_in_session(
-            session, context, action=action, workspace_id=project_id,
-            resource_kind="project", metadata=audit_metadata,
+            session,
+            context,
+            action=action,
+            workspace_id=project_id,
+            resource_kind="project",
+            metadata=audit_metadata,
         )
 
     commands = ProjectSharingCommands(audit=audit)
@@ -45,6 +53,7 @@ def register_project_sharing_routes(app: DomainBlueprints, context: RouteContext
                 return guards.error_response(error.code, error.message, error.status_code)
             except ProjectNotFound:
                 return guards.error_response("not_found", "Project not found.", 404)
+
         return wrapped
 
     def collaboration(session: Session) -> AccessContext:
@@ -62,9 +71,15 @@ def register_project_sharing_routes(app: DomainBlueprints, context: RouteContext
         query = SharedProjectsQuery.model_validate(request.args.to_dict())
         with services.database.snapshot_session() as session:
             access = collaboration(session)
-            return jsonify({"items": ProjectSharingQueries.shared_with_me(
-                session, access, **query.model_dump(),
-            )})
+            return jsonify(
+                {
+                    "items": ProjectSharingQueries.shared_with_me(
+                        session,
+                        access,
+                        **query.model_dump(),
+                    )
+                }
+            )
 
     @app.get("/api/v1/projects/<project_id>/viewers")
     @guards.require_scope("app.read")
@@ -80,9 +95,16 @@ def register_project_sharing_routes(app: DomainBlueprints, context: RouteContext
     def project_viewing_candidates_get(project_id: str):
         with services.database.snapshot_session() as session:
             access = collaboration(session)
-            return jsonify({"items": ProjectSharingQueries.search_users(
-                session, access, project_id, request.args.get("query", ""),
-            )})
+            return jsonify(
+                {
+                    "items": ProjectSharingQueries.search_users(
+                        session,
+                        access,
+                        project_id,
+                        request.args.get("query", ""),
+                    )
+                }
+            )
 
     def mutate(project_id: str, user_id: str, *, revoke: bool):
         request.max_content_length = 8 * 1024
@@ -91,7 +113,10 @@ def register_project_sharing_routes(app: DomainBlueprints, context: RouteContext
             access = collaboration(session)
             action = commands.revoke if revoke else commands.grant
             result = action(
-                session, access, project_id, user_id,
+                session,
+                access,
+                project_id,
+                user_id,
                 expected_revision=payload.expected_revision,
             )
             g.audit_resource_kind, g.audit_resource_id = "project", project_id

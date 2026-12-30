@@ -38,9 +38,7 @@ def _mode_version(value: Any) -> int:
 
 def _snapshot(services: Any, session: Session, session_id: str) -> dict[str, Any]:
     record = _record(session, session_id)
-    tts = _service(services, "workspace_settings").get_in_session(
-        session, session_id, "tts"
-    )
+    tts = _service(services, "workspace_settings").get_in_session(session, session_id, "tts")
     effective = tts["effective"] if isinstance(tts.get("effective"), dict) else {}
     tts_summary = {
         "service": str(effective.get("service") or effective.get("tts_service") or ""),

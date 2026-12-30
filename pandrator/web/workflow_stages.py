@@ -39,7 +39,8 @@ def _workflow_primary_source(session: Session, session_id: str) -> PrimarySource
     actor = current_execution_actor.get()
     if type(actor) is UserActor:
         return resolve_primary_source(
-            session, session_id,
+            session,
+            session_id,
             metadata_visibility=resource_visibility_clause(Artifact, actor),
         )
     return resolve_primary_source(session, session_id)
@@ -60,10 +61,7 @@ def _correction_output_descends_from(
     session_id: str,
 ) -> bool:
     """Check bounded, same-session ArtifactEdge ancestry for a correction."""
-    if (
-        ancestor.session_id != session_id
-        or output.session_id != session_id
-    ):
+    if ancestor.session_id != session_id or output.session_id != session_id:
         return False
     if ancestor.id == output.id:
         return True
@@ -205,9 +203,7 @@ def _latest_jobs_by_kind(
         statement = statement.outerjoin(ranked, ranked.c.job_id == Job.id)
         latest_filter = ranked.c.kind_rank == 1
         statement = statement.where(
-            or_(latest_filter, Job.id.in_(include_ids))
-            if include_ids
-            else latest_filter
+            or_(latest_filter, Job.id.in_(include_ids)) if include_ids else latest_filter
         )
     else:
         statement = statement.where(Job.id.in_(include_ids))
@@ -462,18 +458,11 @@ def definitions(
     else:
         definitions = DUBBING_STAGES
     upload = next(
-        (
-            item
-            for item in (artifacts or [])
-            if item.role == "upload" and item.state == "current"
-        ),
+        (item for item in (artifacts or []) if item.role == "upload" and item.state == "current"),
         None,
     )
     filename = (
-        str(
-            (upload.metadata_json or {}).get("original_filename")
-            or upload.relative_path
-        ).lower()
+        str((upload.metadata_json or {}).get("original_filename") or upload.relative_path).lower()
         if upload
         else ""
     )
@@ -492,15 +481,9 @@ def matches_active_media_edit_revision(
         return True
     if active_revision is None:
         return False
-    metadata = (
-        artifact.metadata_json if isinstance(artifact.metadata_json, dict) else {}
-    )
-    content_matches = bool(
-        str(metadata.get("content_hash") or "") == active_revision.content_hash
-    )
-    explicit_revision_id = str(
-        metadata.get("media_edit_revision_id") or ""
-    )
+    metadata = artifact.metadata_json if isinstance(artifact.metadata_json, dict) else {}
+    content_matches = bool(str(metadata.get("content_hash") or "") == active_revision.content_hash)
+    explicit_revision_id = str(metadata.get("media_edit_revision_id") or "")
     if explicit_revision_id:
         return bool(explicit_revision_id == active_revision.id and content_matches)
     if str(metadata.get("revision_id") or "") == active_revision.id:
@@ -524,17 +507,14 @@ def matches_active_media_edit_revision(
     )
 
 
-def usable_input(
-    definition: StageDefinition, artifact: Artifact, workflow_kind: str
-) -> bool:
+def usable_input(definition: StageDefinition, artifact: Artifact, workflow_kind: str) -> bool:
     if artifact.role != "upload":
         # The caller has already selected this artifact through the exact
         # outcome-resolved role list (which may be narrower or newer than
         # the definition's broad compatibility roles).
         return True
     filename = str(
-        (artifact.metadata_json or {}).get("original_filename")
-        or artifact.relative_path
+        (artifact.metadata_json or {}).get("original_filename") or artifact.relative_path
     ).lower()
     extension = "." + filename.rsplit(".", 1)[-1] if "." in filename else ""
     if definition.key == "transcribe":
@@ -578,18 +558,13 @@ def valid_translation_source(
     return bool(
         artifact is not None
         and artifact.state != "deleted"
-        and artifact.role
-        in {"media_edit_subtitles", "transcription", "correction", "upload"}
-        and (
-            artifact.session_id == session_id or artifact.id in attached_source_ids
-        )
+        and artifact.role in {"media_edit_subtitles", "transcription", "correction", "upload"}
+        and (artifact.session_id == session_id or artifact.id in attached_source_ids)
         and usable_input(definition, artifact, workflow_kind)
     )
 
 
-def resource_keys(
-    session_id: str, stage_key: str, settings: dict[str, Any]
-) -> list[str]:
+def resource_keys(session_id: str, stage_key: str, settings: dict[str, Any]) -> list[str]:
     keys = [f"session:{session_id}"]
     if stage_key in {
         "correct",
@@ -603,9 +578,9 @@ def resource_keys(
         from .stt_resources import stt_resource_keys
 
         return list(dict.fromkeys([*keys, *stt_resource_keys(settings)]))
-    compute = str(
-        settings.get("compute_backend") or settings.get("device") or "auto"
-    ).strip().lower()
+    compute = (
+        str(settings.get("compute_backend") or settings.get("device") or "auto").strip().lower()
+    )
     if stage_key != "export" and compute in {
         "cuda",
         "vulkan",
@@ -619,9 +594,7 @@ def resource_keys(
         keys.append("gpu:default")
     if stage_key == "export":
         export_mode = str(settings.get("export_mode") or "media").strip().lower()
-        hardware_encoder = str(
-            settings.get("burn_video_encoder") or "libx264"
-        ).strip().lower()
+        hardware_encoder = str(settings.get("burn_video_encoder") or "libx264").strip().lower()
         if export_mode in {"media", "video_book"} and hardware_encoder.endswith(
             ("_nvenc", "_qsv", "_vaapi", "_amf", "_videotoolbox")
         ):
@@ -718,4 +691,3 @@ def _generation_segmentation_settings(settings: dict[str, Any]) -> dict[str, Any
         ),
         "clause_pause_ratio": CLAUSE_PAUSE_RATIO,
     }
-

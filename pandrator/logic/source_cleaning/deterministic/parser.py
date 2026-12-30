@@ -41,6 +41,7 @@ PAGE_LABEL_TEXT_RE = re.compile(
     re.IGNORECASE,
 )
 
+
 # Helper to find an XML element in a namespace-agnostic way
 def find_elem(element, tag_name):
     if element is None:
@@ -54,19 +55,23 @@ def find_elem(element, tag_name):
             return res
     return None
 
+
 # Helper to find all XML elements in a namespace-agnostic way
 def find_all_elems(element, tag_name):
     results = []
     if element is None:
         return results
+
     def recurse(el):
         curr_tag = el.tag.split("}")[-1]
         if curr_tag == tag_name:
             results.append(el)
         for child in el:
             recurse(child)
+
     recurse(element)
     return results
+
 
 class EPUBHTMLParser(HTMLParser):
     def __init__(self, href: str):
@@ -75,14 +80,14 @@ class EPUBHTMLParser(HTMLParser):
         self.blocks = []  # list of dicts (Block models)
         self.ids = {}  # map id -> block_index
         self.classes = collections.defaultdict(int)
-        
+
         # Tag stack to track parents and inherited structural semantics.
         self.tag_stack = []
-        
+
         # Block-level tag stack to track nested blocks
         self.block_stack = []
         self.block_element_count = 0
-        
+
         # Current block accumulator
         self.current_block_tag = None
         self.current_block_id = ""
@@ -95,10 +100,10 @@ class EPUBHTMLParser(HTMLParser):
         self.current_block_aria_label = ""
         self.current_block_narration_kind = ""
         self.pending_ids = []
-        
+
         # Accumulating plain text vs anchor elements inside block
         self.current_parts = []
-        
+
         # Track anchor tags stack to support nested tags inside anchor
         self.anchor_stack = []
 
@@ -117,17 +122,17 @@ class EPUBHTMLParser(HTMLParser):
             self.current_block_narration_kind = narration_kind
             if self.block_stack:
                 self.block_stack[-1]["narration_kind"] = narration_kind
-        
+
         if tag == "br":
             # A line break separates words; repeated spaces collapse later.
             self.handle_data(" ")
 
         self.tag_stack.append((tag, class_val, id_val, role_val, epub_type, aria_label))
-        
+
         if class_val:
             for c in class_val.split():
                 self.classes[c] += 1
-                
+
         # Block-level tag start
         if tag in BLOCK_TAGS:
             inherited_narration_kind = (
@@ -136,7 +141,7 @@ class EPUBHTMLParser(HTMLParser):
             # If there's an existing block, close it
             self._close_current_block()
             self.block_element_count += 1
-            
+
             block_info = {
                 "tag": tag,
                 "id": id_val,
@@ -152,10 +157,10 @@ class EPUBHTMLParser(HTMLParser):
             }
             if id_val:
                 block_info["nested_ids"].append(id_val)
-                
+
             self.block_stack.append(block_info)
             self.pending_ids = []
-            
+
             self.current_block_tag = tag
             self.current_block_id = id_val
             self.current_block_classes = block_info["classes"]
@@ -174,7 +179,7 @@ class EPUBHTMLParser(HTMLParser):
                     self.current_block_nested_ids.append(id_val)
                 else:
                     self.pending_ids.append(id_val)
-            
+
         # Anchor tag start
         if tag == "a" and href_val:
             # We are entering an anchor
@@ -184,14 +189,13 @@ class EPUBHTMLParser(HTMLParser):
                 "class": class_val,
                 "epub_type": epub_type,
                 "role": role_val,
-                "accumulator": []
+                "accumulator": [],
             }
             self.anchor_stack.append(anchor_info)
 
     def handle_data(self, data):
         if any(
-            tag_name.lower() in {"rt", "rp", "rtc"}
-            for tag_name, _, _, _, _, _ in self.tag_stack
+            tag_name.lower() in {"rt", "rp", "rtc"} for tag_name, _, _, _, _, _ in self.tag_stack
         ):
             return
 
@@ -205,8 +209,7 @@ class EPUBHTMLParser(HTMLParser):
             if not classes.intersection(page_label_classes):
                 continue
             has_structural_descendant = any(
-                descendant[0].lower() in BLOCK_TAGS
-                for descendant in self.tag_stack[page_idx + 1:]
+                descendant[0].lower() in BLOCK_TAGS for descendant in self.tag_stack[page_idx + 1 :]
             )
             if has_structural_descendant:
                 continue
@@ -225,28 +228,27 @@ class EPUBHTMLParser(HTMLParser):
                 if self.current_parts and self.current_parts[-1]["type"] == "text":
                     self.current_parts[-1]["content"] += data
                 else:
-                    self.current_parts.append({
-                        "type": "text",
-                        "content": data
-                    })
+                    self.current_parts.append({"type": "text", "content": data})
 
     def handle_endtag(self, tag):
         # Anchor tag end
         if tag == "a" and self.anchor_stack:
             anchor_info = self.anchor_stack.pop()
             anchor_content = "".join(anchor_info["accumulator"])
-            
+
             # Add the anchor as a part
-            self.current_parts.append({
-                "type": "anchor",
-                "href": anchor_info["href"],
-                "id": anchor_info["id"],
-                "class": anchor_info["class"],
-                "epub_type": anchor_info["epub_type"],
-                "role": anchor_info["role"],
-                "content": anchor_content
-            })
-            
+            self.current_parts.append(
+                {
+                    "type": "anchor",
+                    "href": anchor_info["href"],
+                    "id": anchor_info["id"],
+                    "class": anchor_info["class"],
+                    "epub_type": anchor_info["epub_type"],
+                    "role": anchor_info["role"],
+                    "content": anchor_content,
+                }
+            )
+
         # Block tag end
         if tag in BLOCK_TAGS:
             tag_index = -1
@@ -254,7 +256,7 @@ class EPUBHTMLParser(HTMLParser):
                 if self.block_stack[idx]["tag"] == tag:
                     tag_index = idx
                     break
-                    
+
             if tag_index != -1:
                 self._close_current_block()
                 self.block_stack = self.block_stack[:tag_index]
@@ -274,14 +276,14 @@ class EPUBHTMLParser(HTMLParser):
                 else:
                     self.current_block_tag = None
                     self.current_parts = []
-            
+
         if self.tag_stack:
             self.tag_stack.pop()
 
     def _close_current_block(self):
         if self.current_block_tag is None:
             return
-            
+
         # Normalize and construct plain text of the block
         parts_clean = []
         for p in self.current_parts:
@@ -291,16 +293,21 @@ class EPUBHTMLParser(HTMLParser):
                     parts_clean.append(p)
             else:
                 parts_clean.append(p)
-                
+
         # Collapse whitespaces inside each part
         for p in parts_clean:
-            p["content"] = re.sub(r'\s+', ' ', p["content"])
-            
+            p["content"] = re.sub(r"\s+", " ", p["content"])
+
         # Build plain text representation
-        plain_text = re.sub(r'\s+', ' ', "".join(p["content"] for p in parts_clean)).strip()
-        
+        plain_text = re.sub(r"\s+", " ", "".join(p["content"] for p in parts_clean)).strip()
+
         # Only save block if it contains actual content or has anchors/ids
-        if plain_text or self.current_block_id or self.current_block_nested_ids or any(p["type"] == "anchor" for p in parts_clean):
+        if (
+            plain_text
+            or self.current_block_id
+            or self.current_block_nested_ids
+            or any(p["type"] == "anchor" for p in parts_clean)
+        ):
             block_idx = len(self.blocks)
             block = {
                 "tag": self.current_block_tag,
@@ -317,10 +324,10 @@ class EPUBHTMLParser(HTMLParser):
                 "parts": parts_clean,
                 "text": plain_text,
                 "href": self.href,
-                "block_index": block_idx
+                "block_index": block_idx,
             }
             self.blocks.append(block)
-            
+
             # Map ID to block index
             if self.current_block_id:
                 self.ids.setdefault(self.current_block_id, block_idx)
@@ -330,7 +337,7 @@ class EPUBHTMLParser(HTMLParser):
             # must not attach already-emitted inline anchors to later blocks.
             if self.block_stack:
                 self.block_stack[-1]["nested_ids"] = []
-                
+
         # Reset current block state
         self.current_block_tag = None
         self.current_parts = []
@@ -356,31 +363,36 @@ class EPUBHTMLParser(HTMLParser):
         self._close_current_block()
         super().close()
 
+
 def parse_single_document(
-    z: zipfile.ZipFile, opf_dir: str, rel_path: str, *,
-    epub_table_mode: str | None = None, epub_image_mode: str | None = None,
+    z: zipfile.ZipFile,
+    opf_dir: str,
+    rel_path: str,
+    *,
+    epub_table_mode: str | None = None,
+    epub_image_mode: str | None = None,
     language: str = "en",
 ) -> dict:
     """Parses a single HTML document from the EPUB zip and returns its structural dict."""
     zip_path = os.path.normpath(os.path.join(opf_dir, rel_path)).replace("\\", "/")
-    
+
     # Try case-insensitive zip file name lookup
     zip_match = None
     for name in z.namelist():
         if name.lower() == zip_path.lower():
             zip_match = name
             break
-            
+
     if not zip_match:
         if zip_path in z.namelist():
             zip_match = zip_path
         else:
             return {"size": 0, "blocks": [], "ids": {}, "classes": {}, "error": "Missing zip file"}
-            
+
     try:
         html_data = z.read(zip_match).decode("utf-8", errors="ignore")
         # Remove comments to avoid parser confusion
-        html_data = re.sub(r'<!--.*?-->', '', html_data, flags=re.DOTALL)
+        html_data = re.sub(r"<!--.*?-->", "", html_data, flags=re.DOTALL)
     except (KeyError, OSError, RuntimeError, UnicodeError) as error:
         return {
             "size": 0,
@@ -389,12 +401,13 @@ def parse_single_document(
             "classes": {},
             "error": str(error),
         }
-        
+
     if epub_table_mode is not None or epub_image_mode is not None:
         from ..epub_narration import prepare_narration_html
 
         html_data = prepare_narration_html(
-            html_data, table_mode="headers" if epub_table_mode is None else epub_table_mode,
+            html_data,
+            table_mode="headers" if epub_table_mode is None else epub_table_mode,
             image_mode="descriptions" if epub_image_mode is None else epub_image_mode,
             language=language,
         )
@@ -405,17 +418,20 @@ def parse_single_document(
         parser.close()
     except Exception as error:  # noqa: BLE001 - isolate one malformed EPUB resource
         parse_error = str(error)
-        
+
     return {
         "size": len(html_data),
         "blocks": parser.blocks,
         "ids": parser.ids,
         "classes": dict(parser.classes),
-        "error": parse_error
+        "error": parse_error,
     }
 
+
 def unpack_epub_structure(
-    epub_path: str, *, epub_table_mode: str | None = None,
+    epub_path: str,
+    *,
+    epub_table_mode: str | None = None,
     epub_image_mode: str | None = None,
 ) -> dict:
     """Unpacks EPUB structure, returning metadata, manifest, ordered spine and parsed docs."""
@@ -428,26 +444,26 @@ def unpack_epub_structure(
         )
     if not os.path.exists(epub_path):
         raise FileNotFoundError(f"EPUB file not found at: {epub_path}")
-        
+
     with EpubArchive(epub_path) as z:
         if "META-INF/container.xml" not in z.namelist():
             raise ValueError("Corrupted EPUB: Missing container.xml")
-            
+
         container_data = z.read("META-INF/container.xml")
         root = ET.fromstring(container_data)
         rootfile = find_elem(root, "rootfile")
         if rootfile is None or "full-path" not in rootfile.attrib:
             raise ValueError("Corrupted EPUB: Missing full-path in container.xml")
-            
+
         opf_path = rootfile.attrib["full-path"]
         opf_dir = os.path.dirname(opf_path)
-        
+
         if opf_path not in z.namelist():
             raise ValueError(f"Corrupted EPUB: Missing OPF file at {opf_path}")
-            
+
         opf_data = z.read(opf_path)
         opf_root = ET.fromstring(opf_data)
-        
+
         # Extract metadata
         metadata = {}
         meta_elem = find_elem(opf_root, "metadata")
@@ -456,7 +472,7 @@ def unpack_epub_structure(
                 tag = elem.tag.split("}")[-1]
                 if tag in ["title", "creator", "publisher", "language"]:
                     metadata[tag] = elem.text or ""
-                    
+
         # Extract manifest
         manifest = {}
         manifest_elem = find_elem(opf_root, "manifest")
@@ -471,7 +487,7 @@ def unpack_epub_structure(
                         "media_type": media_type,
                         "properties": item.attrib.get("properties", "").split(),
                     }
-                    
+
         # Extract spine
         spine_items = []
         spine_elem = find_elem(opf_root, "spine")
@@ -480,14 +496,16 @@ def unpack_epub_structure(
                 idref = itemref.attrib.get("idref")
                 linear = itemref.attrib.get("linear", "yes")
                 if idref in manifest:
-                    spine_items.append({
-                        "id": idref,
-                        "href": manifest[idref]["href"],
-                        "media_type": manifest[idref]["media_type"],
-                        "properties": manifest[idref].get("properties", []),
-                        "linear": linear
-                    })
-                    
+                    spine_items.append(
+                        {
+                            "id": idref,
+                            "href": manifest[idref]["href"],
+                            "media_type": manifest[idref]["media_type"],
+                            "properties": manifest[idref].get("properties", []),
+                            "linear": linear,
+                        }
+                    )
+
         # Parse document structures
         parsed_docs = {}
         for item in spine_items:
@@ -495,11 +513,15 @@ def unpack_epub_structure(
             if not item["media_type"] or "html" not in item["media_type"].lower():
                 continue
             doc_struct = parse_single_document(
-                z, opf_dir, href, epub_table_mode=epub_table_mode,
-                epub_image_mode=epub_image_mode, language=metadata.get("language", "en"),
+                z,
+                opf_dir,
+                href,
+                epub_table_mode=epub_table_mode,
+                epub_image_mode=epub_image_mode,
+                language=metadata.get("language", "en"),
             )
             parsed_docs[href] = doc_struct
-            
+
         # Parse NCX TOC mapping if available
         ncx_toc = {}
         ncx_href = None
@@ -519,7 +541,7 @@ def unpack_epub_structure(
                     ncx_data = z.read(ncx_match)
                     ncx_root = ET.fromstring(ncx_data)
                     ncx_dir = os.path.dirname(ncx_href)
-                    
+
                     def parse_navpoint(elem):
                         src_elem = find_elem(elem, "content")
                         label_elem = find_elem(elem, "text")
@@ -529,19 +551,21 @@ def unpack_epub_structure(
                             if label_elem is not None:
                                 title = (label_elem.text or "").strip()
                             if src and title:
-                                resolved_href = os.path.normpath(os.path.join(ncx_dir, src)).replace("\\", "/")
+                                resolved_href = os.path.normpath(
+                                    os.path.join(ncx_dir, src)
+                                ).replace("\\", "/")
                                 ncx_toc[resolved_href] = title
                         for child in elem:
                             if child.tag.split("}")[-1] == "navPoint":
                                 parse_navpoint(child)
-                                
+
                     for nav_point in find_all_elems(ncx_root, "navPoint"):
                         parse_navpoint(nav_point)
                 except EpubTooLarge:
                     raise
                 except (ET.ParseError, KeyError, OSError, UnicodeError, ValueError):
                     pass
-            
+
         # EPUB 3 names its navigation document in the manifest with the 'nav'
         # property. It is often outside the spine, so parse it explicitly and
         # let build_global_toc_map read its links (skipping page lists and
@@ -555,7 +579,9 @@ def unpack_epub_structure(
                 continue
             nav_href = item["href"]
             parsed_docs[nav_href] = parse_single_document(
-                z, opf_dir, nav_href,
+                z,
+                opf_dir,
+                nav_href,
                 epub_table_mode=epub_table_mode,
                 epub_image_mode=epub_image_mode,
                 language=metadata.get("language", "en"),

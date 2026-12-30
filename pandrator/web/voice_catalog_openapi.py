@@ -84,9 +84,7 @@ def voice_catalog_paths():
             definition["requestBody"] = {
                 "required": True,
                 "content": {
-                    "application/json": {
-                        "schema": {"$ref": f"#/components/schemas/{schema}"}
-                    }
+                    "application/json": {"schema": {"$ref": f"#/components/schemas/{schema}"}}
                 },
             }
             definition["parameters"].append(
@@ -133,9 +131,7 @@ def voice_catalog_paths():
                 "required": True,
                 "content": {
                     "application/json": {
-                        "schema": {
-                            "$ref": "#/components/schemas/VoiceReferenceImportRequest"
-                        }
+                        "schema": {"$ref": "#/components/schemas/VoiceReferenceImportRequest"}
                     }
                 },
             },
@@ -176,22 +172,28 @@ def voice_catalog_paths():
         names = ("workspace_id", "session_id") if method == "get" else ("workspace_id",)
         for name in names:
             if not any(item["name"] == name for item in definition["parameters"]):
-                definition["parameters"].append({
-                    "name": name,
-                    "in": "query",
-                    "required": False,
-                    "description": "A nonblank scope identifier without surrounding whitespace.",
-                    "schema": {"type": "string", "minLength": 1, "maxLength": 80},
-                })
+                definition["parameters"].append(
+                    {
+                        "name": name,
+                        "in": "query",
+                        "required": False,
+                        "description": "A nonblank scope identifier without surrounding whitespace.",
+                        "schema": {"type": "string", "minLength": 1, "maxLength": 80},
+                    }
+                )
         for response in definition["responses"].values():
             response["content"]["application/json"]["schema"]["properties"] = {
                 "workspace_id": {"type": "string"},
                 "can_edit": {"type": "boolean"},
             }
-        definition["responses"].update({
-            "404": {"description": "The workspace, project or collection is absent or unavailable."},
-            "422": {"description": "The request or scope identifier is invalid."},
-        })
+        definition["responses"].update(
+            {
+                "404": {
+                    "description": "The workspace, project or collection is absent or unavailable."
+                },
+                "422": {"description": "The request or scope identifier is invalid."},
+            }
+        )
         if method != "get":
             definition["responses"]["409"] = {
                 "description": "The revision, captured catalogue or idempotency request conflicts."
@@ -200,13 +202,15 @@ def voice_catalog_paths():
 
 
 def extend_voice_lifecycle_paths(paths):
-    paths["/api/v1/voices/{voiceId}/samples/from-preview"]["post"]["requestBody"]["content"]["application/json"]["schema"] = {
-        "$ref": "#/components/schemas/VoiceDesignedSamplePreparationRequest"
-    }
+    paths["/api/v1/voices/{voiceId}/samples/from-preview"]["post"]["requestBody"]["content"][
+        "application/json"
+    ]["schema"] = {"$ref": "#/components/schemas/VoiceDesignedSamplePreparationRequest"}
     publication = paths["/api/v1/voices/{voiceId}/providers/{serviceId}"]["post"]
     publication["requestBody"] = {
         "required": False,
-        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/VoicePublishRequest"}}},
+        "content": {
+            "application/json": {"schema": {"$ref": "#/components/schemas/VoicePublishRequest"}}
+        },
     }
     paths["/api/v1/voices/{voiceId}/samples/from-preview"]["post"]["responses"]["200"] = {
         "description": "An identical ready normalized reference was reused"
@@ -255,9 +259,7 @@ def extend_voice_lifecycle_paths(paths):
                     "schema": {"type": "string", "minLength": 8, "maxLength": 200},
                 }
             )
-    paths["/api/v1/sessions/{sessionId}/restore"]["post"].setdefault(
-        "parameters", []
-    ).append(
+    paths["/api/v1/sessions/{sessionId}/restore"]["post"].setdefault("parameters", []).append(
         {
             "name": "If-Match",
             "in": "header",
@@ -289,27 +291,33 @@ def extend_voice_lifecycle_paths(paths):
         ("/api/v1/voices/{voiceId}/providers/{serviceId}", "delete"),
     ):
         definition = paths[path][method]
-        definition.setdefault("parameters", []).append({
-            "name": "workspace_id",
-            "in": "query",
-            "required": False,
-            "description": (
-                "Targets the caller's personal workspace when omitted."
-                if path == "/api/v1/voices"
-                else "Optionally constrains the voice's stored workspace; current workspace access is required."
-            ),
-            "schema": {"type": "string", "minLength": 1, "maxLength": 80},
-        })
+        definition.setdefault("parameters", []).append(
+            {
+                "name": "workspace_id",
+                "in": "query",
+                "required": False,
+                "description": (
+                    "Targets the caller's personal workspace when omitted."
+                    if path == "/api/v1/voices"
+                    else "Optionally constrains the voice's stored workspace; current workspace access is required."
+                ),
+                "schema": {"type": "string", "minLength": 1, "maxLength": 80},
+            }
+        )
         scopes = ["app.read"] if method == "get" else ["app.read", "app.write"]
-        if path.endswith(("/transcribe", "/from-preview", "/from-artifact", "/replace", "/providers/{serviceId}")) or (
-            path == "/api/v1/voices/{voiceId}/samples" and method == "post"
-        ):
+        if path.endswith(
+            ("/transcribe", "/from-preview", "/from-artifact", "/replace", "/providers/{serviceId}")
+        ) or (path == "/api/v1/voices/{voiceId}/samples" and method == "post"):
             scopes.append("app.run")
         if path.endswith("/transcribe"):
             definition["requestBody"] = {
                 "required": False,
                 "description": "Public transcription choices. Services and executable paths come from the workspace configuration. The original owner's personal workspace retains its legacy settings contract.",
-                "content": {"application/json": {"schema": {"$ref": "#/components/schemas/VoiceTranscriptionChoices"}}},
+                "content": {
+                    "application/json": {
+                        "schema": {"$ref": "#/components/schemas/VoiceTranscriptionChoices"}
+                    }
+                },
             }
         definition["security"] = [{"cookieAuth": []}, {"bearerToken": []}, {"nativeOAuth": scopes}]
         definition["x-required-scopes"] = scopes

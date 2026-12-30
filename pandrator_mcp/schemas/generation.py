@@ -85,6 +85,7 @@ class GenerationSegmentChangesInput(ToolInput):
             raise ValueError("text must not be blank.")
         return value
 
+
 class UpdateGenerationSegmentInput(GenerationSegmentChangesInput):
     session_id: str = Field(min_length=1, max_length=80)
     segment_id: str = Field(min_length=1, max_length=80)
@@ -101,12 +102,8 @@ class UpdateGenerationSegmentInput(GenerationSegmentChangesInput):
 
     @model_validator(mode="after")
     def validate_voice_override_clear(self):
-        if self.clear_voice_override and (
-            self.voice is not None or self.voice_id is not None
-        ):
-            raise ValueError(
-                "clear_voice_override cannot be combined with voice or voice_id."
-            )
+        if self.clear_voice_override and (self.voice is not None or self.voice_id is not None):
+            raise ValueError("clear_voice_override cannot be combined with voice or voice_id.")
         if self.clear_silence_after and self.silence_after_ms is not None:
             raise ValueError(
                 "clear_silence_after cannot be combined with silence_after_ms. Send one of them."
@@ -184,7 +181,10 @@ class UpdateGenerationSegmentBatchItem(ToolInput):
         if not supplied:
             raise ValueError("changes must contain at least one supported field.")
         for field_name in ("text", "removed"):
-            if field_name in self.changes.model_fields_set and getattr(self.changes, field_name) is None:
+            if (
+                field_name in self.changes.model_fields_set
+                and getattr(self.changes, field_name) is None
+            ):
                 raise ValueError(f"{field_name} cannot be null when supplied.")
         return self
 
@@ -276,7 +276,9 @@ class ReviseSpeechBlockPlanInput(ToolInput):
     view: Literal["summary", "full"] = "summary"
     idempotency_key: IdempotencyKey
 
-    segment_ids: list[Annotated[str, Field(min_length=1, max_length=80)]] | None = Field(default=None, min_length=1, max_length=100)
+    segment_ids: list[Annotated[str, Field(min_length=1, max_length=80)]] | None = Field(
+        default=None, min_length=1, max_length=100
+    )
     boundaries: list[StrictInt] | None = Field(default=None, max_length=199)
     max_chars: StrictInt | None = Field(default=None, ge=40, le=4000)
 
@@ -301,7 +303,10 @@ class ReviseSpeechBlockPlanInput(ToolInput):
         }[self.action]
         missing = sorted(key for key in required if values[key] is None)
         forbidden = sorted(
-            key for key, value in values.items() if key not in required and value is not None
+            key
+            for key, value in values.items()
+            if key not in required
+            and value is not None
             and not (self.action == "resegment" and key in {"boundaries", "max_chars"})
         )
         if missing or forbidden:
@@ -319,13 +324,21 @@ class ReviseSpeechBlockPlanInput(ToolInput):
 # Kept independent of the application package for standalone MCP deployments.
 class GenerationSegmentSelector(ToolInput):
     segment_id: str | None = Field(default=None, min_length=1, max_length=80)
-    source_cue_ids: list[str | StrictInt] | None = Field(default=None, min_length=1, max_length=1000)
+    source_cue_ids: list[str | StrictInt] | None = Field(
+        default=None, min_length=1, max_length=1000
+    )
     ordinal: StrictInt | None = Field(default=None, ge=0)
     result_ref: str | None = Field(default=None, min_length=1, max_length=80)
 
     @model_validator(mode="after")
     def exactly_one_selector(self) -> GenerationSegmentSelector:
-        if sum(value is not None for value in (self.segment_id, self.source_cue_ids, self.ordinal, self.result_ref)) != 1:
+        if (
+            sum(
+                value is not None
+                for value in (self.segment_id, self.source_cue_ids, self.ordinal, self.result_ref)
+            )
+            != 1
+        ):
             raise ValueError("Choose exactly one segment selector.")
         return self
 
@@ -361,14 +374,29 @@ class GenerationTopologyEdit(ToolInput):
     @model_validator(mode="after")
     def validate_edit_shape(self) -> GenerationTopologyEdit:
         if self.action == "split":
-            if (self.segment_id is None) == (self.segment is None) or (self.cursor is None) == (self.boundary is None):
-                raise ValueError("A split needs exactly one segment selector and one boundary selector.")
-            if any(value is not None for value in (self.left_segment_id, self.right_segment_id, self.left, self.right)):
+            if (self.segment_id is None) == (self.segment is None) or (self.cursor is None) == (
+                self.boundary is None
+            ):
+                raise ValueError(
+                    "A split needs exactly one segment selector and one boundary selector."
+                )
+            if any(
+                value is not None
+                for value in (self.left_segment_id, self.right_segment_id, self.left, self.right)
+            ):
                 raise ValueError("A split cannot contain merge selectors.")
         else:
-            if (self.left_segment_id is None) == (self.left is None) or (self.right_segment_id is None) == (self.right is None):
+            if (self.left_segment_id is None) == (self.left is None) or (
+                self.right_segment_id is None
+            ) == (self.right is None):
                 raise ValueError("A merge needs exactly one left selector and one right selector.")
-            if any(value is not None for value in (self.segment_id, self.segment, self.cursor, self.boundary)) or self.text_layer != "display":
+            if (
+                any(
+                    value is not None
+                    for value in (self.segment_id, self.segment, self.cursor, self.boundary)
+                )
+                or self.text_layer != "display"
+            ):
                 raise ValueError("A merge cannot contain split selectors.")
         return self
 

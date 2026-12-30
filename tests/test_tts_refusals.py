@@ -43,9 +43,7 @@ from tests.test_tts_retry import audio_response, provider_error, silero_settings
 )
 def test_google_refusal_names_its_reason(payload, reason):
     with pytest.raises(TtsNoAudioError) as raised:
-        decode_google_wav_response(
-            response(payload), ENDPOINT, "Vertex AI", interactions=False
-        )
+        decode_google_wav_response(response(payload), ENDPOINT, "Vertex AI", interactions=False)
     assert raised.value.refusal_reason == reason
     assert str(raised.value) == f"Vertex AI declined to synthesise this text ({reason})."
     assert tts_failure_reason(raised.value) == "content_refused"
@@ -64,23 +62,33 @@ def test_google_response_without_audio_or_reason_is_no_audio():
 
 
 def test_google_empty_audio_data_is_no_audio_in_both_decoders():
-    empty_wav = {"candidates": [{"content": {"parts": [
-        {"inlineData": {"mimeType": "audio/wav", "data": ""}}
-    ]}}]}
+    empty_wav = {
+        "candidates": [
+            {"content": {"parts": [{"inlineData": {"mimeType": "audio/wav", "data": ""}}]}}
+        ]
+    }
     with pytest.raises(TtsNoAudioError) as raised:
         decode_google_wav_response(response(empty_wav), ENDPOINT, "Vertex AI", interactions=False)
     assert tts_failure_reason(raised.value) == "no_audio"
 
-    empty_pcm = {"candidates": [{"content": {"parts": [
-        {"inlineData": {"mimeType": "audio/L16;rate=24000", "data": ""}}
-    ]}}]}
+    empty_pcm = {
+        "candidates": [
+            {
+                "content": {
+                    "parts": [{"inlineData": {"mimeType": "audio/L16;rate=24000", "data": ""}}]
+                }
+            }
+        ]
+    }
     with pytest.raises(TtsNoAudioError) as raised:
         tts_handler._google_tts_pcm_response(response(empty_pcm), ENDPOINT, "Gemini")
     assert tts_failure_reason(raised.value) == "no_audio"
 
-    malformed = {"candidates": [{"content": {"parts": [
-        {"inlineData": {"mimeType": "audio/wav", "data": 7}}
-    ]}}]}
+    malformed = {
+        "candidates": [
+            {"content": {"parts": [{"inlineData": {"mimeType": "audio/wav", "data": 7}}]}}
+        ]
+    }
     with pytest.raises(RuntimeError):
         decode_google_wav_response(response(malformed), ENDPOINT, "Vertex AI", interactions=False)
 
@@ -170,9 +178,7 @@ class RefusedSegmentRunTests(unittest.TestCase):
         payload = self._job_payload(started["job_id"])
         progress_details = []
         capabilities = (
-            TtsCapabilities(
-                batch_synthesis=True, streaming_batch=True, max_batch_size=2
-            )
+            TtsCapabilities(batch_synthesis=True, streaming_batch=True, max_batch_size=2)
             if synthesize_batch is not None
             else TtsCapabilities(batch_synthesis=False, streaming_batch=False)
         )
@@ -223,14 +229,11 @@ class RefusedSegmentRunTests(unittest.TestCase):
             [(item["segment_id"], item["reason"]) for item in finished["failed_segments"]],
         )
         self.assertIn("SAFETY", finished["failed_segments"][0]["message"])
-        self.assertIn(
-            "Skipped passage 2 of 3: the provider declined the text", details
-        )
+        self.assertIn("Skipped passage 2 of 3: the provider declined the text", details)
         with self.database.session() as session:
             self.assertEqual("partial", session.get(GenerationRun, run_id).status)
             statuses = [
-                plan_blocks.block_by_id(session, segment_id).status
-                for segment_id in segment_ids
+                plan_blocks.block_by_id(session, segment_id).status for segment_id in segment_ids
             ]
         self.assertEqual(["completed", "failed", "completed"], statuses)
 
@@ -332,9 +335,7 @@ class RefusedSegmentRunTests(unittest.TestCase):
         # The grouped path skips inside the segment's try block, so a denial
         # there reaches the generic failure handler.
         session_id, _revision, segment_ids = self._create_case(texts=["One", "Two"])
-        started = self.generation.start(
-            session_id, run_override=self._override(tts_batch_size=2)
-        )
+        started = self.generation.start(session_id, run_override=self._override(tts_batch_size=2))
         with (
             patch.object(execution, "require_generation_execution", side_effect=require),
             self.assertRaises(AccessDenied),
@@ -374,10 +375,7 @@ class RefusedSegmentRunTests(unittest.TestCase):
         with self.database.session() as session:
             self.assertEqual(
                 ["failed", "failed"],
-                [
-                    plan_blocks.block_by_id(session, segment_id).status
-                    for segment_id in segment_ids
-                ],
+                [plan_blocks.block_by_id(session, segment_id).status for segment_id in segment_ids],
             )
 
     def test_run_fails_when_several_segments_in_a_row_return_no_audio(self):
@@ -434,16 +432,15 @@ class RefusedSegmentRunTests(unittest.TestCase):
         with (
             patch.object(self.handlers.tts_providers, "synthesize", side_effect=down),
             patch.object(
-                self.handlers.tts_providers, "synthesis_capabilities",
+                self.handlers.tts_providers,
+                "synthesis_capabilities",
                 return_value=TtsCapabilities(batch_synthesis=False, streaming_batch=False),
             ),
         ):
             self.assertTrue(worker.run_once())
 
         with self.database.session() as session:
-            self.assertEqual(
-                "completed", plan_blocks.block_by_id(session, segment_ids[1]).status
-            )
+            self.assertEqual("completed", plan_blocks.block_by_id(session, segment_ids[1]).status)
             active_take = session.scalar(
                 select(AudioTake.id).where(
                     AudioTake.generation_segment_id == segment_ids[1],
@@ -453,9 +450,7 @@ class RefusedSegmentRunTests(unittest.TestCase):
             self.assertEqual(original_take, active_take)
             # The original full run stays completed; the earlier audio is kept.
             self.assertEqual("completed", session.get(GenerationRun, run_id).status)
-            self.assertEqual(
-                "succeeded", session.get(Job, regenerated["job_id"]).status
-            )
+            self.assertEqual("succeeded", session.get(Job, regenerated["job_id"]).status)
 
     def test_partial_run_with_timing_repair_on_keeps_its_message(self):
         from pydub import AudioSegment
@@ -508,7 +503,8 @@ class RefusedSegmentRunTests(unittest.TestCase):
         with (
             patch.object(self.handlers.tts_providers, "synthesize", side_effect=waiting),
             patch.object(
-                self.handlers.tts_providers, "synthesis_capabilities",
+                self.handlers.tts_providers,
+                "synthesis_capabilities",
                 return_value=TtsCapabilities(batch_synthesis=False, streaming_batch=False),
             ),
         ):
@@ -521,12 +517,8 @@ class RefusedSegmentRunTests(unittest.TestCase):
         job = self.services["jobs"].get(started["job_id"])
         self.assertEqual("canceled", job.status)
         with self.database.session() as session:
-            self.assertEqual(
-                "canceled", session.get(GenerationRun, started["id"]).status
-            )
-            self.assertNotEqual(
-                "failed", plan_blocks.block_by_id(session, segment_ids[0]).status
-            )
+            self.assertEqual("canceled", session.get(GenerationRun, started["id"]).status)
+            self.assertNotEqual("failed", plan_blocks.block_by_id(session, segment_ids[0]).status)
 
 
 def test_exhausted_retry_budget_is_not_mistaken_for_a_refusal():
@@ -536,8 +528,6 @@ def test_exhausted_retry_budget_is_not_mistaken_for_a_refusal():
     exhausted.__cause__ = TtsNoAudioError("empty")
 
     assert tts_failure_reason(exhausted) == "timeout"
-
-
 
 
 class _FakeSpeechServer:
@@ -558,10 +548,14 @@ class _FakeSpeechServer:
                 length = int(self.headers.get("Content-Length") or 0)
                 body = self.rfile.read(length) if length else b""
                 owner.requests.append({"path": self.path, "body": body})
-                answer = owner.answers.pop(0) if owner.answers else (
-                    500,
-                    {"Content-Type": "application/json"},
-                    b'{"detail":"no synthetic answer left"}',
+                answer = (
+                    owner.answers.pop(0)
+                    if owner.answers
+                    else (
+                        500,
+                        {"Content-Type": "application/json"},
+                        b'{"detail":"no synthetic answer left"}',
+                    )
                 )
                 if callable(answer):
                     answer = answer()
@@ -717,13 +711,15 @@ def test_missing_vertex_credentials_stop_after_one_attempt(monkeypatch):
 
 
 def test_fake_server_401_stops_after_one_attempt_and_keeps_provider_reason():
-    with _FakeSpeechServer([
-        (
-            401,
-            {"Content-Type": "application/json"},
-            b'{"detail":"Invalid API key for this speech service."}',
-        )
-    ]) as server:
+    with _FakeSpeechServer(
+        [
+            (
+                401,
+                {"Content-Type": "application/json"},
+                b'{"detail":"Invalid API key for this speech service."}',
+            )
+        ]
+    ) as server:
         waited = Mock()
         with (
             patch.object(tts_handler, "wait_for_retry", waited),
@@ -804,14 +800,16 @@ def test_fake_server_429_reset_in_milliseconds_waits_seconds_and_recovers(monkey
         tts_handler, "_TTS_RETRY_GATE", TtsRetryGate(clock=clock, waiter=gate_waiter)
     )
     reset_ms = int((time.time() + 30) * 1000)
-    with _FakeSpeechServer([
-        (
-            429,
-            {"Content-Type": "application/json", "X-RateLimit-Reset": str(reset_ms)},
-            b'{"detail":"slow down"}',
-        ),
-        (200, {"Content-Type": "audio/wav"}, _wav_audio()),
-    ]) as server:
+    with _FakeSpeechServer(
+        [
+            (
+                429,
+                {"Content-Type": "application/json", "X-RateLimit-Reset": str(reset_ms)},
+                b'{"detail":"slow down"}',
+            ),
+            (200, {"Content-Type": "audio/wav"}, _wav_audio()),
+        ]
+    ) as server:
         delays: list[float] = []
 
         def wait(delay, _event=None):
@@ -837,13 +835,15 @@ def test_fake_server_429_reset_in_milliseconds_waits_seconds_and_recovers(monkey
 
 def test_fake_server_reset_in_milliseconds_beyond_budget_stops_and_names_limit():
     reset_ms = int((time.time() + 3600) * 1000)
-    with _FakeSpeechServer([
-        (
-            429,
-            {"Content-Type": "application/json", "X-RateLimit-Reset": str(reset_ms)},
-            b'{"detail":"rate limited"}',
-        )
-    ]) as server:
+    with _FakeSpeechServer(
+        [
+            (
+                429,
+                {"Content-Type": "application/json", "X-RateLimit-Reset": str(reset_ms)},
+                b'{"detail":"rate limited"}',
+            )
+        ]
+    ) as server:
         waited = Mock()
         with (
             patch.object(tts_handler, "wait_for_retry", waited),
@@ -865,11 +865,13 @@ def test_fake_server_reset_in_milliseconds_beyond_budget_stops_and_names_limit()
 
 
 def test_fake_server_empty_audio_gets_three_tries_and_names_no_audio():
-    with _FakeSpeechServer([
-        (200, {"Content-Type": "audio/wav", "Content-Length": "0"}, b""),
-        (200, {"Content-Type": "audio/wav", "Content-Length": "0"}, b""),
-        (200, {"Content-Type": "audio/wav", "Content-Length": "0"}, b""),
-    ]) as server:
+    with _FakeSpeechServer(
+        [
+            (200, {"Content-Type": "audio/wav", "Content-Length": "0"}, b""),
+            (200, {"Content-Type": "audio/wav", "Content-Length": "0"}, b""),
+            (200, {"Content-Type": "audio/wav", "Content-Length": "0"}, b""),
+        ]
+    ) as server:
         delays: list[float] = []
         with (
             patch.object(
@@ -912,9 +914,7 @@ def _elevenlabs_turbo_settings(output_format: str = "pcm_24000"):
 
 def test_turbo_dropped_before_text_is_retried(monkeypatch):
     pcm = b"\x00\x00\xff\x7f" * 10
-    connection = FakeConnection(
-        [_frame(audio=base64.b64encode(pcm).decode(), is_final=True)]
-    )
+    connection = FakeConnection([_frame(audio=base64.b64encode(pcm).decode(), is_final=True)])
     connects = 0
 
     def connect(*_args, **_kwargs):
@@ -984,6 +984,7 @@ def test_elevenlabs_pcm_audio_decodes_by_its_output_format_without_ffmpeg():
             {"id": "elevenlabs", "api_key": "secret", "api_base": "https://eleven.example.test"}
         ],
     }
+
     def raw_response(*_args, **_kwargs):
         response = requests.Response()
         response.status_code = 200
@@ -991,11 +992,14 @@ def test_elevenlabs_pcm_audio_decodes_by_its_output_format_without_ffmpeg():
         response.headers["Content-Type"] = "audio/pcm"
         return response
 
-    with patch.object(
-        tts_handler._native_speech_http,
-        "post_native_speech",
-        side_effect=raw_response,
-    ), patch("pydub.audio_segment.AudioSegment.from_file") as from_file:
+    with (
+        patch.object(
+            tts_handler._native_speech_http,
+            "post_native_speech",
+            side_effect=raw_response,
+        ),
+        patch("pydub.audio_segment.AudioSegment.from_file") as from_file,
+    ):
         from_file.side_effect = AssertionError("raw PCM must not use ffmpeg")
         audio = tts_handler.text_to_audio("Hello.", settings, max_attempts=1)
     assert audio is not None
@@ -1045,10 +1049,7 @@ def test_timed_elevenlabs_decode_uses_normalised_mp3_hint():
 
     audio = Mock()
     with patch.object(handler.AudioSegment, "from_file", return_value=audio) as from_file:
-        assert (
-            handler._decode_audio_bytes(b"mp3-bytes", format_hint="mp3_44100_128")
-            is audio
-        )
+        assert handler._decode_audio_bytes(b"mp3-bytes", format_hint="mp3_44100_128") is audio
     assert from_file.call_args.kwargs["format"] == "mp3"
     assert from_file.call_count == 1
     with pytest.raises(RuntimeError, match="empty response"):

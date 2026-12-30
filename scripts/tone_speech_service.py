@@ -19,9 +19,7 @@ def tone(text: str, voice: str) -> bytes:
     """A tone as long as the text would take to read, at twenty letters a second."""
     frames = int(RATE * max(0.4, len(text) / 20))
     pitch = 440 if voice == "high" else 220
-    period = [
-        int(8000 * math.sin(2 * math.pi * pitch * frame / RATE)) for frame in range(RATE)
-    ]
+    period = [int(8000 * math.sin(2 * math.pi * pitch * frame / RATE)) for frame in range(RATE)]
     samples = (period * (frames // RATE + 1))[:frames]
     output = io.BytesIO()
     with wave.open(output, "wb") as file:

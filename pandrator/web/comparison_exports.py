@@ -111,31 +111,39 @@ def _require_session(session, session_id: str) -> SessionRecord:
     return record
 
 
-def _require_run(session, session_id: str, run_id: str) -> tuple[GenerationRun, GenerationPlanRevision]:
-    run = session.scalar(select(GenerationRun).where(
-        GenerationRun.id == run_id, GenerationRun.session_id == session_id,
-    ))
+def _require_run(
+    session, session_id: str, run_id: str
+) -> tuple[GenerationRun, GenerationPlanRevision]:
+    run = session.scalar(
+        select(GenerationRun).where(
+            GenerationRun.id == run_id,
+            GenerationRun.session_id == session_id,
+        )
+    )
     if run is None or run.session_id != session_id:
         raise KeyError(run_id)
-    revision = session.scalar(select(GenerationPlanRevision)
+    revision = session.scalar(
+        select(GenerationPlanRevision)
         .join(GenerationPlan, GenerationPlan.id == GenerationPlanRevision.plan_id)
-        .where(GenerationPlanRevision.id == run.plan_revision_id,
-               GenerationPlan.session_id == session_id))
+        .where(
+            GenerationPlanRevision.id == run.plan_revision_id,
+            GenerationPlan.session_id == session_id,
+        )
+    )
     if revision is None:
         raise ValueError("The selected generation run has no speech plan in this session.")
     return run, revision
 
 
 def _require_segment(session, segment_id: str, plan_revision_id: str) -> GenerationSegment:
-    segment = session.scalar(select(GenerationSegment).where(
-        GenerationSegment.id == segment_id, GenerationSegment.plan_revision_id == plan_revision_id,
-        GenerationSegment.removed.is_(False),
-    ))
-    if (
-        segment is None
-        or segment.plan_revision_id != plan_revision_id
-        or segment.removed
-    ):
+    segment = session.scalar(
+        select(GenerationSegment).where(
+            GenerationSegment.id == segment_id,
+            GenerationSegment.plan_revision_id == plan_revision_id,
+            GenerationSegment.removed.is_(False),
+        )
+    )
+    if segment is None or segment.plan_revision_id != plan_revision_id or segment.removed:
         raise KeyError(segment_id)
     return segment
 
@@ -148,14 +156,19 @@ def _select_regular_take(
     segment: GenerationSegment,
     explicit_take_id: str | None,
 ) -> tuple[AudioTake, Artifact, GenerationRun]:
-    target_project = select(SessionRecord.project_id).where(SessionRecord.id == session_id).scalar_subquery()
+    target_project = (
+        select(SessionRecord.project_id).where(SessionRecord.id == session_id).scalar_subquery()
+    )
     from .projects.models import Project
 
     workspace = select(Project.workspace_id).where(Project.id == target_project).scalar_subquery()
     artifact_scope = and_(
-        Artifact.id == AudioTake.artifact_id, Artifact.session_id == session_id,
-        Artifact.project_id == target_project, Artifact.workspace_id == workspace,
-        Artifact.kind == "audio", Artifact.state == "current",
+        Artifact.id == AudioTake.artifact_id,
+        Artifact.session_id == session_id,
+        Artifact.project_id == target_project,
+        Artifact.workspace_id == workspace,
+        Artifact.kind == "audio",
+        Artifact.state == "current",
     )
     # The block's audio is the run's selection as assembly resolves it: a run
     # that wrote into another answers as that run, and a standalone regenerate
@@ -175,13 +188,15 @@ def _select_regular_take(
     candidates = run_take_candidates(
         session_id, answering.plan_revision_id, answering.sequence_number
     )
-    statement = (select(AudioTake, GenerationRun, Artifact)
+    statement = (
+        select(AudioTake, GenerationRun, Artifact)
         .select_from(candidates)
         .join(AudioTake, AudioTake.id == candidates.c.take_id)
         .join(GenerationRun, GenerationRun.id == candidates.c.run_id)
         .outerjoin(Artifact, artifact_scope)
         .options(load_only(*COMPARISON_AUDIO_FIELDS, raiseload=True))
-        .where(candidates.c.segment_id == segment.id, candidates.c.take_id == wanted_take_id))
+        .where(candidates.c.segment_id == segment.id, candidates.c.take_id == wanted_take_id)
+    )
     # One row in both cases: a take one run produced and a later run lists is
     # two candidates, and the ranked order says which run is the origin.
     selected = session.execute(
@@ -227,7 +242,8 @@ def _guarded_origin(session, take: AudioTake, answering: GenerationRun) -> Gener
         maker is None
         or maker.session_id != answering.session_id
         or maker.sequence_number > answering.sequence_number
-        or _plan_id(session, maker.plan_revision_id) != _plan_id(session, answering.plan_revision_id)
+        or _plan_id(session, maker.plan_revision_id)
+        != _plan_id(session, answering.plan_revision_id)
     ):
         return answering
     return maker
@@ -264,7 +280,9 @@ def _validate_source_file(
         unmanaged = paths.root / relative
         path = paths.managed_path(artifact.relative_path)
     except (OSError, ValueError) as error:
-        raise ValueError("The selected audio artifact path is not managed by this application.") from error
+        raise ValueError(
+            "The selected audio artifact path is not managed by this application."
+        ) from error
     if unmanaged.is_symlink() or not path.is_file():
         raise ValueError(f"Audio take file is missing or unsafe for segment {segment_ordinal + 1}.")
     if before_io is not None:
@@ -272,10 +290,14 @@ def _validate_source_file(
     try:
         content_hash = sha256_file(path)
     except OSError as error:
-        raise ValueError(f"Audio take file could not be read for segment {segment_ordinal + 1}.") from error
+        raise ValueError(
+            f"Audio take file could not be read for segment {segment_ordinal + 1}."
+        ) from error
     if content_hash != artifact.content_hash:
         raise ValueError(f"Audio take content hash changed for segment {segment_ordinal + 1}.")
-    duration_ms = _audio_duration_ms(path, **({"before_io": before_io} if before_io is not None else {}))
+    duration_ms = _audio_duration_ms(
+        path, **({"before_io": before_io} if before_io is not None else {})
+    )
     if duration_ms <= 0:
         raise ValueError(f"Audio take has no usable duration for segment {segment_ordinal + 1}.")
     return path, paths.relative_managed_path(path), duration_ms
@@ -287,7 +309,10 @@ def _audio_duration_ms(path: Path, *, before_io=None) -> int:
     try:
         with wave.open(str(path), "rb") as reader:
             if reader.getcomptype() == "NONE" and reader.getframerate() > 0:
-                return int((reader.getnframes() * 1000 + reader.getframerate() - 1) // reader.getframerate())
+                return int(
+                    (reader.getnframes() * 1000 + reader.getframerate() - 1)
+                    // reader.getframerate()
+                )
     except (EOFError, OSError, wave.Error):
         pass
     from .media_process import probe_audio_stream
@@ -373,9 +398,7 @@ def prepare_comparison_export(
         body = ComparisonExportRequest.model_validate(request).model_dump(mode="json")
         _require_session(session, session_id)
         for ordinal, requested in enumerate(body["clips"], start=1):
-            run, revision = _require_run(
-                session, session_id, requested["generation_run_id"]
-            )
+            run, revision = _require_run(session, session_id, requested["generation_run_id"])
             segment = _require_segment(session, requested["segment_id"], revision.id)
             run_audio_version = run.audio_version_json
             is_recast = bool(
@@ -384,20 +407,25 @@ def prepare_comparison_export(
                 and run_audio_version.get("kind") == "recast"
             )
             if run_audio_version is not None and not is_recast:
-                raise ValueError("The selected generation run has an invalid audio-version selection.")
+                raise ValueError(
+                    "The selected generation run has an invalid audio-version selection."
+                )
             recast_selection_hash = None
             if is_recast:
                 selection, pinned_rows = audio_version_assembly_selection(
-                    session, session_id, run, requested["audio_version_side"],
+                    session,
+                    session_id,
+                    run,
+                    requested["audio_version_side"],
                     **({"scope_session": True} if access is not None else {}),
                 )
                 if selection is None:
                     raise ValueError("The selected recast audio side is unavailable.")
-                chosen = next(
-                    (row for row in pinned_rows if row[0].id == segment.id), None
-                )
+                chosen = next((row for row in pinned_rows if row[0].id == segment.id), None)
                 if chosen is None:
-                    raise ValueError("The selected segment is not part of this recast audio version.")
+                    raise ValueError(
+                        "The selected segment is not part of this recast audio version."
+                    )
                 selected_segment, take, artifact = chosen
                 if requested.get("take_id") is not None and requested["take_id"] != take.id:
                     raise ValueError("An explicit recast take must match the selected pinned side.")
@@ -427,9 +455,17 @@ def prepare_comparison_export(
                     artifact=artifact,
                     paths=paths,
                     recast_selection_hash=recast_selection_hash,
-                    **({"before_io": lambda: require_comparison_export_access(
-                        session, session_id, expected=access,
-                    )} if access is not None else {}),
+                    **(
+                        {
+                            "before_io": lambda: require_comparison_export_access(
+                                session,
+                                session_id,
+                                expected=access,
+                            )
+                        }
+                        if access is not None
+                        else {}
+                    ),
                 )
             )
         selection_hash = comparison_export_selection_hash(
@@ -483,9 +519,7 @@ def revalidate_comparison_export_in_session(
             raise ValueError("The frozen comparison export clip order is invalid.")
         run_id = str(descriptor.get("generation_run_id") or "")
         run, revision = _require_run(session, session_id, run_id)
-        segment = _require_segment(
-            session, str(descriptor.get("segment_id") or ""), revision.id
-        )
+        segment = _require_segment(session, str(descriptor.get("segment_id") or ""), revision.id)
         if (
             revision.content_hash != descriptor.get("plan_content_hash")
             or run.sequence_number != descriptor.get("generation_run_sequence_number")
@@ -499,16 +533,26 @@ def revalidate_comparison_export_in_session(
             or _direction_source_refs(segment) != descriptor.get("direction_source_refs")
             or _direction_source_hash(segment) != descriptor.get("direction_source_hash")
         ):
-            raise ValueError("The comparison export source selection changed after it was prepared.")
+            raise ValueError(
+                "The comparison export source selection changed after it was prepared."
+            )
 
         side = str(descriptor.get("audio_version_side") or "")
-        recast = isinstance(run.audio_version_json, dict) and run.audio_version_json.get("kind") == "recast"
+        recast = (
+            isinstance(run.audio_version_json, dict)
+            and run.audio_version_json.get("kind") == "recast"
+        )
         if recast:
             cache_key = (run.id, side)
             selection = recast_cache.get(cache_key)
             if selection is None:
-                selection, rows = audio_version_assembly_selection(session, session_id, run, side,
-                    **({"scope_session": True} if access is not None else {}))
+                selection, rows = audio_version_assembly_selection(
+                    session,
+                    session_id,
+                    run,
+                    side,
+                    **({"scope_session": True} if access is not None else {}),
+                )
                 if selection is None:
                     raise ValueError("The selected recast audio side is no longer available.")
                 recast_cache[cache_key] = {
@@ -516,7 +560,9 @@ def revalidate_comparison_export_in_session(
                     "rows": {row[0].id: row for row in rows},
                 }
             cached = recast_cache[cache_key]
-            if cached["selection"].get("audio_version_selection_hash") != descriptor.get("audio_version_selection_hash"):
+            if cached["selection"].get("audio_version_selection_hash") != descriptor.get(
+                "audio_version_selection_hash"
+            ):
                 raise ValueError("The pinned recast audio side changed after it was prepared.")
             chosen = cached["rows"].get(segment.id)
             if chosen is None or chosen[1].id != descriptor.get("take_id"):
@@ -533,18 +579,26 @@ def revalidate_comparison_export_in_session(
                 or origin_run.id != descriptor.get("origin_generation_run_id")
                 or origin_run.sequence_number != descriptor.get("origin_sequence_number")
                 or origin_run.operation != descriptor.get("origin_run_operation")
-                or origin_run.source_generation_run_id != descriptor.get("origin_source_generation_run_id")
+                or origin_run.source_generation_run_id
+                != descriptor.get("origin_source_generation_run_id")
                 or origin_run.settings_hash != descriptor.get("origin_run_settings_hash")
-                or stable_hash(origin_run.settings_snapshot_json or {}) != descriptor.get("origin_run_settings_snapshot_hash")
+                or stable_hash(origin_run.settings_snapshot_json or {})
+                != descriptor.get("origin_run_settings_snapshot_hash")
             ):
                 raise ValueError("The pinned recast take provenance changed after it was prepared.")
-            if descriptor.get("requested_take_id") and descriptor.get("requested_take_id") != take.id:
+            if (
+                descriptor.get("requested_take_id")
+                and descriptor.get("requested_take_id") != take.id
+            ):
                 raise ValueError("The explicit recast take no longer matches its pinned side.")
         else:
             if side != "after" or descriptor.get("audio_version_selection_hash") is not None:
                 raise ValueError("The selected generation run has an invalid audio-version side.")
             take, artifact, origin_run = _select_regular_take(
-                session, session_id=session_id, selected_run=run, segment=segment,
+                session,
+                session_id=session_id,
+                selected_run=run,
+                segment=segment,
                 explicit_take_id=str(descriptor.get("take_id") or ""),
             )
             if (
@@ -558,14 +612,17 @@ def revalidate_comparison_export_in_session(
                 or take.settings_hash != descriptor.get("take_settings_hash")
                 or origin_run is None
                 or origin_run.session_id != session_id
-                or _plan_id(session, origin_run.plan_revision_id) != _plan_id(session, run.plan_revision_id)
+                or _plan_id(session, origin_run.plan_revision_id)
+                != _plan_id(session, run.plan_revision_id)
                 or origin_run.sequence_number > run.sequence_number
                 or origin_run.id != descriptor.get("origin_generation_run_id")
                 or origin_run.sequence_number != descriptor.get("origin_sequence_number")
                 or origin_run.operation != descriptor.get("origin_run_operation")
-                or origin_run.source_generation_run_id != descriptor.get("origin_source_generation_run_id")
+                or origin_run.source_generation_run_id
+                != descriptor.get("origin_source_generation_run_id")
                 or origin_run.settings_hash != descriptor.get("origin_run_settings_hash")
-                or stable_hash(origin_run.settings_snapshot_json or {}) != descriptor.get("origin_run_settings_snapshot_hash")
+                or stable_hash(origin_run.settings_snapshot_json or {})
+                != descriptor.get("origin_run_settings_snapshot_hash")
             ):
                 raise ValueError("The selected comparison take changed after it was prepared.")
 
@@ -578,7 +635,9 @@ def revalidate_comparison_export_in_session(
             or artifact.relative_path != descriptor.get("artifact_relative_path")
             or artifact.content_hash != descriptor.get("artifact_content_hash")
         ):
-            raise ValueError("A comparison source artifact was removed or changed after it was prepared.")
+            raise ValueError(
+                "A comparison source artifact was removed or changed after it was prepared."
+            )
 
 
 def admit_comparison_export_in_session(

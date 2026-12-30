@@ -102,12 +102,9 @@ def _sqlite_health(
             if stop is not None:
                 connection.set_progress_handler(stop.is_set, _STOP_CHECK_STEPS)
             quick_check = [
-                str(row[0])
-                for row in connection.execute("PRAGMA quick_check").fetchall()
+                str(row[0]) for row in connection.execute("PRAGMA quick_check").fetchall()
             ]
-            user_version = int(
-                connection.execute("PRAGMA user_version").fetchone()[0]
-            )
+            user_version = int(connection.execute("PRAGMA user_version").fetchone()[0])
     except (OSError, sqlite3.Error) as error:
         if stop is not None and stop.is_set():
             return "stopped", {"path": str(path)}
@@ -139,9 +136,7 @@ def _alembic_revision(path: Path) -> tuple[str, dict[str, Any]]:
                 lambda: 1 if time.monotonic() >= deadline else 0,
                 10_000,
             )
-            row = connection.execute(
-                "SELECT version_num FROM alembic_version LIMIT 1"
-            ).fetchone()
+            row = connection.execute("SELECT version_num FROM alembic_version LIMIT 1").fetchone()
     except (OSError, sqlite3.Error) as error:
         if "no such table" in str(error).casefold():
             return "missing", {"path": str(path), "reason": "no_revision_table"}
@@ -178,9 +173,7 @@ def _full_library_check(
     steps = 0
     try:
         with closing(sqlite3.connect(uri, uri=True, timeout=2)) as connection:
-            total_pages = int(
-                connection.execute("PRAGMA page_count").fetchone()[0]
-            )
+            total_pages = int(connection.execute("PRAGMA page_count").fetchone()[0])
 
             def handler() -> int:
                 nonlocal steps
@@ -193,12 +186,9 @@ def _full_library_check(
 
             connection.set_progress_handler(handler, _PROGRESS_STEP_COUNT)
             quick_check = [
-                str(row[0])
-                for row in connection.execute("PRAGMA quick_check").fetchall()
+                str(row[0]) for row in connection.execute("PRAGMA quick_check").fetchall()
             ]
-            user_version = int(
-                connection.execute("PRAGMA user_version").fetchone()[0]
-            )
+            user_version = int(connection.execute("PRAGMA user_version").fetchone()[0])
     except (OSError, sqlite3.Error) as error:
         if stop is not None and stop.is_set():
             return {"status": "stopped", "path": str(path)}
@@ -373,9 +363,7 @@ class ManagerDoctor:
         schema_ok = schema_version == expected
         if state == "stopped":
             manager_status = "warning"
-            manager_message = (
-                "The Manager stopped before the state database was checked."
-            )
+            manager_message = "The Manager stopped before the state database was checked."
         elif state == "ok" and schema_ok:
             manager_status = "pass"
             manager_message = "Manager state database is healthy and current."
@@ -399,8 +387,7 @@ class ManagerDoctor:
         if app_state == "ok":
             status = "pass"
             message = (
-                "Pandrator application database is at revision "
-                f"{app_details['alembic_revision']}."
+                f"Pandrator application database is at revision {app_details['alembic_revision']}."
             )
         elif app_state == "missing":
             status = "warning"
@@ -447,10 +434,7 @@ class ManagerDoctor:
                 "database.pandrator.full_check",
                 "database",
                 check_status,
-                (
-                    f"The last full library check ran at {last['finished_at']}; "
-                    + detail
-                ),
+                (f"The last full library check ran at {last['finished_at']}; " + detail),
                 repairable=False,
                 checked_at=last["finished_at"],
                 status_of_check=outcome,
@@ -469,10 +453,7 @@ class ManagerDoctor:
                     "release.pandrator.pointer",
                     "release",
                     "pass",
-                    (
-                        "Pandrator is active through a managed "
-                        "source-component slot."
-                    ),
+                    ("Pandrator is active through a managed source-component slot."),
                     install_mode="source_component",
                     version=version,
                     slot_path=str(slot),
@@ -531,8 +512,7 @@ class ManagerDoctor:
             )
             slot_matches = bool(
                 len(active_slots) == 1
-                and Path(active_slots[0]["slot_path"]).resolve(strict=False)
-                == bundle.root
+                and Path(active_slots[0]["slot_path"]).resolve(strict=False) == bundle.root
                 and active_slots[0]["version"] == version
                 and active_slots[0]["manifest_digest"] == digest
                 and active_slots[0]["healthy"]
@@ -542,18 +522,14 @@ class ManagerDoctor:
                 # still lacking signed-release provenance.
                 status = "warning"
                 message = (
-                    f"The {product} bundle is valid but has no accepted "
-                    "signed release record."
+                    f"The {product} bundle is valid but has no accepted signed release record."
                 )
             elif accepted_matches and slot_matches:
                 status = "pass"
                 message = f"The active {product} release is consistent."
             else:
                 status = "error"
-                message = (
-                    f"The {product} pointer, slot, and accepted release "
-                    "records disagree."
-                )
+                message = f"The {product} pointer, slot, and accepted release records disagree."
             yield _check(
                 f"release.{product}.pointer",
                 "release",
@@ -626,9 +602,7 @@ class ManagerDoctor:
                     else f"{definition.label} does not fully match its recorded desired state."
                 ),
                 repairable=repairable,
-                repair_target=(
-                    f"component:{definition.id}" if repairable else None
-                ),
+                repair_target=(f"component:{definition.id}" if repairable else None),
                 desired_present=wanted,
                 state=inspection.state.value,
                 problems=list(inspection.problems),
@@ -662,8 +636,10 @@ class ManagerDoctor:
             starting = health is not None and health.state == HealthState.STARTING
             if starting:
                 status = "pass"
-            elif not slow and service.desired_running and (
-                health is None or health.state != HealthState.HEALTHY
+            elif (
+                not slow
+                and service.desired_running
+                and (health is None or health.state != HealthState.HEALTHY)
             ):
                 status = "error"
             elif health is not None and health.state in {
@@ -674,11 +650,7 @@ class ManagerDoctor:
                 status = "warning"
             else:
                 status = "pass"
-            log_path = (
-                self.context.layout.logs
-                / "services"
-                / f"{service.id}.log"
-            )
+            log_path = self.context.layout.logs / "services" / f"{service.id}.log"
             yield _check(
                 f"service.{service.id}",
                 "service",
@@ -694,18 +666,12 @@ class ManagerDoctor:
                 ),
                 repairable=status != "pass" and not slow,
                 repair_target=(
-                    f"component:{service.component_id}"
-                    if status != "pass" and not slow
-                    else None
+                    f"component:{service.component_id}" if status != "pass" and not slow else None
                 ),
                 desired_running=service.desired_running,
-                health=(
-                    health.model_dump(mode="json") if health is not None else None
-                ),
+                health=(health.model_dump(mode="json") if health is not None else None),
                 process=(
-                    service.process.model_dump(mode="json")
-                    if service.process is not None
-                    else None
+                    service.process.model_dump(mode="json") if service.process is not None else None
                 ),
                 log_available=log_path.is_file(),
             )
@@ -737,19 +703,13 @@ class ManagerDoctor:
         for record in records:
             selected = Path(str(record["path"])).resolve(strict=False)
             standard = any(
-                selected == root.resolve(strict=False)
-                or layout.contains(root, selected)
+                selected == root.resolve(strict=False) or layout.contains(root, selected)
                 for root in allowed_roots
             )
             evidence = record.get("evidence")
-            markers = (
-                evidence.get("markers")
-                if isinstance(evidence, dict)
-                else None
-            )
+            markers = evidence.get("markers") if isinstance(evidence, dict) else None
             legacy_owned = bool(
-                record.get("owner_kind")
-                in {"legacy_component", "legacy_shared"}
+                record.get("owner_kind") in {"legacy_component", "legacy_shared"}
                 and selected != layout.root.resolve(strict=False)
                 and layout.contains(layout.root, selected)
                 and not (
@@ -765,11 +725,7 @@ class ManagerDoctor:
                 missing.append(str(selected))
             elif legacy_owned:
                 legacy.append(str(selected))
-        status = (
-            "error"
-            if unsafe
-            else ("warning" if missing or legacy else "pass")
-        )
+        status = "error" if unsafe else ("warning" if missing or legacy else "pass")
         yield _check(
             "ownership.manifest",
             "ownership",
@@ -798,9 +754,8 @@ class ManagerDoctor:
 
     def _integration_checks(self) -> Iterable[DoctorCheck]:
         layout = self.context.layout
-        launcher_present = (
-            os.path.lexists(stable_launcher_path(layout))
-            or os.path.lexists(launcher_metadata_path(layout))
+        launcher_present = os.path.lexists(stable_launcher_path(layout)) or os.path.lexists(
+            launcher_metadata_path(layout)
         )
         try:
             launcher = installed_launcher(
@@ -821,14 +776,11 @@ class ManagerDoctor:
         else:
             if launcher is not None:
                 launcher_status = "pass"
-                launcher_message = (
-                    "The digest-verified stable launcher is available."
-                )
+                launcher_message = "The digest-verified stable launcher is available."
             elif cleanup is not None:
                 launcher_status = "pass"
                 launcher_message = (
-                    "This PyPI/tool installation has an external cleanup "
-                    "Python runtime."
+                    "This PyPI/tool installation has an external cleanup Python runtime."
                     if cleanup.mode == "python"
                     else "This native Manager can copy its own runtime outside "
                     "the installation for cleanup."
@@ -836,8 +788,7 @@ class ManagerDoctor:
             else:
                 launcher_status = "error"
                 launcher_message = (
-                    "No cleanup runtime can survive removal of the managed "
-                    "installation."
+                    "No cleanup runtime can survive removal of the managed installation."
                 )
             yield _check(
                 "integration.launcher",
@@ -845,17 +796,9 @@ class ManagerDoctor:
                 launcher_status,
                 launcher_message,
                 repairable=launcher_status == "error",
-                repair_target=(
-                    "stable-launcher"
-                    if launcher_status == "error"
-                    else None
-                ),
+                repair_target=("stable-launcher" if launcher_status == "error" else None),
                 mode=cleanup.mode if cleanup is not None else None,
-                path=(
-                    str(cleanup.executable)
-                    if cleanup is not None
-                    else None
-                ),
+                path=(str(cleanup.executable) if cleanup is not None else None),
             )
         try:
             status = autostart_adapter(layout).status()
@@ -873,15 +816,10 @@ class ManagerDoctor:
         preference = read_start_at_login_preference(layout)
         tray = tray_autostart_status(layout)
         tray_installed = bool(tray.get("installed"))
-        start_enabled = (
-            preference if preference is not None else tray_installed
-        )
+        start_enabled = preference if preference is not None else tray_installed
         if preference is True and not (tray_installed or manager_starts):
             check_status = "warning"
-            message = (
-                "Pandrator is set to start when you log in, but the login "
-                "entry is missing."
-            )
+            message = "Pandrator is set to start when you log in, but the login entry is missing."
             repairable = True
         elif start_enabled and tray_installed:
             check_status = "pass"
@@ -937,9 +875,7 @@ class ManagerDoctor:
                     continue
                 if child.name not in active_ids and age > _STALE_TRANSACTION_SECONDS:
                     orphaned.append(str(child))
-        status = (
-            "warning" if stale_operations or orphaned else "pass"
-        )
+        status = "warning" if stale_operations or orphaned else "pass"
         yield _check(
             "transaction.residue",
             "transaction",

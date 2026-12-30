@@ -52,9 +52,7 @@ def test_multiple_collections_share_a_managed_voice_without_duplicate_members(
         first = update_collection(
             session,
             first["id"],
-            VoiceCollectionUpdate(
-                expected_revision=1, add_members=[reference, reference]
-            ),
+            VoiceCollectionUpdate(expected_revision=1, add_members=[reference, reference]),
         )
         second = update_collection(
             session,
@@ -70,9 +68,7 @@ def test_multiple_collections_share_a_managed_voice_without_duplicate_members(
 
 def test_provider_reference_roundtrip_and_idempotent_revision(tmp_path: Path) -> None:
     database = _database(tmp_path)
-    provider = VoiceReference(
-        kind="provider", service_id="svc", model="model", voice="en-US"
-    )
+    provider = VoiceReference(kind="provider", service_id="svc", model="model", voice="en-US")
     with database.session() as session:
         collection = create_collection(session, VoiceCollectionCreate(name="Provider"))
         first = update_collection(
@@ -91,9 +87,7 @@ def test_provider_reference_roundtrip_and_idempotent_revision(tmp_path: Path) ->
 
 
 def test_same_reference_cannot_be_added_and_removed_in_one_update() -> None:
-    reference = VoiceReference(
-        kind="provider", service_id="svc", model="model", voice="en-US"
-    )
+    reference = VoiceReference(kind="provider", service_id="svc", model="model", voice="en-US")
     with pytest.raises(ValidationError):
         VoiceCollectionUpdate(
             expected_revision=1,
@@ -164,9 +158,7 @@ def test_duplicate_normalized_collection_name_and_missing_collection(
 ) -> None:
     database = _database(tmp_path)
     with database.session() as session:
-        collection = create_collection(
-            session, VoiceCollectionCreate(name=" My voices ")
-        )
+        collection = create_collection(session, VoiceCollectionCreate(name=" My voices "))
         with pytest.raises(ValueError, match="already exists"):
             create_collection(session, VoiceCollectionCreate(name="my voices"))
         with pytest.raises(KeyError):
@@ -198,17 +190,15 @@ def test_migration_preserves_existing_voice_rows(tmp_path: Path) -> None:
     upgrade_database(database_path)
 
     with sqlite3.connect(database_path) as connection:
-        assert connection.execute(
-            "SELECT version_num FROM alembic_version LIMIT 1"
-        ).fetchone() == (SCHEMA_HEAD,)
+        assert connection.execute("SELECT version_num FROM alembic_version LIMIT 1").fetchone() == (
+            SCHEMA_HEAD,
+        )
         assert connection.execute(
             "SELECT name, revision FROM voices WHERE id = ?", ("legacy-voice",)
         ).fetchone() == ("Legacy voice", 3)
         tables = {
             row[0]
-            for row in connection.execute(
-                "SELECT name FROM sqlite_master WHERE type = 'table'"
-            )
+            for row in connection.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
         }
     assert {
         "voice_collections",

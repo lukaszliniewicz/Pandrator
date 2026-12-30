@@ -70,17 +70,13 @@ def _application_database_revision(layout) -> str | None:
                 timeout=1,
             )
         ) as connection:
-            row = connection.execute(
-                "SELECT version_num FROM alembic_version LIMIT 1"
-            ).fetchone()
+            row = connection.execute("SELECT version_num FROM alembic_version LIMIT 1").fetchone()
     except (OSError, sqlite3.Error, ValueError):
         return None
     return str(row[0] or "") if row is not None else ""
 
 
-def _first_start(
-    execution: OperationTaskContext, task: TaskSpec
-) -> Callable[[str, int], None]:
+def _first_start(execution: OperationTaskContext, task: TaskSpec) -> Callable[[str, int], None]:
     """Tell how far a first start is by what it has written of the estimate."""
 
     definition = execution.registry.definition(str(task.component_id))
@@ -232,9 +228,7 @@ class ServiceTasks(ComponentSourceTasks):
         receipt: dict = {}
         if active is not None:
             try:
-                loaded = json.loads(
-                    (active / "install.json").read_text(encoding="utf-8")
-                )
+                loaded = json.loads((active / "install.json").read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 loaded = {}
             if isinstance(loaded, dict):
@@ -318,9 +312,7 @@ class ServiceTasks(ComponentSourceTasks):
         if active is not None:
             installed = tuple(
                 model_id
-                for model_id in (
-                    AudioCppComponentDriver.installed_model_ids(active) or ()
-                )
+                for model_id in (AudioCppComponentDriver.installed_model_ids(active) or ())
                 if model_id in definition_ids
             )
         candidates = [
@@ -342,9 +334,7 @@ class ServiceTasks(ComponentSourceTasks):
             return record("skipped", reason=reason)
 
         try:
-            ensure_application_quiescent_for_model_maintenance(
-                execution.context.layout
-            )
+            ensure_application_quiescent_for_model_maintenance(execution.context.layout)
         except ManagerError as error:
             if error.code == "application_busy":
                 return record(
@@ -369,14 +359,8 @@ class ServiceTasks(ComponentSourceTasks):
         if desired is not None:
             raw_models = desired.options.get("models")
             if isinstance(raw_models, list):
-                desired_models = [
-                    item for item in raw_models if isinstance(item, str)
-                ]
-        ordered = [
-            model_id
-            for model_id in desired_models
-            if model_id in candidates
-        ]
+                desired_models = [item for item in raw_models if isinstance(item, str)]
+        ordered = [model_id for model_id in desired_models if model_id in candidates]
         ordered.extend(model_id for model_id in candidates if model_id not in ordered)
         model_id = ordered[0]
         model_info = metadata[model_id]
@@ -407,10 +391,7 @@ class ServiceTasks(ComponentSourceTasks):
         service_id = definition.service_key or "tts.audio_cpp"
         started_here = False
         try:
-            snapshots = {
-                service.id: service
-                for service in supervisor.snapshot()
-            }
+            snapshots = {service.id: service for service in supervisor.snapshot()}
             current = snapshots.get(service_id)
             was_running = bool(current is not None and current.process is not None)
             if not was_running:
@@ -473,10 +454,7 @@ class ServiceTasks(ComponentSourceTasks):
             seconds = round(time.monotonic() - began, 1)
             if response.status_code != 200:
                 detail = " ".join((response.text or "").split())[:200]
-                reason = (
-                    "audio.cpp refused the test sentence "
-                    f"(HTTP {response.status_code})"
-                )
+                reason = f"audio.cpp refused the test sentence (HTTP {response.status_code})"
                 if detail:
                     reason += f": {detail}"
                 reason += (
@@ -511,9 +489,7 @@ class ServiceTasks(ComponentSourceTasks):
                 "spoken",
                 **fields,
                 seconds=seconds,
-                audio_url=(
-                    f"/v1/operations/{execution.operation.id}/speech-check.wav"
-                ),
+                audio_url=(f"/v1/operations/{execution.operation.id}/speech-check.wav"),
                 reason="",
             )
         finally:
@@ -633,6 +609,7 @@ class ServiceTasks(ComponentSourceTasks):
             service_id=spec.service_id,
         )
         if journal is None:
+
             def save_journal(previous: ManagedProcessSpec | None) -> None:
                 _atomic_json(
                     ServiceTasks._service_validation_journal_path(execution, task),
@@ -754,9 +731,7 @@ class ServiceTasks(ComponentSourceTasks):
         explained = explain(error, folder=execution.context.layout.root)
         payload: dict[str, object] = {
             "code": (
-                error.code
-                if isinstance(error, ManagerError)
-                else type(error).__name__.lower()
+                error.code if isinstance(error, ManagerError) else type(error).__name__.lower()
             ),
             "message": str(error)[:2000],
             "retry": True,
@@ -766,9 +741,7 @@ class ServiceTasks(ComponentSourceTasks):
             payload["retry"] = explained.retry
         operation = execution.operation
         operation.recovery = {**operation.recovery, "failed_start": payload}
-        operation.updated_at = datetime.fromtimestamp(
-            execution.context.clock.time(), timezone.utc
-        )
+        operation.updated_at = datetime.fromtimestamp(execution.context.clock.time(), timezone.utc)
         execution.store.update_operation(operation)
         execution.context.event_sink.emit(
             "application.autostart_failed",
@@ -839,7 +812,9 @@ class ServiceTasks(ComponentSourceTasks):
                 or specification.service_id not in PANDRATOR_SERVICE_START_ORDER
                 or specification.service_id in target
             ):
-                raise RuntimeError("Pandrator startup did not produce its required managed services.")
+                raise RuntimeError(
+                    "Pandrator startup did not produce its required managed services."
+                )
             target[specification.service_id] = specification
         if not PANDRATOR_CORE_SERVICES.issubset(target):
             raise RuntimeError("Pandrator startup did not produce its required managed services.")
@@ -927,9 +902,7 @@ class ServiceTasks(ComponentSourceTasks):
                 mcp_error = None
                 if PANDRATOR_MCP_SERVICE in selected_ids:
                     try:
-                        execution.supervisor.start(
-                            PANDRATOR_MCP_SERVICE, stoppable=False
-                        )
+                        execution.supervisor.start(PANDRATOR_MCP_SERVICE, stoppable=False)
                     except Exception as error:
                         mcp_error = str(error) or "Pandrator MCP could not be started."
                         execution.context.event_sink.emit(
@@ -1022,8 +995,13 @@ class ServiceTasks(ComponentSourceTasks):
                 raise RuntimeError(
                     "The process supervisor is unavailable for application startup recovery."
                 )
-            if active_component_path(execution.context.layout, "pandrator") != journal.previous_active_path:
-                raise RuntimeError("The previous application slot has not been restored for rollback.")
+            if (
+                active_component_path(execution.context.layout, "pandrator")
+                != journal.previous_active_path
+            ):
+                raise RuntimeError(
+                    "The previous application slot has not been restored for rollback."
+                )
             with execution.supervisor.service_transition_guard():
                 for service_id in PANDRATOR_SERVICE_START_ORDER:
                     if execution.supervisor.spec(service_id) != journal.previous[service_id].spec:
@@ -1041,8 +1019,10 @@ class ServiceTasks(ComponentSourceTasks):
                     ):
                         execution.context.event_sink.emit(
                             "application.mcp_start_failed",
-                            {"error": "Pandrator MCP was not restored because its primary worker was stopped.",
-                             "action": "install-rollback"},
+                            {
+                                "error": "Pandrator MCP was not restored because its primary worker was stopped.",
+                                "action": "install-rollback",
+                            },
                             component_id="pandrator",
                             operation_id=execution.operation.id,
                             service_id=PANDRATOR_MCP_SERVICE,
@@ -1051,9 +1031,7 @@ class ServiceTasks(ComponentSourceTasks):
                     if previous.was_running or (
                         service_id not in PANDRATOR_WORKER_SERVICES and previous.desired_running
                     ):
-                        service = execution.supervisor.start(
-                            service_id, stoppable=False
-                        )
+                        service = execution.supervisor.start(service_id, stoppable=False)
                         if service.health is None or service.health.state != HealthState.HEALTHY:
                             raise RuntimeError(
                                 "The previous Pandrator service did not become healthy during rollback."
@@ -1173,20 +1151,18 @@ class ServiceTasks(ComponentSourceTasks):
             definition = self._definition(execution, task)
             if not definition.service_key:
                 return
-            result = self._load_service_stop_receipt(
-                execution,
-                task,
-                component_id=definition.id,
-                service_id=definition.service_key,
-            ) or {}
-        if (
-            (result.get("was_running") or result.get("desired_running"))
-            and result.get("service_id")
+            result = (
+                self._load_service_stop_receipt(
+                    execution,
+                    task,
+                    component_id=definition.id,
+                    service_id=definition.service_key,
+                )
+                or {}
+            )
+        if (result.get("was_running") or result.get("desired_running")) and result.get(
+            "service_id"
         ):
             if execution.supervisor is None:
-                raise RuntimeError(
-                    "The process supervisor is unavailable for service rollback."
-                )
-            execution.supervisor.start(
-                str(result["service_id"]), stoppable=False
-            )
+                raise RuntimeError("The process supervisor is unavailable for service rollback.")
+            execution.supervisor.start(str(result["service_id"]), stoppable=False)

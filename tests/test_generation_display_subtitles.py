@@ -92,9 +92,14 @@ class ProjectionTests(unittest.TestCase):
 
     def test_single_edited_cue_preserves_other_cues(self):
         cues = self.project(row(0, "Edited display", [1]))
-        self.assertEqual([cue.text for cue in cues], [
-            "Edited display", "Second cue", "Untouched cue",
-        ])
+        self.assertEqual(
+            [cue.text for cue in cues],
+            [
+                "Edited display",
+                "Second cue",
+                "Untouched cue",
+            ],
+        )
         self.assertEqual((cues[0].start_ms, cues[0].end_ms), (1000, 2000))
 
     def test_merged_edit_uses_union_window(self):
@@ -114,53 +119,76 @@ class ProjectionTests(unittest.TestCase):
 
     def test_unchanged_merged_block_keeps_individual_cues(self):
         cues = self.project(row(0, "First cue Second cue", [1, 2]))
-        self.assertEqual([cue.text for cue in cues], [
-            "First cue", "Second cue", "Untouched cue",
-        ])
+        self.assertEqual(
+            [cue.text for cue in cues],
+            [
+                "First cue",
+                "Second cue",
+                "Untouched cue",
+            ],
+        )
 
     def test_valid_display_spans_use_actual_edited_slices(self):
-        provenance = {"source_cues": [
-            {"reference": 1, "display_text": "Newer cue", "display_spans": [[0, 9]]},
-            {"reference": 2, "display_text": "Second cue", "display_spans": [[10, 20]]},
-        ]}
-        cues = self.project(row(
-            0, "Newer cue Second cue", [1, 2], provenance=provenance
-        ))
-        self.assertEqual([cue.text for cue in cues], [
-            "Newer cue", "Second cue", "Untouched cue",
-        ])
+        provenance = {
+            "source_cues": [
+                {"reference": 1, "display_text": "Newer cue", "display_spans": [[0, 9]]},
+                {"reference": 2, "display_text": "Second cue", "display_spans": [[10, 20]]},
+            ]
+        }
+        cues = self.project(row(0, "Newer cue Second cue", [1, 2], provenance=provenance))
+        self.assertEqual(
+            [cue.text for cue in cues],
+            [
+                "Newer cue",
+                "Second cue",
+                "Untouched cue",
+            ],
+        )
 
     def test_stale_equal_length_display_evidence_uses_union_window(self):
-        provenance = {"source_cues": [
-            {"reference": 1, "display_text": "First cue", "display_spans": [[0, 9]]},
-            {"reference": 2, "display_text": "Second cue", "display_spans": [[10, 20]]},
-        ]}
-        cues = self.project(row(
-            0, "Newer cue Second cue", [1, 2], provenance=provenance
-        ))
-        self.assertEqual([cue.text for cue in cues], [
-            "Newer cue Second cue", "Untouched cue",
-        ])
+        provenance = {
+            "source_cues": [
+                {"reference": 1, "display_text": "First cue", "display_spans": [[0, 9]]},
+                {"reference": 2, "display_text": "Second cue", "display_spans": [[10, 20]]},
+            ]
+        }
+        cues = self.project(row(0, "Newer cue Second cue", [1, 2], provenance=provenance))
+        self.assertEqual(
+            [cue.text for cue in cues],
+            [
+                "Newer cue Second cue",
+                "Untouched cue",
+            ],
+        )
         self.assertEqual((cues[0].start_ms, cues[0].end_ms), (1000, 4000))
 
     def test_extra_text_outside_spans_uses_union_window(self):
-        provenance = {"source_cues": [
-            {"reference": 1, "display_spans": [[0, 9]]},
-            {"reference": 2, "display_spans": [[10, 20]]},
-        ]}
-        cues = self.project(row(
-            0, "First cue Second cue EXTRA", [1, 2], provenance=provenance
-        ))
-        self.assertEqual([cue.text for cue in cues], [
-            "First cue Second cue EXTRA", "Untouched cue",
-        ])
+        provenance = {
+            "source_cues": [
+                {"reference": 1, "display_spans": [[0, 9]]},
+                {"reference": 2, "display_spans": [[10, 20]]},
+            ]
+        }
+        cues = self.project(row(0, "First cue Second cue EXTRA", [1, 2], provenance=provenance))
+        self.assertEqual(
+            [cue.text for cue in cues],
+            [
+                "First cue Second cue EXTRA",
+                "Untouched cue",
+            ],
+        )
         self.assertEqual((cues[0].start_ms, cues[0].end_ms), (1000, 4000))
 
     def test_split_shared_reference_is_emitted_once(self):
         cues = self.project(row(0, "Split", [1]), row(1, "display", [1]))
-        self.assertEqual([cue.text for cue in cues], [
-            "Split display", "Second cue", "Untouched cue",
-        ])
+        self.assertEqual(
+            [cue.text for cue in cues],
+            [
+                "Split display",
+                "Second cue",
+                "Untouched cue",
+            ],
+        )
 
     def test_removed_row_omits_covered_cue(self):
         cues = self.project(row(0, "First cue", [1], removed=True))
@@ -176,10 +204,14 @@ class ProjectionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "malformed source cue reference"):
             self.project(row(0, "Edited display", [1.5]))
         with self.assertRaisesRegex(ValueError, "malformed source cue reference"):
-            self.project(row(
-                0, "Edited display", [1],
-                provenance={"source_cues": [{"reference": 1.5}]},
-            ))
+            self.project(
+                row(
+                    0,
+                    "Edited display",
+                    [1],
+                    provenance={"source_cues": [{"reference": 1.5}]},
+                )
+            )
 
 
 class SnapshotAndExportTests(unittest.TestCase):
@@ -202,51 +234,68 @@ class SnapshotAndExportTests(unittest.TestCase):
         path = self.session_dir / filename
         path.write_text(content, encoding="utf-8")
         return self.artifacts.register(
-            path, kind="srt", role=role, session_id=self.record.id,
+            path,
+            kind="srt",
+            role=role,
+            session_id=self.record.id,
             metadata=metadata or {},
         )
 
-    def _revision(self, text, *, source=None, optimized="Speech only", active=True,
-                  provenance=None):
+    def _revision(
+        self, text, *, source=None, optimized="Speech only", active=True, provenance=None
+    ):
         with self.database.session() as session:
-            plan = session.scalar(select(GenerationPlan).where(
-                GenerationPlan.session_id == self.record.id
-            ))
+            plan = session.scalar(
+                select(GenerationPlan).where(GenerationPlan.session_id == self.record.id)
+            )
             if plan is None:
                 plan = GenerationPlan(session_id=self.record.id)
                 session.add(plan)
                 session.flush()
-            count = len(list(session.scalars(select(GenerationPlanRevision).where(
-                GenerationPlanRevision.plan_id == plan.id
-            ))))
+            count = len(
+                list(
+                    session.scalars(
+                        select(GenerationPlanRevision).where(
+                            GenerationPlanRevision.plan_id == plan.id
+                        )
+                    )
+                )
+            )
             revision = GenerationPlanRevision(
-                plan_id=plan.id, revision_number=count + 1,
+                plan_id=plan.id,
+                revision_number=count + 1,
                 settings_json={"_source_artifact_id": (source or self.display).id},
                 content_hash=f"revision-{count + 1}",
             )
             session.add(revision)
             session.flush()
-            session.add(GenerationSegment(
-                plan_revision_id=revision.id, ordinal=0,
-                source_segment_ids_json=[1], node_kind="subtitle_cue",
-                text=text, optimized_text=optimized,
-                speech_block_provenance_json=provenance or {},
-            ))
+            session.add(
+                GenerationSegment(
+                    plan_revision_id=revision.id,
+                    ordinal=0,
+                    source_segment_ids_json=[1],
+                    node_kind="subtitle_cue",
+                    text=text,
+                    optimized_text=optimized,
+                    speech_block_provenance_json=provenance or {},
+                )
+            )
             if active:
                 plan.active_revision_id = revision.id
             return revision.id
 
     def _snapshot(self, settings=None):
         with self.database.session() as session:
-            return capture_display_subtitle_snapshot(
-                session, self.record.id, settings or {}
-            )
+            return capture_display_subtitle_snapshot(session, self.record.id, settings or {})
 
     def _run(self, revision_id):
         with self.database.session() as session:
             run = GenerationRun(
-                session_id=self.record.id, plan_revision_id=revision_id,
-                sequence_number=1, status="completed", settings_snapshot_json={},
+                session_id=self.record.id,
+                plan_revision_id=revision_id,
+                sequence_number=1,
+                status="completed",
+                settings_snapshot_json={},
             )
             session.add(run)
             session.flush()
@@ -254,8 +303,10 @@ class SnapshotAndExportTests(unittest.TestCase):
 
     def test_optimized_source_uses_display_parent_and_excludes_speech_text(self):
         optimized = self._artifact(
-            "optimized.srt", SOURCE_SRT.replace("First cue", "Wrong speech wording"),
-            "tts_optimized", {"source_artifact_id": self.display.id},
+            "optimized.srt",
+            SOURCE_SRT.replace("First cue", "Wrong speech wording"),
+            "tts_optimized",
+            {"source_artifact_id": self.display.id},
         )
         revision_id = self._revision("Reviewed display", source=optimized)
         snapshot = self._snapshot()
@@ -284,14 +335,19 @@ class SnapshotAndExportTests(unittest.TestCase):
             session.add(foreign_plan)
             session.flush()
             foreign_revision = GenerationPlanRevision(
-                plan_id=foreign_plan.id, revision_number=1, settings_json={},
+                plan_id=foreign_plan.id,
+                revision_number=1,
+                settings_json={},
                 content_hash="foreign",
             )
             session.add(foreign_revision)
             session.flush()
             foreign_run = GenerationRun(
-                session_id=foreign.id, plan_revision_id=foreign_revision.id,
-                sequence_number=1, status="completed", settings_snapshot_json={},
+                session_id=foreign.id,
+                plan_revision_id=foreign_revision.id,
+                sequence_number=1,
+                status="completed",
+                settings_snapshot_json={},
             )
             session.add(foreign_run)
             session.flush()
@@ -302,19 +358,26 @@ class SnapshotAndExportTests(unittest.TestCase):
     def test_selected_old_run_and_queued_snapshot_ignore_later_edits(self):
         old_id = self._revision("Old reviewed")
         run_id = self._run(old_id)
-        snapshot = self._snapshot({
-            "generation_run_id": run_id,
-            "subtitle_text_source": "generation_run",
-        })
+        snapshot = self._snapshot(
+            {
+                "generation_run_id": run_id,
+                "subtitle_text_source": "generation_run",
+            }
+        )
         self._revision("New reviewed")
         self.assertEqual(snapshot["revision_id"], old_id)
         self.assertEqual(snapshot["segments"][0]["text"], "Old reviewed")
         self.assertEqual(snapshot["subtitle_text_source"], "generation_run")
         self.assertEqual(snapshot["generation_run_id"], run_id)
-        self.assertEqual(self._snapshot({
-            "generation_run_id": run_id,
-            "subtitle_text_source": "generation_run",
-        })["revision_id"], old_id)
+        self.assertEqual(
+            self._snapshot(
+                {
+                    "generation_run_id": run_id,
+                    "subtitle_text_source": "generation_run",
+                }
+            )["revision_id"],
+            old_id,
+        )
         self.assertEqual(self._snapshot()["segments"][0]["text"], "New reviewed")
 
     def test_current_text_is_default_for_run_audio_and_history_is_explicit(self):
@@ -334,23 +397,17 @@ class SnapshotAndExportTests(unittest.TestCase):
                 }
                 if mode == "generation_run":
                     settings["subtitle_text_source"] = mode
-                resolved = workflow.resolve_stage(
-                    self.record.id, "export", settings
-                )
+                resolved = workflow.resolve_stage(self.record.id, "export", settings)
                 snapshot = resolved.payload["display_subtitle_snapshot"]
                 self.assertEqual(snapshot["revision_id"], expected_revision)
                 self.assertEqual(snapshot["subtitle_text_source"], mode)
                 self.assertEqual(snapshot["generation_run_id"], expected_run_id)
 
-                result = self.handlers.export(
-                    resolved.payload, lambda *_: None, threading.Event()
-                )
+                result = self.handlers.export(resolved.payload, lambda *_: None, threading.Event())
                 _artifact, path = self.artifacts.resolve(result["artifact_ids"][0])
                 exported = path.read_text(encoding="utf-8")
                 self.assertIn(expected_text, exported)
-                other_text = (
-                    "thirteen oh five" if expected_text == "Odra 1305" else "Odra 1305"
-                )
+                other_text = "thirteen oh five" if expected_text == "Odra 1305" else "Odra 1305"
                 self.assertNotIn(other_text, exported)
 
     def test_current_mode_validates_run_but_returns_none_without_active_revision(self):
@@ -362,21 +419,26 @@ class SnapshotAndExportTests(unittest.TestCase):
             session.add(plan)
             session.flush()
             revision = GenerationPlanRevision(
-                plan_id=plan.id, revision_number=1, settings_json={},
+                plan_id=plan.id,
+                revision_number=1,
+                settings_json={},
                 content_hash="historical-only",
             )
             session.add(revision)
             session.flush()
             run = GenerationRun(
-                session_id=other.id, plan_revision_id=revision.id,
-                sequence_number=1, status="completed", settings_snapshot_json={},
+                session_id=other.id,
+                plan_revision_id=revision.id,
+                sequence_number=1,
+                status="completed",
+                settings_snapshot_json={},
             )
             session.add(run)
             session.flush()
             run_id = run.id
-            self.assertIsNone(capture_display_subtitle_snapshot(
-                session, other.id, {"generation_run_id": run_id}
-            ))
+            self.assertIsNone(
+                capture_display_subtitle_snapshot(session, other.id, {"generation_run_id": run_id})
+            )
 
     def test_subtitle_text_source_validation_and_persistence(self):
         for invalid in (None, "legacy", "run", 1):
@@ -407,9 +469,7 @@ class SnapshotAndExportTests(unittest.TestCase):
             0,
             {"subtitle_text_source": "generation_run"},
         )
-        self.assertEqual(
-            {"subtitle_text_source": "generation_run"}, updated["override"]
-        )
+        self.assertEqual({"subtitle_text_source": "generation_run"}, updated["override"])
         self.assertEqual("generation_run", updated["effective"]["subtitle_text_source"])
 
     def test_legacy_queued_snapshot_without_text_source_stays_frozen(self):
@@ -435,9 +495,7 @@ class SnapshotAndExportTests(unittest.TestCase):
         resolved = WorkflowService(self.database, JobQueue(self.database)).resolve_stage(
             self.record.id, "export", {"export_mode": "subtitles"}
         )
-        self.assertEqual(
-            resolved.payload["display_subtitle_snapshot"]["revision_id"], revision_id
-        )
+        self.assertEqual(resolved.payload["display_subtitle_snapshot"]["revision_id"], revision_id)
         self._revision("Edited after queue")
         self.assertEqual(
             resolved.payload["display_subtitle_snapshot"]["segments"][0]["text"],
@@ -448,24 +506,24 @@ class SnapshotAndExportTests(unittest.TestCase):
         )
         self.assertEqual(
             "builtin",
-            resolved.payload["subtitle_settings_provenance"]["fields"]["max_chars_per_line"]["origin"],
+            resolved.payload["subtitle_settings_provenance"]["fields"]["max_chars_per_line"][
+                "origin"
+            ],
         )
-        result = self.handlers.export(
-            resolved.payload, lambda *_: None, threading.Event()
-        )
+        result = self.handlers.export(resolved.payload, lambda *_: None, threading.Event())
         exported, _path = self.artifacts.resolve(result["artifact_ids"][0])
         diagnostics = exported.metadata_json["subtitle_diagnostics"]
         self.assertEqual(
             "builtin", diagnostics["profile"]["limits"]["max_chars_per_line"]["origin"]
         )
-        self.assertEqual(
-            60, diagnostics["profile"]["limits"]["max_chars_per_line"]["effective"]
-        )
+        self.assertEqual(60, diagnostics["profile"]["limits"]["max_chars_per_line"]["effective"])
         self.assertEqual(diagnostics, result["subtitle_diagnostics"][0]["subtitle_diagnostics"])
 
     def test_export_snapshot_tracks_structured_then_flat_run_origins(self):
         resolved = WorkflowService(self.database, JobQueue(self.database)).resolve_stage(
-            self.record.id, "export", {
+            self.record.id,
+            "export",
+            {
                 "export_mode": "subtitles",
                 "subtitles": {"max_chars_per_line": 45},
                 "subtitle_max_cps": 12,
@@ -476,9 +534,7 @@ class SnapshotAndExportTests(unittest.TestCase):
         self.assertEqual("flat_run_override", fields["max_cps"]["origin"])
         self.assertEqual("derived_from_custom_limits", fields["language_defaults"]["origin"])
         self.assertFalse(resolved.payload["settings"]["subtitle_language_defaults"])
-        result = self.handlers.export(
-            resolved.payload, lambda *_: None, threading.Event()
-        )
+        result = self.handlers.export(resolved.payload, lambda *_: None, threading.Event())
         artifact, _path = self.artifacts.resolve(result["artifact_ids"][0])
         limits = artifact.metadata_json["subtitle_diagnostics"]["profile"]["limits"]
         self.assertEqual(45, limits["max_chars_per_line"]["effective"])
@@ -487,17 +543,20 @@ class SnapshotAndExportTests(unittest.TestCase):
     def test_heading_kind_with_timed_references_still_exports_display_edit(self):
         revision_id = self._revision("Edited heading")
         with self.database.session() as session:
-            segment = session.scalar(select(GenerationSegment).where(
-                GenerationSegment.plan_revision_id == revision_id
-            ))
+            segment = session.scalar(
+                select(GenerationSegment).where(GenerationSegment.plan_revision_id == revision_id)
+            )
             segment.node_kind = "heading"
         snapshot = self._snapshot()
         self.assertEqual(snapshot["segments"][0]["text"], "Edited heading")
         result = self.handlers.export(
-            {"session_id": self.record.id,
-             "settings": {"export_mode": "subtitles"},
-             "display_subtitle_snapshot": snapshot},
-            lambda *_: None, threading.Event(),
+            {
+                "session_id": self.record.id,
+                "settings": {"export_mode": "subtitles"},
+                "display_subtitle_snapshot": snapshot,
+            },
+            lambda *_: None,
+            threading.Event(),
         )
         _artifact, output = self.artifacts.resolve(result["artifact_ids"][0])
         self.assertEqual(parse_srt(output.read_text())[0].text, "Edited heading")
@@ -505,19 +564,22 @@ class SnapshotAndExportTests(unittest.TestCase):
     def test_untimed_paragraph_in_subtitle_plan_fails_explicitly(self):
         revision_id = self._revision("Untimed paragraph")
         with self.database.session() as session:
-            segment = session.scalar(select(GenerationSegment).where(
-                GenerationSegment.plan_revision_id == revision_id
-            ))
+            segment = session.scalar(
+                select(GenerationSegment).where(GenerationSegment.plan_revision_id == revision_id)
+            )
             segment.node_kind = "paragraph"
             segment.source_segment_ids_json = []
         snapshot = self._snapshot()
         self.assertEqual(len(snapshot["segments"]), 1)
         with self.assertRaisesRegex(ValueError, "no usable source cue references"):
             self.handlers.export(
-                {"session_id": self.record.id,
-                 "settings": {"export_mode": "subtitles"},
-                 "display_subtitle_snapshot": snapshot},
-                lambda *_: None, threading.Event(),
+                {
+                    "session_id": self.record.id,
+                    "settings": {"export_mode": "subtitles"},
+                    "display_subtitle_snapshot": snapshot,
+                },
+                lambda *_: None,
+                threading.Event(),
             )
 
     def test_logical_passage_number_collision_uses_verified_frozen_timing(self):
@@ -529,34 +591,40 @@ class SnapshotAndExportTests(unittest.TestCase):
                     "schema_version": 1,
                     "display_revision_id": "display-revision",
                     "display_content_hash": artifact.content_hash,
-                    "items": [{
-                        "id": "logical-1", "start_ms": 12_000, "end_ms": 14_000,
-                        "text": "Logical original", "speaker": "",
-                    }],
+                    "items": [
+                        {
+                            "id": "logical-1",
+                            "start_ms": 12_000,
+                            "end_ms": 14_000,
+                            "text": "Logical original",
+                            "speaker": "",
+                        }
+                    ],
                 },
             }
         self._revision(
-            "Logical edit", provenance={
-                "source_reference_namespace": "logical_passage_ordinal"
-            },
+            "Logical edit",
+            provenance={"source_reference_namespace": "logical_passage_ordinal"},
         )
         snapshot = self._snapshot()
-        self.assertEqual(snapshot["source_reference_namespace"],
-                         "logical_passage_ordinal")
+        self.assertEqual(snapshot["source_reference_namespace"], "logical_passage_ordinal")
         result = self.handlers.export(
-            {"session_id": self.record.id,
-             "settings": {"export_mode": "subtitles"},
-             "display_subtitle_snapshot": snapshot},
-            lambda *_: None, threading.Event(),
+            {
+                "session_id": self.record.id,
+                "settings": {"export_mode": "subtitles"},
+                "display_subtitle_snapshot": snapshot,
+            },
+            lambda *_: None,
+            threading.Event(),
         )
         _artifact, output = self.artifacts.resolve(result["artifact_ids"][0])
         cues = parse_srt(output.read_text())
         self.assertEqual([cue.text for cue in cues], ["Logical edit"])
         self.assertEqual((cues[0].start_ms, cues[0].end_ms), (12_000, 14_000))
         with self.database.session() as session:
-            derived = session.scalar(select(Artifact).where(
-                Artifact.role == "generation_display_subtitles"
-            ))
+            derived = session.scalar(
+                select(Artifact).where(Artifact.role == "generation_display_subtitles")
+            )
             self.assertNotIn("logical_passages", derived.metadata_json)
 
     def test_real_export_uses_pinned_snapshot_and_isolates_dual_track(self):
@@ -564,8 +632,10 @@ class SnapshotAndExportTests(unittest.TestCase):
         snapshot = self._snapshot()
         self._revision("Later edit")
         translation = self._artifact(
-            "translation.srt", SOURCE_SRT.replace("First cue", "Translated cue"),
-            "translation", {"language": "de", "source_role": "translation"},
+            "translation.srt",
+            SOURCE_SRT.replace("First cue", "Translated cue"),
+            "translation",
+            {"language": "de", "source_role": "translation"},
         )
         result = self.handlers.export(
             {
@@ -573,7 +643,8 @@ class SnapshotAndExportTests(unittest.TestCase):
                 "settings": {"export_mode": "subtitles", "subtitle_selection": "dual"},
                 "display_subtitle_snapshot": snapshot,
             },
-            lambda *_: None, threading.Event(),
+            lambda *_: None,
+            threading.Event(),
         )
         self.assertEqual(len(result["artifact_ids"]), 2)
         outputs = {}
@@ -584,26 +655,35 @@ class SnapshotAndExportTests(unittest.TestCase):
         self.assertNotIn("Later edit", outputs["export_subtitle_source"])
         self.assertIn("Translated cue", outputs["export_subtitle_translation"])
         with self.database.session() as session:
-            derived = session.scalar(select(Artifact).where(
-                Artifact.role == "generation_display_subtitles"
-            ))
+            derived = session.scalar(
+                select(Artifact).where(Artifact.role == "generation_display_subtitles")
+            )
             self.assertIsNotNone(derived)
             self.assertEqual(derived.metadata_json["original_parent_id"], self.display.id)
-            parents = set(session.scalars(select(ArtifactEdge.parent_artifact_id).where(
-                ArtifactEdge.child_artifact_id == derived.id
-            )))
+            parents = set(
+                session.scalars(
+                    select(ArtifactEdge.parent_artifact_id).where(
+                        ArtifactEdge.child_artifact_id == derived.id
+                    )
+                )
+            )
             self.assertEqual(parents, {self.display.id})
         self.assertEqual(self.artifacts.resolve(self.display.id)[1].read_text(), SOURCE_SRT)
-        self.assertEqual(self.artifacts.resolve(translation.id)[1].read_text(),
-                         SOURCE_SRT.replace("First cue", "Translated cue"))
+        self.assertEqual(
+            self.artifacts.resolve(translation.id)[1].read_text(),
+            SOURCE_SRT.replace("First cue", "Translated cue"),
+        )
 
     def test_explicit_null_does_not_resolve_current_plan(self):
         self._revision("Reviewed display")
         result = self.handlers.export(
-            {"session_id": self.record.id,
-             "settings": {"export_mode": "subtitles"},
-             "display_subtitle_snapshot": None},
-            lambda *_: None, threading.Event(),
+            {
+                "session_id": self.record.id,
+                "settings": {"export_mode": "subtitles"},
+                "display_subtitle_snapshot": None,
+            },
+            lambda *_: None,
+            threading.Event(),
         )
         _artifact, path = self.artifacts.resolve(result["artifact_ids"][0])
         self.assertIn("First cue", path.read_text())
@@ -612,9 +692,7 @@ class SnapshotAndExportTests(unittest.TestCase):
     def test_vtt_and_text_exports_use_display_snapshot(self):
         self._revision("Reviewed display")
         snapshot = self._snapshot()
-        for export_mode, subtitle_format in (
-            ("subtitles", "vtt"), ("text", "srt")
-        ):
+        for export_mode, subtitle_format in (("subtitles", "vtt"), ("text", "srt")):
             with self.subTest(export_mode=export_mode):
                 result = self.handlers.export(
                     {
@@ -625,7 +703,8 @@ class SnapshotAndExportTests(unittest.TestCase):
                         },
                         "display_subtitle_snapshot": snapshot,
                     },
-                    lambda *_: None, threading.Event(),
+                    lambda *_: None,
+                    threading.Event(),
                 )
                 _artifact, path = self.artifacts.resolve(result["artifact_ids"][0])
                 self.assertIn("Reviewed display", path.read_text())

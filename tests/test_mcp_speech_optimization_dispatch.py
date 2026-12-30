@@ -85,9 +85,7 @@ class _Application:
                 ],
                 "context": {
                     "previous_output": [],
-                    "previous_source": [
-                        {"text": "Before", "language": "en", "private": True}
-                    ],
+                    "previous_source": [{"text": "Before", "language": "en", "private": True}],
                     "following_source": [],
                 },
             },
@@ -161,12 +159,8 @@ class SpeechOptimizationDispatchHandlerTests(unittest.TestCase):
         self.assertEqual(1_000_000, configured.char_limit)
         self.assertEqual("parallel", configured.execution_mode)
         self.assertEqual(3, configured.max_parallel_batches)
-        self.assertNotIn(
-            "max_tokens", CreateSpeechOptimizationDispatchRunInput.model_fields
-        )
-        self.assertNotIn(
-            "max_iterations", CreateSpeechOptimizationDispatchRunInput.model_fields
-        )
+        self.assertNotIn("max_tokens", CreateSpeechOptimizationDispatchRunInput.model_fields)
+        self.assertNotIn("max_iterations", CreateSpeechOptimizationDispatchRunInput.model_fields)
 
     def test_create_get_and_claim_form_a_provider_free_sequential_loop(self):
         created = create_speech_optimization_dispatch_run(
@@ -224,18 +218,27 @@ class SpeechOptimizationDispatchHandlerTests(unittest.TestCase):
 
     def test_compact_claim_is_lossless_cached_and_dictionary_revision_bound(self):
         payload = self.application.claim_speech_optimization_dispatch_batch("run-1")
-        payload["task"].update({
-            "language": "en", "voice_language": "en", "tts_service": "xtts",
-            "result_contract": {"kind": "speech_optimization", "items": "all"},
-            "annotation_mode": "speakers", "annotation_only": True,
-        })
+        payload["task"].update(
+            {
+                "language": "en",
+                "voice_language": "en",
+                "tts_service": "xtts",
+                "result_contract": {"kind": "speech_optimization", "items": "all"},
+                "annotation_mode": "speakers",
+                "annotation_only": True,
+            }
+        )
         payload["character_dictionary"] = {
-            "revision": 7, "entries": [{"id": "alice", "display_name": "Alice", "voice_category": "female"}],
+            "revision": 7,
+            "entries": [{"id": "alice", "display_name": "Alice", "voice_category": "female"}],
         }
-        payload["batch"]["units"][0].update({
-            "speaker": "Alice", "speech_xml": "<speech>Dr. Jones</speech>",
-            "timing": {"start_ms": 0, "end_ms": 1000, "duration_ms": 1000},
-        })
+        payload["batch"]["units"][0].update(
+            {
+                "speaker": "Alice",
+                "speech_xml": "<speech>Dr. Jones</speech>",
+                "timing": {"start_ms": 0, "end_ms": 1000, "duration_ms": 1000},
+            }
+        )
         payload["batch"]["context"]["previous_output"] = [{"text": "Optimized before"}]
         payload["batch"]["context"]["following_source"] = [{"text": "After"}]
         before = copy.deepcopy(payload)
@@ -245,16 +248,20 @@ class SpeechOptimizationDispatchHandlerTests(unittest.TestCase):
 
         def claim(**values):
             return claim_speech_optimization_dispatch_batch(
-                runtime, ClaimSpeechOptimizationDispatchBatchInput(
+                runtime,
+                ClaimSpeechOptimizationDispatchBatchInput(
                     run_id="run-1", idempotency_key="speech:compact", **values
-                )
+                ),
             )
 
         standard = claim(packet_format="standard")
         compact = claim()
         self.assertEqual("compact-v1", compact["packet_format"])
-        restored = {k: v for k, v in compact.items()
-                    if k not in {"packet_format", "manifest_hash", "manifest"}}
+        restored = {
+            k: v
+            for k, v in compact.items()
+            if k not in {"packet_format", "manifest_hash", "manifest"}
+        }
         manifest = dict(compact["manifest"])
         restored["character_dictionary"] = manifest.pop("character_dictionary")
         restored["task"] = {**restored["task"], **manifest}
@@ -280,11 +287,15 @@ class SpeechOptimizationDispatchHandlerTests(unittest.TestCase):
             {"run_id": "run-1", "status": "completed", "task": {}, "batch": {}},
         ):
             application.claim_speech_optimization_dispatch_batch.return_value = payload
-            outputs = [claim_speech_optimization_dispatch_batch(
-                runtime, ClaimSpeechOptimizationDispatchBatchInput(
-                    run_id="run-1", idempotency_key="speech:terminal", packet_format=mode
+            outputs = [
+                claim_speech_optimization_dispatch_batch(
+                    runtime,
+                    ClaimSpeechOptimizationDispatchBatchInput(
+                        run_id="run-1", idempotency_key="speech:terminal", packet_format=mode
+                    ),
                 )
-            ) for mode in ("standard", "compact")]
+                for mode in ("standard", "compact")
+            ]
             self.assertEqual(outputs[0], outputs[1])
             self.assertNotIn("manifest_hash", outputs[1])
         for invalid in ({"packet_format": "compact-v1"}, {"known_manifest_hash": "bad"}):

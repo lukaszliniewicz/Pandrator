@@ -127,9 +127,7 @@ def _fixture_words():
         ("notes,", 103740, 104460),
     ]
     words.extend(_word(text, start, end) for text, start, end in first)
-    words.extend(
-        _word(text, start, end, speaker=OTHER_SPEAKER) for text, start, end in second
-    )
+    words.extend(_word(text, start, end, speaker=OTHER_SPEAKER) for text, start, end in second)
     return words
 
 
@@ -172,9 +170,7 @@ def test_fixture_rebalances_weak_boundaries_and_repairs_the_artificial_gap():
             + 3
         ]
         for cue in result
-        if "please" in cue["text"]
-        and "recommend" in cue["text"]
-        and "it." in cue["text"]
+        if "please" in cue["text"] and "recommend" in cue["text"] and "it." in cue["text"]
     )
     because_cue = next(
         cue for cue in result if "because" in cue["text"] and "my notes." in cue["text"]
@@ -257,9 +253,7 @@ def test_speaker_and_review_metadata_boundaries_are_untouched():
     assert len(result) == len(values)
     assert _tokens(result) == _tokens(values)
     assert [cue["speaker"] for cue in result] == [cue["speaker"] for cue in values]
-    assert [cue["review_note"] for cue in result] == [
-        cue["review_note"] for cue in values
-    ]
+    assert [cue["review_note"] for cue in result] == [cue["review_note"] for cue in values]
 
 
 def test_unmatched_source_words_use_estimated_monotonic_times_without_text_loss():
@@ -356,11 +350,7 @@ def test_new_boundaries_require_punctuation_and_do_not_split_german_ordinals():
     end = 0
     for cue in result[:-1]:
         end += len(cue["text"].split())
-        assert (
-            end in original_ends
-            or _ends_sentence(cue["text"])
-            or _ends_clause(cue["text"])
-        )
+        assert end in original_ends or _ends_sentence(cue["text"]) or _ends_clause(cue["text"])
     assert not _ends_sentence("19.")
     assert not _ends_sentence("20.”")
 

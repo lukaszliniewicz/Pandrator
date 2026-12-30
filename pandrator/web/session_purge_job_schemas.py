@@ -35,7 +35,9 @@ class PurgeInspectionStatus(StrictModel):
 SESSION_PURGE_JOB_SCHEMAS = {
     model.__name__: model
     for model in (
-        PurgeInspectionRequest, PurgeAdmissionRequest,
-        PurgeJobReceipt, PurgeInspectionStatus,
+        PurgeInspectionRequest,
+        PurgeAdmissionRequest,
+        PurgeJobReceipt,
+        PurgeInspectionStatus,
     )
 }

@@ -18,9 +18,9 @@ from pandrator.web.speech_input_contracts import (
     canonical_json,
 )
 
-SlotBindingCallback = Callable[
-    [dict[str, Any] | None, dict[str, Any], str | None], dict[str, Any]
-]
+SlotBindingCallback = Callable[[dict[str, Any] | None, dict[str, Any], str | None], dict[str, Any]]
+
+
 def _binding(voice: str) -> dict[str, str | None]:
     return {
         "voice": voice,
@@ -89,9 +89,7 @@ def test_resolver_returns_canonical_slot_separately_for_each_selection_source():
         "slot_key": _slot("source_speakers", "S1"),
     }
 
-    category = resolve_cast_voice(
-        controls, dialogue=True, voice_category=" FEMALE "
-    )
+    category = resolve_cast_voice(controls, dialogue=True, voice_category=" FEMALE ")
     assert category == {
         "binding": _binding("category-female"),
         "source": "category",
@@ -177,9 +175,7 @@ def test_slot_callback_gets_selected_slot_and_isolated_binding_and_settings():
 def test_legacy_two_argument_callback_and_strict_single_voice_behavior_remain_compatible():
     legacy_calls: list[dict[str, Any] | None] = []
 
-    def apply_legacy(
-        binding: dict[str, Any] | None, prepared: dict[str, Any]
-    ) -> dict[str, Any]:
+    def apply_legacy(binding: dict[str, Any] | None, prepared: dict[str, Any]) -> dict[str, Any]:
         legacy_calls.append(binding)
         assert binding is not None
         prepared["voice"] = binding["voice"]
@@ -249,6 +245,7 @@ def test_callback_arguments_validate_before_markup_planning_and_callback_errors_
             speech_xml="not markup",
             apply_binding_at_slot=cast(SlotBindingCallback, object()),
         )
+
     def return_non_dict(
         binding: dict[str, Any] | None,
         settings: dict[str, Any],
@@ -300,10 +297,7 @@ def test_narrator_nested_in_dialogue_gets_narrator_slot_not_source_or_category()
     parts = build_render_parts(
         "Aside",
         {"casting_enabled": True, "performance_enabled": False},
-        speech_xml=(
-            '<segment id="s"><dialogue>'
-            '<narrator>Aside</narrator></dialogue></segment>'
-        ),
+        speech_xml=('<segment id="s"><dialogue><narrator>Aside</narrator></dialogue></segment>'),
         segment_id="s",
         controls=_controls(),
         source_speaker="S1",
@@ -341,9 +335,7 @@ def test_explicit_segment_binding_has_priority_and_only_canonical_ids_get_a_slot
     parts = build_render_parts(
         "Hello",
         {"casting_enabled": True, "performance_enabled": False},
-        speech_xml=(
-            f'<segment id="{segment_id}"><speaker ref="c-one">Hello</speaker></segment>'
-        ),
+        speech_xml=(f'<segment id="{segment_id}"><speaker ref="c-one">Hello</speaker></segment>'),
         segment_id=segment_id,
         controls=_controls(),
         voice_binding={"voice": "segment-voice"},
@@ -361,7 +353,7 @@ def _two_character_markup() -> str:
         '<speaker ref="c-one">A<event kind="pause" duration_ms="300" '
         'affinity="previous"/></speaker>'
         '<speaker ref="c-two">B</speaker>'
-        '</dialogue></segment>'
+        "</dialogue></segment>"
     )
 
 

@@ -57,9 +57,7 @@ def generate_sound(runtime: McpRuntime, arguments: GenerateSoundInput) -> ToolOu
     if duration_seconds is None and arguments.model_id == DEFAULT_SOUND_MODEL_ID:
         duration_seconds = 4.0
     workspace_kwargs = (
-        {"workspace_id": arguments.workspace_id}
-        if arguments.workspace_id is not None
-        else {}
+        {"workspace_id": arguments.workspace_id} if arguments.workspace_id is not None else {}
     )
     payload = _application(runtime).generate_sound(
         prompt=arguments.prompt,
@@ -85,9 +83,7 @@ def sound_library(
     application = _application(runtime)
     action = arguments.action
     workspace_kwargs = (
-        {"workspace_id": arguments.workspace_id}
-        if arguments.workspace_id is not None
-        else {}
+        {"workspace_id": arguments.workspace_id} if arguments.workspace_id is not None else {}
     )
     if action == "list":
         result = application.list_sounds(
@@ -211,7 +207,9 @@ def register_sound_tools(
 
         def invoke(*, _handler=handler, _model=model, **values) -> dict[str, Any]:
             return validated_call(
-                _handler, runtime, _model,
+                _handler,
+                runtime,
+                _model,
                 {key: value for key, value in values.items() if value is not MISSING},
             )
 

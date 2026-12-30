@@ -46,8 +46,13 @@ def _render(f, client, session_id, base_id):
 
     with execution_actor_scope(actor):
         return f.services.sound_mixes.render_for_artifact(
-            session_id, base_id, progress=lambda *_: None, cancel_event=threading.Event(),
-            before_io=before_io, authorization_guard=authorize, authorize_input=authorize_input,
+            session_id,
+            base_id,
+            progress=lambda *_: None,
+            cancel_event=threading.Event(),
+            before_io=before_io,
+            authorization_guard=authorize,
+            authorize_input=authorize_input,
         )
 
 
@@ -58,11 +63,16 @@ def _base(f, session_id):
         recording.setsampwidth(2)
         recording.setframerate(8000)
         recording.writeframes(b"\0\0" * 16000)
-    return f.services.artifacts.register(path, kind="audio", role="assembled_audio",
-        session_id=session_id, metadata={
+    return f.services.artifacts.register(
+        path,
+        kind="audio",
+        role="assembled_audio",
+        session_id=session_id,
+        metadata={
             "audio_timeline": {"version": 1, "sample_rate_hz": 8000, "total_frames": 16000},
             "duration_ms": 2000,
-        })
+        },
+    )
 
 
 def _copy(f, record, client, csrf, destination, key):
@@ -73,18 +83,33 @@ def _copy(f, record, client, csrf, destination, key):
     if preview["connection_requirements"]:
         option = preview["connection_options"][0]
         query["destination_connections"] = [
-            {"requirement_id": item["id"], "provider_id": option["provider_id"],
-             "provider_model_id": option["provider_model_id"]}
+            {
+                "requirement_id": item["id"],
+                "provider_id": option["provider_id"],
+                "provider_model_id": option["provider_model_id"],
+            }
             for item in preview["connection_requirements"]
         ]
         preview = body(client.post(url + "/copy-preview", json=query, headers=csrf))
     assert preview["ready"], preview["blockers"]
-    queued = body(client.post(url + "/copy", json={**query,
-        "expected_fingerprint": preview["fingerprint"], "name": "Copied sound project"},
-        headers=headers(csrf, key)), 202)
+    queued = body(
+        client.post(
+            url + "/copy",
+            json={
+                **query,
+                "expected_fingerprint": preview["fingerprint"],
+                "name": "Copied sound project",
+            },
+            headers=headers(csrf, key),
+        ),
+        202,
+    )
     extension = f.case.app.extensions["pandrator"]
-    worker = Worker(extension["jobs"], "sound-copy-integration-worker",
-        extension["workflow_handlers"].handlers())
+    worker = Worker(
+        extension["jobs"],
+        "sound-copy-integration-worker",
+        extension["workflow_handlers"].handlers(),
+    )
     assert worker.run_once()
     completed = body(client.get(f"/api/v1/project-copies/{queued['id']}", headers=csrf))
     assert completed["state"] == "succeeded", completed
@@ -93,12 +118,20 @@ def _copy(f, record, client, csrf, destination, key):
 
 def _purge(f, client, csrf, session_id):
     current = body(client.get(f"/api/v1/sessions/{session_id}"))
-    body(client.delete(f"/api/v1/sessions/{session_id}",
-        headers={**csrf, "If-Match": str(current["revision"])}))
+    body(
+        client.delete(
+            f"/api/v1/sessions/{session_id}", headers={**csrf, "If-Match": str(current["revision"])}
+        )
+    )
     impact = body(client.get(f"/api/v1/sessions/{session_id}/purge-preview"))
     assert impact["can_purge"], impact["blockers"]
-    body(client.post(f"/api/v1/sessions/{session_id}/purge", headers=csrf,
-        json={"expected_revision": impact["revision"], "impact_token": impact["impact_token"]}))
+    body(
+        client.post(
+            f"/api/v1/sessions/{session_id}/purge",
+            headers=csrf,
+            json={"expected_revision": impact["revision"], "impact_token": impact["impact_token"]},
+        )
+    )
     with f.case.database.snapshot_session() as unit:
         assert unit.get(m.SessionRecord, session_id) is None
 
@@ -114,13 +147,20 @@ def test_registered_copy_member_edit_play_mix_and_workspace_audio_lifetime(libra
         original = unit.get_one(m.Artifact, candidate["artifact_id"])
         original_path = f.services.paths.managed_path(original.relative_path)
         expected = original_path.read_bytes()
-        source_rows = {model.__tablename__: len(list(unit.scalars(select(model.id))))
-            for model in (m.SoundItem, m.SoundVariant)}
+        source_rows = {
+            model.__tablename__: len(list(unit.scalars(select(model.id))))
+            for model in (m.SoundItem, m.SoundVariant)
+        }
 
     # The token can use the source project and destination workspace, without
     # any source-library grant. File admission/worker fences need the cue proof.
-    _token, bearer = scoped_token(f.case, u.alice_id, {"app.read", "app.write", "app.run"},
-        project=record["project_id"], workspace=u.workspace_id)
+    _token, bearer = scoped_token(
+        f.case,
+        u.alice_id,
+        {"app.read", "app.write", "app.run"},
+        project=record["project_id"],
+        workspace=u.workspace_id,
+    )
     api = f.case.app.test_client()
     result, preview = _copy(f, record, api, bearer, u.workspace_id, "registered-sound-copy")
     assert preview["counts"]["project_sound_plans"] == 1
@@ -140,18 +180,27 @@ def test_registered_copy_member_edit_play_mix_and_workspace_audio_lifetime(libra
         assert audio.project_id is audio.session_id is audio.settings_hash is None
         assert audio.metadata_json == {COPIED_SOUND_KEY: {"version": 1}}
         assert variant.provenance_json == {
-            COPIED_SOUND_KEY: {"version": 1}, "display_name": "Private chime"}
+            COPIED_SOUND_KEY: {"version": 1},
+            "display_name": "Private chime",
+        }
         audio_id, audio_path = audio.id, f.services.paths.managed_path(audio.relative_path)
         assert audio_path != original_path and audio_path.read_bytes() == expected
         outputs = list(unit.scalars(select(m.Artifact).where(m.Artifact.session_id == target)))
         frozen = [row for row in outputs if row.role == "export_saved_speech"]
         assert {row.metadata_json["copied_output"]["kind"] for row in frozen} == {
-            "speech_assembly", "sound_mix"}
-        target_base = next(row.id for row in frozen
-            if row.metadata_json["copied_output"]["kind"] == "speech_assembly")
+            "speech_assembly",
+            "sound_mix",
+        }
+        target_base = next(
+            row.id
+            for row in frozen
+            if row.metadata_json["copied_output"]["kind"] == "speech_assembly"
+        )
         assert all("sound_mix" not in row.metadata_json for row in frozen)
         assert len(list(unit.scalars(select(m.SoundItem.id)))) == source_rows["sound_items"]
-        assert len(list(unit.scalars(select(m.SoundVariant.id)))) == source_rows["sound_variants"] + 1
+        assert (
+            len(list(unit.scalars(select(m.SoundVariant.id)))) == source_rows["sound_variants"] + 1
+        )
 
     with f.case.database.immediate_session() as unit:
         unit.delete(unit.get_one(m.WorkspaceMembership, (u.workspace_id, u.alice_id)))
@@ -159,10 +208,13 @@ def test_registered_copy_member_edit_play_mix_and_workspace_audio_lifetime(libra
     assert u.bob.get(f"/api/v1/sessions/{record['id']}/sound-plan").status_code == 404
     content = u.bob.get(f"/api/v1/artifacts/{audio_id}/content")
     assert content.status_code == 200 and content.data == expected
-    updated = body(u.bob.patch(
-        f"/api/v1/sessions/{target}/sound-plan/cues/{copied['logical_id']}",
-        json={"expected_revision": 1, "playback": {"gain_db": -6.0}},
-        headers=headers(u.bh, "remaining-member-sound-edit")))
+    updated = body(
+        u.bob.patch(
+            f"/api/v1/sessions/{target}/sound-plan/cues/{copied['logical_id']}",
+            json={"expected_revision": 1, "playback": {"gain_db": -6.0}},
+            headers=headers(u.bh, "remaining-member-sound-edit"),
+        )
+    )
     assert updated["revision"] == 2
     rendered = _render(f, u.bob, target, target_base)
     assert rendered.session_id == target and rendered.role == "sound_mix.audio"
@@ -180,8 +232,12 @@ def test_registered_copy_member_edit_play_mix_and_workspace_audio_lifetime(libra
     assert denied.get_json()["error"]["code"] == "scope_denied"
     _purge(f, u.owner, u.oh, target)
     assert audio_path.read_bytes() == expected
-    remaining = body(u.bob.get(f"/api/v1/sounds/candidates/{copied['variant_id']}",
-        query_string={"workspace_id": u.workspace_id}))
+    remaining = body(
+        u.bob.get(
+            f"/api/v1/sounds/candidates/{copied['variant_id']}",
+            query_string={"workspace_id": u.workspace_id},
+        )
+    )
     assert remaining["status"] == "ready"
 
 
@@ -196,10 +252,15 @@ def test_no_plan_capture_has_one_header_query_and_no_sound_bodies(library):
     with f.case.database.snapshot_session() as unit:
         event.listen(f.case.database.engine, "before_cursor_execute", observed)
         try:
-            rows, assets, omitted = capture_current_sounds(unit,
-                source_project_id=record["project_id"], workspace_id=f.homes[u.alice_id],
-                session_workflows={record["id"]: "subtitles"}, speech_revisions={},
-                max_rows=1000, max_artifacts=1000)
+            rows, assets, omitted = capture_current_sounds(
+                unit,
+                source_project_id=record["project_id"],
+                workspace_id=f.homes[u.alice_id],
+                session_workflows={record["id"]: "subtitles"},
+                speech_revisions={},
+                max_rows=1000,
+                max_artifacts=1000,
+            )
         finally:
             event.remove(f.case.database.engine, "before_cursor_execute", observed)
     assert rows == {family: [] for family in SOUND_FAMILIES}
@@ -219,14 +280,21 @@ def test_retired_sound_copy_namespace_fails_before_staging(library, monkeypatch,
     url = f"/api/v1/projects/{record['project_id']}"
     preview = body(u.alice.post(url + "/copy-preview", json=query, headers=u.ah))
     assert preview["ready"], preview["blockers"]
-    queued = body(u.alice.post(url + "/copy", json={**query,
-        "expected_fingerprint": preview["fingerprint"]},
-        headers=headers(u.ah, "retired-sound-namespace")), 202)
+    queued = body(
+        u.alice.post(
+            url + "/copy",
+            json={**query, "expected_fingerprint": preview["fingerprint"]},
+            headers=headers(u.ah, "retired-sound-namespace"),
+        ),
+        202,
+    )
     with f.case.database.immediate_session() as unit:
         workspace_id = f.homes[u.alice_id] if retired == "source" else u.workspace_id
         unit.get_one(m.Workspace, workspace_id).state = "archived"
-        before = {model.__tablename__: set(unit.scalars(select(model.id)))
-            for model in (m.Project, m.SoundVariant, m.Artifact)}
+        before = {
+            model.__tablename__: set(unit.scalars(select(model.id)))
+            for model in (m.Project, m.SoundVariant, m.Artifact)
+        }
     called = []
 
     def forbidden_staging(*_args, **_kwargs):
@@ -234,10 +302,13 @@ def test_retired_sound_copy_namespace_fails_before_staging(library, monkeypatch,
         pytest.fail("Retired copy namespace reached file staging")
 
     monkeypatch.setattr(copy_jobs, "stage_project_files", forbidden_staging)
-    assert Worker(f.services.jobs, "retired-sound-copy-worker",
-        f.services.workflow_handlers.handlers()).run_once()
+    assert Worker(
+        f.services.jobs, "retired-sound-copy-worker", f.services.workflow_handlers.handlers()
+    ).run_once()
     assert called == []
     assert f.services.jobs.get(queued["id"]).status != "succeeded"
     with f.case.database.snapshot_session() as unit:
-        assert {model.__tablename__: set(unit.scalars(select(model.id)))
-            for model in (m.Project, m.SoundVariant, m.Artifact)} == before
+        assert {
+            model.__tablename__: set(unit.scalars(select(model.id)))
+            for model in (m.Project, m.SoundVariant, m.Artifact)
+        } == before

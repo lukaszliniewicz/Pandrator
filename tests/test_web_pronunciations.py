@@ -108,9 +108,7 @@ class PronunciationLibraryTests(unittest.TestCase):
             language="en",
         )
         self.assertEqual([entry["id"]], [item["id"] for item in resolved])
-        self.assertEqual(
-            "łyskonsyn", apply_reviewed_pronunciations("Wisconsin", resolved)
-        )
+        self.assertEqual("łyskonsyn", apply_reviewed_pronunciations("Wisconsin", resolved))
 
     def test_respelling_rejects_non_lowercase_or_unsafe_separators(self):
         invalid_values = (
@@ -238,9 +236,9 @@ class PronunciationApiTests(unittest.TestCase):
             bootstrap_tokens=bootstrap,
         )
         self.client = self.app.test_client()
-        self.csrf = self.client.post(
-            "/api/v1/auth/bootstrap", json={"token": token}
-        ).get_json()["csrf_token"]
+        self.csrf = self.client.post("/api/v1/auth/bootstrap", json={"token": token}).get_json()[
+            "csrf_token"
+        ]
         self.headers = {"X-CSRF-Token": self.csrf}
 
     def tearDown(self):
@@ -265,9 +263,9 @@ class PronunciationApiTests(unittest.TestCase):
             [created["id"]],
             [
                 item["id"]
-                for item in self.client.get(
-                    "/api/v1/pronunciations?status=proposed"
-                ).get_json()["items"]
+                for item in self.client.get("/api/v1/pronunciations?status=proposed").get_json()[
+                    "items"
+                ]
             ],
         )
 
@@ -424,14 +422,9 @@ def test_pronunciations_follow_accounts_and_team_workspaces(case, monkeypatch):
     )
     assert [
         row["id"]
-        for row in library.resolve(
-            "Siobhan came.", session_id=alice_book["id"], language="en"
-        )
+        for row in library.resolve("Siobhan came.", session_id=alice_book["id"], language="en")
     ] == [alice_entry["id"]]
-    assert (
-        library.resolve("Siobhan came.", session_id=owner_book["id"], language="en")
-        == []
-    )
+    assert library.resolve("Siobhan came.", session_id=owner_book["id"], language="en") == []
 
     for client, csrf, entry, revision in (
         (members.owner, members.oh, alice_entry, alice_entry["revision"]),
@@ -471,8 +464,7 @@ def test_pronunciations_follow_accounts_and_team_workspaces(case, monkeypatch):
     assert team_list["workspace_id"] == team_workspace
     assert [item["id"] for item in team_list["items"]] == [team_entry["id"]]
     assert team_entry["id"] not in [
-        item["id"]
-        for item in body(members.alice.get("/api/v1/pronunciations"))["items"]
+        item["id"] for item in body(members.alice.get("/api/v1/pronunciations"))["items"]
     ]
 
     team_book = body(
@@ -489,9 +481,7 @@ def test_pronunciations_follow_accounts_and_team_workspaces(case, monkeypatch):
     )
     assert [
         row["id"]
-        for row in library.resolve(
-            "Nguyen came.", session_id=team_book["id"], language="en"
-        )
+        for row in library.resolve("Nguyen came.", session_id=team_book["id"], language="en")
     ] == [team_entry["id"]]
 
     team_session_entry = body(
@@ -511,9 +501,7 @@ def test_pronunciations_follow_accounts_and_team_workspaces(case, monkeypatch):
     )
     assert [
         row["id"]
-        for row in library.resolve(
-            "Nguyen came.", session_id=team_book["id"], language="en"
-        )
+        for row in library.resolve("Nguyen came.", session_id=team_book["id"], language="en")
     ] == [team_session_entry["id"]]
     session_list = body(
         members.alice.get(
@@ -521,9 +509,7 @@ def test_pronunciations_follow_accounts_and_team_workspaces(case, monkeypatch):
             query_string={"session_id": team_book["id"]},
         )
     )
-    assert [item["id"] for item in session_list["items"]] == [
-        team_session_entry["id"]
-    ]
+    assert [item["id"] for item in session_list["items"]] == [team_session_entry["id"]]
     assert (
         members.alice.get(
             "/api/v1/pronunciations",

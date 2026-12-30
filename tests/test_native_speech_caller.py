@@ -57,9 +57,7 @@ def settings(provider: str, monkeypatch: pytest.MonkeyPatch) -> dict[str, object
                 "kokoro": "Kokoro",
                 "chatterbox": "Chatterbox",
             }[provider],
-            "provider_configs": [
-                {"id": provider, "api_key_env": "FIXTURE_CALLER_KEY"}
-            ],
+            "provider_configs": [{"id": provider, "api_key_env": "FIXTURE_CALLER_KEY"}],
         }
     monkeypatch.setenv("FIXTURE_CALLER_KEY", "fixture-key")
     monkeypatch.setenv("ELEVENLABS_API_KEY", "fixture-key")
@@ -198,7 +196,13 @@ def test_native_caller_uses_real_status_retry_cause_cancellation_and_wav_decoder
         if provider == "silero":
             assert "headers" not in options
         elif provider in {
-            "magpie", "xtts", "chatterbox", "voxcpm", "fishs2", "voxtral", "kokoro",
+            "magpie",
+            "xtts",
+            "chatterbox",
+            "voxcpm",
+            "fishs2",
+            "voxtral",
+            "kokoro",
         }:
             # A key saved for a local service goes with every request to it.
             assert options["headers"] == {"Authorization": "Bearer fixture-key"}

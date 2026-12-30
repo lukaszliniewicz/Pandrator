@@ -32,16 +32,12 @@ class SpeechPlanSettingsTests(unittest.TestCase):
         self.patch_split.start()
         self.addCleanup(self.patch_split.stop)
         bootstrap = BootstrapTokenStore()
-        app = create_app(
-            data_root=self.temporary.name, testing=True, bootstrap_tokens=bootstrap
-        )
+        app = create_app(data_root=self.temporary.name, testing=True, bootstrap_tokens=bootstrap)
         self.services = app.extensions["pandrator"]
         self.addCleanup(self.services["database"].dispose)
         self.client = app.test_client()
         token = bootstrap.issue()
-        csrf = self.client.post(
-            "/api/v1/auth/bootstrap", json={"token": token}
-        ).get_json()
+        csrf = self.client.post("/api/v1/auth/bootstrap", json={"token": token}).get_json()
         self.headers = {"X-CSRF-Token": csrf["csrf_token"]}
         created = self.client.post(
             "/api/v1/sessions",
@@ -50,17 +46,21 @@ class SpeechPlanSettingsTests(unittest.TestCase):
         )
         self.assertEqual(201, created.status_code, created.get_json())
         self.session_id = created.get_json()["id"]
-        self.patch_settings("text", {
-            "enable_nemo_normalization": False,
-            "normalize_all_caps": False,
-            "audiobook_chunking": "model",
-        })
+        self.patch_settings(
+            "text",
+            {
+                "enable_nemo_normalization": False,
+                "normalize_all_caps": False,
+                "audiobook_chunking": "model",
+            },
+        )
         self.patch_settings("tts", {"service": "audio_cpp", "model": QWEN})
         directory = self.services["paths"].sessions / "settings-test"
         directory.mkdir(parents=True, exist_ok=True)
         source_path = directory / "clean.txt"
         source_path.write_text(
-            "A careful narrator describes the village and the river beyond the old stone bridge. " * 12,
+            "A careful narrator describes the village and the river beyond the old stone bridge. "
+            * 12,
             encoding="utf-8",
         )
         source = self.services["artifacts"].register(
@@ -84,9 +84,7 @@ class SpeechPlanSettingsTests(unittest.TestCase):
         )
         self.revision_id = result["generation_plan_revision_id"]
         with self.services["database"].session() as session:
-            prepared = session.scalar(
-                select(m.Artifact).where(m.Artifact.role == "prepared_text")
-            )
+            prepared = session.scalar(select(m.Artifact).where(m.Artifact.role == "prepared_text"))
             self.prepared_id = prepared.id
         self.counter = 0
 
@@ -158,8 +156,9 @@ class SpeechPlanSettingsTests(unittest.TestCase):
         with patch.object(
             handlers.tts_providers,
             "synthesize",
-            side_effect=lambda text, *_a, **_k: spoken.append(text)
-            or AudioSegment.silent(duration=25),
+            side_effect=lambda text, *_a, **_k: (
+                spoken.append(text) or AudioSegment.silent(duration=25)
+            ),
         ):
             while worker.run_once():
                 pass
@@ -208,18 +207,14 @@ class SpeechPlanSettingsTests(unittest.TestCase):
         # The same refusal comes from the workflow plan route (and MCP).
         plan_response = self.plan_workflow(target_stage="generate_audio")
         self.assertEqual(409, plan_response.status_code, plan_response.get_json())
-        self.assertEqual(
-            "speech_plan_settings_changed", plan_response.get_json()["error"]["code"]
-        )
+        self.assertEqual("speech_plan_settings_changed", plan_response.get_json()["error"]["code"])
 
         # Keeping the blocks works and does not rebuild them.
         kept = self.run_stage(reuse_stages=["prepare_text"])
         self.assertEqual(202, kept.status_code, kept.get_json())
         self.drain_jobs()
         self.assertEqual(edited_revision, self.active_revision_id())
-        self.assertEqual(
-            "A careful narrator describes the village.", self.blocks()[0]["text"]
-        )
+        self.assertEqual("A careful narrator describes the village.", self.blocks()[0]["text"])
 
     def test_a_choice_among_the_overrides_is_planned_like_one_given_alone(self):
         refused = self.plan_workflow(
@@ -238,14 +233,17 @@ class SpeechPlanSettingsTests(unittest.TestCase):
     def test_the_language_check_reads_in_the_callers_snapshot(self):
         seen = []
         with patch(
-            "pandrator.web.workflow_resolution."
-            "validate_generation_language_payload_for_session",
+            "pandrator.web.workflow_resolution.validate_generation_language_payload_for_session",
             side_effect=lambda session, _payload: seen.append(session),
         ):
             with self.services["database"].snapshot_session() as session:
                 resolve_workflow_stage_in_session(
-                    self.services["database"], session, self.session_id,
-                    "generate_audio", {}, continuation=True,
+                    self.services["database"],
+                    session,
+                    self.session_id,
+                    "generate_audio",
+                    {},
+                    continuation=True,
                 )
                 self.assertEqual([session], seen)
 
@@ -299,9 +297,7 @@ class SpeechPlanSettingsTests(unittest.TestCase):
                 select(func.count()).select_from(m.Job).where(m.Job.status == "failed")
             )
             self.assertEqual(0, failed)
-        self.assertNotEqual(
-            "A careful narrator describes the village.", self.blocks()[0]["text"]
-        )
+        self.assertNotEqual("A careful narrator describes the village.", self.blocks()[0]["text"])
 
 
 if __name__ == "__main__":

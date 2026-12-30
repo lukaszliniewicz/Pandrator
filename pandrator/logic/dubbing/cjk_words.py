@@ -75,7 +75,11 @@ def word_boundaries(text: str, language: str, *, fine: bool = False) -> frozense
                 for index, piece in enumerate(pieces, start=1):
                     cursor += len(piece)
                     offsets[cursor] = index
-                ends = {offsets[end] for _word, _start, end in segmenter.tokenize(analysed) if end in offsets}
+                ends = {
+                    offsets[end]
+                    for _word, _start, end in segmenter.tokenize(analysed)
+                    if end in offsets
+                }
             return frozenset({*ends, len(text)})
         except Exception as exc:  # noqa: BLE001 - never lose text on tokenizer failure
             logger.warning("%s subtitle word segmentation failed: %s", language, exc)
@@ -114,10 +118,10 @@ def _fragment_units(text: str) -> list[str]:
 def layout_units(text: str, language: str, max_width: int) -> list[str]:
     """Keep words intact when they fit; refine only an overlong word.
 
-The fallback uses the existing Unicode units, so combining marks, punctuation
-guards and Latin words retain their established protection. Original whitespace
-is kept in these units; only the existing display formatter trims line edges.
-"""
+    The fallback uses the existing Unicode units, so combining marks, punctuation
+    guards and Latin words retain their established protection. Original whitespace
+    is kept in these units; only the existing display formatter trims line edges.
+    """
     units = subtitle_units(text)
     boundaries = word_boundaries(text, language)
     if boundaries is None:

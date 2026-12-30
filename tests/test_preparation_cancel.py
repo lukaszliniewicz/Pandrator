@@ -170,9 +170,7 @@ def test_a_model_downloaded_before_the_folder_moved_is_still_found(monkeypatch, 
 
     assert Path(str(found)) == model
     assert (
-        assets.try_to_load_from_cache(
-            repo_id="segment-any-text/sat-12l-sm", filename="other.json"
-        )
+        assets.try_to_load_from_cache(repo_id="segment-any-text/sat-12l-sm", filename="other.json")
         is None
     )
 
@@ -182,7 +180,9 @@ def test_a_model_fetched_by_its_commit_is_found_without_a_branch_name(monkeypatc
     monkeypatch.setattr(huggingface_hub.constants, "HF_HUB_CACHE", str(tmp_path / "new"))
     commit = assets._COMMITS["segment-any-text/sat-12l-sm"]
     model = (
-        tmp_path / "new/models--segment-any-text--sat-12l-sm/snapshots" / commit
+        tmp_path
+        / "new/models--segment-any-text--sat-12l-sm/snapshots"
+        / commit
         / "model_optimized.onnx"
     )
     model.parent.mkdir(parents=True)

@@ -69,10 +69,21 @@ class AudioLanguageIntegrationTests(unittest.TestCase):
     def _audio_tags(self, path):
         probe = subprocess.run(
             [
-                "ffprobe", "-v", "error", "-select_streams", "a:0",
-                "-show_entries", "stream_tags", "-of", "json", str(path),
+                "ffprobe",
+                "-v",
+                "error",
+                "-select_streams",
+                "a:0",
+                "-show_entries",
+                "stream_tags",
+                "-of",
+                "json",
+                str(path),
             ],
-            check=True, capture_output=True, text=True, timeout=60,
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=60,
         )
         return read_ffprobe_json(probe.stdout)["streams"][0].get("tags", {})
 
@@ -80,30 +91,60 @@ class AudioLanguageIntegrationTests(unittest.TestCase):
         video = self.root / "source.mp4"
         speech = self.root / "speech.wav"
         subtitle = self.root / "track.srt"
-        self._run([
-            "ffmpeg", "-v", "error", "-y",
-            "-f", "lavfi", "-i", "color=black:s=64x64:r=25:d=1",
-            "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo",
-            "-t", "1", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac",
-            str(video),
-        ])
-        self._run([
-            "ffmpeg", "-v", "error", "-y",
-            "-f", "lavfi", "-i", "sine=frequency=440:duration=1",
-            str(speech),
-        ])
+        self._run(
+            [
+                "ffmpeg",
+                "-v",
+                "error",
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=black:s=64x64:r=25:d=1",
+                "-f",
+                "lavfi",
+                "-i",
+                "anullsrc=r=48000:cl=stereo",
+                "-t",
+                "1",
+                "-c:v",
+                "libx264",
+                "-pix_fmt",
+                "yuv420p",
+                "-c:a",
+                "aac",
+                str(video),
+            ]
+        )
+        self._run(
+            [
+                "ffmpeg",
+                "-v",
+                "error",
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=440:duration=1",
+                str(speech),
+            ]
+        )
         subtitle.write_text("1\n00:00:00,000 --> 00:00:00,900\nSzia.\n", encoding="utf-8")
 
         dubbed = self.root / "dubbed.mp4"
-        self._run(build_replace_video_audio_command(
-            str(video), str(speech), str(dubbed), audio_language="hu"
-        ))
+        self._run(
+            build_replace_video_audio_command(
+                str(video), str(speech), str(dubbed), audio_language="hu"
+            )
+        )
         remuxed = self.root / "remuxed.mp4"
-        self._run(build_multi_soft_subtitle_command(
-            str(dubbed),
-            [{"path": str(subtitle), "language": "hu", "title": "Hungarian", "default": "1"}],
-            str(remuxed),
-        ))
+        self._run(
+            build_multi_soft_subtitle_command(
+                str(dubbed),
+                [{"path": str(subtitle), "language": "hu", "title": "Hungarian", "default": "1"}],
+                str(remuxed),
+            )
+        )
         transcoded = self.root / "transcoded.mp4"
         self._run(build_video_transcode_command(str(dubbed), str(transcoded)))
 
@@ -115,20 +156,46 @@ class AudioLanguageIntegrationTests(unittest.TestCase):
     def test_unknown_language_does_not_inherit_the_input_language(self):
         video = self.root / "source.mp4"
         speech = self.root / "speech.m4a"
-        self._run([
-            "ffmpeg", "-v", "error", "-y",
-            "-f", "lavfi", "-i", "color=black:s=64x64:r=25:d=1",
-            "-c:v", "libx264", "-pix_fmt", "yuv420p", str(video),
-        ])
-        self._run([
-            "ffmpeg", "-v", "error", "-y",
-            "-f", "lavfi", "-i", "sine=frequency=440:duration=1",
-            "-c:a", "aac", "-metadata:s:a:0", "language=fra", str(speech),
-        ])
+        self._run(
+            [
+                "ffmpeg",
+                "-v",
+                "error",
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=black:s=64x64:r=25:d=1",
+                "-c:v",
+                "libx264",
+                "-pix_fmt",
+                "yuv420p",
+                str(video),
+            ]
+        )
+        self._run(
+            [
+                "ffmpeg",
+                "-v",
+                "error",
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=440:duration=1",
+                "-c:a",
+                "aac",
+                "-metadata:s:a:0",
+                "language=fra",
+                str(speech),
+            ]
+        )
         dubbed = self.root / "dubbed.mp4"
-        self._run(build_replace_video_audio_command(
-            str(video), str(speech), str(dubbed), audio_language="zz"
-        ))
+        self._run(
+            build_replace_video_audio_command(
+                str(video), str(speech), str(dubbed), audio_language="zz"
+            )
+        )
         self.assertEqual("und", self._audio_tags(dubbed).get("language", "und"))
 
 

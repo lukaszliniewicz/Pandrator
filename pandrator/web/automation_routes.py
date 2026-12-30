@@ -120,9 +120,7 @@ def register_automation_routes(
                 )
             try:
                 client_id = enrollment.validate_client_id(request.args.get("client_id"))
-                redirect_uri = enrollment.validate_redirect_uri(
-                    request.args.get("redirect_uri")
-                )
+                redirect_uri = enrollment.validate_redirect_uri(request.args.get("redirect_uri"))
                 scopes = enrollment.validate_scopes(request.args.get("scope") or "")
                 challenge = enrollment.validate_code_challenge(
                     request.args.get("code_challenge"),
@@ -144,9 +142,7 @@ def register_automation_routes(
             pending = {
                 "nonce": secrets.token_urlsafe(32),
                 "client_id": client_id,
-                "client_name": str(request.args.get("client_name") or "Pandrator MCP")[
-                    :160
-                ],
+                "client_name": str(request.args.get("client_name") or "Pandrator MCP")[:160],
                 "redirect_uri": redirect_uri,
                 "scopes": sorted(scopes),
                 "code_challenge": challenge,
@@ -196,9 +192,7 @@ def register_automation_routes(
         page_error = ""
         retry_after = 0
         if request.method == "POST" and not browser_approved:
-            login_name = (
-                str(request.form.get("login_name") or "") if collaboration else None
-            )
+            login_name = str(request.form.get("login_name") or "") if collaboration else None
             outcome = check_sign_in_password(
                 auth,
                 client_throttle=throttle,
@@ -222,17 +216,30 @@ def register_automation_routes(
             else:
                 try:
                     establish_browser_session(
-                        auth, outcome.account, subject=f"user:{outcome.account.user_id}", principal_kind="owner_session", scopes=auth.browser_scopes(outcome.account)
+                        auth,
+                        outcome.account,
+                        subject=f"user:{outcome.account.user_id}",
+                        principal_kind="owner_session",
+                        scopes=auth.browser_scopes(outcome.account),
                     )
                 except (PermissionError, ValueError):
-                    return html_page("Enrollment request expired", "<p>Sign in again to approve enrollment.</p>", status=401)
+                    return html_page(
+                        "Enrollment request expired",
+                        "<p>Sign in again to approve enrollment.</p>",
+                        status=401,
+                    )
                 session["automation_authorization"] = pending
                 g.principal_resolved = False
                 principal = context.guards.principal()
                 browser_approved = principal is not None
                 just_signed_in = collaboration
 
-        if request.method == "POST" and browser_approved and principal is not None and not just_signed_in:
+        if (
+            request.method == "POST"
+            and browser_approved
+            and principal is not None
+            and not just_signed_in
+        ):
             session.pop("automation_authorization", None)
             identity = services.identity.snapshot(observed_origin=request.url_root)
             try:
@@ -250,7 +257,9 @@ def register_automation_routes(
                     resource_grants=CredentialResources(
                         workspace_ids=frozenset(request.form.getlist("workspace_id")),
                         project_ids=frozenset(request.form.getlist("project_id")),
-                    ) if collaboration else None,
+                    )
+                    if collaboration
+                    else None,
                 )
             except (EnrollmentError, ValueError) as error:
                 return html_page(
@@ -286,17 +295,25 @@ def register_automation_routes(
             actor = actor_from_principal(principal)
             assert actor is not None
             with services.database.snapshot_session() as workspace_session:
-                workspaces = WorkspaceQueries.list_workspaces(workspace_session, AccessContext(actor))
+                workspaces = WorkspaceQueries.list_workspaces(
+                    workspace_session, AccessContext(actor)
+                )
                 shared_projects = ProjectSharingQueries.shared_with_me(
-                    workspace_session, AccessContext(actor), limit=100,
+                    workspace_session,
+                    AccessContext(actor),
+                    limit=100,
                 )
             choices = "".join(
                 '<label style="display:block;margin:.5rem 0"><input type="checkbox" name="workspace_id" '
                 f'value="{escape(item["id"])}" {"checked" if item["kind"] == "personal" else ""}> '
-                f'{escape("My workspace (private)" if item["kind"] == "personal" else item["name"])}</label>'
+                f"{escape('My workspace (private)' if item['kind'] == 'personal' else item['name'])}</label>"
                 for item in workspaces
             )
-            workspace_fields = "<fieldset><legend>Approve access to these workspaces</legend>" + choices + "</fieldset>"
+            workspace_fields = (
+                "<fieldset><legend>Approve access to these workspaces</legend>"
+                + choices
+                + "</fieldset>"
+            )
             if shared_projects:
                 project_choices = "".join(
                     '<label style="display:block;margin:.5rem 0"><input type="checkbox" name="project_id" '
@@ -305,29 +322,31 @@ def register_automation_routes(
                 )
                 workspace_fields += (
                     "<fieldset><legend>Approve access to individual shared projects</legend>"
-                    + project_choices + "</fieldset><p>These projects remain read-only. "
+                    + project_choices
+                    + "</fieldset><p>These projects remain read-only. "
                     "No project access is selected automatically.</p>"
                 )
         password_field = (
             ""
             if browser_approved
             else (
-                ('<label>Login name<br><input name="login_name" required autocomplete="username"></label><br><br>' if collaboration else "")
+                (
+                    '<label>Login name<br><input name="login_name" required autocomplete="username"></label><br><br>'
+                    if collaboration
+                    else ""
+                )
                 + "<label>Password<br>"
                 '<input type="password" name="password" required '
                 'autocomplete="current-password"></label><br><br>'
             )
         )
         error_block = (
-            f'<p role="alert"><strong>{escape(page_error)}</strong></p>'
-            if page_error
-            else ""
+            f'<p role="alert"><strong>{escape(page_error)}</strong></p>' if page_error else ""
         )
         page = html_page(
             "Pandrator automation consent",
             (
-                error_block
-                + "<p>An external native client is asking to control this exact "
+                error_block + "<p>An external native client is asking to control this exact "
                 "Pandrator installation.</p>"
                 "<dl>"
                 f"<dt>Client</dt><dd>{escape(str(pending['client_name']))}</dd>"
@@ -343,9 +362,17 @@ def register_automation_routes(
                 '<input type="hidden" name="authorization_nonce" '
                 f'value="{escape(str(pending["nonce"]))}">'
                 f"{password_field}{workspace_fields}"
-                + ("<p>This client may create workspaces and join invitations for your account.</p>" if "app.workspaces.enroll" in pending["scopes"] else "")
-                +                 '<button name="decision" value="approve" type="submit">'
-                + ("Review workspace access" if collaboration and not browser_approved else "Approve and enroll")
+                + (
+                    "<p>This client may create workspaces and join invitations for your account.</p>"
+                    if "app.workspaces.enroll" in pending["scopes"]
+                    else ""
+                )
+                + '<button name="decision" value="approve" type="submit">'
+                + (
+                    "Review workspace access"
+                    if collaboration and not browser_approved
+                    else "Approve and enroll"
+                )
                 + "</button> "
                 '<button name="decision" value="deny" type="submit">'
                 "Deny</button></form>"
@@ -420,14 +447,14 @@ def register_automation_routes(
     @app.get("/api/v1/auth/automation-clients")
     @require_scope("app.credentials.read")
     def automation_client_list():
-        return jsonify({"items": enrollment.list_clients(actor=context.guards.access_context().actor)})
+        return jsonify(
+            {"items": enrollment.list_clients(actor=context.guards.access_context().actor)}
+        )
 
     @app.post("/api/v1/auth/automation-clients")
     @require_scope("app.credentials.write")
     def automation_client_register():
-        payload = AutomationClientCreateRequest.model_validate(
-            request.get_json(silent=True) or {}
-        )
+        payload = AutomationClientCreateRequest.model_validate(request.get_json(silent=True) or {})
         principal = context.guards.principal()
         assert principal is not None
         identity = services.identity.snapshot(observed_origin=request.url_root)
@@ -518,8 +545,7 @@ def register_automation_routes(
             payload = request.get_json(silent=True) or {}
             try:
                 source_roots = tuple(
-                    LocalSourceRoot.model_validate(item)
-                    for item in payload.get("source_roots", [])
+                    LocalSourceRoot.model_validate(item) for item in payload.get("source_roots", [])
                 )
                 output_value = payload.get("output_root")
                 output_root = (

@@ -64,9 +64,7 @@ class ManagerDiagnosticBundleTests(unittest.TestCase):
         operation, _created = self.application.submit_operation(
             plan_id=plan.id,
             plan_digest=plan.digest,
-            accepted_confirmations=tuple(
-                confirmation.key for confirmation in plan.confirmations
-            ),
+            accepted_confirmations=tuple(confirmation.key for confirmation in plan.confirmations),
             idempotency_key=str(uuid.uuid4()),
         )
         task = self.application.store.operation_tasks(operation.id)[0]
@@ -83,8 +81,7 @@ class ManagerDiagnosticBundleTests(unittest.TestCase):
         operation.state = OperationState.FAILED
         operation.error_code = "fixture_failure"
         operation.error_message = (
-            "Download failed at "
-            "https://person:password@example.test/repo?token=do-not-share"
+            "Download failed at https://person:password@example.test/repo?token=do-not-share"
         )
         self.application.store.update_operation(operation)
         return operation
@@ -98,10 +95,7 @@ class ManagerDiagnosticBundleTests(unittest.TestCase):
                 (
                     f"workspace={workspace}",
                     "Authorization: Bearer private-token",
-                    (
-                        "source=https://person:password@example.test/"
-                        "repo?token=query-secret"
-                    ),
+                    ("source=https://person:password@example.test/repo?token=query-secret"),
                 )
             ),
             encoding="utf-8",
@@ -123,13 +117,8 @@ class ManagerDiagnosticBundleTests(unittest.TestCase):
             self.assertIn("README.txt", names)
             self.assertIn("summary.json", names)
             self.assertIn("logs/manager.log", names)
-            self.assertFalse(
-                any("sqlite" in name or "secret" in name for name in names)
-            )
-            combined = b"\n".join(
-                archive.read(name)
-                for name in sorted(names)
-            ).decode("utf-8")
+            self.assertFalse(any("sqlite" in name or "secret" in name for name in names))
+            combined = b"\n".join(archive.read(name) for name in sorted(names)).decode("utf-8")
             summary = json.loads(archive.read("summary.json"))
 
         self.assertNotIn(workspace, combined)
@@ -177,9 +166,7 @@ class ManagerDiagnosticBundleTests(unittest.TestCase):
             f"database is locked: {layout.workspace}/data/pandrator.sqlite3",
             f"see {layout.workspace}/data/logs/worker.log",
         ):
-            self.assertEqual(
-                line.replace(str(layout.workspace), "$WORKSPACE"), redact(line)
-            )
+            self.assertEqual(line.replace(str(layout.workspace), "$WORKSPACE"), redact(line))
 
     def test_redactor_takes_out_file_names_with_spaces(self):
         layout = self.application.context.layout
@@ -259,10 +246,9 @@ class ManagerDiagnosticBundleTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 200)
         with zipfile.ZipFile(io.BytesIO(response.data)) as archive:
-            combined = b"\n".join(
-                archive.read(name)
-                for name in sorted(archive.namelist())
-            ).decode("utf-8")
+            combined = b"\n".join(archive.read(name) for name in sorted(archive.namelist())).decode(
+                "utf-8"
+            )
 
         for secret in (
             "dXNlcjpzM2NyZXQ=",
@@ -291,8 +277,7 @@ class ManagerDiagnosticBundleTests(unittest.TestCase):
         self.assertIn("host-1", combined)
         self.assertIn("host-2", combined)
         self.assertIn(
-            'File "$WORKSPACE/app/versions/abc/pandrator/web/cli.py", '
-            "line 123, in run",
+            'File "$WORKSPACE/app/versions/abc/pandrator/web/cli.py", line 123, in run',
             combined,
         )
         self.assertIn(
@@ -310,12 +295,10 @@ class ManagerDiagnosticBundleTests(unittest.TestCase):
         ):
             redact = DiagnosticRedactor(workspace).text
         escaped_workspace = str(workspace).replace("\\", "\\\\")
-        escaped_file = str(
-            workspace / "data" / "sessions" / "s1" / "Private.mp4"
-        ).replace("\\", "\\\\")
-        redacted = redact(
-            f"FileNotFoundError: {escaped_file} in {escaped_workspace}"
+        escaped_file = str(workspace / "data" / "sessions" / "s1" / "Private.mp4").replace(
+            "\\", "\\\\"
         )
+        redacted = redact(f"FileNotFoundError: {escaped_file} in {escaped_workspace}")
         self.assertNotIn("Private", redacted)
         self.assertNotIn("person", redacted)
         self.assertIn("$WORKSPACE", redacted)
@@ -325,8 +308,7 @@ class ManagerDiagnosticBundleTests(unittest.TestCase):
         layout = self.application.context.layout
         redact = DiagnosticRedactor(layout.workspace).text
         line = (
-            f"open('{layout.workspace}/data/sessions/s1/revision.2024/"
-            "Private hearing.mp4') failed"
+            f"open('{layout.workspace}/data/sessions/s1/revision.2024/Private hearing.mp4') failed"
         )
         redacted = redact(line)
         self.assertNotIn("Private", redacted)
@@ -379,9 +361,7 @@ class ManagerDiagnosticBundleTests(unittest.TestCase):
                 service_text,
             )
             tray_bytes = sum(
-                len(archive.read(name))
-                for name in names
-                if name.startswith("logs/tray.log")
+                len(archive.read(name)) for name in names if name.startswith("logs/tray.log")
             )
         self.assertGreater(tray_bytes, 0)
         self.assertLessEqual(tray_bytes, 1024 * 1024)
@@ -393,11 +373,15 @@ class ManagerDiagnosticBundleTests(unittest.TestCase):
         services.mkdir(parents=True, exist_ok=True)
         for name in ("manager.log", "manager.log.1", "manager.log.2", "manager.log.3"):
             (logs / name).write_bytes(b"m" * (4 * 1024 * 1024))
-        (services / "pandrator.api.log").write_text("engine latest\n", encoding="utf-8", newline="\n")
+        (services / "pandrator.api.log").write_text(
+            "engine latest\n", encoding="utf-8", newline="\n"
+        )
         (services / "pandrator.api.log.1").write_text(
             "engine before restart\n", encoding="utf-8", newline="\n"
         )
-        (logs / "manager-launch.log.1").write_text("launcher older\n", encoding="utf-8", newline="\n")
+        (logs / "manager-launch.log.1").write_text(
+            "launcher older\n", encoding="utf-8", newline="\n"
+        )
         now = time.time()
         os.utime(services / "pandrator.api.log", (now, now))
         os.utime(services / "pandrator.api.log.1", (now - 10, now - 10))
@@ -486,9 +470,7 @@ class ManagerDiagnosticBundleTests(unittest.TestCase):
             )
         self.assertEqual(response.status_code, 200)
         with zipfile.ZipFile(io.BytesIO(response.data)) as archive:
-            combined = b"\n".join(
-                archive.read(name) for name in archive.namelist()
-            ).decode("utf-8")
+            combined = b"\n".join(archive.read(name) for name in archive.namelist()).decode("utf-8")
             summary = json.loads(archive.read("summary.json"))
         self.assertNotIn(book_text, combined)
         self.assertEqual(summary["database_revision"]["alembic_revision"], "4a2f9c1e")
@@ -534,9 +516,7 @@ class ManagerDiagnosticBundleTests(unittest.TestCase):
         )
         self.assertEqual(response.status_code, 200)
         with zipfile.ZipFile(io.BytesIO(response.data)) as archive:
-            combined = b"\n".join(
-                archive.read(name) for name in archive.namelist()
-            ).decode("utf-8")
+            combined = b"\n".join(archive.read(name) for name in archive.namelist()).decode("utf-8")
             summary = json.loads(archive.read("summary.json"))
         self.assertNotIn("SUPERSECRETVALUE", combined)
         message = summary["jobs"]["failed_jobs"][0]["message"]
@@ -588,9 +568,7 @@ class ManagerDiagnosticBundleTests(unittest.TestCase):
             mock.patch.object(
                 diagnostics_module.subprocess,
                 "run",
-                return_value=mock.Mock(
-                    stdout="ffmpeg version pandrator-env\n", stderr=""
-                ),
+                return_value=mock.Mock(stdout="ffmpeg version pandrator-env\n", stderr=""),
             ) as run,
         ):
             reported = diagnostics_module._ffmpeg_version(layout)
@@ -611,14 +589,10 @@ class ManagerDiagnosticBundleTests(unittest.TestCase):
             mock.patch.object(
                 diagnostics_module.subprocess,
                 "run",
-                return_value=mock.Mock(
-                    stdout="ffmpeg version custom-build\n", stderr=""
-                ),
+                return_value=mock.Mock(stdout="ffmpeg version custom-build\n", stderr=""),
             ) as run,
         ):
-            reported = diagnostics_module._ffmpeg_version(
-                self.application.context.layout
-            )
+            reported = diagnostics_module._ffmpeg_version(self.application.context.layout)
         run.assert_called_once()
         self.assertEqual(run.call_args.args[0][0], str(custom))
         self.assertEqual(reported["source"], "environment")

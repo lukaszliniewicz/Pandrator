@@ -30,9 +30,7 @@ class JobPayloadContract:
         ]
         if missing:
             fields = ", ".join(missing)
-            raise ValueError(
-                f"Job '{kind}' payload is missing required field(s): {fields}."
-            )
+            raise ValueError(f"Job '{kind}' payload is missing required field(s): {fields}.")
         return payload
 
 
@@ -66,9 +64,7 @@ class JobHandlerRegistry(Mapping[str, JobHandler]):
             raise ValueError(f"Job handler '{normalized_kind}' needs a domain.")
         if normalized_kind in self._registrations:
             owner = self._registrations[normalized_kind].domain
-            raise ValueError(
-                f"Job handler '{normalized_kind}' is already registered by '{owner}'."
-            )
+            raise ValueError(f"Job handler '{normalized_kind}' is already registered by '{owner}'.")
         contract = payload_contract or JobPayloadContract()
 
         @wraps(handler)

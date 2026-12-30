@@ -72,9 +72,7 @@ def _kobold_qwen_is_ready(
 
     # Compatibility with wrapper versions predating /readyz.
     try:
-        redirect_options = (
-            {"allow_redirects": False} if current_tts_io_policy() is not None else {}
-        )
+        redirect_options = {"allow_redirects": False} if current_tts_io_policy() is not None else {}
         check_tts_io()
         response = requests.get(
             f"{normalized_base_url}/health",
@@ -95,14 +93,14 @@ def _kobold_qwen_is_ready(
 
 
 def _request_kobold_qwen_audio(
-    text: str, tts_settings: dict, kobold_qwen_base_url: str,
+    text: str,
+    tts_settings: dict,
+    kobold_qwen_base_url: str,
     *,
     resolve_api_key: Callable[[dict | None], str],
     build_payload: Callable[[str, dict], dict[str, str | float]],
 ) -> requests.Response:
-    normalized_base_url = _normalize_base_url(
-        kobold_qwen_base_url, KOBOLD_QWEN_API_BASE_URL
-    )
+    normalized_base_url = _normalize_base_url(kobold_qwen_base_url, KOBOLD_QWEN_API_BASE_URL)
     api_key = resolve_api_key(tts_settings)
     payload = build_payload(text, tts_settings)
     prepared_only = model_inference_uses_prepared_endpoint()
@@ -116,7 +114,8 @@ def _request_kobold_qwen_audio(
             require_model_acquisition()
         redirect_options: _RedirectOptions = (
             {"allow_redirects": False}
-            if prepared_only or current_tts_io_policy() is not None else {}
+            if prepared_only or current_tts_io_policy() is not None
+            else {}
         )
         check_tts_io()
         response = requests.post(
@@ -163,7 +162,10 @@ def get_kobold_qwen_batch_capabilities(
             )
             check_tts_io()
             response = requests.get(
-                url, headers=headers, timeout=2, **redirect_options,
+                url,
+                headers=headers,
+                timeout=2,
+                **redirect_options,
             )
         except requests.RequestException:
             continue
@@ -214,11 +216,7 @@ def _iter_kobold_qwen_batch_audio_http(
         return
     normalized_base_url = _normalize_base_url(base_url, KOBOLD_QWEN_API_BASE_URL)
     first_settings = next(
-        (
-            settings
-            for item in items
-            if isinstance(settings := item.get("settings"), dict)
-        ),
+        (settings for item in items if isinstance(settings := item.get("settings"), dict)),
         {},
     )
     resolved_api_key = api_key or resolve_api_key(first_settings)
@@ -255,7 +253,8 @@ def _iter_kobold_qwen_batch_audio_http(
             require_model_acquisition()
         redirect_options: _RedirectOptions = (
             {"allow_redirects": False}
-            if prepared_only or current_tts_io_policy() is not None else {}
+            if prepared_only or current_tts_io_policy() is not None
+            else {}
         )
         check_tts_io()
         response = requests.post(
@@ -342,7 +341,8 @@ def _iter_kobold_qwen_batch_audio_http(
 
 
 def get_kobold_qwen_voice_catalog(
-    base_url: str = KOBOLD_QWEN_API_BASE_URL, api_key: str = "",
+    base_url: str = KOBOLD_QWEN_API_BASE_URL,
+    api_key: str = "",
     *,
     resolve_api_key: Callable[[], str],
     voice_catalog_urls: Callable[[str], list[str]],
@@ -357,8 +357,7 @@ def get_kobold_qwen_voice_catalog(
 
     discovered: list[dict[str, str]] = []
     voice_urls = dedupe_ordered(
-        voice_catalog_urls(normalized_base_url)
-        + _openai_files_urls(normalized_base_url)
+        voice_catalog_urls(normalized_base_url) + _openai_files_urls(normalized_base_url)
     )
 
     for voices_url in voice_urls:
@@ -401,13 +400,10 @@ def get_kobold_qwen_voice_catalog(
                     if not voice_type:
                         voice_type = (
                             "preset"
-                            if voice_id.lower()
-                            in {voice.lower() for voice in preset_voices()}
+                            if voice_id.lower() in {voice.lower() for voice in preset_voices()}
                             else "cloned"
                         )
-                    discovered.append(
-                        {"id": voice_id, "type": voice_type, "model": model}
-                    )
+                    discovered.append({"id": voice_id, "type": voice_type, "model": model})
                 else:
                     voice_id = str(item or "").strip()
                     if voice_id:

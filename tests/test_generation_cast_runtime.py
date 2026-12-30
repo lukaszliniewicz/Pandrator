@@ -93,9 +93,7 @@ def test_strict_single_voice_skips_inactive_binding_and_alternate_voice():
             }
         },
         "generation_control_snapshot": {
-            "segments": {
-                "segment-1": {"voice_binding": {"voice_id": "deleted-block-voice"}}
-            },
+            "segments": {"segment-1": {"voice_binding": {"voice_id": "deleted-block-voice"}}},
             "resolved_bindings": {},
         },
     }
@@ -161,9 +159,16 @@ def test_strict_single_voice_restores_complete_session_identity(
     from pandrator.web.generation_cast_runtime import apply_segment_voice
 
     identity_keys = (
-        "voice", "speaker", "voice_id", "voice_description", "voice_name",
-        "elevenlabs_voice_id", "_cast_voice_id", "audio_cpp_voice_ref",
-        "audio_cpp_voice_ref_hash", "audio_cpp_reference_text",
+        "voice",
+        "speaker",
+        "voice_id",
+        "voice_description",
+        "voice_name",
+        "elevenlabs_voice_id",
+        "_cast_voice_id",
+        "audio_cpp_voice_ref",
+        "audio_cpp_voice_ref_hash",
+        "audio_cpp_reference_text",
     )
     base = {"voice_mode_version": 1, "casting_enabled": False}
     if session_identity_present:
@@ -180,12 +185,17 @@ def test_strict_single_voice_restores_complete_session_identity(
         snapshot["selected_segment_override"] = {"tts": selected_tts}
     before = deepcopy(snapshot)
     unrelated = {
-        "service": "audio_cpp", "provider_id": "alternate-provider",
-        "model": "alternate-model", "language": "pl", "target_language": "pl",
-        "performance_enabled": True, "generation_prompt": "Read quietly.",
+        "service": "audio_cpp",
+        "provider_id": "alternate-provider",
+        "model": "alternate-model",
+        "language": "pl",
+        "target_language": "pl",
+        "performance_enabled": True,
+        "generation_prompt": "Read quietly.",
     }
     settings = {
-        **base, **unrelated,
+        **base,
+        **unrelated,
         **{key: f"stored-{key}" for key in identity_keys},
     }
 
@@ -286,7 +296,9 @@ def test_strict_single_alternate_start_freezes_without_resolving_inactive_cast(c
 
     with patch.object(handlers.tts_providers, "synthesize", side_effect=synthesize):
         handlers.run_generation(
-            payload, lambda *_: None, threading.Event(),
+            payload,
+            lambda *_: None,
+            threading.Event(),
         )
     assert len(requests) == 1
     assert requests[0]["voice"] == requests[0]["speaker"] == "BaseVoice"
@@ -294,7 +306,9 @@ def test_strict_single_alternate_start_freezes_without_resolving_inactive_cast(c
     assert requests[0]["service"] == "Google Gemini"
     assert requests[0]["model"] == "gemini-2.5-pro-tts"
     for key in (
-        "voice_id", "elevenlabs_voice_id", "audio_cpp_voice_ref",
+        "voice_id",
+        "elevenlabs_voice_id",
+        "audio_cpp_voice_ref",
         "audio_cpp_reference_text",
     ):
         assert key not in requests[0]
@@ -307,9 +321,7 @@ def test_strict_single_alternate_start_freezes_without_resolving_inactive_cast(c
         assert stored.voice_id == inactive.id
 
 
-@pytest.mark.parametrize(
-    ("voice_mode_version", "casting_enabled"), [(0, False), (1, True)]
-)
+@pytest.mark.parametrize(("voice_mode_version", "casting_enabled"), [(0, False), (1, True)])
 def test_legacy_and_multivoice_alternate_start_keeps_alternate_voice(
     case, voice_mode_version, casting_enabled
 ):
@@ -346,12 +358,16 @@ def test_legacy_and_multivoice_alternate_start_keeps_alternate_voice(
     assert snapshot["selected_segment_override"]["tts"]["voice"] == "AlternateVoice"
 
 
-@pytest.mark.parametrize("model", ["qwen3_tts_1_7b_customvoice_q8_0", "qwen3_tts_1_7b_voicedesign_q8_0"])
+@pytest.mark.parametrize(
+    "model", ["qwen3_tts_1_7b_customvoice_q8_0", "qwen3_tts_1_7b_voicedesign_q8_0"]
+)
 def test_prebuilt_and_design_models_reject_cloned_cast(model):
     from pandrator.web.generation_cast_runtime import resolve_binding
 
     with pytest.raises(ValueError, match="cloned cast"):
-        resolve_binding(None, {"voice_id": "managed-reference"}, {"service": "audio_cpp", "model": model})
+        resolve_binding(
+            None, {"voice_id": "managed-reference"}, {"service": "audio_cpp", "model": model}
+        )
 
 
 def test_customvoice_requires_a_native_speaker():
@@ -366,11 +382,20 @@ def test_customvoice_requires_a_native_speaker():
 def test_preview_service_override_keeps_cast_and_reports_cached_readiness(case):
     plan, _xml = seed_cast(case)
     catalogue = case["services"]["tts_catalogue"]
-    with patch.object(catalogue, "snapshot", return_value=({"services": [{"id": "audio_cpp", "available": True, "models": []}]}, 1)) as refresh:
-        response = case["post"]("/" + plan["id"] + "/preview", {
-            "segment_id": case["segment_ids"][0], "service": "audio_cpp",
-            "model": "qwen3_tts_1_7b_base_q8_0", "casting_enabled": True,
-        })
+    with patch.object(
+        catalogue,
+        "snapshot",
+        return_value=({"services": [{"id": "audio_cpp", "available": True, "models": []}]}, 1),
+    ) as refresh:
+        response = case["post"](
+            "/" + plan["id"] + "/preview",
+            {
+                "segment_id": case["segment_ids"][0],
+                "service": "audio_cpp",
+                "model": "qwen3_tts_1_7b_base_q8_0",
+                "casting_enabled": True,
+            },
+        )
     assert response.status_code == 200, response.get_json()
     result = response.get_json()
     assert len(result["parts"]) == 3
@@ -416,9 +441,7 @@ def test_canceled_cast_never_publishes_a_take(case, cancel_at):
         assert session.get(m.GenerationRun, started["id"]).status == "canceled"
         assert not list(session.scalars(select(m.AudioTake)))
         assert not list(
-            session.scalars(
-                select(m.Artifact).where(m.Artifact.role == "generation_take")
-            )
+            session.scalars(select(m.Artifact).where(m.Artifact.role == "generation_take"))
         )
     assert not list(services["paths"].sessions.rglob("tts-*.wav"))
 
@@ -430,9 +453,7 @@ def seed_cast(case):
             session,
             case["session_id"],
             expected_revision=0,
-            characters=[
-                {"id": "c-scrooge", "display_name": "Scrooge", "voice_category": "male"}
-            ],
+            characters=[{"id": "c-scrooge", "display_name": "Scrooge", "voice_category": "male"}],
             cast={
                 "narrator": {"voice": "Kore"},
                 "characters": {"c-scrooge": {"voice": "Puck"}},
@@ -495,11 +516,15 @@ def test_strict_single_stored_voice_matches_requests_preview_and_identity(case, 
             yield TtsBatchResult(item.id, audio=synthesize(item.text, item.settings))
 
     capabilities = TtsCapabilities(
-        batch_synthesis=True, streaming_batch=True, max_batch_size=4,
+        batch_synthesis=True,
+        streaming_batch=True,
+        max_batch_size=4,
     )
     strict = overrides(
-        casting_enabled=False, voice_mode_version=1,
-        performance_enabled=False, tts_batch_size=batch_size,
+        casting_enabled=False,
+        voice_mode_version=1,
+        performance_enabled=False,
+        tts_batch_size=batch_size,
     )
     with (
         patch.object(handlers.tts_providers, "synthesis_capabilities", return_value=capabilities),
@@ -507,11 +532,14 @@ def test_strict_single_stored_voice_matches_requests_preview_and_identity(case, 
         patch.object(handlers.tts_providers, "synthesize_batch", side_effect=synthesize_batch),
     ):
         started = services["generation"].start(
-            case["session_id"], speech_plan_revision_id=case["revision_id"],
+            case["session_id"],
+            speech_plan_revision_id=case["revision_id"],
             run_override=strict,
         )
         handlers.run_generation(
-            {"generation_run_id": started["id"]}, lambda *_: None, threading.Event(),
+            {"generation_run_id": started["id"]},
+            lambda *_: None,
+            threading.Event(),
         )
         assert [settings["voice"] for settings in requested] == ["Kore"] * 3
         assert requested[1]["language"] == "pl"
@@ -531,22 +559,30 @@ def test_strict_single_stored_voice_matches_requests_preview_and_identity(case, 
             # The fixture executes the handler directly rather than a queue worker.
             session.get(m.Job, started["job_id"]).status = "completed"
         preview = preview_speech_segment(
-            services, case["session_id"], revision_id=case["revision_id"],
-            segment_id=stored_id, generation_run_id=started["id"],
+            services,
+            case["session_id"],
+            revision_id=case["revision_id"],
+            segment_id=stored_id,
+            generation_run_id=started["id"],
         )
         assert [part["voice"] for part in preview["parts"]] == ["Kore"]
 
         requested.clear()
         batch_sizes.clear()
         resumed = services["generation"].start(
-            case["session_id"], speech_plan_revision_id=case["revision_id"],
+            case["session_id"],
+            speech_plan_revision_id=case["revision_id"],
             run_override=overrides(
-                casting_enabled=True, voice_mode_version=1,
-                performance_enabled=False, tts_batch_size=batch_size,
+                casting_enabled=True,
+                voice_mode_version=1,
+                performance_enabled=False,
+                tts_batch_size=batch_size,
             ),
         )
         handlers.run_generation(
-            {"generation_run_id": resumed["id"]}, lambda *_: None, threading.Event(),
+            {"generation_run_id": resumed["id"]},
+            lambda *_: None,
+            threading.Event(),
         )
         assert [settings["voice"] for settings in requested] == ["Kore", "Puck", "Kore"]
         assert batch_sizes == []
@@ -573,22 +609,30 @@ def test_managed_block_voices_reach_provider_and_invalidate_narrator_takes(
     )
     with database.session() as session:
         workspace_id = session_project(session, case["session_id"]).workspace_id
-        save_generation_controls(session, case["session_id"], expected_revision=0,
-                                 cast={"narrator": {"voice": "Kore"}})
+        save_generation_controls(
+            session, case["session_id"], expected_revision=0, cast={"narrator": {"voice": "Kore"}}
+        )
         old_identity = AudioIdentityContext(session, run_override).for_segment(
-            plan_blocks.block_by_id(session, case["segment_ids"][1]))
-        for segment_id, provider_voice in zip(case["segment_ids"][1:], ["Puck", "Charon"], strict=True):
+            plan_blocks.block_by_id(session, case["segment_ids"][1])
+        )
+        for segment_id, provider_voice in zip(
+            case["segment_ids"][1:], ["Puck", "Charon"], strict=True
+        ):
             voice = m.Voice(
                 workspace_id=workspace_id,
                 name=provider_voice,
-                metadata_json={"providers": {
-                    "gemini": {"status": "ready", "provider_voice_id": provider_voice}}},
+                metadata_json={
+                    "providers": {
+                        "gemini": {"status": "ready", "provider_voice_id": provider_voice}
+                    }
+                },
             )
             session.add(voice)
             session.flush()
             plan_blocks.block_by_id(session, segment_id).voice_id = voice.id
-    started = services["generation"].start(case["session_id"],
-        speech_plan_revision_id=case["revision_id"], run_override=run_override)
+    started = services["generation"].start(
+        case["session_id"], speech_plan_revision_id=case["revision_id"], run_override=run_override
+    )
     requests = []
 
     def synthesize(text, settings, **kwargs):
@@ -596,7 +640,9 @@ def test_managed_block_voices_reach_provider_and_invalidate_narrator_takes(
         return AudioSegment.silent(duration=20)
 
     with patch.object(handlers.tts_providers, "synthesize", side_effect=synthesize):
-        handlers.run_generation({"generation_run_id": started["id"]}, lambda *_: None, threading.Event())
+        handlers.run_generation(
+            {"generation_run_id": started["id"]}, lambda *_: None, threading.Event()
+        )
     expected = (
         ["Kore", "Kore", "Kore"]
         if voice_mode_version == 1 and not casting_enabled
@@ -608,13 +654,17 @@ def test_managed_block_voices_reach_provider_and_invalidate_narrator_takes(
         assert run.status == "completed"
         identities = run.settings_snapshot_json["generation_audio_identities"]
         assert identities[case["segment_ids"][1]] != old_identity
-        takes = list(session.scalars(select(m.AudioTake).where(m.AudioTake.generation_run_id == run.id)))
+        takes = list(
+            session.scalars(select(m.AudioTake).where(m.AudioTake.generation_run_id == run.id))
+        )
         assert len(takes) == 3
         if casting_enabled:
             voices = {}
             for take in takes:
                 artifact = session.get(m.Artifact, take.artifact_id)
-                voices[take.generation_segment_id] = artifact.metadata_json["render_parts"][0]["voice"]
+                voices[take.generation_segment_id] = artifact.metadata_json["render_parts"][0][
+                    "voice"
+                ]
             assert [voices[key] for key in case["segment_ids"]] == requests
 
 
@@ -630,8 +680,9 @@ def test_block_binding_overrides_cast_markup_and_is_frozen(case):
         voice = m.Voice(
             workspace_id=session_project(session, case["session_id"]).workspace_id,
             name="Scrooge",
-            metadata_json={"providers": {
-                "gemini": {"status": "ready", "provider_voice_id": "Puck"}}},
+            metadata_json={
+                "providers": {"gemini": {"status": "ready", "provider_voice_id": "Puck"}}
+            },
         )
         session.add(voice)
         session.flush()
@@ -639,12 +690,20 @@ def test_block_binding_overrides_cast_markup_and_is_frozen(case):
         segment.voice_id = voice.id
         snapshot = {"tts": settings}
         freeze_cast_snapshot(session, case["revision_id"], snapshot, settings)
-        voice.metadata_json = {"providers": {"gemini": {"status": "ready", "provider_voice_id": "Charon"}}}
+        voice.metadata_json = {
+            "providers": {"gemini": {"status": "ready", "provider_voice_id": "Charon"}}
+        }
         parts = segment_render_parts(settings, snapshot, segment.id, segment.text)
         assert parts[0]["settings"]["voice"] == "Puck"
     xml = '<segment id="s"><narrator>Hello.</narrator></segment>'
-    parts = build_render_parts("Hello.", settings, segment_id="s", speech_xml=xml,
-        controls={"cast": {"narrator": {"voice": "Kore"}}}, voice_binding={"voice": "Puck"})
+    parts = build_render_parts(
+        "Hello.",
+        settings,
+        segment_id="s",
+        speech_xml=xml,
+        controls={"cast": {"narrator": {"voice": "Kore"}}},
+        voice_binding={"voice": "Puck"},
+    )
     assert parts[0]["settings"]["voice"] == "Puck"
     assert parts[0]["voice_source"] == "segment"
 
@@ -660,9 +719,11 @@ def test_missing_managed_block_voice_blocks_generation(case):
         session.flush()
         plan_blocks.block_by_id(session, case["segment_ids"][0]).voice_id = voice.id
     with pytest.raises(ValueError, match="Publish or link"):
-        case["services"]["generation"].start(case["session_id"],
+        case["services"]["generation"].start(
+            case["session_id"],
             speech_plan_revision_id=case["revision_id"],
-            run_override=overrides(performance_enabled=False))
+            run_override=overrides(performance_enabled=False),
+        )
 
 
 def test_generation_snapshot_compilation_does_not_hold_sqlite_writer(case):
@@ -680,16 +741,26 @@ def test_generation_snapshot_compilation_does_not_hold_sqlite_writer(case):
                 probe.rollback()
             checked.append(original.__name__)
             return original(*args, **kwargs)
+
         return wrapped
 
     with (
-        patch.object(speech_plan_workspace, "freeze_speech_snapshot",
-                     side_effect=check_writer_free(speech_plan_workspace.freeze_speech_snapshot)),
-        patch.object(generation_audio_identity, "plan_audio_identities",
-                     side_effect=check_writer_free(generation_audio_identity.plan_audio_identities)),
+        patch.object(
+            speech_plan_workspace,
+            "freeze_speech_snapshot",
+            side_effect=check_writer_free(speech_plan_workspace.freeze_speech_snapshot),
+        ),
+        patch.object(
+            generation_audio_identity,
+            "plan_audio_identities",
+            side_effect=check_writer_free(generation_audio_identity.plan_audio_identities),
+        ),
     ):
-        started = services["generation"].start(case["session_id"],
-            speech_plan_revision_id=case["revision_id"], run_override=overrides(performance_enabled=False))
+        started = services["generation"].start(
+            case["session_id"],
+            speech_plan_revision_id=case["revision_id"],
+            run_override=overrides(performance_enabled=False),
+        )
     assert started["status"] == "queued"
     assert checked == ["freeze_speech_snapshot", "plan_audio_identities"]
 
@@ -703,24 +774,33 @@ def test_generation_commit_rejects_changed_prepared_inputs(case, change):
         voice = m.Voice(
             workspace_id=session_project(session, case["session_id"]).workspace_id,
             name="Managed block",
-            metadata_json={"providers": {
-                "gemini": {"status": "ready", "provider_voice_id": "Puck"}}},
+            metadata_json={
+                "providers": {"gemini": {"status": "ready", "provider_voice_id": "Puck"}}
+            },
         )
         session.add(voice)
         session.flush()
         voice_id = voice.id
         plan_blocks.block_by_id(session, case["segment_ids"][0]).voice_id = voice_id
-    prepared = services["generation"].prepare_start(case["session_id"],
-        speech_plan_revision_id=case["revision_id"], run_override=overrides(performance_enabled=False))
+    prepared = services["generation"].prepare_start(
+        case["session_id"],
+        speech_plan_revision_id=case["revision_id"],
+        run_override=overrides(performance_enabled=False),
+    )
     with services["database"].session() as session:
         if change == "text":
             plan_blocks.block_by_id(session, case["segment_ids"][0]).text = "Changed words."
         elif change == "cast":
-            save_generation_controls(session, case["session_id"], expected_revision=0,
-                                     cast={"narrator": {"voice": "Charon"}})
+            save_generation_controls(
+                session,
+                case["session_id"],
+                expected_revision=0,
+                cast={"narrator": {"voice": "Charon"}},
+            )
         else:
-            session.get(m.Voice, voice_id).metadata_json = {"providers": {
-                "gemini": {"status": "ready", "provider_voice_id": "Charon"}}}
+            session.get(m.Voice, voice_id).metadata_json = {
+                "providers": {"gemini": {"status": "ready", "provider_voice_id": "Charon"}}
+            }
     with (
         pytest.raises(RevisionConflict, match="changed while generation"),
         services["database"].immediate_session() as session,
@@ -735,8 +815,9 @@ def test_repeated_cast_binding_is_resolved_once(case):
     from pandrator.web import generation_cast_runtime as runtime
 
     with case["services"]["database"].session() as session:
-        save_generation_controls(session, case["session_id"], expected_revision=0,
-                                 cast={"narrator": {"voice": "Kore"}})
+        save_generation_controls(
+            session, case["session_id"], expected_revision=0, cast={"narrator": {"voice": "Kore"}}
+        )
         snapshot = overrides(performance_enabled=False)
         with patch.object(runtime, "resolve_binding", wraps=runtime.resolve_binding) as resolve:
             runtime.freeze_cast_snapshot(session, case["revision_id"], snapshot, snapshot["tts"])
@@ -756,9 +837,7 @@ def test_distinct_cast_bindings_share_one_catalogue_build(case):
             "_default_service_config_templates",
             wraps=tts_service_catalogue._default_service_config_templates,
         ) as build:
-            runtime.freeze_cast_snapshot(
-                session, case["revision_id"], snapshot, snapshot["tts"]
-            )
+            runtime.freeze_cast_snapshot(session, case["revision_id"], snapshot, snapshot["tts"])
         assert build.call_count == 1
 
 
@@ -768,20 +847,33 @@ def test_generation_commit_rejects_source_run_swap_with_identical_settings(case)
     services = case["services"]
     snapshot = overrides(performance_enabled=False)
     with services["database"].session() as session:
-        original = m.GenerationRun(session_id=case["session_id"],
-            plan_revision_id=case["revision_id"], sequence_number=1,
-            status="completed", settings_snapshot_json=snapshot)
+        original = m.GenerationRun(
+            session_id=case["session_id"],
+            plan_revision_id=case["revision_id"],
+            sequence_number=1,
+            status="completed",
+            settings_snapshot_json=snapshot,
+        )
         session.add(original)
         session.flush()
         original_id = original.id
-    prepared = services["generation"].prepare_start(case["session_id"],
-        segment_ids=[case["segment_ids"][0]], operation="regenerate",
-        speech_plan_revision_id=case["revision_id"])
+    prepared = services["generation"].prepare_start(
+        case["session_id"],
+        segment_ids=[case["segment_ids"][0]],
+        operation="regenerate",
+        speech_plan_revision_id=case["revision_id"],
+    )
     assert prepared["snapshot_source_run_id"] == original_id
     with services["database"].session() as session:
-        session.add(m.GenerationRun(session_id=case["session_id"],
-            plan_revision_id=case["revision_id"], sequence_number=2,
-            status="completed", settings_snapshot_json=snapshot))
+        session.add(
+            m.GenerationRun(
+                session_id=case["session_id"],
+                plan_revision_id=case["revision_id"],
+                sequence_number=2,
+                status="completed",
+                settings_snapshot_json=snapshot,
+            )
+        )
     with (
         pytest.raises(RevisionConflict, match="changed while generation"),
         services["database"].immediate_session() as session,
@@ -841,26 +933,18 @@ def test_composite_generation_frozen_cast_and_one_take_per_segment(case):
     with case["services"]["database"].session() as session:
         takes = list(
             session.scalars(
-                select(m.AudioTake).where(
-                    m.AudioTake.generation_run_id == started["id"]
-                )
+                select(m.AudioTake).where(m.AudioTake.generation_run_id == started["id"])
             )
         )
         assert len(takes) == 3
-        first = next(
-            item
-            for item in takes
-            if item.generation_segment_id == case["segment_ids"][0]
-        )
+        first = next(item for item in takes if item.generation_segment_id == case["segment_ids"][0])
         artifact = session.get(m.Artifact, first.artifact_id)
         assert first.duration_ms == 60  # Three raw 20ms provider takes are contiguous.
         render_parts = artifact.metadata_json["render_parts"]
         assert len(render_parts) == 3
         assert [part["silence_before_ms"] for part in render_parts] == [0, 100, 100]
         assert all(part["silence_policy"] == "assembly-v1" for part in render_parts)
-        assert all(
-            "settings" not in part for part in render_parts
-        )
+        assert all("settings" not in part for part in render_parts)
     # The draft preview sees the current cast; the completed run retained Puck.
     response = case["post"](
         "/" + plan["id"] + "/preview",
@@ -916,9 +1000,7 @@ def test_casting_works_without_directions_and_failure_never_publishes_partial_ta
     with case["services"]["database"].session() as session:
         assert not list(
             session.scalars(
-                select(m.AudioTake).where(
-                    m.AudioTake.generation_run_id == started["id"]
-                )
+                select(m.AudioTake).where(m.AudioTake.generation_run_id == started["id"])
             )
         )
 
@@ -1005,9 +1087,16 @@ def test_passive_xml_only_submission_survives_artifact_and_plan_import(case):
     artifact = case["services"]["artifacts"].register(
         path, kind="json", role="prepared_text", session_id=case["session_id"]
     )
-    case["services"]["workspace_settings"].update(case["session_id"], "text", 0,
-        {"llm_tts_document_optimization": True, "llm_tts_annotation_mode": "speakers",
-         "llm_tts_annotation_only": True})
+    case["services"]["workspace_settings"].update(
+        case["session_id"],
+        "text",
+        0,
+        {
+            "llm_tts_document_optimization": True,
+            "llm_tts_annotation_mode": "speakers",
+            "llm_tts_annotation_only": True,
+        },
+    )
 
     def post(url, body, key=None):
         return case["client"].post(
@@ -1058,33 +1147,43 @@ def test_passive_xml_only_submission_survives_artifact_and_plan_import(case):
         assert controls["revision"] == 1 and len(controls["characters"]) == 1
         assert controls["characters"][0]["status"] == "proposed"
         saved = session.get(m.Artifact, result["result_artifact_id"])
-        assert (
-            saved.metadata_json["speech_markup"]["1"]
-            == body["result"]["items"][0]["speech_xml"]
-        )
+        assert saved.metadata_json["speech_markup"]["1"] == body["result"]["items"][0]["speech_xml"]
         assert not list(
             session.scalars(select(m.Job).where(m.Job.session_id == case["session_id"]))
         )
     status_url = f"/api/v1/sessions/{case['session_id']}/generation-plan/status"
     status = case["client"].get(status_url).get_json()
     assert status["current_input"]["artifact_id"] == result["result_artifact_id"]
-    response = post(f"sessions/{case['session_id']}/generation-plan/prepare", {
-        "source_artifact_id": result["result_artifact_id"],
-        "expected_revision": status["session_revision"],
-        "expected_plan_revision_id": status["selected_revision_id"],
-    })
+    response = post(
+        f"sessions/{case['session_id']}/generation-plan/prepare",
+        {
+            "source_artifact_id": result["result_artifact_id"],
+            "expected_revision": status["session_revision"],
+            "expected_plan_revision_id": status["selected_revision_id"],
+        },
+    )
     assert response.status_code == 200, response.get_json()
     revision = response.get_json()["selected_revision_id"]
     with database.session() as session:
-        first = session.scalar(select(m.GenerationSegment).where(
-            m.GenerationSegment.plan_revision_id == revision).order_by(m.GenerationSegment.ordinal))
+        first = session.scalar(
+            select(m.GenerationSegment)
+            .where(m.GenerationSegment.plan_revision_id == revision)
+            .order_by(m.GenerationSegment.ordinal)
+        )
         assert first.optimized_text == "Hello."
         assert "c-new" in first.speech_plan_json["speech_xml"]
         assert first.paragraph_break_after is False
-        save_generation_controls(session, case["session_id"], expected_revision=1,
-            cast={"narrator": {"voice": "Kore"}, "characters": {"c-new": {"voice": "Puck"}}})
-    started = case["services"]["generation"].start(case["session_id"],
-        speech_plan_revision_id=revision, run_override=overrides(performance_enabled=False))
+        save_generation_controls(
+            session,
+            case["session_id"],
+            expected_revision=1,
+            cast={"narrator": {"voice": "Kore"}, "characters": {"c-new": {"voice": "Puck"}}},
+        )
+    started = case["services"]["generation"].start(
+        case["session_id"],
+        speech_plan_revision_id=revision,
+        run_override=overrides(performance_enabled=False),
+    )
     requests = []
 
     def synthesize(text, settings, **kwargs):
@@ -1093,7 +1192,9 @@ def test_passive_xml_only_submission_survives_artifact_and_plan_import(case):
 
     handlers = case["services"]["workflow_handlers"]
     with patch.object(handlers.tts_providers, "synthesize", side_effect=synthesize):
-        handlers.run_generation({"generation_run_id": started["id"]}, lambda *_: None, threading.Event())
+        handlers.run_generation(
+            {"generation_run_id": started["id"]}, lambda *_: None, threading.Event()
+        )
     assert requests == [("Hello.", "Puck"), ("Goodbye.", "Kore")]
 
 
@@ -1111,8 +1212,14 @@ def test_annotation_input_selection_agrees_across_planners(case, outcome_enabled
     services["workspace_settings"].update(sid, "text", 0, {"llm_tts_document_optimization": True})
     if outcome_enabled is not None:
         with services["database"].session() as session:
-            session.add(m.OutcomePlan(session_id=sid, value_json={"transformations": {
-                "llm_tts_document_optimization": outcome_enabled}}))
+            session.add(
+                m.OutcomePlan(
+                    session_id=sid,
+                    value_json={
+                        "transformations": {"llm_tts_document_optimization": outcome_enabled}
+                    },
+                )
+            )
     expected = sources["prepared_text" if outcome_enabled is False else "tts_optimized"].id
     status = case["client"].get(f"/api/v1/sessions/{sid}/generation-plan/status").get_json()
     assert status["current_input"]["artifact_id"] == expected
@@ -1163,9 +1270,7 @@ def test_timed_annotated_cues_remain_integral_and_store_document_markup(case):
     timing = records[0]["provenance"]["source_cues"][0]
     assert timing["start_ms"] == 1250 and timing["end_ms"] == 6750
     assert records[0]["alignment_group"] != records[1]["alignment_group"]
-    plan, ids = handlers._store_generation_plan(
-        case["session_id"], records, settings={}
-    )
+    plan, ids = handlers._store_generation_plan(case["session_id"], records, settings={})
     with database.session() as session:
         first = plan_blocks.block_by_id(session, ids[0])
         assert first.text == text
@@ -1186,8 +1291,11 @@ def test_labels_left_in_the_text_by_an_older_import_are_speakers(case, tmp_path)
 
     def spoken(name, metadata):
         artifact = case["services"]["artifacts"].register(
-            shutil.copyfile(path, tmp_path / name), kind="srt", role="transcription",
-            session_id=case["session_id"], metadata=metadata,
+            shutil.copyfile(path, tmp_path / name),
+            kind="srt",
+            role="transcription",
+            session_id=case["session_id"],
+            metadata=metadata,
         )
         records, _, _ = handlers._subtitle_generation_records(
             artifact, path, {}, "en", case["session_id"]
@@ -1202,7 +1310,8 @@ def test_labels_left_in_the_text_by_an_older_import_are_speakers(case, tmp_path)
     ]
     # A label that a newer import left in the text is meant to be read.
     assert spoken("0.21.1.srt", {"imported_source_hash": "a" * 64, "saved_review": True})[0] == (
-        None, "Anna: Good morning."
+        None,
+        "Anna: Good morning.",
     )
 
 
@@ -1253,24 +1362,18 @@ def test_configured_annotation_only_skips_word_rewriting_and_retains_srt_markup(
         )
     output, output_path = case["services"]["artifacts"].resolve(result["artifact_id"])
     assert output.metadata_json["speech_markup"]["1"] == xml
-    assert (
-        "Come in." in output_path.read_text()
-        and "<dialogue>" not in output_path.read_text()
-    )
+    assert "Come in." in output_path.read_text() and "<dialogue>" not in output_path.read_text()
     with case["services"]["database"].session() as session:
         cue = session.scalar(
-            select(m.Segment).where(
-                m.Segment.revision_id == output.metadata_json["revision_id"]
-            )
+            select(m.Segment).where(m.Segment.revision_id == output.metadata_json["revision_id"])
         )
         assert cue.metadata_json["speech_xml"] == xml
 
 
 # The remap and its memo -----------------------------------------------------
 
-def _remap_twice(
-    xml: str, segment_id: str, text: str, characters: list[dict]
-) -> str:
+
+def _remap_twice(xml: str, segment_id: str, text: str, characters: list[dict]) -> str:
     """Keep the two-parse ``remap_markup`` of 7d192acf as the parity oracle."""
     # Validate before ElementTree touches the input (DTD/entity guards and bounds).
     import re
@@ -1343,33 +1446,19 @@ def test_the_remap_memo_reuses_a_parse_for_the_same_inputs(monkeypatch):
     text = "Plain text."
     xml = '<segment id="a">Plain text.</segment>'
     memo: dict = {}
-    first = remapped_markup(
-        xml, "a", text, REMAP_CHARACTERS, _parsed_markup=memo
-    )
+    first = remapped_markup(xml, "a", text, REMAP_CHARACTERS, _parsed_markup=memo)
     assert parses == ["a"]
     # The canonical XML under this block's own ID is what was remembered.
-    assert (
-        remapped_markup(xml, "a", text, REMAP_CHARACTERS, _parsed_markup=memo)
-        is first
-    )
+    assert remapped_markup(xml, "a", text, REMAP_CHARACTERS, _parsed_markup=memo) is first
     assert parses == ["a"]
     # A remap to another ID stores its own canonical XML, which then hits.
-    other = remapped_markup(
-        xml, "b", text, REMAP_CHARACTERS, _parsed_markup=memo
-    )
+    other = remapped_markup(xml, "b", text, REMAP_CHARACTERS, _parsed_markup=memo)
     assert parses == ["a", "a"]
-    assert (
-        remapped_markup(
-            other.xml, "b", text, REMAP_CHARACTERS, _parsed_markup=memo
-        )
-        is other
-    )
+    assert remapped_markup(other.xml, "b", text, REMAP_CHARACTERS, _parsed_markup=memo) is other
     assert parses == ["a", "a"]
     # An equal but not identical characters list hits.
     assert (
-        remapped_markup(
-            other.xml, "b", text, deepcopy(REMAP_CHARACTERS), _parsed_markup=memo
-        )
+        remapped_markup(other.xml, "b", text, deepcopy(REMAP_CHARACTERS), _parsed_markup=memo)
         is other
     )
     assert parses == ["a", "a"]
@@ -1384,7 +1473,10 @@ def test_the_remap_memo_reuses_a_parse_for_the_same_inputs(monkeypatch):
     for _attempt in range(2):
         with pytest.raises(ValueError, match="does not match expected_text"):
             remapped_markup(
-                other.xml, "b", "Different text.", REMAP_CHARACTERS,
+                other.xml,
+                "b",
+                "Different text.",
+                REMAP_CHARACTERS,
                 _parsed_markup=memo,
             )
     assert parses == ["a", "a", "b", "b", "b"]
@@ -1425,9 +1517,7 @@ def test_a_stored_scope_says_a_block_was_not_frozen_rather_than_changed(case):
 
     def stored() -> dict:
         with database.snapshot_session() as session:
-            return deepcopy(
-                session.get_one(m.GenerationRun, started["id"]).settings_snapshot_json
-            )
+            return deepcopy(session.get_one(m.GenerationRun, started["id"]).settings_snapshot_json)
 
     def text_of(identifier: str) -> str:
         with database.snapshot_session() as session:
@@ -1462,24 +1552,16 @@ def test_a_stored_scope_says_a_block_was_not_frozen_rather_than_changed(case):
         )
     finally:
         with database.immediate_session() as session:
-            session.get_one(
-                m.GenerationRun, started["id"]
-            ).settings_snapshot_json = original
+            session.get_one(m.GenerationRun, started["id"]).settings_snapshot_json = original
 
     # An unscoped snapshot with an entry gone still reports a changed text.
     unscoped = deepcopy(original)
     del unscoped["generation_control_snapshot"]["segments"][kept]
     with pytest.raises(ValueError, match="Spoken text changed after the cast was frozen"):
-        segment_render_parts(
-            performance_runtime_settings(unscoped), unscoped, kept, text_of(kept)
-        )
+        segment_render_parts(performance_runtime_settings(unscoped), unscoped, kept, text_of(kept))
     unannotated = deepcopy(original)
     del unannotated["performance_snapshot"]["annotations"][kept]
-    with pytest.raises(
-        ValueError, match="absent from the adopted performance snapshot"
-    ):
+    with pytest.raises(ValueError, match="absent from the adopted performance snapshot"):
         performance_for_segment(unannotated, kept, text_of(kept))
-    with pytest.raises(
-        ValueError, match="absent from the adopted performance snapshot"
-    ):
+    with pytest.raises(ValueError, match="absent from the adopted performance snapshot"):
         speech_markup_for_segment(unannotated, kept, text_of(kept))

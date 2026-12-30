@@ -35,9 +35,7 @@ class VoiceCatalogQuery(BaseModel):
     @field_validator("workspace_id", "session_id", mode="before")
     @classmethod
     def strict_root(cls, value):
-        if value is not None and (
-            type(value) is not str or not value or value != value.strip()
-        ):
+        if value is not None and (type(value) is not str or not value or value != value.strip()):
             raise ValueError("Choose a valid voice workspace or project scope.")
         return value
 
@@ -58,9 +56,7 @@ class VoiceCatalogQuery(BaseModel):
     model: str = Field(default="", max_length=200)
     ready_only: bool = False
     reviewed_only: bool = False
-    sort: Literal["relevance", "name", "recently_added", "recently_updated"] = (
-        "relevance"
-    )
+    sort: Literal["relevance", "name", "recently_added", "recently_updated"] = "relevance"
     limit: int = Field(default=30, ge=1, le=200)
     cursor: str | None = Field(default=None, max_length=1024)
 
@@ -116,9 +112,7 @@ def _language(value: Any) -> str:
 
 def _language_matches(actual: str, requested: str) -> bool:
     actual, requested = _language(actual), _language(requested)
-    return actual == requested or (
-        "-" not in requested and actual.split("-")[0] == requested
-    )
+    return actual == requested or ("-" not in requested and actual.split("-")[0] == requested)
 
 
 def _category(value: Any) -> str:
@@ -127,10 +121,7 @@ def _category(value: Any) -> str:
 
 
 def listed_models(service: dict[str, Any]) -> list[str]:
-    return [
-        str(m.get("id") if isinstance(m, dict) else m)
-        for m in service.get("models", [])
-    ]
+    return [str(m.get("id") if isinstance(m, dict) else m) for m in service.get("models", [])]
 
 
 def catalog_models(service: dict[str, Any]) -> list[dict[str, Any]]:
@@ -139,10 +130,7 @@ def catalog_models(service: dict[str, Any]) -> list[dict[str, Any]]:
         for m in service.get("model_catalog", [])
         if isinstance(m, dict) and m.get("id")
     }
-    listed = [
-        str(m.get("id") if isinstance(m, dict) else m)
-        for m in service.get("models", [])
-    ]
+    listed = [str(m.get("id") if isinstance(m, dict) else m) for m in service.get("models", [])]
     if service.get("default_model"):
         listed.append(str(service["default_model"]))
     # Include known-but-not-ready models, exposing their state separately.
@@ -160,9 +148,7 @@ def model_modes(service: dict[str, Any], model: dict[str, Any]) -> dict[str, Any
         or (service.get("expressive_capabilities") or {}).get(identifier)
         or {}
     )
-    mode = model.get("voice_mode") or (service.get("model_voice_modes") or {}).get(
-        identifier
-    )
+    mode = model.get("voice_mode") or (service.get("model_voice_modes") or {}).get(identifier)
     if not mode:
         mode = (
             ("hybrid" if service.get("voices") else "cloning")
@@ -212,8 +198,7 @@ def _lacks_transcript(
         return model.get("reference_text") == "required_with_reference"
     # An uploaded copy already carries the transcript it was uploaded with.
     return (
-        service.get("voice_reference_text") == "required"
-        and registration.get("status") != "ready"
+        service.get("voice_reference_text") == "required" and registration.get("status") != "ready"
     )
 
 
@@ -315,8 +300,7 @@ def _provider_profile(
                 {
                     "language": language,
                     "locale": locale or None,
-                    "accent": str(metadata.get("accent") or labels.get("accent") or "")
-                    or None,
+                    "accent": str(metadata.get("accent") or labels.get("accent") or "") or None,
                     "detail": None,
                     "evidence": dict(_EVIDENCE),
                 }
@@ -374,11 +358,16 @@ def catalog_entries(
                 )
                 if google_design:
                     scope_known = "managed_google_voice_ids" in service
-                    ready = scope_known and registration.get("voice_id") in service.get("managed_google_voice_ids", [])
+                    ready = scope_known and registration.get("voice_id") in service.get(
+                        "managed_google_voice_ids", []
+                    )
                     status = (
-                        "scope_mismatch" if scope_known and not ready
-                        else "unavailable" if service.get("available") is False
-                        else "ready" if ready and service.get("available") is True
+                        "scope_mismatch"
+                        if scope_known and not ready
+                        else "unavailable"
+                        if service.get("available") is False
+                        else "ready"
+                        if ready and service.get("available") is True
                         else "unknown"
                     )
                     compatibility.append(
@@ -388,7 +377,8 @@ def catalog_entries(
                             model_id=model["id"],
                             status=status,
                             ready=status == "ready",
-                            prepared=registration.get("status") == "ready" and status != "scope_mismatch",
+                            prepared=registration.get("status") == "ready"
+                            and status != "scope_mismatch",
                             voice=registration.get("voice_id"),
                             modes=modes,
                             languages=supported_languages(service, model),
@@ -397,9 +387,10 @@ def catalog_entries(
                     continue
                 if not modes["cloning"]:
                     continue
-                is_audio_cpp = normalize_service_id(
-                    service.get("adapter")
-                ) == "audio_cpp" or normalize_service_id(service.get("id")) == "audio_cpp"
+                is_audio_cpp = (
+                    normalize_service_id(service.get("adapter")) == "audio_cpp"
+                    or normalize_service_id(service.get("id")) == "audio_cpp"
+                )
                 sample_duration = voice.get("preferred_sample_duration_seconds")
                 too_long = (
                     is_audio_cpp
@@ -443,7 +434,8 @@ def catalog_entries(
                         model_id=model["id"],
                         status=status,
                         ready=status == "ready",
-                        prepared=status not in {
+                        prepared=status
+                        not in {
                             "needs_reference",
                             "needs_link",
                             "needs_transcript",
@@ -499,26 +491,20 @@ def catalog_entries(
                     else []
                 )
             if isinstance(raw, dict):
-                raw = [
-                    {"id": k, **(v if isinstance(v, dict) else {})}
-                    for k, v in raw.items()
-                ]
+                raw = [{"id": k, **(v if isinstance(v, dict) else {})} for k, v in raw.items()]
             seen = set()
             for record in raw:
                 metadata = record if isinstance(record, dict) else {}
                 voice = str(
-                    metadata.get("id")
-                    or metadata.get("voice_id")
-                    or metadata.get("name")
-                    or record
+                    metadata.get("id") or metadata.get("voice_id") or metadata.get("name") or record
                 )
                 if not voice or voice in seen:
                     continue
                 seen.add(voice)
                 indexed_metadata = service.get("voice_metadata") or {}
-                extra = indexed_metadata.get(
-                    f"{model['id']}:{voice}"
-                ) or indexed_metadata.get(voice)
+                extra = indexed_metadata.get(f"{model['id']}:{voice}") or indexed_metadata.get(
+                    voice
+                )
                 if isinstance(extra, dict):
                     metadata = {**extra, **metadata}
                 ref = VoiceReference(
@@ -528,15 +514,16 @@ def catalog_entries(
                     voice=voice,
                 )
                 key = canonical_voice_key(ref)
-                category, description, profile = _provider_profile(
-                    service, model, voice, metadata
-                )
+                category, description, profile = _provider_profile(service, model, voice, metadata)
                 languages = supported_languages(service, model)
                 if metadata.get("pandrator_preset") and metadata.get("supported_languages"):
                     languages = [
-                        language for language in metadata["supported_languages"]
-                        if isinstance(language, str) and any(
-                            _language_matches(language, supported) or _language_matches(supported, language)
+                        language
+                        for language in metadata["supported_languages"]
+                        if isinstance(language, str)
+                        and any(
+                            _language_matches(language, supported)
+                            or _language_matches(supported, language)
                             for supported in languages
                         )
                     ]
@@ -545,8 +532,7 @@ def catalog_entries(
                     profile = normalized_profile(override["profile"])
                 status = (
                     "ready"
-                    if service.get("available") is True
-                    and model["id"] in listed_models(service)
+                    if service.get("available") is True and model["id"] in listed_models(service)
                     else "unavailable"
                     if service.get("available") is False
                     else "unknown"
@@ -598,18 +584,14 @@ def _digest(value: Any) -> str:
     ).hexdigest()[:24]
 
 
-def query_catalog(
-    entries: list[dict[str, Any]], query: VoiceCatalogQuery
-) -> dict[str, Any]:
+def query_catalog(entries: list[dict[str, Any]], query: VoiceCatalogQuery) -> dict[str, Any]:
     params = query.model_dump(exclude={"cursor", "limit"})
     fingerprint = _digest(params)
     revision = _digest(entries)
     offset = 0
     if query.cursor:
         try:
-            cursor = json.loads(
-                base64.urlsafe_b64decode(query.cursor.encode()).decode()
-            )
+            cursor = json.loads(base64.urlsafe_b64decode(query.cursor.encode()).decode())
             if cursor["query"] != fingerprint or cursor["revision"] != revision:
                 raise ValueError("The catalog or filters changed. Restart the search.")
             offset = cursor["offset"]
@@ -640,27 +622,21 @@ def query_catalog(
             continue
         if query.delivery_preset and query.delivery_preset not in profile["delivery_presets"]:
             continue
-        if query.tag and not any(
-            query.tag.casefold() == tag.casefold() for tag in profile["tags"]
-        ):
+        if query.tag and not any(query.tag.casefold() == tag.casefold() for tag in profile["tags"]):
             continue
         if query.use_case and query.use_case not in profile["use_cases"]:
             continue
         linguistic = [
             lang
             for lang in profile["languages"]
-            if (
-                not query.language
-                or _language_matches(lang["language"], query.language)
-            )
+            if (not query.language or _language_matches(lang["language"], query.language))
             and (
                 not query.accent
                 or query.accent.casefold() in str(lang.get("accent") or "").casefold()
             )
             and (lang.get("evidence") or {}).get("status") != "requested"
             and (
-                not query.reviewed_only
-                or (lang.get("evidence") or {}).get("status") == "reviewed"
+                not query.reviewed_only or (lang.get("evidence") or {}).get("status") == "reviewed"
             )
         ]
         if query.accent and not linguistic:
@@ -668,12 +644,10 @@ def query_catalog(
         if any(
             value
             and (
-                (profile.get("evidence", {}).get(field) or {}).get("status")
-                == "requested"
+                (profile.get("evidence", {}).get(field) or {}).get("status") == "requested"
                 or (
                     query.reviewed_only
-                    and (profile.get("evidence", {}).get(field) or {}).get("status")
-                    != "reviewed"
+                    and (profile.get("evidence", {}).get(field) or {}).get("status") != "reviewed"
                 )
             )
             for field, value in [
@@ -701,10 +675,7 @@ def query_catalog(
                 c
                 for c in compatibility
                 if not c.get("supported_languages")
-                or any(
-                    _language_matches(lang, query.language)
-                    for lang in c["supported_languages"]
-                )
+                or any(_language_matches(lang, query.language) for lang in c["supported_languages"])
             ]
             supported = any(
                 any(
@@ -733,8 +704,7 @@ def query_catalog(
                 *profile["tags"],
                 *(
                     " ".join(
-                        str(lang.get(k) or "")
-                        for k in ("language", "locale", "accent", "detail")
+                        str(lang.get(k) or "") for k in ("language", "locale", "accent", "detail")
                     )
                     for lang in profile["languages"]
                 ),
@@ -766,9 +736,7 @@ def query_catalog(
             ]
             if value
         ]
-        item["match_reasons"] += (
-            ["Reviewed trait evidence"] if query.reviewed_only else []
-        )
+        item["match_reasons"] += ["Reviewed trait evidence"] if query.reviewed_only else []
         if query.language and not linguistic:
             item["match_reasons"].append(
                 "Language supported by renderer; this voice's accent is unreviewed"
@@ -779,16 +747,12 @@ def query_catalog(
         field = "created_at" if query.sort == "recently_added" else "updated_at"
         results.sort(key=lambda i: i.get(field) or "", reverse=True)
     elif query.sort == "relevance" and tokens:
-        results.sort(
-            key=lambda i: sum(t in i["name"].casefold() for t in tokens), reverse=True
-        )
+        results.sort(key=lambda i: sum(t in i["name"].casefold() for t in tokens), reverse=True)
     page = results[offset : offset + query.limit]
     next_offset = offset + len(page)
     cursor = (
         base64.urlsafe_b64encode(
-            json.dumps(
-                {"query": fingerprint, "revision": revision, "offset": next_offset}
-            ).encode()
+            json.dumps({"query": fingerprint, "revision": revision, "offset": next_offset}).encode()
         ).decode()
         if next_offset < len(results)
         else None

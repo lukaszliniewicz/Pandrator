@@ -28,7 +28,9 @@ def _setup(case):
     text = "A 👋 B"
     with services["database"].session() as session:
         save_generation_controls(
-            session, case["session_id"], expected_revision=0,
+            session,
+            case["session_id"],
+            expected_revision=0,
             characters=[{"id": "alice", "display_name": "Alice"}],
         )
         segment = plan_blocks.block_by_id(session, segment_id)
@@ -41,12 +43,16 @@ def _setup(case):
         f'<segment id="{segment_id}" boundary_after="paragraph">'
         '<speaker ref="alice"><ins>Softly</ins>A 👋</speaker>'
         '<event kind="pause" duration_ms="100"/>'
-        '<narrator> B</narrator></segment>'
+        "<narrator> B</narrator></segment>"
     )
     request = {
-        "revision_id": case["revision_id"], "segment_id": segment_id,
-        "expected_segment_revision": revision, "start": 0, "end": len(text),
-        "speech_xml": candidate, "enable_performance": True,
+        "revision_id": case["revision_id"],
+        "segment_id": segment_id,
+        "expected_segment_revision": revision,
+        "start": 0,
+        "end": len(text),
+        "speech_xml": candidate,
+        "enable_performance": True,
     }
     return request, text
 
@@ -60,8 +66,10 @@ def test_whole_markup_preview_apply_preserves_text_speaker_and_event(case):
         after = list(session.scalars(select(m.PerformancePlan.id)))
     assert before == after == []
     parsed = parse_speech_markup(
-        preview["speech_xml"], expected_segment_id=request["segment_id"],
-        expected_text=text, characters=[{"id": "alice", "display_name": "Alice"}],
+        preview["speech_xml"],
+        expected_segment_id=request["segment_id"],
+        expected_text=text,
+        characters=[{"id": "alice", "display_name": "Alice"}],
     )
     assert parsed.boundary_after == "paragraph"
     assert parsed.spans[0].speaker_id == "alice"
@@ -72,7 +80,9 @@ def test_whole_markup_preview_apply_preserves_text_speaker_and_event(case):
     assert "Softly" not in preview["preview"]["parts"][0]["input"]
     with services["database"].immediate_session() as session:
         applied = apply_speech_selection(
-            services, session, case["session_id"],
+            services,
+            session,
+            case["session_id"],
             {**request, "expected_preview_revision": preview["preview_revision"]},
         )
         saved = session.get(m.PerformancePlan, applied["performance_plan"]["id"])
@@ -97,30 +107,30 @@ def _adopted_modern_markup_setup(case):
     }
     with services["database"].session() as session:
         save_generation_controls(
-            session, case["session_id"], expected_revision=0,
+            session,
+            case["session_id"],
+            expected_revision=0,
             characters=[{"id": "alice", "display_name": "Alice"}],
         )
         segment = plan_blocks.block_by_id(session, segment_id)
         segment.text = text
-        segment.speech_plan_json = {
-            "speech_xml": f'<segment id="{segment_id}">{text}</segment>'
-        }
+        segment.speech_plan_json = {"speech_xml": f'<segment id="{segment_id}">{text}</segment>'}
         segment.source_segment_ids_json = source_ids
         segment.speech_block_provenance_json = provenance
         expected_segment_revision = segment.revision
 
     source_markup = (
         f'<segment id="{segment_id}" boundary_after="paragraph">'
-        '<ins>Read warmly</ins>'
+        "<ins>Read warmly</ins>"
         '<speaker ref="alice">The clock '
-        '<span><ins>Emphasize this</ins>stopped.</span></speaker>'
+        "<span><ins>Emphasize this</ins>stopped.</span></speaker>"
         '<event kind="pause" duration_ms="100"/>'
-        '</segment>'
+        "</segment>"
     )
     other_markup = (
         f'<segment id="{other_segment_id}" boundary_after="scene">'
-        'Yet <ins>Preserve this direction</ins>this defeat would be temporary.'
-        '</segment>'
+        "Yet <ins>Preserve this direction</ins>this defeat would be temporary."
+        "</segment>"
     )
     plan = create(case, annotation_format="xml")
     response = case["post"](
@@ -148,7 +158,8 @@ def _adopted_modern_markup_setup(case):
 
 @pytest.mark.parametrize("root_instruction", ["Read coolly", None])
 def test_root_instruction_update_and_clear_preserve_adopted_markup_and_provenance(
-    case, root_instruction,
+    case,
+    root_instruction,
 ):
     prepared = _adopted_modern_markup_setup(case)
     services = case["services"]
@@ -163,7 +174,10 @@ def test_root_instruction_update_and_clear_preserve_adopted_markup_and_provenanc
     }
     with services["database"].session() as session:
         context = get_speech_selection_context(
-            services, session, case["session_id"], context_request,
+            services,
+            session,
+            case["session_id"],
+            context_request,
         )
     assert context["speech_xml"]
     assert {row["id"] for row in context["inherited"]["characters"]} == {"alice"}
@@ -189,13 +203,18 @@ def test_root_instruction_update_and_clear_preserve_adopted_markup_and_provenanc
             prepared["other_segment_id"]
         ]
         preview = preview_speech_selection(
-            services, session, case["session_id"], request,
+            services,
+            session,
+            case["session_id"],
+            request,
         )
 
     assert preview["selection"] == {"start": 0, "end": len(text), "text": text}
     parsed = parse_speech_markup(
-        preview["speech_xml"], expected_segment_id=segment_id,
-        expected_text=text, characters=[{"id": "alice", "display_name": "Alice"}],
+        preview["speech_xml"],
+        expected_segment_id=segment_id,
+        expected_text=text,
+        characters=[{"id": "alice", "display_name": "Alice"}],
     )
     assert parsed.segment_id == segment_id
     assert parsed.transcript == text
@@ -224,7 +243,9 @@ def test_root_instruction_update_and_clear_preserve_adopted_markup_and_provenanc
 
     with services["database"].immediate_session() as session:
         applied = apply_speech_selection(
-            services, session, case["session_id"],
+            services,
+            session,
+            case["session_id"],
             {**request, "expected_preview_revision": preview["preview_revision"]},
         )
         saved_plan = session.get(m.PerformancePlan, applied["performance_plan"]["id"])
@@ -242,14 +263,17 @@ def test_root_instruction_update_and_clear_preserve_adopted_markup_and_provenanc
     assert applied["speech_xml"] == parsed.xml
 
 
-@pytest.mark.parametrize("change", [
-    lambda xml, sid: xml.replace("A 👋", "Changed 👋"),
-    lambda xml, sid: xml.replace(f'id="{sid}"', 'id="other"', 1),
-    lambda xml, sid: '<!DOCTYPE segment>' + xml,
-    lambda xml, sid: xml.replace("<narrator>", "<unknown>"),
-    lambda xml, sid: xml.replace('ref="alice"', 'ref="unknown"'),
-    lambda xml, sid: xml.replace('boundary_after="paragraph"', 'boundary_after="scene"'),
-])
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda xml, sid: xml.replace("A 👋", "Changed 👋"),
+        lambda xml, sid: xml.replace(f'id="{sid}"', 'id="other"', 1),
+        lambda xml, sid: "<!DOCTYPE segment>" + xml,
+        lambda xml, sid: xml.replace("<narrator>", "<unknown>"),
+        lambda xml, sid: xml.replace('ref="alice"', 'ref="unknown"'),
+        lambda xml, sid: xml.replace('boundary_after="paragraph"', 'boundary_after="scene"'),
+    ],
+)
 def test_invalid_whole_markup_rejected_without_new_plan(case, change):
     request, _text = _setup(case)
     request["speech_xml"] = change(request["speech_xml"], request["segment_id"])
@@ -258,7 +282,9 @@ def test_invalid_whole_markup_rejected_without_new_plan(case, change):
             preview_speech_selection(case["services"], session, case["session_id"], request)
         with pytest.raises(ValueError):
             apply_speech_selection(
-                case["services"], session, case["session_id"],
+                case["services"],
+                session,
+                case["session_id"],
                 {**request, "expected_preview_revision": "0" * 64},
             )
         assert session.scalar(select(m.PerformancePlan.id)) is None
@@ -271,11 +297,18 @@ def test_whole_markup_rejects_partial_range_and_patch_combination(case):
     with case["services"]["database"].session() as session:
         with pytest.raises(ValueError, match="complete speech block"):
             preview_speech_selection(
-                case["services"], session, case["session_id"], {**request, "end": 2},
+                case["services"],
+                session,
+                case["session_id"],
+                {**request, "end": 2},
             )
-    for patch in ({"speaker": "narrator"}, {"voice": None},
-                  {"delivery": {"emotion": "sad"}}, {"character_id": None},
-                  {"voice_category": None}):
+    for patch in (
+        {"speaker": "narrator"},
+        {"voice": None},
+        {"delivery": {"emotion": "sad"}},
+        {"character_id": None},
+        {"voice_category": None},
+    ):
         with pytest.raises(ValueError, match="cannot be combined"):
             SpeechSelectionRequest.model_validate({**request, **patch})
 
@@ -287,22 +320,33 @@ def test_whole_markup_stale_controls_and_locked_adoption_still_guarded(case):
         preview = preview_speech_selection(services, session, case["session_id"], request)
     with services["database"].session() as session:
         save_generation_controls(
-            session, case["session_id"], expected_revision=1,
+            session,
+            case["session_id"],
+            expected_revision=1,
             characters=[{"id": "alice", "display_name": "Alice", "notes": "changed"}],
         )
     with services["database"].session() as session:
         with pytest.raises(RevisionConflict, match="stale"):
             apply_speech_selection(
-                services, session, case["session_id"],
+                services,
+                session,
+                case["session_id"],
                 {**request, "expected_preview_revision": preview["preview_revision"]},
             )
     plan = create(case, annotation_format="xml")
     response = case["post"](
         "/" + plan["id"],
-        {"expected_version": plan["version"], "items": [{
-            "segment_id": request["segment_id"],
-            "speech_xml": request["speech_xml"], "locked": True,
-        }]}, method="patch",
+        {
+            "expected_version": plan["version"],
+            "items": [
+                {
+                    "segment_id": request["segment_id"],
+                    "speech_xml": request["speech_xml"],
+                    "locked": True,
+                }
+            ],
+        },
+        method="patch",
     )
     assert response.status_code == 200, response.get_json()
     adopt(case, response.get_json())
@@ -311,14 +355,21 @@ def test_whole_markup_stale_controls_and_locked_adoption_still_guarded(case):
     with services["database"].session() as session:
         with pytest.raises(RevisionConflict, match="unlock"):
             apply_speech_selection(
-                services, session, case["session_id"],
+                services,
+                session,
+                case["session_id"],
                 {**request, "expected_preview_revision": locked_preview["preview_revision"]},
             )
     with services["database"].immediate_session() as session:
         applied = apply_speech_selection(
-            services, session, case["session_id"],
-            {**request, "unlock_locked": True,
-             "expected_preview_revision": locked_preview["preview_revision"]},
+            services,
+            session,
+            case["session_id"],
+            {
+                **request,
+                "unlock_locked": True,
+                "expected_preview_revision": locked_preview["preview_revision"],
+            },
         )
     assert applied["adopted"]["status"] == "adopted"
 

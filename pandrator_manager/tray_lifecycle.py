@@ -19,7 +19,6 @@ def _tray_instance_path(layout: WorkspaceLayout) -> Path:
     return layout.state / "tray.pid"
 
 
-
 def _command_is_workspace_tray(layout: WorkspaceLayout, command: list[str]) -> bool:
     normalized = [str(argument).casefold() for argument in command]
     workspace = str(layout.workspace).casefold()
@@ -73,10 +72,7 @@ def _inspect_tray_process(
     except (OSError, psutil.Error) as error:
         return None, f"The tray process identity could not be inspected: {error}", False
 
-    if (
-        expected_create_time is not None
-        and abs(actual_create_time - expected_create_time) > 1e-3
-    ):
+    if expected_create_time is not None and abs(actual_create_time - expected_create_time) > 1e-3:
         return None, "The tray process identity no longer matches.", False
     if not _command_is_workspace_tray(layout, command):
         return None, "The tray process command no longer matches this workspace.", False
@@ -145,11 +141,7 @@ def _starter(process: psutil.Process) -> list[psutil.Process]:
 
     try:
         parent = process.parent()
-        if (
-            parent is not None
-            and parent.pid != os.getpid()
-            and parent.exe() == process.exe()
-        ):
+        if parent is not None and parent.pid != os.getpid() and parent.exe() == process.exe():
             return [parent]
     except (OSError, psutil.Error):
         pass
@@ -205,7 +197,6 @@ def stop_tray_background(
     return True, ""
 
 
-
 def _claim_tray_instance(layout: WorkspaceLayout) -> Path | None:
     layout.state.mkdir(parents=True, exist_ok=True)
     path = _tray_instance_path(layout)
@@ -221,11 +212,7 @@ def _claim_tray_instance(layout: WorkspaceLayout) -> Path | None:
             try:
                 raw_identity = path.read_text(encoding="ascii").strip()
                 decoded = json.loads(raw_identity)
-                pid = (
-                    int(decoded["pid"])
-                    if isinstance(decoded, dict)
-                    else int(decoded)
-                )
+                pid = int(decoded["pid"]) if isinstance(decoded, dict) else int(decoded)
             except (KeyError, OSError, TypeError, ValueError, json.JSONDecodeError):
                 pid = 0
             if pid > 0 and psutil.pid_exists(pid):

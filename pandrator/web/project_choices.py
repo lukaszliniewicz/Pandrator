@@ -170,8 +170,7 @@ def _is_kept(
 
     def same(section: str) -> bool:
         return any(
-            _same(section, key, item, held)
-            for held in _held(section, key, path, resolved[section])
+            _same(section, key, item, held) for held in _held(section, key, path, resolved[section])
         )
 
     sections = [section for section in resolved if section != "rvc" or key != "model"]
@@ -268,9 +267,7 @@ def require_kept_choices(
     return [voice for voice in voices if voice[1:] not in known]
 
 
-def require_same_choices(
-    section: str, held: Mapping[str, Any], values: Mapping[str, Any]
-) -> None:
+def require_same_choices(section: str, held: Mapping[str, Any], values: Mapping[str, Any]) -> None:
     """Refuse values that name another service or model than the project has."""
     if refused := refused_choices(values, {section: held})[0]:
         raise ProjectChoiceDenied(SERVICES_STAY, refused)

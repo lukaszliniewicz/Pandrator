@@ -108,7 +108,10 @@ def test_generation_allowlist_projects_all_current_pinned_packages_as_offline_ge
     assert len(generation) == 30
     assert all(package.task == "gen" for package in generation)
     assert all(package.mode == "offline" and package.role == "model" for package in generation)
-    assert all(len(package.sha256) == len(package.files) == len(package.download_files) for package in generation)
+    assert all(
+        len(package.sha256) == len(package.files) == len(package.download_files)
+        for package in generation
+    )
     assert all(len(package.revision) == 40 and package.repository for package in generation)
     assert not any("liveavatar" in package.id.casefold() for package in generation)
 
@@ -149,9 +152,7 @@ def test_generation_options_and_unambiguous_config_paths():
     }
     for package_id, model_path in expected_ace_paths.items():
         package = MODEL_PACKAGES[package_id]
-        assert package.load_options == {
-            "ace_step.dit_model_path": model_path
-        }
+        assert package.load_options == {"ace_step.dit_model_path": model_path}
         assert package.session_options is None
 
     for package_id in EXPECTED_GENERATION_IDS["minimax_music3"]:
@@ -354,7 +355,9 @@ def _minimax_inventory(package_id: str = "minimax_music3_q4_0") -> dict[str, obj
 def _inventory_for_package(package_id: str) -> dict[str, object]:
     payload = load_audio_cpp_inventory()
     package = copy.deepcopy(next(row for row in payload["packages"] if row["id"] == package_id))
-    family = copy.deepcopy(next(row for row in payload["families"] if row["id"] == package["family"]))
+    family = copy.deepcopy(
+        next(row for row in payload["families"] if row["id"] == package["family"])
+    )
     return {
         "runtime_version": payload.get("runtime_version"),
         "source_url": payload.get("source_url"),
@@ -376,7 +379,9 @@ def _replace_manifest_path(package: dict[str, object], old: str, new: str) -> No
 
 def _remove_manifest_path(package: dict[str, object], path: str) -> None:
     weight_manifest = package["weight_manifest"]
-    weight_manifest["files"] = [entry for entry in weight_manifest["files"] if entry["path"] != path]
+    weight_manifest["files"] = [
+        entry for entry in weight_manifest["files"] if entry["path"] != path
+    ]
     package["files"] = [entry["path"] for entry in weight_manifest["files"]]
 
 
@@ -423,7 +428,9 @@ def test_minimax_music3_rejects_incomplete_or_unpinned_layouts(tmp_path, mutatio
     elif mutation == "missing_gguf":
         _remove_manifest_path(package, "vocoder.gguf")
     elif mutation == "wrong_decoder_variant":
-        _replace_manifest_path(package, "rvq_depth_decoder_q8_0.gguf", "rvq_depth_decoder_bf16.gguf")
+        _replace_manifest_path(
+            package, "rvq_depth_decoder_q8_0.gguf", "rvq_depth_decoder_bf16.gguf"
+        )
     elif mutation == "missing_config":
         _remove_manifest_path(package, "config/condition_encoder.json")
     elif mutation == "unknown_variant_id":

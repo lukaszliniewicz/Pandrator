@@ -24,8 +24,7 @@ def upgrade() -> None:
             sa.PrimaryKeyConstraint("id"),
         )
     indexes = {
-        index["name"]
-        for index in sa.inspect(connection).get_indexes("capability_snapshots")
+        index["name"] for index in sa.inspect(connection).get_indexes("capability_snapshots")
     }
     if "ix_capability_snapshots_created_at" not in indexes:
         op.create_index(
@@ -39,8 +38,7 @@ def downgrade() -> None:
     connection = op.get_bind()
     if "capability_snapshots" in sa.inspect(connection).get_table_names():
         indexes = {
-            index["name"]
-            for index in sa.inspect(connection).get_indexes("capability_snapshots")
+            index["name"] for index in sa.inspect(connection).get_indexes("capability_snapshots")
         }
         if "ix_capability_snapshots_created_at" in indexes:
             op.drop_index(

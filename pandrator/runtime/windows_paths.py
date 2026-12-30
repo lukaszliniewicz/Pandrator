@@ -101,9 +101,7 @@ def _is_under(path: str, root: str) -> bool:
     return ntpath.normcase(path).startswith(ntpath.normcase(root).rstrip("\\") + "\\")
 
 
-def explain_long_path_error(
-    error: BaseException, root: str | os.PathLike[str]
-) -> str | None:
+def explain_long_path_error(error: BaseException, root: str | os.PathLike[str]) -> str | None:
     """A message naming the data root when the error comes from a too-long path."""
     if not long_paths_limited():
         return None
@@ -119,9 +117,7 @@ def explain_long_path_error(
         seen.add(id(current))
         steps += 1
         if isinstance(current, OSError):
-            refused = (
-                getattr(current, "winerror", None) == _ERROR_FILENAME_EXCED_RANGE
-            )
+            refused = getattr(current, "winerror", None) == _ERROR_FILENAME_EXCED_RANGE
             for name in (current.filename, current.filename2):
                 if name is None:
                     continue
@@ -141,9 +137,7 @@ def explain_long_path_error(
                 else:
                     advice = _ENABLE_LONG_PATHS
                 if over_limit:
-                    detail = (
-                        f"over the Windows limit of {WINDOWS_MAX_PATH_CHARS}"
-                    )
+                    detail = f"over the Windows limit of {WINDOWS_MAX_PATH_CHARS}"
                 else:
                     detail = "which Windows refused as too long"
                 return (

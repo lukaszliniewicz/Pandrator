@@ -38,7 +38,8 @@ def test_pascal_capacity_uses_whole_passages():
             start, end = cue["speech_spans"][0]
             assert block["text"][start:end] == texts[cue["reference"] - 1]
             assert (cue["start_ms"], cue["end_ms"]) == (
-                (cue["reference"] - 1) * 4000, cue["reference"] * 4000
+                (cue["reference"] - 1) * 4000,
+                cue["reference"] * 4000,
             )
 
 
@@ -83,10 +84,12 @@ def test_oversized_passage_uses_linguistic_cuts_and_shared_window():
 def test_reviewed_variant_uses_the_same_whole_reference_groups():
     texts = ["Long display wording " * 4, "More display wording " * 4, "Closing display wording."]
     speech = ["a" * 59 + ".", "b" * 59 + ".", "c" * 59 + "."]
-    speech_srt = passage_srt([
-        {"text": text, "start_ms": i * 4000, "end_ms": (i + 1) * 4000}
-        for i, text in enumerate(speech)
-    ])
+    speech_srt = passage_srt(
+        [
+            {"text": text, "start_ms": i * 4000, "end_ms": (i + 1) * 4000}
+            for i, text in enumerate(speech)
+        ]
+    )
     blocks = plan(texts, cap=100, speech_srt_content=speech_srt)
     assert [block["text"] for block in blocks] == [text.strip() for text in texts]
     assert [block["_optimized_text"] for block in blocks] == speech
@@ -114,9 +117,7 @@ def test_unnatural_source_seam_uses_natural_chunks_in_shared_window():
 def test_unnatural_source_seam_packs_whole_captions_at_their_edges():
     blocks = plan(["a" * 60, "b" * 60], cap=100)
     assert [block["text"] for block in blocks] == ["a" * 60, "b" * 60]
-    assert all(
-        "timing_forced_fragment" in block["provenance"]["risk_flags"] for block in blocks
-    )
+    assert all("timing_forced_fragment" in block["provenance"]["risk_flags"] for block in blocks)
 
 
 @pytest.mark.parametrize(
@@ -127,20 +128,14 @@ def test_unnatural_source_seam_packs_whole_captions_at_their_edges():
         ("en", "we went down to the market early in the morning", 8),
     ],
 )
-def test_unpunctuated_captions_produce_forced_whole_caption_blocks(
-    language, text, count
-):
+def test_unpunctuated_captions_produce_forced_whole_caption_blocks(language, text, count):
     blocks = plan([text] * count, cap=220, target_language=language)
     assert len(blocks) == 2
-    assert [ref for block in blocks for ref in block["subtitles"]] == list(
-        range(1, count + 1)
-    )
+    assert [ref for block in blocks for ref in block["subtitles"]] == list(range(1, count + 1))
     separator = "" if language in {"zh-cn", "ja"} else " "
     assert separator.join(block["text"] for block in blocks) == separator.join([text] * count)
     assert all(len(block["text"]) <= 220 for block in blocks)
-    assert all(
-        "timing_forced_fragment" in block["provenance"]["risk_flags"] for block in blocks
-    )
+    assert all("timing_forced_fragment" in block["provenance"]["risk_flags"] for block in blocks)
 
 
 def test_one_caption_longer_than_the_cap_still_names_its_number():
@@ -189,13 +184,18 @@ def test_forced_blocks_keep_only_their_own_formation_events():
 def test_whole_passages_still_obey_merge_threshold(gap, count):
     # Legacy packing behavior: passage-first planning (the default) never
     # merges whole passages, so this threshold test pins the legacy mode.
-    content = passage_srt([
-        {"text": "First thought.", "start_ms": 0, "end_ms": 4000},
-        {"text": "Next thought.", "start_ms": 4000 + gap, "end_ms": 8000 + gap},
-    ])
+    content = passage_srt(
+        [
+            {"text": "First thought.", "start_ms": 0, "end_ms": 4000},
+            {"text": "Next thought.", "start_ms": 4000 + gap, "end_ms": 8000 + gap},
+        ]
+    )
     blocks = create_speech_blocks(
-        content, max_chars=300, merge_threshold=1500,
-        max_internal_gap_ms=1800, preserve_source_boundaries=True,
+        content,
+        max_chars=300,
+        merge_threshold=1500,
+        max_internal_gap_ms=1800,
+        preserve_source_boundaries=True,
         generation_mode="legacy",
     )
     assert len(blocks) == count

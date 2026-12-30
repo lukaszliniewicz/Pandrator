@@ -68,9 +68,7 @@ def test_draft_resegment_then_adopt_keeps_text_lineage_and_historical_plan(case)
     )
     assert adopted.status_code == 201, adopted.get_json()
     assert not adopted.get_json()["is_draft"]
-    assert [row.text for row in rows(case, case["revision_id"])] == [
-        row.text for row in before
-    ]
+    assert [row.text for row in rows(case, case["revision_id"])] == [row.text for row in before]
 
 
 def test_draft_rejects_same_revision_text_change(case):
@@ -112,9 +110,7 @@ def test_invalid_resegmentation_is_rejected(case, changes):
     }
     changes = dict(changes)
     if "segment_ids" in changes:
-        changes["segment_ids"] = [
-            case["segment_ids"][index] for index in changes["segment_ids"]
-        ]
+        changes["segment_ids"] = [case["segment_ids"][index] for index in changes["segment_ids"]]
     operation.update(changes)
     response = topology(case, case["revision_id"], **operation)
     assert response.status_code == 422, response.get_json()
@@ -128,9 +124,7 @@ def test_split_merge_preserves_narration_dialogue_delivery_and_boundary(case):
         row.speech_plan_json = {
             "speech_xml": f'<segment id="{sid}" boundary_after="paragraph"><dialogue><em>sad</em>The request</dialogue><narrator> was rejected.</narrator></segment>'
         }
-    response = topology(
-        case, case["revision_id"], action="split", segment_id=sid, cursor=11
-    )
+    response = topology(case, case["revision_id"], action="split", segment_id=sid, cursor=11)
     assert response.status_code == 201, response.get_json()
     split = response.get_json()
     parts = rows(case, split["plan_revision_id"])
@@ -143,9 +137,7 @@ def test_split_merge_preserves_narration_dialogue_delivery_and_boundary(case):
         for row in parts[:2]
     ]
     assert parsed[0].boundary_after == "continuation"
-    assert (
-        parsed[0].spans[0].dialogue and parsed[0].spans[0].delivery["emotion"] == "sad"
-    )
+    assert parsed[0].spans[0].dialogue and parsed[0].spans[0].delivery["emotion"] == "sad"
     assert parsed[1].spans[0].narrator and parsed[1].boundary_after == "paragraph"
     merged = topology(
         case,
@@ -163,9 +155,7 @@ def test_split_merge_preserves_narration_dialogue_delivery_and_boundary(case):
         expected_text=row.text,
     )
     assert parsed.boundary_after == "paragraph"
-    assert any(
-        span.dialogue and span.delivery["emotion"] == "sad" for span in parsed.spans
-    )
+    assert any(span.dialogue and span.delivery["emotion"] == "sad" for span in parsed.spans)
     assert any(span.narrator for span in parsed.spans)
 
 
@@ -183,8 +173,7 @@ def test_copy_performance_retains_only_unchanged_descendants(case):
     copied = create(case, copy_from_id=plan["id"])
     assert copied["locked_count"] == 1
     assert (
-        copied["items"][-1]["annotation"]["delivery"]["instruction"]
-        == "Mark a restrained contrast"
+        copied["items"][-1]["annotation"]["delivery"]["instruction"] == "Mark a restrained contrast"
     )
     assert copied["items"][0]["annotation"] is None
 
@@ -240,9 +229,7 @@ def test_split_refuses_to_drop_event_in_trimmed_whitespace(case):
         row.speech_plan_json = {
             "speech_xml": f'<segment id="{sid}">The request<event kind="sigh"/> was rejected.</segment>'
         }
-    response = topology(
-        case, case["revision_id"], action="split", segment_id=sid, cursor=11
-    )
+    response = topology(case, case["revision_id"], action="split", segment_id=sid, cursor=11)
     assert response.status_code == 422, response.get_json()
     assert "vocal event" in str(response.get_json())
 
@@ -356,9 +343,7 @@ def test_resegmentation_seams_follow_quotes_across_blocks(case):
             row = plan_blocks.block_by_id(session, identifier)
             row.text, row.optimized_text, row.speech_plan_json = text, None, {}
             row.paragraph_break_after = False
-    merged = topology(
-        case, case["revision_id"], action="resegment", segment_ids=ids, boundaries=[]
-    )
+    merged = topology(case, case["revision_id"], action="resegment", segment_ids=ids, boundaries=[])
     assert merged.status_code == 201, merged.get_json()
     assert rows(case, merged.get_json()["plan_revision_id"])[0].text == 'He said "hello" Next.'
 

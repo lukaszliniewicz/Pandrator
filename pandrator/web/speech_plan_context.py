@@ -82,18 +82,14 @@ def signatures_around_writes(
     the block ends. The writes must change nothing but those blocks.
     """
 
-    before = {
-        revision_id: _signature_inputs(session, revision_id) for revision_id in revision_ids
-    }
+    before = {revision_id: _signature_inputs(session, revision_id) for revision_id in revision_ids}
     result: dict[str, tuple[str, str]] = {}
     yield result
     if not before:
         return
     session.flush()
     for revision_id, rows in before.items():
-        written = {
-            row[0]: row for row in _signature_inputs(session, revision_id, list(block_ids))
-        }
+        written = {row[0]: row for row in _signature_inputs(session, revision_id, list(block_ids))}
         result[revision_id] = (
             _revision_signature(rows),
             _revision_signature([written.get(row[0], row) for row in rows]),
@@ -130,32 +126,58 @@ def legacy_plan_signature_parts(session, revision_id: str) -> tuple[str, dict[st
     columns = [getattr(m.GenerationSegment, key) for key in SIGNATURE_FIELDS]
     reference = m.ProjectSpeechReference
     rows = session.execute(
-        select(*columns, m.GenerationSegment.id, reference.session_id,
-               reference.selector_json, reference.selector_hash, reference.binding_json,
-               reference.input_artifact_id, reference.input_content_hash, reference.revision)
-        .join(m.GenerationPlanRevision, m.GenerationPlanRevision.id == m.GenerationSegment.plan_revision_id)
+        select(
+            *columns,
+            m.GenerationSegment.id,
+            reference.session_id,
+            reference.selector_json,
+            reference.selector_hash,
+            reference.binding_json,
+            reference.input_artifact_id,
+            reference.input_content_hash,
+            reference.revision,
+        )
+        .join(
+            m.GenerationPlanRevision,
+            m.GenerationPlanRevision.id == m.GenerationSegment.plan_revision_id,
+        )
         .join(m.GenerationPlan, m.GenerationPlan.id == m.GenerationPlanRevision.plan_id)
-        .outerjoin(reference, and_(
-            reference.session_id == m.GenerationPlan.session_id,
-            reference.slot_key == literal("segment:") + m.GenerationSegment.id,
-        ))
+        .outerjoin(
+            reference,
+            and_(
+                reference.session_id == m.GenerationPlan.session_id,
+                reference.slot_key == literal("segment:") + m.GenerationSegment.id,
+            ),
+        )
         .where(m.GenerationSegment.plan_revision_id == revision_id)
         .order_by(m.GenerationSegment.ordinal)
     )
     values, owners, blocks = [], {}, {}
     for row in rows:
-        payload: dict[str, Any] = dict(zip(SIGNATURE_FIELDS, row[:len(SIGNATURE_FIELDS)], strict=True))
-        identifier, session_id, selector, selector_hash, binding, artifact_id, digest, version = row[len(SIGNATURE_FIELDS):]
+        payload: dict[str, Any] = dict(
+            zip(SIGNATURE_FIELDS, row[: len(SIGNATURE_FIELDS)], strict=True)
+        )
+        identifier, session_id, selector, selector_hash, binding, artifact_id, digest, version = (
+            row[len(SIGNATURE_FIELDS) :]
+        )
         if session_id is not None:
             if session_id not in owners:
                 project = session_project(session, session_id)
                 owners[session_id] = SpeechInputOwner(project.workspace_id, project.id, session_id)
             stored = StoredProjectSpeechReference(
-                owner=owners[session_id], slot_key=f"segment:{identifier}",
-                selector=selector, selector_hash=selector_hash, binding=binding,
-                pin=None if artifact_id is None and digest is None else {
-                    "version": 1, "artifact_id": artifact_id, "content_hash": digest,
-                }, revision=version,
+                owner=owners[session_id],
+                slot_key=f"segment:{identifier}",
+                selector=selector,
+                selector_hash=selector_hash,
+                binding=binding,
+                pin=None
+                if artifact_id is None and digest is None
+                else {
+                    "version": 1,
+                    "artifact_id": artifact_id,
+                    "content_hash": digest,
+                },
+                revision=version,
             )
             payload["_speech_reference"] = segment_speech_reference_identity(stored)
             # Library FK deletion does not edit the authored project choice.
@@ -246,10 +268,13 @@ def _signature_inputs(
     statement = (
         select(*columns)
         .join(m.GenerationPlan, m.GenerationPlan.id == m.GenerationSegment.plan_id)
-        .outerjoin(reference, and_(
-            reference.session_id == m.GenerationPlan.session_id,
-            reference.slot_key == literal("segment:") + m.GenerationSegment.id,
-        ))
+        .outerjoin(
+            reference,
+            and_(
+                reference.session_id == m.GenerationPlan.session_id,
+                reference.slot_key == literal("segment:") + m.GenerationSegment.id,
+            ),
+        )
         .where(m.GenerationSegment.plan_revision_id == revision_id)
         .order_by(m.GenerationSegment.ordinal)
     )
@@ -259,14 +284,23 @@ def _signature_inputs(
             return []
         statement = statement.where(m.GenerationSegment.id.in_(ids))
     owners: dict[str, SpeechInputOwner] = {}
-    holders: list[
-        tuple[str, int, bool, str | None, str | None, tuple[str, ...] | None]
-    ] = []
+    holders: list[tuple[str, int, bool, str | None, str | None, tuple[str, ...] | None]] = []
     hashes: dict[str, str] = {}
     unhashed: list[str] = []
     for (
-        block_id, ordinal, content_hash, removed, voice, voice_id, reference_session,
-        selector, selector_hash, binding, artifact_id, digest, version,
+        block_id,
+        ordinal,
+        content_hash,
+        removed,
+        voice,
+        voice_id,
+        reference_session,
+        selector,
+        selector_hash,
+        binding,
+        artifact_id,
+        digest,
+        version,
     ) in session.execute(statement):
         holder = None
         read_voice, read_voice_id = voice, voice_id
@@ -277,11 +311,19 @@ def _signature_inputs(
                     project.workspace_id, project.id, reference_session
                 )
             held = StoredProjectSpeechReference(
-                owner=owners[reference_session], slot_key=f"segment:{block_id}",
-                selector=selector, selector_hash=selector_hash, binding=binding,
-                pin=None if artifact_id is None and digest is None else {
-                    "version": 1, "artifact_id": artifact_id, "content_hash": digest,
-                }, revision=version,
+                owner=owners[reference_session],
+                slot_key=f"segment:{block_id}",
+                selector=selector,
+                selector_hash=selector_hash,
+                binding=binding,
+                pin=None
+                if artifact_id is None and digest is None
+                else {
+                    "version": 1,
+                    "artifact_id": artifact_id,
+                    "content_hash": digest,
+                },
+                revision=version,
             )
             holder = segment_speech_reference_identity(held)
             # Library FK deletion does not edit the authored project choice.
@@ -291,9 +333,7 @@ def _signature_inputs(
             unhashed.append(block_id)
         else:
             hashes[block_id] = content_hash
-        holders.append(
-            (block_id, ordinal, removed, read_voice, read_voice_id, holder)
-        )
+        holders.append((block_id, ordinal, removed, read_voice, read_voice_id, holder))
     if unhashed:
         hashes.update(_content_hashes(session, revision_id, unhashed))
     if _verifying():
@@ -301,11 +341,7 @@ def _signature_inputs(
         _verify_stored_hashes(
             session,
             revision_id,
-            {
-                block_id: digest
-                for block_id, digest in hashes.items()
-                if block_id not in computed
-            },
+            {block_id: digest for block_id, digest in hashes.items() if block_id not in computed},
         )
     return [
         (block_id, ordinal, hashes[block_id], removed, voice, voice_id, holder)
@@ -335,9 +371,7 @@ def _content_hashes(session, revision_id: str, block_ids: Any) -> dict[str, str]
     return found
 
 
-def _verify_stored_hashes(
-    session, revision_id: str, stored: dict[str, str]
-) -> None:
+def _verify_stored_hashes(session, revision_id: str, stored: dict[str, str]) -> None:
     """Fail loudly when a stored hash no longer describes its block."""
 
     if not stored:
@@ -347,17 +381,18 @@ def _verify_stored_hashes(
         block_id for block_id, digest in stored.items() if computed.get(block_id) != digest
     )
     if stale:
-        raise AssertionError(
-            "Stored block content hashes are stale: " + ", ".join(stale)
-        )
+        raise AssertionError("Stored block content hashes are stale: " + ", ".join(stale))
 
 
 def semantic_context_unit(item) -> dict[str, Any]:
     """One block's share of the semantic context, as its row gives it."""
 
     return {
-        "id": item.id, "text": item.text, "speaker": item.speaker or "",
-        "language": item.language or "", "node_kind": item.node_kind,
+        "id": item.id,
+        "text": item.text,
+        "speaker": item.speaker or "",
+        "language": item.language or "",
+        "node_kind": item.node_kind,
         "section_id": str((item.speech_block_provenance_json or {}).get("section_id") or ""),
     }
 
@@ -412,9 +447,7 @@ def window_blocks(
     """
 
     blocks = m.GenerationSegment
-    base = select(blocks).where(
-        blocks.plan_revision_id == revision_id, blocks.removed.is_(False)
-    )
+    base = select(blocks).where(blocks.plan_revision_id == revision_id, blocks.removed.is_(False))
     ids = list(dict.fromkeys(str(value) for value in block_ids))
     if not ids:
         return []
@@ -426,9 +459,7 @@ def window_blocks(
     high = max(row.ordinal for row in targets)
     if high - low < 4 * len(targets) + 32:
         if high - low > 1:
-            for other in session.scalars(
-                base.where(blocks.ordinal > low, blocks.ordinal < high)
-            ):
+            for other in session.scalars(base.where(blocks.ordinal > low, blocks.ordinal < high)):
                 found.setdefault(other.id, other)
         ends = [(low, high)]
     else:
@@ -436,16 +467,12 @@ def window_blocks(
     for first, last in ends:
         if before > 0:
             for other in session.scalars(
-                base.where(blocks.ordinal < first)
-                .order_by(blocks.ordinal.desc())
-                .limit(before)
+                base.where(blocks.ordinal < first).order_by(blocks.ordinal.desc()).limit(before)
             ):
                 found.setdefault(other.id, other)
         if after > 0:
             for other in session.scalars(
-                base.where(blocks.ordinal > last)
-                .order_by(blocks.ordinal)
-                .limit(after)
+                base.where(blocks.ordinal > last).order_by(blocks.ordinal).limit(after)
             ):
                 found.setdefault(other.id, other)
     return sorted(found.values(), key=lambda row: row.ordinal)
@@ -474,7 +501,10 @@ def semantic_context_units(
             semantic_context_unit(item)
             for item in session.scalars(
                 select(m.GenerationSegment)
-                .where(m.GenerationSegment.plan_revision_id == revision_id, m.GenerationSegment.removed.is_(False))
+                .where(
+                    m.GenerationSegment.plan_revision_id == revision_id,
+                    m.GenerationSegment.removed.is_(False),
+                )
                 .order_by(m.GenerationSegment.ordinal)
             )
         ]
@@ -484,7 +514,9 @@ def semantic_context_units(
     ]
 
 
-def semantic_context_window(units: list[dict[str, Any]], settings: dict[str, Any], *, target_ids: set[str] | None = None) -> dict[str, dict[str, str]]:
+def semantic_context_window(
+    units: list[dict[str, Any]], settings: dict[str, Any], *, target_ids: set[str] | None = None
+) -> dict[str, dict[str, str]]:
     """Bounded context without audio conditioning or whitespace tokenization.
 
     Each target reads at most ``before`` units immediately before it and
@@ -507,8 +539,16 @@ def semantic_context_window(units: list[dict[str, Any]], settings: dict[str, Any
 
     def boundary(left, right):
         return (
-            (left.get("language") and right.get("language") and left["language"] != right["language"])
-            or (left.get("section_id") and right.get("section_id") and left["section_id"] != right["section_id"])
+            (
+                left.get("language")
+                and right.get("language")
+                and left["language"] != right["language"]
+            )
+            or (
+                left.get("section_id")
+                and right.get("section_id")
+                and left["section_id"] != right["section_id"]
+            )
             or str(left.get("node_kind") or "").lower() in section_kinds
             or str(right.get("node_kind") or "").lower() in section_kinds
         )
@@ -560,9 +600,7 @@ def semantic_context_window(units: list[dict[str, Any]], settings: dict[str, Any
             # Omitting the unit is preferable to exposing another speaker's
             # words without the marker that makes their meaning safe.
             return ""
-        return marker + trim_graphemes(
-            text, limit - len(marker), from_end=from_end
-        )
+        return marker + trim_graphemes(text, limit - len(marker), from_end=from_end)
 
     def fit_side(items: list[str], budget: int, *, nearest_is_last: bool) -> str:
         selected: list[str] = []
@@ -577,9 +615,7 @@ def semantic_context_window(units: list[dict[str, Any]], settings: dict[str, Any
                 selected.append(item)
                 remaining -= separator + len(item)
                 continue
-            shortened = trim_context(
-                item, allowance, from_end=nearest_is_last
-            )
+            shortened = trim_context(item, allowance, from_end=nearest_is_last)
             if shortened:
                 selected.append(shortened)
             break
@@ -609,9 +645,7 @@ def semantic_context_window(units: list[dict[str, Any]], settings: dict[str, Any
             before_budget = min(len(previous_text), limit // 2)
             after_budget = min(len(following_text), limit - before_budget)
             before_budget = min(len(previous_text), limit - after_budget)
-            previous_text = fit_side(
-                list(reversed(before)), before_budget, nearest_is_last=True
-            )
+            previous_text = fit_side(list(reversed(before)), before_budget, nearest_is_last=True)
             following_text = fit_side(after, after_budget, nearest_is_last=False)
         result[str(unit["id"])] = {"before": previous_text, "after": following_text}
     return result

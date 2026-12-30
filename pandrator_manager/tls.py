@@ -75,14 +75,11 @@ def _validated_ca_bundle(path: Path) -> Path:
 
 
 def _configured_ca_keys(values: Mapping[str, str]) -> set[str]:
-    return {
-        key for key in CA_ENVIRONMENT_KEYS if str(values.get(key) or "").strip()
-    }
+    return {key for key in CA_ENVIRONMENT_KEYS if str(values.get(key) or "").strip()}
 
 
 def _windows_store_pem(
-    enum_certificates: Callable[[str], Sequence[tuple[bytes, str, object]]]
-    | None = None,
+    enum_certificates: Callable[[str], Sequence[tuple[bytes, str, object]]] | None = None,
 ) -> str:
     """Trusted, unexpired server-authentication certificates as PEM."""
 
@@ -121,23 +118,16 @@ def _windows_store_pem(
                     certificate = x509.load_der_x509_certificate(der)
             except Exception:
                 continue
-            if (
-                certificate.not_valid_before_utc > now
-                or certificate.not_valid_after_utc < now
-            ):
+            if certificate.not_valid_before_utc > now or certificate.not_valid_after_utc < now:
                 continue
             seen.add(der)
-            blocks.append(
-                certificate.public_bytes(serialization.Encoding.PEM).decode("ascii")
-            )
+            blocks.append(certificate.public_bytes(serialization.Encoding.PEM).decode("ascii"))
     return "".join(blocks)
 
 
 def _atomic_write_bundle(target: Path, payload: str) -> None:
     target.parent.mkdir(parents=True, exist_ok=True)
-    descriptor, temporary = tempfile.mkstemp(
-        prefix=".ca-bundle.", suffix=".tmp", dir=target.parent
-    )
+    descriptor, temporary = tempfile.mkstemp(prefix=".ca-bundle.", suffix=".tmp", dir=target.parent)
     try:
         with os.fdopen(descriptor, "w", encoding="ascii", newline="\n") as handle:
             handle.write(payload)
@@ -160,8 +150,7 @@ def refresh_ca_bundle(
     environment: Mapping[str, str] | None = None,
     force: bool = False,
     now: float | None = None,
-    enum_certificates: Callable[[str], Sequence[tuple[bytes, str, object]]]
-    | None = None,
+    enum_certificates: Callable[[str], Sequence[tuple[bytes, str, object]]] | None = None,
 ) -> CABundleSelection | None:
     """Merge the Windows trust store with certifi into one file in ``state``.
 
@@ -181,10 +170,7 @@ def refresh_ca_bundle(
     if not force:
         try:
             resolved = target.resolve(strict=False)
-            fresh = (
-                resolved.is_file()
-                and moment - resolved.stat().st_mtime < STORE_RENEWAL_SECONDS
-            )
+            fresh = resolved.is_file() and moment - resolved.stat().st_mtime < STORE_RENEWAL_SECONDS
             cached = _validated_ca_bundle(resolved) if fresh else None
         except (OSError, ssl.SSLError):
             cached = None
@@ -227,9 +213,7 @@ def ca_bundle_environment(
         return {}
     values = os.environ if environment is None else environment
     selection = select_ca_bundle(values)
-    if selection.source != "windows-store" and not selection.source.startswith(
-        "environment:"
-    ):
+    if selection.source != "windows-store" and not selection.source.startswith("environment:"):
         return {}
     configured = _configured_ca_keys(values)
     return {
@@ -259,9 +243,7 @@ def select_ca_bundle(
                 f"{key} does not point to a readable, valid CA bundle.",
                 {
                     "environment_key": key,
-                    "path": str(
-                        Path(configured).expanduser().resolve(strict=False)
-                    ),
+                    "path": str(Path(configured).expanduser().resolve(strict=False)),
                     "error_type": type(error).__name__,
                 },
                 409,

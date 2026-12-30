@@ -84,19 +84,13 @@ class RepairHistoryDeletionTests(unittest.TestCase):
         self.assertTrue(shared_path.is_file())
         self.service.delete_run(self.fixture.run_id)
         with self.database.session() as session:
-            self.assertEqual(
-                [independent_id], list(session.scalars(select(GenerationRun.id)))
-            )
+            self.assertEqual([independent_id], list(session.scalars(select(GenerationRun.id))))
             self.assertIsNone(session.get(GenerationRun, task_id))
             self.assertIsNotNone(session.get(Artifact, shared_artifact_id))
-            self.assertEqual(
-                shared_artifact_id, session.get(AudioTake, retained_id).artifact_id
-            )
+            self.assertEqual(shared_artifact_id, session.get(AudioTake, retained_id).artifact_id)
             self.assertFalse(
                 session.scalar(
-                    select(AudioTake.id).where(
-                        AudioTake.generation_run_id.in_(family_ids)
-                    )
+                    select(AudioTake.id).where(AudioTake.generation_run_id.in_(family_ids))
                 )
             )
         self.assertTrue(shared_path.is_file())
@@ -146,22 +140,14 @@ class RepairHistoryDeletionTests(unittest.TestCase):
                 )
                 bind_usage_ownership(session, event)
                 session.add(event)
-        rows = {
-            item["id"]: item for item in self.service.list_runs(self.fixture.record.id)
-        }
+        rows = {item["id"]: item for item in self.service.list_runs(self.fixture.record.id)}
         root = rows[self.fixture.run_id]
         self.assertEqual(self.fixture.revision_id, root["plan_revision_id"])
-        self.assertEqual(
-            self.result_run_id, root["timing_repair"]["result_generation_run_id"]
-        )
+        self.assertEqual(self.result_run_id, root["timing_repair"]["result_generation_run_id"])
         self.assertEqual(2, root["timing_repair"]["applied_count"])
         # The pass's own spending, and the whole logical run that contains it.
-        self.assertAlmostEqual(
-            0.2, root["timing_repair"]["usage"]["total_cost_usd"]
-        )
-        self.assertAlmostEqual(
-            1.3, root["timing_repair"]["usage_total"]["total_cost_usd"]
-        )
+        self.assertAlmostEqual(0.2, root["timing_repair"]["usage"]["total_cost_usd"])
+        self.assertAlmostEqual(1.3, root["timing_repair"]["usage_total"]["total_cost_usd"])
         self.assertEqual(3, root["timing_repair"]["usage_total"]["event_count"])
         self.assertEqual(1.0, root["usage"]["total_cost_usd"])
         self.assertTrue(rows[manual_id]["label"].startswith("Run 2:"))
@@ -172,9 +158,7 @@ class RepairHistoryDeletionTests(unittest.TestCase):
     def test_repair_phase_ends_when_parent_job_terminates(self):
         with self.database.session() as session:
             root = session.get(GenerationRun, self.fixture.run_id)
-            job_ownership = job_creation_ownership(
-                session, session_id=root.session_id
-            )
+            job_ownership = job_creation_ownership(session, session_id=root.session_id)
             job = Job(
                 kind="generation.run",
                 session_id=root.session_id,

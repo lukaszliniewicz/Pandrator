@@ -99,9 +99,7 @@ def _wait(application, operation_id: str, timeout: float = 90):
 class OperationEngineTests(unittest.TestCase):
     def test_transient_database_lock_does_not_abort_subprocess_cancellation_poll(self):
         store = mock.Mock()
-        store.cancellation_requested.side_effect = sqlite3.OperationalError(
-            "database is locked"
-        )
+        store.cancellation_requested.side_effect = sqlite3.OperationalError("database is locked")
         cancellation = _StoreCancellation(store, "operation-one")
 
         with self.assertLogs(level="WARNING"):
@@ -109,9 +107,7 @@ class OperationEngineTests(unittest.TestCase):
 
     def test_cancellation_poll_does_not_hide_other_database_errors(self):
         store = mock.Mock()
-        store.cancellation_requested.side_effect = sqlite3.OperationalError(
-            "disk I/O error"
-        )
+        store.cancellation_requested.side_effect = sqlite3.OperationalError("disk I/O error")
         cancellation = _StoreCancellation(store, "operation-one")
 
         with self.assertRaisesRegex(sqlite3.OperationalError, "disk I/O"):
@@ -141,9 +137,7 @@ class OperationEngineTests(unittest.TestCase):
         operation, created = self.application.submit_operation(
             plan_id=plan.id,
             plan_digest=plan.digest,
-            accepted_confirmations=tuple(
-                confirmation.key for confirmation in plan.confirmations
-            ),
+            accepted_confirmations=tuple(confirmation.key for confirmation in plan.confirmations),
             idempotency_key=str(uuid.uuid4()),
         )
         self.assertTrue(created)
@@ -256,14 +250,15 @@ class OperationEngineTests(unittest.TestCase):
                 try:
                     native_update(operation)
                 finally:
-                    if self.application.store.operation_tasks(operation_id)[0].state == TaskState.SUCCEEDED:
+                    if (
+                        self.application.store.operation_tasks(operation_id)[0].state
+                        == TaskState.SUCCEEDED
+                    ):
                         raise Restart()
             return native_update(operation)
 
         with (
-            mock.patch.object(
-                self.application.store, "update_operation", side_effect=interrupt
-            ),
+            mock.patch.object(self.application.store, "update_operation", side_effect=interrupt),
             self.assertRaises(Restart),
         ):
             OperationEngine(
@@ -348,9 +343,7 @@ class OperationEngineTests(unittest.TestCase):
         _commit(self.repository, "two")
         application = create_application(
             self.base / "pinned-workspace",
-            registry=_registry(
-                self.repository, source_revision=self.first_revision
-            ),
+            registry=_registry(self.repository, source_revision=self.first_revision),
         )
         engine = OperationEngine(
             application.context,
@@ -367,9 +360,7 @@ class OperationEngineTests(unittest.TestCase):
         submitted, created = application.submit_operation(
             plan_id=plan.id,
             plan_digest=plan.digest,
-            accepted_confirmations=tuple(
-                confirmation.key for confirmation in plan.confirmations
-            ),
+            accepted_confirmations=tuple(confirmation.key for confirmation in plan.confirmations),
             idempotency_key=str(uuid.uuid4()),
         )
         self.assertTrue(created)
@@ -385,9 +376,7 @@ class OperationEngineTests(unittest.TestCase):
         _commit(self.repository, "two")
         application = create_application(
             self.base / "pinned-workspace",
-            registry=_registry(
-                self.repository, source_revision=self.first_revision
-            ),
+            registry=_registry(self.repository, source_revision=self.first_revision),
         )
         plan = application.plan(
             kind=OperationKind.INSTALL,
@@ -396,9 +385,7 @@ class OperationEngineTests(unittest.TestCase):
         submitted, created = application.submit_operation(
             plan_id=plan.id,
             plan_digest=plan.digest,
-            accepted_confirmations=tuple(
-                confirmation.key for confirmation in plan.confirmations
-            ),
+            accepted_confirmations=tuple(confirmation.key for confirmation in plan.confirmations),
             idempotency_key=str(uuid.uuid4()),
         )
         self.assertTrue(created)
@@ -412,9 +399,7 @@ class OperationEngineTests(unittest.TestCase):
             prior_results={},
             cancellation=CancellationToken(),
         )
-        stage = next(
-            task for task in plan.tasks if task.kind == "stage_component"
-        )
+        stage = next(task for task in plan.tasks if task.kind == "stage_component")
         handler = FilesystemTaskHandler()
         real_reset = porcelain.reset
         with mock.patch.object(
@@ -435,17 +420,13 @@ class OperationEngineTests(unittest.TestCase):
 
         self.assertFalse(result["reused"])
         self.assertEqual(result["revision"], self.first_revision)
-        self.assertEqual(
-            (target / "marker.txt").read_text(encoding="utf-8"), "one"
-        )
+        self.assertEqual((target / "marker.txt").read_text(encoding="utf-8"), "one")
         reset.assert_called_once()
 
     def test_already_pinned_staging_is_reused_without_reset(self):
         application = create_application(
             self.base / "pinned-workspace",
-            registry=_registry(
-                self.repository, source_revision=self.first_revision
-            ),
+            registry=_registry(self.repository, source_revision=self.first_revision),
         )
         plan = application.plan(
             kind=OperationKind.INSTALL,
@@ -454,9 +435,7 @@ class OperationEngineTests(unittest.TestCase):
         submitted, created = application.submit_operation(
             plan_id=plan.id,
             plan_digest=plan.digest,
-            accepted_confirmations=tuple(
-                confirmation.key for confirmation in plan.confirmations
-            ),
+            accepted_confirmations=tuple(confirmation.key for confirmation in plan.confirmations),
             idempotency_key=str(uuid.uuid4()),
         )
         self.assertTrue(created)
@@ -470,9 +449,7 @@ class OperationEngineTests(unittest.TestCase):
             prior_results={},
             cancellation=CancellationToken(),
         )
-        stage = next(
-            task for task in plan.tasks if task.kind == "stage_component"
-        )
+        stage = next(task for task in plan.tasks if task.kind == "stage_component")
         handler = FilesystemTaskHandler()
         handler.execute(execution, stage)
 
@@ -555,7 +532,9 @@ class OperationEngineTests(unittest.TestCase):
                         "generated_runtime_files",
                         return_value={"fixture_adapter.py": content},
                     ) as generator,
-                    mock.patch.object(source_tasks_module, "_atomic_text", wraps=native_writer) as writer,
+                    mock.patch.object(
+                        source_tasks_module, "_atomic_text", wraps=native_writer
+                    ) as writer,
                 ):
                     result = handler.execute(execution, stage)
                 target = Path(result["staged_path"])
@@ -632,27 +611,34 @@ class OperationEngineTests(unittest.TestCase):
         self.assertEqual(tasks[0].error["code"], "preflight_failed")
         self.assertIsNotNone(tasks[0].started_at)
         self.assertIsNotNone(tasks[0].finished_at)
-        self.assertTrue(
-            all(task.state == TaskState.PENDING for task in tasks[1:])
-        )
-        self.assertIsNone(
-            active_component_path(self.application.context.layout, "fixture")
-        )
+        self.assertTrue(all(task.state == TaskState.PENDING for task in tasks[1:]))
+        self.assertIsNone(active_component_path(self.application.context.layout, "fixture"))
 
     def test_application_autostart_replaces_running_specs_before_restart(self):
         handler = FilesystemTaskHandler()
         supervisor = mock.Mock()
         supervisor.snapshot.return_value = [
-            mock.Mock(id="pandrator.api", component_id="pandrator", desired_running=True, process=object()),
-            mock.Mock(id="pandrator.worker", component_id="pandrator", desired_running=True, process=object()),
+            mock.Mock(
+                id="pandrator.api", component_id="pandrator", desired_running=True, process=object()
+            ),
+            mock.Mock(
+                id="pandrator.worker",
+                component_id="pandrator",
+                desired_running=True,
+                process=object(),
+            ),
         ]
         api_spec = ManagedProcessSpec(
-            service_id="pandrator.api", component_id="pandrator",
-            label="Fixture API", executable=sys.executable,
+            service_id="pandrator.api",
+            component_id="pandrator",
+            label="Fixture API",
+            executable=sys.executable,
         )
         worker_spec = ManagedProcessSpec(
-            service_id="pandrator.worker", component_id="pandrator",
-            label="Fixture worker", executable=sys.executable,
+            service_id="pandrator.worker",
+            component_id="pandrator",
+            label="Fixture worker",
+            executable=sys.executable,
             dependencies=("pandrator.api",),
         )
         previous_specs = {
@@ -750,9 +736,7 @@ class OperationEngineTests(unittest.TestCase):
 
         execution.plan.desired = {"fixture": DesiredComponentState()}
         execution.prior_results = {"fixture:stop": stopped}
-        execution.registry.driver.return_value.resolve.return_value = (
-            mock.sentinel.resolved
-        )
+        execution.registry.driver.return_value.resolve.return_value = mock.sentinel.resolved
         replacement = ManagedProcessSpec(
             service_id="fixture.service",
             component_id="fixture",
@@ -1108,10 +1092,7 @@ class OperationEngineTests(unittest.TestCase):
                         if owned_process.poll() is None:
                             owned_process.kill()
                         self.assertIsNotNone(owned_process.wait(timeout=5))
-                    if (
-                        owned_runtime is not None
-                        and owned_runtime.log_handle is not None
-                    ):
+                    if owned_runtime is not None and owned_runtime.log_handle is not None:
                         owned_runtime.log_handle.close()
                         owned_runtime.log_handle = None
 
@@ -1229,9 +1210,7 @@ class OperationEngineTests(unittest.TestCase):
 
         completed = _wait(self.application, submitted.id)
         self.assertEqual(completed.state, OperationState.CANCELLED)
-        self.assertIsNone(
-            active_component_path(self.application.context.layout, "fixture")
-        )
+        self.assertIsNone(active_component_path(self.application.context.layout, "fixture"))
 
     def _assert_interrupted_rollback_resumes(self, *, savepoint, cancelled=False, legacy=False):
         plan, submitted = self._plan_and_submit(OperationKind.INSTALL, DesiredComponentState())
@@ -1245,7 +1224,11 @@ class OperationEngineTests(unittest.TestCase):
             pass
 
         def save_operation(operation):
-            if savepoint == "terminal" and operation.state in TERMINAL_OPERATION_STATES and not stopped:
+            if (
+                savepoint == "terminal"
+                and operation.state in TERMINAL_OPERATION_STATES
+                and not stopped
+            ):
                 stopped.append("before terminal operation save")
                 raise FixtureDaemonStop()
             return native_operation_save(operation)
@@ -1267,7 +1250,11 @@ class OperationEngineTests(unittest.TestCase):
                 if cancelled:
                     store.request_cancellation(operation.id)
                     raise CancellationRequested()
-                raise ManagerError("fixture_rejected", "Keep the previous activation.", {"marker": "original cause"})
+                raise ManagerError(
+                    "fixture_rejected",
+                    "Keep the previous activation.",
+                    {"marker": "original cause"},
+                )
 
         engine = OperationEngine(
             self.application.context,
@@ -1287,7 +1274,11 @@ class OperationEngineTests(unittest.TestCase):
         self.assertIsNone(active_component_path(self.application.context.layout, "fixture"))
         before_tasks = store.operation_tasks(submitted.id)
         before_attempts = {item.task.id: item.attempt for item in before_tasks}
-        rolled_receipts = {item.task.id: item.result for item in before_tasks if item.state == TaskState.ROLLED_BACK}
+        rolled_receipts = {
+            item.task.id: item.result
+            for item in before_tasks
+            if item.state == TaskState.ROLLED_BACK
+        }
         self.assertIn(activation.id, rolled_receipts)
         if legacy:
             interrupted.recovery = {}
@@ -1311,7 +1302,9 @@ class OperationEngineTests(unittest.TestCase):
                 seen_receipts.append(dict(execution.prior_results))
                 return super().finalize(execution, succeeded=succeeded)
 
-        restarted = OperationEngine(reopened.context, reopened.store, reopened.registry, task_handler=ObservingHandler())
+        restarted = OperationEngine(
+            reopened.context, reopened.store, reopened.registry, task_handler=ObservingHandler()
+        )
         native_recover = restarted._recover_interrupted
         recovered_states: list[OperationState] = []
 
@@ -1326,7 +1319,9 @@ class OperationEngineTests(unittest.TestCase):
         restarted.shutdown(timeout=30)
         self.assertEqual(forward, [])
         self.assertEqual(recovered_states, [OperationState.ROLLING_BACK])
-        self.assertEqual(completed.state, OperationState.CANCELLED if cancelled else OperationState.FAILED)
+        self.assertEqual(
+            completed.state, OperationState.CANCELLED if cancelled else OperationState.FAILED
+        )
         self.assertEqual(completed.error_code, "cancelled" if cancelled else "fixture_rejected")
         self.assertEqual(completed.error_message, interrupted.error_message)
         self.assertEqual(completed.recovery.get("rollback_errors"), [])
@@ -1342,7 +1337,8 @@ class OperationEngineTests(unittest.TestCase):
             self.assertEqual(interrupted.recovery["rollback_cause"], expected_cause)
             self.assertIs(interrupted.recovery["rollback_cancelled"], cancelled)
         terminal_events = [
-            event for event in reopened.store.events_after(0, limit=1000)
+            event
+            for event in reopened.store.events_after(0, limit=1000)
             if event.operation_id == submitted.id
             and event.event_type == f"operation.{completed.state.value}"
         ]
@@ -1377,9 +1373,7 @@ class OperationEngineTests(unittest.TestCase):
             OperationKind.INSTALL,
             DesiredComponentState(),
         )
-        running = submitted.model_copy(
-            update={"state": OperationState.RUNNING}
-        )
+        running = submitted.model_copy(update={"state": OperationState.RUNNING})
         self.application.store.update_operation(running)
         first = self.application.store.operation_tasks(submitted.id)[0]
         self.application.store.update_operation_task(
@@ -1429,9 +1423,7 @@ class OperationEngineTests(unittest.TestCase):
         completed = _wait(self.application, submitted.id)
 
         self.assertEqual(completed.state, OperationState.SUCCEEDED)
-        self.assertIsNone(
-            active_component_path(self.application.context.layout, "fixture")
-        )
+        self.assertIsNone(active_component_path(self.application.context.layout, "fixture"))
         self.assertEqual(user_data.read_text(encoding="utf-8"), "keep")
         self.assertFalse(
             [
@@ -1468,9 +1460,7 @@ class OperationEngineTests(unittest.TestCase):
                 engine.shutdown(timeout=30)
 
         self.assertEqual(completed.state, OperationState.FAILED)
-        self.assertIsNone(
-            active_component_path(self.application.context.layout, "fixture")
-        )
+        self.assertIsNone(active_component_path(self.application.context.layout, "fixture"))
         self.assertEqual(self.application.store.configuration_revision(), 0)
         self.assertEqual(self.application.store.owned_paths(), [])
         self.assertNotIn(
@@ -1500,18 +1490,13 @@ class OperationEngineTests(unittest.TestCase):
         )
         completed = _wait(self.application, submitted.id)
         deadline = time.monotonic() + 2
-        while (
-            "cleanup_warnings" not in completed.recovery
-            and time.monotonic() < deadline
-        ):
+        while "cleanup_warnings" not in completed.recovery and time.monotonic() < deadline:
             time.sleep(0.01)
             completed = self.application.store.get_operation(submitted.id)
 
         self.assertEqual(completed.state, OperationState.SUCCEEDED)
         self.assertIn("cleanup_warnings", completed.recovery)
-        self.assertIsNotNone(
-            active_component_path(self.application.context.layout, "fixture")
-        )
+        self.assertIsNotNone(active_component_path(self.application.context.layout, "fixture"))
         self.assertEqual(self.application.store.configuration_revision(), 1)
         self.assertEqual(
             self.application.store.owned_paths()[0]["owner_id"],
@@ -1540,9 +1525,7 @@ class OperationEngineTests(unittest.TestCase):
         completed = _wait(self.application, submitted.id)
 
         self.assertEqual(completed.state, OperationState.FAILED)
-        self.assertIsNone(
-            active_component_path(self.application.context.layout, "fixture")
-        )
+        self.assertIsNone(active_component_path(self.application.context.layout, "fixture"))
         self.assertEqual(self.application.store.owned_paths(), [])
 
     def test_failed_remove_without_a_task_result_restores_operation_backup(self):

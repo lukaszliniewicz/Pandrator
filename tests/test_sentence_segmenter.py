@@ -60,7 +60,9 @@ class SentenceSegmenterTests(unittest.TestCase):
             treat_newline_as_space=True,
         )
 
-    @patch("pandrator.logic.sentence_segmenter._create_segmenter", side_effect=RuntimeError("missing"))
+    @patch(
+        "pandrator.logic.sentence_segmenter._create_segmenter", side_effect=RuntimeError("missing")
+    )
     def test_returns_none_when_runtime_is_unavailable(self, _create_segmenter):
         self.assertIsNone(sentence_segmenter.split_text("One. Two."))
         self.assertIsNone(sentence_segmenter._get_segmenter())
@@ -86,7 +88,9 @@ class SentenceSegmenterTests(unittest.TestCase):
             self.assertIsNone(sentence_segmenter._SEGMENTER_FAILED_AT)
 
     @patch("pandrator.logic.sentence_segmenter._create_segmenter")
-    def test_predict_boundaries_preserves_probabilities_and_character_indices(self, create_segmenter):
+    def test_predict_boundaries_preserves_probabilities_and_character_indices(
+        self, create_segmenter
+    ):
         segmenter = MagicMock()
         segmenter.predict_proba.return_value = [0.01, 0.8, 0.2, 0.9]
         create_segmenter.return_value = segmenter
@@ -134,10 +138,13 @@ class ScalarSentenceBoundaryContractTests(unittest.TestCase):
                 segmenter.predict_proba.return_value = result
                 actual = sentence_segmenter.predict_boundaries("A. B", threshold=0.25)
                 self.assertEqual(values, actual["probabilities"])
-                self.assertEqual([
-                    {"index": 2, "probability": 0.8},
-                    {"index": 3, "probability": 0.9},
-                ], actual["boundaries"])
+                self.assertEqual(
+                    [
+                        {"index": 2, "probability": 0.8},
+                        {"index": 3, "probability": 0.9},
+                    ],
+                    actual["boundaries"],
+                )
         create_segmenter.assert_called_once_with()
 
     @patch("pandrator.logic.sentence_segmenter._create_segmenter")
@@ -149,16 +156,19 @@ class ScalarSentenceBoundaryContractTests(unittest.TestCase):
                 segmenter.predict_proba.return_value = malformed
                 self.assertIsNone(sentence_segmenter.predict_boundaries("A."))
                 segmenter.predict_proba.return_value = [0.1, 0.8]
-                self.assertEqual([0.1, 0.8],
-                                 sentence_segmenter.predict_boundaries("A.")["probabilities"])
+                self.assertEqual(
+                    [0.1, 0.8], sentence_segmenter.predict_boundaries("A.")["probabilities"]
+                )
         self.assertIsNotNone(sentence_segmenter._get_segmenter())
         create_segmenter.assert_called_once_with()
 
     @patch("pandrator.logic.sentence_segmenter._create_segmenter")
     def test_empty_input_does_not_load_model(self, create_segmenter):
         self.assertEqual([], sentence_segmenter.split_text(""))
-        self.assertEqual({"threshold": 0.25, "probabilities": [], "boundaries": []},
-                         sentence_segmenter.predict_boundaries(""))
+        self.assertEqual(
+            {"threshold": 0.25, "probabilities": [], "boundaries": []},
+            sentence_segmenter.predict_boundaries(""),
+        )
         create_segmenter.assert_not_called()
 
 
@@ -170,7 +180,9 @@ class SentenceSegmenterCacheTests(unittest.TestCase):
             self.addCleanup(patched.stop)
         for patched in (
             patch.object(sentence_segmenter, "_ONNX_RUNTIME_IMPORT_ERROR", None),
-            patch.object(sentence_segmenter, "cached_sentence_segmenter_identity", lambda: dict(_IDENTITY)),
+            patch.object(
+                sentence_segmenter, "cached_sentence_segmenter_identity", lambda: dict(_IDENTITY)
+            ),
             patch("pandrator.logic.sentence_segmenter.metadata.version", _pipeline_version),
         ):
             patched.start()
@@ -237,7 +249,11 @@ class SentenceSegmenterCacheTests(unittest.TestCase):
                 self.segmenter.split.reset_mock()
                 self._split_through(text, self._cache(path))
                 with (
-                    patch.object(sentence_segmenter, "cached_sentence_segmenter_identity", lambda identity=identity: dict(identity)),
+                    patch.object(
+                        sentence_segmenter,
+                        "cached_sentence_segmenter_identity",
+                        lambda identity=identity: dict(identity),
+                    ),
                     patch.dict(_VERSIONS, versions),
                 ):
                     self._split_through(text, self._cache(path))

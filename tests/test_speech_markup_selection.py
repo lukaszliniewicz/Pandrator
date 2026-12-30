@@ -20,25 +20,20 @@ def _span_at(parsed, offset):
 
 def _event_signature(parsed):
     return tuple(
-        (event.offset, event.kind, event.duration_ms, event.affinity)
-        for event in parsed.events
+        (event.offset, event.kind, event.duration_ms, event.affinity) for event in parsed.events
     )
 
 
 def _root_controls(xml):
     root = ET.fromstring(xml)
-    return tuple(
-        (child.tag, child.text or "")
-        for child in root
-        if child.tag in _CONTROL_TAGS
-    )
+    return tuple((child.tag, child.text or "") for child in root if child.tag in _CONTROL_TAGS)
 
 
 def test_range_edit_preserves_unicode_text_events_and_unselected_scopes():
     text = "Hi 👩🏽‍🚀, Bob!"
     xml = (
         '<segment id="s" boundary_after="dialogue_turn">'
-        '<ins>Restrained narration</ins><em>somber</em>'
+        "<ins>Restrained narration</ins><em>somber</em>"
         '<speaker ref="alice" voice="AliceVoice"><pace>slower</pace>Hi 👩🏽‍🚀</speaker>, '
         '<event kind="pause" duration_ms="250"/>'
         '<speaker ref="bob"><cadence>contrast</cadence>Bob</speaker>!</segment>'
@@ -112,11 +107,19 @@ def test_range_edit_rejects_empty_ranges_and_unknown_characters():
 def test_character_range_edit_retains_selected_category(character_id, category):
     edited = edit_speech_markup_range(
         '<segment id="s">Hello 👋!</segment>',
-        segment_id="s", text="Hello 👋!", characters=CHARACTERS,
-        start=6, end=7, speaker="character", character_id=character_id,
+        segment_id="s",
+        text="Hello 👋!",
+        characters=CHARACTERS,
+        start=6,
+        end=7,
+        speaker="character",
+        character_id=character_id,
     )
     parsed = parse_speech_markup(
-        edited, expected_segment_id="s", expected_text="Hello 👋!", characters=CHARACTERS,
+        edited,
+        expected_segment_id="s",
+        expected_text="Hello 👋!",
+        characters=CHARACTERS,
     )
     assert parsed.transcript == "Hello 👋!"
     selected = next(span for span in parsed.spans if span.start == 6)
@@ -206,13 +209,11 @@ def test_voice_and_character_edits_preserve_root_delivery_and_events():
     ("instruction", "expected_instruction"),
     [("Lower voice", "Lower voice"), ("", "")],
 )
-def test_instruction_replacement_and_clear_mask_retained_root(
-    instruction, expected_instruction
-):
+def test_instruction_replacement_and_clear_mask_retained_root(instruction, expected_instruction):
     text = "Keep change after."
     xml = (
         '<segment id="s"><ins>Root direction</ins>'
-        "<em>calm</em><pace>slower</pace>Keep <speaker ref=\"alice\">"
+        '<em>calm</em><pace>slower</pace>Keep <speaker ref="alice">'
         "change</speaker> after.</segment>"
     )
     original = parse_speech_markup(
@@ -247,17 +248,11 @@ def test_instruction_replacement_and_clear_mask_retained_root(
     selected_speaker = next(
         element
         for element in root.iter("speaker")
-        if element.attrib.get("ref") == "alice"
-        and "change" in "".join(element.itertext())
+        if element.attrib.get("ref") == "alice" and "change" in "".join(element.itertext())
     )
-    assert any(
-        child.tag == "ins" and not (child.text or "")
-        for child in selected_speaker
-    )
+    assert any(child.tag == "ins" and not (child.text or "") for child in selected_speaker)
     if expected_instruction:
-        nested_span = next(
-            child for child in selected_speaker if child.tag == "span"
-        )
+        nested_span = next(child for child in selected_speaker if child.tag == "span")
         assert nested_span.find("ins").text == expected_instruction
     else:
         assert all(child.tag != "span" for child in selected_speaker)
@@ -287,21 +282,20 @@ def test_instruction_clear_masks_root_in_a_plain_scope():
 
     assert _root_controls(parsed.xml) == (("ins", "Root direction"),)
     assert all(
-        _span_at(parsed, offset).delivery["instruction"] == ""
-        for offset in range(start, end)
+        _span_at(parsed, offset).delivery["instruction"] == "" for offset in range(start, end)
     )
     assert _span_at(parsed, start - 1).delivery["instruction"] == "Root direction"
     root = ET.fromstring(parsed.xml)
     selected_scope = next(
-        element
-        for element in root.iter("span")
-        if "change" in "".join(element.itertext())
+        element for element in root.iter("span") if "change" in "".join(element.itertext())
     )
     mask = selected_scope.find("ins")
     assert mask is not None and not (mask.text or "")
 
 
-@pytest.mark.parametrize(("tag", "field", "root_value"), [("em", "emotion", "calm"), ("pace", "pace", "slower")])
+@pytest.mark.parametrize(
+    ("tag", "field", "root_value"), [("em", "emotion", "calm"), ("pace", "pace", "slower")]
+)
 def test_empty_noninstruction_override_masks_plain_scope_root(tag, field, root_value):
     text = "Keep change after."
     xml = f'<segment id="s"><{tag}>{root_value}</{tag}>Keep change after.</segment>'
@@ -321,16 +315,11 @@ def test_empty_noninstruction_override_masks_plain_scope_root(tag, field, root_v
     )
 
     assert _root_controls(parsed.xml) == ((tag, root_value),)
-    assert all(
-        _span_at(parsed, offset).delivery[field] == ""
-        for offset in range(start, end)
-    )
+    assert all(_span_at(parsed, offset).delivery[field] == "" for offset in range(start, end))
     assert _span_at(parsed, start - 1).delivery[field] == root_value
     root = ET.fromstring(parsed.xml)
     selected_scope = next(
-        element
-        for element in root.iter("span")
-        if "change" in "".join(element.itertext())
+        element for element in root.iter("span") if "change" in "".join(element.itertext())
     )
     mask = selected_scope.find(tag)
     assert mask is not None and not (mask.text or "")
@@ -342,7 +331,7 @@ def test_partial_range_crossing_scopes_preserves_each_effective_control():
         '<segment id="s"><ins>Root direction</ins><em>steady</em>'
         '<pace>natural</pace><speaker ref="alice" voice="AliceVoice">'
         "<ins>Local direction</ins>One </speaker>"
-        '<narrator><em>soft</em>two </narrator>'
+        "<narrator><em>soft</em>two </narrator>"
         '<speaker ref="bob">three</speaker></segment>'
     )
     original = parse_speech_markup(

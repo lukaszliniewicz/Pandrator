@@ -162,12 +162,8 @@ def migration_0002(connection: sqlite3.Connection) -> None:
 
 
 def migration_0003(connection: sqlite3.Connection) -> None:
-    connection.execute(
-        "ALTER TABLE operation_tasks ADD COLUMN attempt INTEGER NOT NULL DEFAULT 0"
-    )
-    connection.execute(
-        "ALTER TABLE operation_tasks ADD COLUMN result_json TEXT"
-    )
+    connection.execute("ALTER TABLE operation_tasks ADD COLUMN attempt INTEGER NOT NULL DEFAULT 0")
+    connection.execute("ALTER TABLE operation_tasks ADD COLUMN result_json TEXT")
 
 
 def migration_0004(connection: sqlite3.Connection) -> None:
@@ -308,9 +304,7 @@ def migrate(connection: sqlite3.Connection) -> int:
     )
     applied = {
         int(row[0])
-        for row in connection.execute(
-            "SELECT version FROM schema_migrations ORDER BY version"
-        )
+        for row in connection.execute("SELECT version FROM schema_migrations ORDER BY version")
     }
     known = {version for version, _migration in MIGRATIONS}
     newer = sorted(applied - known)

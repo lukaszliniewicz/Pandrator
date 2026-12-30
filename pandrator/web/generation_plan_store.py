@@ -158,62 +158,67 @@ def prepare_generation_plan_rows(
             speech_plan = {
                 **speech_plan,
                 "speech_xml": remap_markup(
-                    source_markup, segment_id, optimized_text or text, characters,
+                    source_markup,
+                    segment_id,
+                    optimized_text or text,
+                    characters,
                 ),
             }
-        rows.append({
-            "id": segment_id,
-            "ordinal": ordinal,
-            "source_segment_ids_json": list(
-                record.get("source_segment_ids") or record.get("subtitles") or []
-            ),
-            "speech_block_provenance_json": dict(
-                record.get("speech_block_provenance") or record.get("provenance") or {}
-            ),
-            "alignment_group": str(record.get("alignment_group") or "").strip() or None,
-            "node_kind": str(
-                record.get("node_kind")
-                or (
-                    "subtitle_cue"
-                    if is_subtitle
-                    else "chapter_marker"
-                    if str(record.get("chapter") or "").lower() == "yes"
-                    else "paragraph"
-                )
-            ),
-            "paragraph_break_after": False
-            if is_subtitle
-            else bool(
-                record.get(
-                    "paragraph_break_after",
-                    str(record.get("paragraph") or "").lower() == "yes",
-                )
-            ),
-            "speaker": str(record.get("speaker") or "").strip() or None,
-            "text": text,
-            "optimized_text": optimized_text,
-            "speech_plan_json": speech_plan,
-            "optimization_status": "optimized" if optimized_text else "not_requested",
-            "optimization_source_hash": (
-                context._optimization_text_hash(text) if optimized_text else None
-            ),
-            "optimization_reviewed": False,
-            "optimization_model": (
-                str((record.get("speech_plan") or {}).get("model") or "").strip() or None
-            ),
-            "voice_id": record.get("voice_id"),
-            "voice": explicit_voice,
-            # A missing value is meaningful: it follows the session TTS
-            # language and remains responsive to later settings changes.
-            "language": explicit_language,
-            "silence_after_ms": context._default_silence_after_ms(
-                record, settings, is_subtitle=is_subtitle
-            ),
-            "marked": bool(record.get("marked", False)),
-            "removed": False,
-            "status": "ready",
-            "revision": 1,
-        })
+        rows.append(
+            {
+                "id": segment_id,
+                "ordinal": ordinal,
+                "source_segment_ids_json": list(
+                    record.get("source_segment_ids") or record.get("subtitles") or []
+                ),
+                "speech_block_provenance_json": dict(
+                    record.get("speech_block_provenance") or record.get("provenance") or {}
+                ),
+                "alignment_group": str(record.get("alignment_group") or "").strip() or None,
+                "node_kind": str(
+                    record.get("node_kind")
+                    or (
+                        "subtitle_cue"
+                        if is_subtitle
+                        else "chapter_marker"
+                        if str(record.get("chapter") or "").lower() == "yes"
+                        else "paragraph"
+                    )
+                ),
+                "paragraph_break_after": False
+                if is_subtitle
+                else bool(
+                    record.get(
+                        "paragraph_break_after",
+                        str(record.get("paragraph") or "").lower() == "yes",
+                    )
+                ),
+                "speaker": str(record.get("speaker") or "").strip() or None,
+                "text": text,
+                "optimized_text": optimized_text,
+                "speech_plan_json": speech_plan,
+                "optimization_status": "optimized" if optimized_text else "not_requested",
+                "optimization_source_hash": (
+                    context._optimization_text_hash(text) if optimized_text else None
+                ),
+                "optimization_reviewed": False,
+                "optimization_model": (
+                    str((record.get("speech_plan") or {}).get("model") or "").strip() or None
+                ),
+                "voice_id": record.get("voice_id"),
+                "voice": explicit_voice,
+                # A missing value is meaningful: it follows the session TTS
+                # language and remains responsive to later settings changes.
+                "language": explicit_language,
+                "silence_after_ms": context._default_silence_after_ms(
+                    record, settings, is_subtitle=is_subtitle
+                ),
+                "marked": bool(record.get("marked", False)),
+                "removed": False,
+                "status": "ready",
+                "revision": 1,
+            }
+        )
     return PreparedGenerationPlanRows(
         records_key=_records_key(clean, settings),
         characters_key=_characters_key(characters),
@@ -350,7 +355,10 @@ def store_generation_plan(
         characters = get_generation_controls(session, session_id)["characters"]
         if prepared_rows is None or prepared_rows.characters_key != _characters_key(characters):
             prepared_rows = prepare_generation_plan_rows(
-                context, records, settings=settings, characters=characters,
+                context,
+                records,
+                settings=settings,
+                characters=characters,
             )
         now = utcnow()
         rows = [
@@ -414,11 +422,7 @@ def store_generation_plan(
                 }
             plan_blocks.add_parents(
                 session,
-                [
-                    (child, source)
-                    for source, children in lineage.items()
-                    for child in children
-                ],
+                [(child, source) for source, children in lineage.items() for child in children],
             )
             session.flush()
             # A block made from several old blocks takes no selection: the edit
@@ -442,15 +446,11 @@ def store_generation_plan(
                 previous_id,
                 revision.id,
                 lineage,
-                created_without_source=[
-                    row["id"] for row in fresh if row["id"] not in sourced
-                ],
+                created_without_source=[row["id"] for row in fresh if row["id"] not in sourced],
                 own_markup_decides=True,
             )
         activate_speech_revision(session, plan, revision.id)
-        return revision.id, [
-            str(kept.get(index, row["id"])) for index, row in enumerate(rows)
-        ]
+        return revision.id, [str(kept.get(index, row["id"])) for index, row in enumerate(rows)]
 
 
 _EDIT_READ_CHUNK = 500
@@ -549,13 +549,9 @@ def _texts_before_edits(
     # The block to ask next about each block still followed.
     pending = {block_id: block_id for block_id in texts}
     while pending:
-        first.update(
-            {block_id: noted[at] for block_id, at in pending.items() if at in noted}
-        )
+        first.update({block_id: noted[at] for block_id, at in pending.items() if at in noted})
         pending = {
-            block_id: at
-            for block_id, at in pending.items()
-            if at not in noted and at not in kept
+            block_id: at for block_id, at in pending.items() if at not in noted and at not in kept
         }
         asked = list(dict.fromkeys(pending.values()))
         made_with: dict[str, str] = {}
@@ -589,9 +585,7 @@ def _texts_before_edits(
             if at not in written and parent is not None and parent[1] == first[block_id]:
                 following[block_id] = parent[0]
         pending = following
-    return {
-        block_id: text for block_id, text in first.items() if text != texts[block_id]
-    }
+    return {block_id: text for block_id, text in first.items() if text != texts[block_id]}
 
 
 def _with_carried_edits(
@@ -647,9 +641,7 @@ def _with_carried_edits(
                     if key not in _NOT_SPOKEN_FORM_KEYS
                 }
             )
-    new_plan = {
-        key: value for key, value in speech_plan.items() if key not in _EARLIER_BLOCK_KEYS
-    }
+    new_plan = {key: value for key, value in speech_plan.items() if key not in _EARLIER_BLOCK_KEYS}
     if (
         "silence_override_ms" in earlier_plan
         and PAUSE_BEFORE_OVERRIDE_KEY in earlier_plan
@@ -757,9 +749,7 @@ def _kept_rows_and_lineage(
     matches = match_blocks(list(texts.values()), new_texts)
     unchanged = sum(match.kind == SAME for match in matches)
     if unchanged < max(len(rows), len(old)):
-        before = _texts_before_edits(
-            session, previous_revision_id, texts, preparation
-        )
+        before = _texts_before_edits(session, previous_revision_id, texts, preparation)
         in_source = Counter(new_texts)
         prepared = Counter((texts | before).values())
         in_place = {old[match.parents[0]].id for match in matches if match.kind == SAME}
@@ -792,8 +782,7 @@ def _kept_rows_and_lineage(
             source_kind = row["node_kind"]
             hand_kind = block.id in kinds_before
             carry_allowed = not (
-                row["optimized_text"]
-                or (row["speech_plan_json"] or {}).get("speech_xml")
+                row["optimized_text"] or (row["speech_plan_json"] or {}).get("speech_xml")
             )
             if hand_kind and not carry_allowed:
                 node_kinds_not_carried.add(block.id)
@@ -828,8 +817,7 @@ def _kept_rows_and_lineage(
                     ),
                 }
             if (
-                block_content_hash({**row, "speech_plan_json": speech_plan})
-                == hashes[block.id]
+                block_content_hash({**row, "speech_plan_json": speech_plan}) == hashes[block.id]
                 and row["voice"] in (None, block.voice)
                 and row["voice_id"] in (None, block.voice_id)
                 and (not row["marked"] or block.marked)

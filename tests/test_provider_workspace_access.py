@@ -125,9 +125,7 @@ def test_credential_scope_without_write_stays_a_permission_error(case, monkeypat
             headers=bearer,
         )
     else:
-        response = api.put(
-            "/api/v1/credentials/deepl", json={"api_key": SECRET}, headers=bearer
-        )
+        response = api.put("/api/v1/credentials/deepl", json={"api_key": SECRET}, headers=bearer)
     assert response.status_code == 403
     assert body(case.client.get("/api/v1/providers"))["items"] == []
 

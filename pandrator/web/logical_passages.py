@@ -54,9 +54,7 @@ PREVIEW_ITEM_LIMIT = 50
 
 def _hash(value: Any) -> str:
     return hashlib.sha256(
-        json.dumps(
-            value, ensure_ascii=False, sort_keys=True, separators=(",", ":")
-        ).encode("utf-8")
+        json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
     ).hexdigest()
 
 
@@ -96,15 +94,12 @@ def load_timing_reference(
                 continue
             metadata = artifact.metadata_json or {}
             revision_id = str(metadata.get("revision_id") or "")
-            revision = (
-                session.get(DocumentRevision, revision_id) if revision_id else None
-            )
+            revision = session.get(DocumentRevision, revision_id) if revision_id else None
             document = session.get(Document, revision.document_id) if revision else None
             if (
                 document is not None
                 and document.session_id == source.session_id
-                and document.stage
-                == document_stage_for_artifact_role(artifact.role)
+                and document.stage == document_stage_for_artifact_role(artifact.role)
             ):
                 words = list(
                     session.scalars(
@@ -117,9 +112,7 @@ def load_timing_reference(
                 )
                 if words:
                     record = session.get(SessionRecord, source.session_id)
-                    language = document.language or (
-                        record.source_language if record else None
-                    )
+                    language = document.language or (record.source_language if record else None)
                     candidates[revision_id] = (
                         [
                             {
@@ -152,16 +145,13 @@ def load_timing_reference(
                 expected_revision = metadata.get("source_revision_id")
                 if expected_revision and (
                     parent is None
-                    or (parent.metadata_json or {}).get("revision_id")
-                    != expected_revision
+                    or (parent.metadata_json or {}).get("revision_id") != expected_revision
                 ):
                     return [], None
                 parent_ids.add(parent_id)
             next_frontier.update(parent_ids - seen)
         if candidates:
-            return (
-                next(iter(candidates.values())) if len(candidates) == 1 else ([], None)
-            )
+            return next(iter(candidates.values())) if len(candidates) == 1 else ([], None)
         if cut_boundary:
             return [], None
         frontier = next_frontier
@@ -221,14 +211,10 @@ def passage_review_metadata(rows: list[dict[str, Any]]) -> dict[str, Any]:
         if any(row.get("review_state") == "uncertain" for row in rows)
         else "clear",
         "review_note": " ".join(
-            dict.fromkeys(
-                str(row["review_note"]) for row in rows if row.get("review_note")
-            )
+            dict.fromkeys(str(row["review_note"]) for row in rows if row.get("review_note"))
         ),
         **{
-            key: list(
-                dict.fromkeys(value for row in rows for value in row.get(key) or [])
-            )
+            key: list(dict.fromkeys(value for row in rows for value in row.get(key) or []))
             for key in ("evidence_ids", "uncertain_source_cue_ids")
         },
     }
@@ -343,12 +329,8 @@ def source_passages(
             for index in fallback_row_indexes
         ]
         source_matches = overlap_indexes(source_bounds, query_bounds)
-        for row_index, matched_indexes in zip(
-            fallback_row_indexes, source_matches, strict=True
-        ):
-            temporal_matches[row_index] = [
-                timed_segments[index][1] for index in matched_indexes
-            ]
+        for row_index, matched_indexes in zip(fallback_row_indexes, source_matches, strict=True):
+            temporal_matches[row_index] = [timed_segments[index][1] for index in matched_indexes]
 
     for row_index, row in enumerate(passages):
         # Evidence tools still address real display cues in the selected artifact.
@@ -366,11 +348,7 @@ def source_passages(
         ]
         row["evidence_cue_ids"] = [item.ordinal + 1 for item in overlapping]
         if overlapping and not row.get("review_state"):
-            row.update(
-                passage_review_metadata(
-                    [item.metadata_json or {} for item in overlapping]
-                )
-            )
+            row.update(passage_review_metadata([item.metadata_json or {} for item in overlapping]))
     return passages
 
 
@@ -396,7 +374,9 @@ def map_output_passages(
     """Replace each model-owned group with one row, retaining ancestry only."""
     by_index = {index + 1: row for index, row in enumerate(inputs)}
     mapped: list[dict[str, Any]] = []
-    turn_tracking = any(row.get("turn_id") for row in inputs) or any(row.get("starts_new_turn") for row in output)
+    turn_tracking = any(row.get("turn_id") for row in inputs) or any(
+        row.get("starts_new_turn") for row in output
+    )
     source_digest = _hash(inputs)
     turn_id = "turn-" + source_digest[:24] if turn_tracking else ""
     previous_source_turn = ""
@@ -410,9 +390,7 @@ def map_output_passages(
             not isinstance(ids, list)
             or not ids
             or any(
-                isinstance(value, bool)
-                or not isinstance(value, int)
-                or value not in by_index
+                isinstance(value, bool) or not isinstance(value, int) or value not in by_index
                 for value in ids
             )
         ):
@@ -425,7 +403,9 @@ def map_output_passages(
         if raw.get("split_boundary_ids"):
             if len(ids) != 1:
                 raise ValueError("A split must retain exactly one source passage.")
-            windows = anchored_split_windows(sources[0], raw["split_boundary_ids"], raw["split_part_count"])
+            windows = anchored_split_windows(
+                sources[0], raw["split_boundary_ids"], raw["split_part_count"]
+            )
             part_index = raw["split_part_index"]
             if type(part_index) is not int or not 0 <= part_index < len(windows):
                 raise ValueError("Invalid split part index.")
@@ -435,8 +415,12 @@ def map_output_passages(
             seen.append(part_index)
             start, end = windows[part_index]
             anchors = {value["id"]: value for value in sources[0]["split_boundaries"]}
-            offsets = [0, *(anchors[value]["after_word"] for value in raw["split_boundary_ids"]), len(word_ids)]
-            word_ids = word_ids[offsets[part_index]:offsets[part_index + 1]]
+            offsets = [
+                0,
+                *(anchors[value]["after_word"] for value in raw["split_boundary_ids"]),
+                len(word_ids),
+            ]
+            word_ids = word_ids[offsets[part_index] : offsets[part_index + 1]]
         if raw.get("start_ms") != start or raw.get("end_ms") != end:
             raise ValueError("Logical output must retain its combined source window.")
         source_turn = str(sources[0].get("turn_id") or "")
@@ -444,7 +428,12 @@ def map_output_passages(
             turn_id = source_turn
         previous_source_turn = source_turn
         if raw.get("starts_new_turn"):
-            turn_id = "turn-" + _hash([sources[0]["id"], start, end, raw.get("split_part_index"), source_digest])[:24]
+            turn_id = (
+                "turn-"
+                + _hash([sources[0]["id"], start, end, raw.get("split_part_index"), source_digest])[
+                    :24
+                ]
+            )
         mapped.append(
             {
                 **passage_review_metadata([*sources, raw]),
@@ -458,18 +447,26 @@ def map_output_passages(
                 "source_passage_ids": [row["id"] for row in sources],
                 "source_cue_ids": list(
                     dict.fromkeys(
-                        value
-                        for row in sources
-                        for value in row.get("source_cue_ids", [])
+                        value for row in sources for value in row.get("source_cue_ids", [])
                     )
                 ),
-                "timing_basis": "source_word_split" if raw.get("split_boundary_ids") else "source_passage_window",
+                "timing_basis": "source_word_split"
+                if raw.get("split_boundary_ids")
+                else "source_passage_window",
             }
         )
     for source_id, indices in split_groups.items():
-        parts = [row for row in output if row.get("split_boundary_ids") and row.get("source_cue_ids") == [source_id]]
+        parts = [
+            row
+            for row in output
+            if row.get("split_boundary_ids") and row.get("source_cue_ids") == [source_id]
+        ]
         expected = parts[0]["split_part_count"]
-        if len(indices) != expected or any(row["split_boundary_ids"] != parts[0]["split_boundary_ids"] or row["split_part_count"] != expected for row in parts):
+        if len(indices) != expected or any(
+            row["split_boundary_ids"] != parts[0]["split_boundary_ids"]
+            or row["split_part_count"] != expected
+            for row in parts
+        ):
             raise ValueError("Split output must preserve every anchored part exactly once.")
     if not _valid_rows(mapped):
         raise ValueError("A language stage must retain at least one valid passage.")
@@ -526,11 +523,7 @@ def materialize_speech_source(
         return None
     metadata = dict(artifact.metadata_json or {})
     display_revision = session.get(DocumentRevision, str(metadata["revision_id"]))
-    document = (
-        session.get(Document, display_revision.document_id)
-        if display_revision
-        else None
-    )
+    document = session.get(Document, display_revision.document_id) if display_revision else None
     expected_stage = document_stage_for_artifact_role(artifact.role)
     if (
         display_revision is None
@@ -679,9 +672,7 @@ def _source_document_revision(
 ) -> tuple[Document, DocumentRevision, list[Segment]]:
     revision_id = str((artifact.metadata_json or {}).get("revision_id") or "")
     if not revision_id:
-        raise PassageIneligibleSource(
-            "The source artifact has no materialized subtitle revision."
-        )
+        raise PassageIneligibleSource("The source artifact has no materialized subtitle revision.")
     revision = session.get(DocumentRevision, revision_id)
     if revision is None:
         raise PassageIneligibleSource("The source revision was not found.")
@@ -693,14 +684,10 @@ def _source_document_revision(
         or document.session_id != artifact.session_id
         or document.stage != expected_stage
     ):
-        raise PassageIneligibleSource(
-            "The source artifact and revision stages do not match."
-        )
+        raise PassageIneligibleSource("The source artifact and revision stages do not match.")
     segments = list(
         session.scalars(
-            select(Segment)
-            .where(Segment.revision_id == revision.id)
-            .order_by(Segment.ordinal)
+            select(Segment).where(Segment.revision_id == revision.id).order_by(Segment.ordinal)
         ).all()
     )
     return document, revision, segments
@@ -729,9 +716,7 @@ def pin_raw_source_passages(
         return source_passages(
             session, artifact, segments=segments, source_passage_settings=effective
         )
-    rows = source_passages(
-        session, artifact, segments=segments, source_passage_settings=effective
-    )
+    rows = source_passages(session, artifact, segments=segments, source_passage_settings=effective)
     if not rows:
         # Legacy imported subtitles may not yet have a materialized revision.
         # Preserve the existing file-based processing fallback without pinning
@@ -783,13 +768,9 @@ def passage_status(
             if pinned
             else snapshot["revision"]
         ),
-        "passage_count": (
-            len((packet or {}).get("items") or []) if pinned else None
-        ),
+        "passage_count": (len((packet or {}).get("items") or []) if pinned else None),
         "display_content_hash": (
-            str((packet or {}).get("display_content_hash") or "")
-            if pinned
-            else None
+            str((packet or {}).get("display_content_hash") or "") if pinned else None
         ),
         "live_effective_settings": snapshot["effective"],
         "live_settings_hash": snapshot["settings_hash"],
@@ -808,9 +789,7 @@ def preview_source_passages(
     artifact = _require_raw_source(session, session_id, artifact_id)
     _document, _revision, segments = _source_document_revision(session, artifact)
     snapshot = source_passage_effective_snapshot(session, session_id)
-    candidate = effective_source_passage_settings(
-        snapshot["effective"], override or {}
-    )
+    candidate = effective_source_passage_settings(snapshot["effective"], override or {})
     rows = source_passages(
         session,
         artifact,
@@ -868,17 +847,11 @@ def rebuild_source_passages_branch(
     artifact = _require_raw_source(session, session_id, artifact_id)
     live_revision_id = str((artifact.metadata_json or {}).get("revision_id") or "")
     live_content_hash = str(artifact.content_hash or "")
-    if (
-        not expected_source_revision_id
-        or expected_source_revision_id != live_revision_id
-    ):
+    if not expected_source_revision_id or expected_source_revision_id != live_revision_id:
         raise _fail_conflict(
             "The source revision changed; refresh passage status before rebuilding."
         )
-    if (
-        not expected_source_content_hash
-        or expected_source_content_hash != live_content_hash
-    ):
+    if not expected_source_content_hash or expected_source_content_hash != live_content_hash:
         raise _fail_conflict(
             "The source content changed; refresh passage status before rebuilding."
         )
@@ -891,12 +864,8 @@ def rebuild_source_passages_branch(
             "A current settings revision is required to rebuild."
         ) from error
     if wanted_revision != live_revision:
-        raise _fail_conflict(
-            "Source-passage settings changed; refresh preview before rebuilding."
-        )
-    candidate = effective_source_passage_settings(
-        snapshot["effective"], override or {}
-    )
+        raise _fail_conflict("Source-passage settings changed; refresh preview before rebuilding.")
+    candidate = effective_source_passage_settings(snapshot["effective"], override or {})
     candidate_hash = source_passage_settings_hash(candidate)
     if not expected_settings_hash or expected_settings_hash != candidate_hash:
         raise _fail_conflict(
@@ -973,9 +942,7 @@ def rebuild_source_passages_branch(
         session.add(copied)
         session.flush()
         old_to_new_segment[item.id] = copied.id
-    referenced_word_ids = {
-        word_id for row in rows for word_id in row.get("source_word_ids", [])
-    }
+    referenced_word_ids = {word_id for row in rows for word_id in row.get("source_word_ids", [])}
     old_to_new_word: dict[str, str] = {}
     if referenced_word_ids:
         for word in session.scalars(
@@ -1009,12 +976,10 @@ def rebuild_source_passages_branch(
     for row in rows:
         rebuilt = deepcopy(row)
         rebuilt["source_cue_ids"] = [
-            old_to_new_segment.get(value, value)
-            for value in row.get("source_cue_ids", [])
+            old_to_new_segment.get(value, value) for value in row.get("source_cue_ids", [])
         ]
         rebuilt["source_word_ids"] = [
-            old_to_new_word.get(value, value)
-            for value in row.get("source_word_ids", [])
+            old_to_new_word.get(value, value) for value in row.get("source_word_ids", [])
         ]
         rebuilt["source_unit_ids"] = list(row.get("source_unit_ids", []))
         if isinstance(row.get("source_token_ranges"), list):
@@ -1026,9 +991,7 @@ def rebuild_source_passages_branch(
                 cue_id = entry.get("source_cue_id")
                 remapped = dict(entry)
                 remapped["source_cue_id"] = (
-                    old_to_new_segment.get(cue_id, cue_id)
-                    if cue_id is not None
-                    else None
+                    old_to_new_segment.get(cue_id, cue_id) if cue_id is not None else None
                 )
                 token_ranges.append(remapped)
             rebuilt["source_token_ranges"] = token_ranges
@@ -1051,9 +1014,7 @@ def rebuild_source_passages_branch(
     digest = hashlib.sha256(srt_text.encode("utf-8")).hexdigest()
     # Unique managed path per branch (branch document id): no digest-based
     # sharing, so branches can never collide on one file.
-    relative_path = (
-        f"sessions/{session_id}/passage-branches/{branch_document.id}.srt"
-    )
+    relative_path = f"sessions/{session_id}/passage-branches/{branch_document.id}.srt"
     if write_artifact_file is None:
         raise ValueError("An artifact file writer is required to branch passages.")
     ownership = resolve_artifact_ownership(session, session_id=session_id)

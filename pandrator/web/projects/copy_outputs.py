@@ -39,7 +39,10 @@ def _text(value: Any) -> str:
 
 
 def _metadata(
-    source: Any, *, canonical: bool, allow_sound_mix: bool = False,
+    source: Any,
+    *,
+    canonical: bool,
+    allow_sound_mix: bool = False,
     output_kind: str = "speech_assembly",
 ) -> dict[str, Any]:
     if type(source) is not dict:
@@ -53,9 +56,8 @@ def _metadata(
             or type(capsule["version"]) is not int
             or capsule["version"] != 1
             or type(capsule["kind"]) is not str
-            or capsule["kind"] not in (
-                {"speech_assembly", "sound_mix"} if allow_sound_mix else {"speech_assembly"}
-            )
+            or capsule["kind"]
+            not in ({"speech_assembly", "sound_mix"} if allow_sound_mix else {"speech_assembly"})
         ):
             raise _invalid()
         output_kind = capsule["kind"]
@@ -136,7 +138,9 @@ def _sound_mix_display(source: Any, mime: str) -> dict[str, Any]:
 
 
 def freeze_saved_speech_output(
-    artifact: Mapping[str, Any], *, allow_sound_mix: bool = False,
+    artifact: Mapping[str, Any],
+    *,
+    allow_sound_mix: bool = False,
 ) -> dict[str, Any]:
     """Project only finite display facts; discarded manifests are never traversed."""
     if not isinstance(artifact, Mapping):
@@ -146,9 +150,11 @@ def freeze_saved_speech_output(
     state = artifact.get("state")
     if (
         type(role) is not str
-        or role not in (
+        or role
+        not in (
             {_RAW_ROLE, SAVED_SPEECH_ROLE, SOUND_MIX_ROLE}
-            if allow_sound_mix else {_RAW_ROLE, SAVED_SPEECH_ROLE}
+            if allow_sound_mix
+            else {_RAW_ROLE, SAVED_SPEECH_ROLE}
         )
         or artifact.get("kind") != "audio"
         or type(mime) is not str
@@ -162,14 +168,18 @@ def freeze_saved_speech_output(
     if role == SOUND_MIX_ROLE:
         source = _sound_mix_display(source, mime)
     metadata = _metadata(
-        source, canonical=role == SAVED_SPEECH_ROLE, allow_sound_mix=allow_sound_mix,
+        source,
+        canonical=role == SAVED_SPEECH_ROLE,
+        allow_sound_mix=allow_sound_mix,
         output_kind="sound_mix" if role == SOUND_MIX_ROLE else "speech_assembly",
     )
     return {**artifact, "role": SAVED_SPEECH_ROLE, "metadata_json": metadata}
 
 
 def validate_output_copy_graph(
-    rows: Mapping[str, list[dict[str, Any]]], *, allow_sound_mix: bool = False,
+    rows: Mapping[str, list[dict[str, Any]]],
+    *,
+    allow_sound_mix: bool = False,
 ) -> None:
     """Reject live assemblies, malformed reserved capsules and incoming history."""
     saved = set()

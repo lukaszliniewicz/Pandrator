@@ -34,11 +34,20 @@ def register_session_purge_routes(app: DomainBlueprints, context: RouteContext) 
     def session_purge(session_id: str):
         body = request.get_json(silent=True)
         if not isinstance(body, dict) or set(body) != {"expected_revision", "impact_token"}:
-            return error_response("invalid_request", "expected_revision and impact_token are required.", 400)
+            return error_response(
+                "invalid_request", "expected_revision and impact_token are required.", 400
+            )
         revision = body.get("expected_revision")
         token = body.get("impact_token")
-        if isinstance(revision, bool) or not isinstance(revision, int) or not isinstance(token, str) or len(token) != 64:
-            return error_response("invalid_request", "expected_revision and impact_token are required.", 400)
+        if (
+            isinstance(revision, bool)
+            or not isinstance(revision, int)
+            or not isinstance(token, str)
+            or len(token) != 64
+        ):
+            return error_response(
+                "invalid_request", "expected_revision and impact_token are required.", 400
+            )
         try:
             result = service.purge(session_id, revision, token)
         except KeyError:
@@ -63,7 +72,9 @@ def register_session_purge_routes(app: DomainBlueprints, context: RouteContext) 
             require_purge_policy_administration(session)
         body = request.get_json(silent=True)
         if not isinstance(body, dict) or set(body) != {"expected_revision", "days"}:
-            return error_response("invalid_request", "expected_revision and days are required.", 400)
+            return error_response(
+                "invalid_request", "expected_revision and days are required.", 400
+            )
         revision = body["expected_revision"]
         if isinstance(revision, bool) or not isinstance(revision, int):
             return error_response("invalid_request", "expected_revision must be an integer.", 400)

@@ -85,8 +85,8 @@ def test_reviewed_xtts_layouts_project_pinned_siblings_and_directory_config(
         row["files"] = [item["source_path"] for item in manifest]
     path = _write_inventory(tmp_path, row)
 
-    validated, = validated_inventory_packages(path)
-    package, = load_audio_cpp_packages(path)
+    (validated,) = validated_inventory_packages(path)
+    (package,) = load_audio_cpp_packages(path)
 
     expected_files = (VARIANTS[package_id], "xtts-v2-vocoder-f16.gguf", "mel_norms.bin")
     assert validated.files == package.files == expected_files
@@ -110,9 +110,17 @@ def test_reviewed_xtts_layouts_project_pinned_siblings_and_directory_config(
 @pytest.mark.parametrize(
     "mutation",
     [
-        "unknown_id", "unknown_single_gguf", "missing_norms", "missing_vocoder",
-        "wrong_vocoder", "wrong_gpt_variant", "extra_gguf", "extra_sidecar",
-        "misnamed_norms", "nested_gpt", "duplicate_norms",
+        "unknown_id",
+        "unknown_single_gguf",
+        "missing_norms",
+        "missing_vocoder",
+        "wrong_vocoder",
+        "wrong_gpt_variant",
+        "extra_gguf",
+        "extra_sidecar",
+        "misnamed_norms",
+        "nested_gpt",
+        "duplicate_norms",
     ],
 )
 def test_xtts_requires_an_exact_reviewed_id_and_local_file_set(
@@ -152,9 +160,18 @@ def test_xtts_requires_an_exact_reviewed_id_and_local_file_set(
 @pytest.mark.parametrize(
     "mutation",
     [
-        "missing_hash", "invalid_hash", "unpinned_revision", "invalid_repository",
-        "gated", "unavailable", "missing_download_file", "unsupported_download",
-        "unsafe_source", "unsafe_target", "source_mismatch", "files_mismatch",
+        "missing_hash",
+        "invalid_hash",
+        "unpinned_revision",
+        "invalid_repository",
+        "gated",
+        "unavailable",
+        "missing_download_file",
+        "unsupported_download",
+        "unsafe_source",
+        "unsafe_target",
+        "source_mismatch",
+        "files_mismatch",
     ],
 )
 def test_xtts_exception_preserves_source_hash_path_and_availability_gates(
@@ -209,5 +226,5 @@ def test_xtts_exception_does_not_change_other_family_gguf_rules(
     if multiple_gguf:
         assert packages == ()
     else:
-        package, = packages
+        (package,) = packages
         assert package.config_path == f"models/{TARGET_DIRECTORY}/ordinary.gguf"

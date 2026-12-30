@@ -20,18 +20,29 @@ def _backlink(part: dict) -> bool:
     identity = re.sub(r"[^\w]", "", str(part.get("id") or "").casefold())
     fragment = unquote(str(part.get("href") or "").partition("#")[2]).casefold()
     target = re.sub(r"[^\w]", "", fragment)
-    return bool(identity) and target != identity and re.sub(
-        r"backlink|anchor|back|ref", "", target,
-    ) == identity
+    return (
+        bool(identity)
+        and target != identity
+        and re.sub(
+            r"backlink|anchor|back|ref",
+            "",
+            target,
+        )
+        == identity
+    )
 
 
 def is_marker_only(block: dict) -> bool:
     """Whether a block holds a note's number or its link back, but not its text."""
     parts = block.get("parts") or []
     visible = [part for part in parts if str(part.get("content") or "").strip()]
-    return bool(visible) and all(part.get("type") == "anchor" for part in visible) and (
-        all(_backlink(part) for part in visible)
-        or bool(_MARKER.fullmatch(str(block.get("text") or "").strip()))
+    return (
+        bool(visible)
+        and all(part.get("type") == "anchor" for part in visible)
+        and (
+            all(_backlink(part) for part in visible)
+            or bool(_MARKER.fullmatch(str(block.get("text") or "").strip()))
+        )
     )
 
 
@@ -60,12 +71,16 @@ def _in_note_container(blocks: list[dict], block: dict) -> bool:
         or any(_NOTE_CONTAINER.fullmatch(value.lower()) for value in other.get("classes") or [])
         for other in blocks
         if (outer := tuple(other.get("element_path") or ()))
-        and len(outer) < len(path) and path[:len(outer)] == outer
+        and len(outer) < len(path)
+        and path[: len(outer)] == outer
     )
 
 
 def get_footnote_text_multi_block(
-    blocks: list[dict], start_idx: int, *, among_text: bool = False,
+    blocks: list[dict],
+    start_idx: int,
+    *,
+    among_text: bool = False,
 ) -> tuple[str, list[int]]:
     """Read a wrapper's descendants, or an unwrapped note up to the next ID.
 
@@ -84,7 +99,7 @@ def get_footnote_text_multi_block(
     if path:
         while end < len(blocks):
             following_path = tuple(blocks[end].get("element_path") or ())
-            if following_path[:len(path)] != path:
+            if following_path[: len(path)] != path:
                 break
             descendants |= len(following_path) > len(path)
             end += 1
@@ -97,7 +112,7 @@ def get_footnote_text_multi_block(
         while end < len(blocks):
             following = blocks[end]
             following_path = tuple(following.get("element_path") or ())
-            if parent_path and following_path[:len(parent_path)] != parent_path:
+            if parent_path and following_path[: len(parent_path)] != parent_path:
                 break
             if str(following.get("tag") or "").lower() in {"h1", "h2", "h3", "h4", "h5", "h6"}:
                 break
@@ -111,7 +126,8 @@ def get_footnote_text_multi_block(
         if among_text and not closed:
             end = next(
                 (
-                    index + 1 for index in range(start_idx + 1, end)
+                    index + 1
+                    for index in range(start_idx + 1, end)
                     if str(blocks[index].get("text") or "").strip()
                     and not is_marker_only(blocks[index])
                 ),
@@ -121,7 +137,8 @@ def get_footnote_text_multi_block(
     consumed = list(range(start_idx, end))
     body = [
         str(blocks[index].get("text") or "").strip()
-        for index in consumed if not is_marker_only(blocks[index])
+        for index in consumed
+        if not is_marker_only(blocks[index])
     ]
     text = " ".join(part for part in body if part)
     return text or start_text, consumed

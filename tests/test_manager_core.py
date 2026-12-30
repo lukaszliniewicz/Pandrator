@@ -116,9 +116,7 @@ class ManagerMcpConfigCliTests(unittest.TestCase):
         output = StringIO()
         error = StringIO()
         with (
-            mock.patch(
-                "pandrator_manager.cli.ManagerClient.ensure_running"
-            ) as ensure_running,
+            mock.patch("pandrator_manager.cli.ManagerClient.ensure_running") as ensure_running,
             redirect_stdout(output),
             redirect_stderr(error),
         ):
@@ -343,9 +341,7 @@ class ManagerMcpConfigCliTests(unittest.TestCase):
             output = StringIO()
             error = StringIO()
             with redirect_stdout(output), redirect_stderr(error):
-                result = manager_cli_main(
-                    ["--workspace", directory, "mcp-stdio"]
-                )
+                result = manager_cli_main(["--workspace", directory, "mcp-stdio"])
             self.assertEqual(2, result)
             self.assertEqual("", output.getvalue())
             lines = error.getvalue().strip().splitlines()
@@ -356,14 +352,7 @@ class ManagerMcpConfigCliTests(unittest.TestCase):
     def test_mcp_stdio_replaces_the_process_with_the_managed_server(self):
         with tempfile.TemporaryDirectory() as directory:
             layout = WorkspaceLayout.from_value(directory)
-            python = (
-                layout.root
-                / ".pixi"
-                / "envs"
-                / "default"
-                / "bin"
-                / "python"
-            )
+            python = layout.root / ".pixi" / "envs" / "default" / "bin" / "python"
             python.parent.mkdir(parents=True)
             python.write_text("", encoding="utf-8")
             layout.mcp_configuration.parent.mkdir(parents=True, exist_ok=True)
@@ -510,9 +499,7 @@ class ManagerCliOpenTests(unittest.TestCase):
                     "pandrator_manager.cli.ManagerClient.ensure_running",
                     return_value=client,
                 ),
-                mock.patch(
-                    "pandrator_manager.cli.open_desktop_url", return_value=True
-                ) as opened,
+                mock.patch("pandrator_manager.cli.open_desktop_url", return_value=True) as opened,
                 redirect_stdout(StringIO()),
             ):
                 self.assertEqual(0, manager_cli_main(["--workspace", directory, "open"]))
@@ -536,9 +523,7 @@ class ManagerCliStoredSettingsTests(unittest.TestCase):
                 ),
                 redirect_stdout(output),
             ):
-                result = manager_cli_main(
-                    ["--workspace", directory, "--json", *arguments]
-                )
+                result = manager_cli_main(["--workspace", directory, "--json", *arguments])
 
         self.assertEqual(0, result)
         self.assertEqual(1, len(client.plan_calls))
@@ -659,16 +644,11 @@ class StoredSettingsInspectionTests(unittest.TestCase):
                 options={"models": ["retired_model_q8_0"]},
             )
             application.store.save_component(
-                ComponentInspection(
-                    component_id="audio_cpp", state=ComponentState.ABSENT
-                ),
+                ComponentInspection(component_id="audio_cpp", state=ComponentState.ABSENT),
                 desired=stored,
             )
 
-            items = {
-                item["definition"]["id"]: item
-                for item in application.list_components()
-            }
+            items = {item["definition"]["id"]: item for item in application.list_components()}
             self.assertIn("silero", items)
             audio_cpp = items["audio_cpp"]
             self.assertEqual(["retired_model_q8_0"], audio_cpp["desired"]["options"]["models"])
@@ -710,9 +690,7 @@ class StateStoreTests(unittest.TestCase):
                 side_effect=tracked_connect,
             ):
                 store = ManagerStore(Path(directory) / "manager.sqlite3")
-                self.assertTrue(
-                    any("PRAGMA journal_mode=WAL" in item for item in statements)
-                )
+                self.assertTrue(any("PRAGMA journal_mode=WAL" in item for item in statements))
                 statements.clear()
 
                 store.configuration_revision()
@@ -807,15 +785,10 @@ class StateStoreTests(unittest.TestCase):
 
             reopened = create_application(directory)
             with reopened.store.transaction() as connection:
-                plans = {
-                    row["plan_id"]
-                    for row in connection.execute("SELECT plan_id FROM plans")
-                }
+                plans = {row["plan_id"] for row in connection.execute("SELECT plan_id FROM plans")}
                 answers = {
                     row["idempotency_key"]
-                    for row in connection.execute(
-                        "SELECT idempotency_key FROM api_idempotency"
-                    )
+                    for row in connection.execute("SELECT idempotency_key FROM api_idempotency")
                 }
             self.assertNotIn(old_plan.id, plans)
             self.assertIn(referenced.id, plans)
@@ -911,9 +884,7 @@ class StateStoreTests(unittest.TestCase):
                 connection.execute("DROP TABLE automation_enrollment_grants")
                 connection.execute("DROP TABLE automation_tokens")
                 connection.execute("DROP TABLE automation_clients")
-                connection.execute(
-                    "DELETE FROM schema_migrations WHERE version IN (5, 6)"
-                )
+                connection.execute("DELETE FROM schema_migrations WHERE version IN (5, 6)")
                 connection.commit()
 
             migrated = ManagerStore(database)
@@ -953,9 +924,7 @@ class StateStoreTests(unittest.TestCase):
             with closing(sqlite3.connect(database)) as reopened:
                 tables = {
                     row[0]
-                    for row in reopened.execute(
-                        "SELECT name FROM sqlite_master WHERE type='table'"
-                    )
+                    for row in reopened.execute("SELECT name FROM sqlite_master WHERE type='table'")
                 }
             self.assertNotIn("settings", tables)
             self.assertNotIn("schema_migrations", tables)
@@ -1181,10 +1150,7 @@ class RegistryAndPlanningTests(unittest.TestCase):
                 "03:00.0 VGA compatible controller: Advanced Micro Devices, Inc. "
                 "[AMD/ATI] Ellesmere [Radeon RX 470/480/570/570X/580/580X/590]"
             ),
-            (
-                "03:00.1 Audio device: Advanced Micro Devices, Inc. [AMD/ATI] "
-                "Ellesmere HDMI Audio"
-            ),
+            ("03:00.1 Audio device: Advanced Micro Devices, Inc. [AMD/ATI] Ellesmere HDMI Audio"),
         )
         with (
             mock.patch(
@@ -1438,11 +1404,7 @@ class RegistryAndPlanningTests(unittest.TestCase):
         self.assertEqual(len(definitions), 14)
         self.assertIn("audio_cpp", {definition.id for definition in definitions})
         self.assertIn("fish_speech", {definition.id for definition in definitions})
-        ports = [
-            definition.default_port
-            for definition in definitions
-            if definition.default_port
-        ]
+        ports = [definition.default_port for definition in definitions if definition.default_port]
         self.assertEqual(len(ports), len(set(ports)))
 
     def test_marker_inspection_reports_validated_slot_revision_only(self):
@@ -1514,9 +1476,7 @@ class RegistryAndPlanningTests(unittest.TestCase):
         )
         with self.assertRaisesRegex(ValueError, "share port"):
             ComponentRegistry((one, duplicate), (driver,))
-        cyclic_one = one.model_copy(
-            update={"dependencies": ("two",), "default_port": 8123}
-        )
+        cyclic_one = one.model_copy(update={"dependencies": ("two",), "default_port": 8123})
         cyclic_two = duplicate.model_copy(
             update={
                 "dependencies": ("one",),
@@ -1560,9 +1520,7 @@ class RegistryAndPlanningTests(unittest.TestCase):
                     (MarkerComponentDriver(), AudioCppComponentDriver()),
                 ),
             )
-            desired = {
-                "xtts_finetuning": DesiredComponentState(compute=ComputeVariant.CPU)
-            }
+            desired = {"xtts_finetuning": DesiredComponentState(compute=ComputeVariant.CPU)}
             plan = application.plan(
                 kind=OperationKind.INSTALL,
                 desired=desired,
@@ -1572,9 +1530,7 @@ class RegistryAndPlanningTests(unittest.TestCase):
             self.assertEqual(task_ids[1], "runtime:pixi")
             self.assertIn("xtts:activate", task_ids)
             self.assertTrue(plan.preflight)
-            first_trainer = next(
-                task for task in plan.tasks if task.id == "xtts_finetuning:stage"
-            )
+            first_trainer = next(task for task in plan.tasks if task.id == "xtts_finetuning:stage")
             self.assertIn("xtts:validate-service", first_trainer.dependencies)
             first_xtts = next(task for task in plan.tasks if task.id == "xtts:stage")
             self.assertIn("operation:preflight", first_xtts.dependencies)
@@ -1592,11 +1548,7 @@ class RegistryAndPlanningTests(unittest.TestCase):
             application = create_application(directory)
             plan = application.plan(
                 kind=OperationKind.INSTALL,
-                desired={
-                    "pandrator": DesiredComponentState(
-                        options={"start_after_install": True}
-                    )
-                },
+                desired={"pandrator": DesiredComponentState(options={"start_after_install": True})},
             )
 
         sentence_model = plan.tasks[-1]
@@ -1653,9 +1605,7 @@ class RegistryAndPlanningTests(unittest.TestCase):
                         compute=ComputeVariant.CPU,
                         options={"start_after_install": True},
                     ),
-                    "other": DesiredComponentState(
-                        compute=ComputeVariant.CPU
-                    ),
+                    "other": DesiredComponentState(compute=ComputeVariant.CPU),
                 },
             )
         self.assertGreater(len(plan.tasks), 1)
@@ -1716,9 +1666,7 @@ class RegistryAndPlanningTests(unittest.TestCase):
                 )
             self.assertEqual(raised.exception.code, "preflight_failed")
             checks = (raised.exception.details or {}).get("checks", [])
-            self.assertTrue(
-                any(check["code"] == "tls.requests_ca_bundle" for check in checks)
-            )
+            self.assertTrue(any(check["code"] == "tls.requests_ca_bundle" for check in checks))
 
     def test_preflight_rejects_source_install_in_offline_mode(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -1726,9 +1674,7 @@ class RegistryAndPlanningTests(unittest.TestCase):
             with self.assertRaises(ManagerError) as raised:
                 application.plan(
                     kind=OperationKind.INSTALL,
-                    desired={
-                        "silero": DesiredComponentState(options={"offline": True})
-                    },
+                    desired={"silero": DesiredComponentState(options={"offline": True})},
                 )
             self.assertEqual(raised.exception.code, "preflight_failed")
             checks = (raised.exception.details or {}).get("checks", [])
@@ -1748,18 +1694,12 @@ class RegistryAndPlanningTests(unittest.TestCase):
             ):
                 application.plan(
                     kind=OperationKind.INSTALL,
-                    desired={
-                        "fish_speech": DesiredComponentState(
-                            compute=ComputeVariant.CUDA
-                        )
-                    },
+                    desired={"fish_speech": DesiredComponentState(compute=ComputeVariant.CUDA)},
                 )
 
         self.assertEqual("preflight_failed", raised.exception.code)
         checks = (raised.exception.details or {}).get("checks", [])
-        compute = next(
-            check for check in checks if check["code"] == "compute.fish_speech"
-        )
+        compute = next(check for check in checks if check["code"] == "compute.fish_speech")
         self.assertEqual("error", compute["status"])
         self.assertEqual("cuda", compute["details"]["compute"])
 
@@ -1796,9 +1736,7 @@ class RegistryAndPlanningTests(unittest.TestCase):
                 desired={"fixture": DesiredComponentState()},
             )
             port_check = next(
-                check
-                for check in plan.preflight
-                if check.code == f"port.{occupied_port}"
+                check for check in plan.preflight if check.code == f"port.{occupied_port}"
             )
             self.assertEqual(port_check.status, "warning")
             listener.listen(1)
@@ -1936,22 +1874,19 @@ class LegacyImporterTests(unittest.TestCase):
             }
             folders = {}
             for (repository, filename), revision in pinned.items():
-                folder = (
-                    hub
-                    / ("models--" + repository.replace("/", "--"))
-                    / "snapshots"
-                    / revision
-                )
+                folder = hub / ("models--" + repository.replace("/", "--")) / "snapshots" / revision
                 folder.mkdir(parents=True, exist_ok=True)
                 (folder / filename).write_bytes(b"model")
                 folders[(repository, filename)] = folder
 
             self.assertTrue(sentence_model_cached(context))
 
-            config_folder = folders[(
-                "segment-any-text/sat-12l-sm",
-                "config.json",
-            )]
+            config_folder = folders[
+                (
+                    "segment-any-text/sat-12l-sm",
+                    "config.json",
+                )
+            ]
             (config_folder / "config.json").unlink()
             unrelated = config_folder.parent / "other-revision"
             unrelated.mkdir()
@@ -1965,10 +1900,12 @@ class LegacyImporterTests(unittest.TestCase):
             older.mkdir()
             for filename in ("model_optimized.onnx", "config.json"):
                 (older / filename).write_bytes(b"old model")
-            pinned_model = folders[(
-                "segment-any-text/sat-12l-sm",
-                "model_optimized.onnx",
-            )]
+            pinned_model = folders[
+                (
+                    "segment-any-text/sat-12l-sm",
+                    "model_optimized.onnx",
+                )
+            ]
             (pinned_model / "model_optimized.onnx").unlink()
             self.assertTrue(sentence_model_cached(context))
 
@@ -2046,9 +1983,7 @@ class LegacyImporterTests(unittest.TestCase):
             self.assertEqual(len(result["conflicts"]), 1)
 
             rollback_legacy_data(layout, result)
-            self.assertFalse(
-                (layout.data / "Outputs" / "Book" / "chapter.wav").exists()
-            )
+            self.assertFalse((layout.data / "Outputs" / "Book" / "chapter.wav").exists())
             self.assertFalse(conflict.exists())
             self.assertEqual(
                 (layout.data / "config.json").read_text(encoding="utf-8"),
@@ -2149,9 +2084,7 @@ class LegacyImporterTests(unittest.TestCase):
             current = importer.inspect()
             assert current is not None
             importer.apply_with_result(current, confirmed=True)
-            records = {
-                Path(record["path"]).name: record for record in store.owned_paths()
-            }
+            records = {Path(record["path"]).name: record for record in store.owned_paths()}
             self.assertEqual(
                 records["fishs2-cpp-fastapi"]["owner_id"],
                 "fish_speech",
@@ -2202,9 +2135,7 @@ class LegacyImporterTests(unittest.TestCase):
                 imported["configuration_revision"],
                 replay["configuration_revision"],
             )
-            with closing(
-                sqlite3.connect(layout.data / "pandrator.sqlite3")
-            ) as database:
+            with closing(sqlite3.connect(layout.data / "pandrator.sqlite3")) as database:
                 self.assertEqual(
                     database.execute("SELECT value FROM fixture").fetchone(),
                     ("legacy",),

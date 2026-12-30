@@ -142,9 +142,7 @@ def finish_job(harness: Harness, job_id: str) -> None:
 
 @pytest.mark.parametrize("operation", OPERATIONS)
 @pytest.mark.parametrize("change", ["revision", "settings"])
-def test_replay_precedes_mutable_admission(
-    harness: Harness, operation: str, change: str
-) -> None:
+def test_replay_precedes_mutable_admission(harness: Harness, operation: str, change: str) -> None:
     original, value = first_request(harness, operation)
     finish_job(harness, value["id"])
     settings = harness.services["workspace_settings"]

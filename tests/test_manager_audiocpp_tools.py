@@ -89,9 +89,7 @@ def test_staging_keeps_the_tools_apart_from_the_server(application, tmp_path, mo
         downloader.on_progress(4_000_000, None)
         return {}
 
-    monkeypatch.setattr(
-        "pandrator_manager.operations.staging_tasks.prepare_espeak", prepare_espeak
-    )
+    monkeypatch.setattr("pandrator_manager.operations.staging_tasks.prepare_espeak", prepare_espeak)
     monkeypatch.setattr(
         "pandrator_manager.operations.staging_tasks.espeak_ready", lambda *a, **k: True
     )
@@ -149,7 +147,10 @@ def test_staging_keeps_the_tools_apart_from_the_server(application, tmp_path, mo
         mock.patch(
             "pandrator_manager.operations.handlers.CommandRunner.run", side_effect=install_model
         ),
-        mock.patch("pandrator_manager.operations.staging_tasks._sha256_file", return_value=package.sha256[0]),
+        mock.patch(
+            "pandrator_manager.operations.staging_tasks._sha256_file",
+            return_value=package.sha256[0],
+        ),
     ):
         result = FilesystemTaskHandler().execute(execution, stage)
 
@@ -322,7 +323,8 @@ def test_another_choice_of_models_keeps_what_the_user_changed(tmp_path):
     # Its own port and an old default of the Manager do not come along.
     assert (config["port"], config["ui"]) == (fresh["port"], False)
     assert config["models"][0]["session_options"] == {
-        **fresh["models"][0]["session_options"], "mine": "2"
+        **fresh["models"][0]["session_options"],
+        "mine": "2",
     }
     assert config["models"][1]["session_options"]["dramabox.mem_saver"] == "false"
     assert config["models"][1]["path"] == fresh["models"][1]["path"]
@@ -384,7 +386,9 @@ def test_a_saved_choice_survives_a_model_that_is_no_longer_offered(application):
         return plan.desired["audio_cpp"].options["models"]
 
     assert models({"add_models": ["supertonic_3_q8_0"]}) == [
-        f"{longcat}_q8_0", MODEL, "supertonic_3_q8_0"
+        f"{longcat}_q8_0",
+        MODEL,
+        "supertonic_3_q8_0",
     ]
     assert models(saved["audio_cpp"].options) == [f"{longcat}_q8_0", MODEL]
     with pytest.raises(PlannerValidationError, match="IDs are invalid"):

@@ -194,7 +194,9 @@ def _resolve_anchor(
         before_io()
     if sha256_file(path) != take_hash:
         raise _NeedsPlacement
-    sample_rate = _integer(resolution.get("take_sample_rate"), "resolution.take_sample_rate", minimum=1)
+    sample_rate = _integer(
+        resolution.get("take_sample_rate"), "resolution.take_sample_rate", minimum=1
+    )
     take_frame = _integer(resolution.get("take_frame"), "resolution.take_frame")
     if sample_rate != take_rate or take_frame > take_frames:
         raise _NeedsPlacement
@@ -225,13 +227,13 @@ def _cue_name(cue: dict[str, Any], snapshot: dict[str, Any]) -> str:
     if passage is not None:
         opening = textwrap.shorten(passage["text"], 50, placeholder="…")
         # A chapter marker has no words of its own to quote.
-        where = f'passage {passage["number"]}' + (f' ("{opening}")' if opening else "")
+        where = f"passage {passage['number']}" + (f' ("{opening}")' if opening else "")
     if kind in WORD_ANCHORS:
         where = f'"{anchor.get("quote")}"' + (f" in {where}" if where else "")
     if where:
         where = (" before " if kind == "before_segment" else " after ") + where
     elif kind == "source_time":
-        where = f' at {float(anchor.get("time_seconds") or 0):g} s'
+        where = f" at {float(anchor.get('time_seconds') or 0):g} s"
     return f'The sound "{variant.get("name") or "Sound"}"{where}'
 
 

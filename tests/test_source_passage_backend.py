@@ -60,30 +60,19 @@ def test_helper_defaults_match_policy_and_baseline():
         "diagnostic_span_ms": 8000,
     }
     assert sps.SOURCE_PASSAGE_DEFAULTS["min_chars"] == policy.DEFAULT_MIN_CHARS
-    assert (
-        sps.SOURCE_PASSAGE_DEFAULTS["preferred_chars"]
-        == policy.DEFAULT_PREFERRED_CHARS
-    )
+    assert sps.SOURCE_PASSAGE_DEFAULTS["preferred_chars"] == policy.DEFAULT_PREFERRED_CHARS
     assert (
         sps.SOURCE_PASSAGE_DEFAULTS["sentence_lookahead_chars"]
         == policy.DEFAULT_SENTENCE_LOOKAHEAD_CHARS
     )
-    assert (
-        sps.SOURCE_PASSAGE_DEFAULTS["cue_join_gap_ms"]
-        == policy.DEFAULT_CUE_JOIN_GAP_MS
-    )
-    assert (
-        sps.SOURCE_PASSAGE_DEFAULTS["diagnostic_span_ms"]
-        == policy.DEFAULT_DIAGNOSTIC_SPAN_MS
-    )
+    assert sps.SOURCE_PASSAGE_DEFAULTS["cue_join_gap_ms"] == policy.DEFAULT_CUE_JOIN_GAP_MS
+    assert sps.SOURCE_PASSAGE_DEFAULTS["diagnostic_span_ms"] == policy.DEFAULT_DIAGNOSTIC_SPAN_MS
     assert sps.SOURCE_PASSAGE_POLICY_VERSION == "source_provisional_v1"
     assert WEB_POLICY_VERSION == "source_provisional_v1"
 
 
 def test_normalize_rejects_strict_violations():
-    assert sps.normalize_source_passage_settings(None) == dict(
-        sps.SOURCE_PASSAGE_DEFAULTS
-    )
+    assert sps.normalize_source_passage_settings(None) == dict(sps.SOURCE_PASSAGE_DEFAULTS)
     for bad in (True, False, "60", 60.0, None):
         with pytest.raises(TypeError):
             sps.normalize_source_passage_settings({"min_chars": bad})
@@ -98,15 +87,11 @@ def test_normalize_rejects_strict_violations():
     with pytest.raises(ValueError):
         sps.normalize_source_passage_settings({"diagnostic_span_ms": 999})
     with pytest.raises(ValueError):
-        sps.normalize_source_passage_settings(
-            {"min_chars": 200, "preferred_chars": 160}
-        )
+        sps.normalize_source_passage_settings({"min_chars": 200, "preferred_chars": 160})
 
 
 def test_build_kwargs_mapping_preserves_zero_gap():
-    kwargs = sps.to_build_kwargs(
-        {"min_chars": 80, "cue_join_gap_ms": 0}, language_code="de"
-    )
+    kwargs = sps.to_build_kwargs({"min_chars": 80, "cue_join_gap_ms": 0}, language_code="de")
     assert kwargs == {
         "min_chars": 80,
         "max_chars": 160,
@@ -128,9 +113,9 @@ def test_runtime_keys_prefixed_and_roundtrip():
     }
     assert "min_chars" not in runtime
     assert sps.from_runtime_keys(runtime) == dict(sps.SOURCE_PASSAGE_DEFAULTS)
-    assert sps.from_runtime_keys(
-        {"source_passages": dict(sps.SOURCE_PASSAGE_DEFAULTS)}
-    ) == dict(sps.SOURCE_PASSAGE_DEFAULTS)
+    assert sps.from_runtime_keys({"source_passages": dict(sps.SOURCE_PASSAGE_DEFAULTS)}) == dict(
+        sps.SOURCE_PASSAGE_DEFAULTS
+    )
     assert sps.from_runtime_keys(None) == dict(sps.SOURCE_PASSAGE_DEFAULTS)
     assert sps.from_runtime_keys({}) == dict(sps.SOURCE_PASSAGE_DEFAULTS)
     with pytest.raises(TypeError):
@@ -141,9 +126,8 @@ def test_settings_hash_stable_and_described():
     assert sps.source_passage_settings_hash({}) == sps.source_passage_settings_hash(
         dict(sps.SOURCE_PASSAGE_DEFAULTS)
     )
-    assert (
-        sps.source_passage_settings_hash({"min_chars": 61})
-        != sps.source_passage_settings_hash({})
+    assert sps.source_passage_settings_hash({"min_chars": 61}) != sps.source_passage_settings_hash(
+        {}
     )
 
 
@@ -153,10 +137,16 @@ def test_workspace_defaults_and_aliases():
     adapted = adapt_runtime_settings("source_passages", dict(sps.SOURCE_PASSAGE_DEFAULTS))
     for web_key, runtime_key in RUNTIME_SETTING_ALIASES["source_passages"].items():
         assert adapted[runtime_key] == adapted[web_key]
-    assert "min_chars" not in {
-        key for section in RUNTIME_SETTING_ALIASES.values() for key in section.values()
-        if section is not RUNTIME_SETTING_ALIASES["source_passages"]
-    } or True
+    assert (
+        "min_chars"
+        not in {
+            key
+            for section in RUNTIME_SETTING_ALIASES.values()
+            for key in section.values()
+            if section is not RUNTIME_SETTING_ALIASES["source_passages"]
+        }
+        or True
+    )
     # Flattened generic namespace must not contain bare min_chars collisions.
     assert set(adapted) >= set(sps.SOURCE_PASSAGE_DEFAULTS) | set(
         RUNTIME_SETTING_ALIASES["source_passages"].values()
@@ -179,9 +169,7 @@ def test_parameter_registry_exposes_source_passages():
 
     result = describe_parameters(sections=["source_passages"])
     assert result["returned_count"] == 5
-    assert {item["name"] for item in result["items"]} == set(
-        sps.SOURCE_PASSAGE_DEFAULTS
-    )
+    assert {item["name"] for item in result["items"]} == set(sps.SOURCE_PASSAGE_DEFAULTS)
 
 
 # ---------------------------------------------------------------------------
@@ -232,9 +220,7 @@ def test_settings_routes_validate_source_passages(app_case):
         response = _put_settings(case, session_id, "source_passages", bad)
         assert response.status_code == 422, (bad, response.get_json())
 
-    response = _put_settings(
-        case, session_id, "source_passages", {"min_chars": 80}
-    )
+    response = _put_settings(case, session_id, "source_passages", {"min_chars": 80})
     assert response.status_code == 200, response.get_json()
     assert response.get_json()["revision"] == 1
 
@@ -257,17 +243,10 @@ def test_dispatch_create_pins_and_shares_effective_settings(app_case):
         packet = session.get(Artifact, source_id).metadata_json["logical_passages"]
         assert packet["policy_version"] == "source_provisional_v1"
         assert packet["source_passage_settings"] == dict(sps.SOURCE_PASSAGE_DEFAULTS)
-        assert packet["source_passage_settings_hash"] == (
-            sps.source_passage_settings_hash({})
-        )
+        assert packet["source_passage_settings_hash"] == (sps.source_passage_settings_hash({}))
         managed = session.get(DispatchRun, run["id"])
-        assert managed.settings_json["source_passages"] == dict(
-            sps.SOURCE_PASSAGE_DEFAULTS
-        )
-        assert (
-            managed.settings_json["source_passage_policy_version"]
-            == "source_provisional_v1"
-        )
+        assert managed.settings_json["source_passages"] == dict(sps.SOURCE_PASSAGE_DEFAULTS)
+        assert managed.settings_json["source_passage_policy_version"] == "source_provisional_v1"
         assert managed.settings_json["source_passage_min_chars"] == 60
         assert "min_chars" not in managed.settings_json
     # The claim wire format is strict and unchanged; provenance lives in the
@@ -285,9 +264,7 @@ def test_pinned_passages_survive_settings_changes(app_case):
     with case.extension["database"].session() as session:
         before = stored_passages(session.get(Artifact, source_id))
     assert before is not None
-    response = _put_settings(
-        case, session_id, "source_passages", {"min_chars": 120}
-    )
+    response = _put_settings(case, session_id, "source_passages", {"min_chars": 120})
     assert response.status_code == 200
     run = case._create(session_id, source_artifact_id=source_id)
     assert run  # new run still dispatches the pinned rows
@@ -361,9 +338,7 @@ def test_rebuild_rejects_stale_guards_without_mutation(app_case):
     guards = _preview_guards(case, session_id, source_id)
     with case.extension["database"].session() as session:
         artifact_count_before = len(
-            session.scalars(
-                select(Artifact).where(Artifact.session_id == session_id)
-            ).all()
+            session.scalars(select(Artifact).where(Artifact.session_id == session_id)).all()
         )
 
     bad_hash = dict(guards, expected_settings_hash="0" * 64)
@@ -376,11 +351,10 @@ def test_rebuild_rejects_stale_guards_without_mutation(app_case):
 
     with case.extension["database"].session() as session:
         assert stored_passages(session.get(Artifact, source_id)) is None
-        assert len(
-            session.scalars(
-                select(Artifact).where(Artifact.session_id == session_id)
-            ).all()
-        ) == artifact_count_before
+        assert (
+            len(session.scalars(select(Artifact).where(Artifact.session_id == session_id)).all())
+            == artifact_count_before
+        )
 
 
 def test_rebuild_branch_preserves_original_and_selection(app_case):
@@ -394,9 +368,7 @@ def test_rebuild_branch_preserves_original_and_selection(app_case):
         revision_id = (artifact.metadata_json or {}).get("revision_id")
         cues = list(
             session.scalars(
-                select(Segment)
-                .where(Segment.revision_id == revision_id)
-                .order_by(Segment.ordinal)
+                select(Segment).where(Segment.revision_id == revision_id).order_by(Segment.ordinal)
             ).all()
         )
         ordinal = 0
@@ -422,9 +394,7 @@ def test_rebuild_branch_preserves_original_and_selection(app_case):
         text="Corrected source.",
         parent_id=source_id,
     )
-    guards = _preview_guards(
-        case, session_id, source_id, override={"min_chars": 61}
-    )
+    guards = _preview_guards(case, session_id, source_id, override={"min_chars": 61})
     response = _rebuild(case, session_id, source_id, guards)
     assert response.status_code == 201, response.get_json()
     body = response.get_json()
@@ -459,15 +429,11 @@ def test_rebuild_branch_preserves_original_and_selection(app_case):
         assert edge is not None and edge.relation == "passage_rebuild"
         # TimedWords copied to the branch revision.
         branch_words = session.scalars(
-            select(TimedWord).where(
-                TimedWord.revision_id == body["branch_revision_id"]
-            )
+            select(TimedWord).where(TimedWord.revision_id == body["branch_revision_id"])
         ).all()
         assert len(branch_words) > 0
         # Original revision/segments/words unchanged.
-        assert session.get(
-            DocumentRevision, original.metadata_json["revision_id"]
-        ) is not None
+        assert session.get(DocumentRevision, original.metadata_json["revision_id"]) is not None
         # Correction downstream untouched.
         assert session.get(Artifact, correction_id) is not None
 
@@ -509,9 +475,7 @@ def test_normal_workflow_pins_raw_source(app_case):
     with case.extension["database"].session() as session:
         artifact = session.get(Artifact, source_id)
         session.expunge(artifact)
-    processing_path, rows, _speakers = handlers._prepare_passage_input(
-        _record, path, path.parent
-    )
+    processing_path, rows, _speakers = handlers._prepare_passage_input(_record, path, path.parent)
     assert rows
     assert processing_path != path
     with case.extension["database"].session() as session:
@@ -553,9 +517,7 @@ def _custom_source(case, texts, name="custom-branches.srt"):
         revision_id = (managed.metadata_json or {}).get("revision_id")
         cues = list(
             db_session.scalars(
-                select(Segment)
-                .where(Segment.revision_id == revision_id)
-                .order_by(Segment.ordinal)
+                select(Segment).where(Segment.revision_id == revision_id).order_by(Segment.ordinal)
             ).all()
         )
         ordinal = 0
@@ -586,9 +548,7 @@ def test_source_passages_accepts_explicit_segments(app_case):
         revision_id = (artifact.metadata_json or {}).get("revision_id")
         segments = list(
             session.scalars(
-                select(Segment)
-                .where(Segment.revision_id == revision_id)
-                .order_by(Segment.ordinal)
+                select(Segment).where(Segment.revision_id == revision_id).order_by(Segment.ordinal)
             ).all()
         )
         rows = read_passages(session, artifact, segments=segments)
@@ -597,9 +557,7 @@ def test_source_passages_accepts_explicit_segments(app_case):
 
 def test_preview_rebuilds_instead_of_returning_stored_ledger(app_case):
     case = app_case
-    session_id, source_id = _custom_source(
-        case, ("Alpha beta, gamma delta epsilon zeta.",)
-    )
+    session_id, source_id = _custom_source(case, ("Alpha beta, gamma delta epsilon zeta.",))
     case._create(session_id, source_artifact_id=source_id)
     with case.extension["database"].session() as session:
         assert len(stored_passages(session.get(Artifact, source_id))) == 1
@@ -626,15 +584,11 @@ def test_branch_is_noncurrent_and_legacy_fallback_keeps_original(app_case):
     from pandrator.web.artifact_selection import selected_artifacts
 
     case = app_case
-    session_id, source_id = _custom_source(
-        case, ("Alpha beta, gamma delta epsilon zeta.",)
-    )
+    session_id, source_id = _custom_source(case, ("Alpha beta, gamma delta epsilon zeta.",))
     # Legacy shape: no explicit stage selection at all.
     with case.extension["database"].immediate_session() as session:
         for row in session.scalars(
-            select(SessionStageSelection).where(
-                SessionStageSelection.session_id == session_id
-            )
+            select(SessionStageSelection).where(SessionStageSelection.session_id == session_id)
         ).all():
             session.delete(row)
     guards = _preview_guards(case, session_id, source_id)
@@ -669,9 +623,7 @@ def test_branch_is_noncurrent_and_legacy_fallback_keeps_original(app_case):
 
 def test_branch_remaps_identities_and_supports_second_rebuild(app_case):
     case = app_case
-    session_id, source_id = _custom_source(
-        case, ("Alpha beta, gamma delta epsilon zeta.",)
-    )
+    session_id, source_id = _custom_source(case, ("Alpha beta, gamma delta epsilon zeta.",))
     guards = _preview_guards(case, session_id, source_id)
     rebuilt = _rebuild(case, session_id, source_id, guards)
     assert rebuilt.status_code == 201, rebuilt.get_json()
@@ -683,25 +635,19 @@ def test_branch_remaps_identities_and_supports_second_rebuild(app_case):
         original_segment_ids = {
             item.id
             for item in session.scalars(
-                select(Segment).where(
-                    Segment.revision_id == original.metadata_json["revision_id"]
-                )
+                select(Segment).where(Segment.revision_id == original.metadata_json["revision_id"])
             ).all()
         }
         new_segment_ids = {
             item.id
             for item in session.scalars(
-                select(Segment).where(
-                    Segment.revision_id == body["branch_revision_id"]
-                )
+                select(Segment).where(Segment.revision_id == body["branch_revision_id"])
             ).all()
         }
         new_word_ids = {
             item.id
             for item in session.scalars(
-                select(TimedWord).where(
-                    TimedWord.revision_id == body["branch_revision_id"]
-                )
+                select(TimedWord).where(TimedWord.revision_id == body["branch_revision_id"])
             ).all()
         }
         rows = stored_passages(branch)
@@ -723,31 +669,21 @@ def test_branch_remaps_identities_and_supports_second_rebuild(app_case):
 
 def test_branch_paths_are_unique_per_branch(app_case):
     case = app_case
-    session_id, source_id = _custom_source(
-        case, ("Alpha beta, gamma delta epsilon zeta.",)
-    )
+    session_id, source_id = _custom_source(case, ("Alpha beta, gamma delta epsilon zeta.",))
     first = _rebuild(case, session_id, source_id, _preview_guards(case, session_id, source_id))
     assert first.status_code == 201, first.get_json()
     second = _rebuild(case, session_id, source_id, _preview_guards(case, session_id, source_id))
     assert second.status_code == 201, second.get_json()
     with case.extension["database"].session() as session:
-        first_path = session.get(
-            Artifact, first.get_json()["branch_artifact_id"]
-        ).relative_path
-        second_path = session.get(
-            Artifact, second.get_json()["branch_artifact_id"]
-        ).relative_path
+        first_path = session.get(Artifact, first.get_json()["branch_artifact_id"]).relative_path
+        second_path = session.get(Artifact, second.get_json()["branch_artifact_id"]).relative_path
         assert first_path != second_path
 
 
 def test_run_settings_drive_construction_not_live_defaults(app_case):
     case = app_case
-    session_id, source_id = _custom_source(
-        case, ("Alpha beta, gamma delta epsilon zeta.",)
-    )
-    response = _put_settings(
-        case, session_id, "source_passages", {"min_chars": 120}
-    )
+    session_id, source_id = _custom_source(case, ("Alpha beta, gamma delta epsilon zeta.",))
+    response = _put_settings(case, session_id, "source_passages", {"min_chars": 120})
     assert response.status_code == 200, response.get_json()
     handlers = case.extension["workflow_handlers"]
     _record, path = case.extension["artifacts"].resolve(source_id)
@@ -765,13 +701,9 @@ def test_run_settings_drive_construction_not_live_defaults(app_case):
 
 def test_dispatch_uses_pinned_provenance_not_live_settings(app_case):
     case = app_case
-    session_id, source_id = _custom_source(
-        case, ("Alpha beta, gamma delta epsilon zeta.",)
-    )
+    session_id, source_id = _custom_source(case, ("Alpha beta, gamma delta epsilon zeta.",))
     case._create(session_id, source_artifact_id=source_id)
-    response = _put_settings(
-        case, session_id, "source_passages", {"min_chars": 120}
-    )
+    response = _put_settings(case, session_id, "source_passages", {"min_chars": 120})
     assert response.status_code == 200, response.get_json()
     run = case._create(session_id, source_artifact_id=source_id)
     with case.extension["database"].session() as session:
@@ -795,27 +727,18 @@ def test_resolve_run_passage_settings_rejects_invalid():
         resolve("session", {"source_passage_min_chars": None})
 
 
-
 def test_preview_and_rebuild_reject_malformed_bodies(app_case):
     case = app_case
-    session_id, source_id = _custom_source(
-        case, ("Alpha beta, gamma delta epsilon zeta.",)
-    )
-    preview_url = (
-        f"/api/v1/sessions/{session_id}/sources/{source_id}/passages/preview"
-    )
-    rebuild_url = (
-        f"/api/v1/sessions/{session_id}/sources/{source_id}/passages/rebuild"
-    )
+    session_id, source_id = _custom_source(case, ("Alpha beta, gamma delta epsilon zeta.",))
+    preview_url = f"/api/v1/sessions/{session_id}/sources/{source_id}/passages/preview"
+    rebuild_url = f"/api/v1/sessions/{session_id}/sources/{source_id}/passages/rebuild"
     for body in (
         {"source_passages": ["min_chars"]},
         {"source_passages": {"min_chars": "huge"}},
         {"source_passages": {"min_chars": None}},
         {"source_passages": {"unknown_key": 1}},
     ):
-        response = case.client.post(
-            preview_url, json=body, headers=case._headers()
-        )
+        response = case.client.post(preview_url, json=body, headers=case._headers())
         assert response.status_code == 422, (body, response.get_json())
     guards = _preview_guards(case, session_id, source_id)
     for key in (
@@ -826,9 +749,7 @@ def test_preview_and_rebuild_reject_malformed_bodies(app_case):
     ):
         bad = dict(guards)
         bad.pop(key)
-        response = case.client.post(
-            rebuild_url, json=bad, headers=case._headers()
-        )
+        response = case.client.post(rebuild_url, json=bad, headers=case._headers())
         assert response.status_code == 422, (key, response.get_json())
     bad = dict(guards, source_passages={"min_chars": "huge"})
     response = case.client.post(rebuild_url, json=bad, headers=case._headers())
@@ -839,9 +760,7 @@ def test_rebuild_branch_revision_records_its_actor(app_case):
     # The rebuilt branch revision is made by the account that asked for it,
     # as an import does, so a revision read back names its author.
     case = app_case
-    session_id, source_id = _custom_source(
-        case, ("Alpha beta, gamma delta epsilon zeta.",)
-    )
+    session_id, source_id = _custom_source(case, ("Alpha beta, gamma delta epsilon zeta.",))
     guards = _preview_guards(case, session_id, source_id)
     response = _rebuild(case, session_id, source_id, guards)
     assert response.status_code == 201, response.get_json()
@@ -892,9 +811,7 @@ def test_attribution_records_a_project_link_as_a_link():
 
 def test_rebuild_idempotency_key_replays_and_conflicts(app_case):
     case = app_case
-    session_id, source_id = _custom_source(
-        case, ("Alpha beta, gamma delta epsilon zeta.",)
-    )
+    session_id, source_id = _custom_source(case, ("Alpha beta, gamma delta epsilon zeta.",))
     guards = _preview_guards(case, session_id, source_id)
     url = f"/api/v1/sessions/{session_id}/sources/{source_id}/passages/rebuild"
     first = case.client.post(
@@ -941,9 +858,9 @@ class SourcePassageScopeTests(unittest.TestCase):
         self.extension["auth"].initialize_owner(self.password)
         self.client = self.app.test_client()
         token = self.bootstrap.issue()
-        self.csrf = self.client.post(
-            "/api/v1/auth/bootstrap", json={"token": token}
-        ).get_json()["csrf_token"]
+        self.csrf = self.client.post("/api/v1/auth/bootstrap", json={"token": token}).get_json()[
+            "csrf_token"
+        ]
 
     def tearDown(self):
         self.extension["database"].dispose()
@@ -1056,9 +973,7 @@ def test_dispatch_reusing_legacy_ledger_marks_unknown_provenance(app_case):
     from pandrator.web.logical_passages import source_passages as read_passages
 
     case = app_case
-    session_id, source_id = _custom_source(
-        case, ("Alpha beta, gamma delta epsilon zeta.",)
-    )
+    session_id, source_id = _custom_source(case, ("Alpha beta, gamma delta epsilon zeta.",))
     with case.extension["database"].immediate_session() as session:
         managed = session.get(Artifact, source_id)
         rows = read_passages(session, managed)
@@ -1078,28 +993,20 @@ def test_dispatch_reusing_legacy_ledger_marks_unknown_provenance(app_case):
     run = case._create(session_id, source_artifact_id=source_id)
     with case.extension["database"].session() as session:
         managed_run = session.get(DispatchRun, run["id"])
-        assert (
-            managed_run.settings_json["source_passage_policy_version"]
-            == "legacy_unknown"
-        )
+        assert managed_run.settings_json["source_passage_policy_version"] == "legacy_unknown"
         assert managed_run.settings_json["source_passages"] is None
         assert managed_run.settings_json["source_passage_settings_hash"] is None
-        assert (
-            managed_run.settings_json["source_passage_settings_revision"] is None
-        )
+        assert managed_run.settings_json["source_passage_settings_revision"] is None
         assert managed_run.settings_json["requested_source_passages"] == dict(
             sps.SOURCE_PASSAGE_DEFAULTS
         )
-        assert (
-            managed_run.settings_json["requested_source_passage_settings_hash"]
-            == sps.source_passage_settings_hash({})
-        )
+        assert managed_run.settings_json[
+            "requested_source_passage_settings_hash"
+        ] == sps.source_passage_settings_hash({})
         assert "source_passage_min_chars" not in managed_run.settings_json
         # The reused legacy rows and packet stay untouched.
         source = session.get(Artifact, source_id)
-        assert [row["text"] for row in stored_passages(source)] == [
-            row["text"] for row in rows
-        ]
+        assert [row["text"] for row in stored_passages(source)] == [row["text"] for row in rows]
         packet = source.metadata_json["logical_passages"]
         assert "source_passage_settings" not in packet
         assert "policy_version" not in packet

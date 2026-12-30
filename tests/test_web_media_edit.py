@@ -36,20 +36,30 @@ def _long_span_native_transcript():
     )
 
     segments = []
-    for index, (token, span) in enumerate((
-        ("until1988.1987", 3680), ("Somehow.", 3680),
-        ("Unchair.", 4960), ("the19.", 6320),
-    )):
+    for index, (token, span) in enumerate(
+        (
+            ("until1988.1987", 3680),
+            ("Somehow.", 3680),
+            ("Unchair.", 4960),
+            ("the19.", 6320),
+        )
+    ):
         base = index * 10000
         surfaces = ("Alpha", "beta", "gamma", token)
         words = tuple(
-            TimedWord(surface, base + slot * 300,
-                      base + slot * 300 + (span if slot == 3 else 200),
-                      confidence=0.95, metadata={"ordinal": index * 4 + slot})
+            TimedWord(
+                surface,
+                base + slot * 300,
+                base + slot * 300 + (span if slot == 3 else 200),
+                confidence=0.95,
+                metadata={"ordinal": index * 4 + slot},
+            )
             for slot, surface in enumerate(surfaces)
         )
         segments.append(TimedSegment(" ".join(surfaces), base, words[-1].end_ms, words=words))
-    return NormalizedTranscript(tuple(segments), source_format="synthetic_native_asr", language="en")
+    return NormalizedTranscript(
+        tuple(segments), source_format="synthetic_native_asr", language="en"
+    )
 
 
 class MediaEditServiceTests(unittest.TestCase):
@@ -63,23 +73,35 @@ class MediaEditServiceTests(unittest.TestCase):
         raw = json.dumps(transcript.to_dict())
         media = self._register("native.mp4", "upload", b"native", "video")
         self._attach(media, "primary", "video")
-        with patch("pandrator.logic.dubbing.subtitle_finalization.sentence_segmenter.predict_boundaries", return_value=None):
+        with patch(
+            "pandrator.logic.dubbing.subtitle_finalization.sentence_segmenter.predict_boundaries",
+            return_value=None,
+        ):
             srt = compose_srt(compose_transcript_segments_with_ownership(transcript).segments)
         captions = self._register("native.srt", "transcription", srt, "srt", parent_ids=[media.id])
-        timing = self._register("native.json", "word_timestamps", raw, "json", parent_ids=[media.id])
-        service = MediaEditService(self.database, self.artifacts, lambda _sid: self.paths.sessions,
-                                   duration_probe=lambda _path: 40000)
+        timing = self._register(
+            "native.json", "word_timestamps", raw, "json", parent_ids=[media.id]
+        )
+        service = MediaEditService(
+            self.database,
+            self.artifacts,
+            lambda _sid: self.paths.sessions,
+            duration_probe=lambda _path: 40000,
+        )
         plan = service.prepare(self.session_id)["plan"]
         self.assertEqual(4, plan["word_coverage"]["complete"])
         self.assertEqual(0, plan["word_coverage"]["issues_total"])
-        self.assertEqual([word.text for word in transcript.words], [
-            word["text"] for cue in plan["cues"] for word in cue["words"]
-        ])
+        self.assertEqual(
+            [word.text for word in transcript.words],
+            [word["text"] for cue in plan["cues"] for word in cue["words"]],
+        )
         self.assertEqual(raw, self.artifacts.resolve(timing.id)[1].read_text())
         # Attached captions keep the raw evidence's strict temporal checks.
         _external_cues, external_evidence = service._parse_editorial(
-            self.artifacts.resolve(captions.id)[1], self.artifacts.resolve(timing.id)[1],
-            40000, external=True,
+            self.artifacts.resolve(captions.id)[1],
+            self.artifacts.resolve(timing.id)[1],
+            40000,
+            external=True,
         )
         self.assertEqual(4, external_evidence["word_coverage"]["partial"])
 
@@ -87,11 +109,16 @@ class MediaEditServiceTests(unittest.TestCase):
         self._seed_external()
         service = self._service()
         plan = service.prepare(self.session_id)["plan"]
-        partial = {"id": "partial", "start_ms": 1000, "end_ms": 2000,
-                   "text": "hello world missing", "words": [
-                       {"text": "hello", "start_ms": 1000, "end_ms": 1300},
-                       {"text": "world", "start_ms": 1400, "end_ms": 1600},
-                   ]}
+        partial = {
+            "id": "partial",
+            "start_ms": 1000,
+            "end_ms": 2000,
+            "text": "hello world missing",
+            "words": [
+                {"text": "hello", "start_ms": 1000, "end_ms": 1300},
+                {"text": "world", "start_ms": 1400, "end_ms": 1600},
+            ],
+        }
         with self.database.session() as db:
             revision = db.get(MediaEditPlanRevision, plan["revision_id"])
             revision.cues_json = [partial]
@@ -105,7 +132,10 @@ class MediaEditServiceTests(unittest.TestCase):
             result["cues"][0]["text"] = "caller change"
             self.assertEqual(before, service._revision_snapshot(revision))
             self.assertEqual(content_hash, revision.content_hash)
-            self.assertEqual(service._content_hash(before), service._content_hash(service._revision_snapshot(revision)))
+            self.assertEqual(
+                service._content_hash(before),
+                service._content_hash(service._revision_snapshot(revision)),
+            )
 
     def test_readiness_refuses_an_audio_only_source_with_captions(self):
         media = self._register("sound.wav", "upload", b"audio", "wav")
@@ -127,11 +157,29 @@ class MediaEditServiceTests(unittest.TestCase):
 
         source = self.paths.root / "timed.mp4"
         subprocess.run(
-            ["ffmpeg", "-v", "error", "-y", "-f", "lavfi",
-             "-i", "color=black:s=160x90:r=25:d=2", "-f", "lavfi",
-             "-i", "sine=f=440:d=2", "-c:v", "libx264",
-             "-preset", "ultrafast", "-c:a", "aac", str(source)],
-            check=True, capture_output=True,
+            [
+                "ffmpeg",
+                "-v",
+                "error",
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=black:s=160x90:r=25:d=2",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=f=440:d=2",
+                "-c:v",
+                "libx264",
+                "-preset",
+                "ultrafast",
+                "-c:a",
+                "aac",
+                str(source),
+            ],
+            check=True,
+            capture_output=True,
         )
         media = self.artifacts.register(
             source, kind="mp4", role="upload", session_id=self.session_id
@@ -142,7 +190,9 @@ class MediaEditServiceTests(unittest.TestCase):
         )
         self._attach(captions, "transcript", "srt")
         service = MediaEditService(
-            self.database, self.artifacts, lambda _sid: self.paths.sessions,
+            self.database,
+            self.artifacts,
+            lambda _sid: self.paths.sessions,
             duration_probe=probe_media_timeline,
         )
         plan = service.prepare(self.session_id)["plan"]
@@ -153,26 +203,50 @@ class MediaEditServiceTests(unittest.TestCase):
         captions = self.paths.root / "partial.srt"
         captions.write_text("1\n00:00:01,000 --> 00:00:03,000\nmissing hello world\n")
         timing = self.paths.root / "partial.json"
-        timing.write_text(json.dumps({"schema": "pandrator.transcript.v1", "segments": [{
-            "start_ms": 1000, "end_ms": 3000, "text": "hello world", "words": [
-                {"text": "hello", "start_ms": 1500, "end_ms": 1800},
-                {"text": "world", "start_ms": 1900, "end_ms": 2200},
-            ],
-        }]}))
+        timing.write_text(
+            json.dumps(
+                {
+                    "schema": "pandrator.transcript.v1",
+                    "segments": [
+                        {
+                            "start_ms": 1000,
+                            "end_ms": 3000,
+                            "text": "hello world",
+                            "words": [
+                                {"text": "hello", "start_ms": 1500, "end_ms": 1800},
+                                {"text": "world", "start_ms": 1900, "end_ms": 2200},
+                            ],
+                        }
+                    ],
+                }
+            )
+        )
         cues, evidence = self._service()._parse_editorial(captions, timing, 5000, external=True)
         self.assertEqual("missing hello world", cues[0]["text"])
         self.assertEqual(1, evidence["word_coverage"]["partial"])
-        self.assertTrue(any("incomplete word coverage" in warning for warning in evidence["warnings"]))
+        self.assertTrue(
+            any("incomplete word coverage" in warning for warning in evidence["warnings"])
+        )
 
     def test_historical_invalid_word_timing_remains_readable_without_snapshot_changes(self):
         self._seed_external()
         service = self._service()
         plan = service.prepare(self.session_id)["plan"]
         saved_cues = [
-            {"id": "valid", "start_ms": 0, "end_ms": 2000, "text": "hello",
-             "words": [{"text": "hello", "start_ms": 0, "end_ms": 500}]},
-            {"id": "invalid", "start_ms": 500, "end_ms": 1500, "text": "broken",
-             "words": [{"text": "broken", "start_ms": 1000, "end_ms": 900}]},
+            {
+                "id": "valid",
+                "start_ms": 0,
+                "end_ms": 2000,
+                "text": "hello",
+                "words": [{"text": "hello", "start_ms": 0, "end_ms": 500}],
+            },
+            {
+                "id": "invalid",
+                "start_ms": 500,
+                "end_ms": 1500,
+                "text": "broken",
+                "words": [{"text": "broken", "start_ms": 1000, "end_ms": 900}],
+            },
         ]
         with self.database.session() as db:
             revision = db.get(MediaEditPlanRevision, plan["revision_id"])
@@ -185,7 +259,9 @@ class MediaEditServiceTests(unittest.TestCase):
         self.assertEqual(1, coverage["complete"])
         self.assertEqual(1, coverage["issues_total"])
         self.assertFalse(coverage["truncated"])
-        self.assertEqual([{"cue_id": "invalid", "reason": "invalid_timing_data"}], coverage["invalid_cues"])
+        self.assertEqual(
+            [{"cue_id": "invalid", "reason": "invalid_timing_data"}], coverage["invalid_cues"]
+        )
         self.assertEqual(1, state["timing_diagnostics"]["invalid_word_timings"])
         self.assertEqual(1, state["timing_diagnostics"]["cue_overlap_events"])
         self.assertIn("cue_overlap", state["cues"][1]["timing_flags"])
@@ -217,17 +293,38 @@ class MediaEditServiceTests(unittest.TestCase):
         csrf = client.post("/api/v1/auth/bootstrap", json={"token": token}).get_json()["csrf_token"]
         extension = app.extensions["pandrator"]
         try:
-            session_id = extension["services"].sessions.create("Media edit", workflow_kind="media_edit").id
+            session_id = (
+                extension["services"].sessions.create("Media edit", workflow_kind="media_edit").id
+            )
             for words in ([], [{"text": "middle", "start_ms": 1500, "end_ms": 1800}]):
-                with self.subTest(wordless=not words), patch.object(extension["media_edit"], "state", return_value={"plan": {
-                    "revision": 1, "reviewed": True,
-                    "keep_ranges": [{"id": "keep", "start_ms": 0, "end_ms": 2000}],
-                    "cues": [{"id": "incomplete", "start_ms": 1000, "end_ms": 3000,
-                              "text": "leading middle trailing", "words": words}],
-                }}):
-                    response = client.post(f"/api/v1/sessions/{session_id}/media-edit/render",
-                                           json={"revision": 1, "subtitles_only": True},
-                                           headers={"X-CSRF-Token": csrf})
+                with (
+                    self.subTest(wordless=not words),
+                    patch.object(
+                        extension["media_edit"],
+                        "state",
+                        return_value={
+                            "plan": {
+                                "revision": 1,
+                                "reviewed": True,
+                                "keep_ranges": [{"id": "keep", "start_ms": 0, "end_ms": 2000}],
+                                "cues": [
+                                    {
+                                        "id": "incomplete",
+                                        "start_ms": 1000,
+                                        "end_ms": 3000,
+                                        "text": "leading middle trailing",
+                                        "words": words,
+                                    }
+                                ],
+                            }
+                        },
+                    ),
+                ):
+                    response = client.post(
+                        f"/api/v1/sessions/{session_id}/media-edit/render",
+                        json={"revision": 1, "subtitles_only": True},
+                        headers={"X-CSRF-Token": csrf},
+                    )
                     self.assertEqual(422, response.status_code, response.get_json())
                     error = response.get_json()["error"]
                     self.assertEqual("media_edit_word_timing_incomplete", error["code"])
@@ -388,17 +485,13 @@ class MediaEditServiceTests(unittest.TestCase):
             session.flush()
 
             state = self._service()._state_in_session(session, self.session_id)
-            self.assertEqual(
-                [second.id, first.id], state["plan"]["ancestor_revision_ids"]
-            )
+            self.assertEqual([second.id, first.id], state["plan"]["ancestor_revision_ids"])
 
             # A cycle stops the walk instead of repeating revisions.
             first.parent_revision_id = third.id
             session.flush()
             state = self._service()._state_in_session(session, self.session_id)
-            self.assertEqual(
-                [second.id, first.id], state["plan"]["ancestor_revision_ids"]
-            )
+            self.assertEqual([second.id, first.id], state["plan"]["ancestor_revision_ids"])
 
     def test_forced_prepare_for_a_new_source_is_not_refine_ancestry(self):
         from sqlalchemy import select
@@ -411,14 +504,10 @@ class MediaEditServiceTests(unittest.TestCase):
         # Replace the session's source, as a forced prepare for a new file does.
         with self.database.session() as session:
             for source in session.scalars(
-                select(SessionSource).where(
-                    SessionSource.session_id == self.session_id
-                )
+                select(SessionSource).where(SessionSource.session_id == self.session_id)
             ).all():
                 source.is_current = False
-        replacement_media = self._register(
-            "replacement.mp4", "upload", b"replacement", "video"
-        )
+        replacement_media = self._register("replacement.mp4", "upload", b"replacement", "video")
         self._attach(replacement_media, "primary", "video")
         replacement_captions = self._register(
             "replacement.vtt",
@@ -431,9 +520,7 @@ class MediaEditServiceTests(unittest.TestCase):
         state = service.prepare(self.session_id, force=True)
         plan = state["plan"]
         self.assertEqual(2, plan["revision"])
-        self.assertEqual(
-            replacement_media.id, state["readiness"]["source_media_artifact"]["id"]
-        )
+        self.assertEqual(replacement_media.id, state["readiness"]["source_media_artifact"]["id"])
         # The earlier revision was prepared for another source, so it is not
         # refine ancestry.
         self.assertEqual([], plan["ancestor_revision_ids"])
@@ -535,21 +622,15 @@ class MediaEditServiceTests(unittest.TestCase):
         with closing(sqlite3.connect(self.paths.database)) as connection:
             self.assertEqual(
                 SCHEMA_HEAD,
-                connection.execute(
-                    "SELECT version_num FROM alembic_version"
-                ).fetchone()[0],
+                connection.execute("SELECT version_num FROM alembic_version").fetchone()[0],
             )
             tables = {
                 row[0]
-                for row in connection.execute(
-                    "SELECT name FROM sqlite_master WHERE type = 'table'"
-                )
+                for row in connection.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
             }
             self.assertIn("media_edit_plans", tables)
             self.assertIn("media_edit_plan_revisions", tables)
-            self.assertEqual(
-                [], connection.execute("PRAGMA foreign_key_check").fetchall()
-            )
+            self.assertEqual([], connection.execute("PRAGMA foreign_key_check").fetchall())
 
     def test_external_prepare_aligns_constant_offset_and_preserves_speakers(self):
         self._seed_external()
@@ -633,11 +714,14 @@ class MediaEditServiceTests(unittest.TestCase):
         with self.database.session() as session:
             revision = session.get(MediaEditPlanRevision, plan["revision_id"])
             self.assertIsNotNone(revision)
-            self.assertEqual(baseline, {
-                "cues": revision.cues_json,
-                "content_hash": revision.content_hash,
-                "evidence": revision.evidence_json,
-            })
+            self.assertEqual(
+                baseline,
+                {
+                    "cues": revision.cues_json,
+                    "content_hash": revision.content_hash,
+                    "evidence": revision.evidence_json,
+                },
+            )
         self.assertNotIn(
             "caller-change",
             service.state(self.session_id)["plan"]["cues"][0]["timing_flags"],
@@ -658,9 +742,7 @@ class MediaEditServiceTests(unittest.TestCase):
         second = service.prepare(self.session_id)
         self.assertEqual(1, first["plan"]["revision"])
         self.assertEqual(first["plan"]["revision_id"], second["plan"]["revision_id"])
-        self.assertEqual(
-            transcript.id, first["plan"]["editorial_transcript_artifact"]["id"]
-        )
+        self.assertEqual(transcript.id, first["plan"]["editorial_transcript_artifact"]["id"])
 
     def test_prepare_ignores_timing_from_a_different_primary_source(self):
         old_media = self._register("old.mp4", "upload", b"old", "video")
@@ -702,9 +784,7 @@ class MediaEditServiceTests(unittest.TestCase):
                             "start_ms": 2_000,
                             "end_ms": 2_400,
                             "text": "hello world",
-                            "words": [
-                                {"text": "hello", "start_ms": 2_000, "end_ms": 2_400}
-                            ],
+                            "words": [{"text": "hello", "start_ms": 2_000, "end_ms": 2_400}],
                         }
                     ],
                 }
@@ -725,9 +805,7 @@ class MediaEditServiceTests(unittest.TestCase):
             [cue["timing_source"] for cue in state["plan"]["cues"]],
             ["caption", "caption"],
         )
-        self.assertEqual(
-            [cue["start_ms"] for cue in state["plan"]["cues"]], [1000, 1800]
-        )
+        self.assertEqual([cue["start_ms"] for cue in state["plan"]["cues"]], [1000, 1800])
 
     def test_prepare_consumes_valid_same_source_alignment_without_reprojection(self):
         media, captions, _timing = self._seed_external()
@@ -756,9 +834,7 @@ class MediaEditServiceTests(unittest.TestCase):
                             "end_ms": 3_900,
                             "text": "overlap",
                             "metadata": {"timing_confidence": 1.0},
-                            "words": [
-                                {"text": "overlap", "start_ms": 3_000, "end_ms": 3_800}
-                            ],
+                            "words": [{"text": "overlap", "start_ms": 3_000, "end_ms": 3_800}],
                         },
                     ],
                 }
@@ -774,20 +850,14 @@ class MediaEditServiceTests(unittest.TestCase):
 
         with patch(
             "pandrator.web.media_edit.align_cues_to_words",
-            side_effect=AssertionError(
-                "pre-aligned artifacts must not be projected again"
-            ),
+            side_effect=AssertionError("pre-aligned artifacts must not be projected again"),
         ):
             state = self._service().prepare(self.session_id)
 
         self.assertEqual(state["plan"]["timing_artifact"]["id"], prealigned.id)
-        self.assertEqual(
-            [cue["start_ms"] for cue in state["plan"]["cues"]], [1900, 2900]
-        )
+        self.assertEqual([cue["start_ms"] for cue in state["plan"]["cues"]], [1900, 2900])
         self.assertEqual([cue["end_ms"] for cue in state["plan"]["cues"]], [3000, 3900])
-        self.assertEqual(
-            [cue["speaker"] for cue in state["plan"]["cues"]], ["Alice", "Bob"]
-        )
+        self.assertEqual([cue["speaker"] for cue in state["plan"]["cues"]], ["Alice", "Bob"])
         self.assertFalse(
             any(
                 "No ASR timing was available" in warning
@@ -827,9 +897,7 @@ class MediaEditServiceTests(unittest.TestCase):
                                 "timing_confidence": 0.5,
                                 "timing_source": "ctc_alignment",
                             },
-                            "words": [
-                                {"text": "overlap", "start_ms": 3_000, "end_ms": 3_800}
-                            ],
+                            "words": [{"text": "overlap", "start_ms": 3_000, "end_ms": 3_800}],
                         },
                     ],
                 }
@@ -891,9 +959,7 @@ class MediaEditServiceTests(unittest.TestCase):
                             "start_ms": 3_000,
                             "end_ms": 3_800,
                             "text": "overlap",
-                            "words": [
-                                {"text": "overlap", "start_ms": 3_000, "end_ms": 3_800}
-                            ],
+                            "words": [{"text": "overlap", "start_ms": 3_000, "end_ms": 3_800}],
                         },
                     ],
                 }
@@ -914,14 +980,9 @@ class MediaEditServiceTests(unittest.TestCase):
             [cue["timing_source"] for cue in state["plan"]["cues"]],
             ["caption", "caption"],
         )
-        self.assertEqual(
-            [cue["start_ms"] for cue in state["plan"]["cues"]], [1000, 1800]
-        )
+        self.assertEqual([cue["start_ms"] for cue in state["plan"]["cues"]], [1000, 1800])
         self.assertTrue(
-            any(
-                "does not match" in warning
-                for warning in state["plan"]["evidence"]["warnings"]
-            )
+            any("does not match" in warning for warning in state["plan"]["evidence"]["warnings"])
         )
 
     def test_prepare_rejects_pre_aligned_word_outside_stored_segment(self):
@@ -948,9 +1009,7 @@ class MediaEditServiceTests(unittest.TestCase):
                             "start_ms": 2_900,
                             "end_ms": 3_900,
                             "text": "overlap",
-                            "words": [
-                                {"text": "overlap", "start_ms": 3_000, "end_ms": 3_800}
-                            ],
+                            "words": [{"text": "overlap", "start_ms": 3_000, "end_ms": 3_800}],
                         },
                     ],
                 }
@@ -971,9 +1030,7 @@ class MediaEditServiceTests(unittest.TestCase):
             [cue["timing_source"] for cue in state["plan"]["cues"]],
             ["caption", "caption"],
         )
-        self.assertEqual(
-            [cue["start_ms"] for cue in state["plan"]["cues"]], [1000, 1800]
-        )
+        self.assertEqual([cue["start_ms"] for cue in state["plan"]["cues"]], [1000, 1800])
         self.assertTrue(
             any(
                 "failed its cue provenance or timing checks" in warning
@@ -996,16 +1053,12 @@ class MediaEditServiceTests(unittest.TestCase):
             reviewed=True,
         )
         self.assertEqual(2, second["plan"]["revision"])
-        self.assertEqual(
-            first["plan"]["revision_id"], second["plan"]["parent_revision_id"]
-        )
+        self.assertEqual(first["plan"]["revision_id"], second["plan"]["parent_revision_id"])
         self.assertEqual(100, second["plan"]["keep_ranges"][0]["start_ms"])
         self.assertEqual(5000, second["plan"]["keep_ranges"][0]["end_ms"])
         self.assertEqual(set(first), set(second))
         with self.assertRaises(MediaEditRevisionConflict):
-            service.update(
-                self.session_id, 1, keep_ranges=[{"start_ms": 0, "end_ms": 1}]
-            )
+            service.update(self.session_id, 1, keep_ranges=[{"start_ms": 0, "end_ms": 1}])
         self.assertEqual(1, service.revision(self.session_id, 1)["revision"])
 
     def test_noop_update_reuses_the_active_revision(self):
@@ -1063,12 +1116,8 @@ class MediaEditServiceTests(unittest.TestCase):
             [(2_000, 3_000), (4_000, 4_500)],
             [(item["start_ms"], item["end_ms"]) for item in result["cuts"]],
         )
-        self.assertEqual(
-            "keep-000001", result["cuts"][0]["start"]["adjacent_keep_range_id"]
-        )
-        self.assertEqual(
-            "keep-000002", result["cuts"][0]["end"]["adjacent_keep_range_id"]
-        )
+        self.assertEqual("keep-000001", result["cuts"][0]["start"]["adjacent_keep_range_id"])
+        self.assertEqual("keep-000002", result["cuts"][0]["end"]["adjacent_keep_range_id"])
         self.assertTrue(result["cuts"][0]["start"]["editable"])
         self.assertTrue(result["cuts"][0]["end"]["editable"])
 
@@ -1096,9 +1145,7 @@ class MediaEditServiceTests(unittest.TestCase):
             ],
         )
         with self.database.session() as session:
-            plan = (
-                session.query(MediaEditPlan).filter_by(session_id=self.session_id).one()
-            )
+            plan = session.query(MediaEditPlan).filter_by(session_id=self.session_id).one()
             revision = session.get(MediaEditPlanRevision, plan.active_revision_id)
             revision.cues_json = [
                 {
@@ -1170,19 +1217,14 @@ class MediaEditServiceTests(unittest.TestCase):
 
         self.assertEqual(3, result["current_revision"]["revision"])
         self.assertFalse(result["current_revision"]["reviewed"])
-        self.assertEqual(
-            (1_000, 900), (result["change"]["from_ms"], result["change"]["to_ms"])
-        )
+        self.assertEqual((1_000, 900), (result["change"]["from_ms"], result["change"]["to_ms"]))
         self.assertEqual(
             (900, 2_000),
             (result["affected_cut"]["start_ms"], result["affected_cut"]["end_ms"]),
         )
         self.assertEqual(
             ["Opening", "Middle", "Closing"],
-            [
-                item["label"]
-                for item in service.revision(self.session_id, 3)["keep_ranges"]
-            ],
+            [item["label"] for item in service.revision(self.session_id, 3)["keep_ranges"]],
         )
         self.assertEqual(2, service.revision(self.session_id, 2)["revision"])
         with self.assertRaises(MediaEditRevisionConflict):
@@ -1407,33 +1449,53 @@ class MediaEditServiceTests(unittest.TestCase):
         media = self._register("media.mp4", "upload", b"media", "video")
         self._attach(media, "primary", "video")
         captions = self._register(
-            "captions.vtt", "captions",
+            "captions.vtt",
+            "captions",
             "WEBVTT\n\n00:00:01.000 --> 00:00:01.500\nfirst\n\n"
-            "00:00:03.000 --> 00:00:03.500\nsecond\n", "vtt",
+            "00:00:03.000 --> 00:00:03.500\nsecond\n",
+            "vtt",
         )
         self._attach(captions, "transcript", "vtt")
         service = self._service()
         service.prepare(self.session_id)
         service.update(
-            self.session_id, 1,
+            self.session_id,
+            1,
             keep_ranges=[{"start_ms": 0, "end_ms": 5000, "label": "Original"}],
             reviewed=True,
         )
-        first = service.apply_proposal(self.session_id, 2, [{
-            "start_cue_id": "cue-000001", "end_cue_id": "cue-000001",
-            "reason": "First removal.",
-        }])["plan"]
+        first = service.apply_proposal(
+            self.session_id,
+            2,
+            [
+                {
+                    "start_cue_id": "cue-000001",
+                    "end_cue_id": "cue-000001",
+                    "reason": "First removal.",
+                }
+            ],
+        )["plan"]
         old_revisions = [service.revision(self.session_id, i) for i in (1, 2, 3)]
         source_bytes = self.paths.managed_path(media.relative_path).read_bytes()
         rendered = self._register("edited.mp4", "media_edit_media", b"edited", "video")
         derived = self._register(
-            "edited.srt", "media_edit_subtitles", "subtitles", "srt",
+            "edited.srt",
+            "media_edit_subtitles",
+            "subtitles",
+            "srt",
             parent_ids=[rendered.id],
         )
-        second = service.apply_proposal(self.session_id, 3, [{
-            "start_cue_id": "cue-000002", "end_cue_id": "cue-000002",
-            "reason": "Second removal.",
-        }])["plan"]
+        second = service.apply_proposal(
+            self.session_id,
+            3,
+            [
+                {
+                    "start_cue_id": "cue-000002",
+                    "end_cue_id": "cue-000002",
+                    "reason": "Second removal.",
+                }
+            ],
+        )["plan"]
         self.assertEqual(
             [(0, 1000), (1500, 3000), (3500, 5000)],
             [(r["start_ms"], r["end_ms"]) for r in second["keep_ranges"]],
@@ -1447,8 +1509,11 @@ class MediaEditServiceTests(unittest.TestCase):
         )
         with self.database.immediate_session() as session:
             empty = service.apply_proposal_in_session(
-                session, session_id=self.session_id, expected_revision=4,
-                cuts=[], allow_empty=True,
+                session,
+                session_id=self.session_id,
+                expected_revision=4,
+                cuts=[],
+                allow_empty=True,
             )["plan"]
         self.assertEqual(second["keep_ranges"], empty["keep_ranges"])
         self.assertEqual(
@@ -1465,16 +1530,27 @@ class MediaEditServiceTests(unittest.TestCase):
         self.assertEqual(b"edited", self.paths.managed_path(rendered.relative_path).read_bytes())
         # An explicit manual timeline edit can still restore removed material.
         restored = service.update(
-            self.session_id, 5, keep_ranges=[{"start_ms": 0, "end_ms": 5000}],
+            self.session_id,
+            5,
+            keep_ranges=[{"start_ms": 0, "end_ms": 5000}],
         )["plan"]
-        self.assertEqual([(0, 5000)], [(r["start_ms"], r["end_ms"]) for r in restored["keep_ranges"]])
+        self.assertEqual(
+            [(0, 5000)], [(r["start_ms"], r["end_ms"]) for r in restored["keep_ranges"]]
+        )
 
         # A render started before these changes and finished after them is not this edit.
         def finished(name, revision):
-            self._register(name, "media_edit_media", b"cut", "video", metadata={
-                "media_edit_revision_id": revision["revision_id"],
-                "content_hash": revision["content_hash"], "duration_ms": 5040,
-            })
+            self._register(
+                name,
+                "media_edit_media",
+                b"cut",
+                "video",
+                metadata={
+                    "media_edit_revision_id": revision["revision_id"],
+                    "content_hash": revision["content_hash"],
+                    "duration_ms": 5040,
+                },
+            )
             return service.state(self.session_id)["rendered"]
 
         self.assertIsNone(finished("late.mp4", first))
@@ -1486,23 +1562,39 @@ class MediaEditServiceTests(unittest.TestCase):
         media = self._register("media.mp4", "upload", b"media", "video")
         self._attach(media, "primary", "video")
         captions = self._register(
-            "captions.vtt", "captions",
+            "captions.vtt",
+            "captions",
             "WEBVTT\n\n00:00:01.000 --> 00:00:01.500\nfirst\n\n"
-            "00:00:01.500 --> 00:00:02.000\nsecond\n", "vtt",
+            "00:00:01.500 --> 00:00:02.000\nsecond\n",
+            "vtt",
         )
         self._attach(captions, "transcript", "vtt")
         service = self._service()
         service.prepare(self.session_id)
-        service.apply_proposal(self.session_id, 1, [{
-            "start_at_media_start": True, "end_cue_id": "cue-000001",
-            "reason": "Remove leading material.",
-        }])
+        service.apply_proposal(
+            self.session_id,
+            1,
+            [
+                {
+                    "start_at_media_start": True,
+                    "end_cue_id": "cue-000001",
+                    "reason": "Remove leading material.",
+                }
+            ],
+        )
         before = service.state(self.session_id)
         with self.assertRaisesRegex(ValueError, "remove the entire recording"):
-            service.apply_proposal(self.session_id, 2, [{
-                "start_cue_id": "cue-000002", "end_at_media_end": True,
-                "reason": "Remove remaining material.",
-            }])
+            service.apply_proposal(
+                self.session_id,
+                2,
+                [
+                    {
+                        "start_cue_id": "cue-000002",
+                        "end_at_media_end": True,
+                        "reason": "Remove remaining material.",
+                    }
+                ],
+            )
         self.assertEqual(before, service.state(self.session_id))
         self.assertIsNone(service.revision(self.session_id, 3))
 
@@ -1562,9 +1654,7 @@ class MediaEditServiceTests(unittest.TestCase):
             lambda _session_id: self.paths.sessions,
             duration_probe=probe,
         )
-        with patch.object(
-            self.database, "immediate_session", instrumented_immediate_session
-        ):
+        with patch.object(self.database, "immediate_session", instrumented_immediate_session):
             service.prepare(self.session_id)
         self.assertEqual(["entered"], immediate_entries)
 

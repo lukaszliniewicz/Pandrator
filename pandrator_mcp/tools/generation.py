@@ -36,9 +36,7 @@ _RETAINED_VOICE_BINDING_DEFAULTS: dict[str, str | None] = {
     "service": None,
     "model": None,
 }
-_RETAINED_VOICE_NULLABLE_BINDING_FIELDS = frozenset(
-    {"voice_id", "service", "model"}
-)
+_RETAINED_VOICE_NULLABLE_BINDING_FIELDS = frozenset({"voice_id", "service", "model"})
 
 
 def _retained_voice_projection(segment: dict[str, Any]) -> dict[str, Any] | None:
@@ -81,15 +79,23 @@ def _generation_timeout_actions(error, arguments, *, tool: str) -> None:
     if arguments.admission:
         work_id = error.details.get("work_id") or error.details.get("job_id")
         actions = (
-            [follow_generation_operation(work_id)]
-            if isinstance(work_id, str) and work_id
-            else []
+            [follow_generation_operation(work_id)] if isinstance(work_id, str) and work_id else []
         )
     else:
-        actions = [NextAction(tool="pandrator_list_generation_runs", arguments={"session_id": arguments.session_id, "limit": 5},
-                              reason="Inspect recent runs to learn whether the timed-out request queued work.")]
-    actions.append(NextAction(tool=tool, arguments=arguments.model_dump(mode="json", exclude_unset=True),
-                              reason="Replay only the exact original inputs with the same idempotency key."))
+        actions = [
+            NextAction(
+                tool="pandrator_list_generation_runs",
+                arguments={"session_id": arguments.session_id, "limit": 5},
+                reason="Inspect recent runs to learn whether the timed-out request queued work.",
+            )
+        ]
+    actions.append(
+        NextAction(
+            tool=tool,
+            arguments=arguments.model_dump(mode="json", exclude_unset=True),
+            reason="Replay only the exact original inputs with the same idempotency key.",
+        )
+    )
     error.next_actions = actions
 
 
@@ -99,14 +105,32 @@ def _generation_operation_action(work_id: str) -> NextAction:
 
 # What the server sends for a take and for a block. The full view passes on these.
 _TAKE_KEYS = (
-    "status", "kind", "is_active", "is_current", "duration_ms", "artifact_id",
-    "generation_run_id", "created_at", "rendered_voices", "assembly_silences",
+    "status",
+    "kind",
+    "is_active",
+    "is_current",
+    "duration_ms",
+    "artifact_id",
+    "generation_run_id",
+    "created_at",
+    "rendered_voices",
+    "assembly_silences",
 )
 _PRESENT_SEGMENT_KEYS = (
-    "history_take_id", "effective_take", "active_take_id", "take_count",
-    "has_usable_take", "audio_reuse_reason", "has_reusable_take", "marked",
-    "passage_structure", "speech_annotation", "speech_annotation_xml", "failure",
-    "merge_blocked_reason", "assembly_silence_after_ms",
+    "history_take_id",
+    "effective_take",
+    "active_take_id",
+    "take_count",
+    "has_usable_take",
+    "audio_reuse_reason",
+    "has_reusable_take",
+    "marked",
+    "passage_structure",
+    "speech_annotation",
+    "speech_annotation_xml",
+    "failure",
+    "merge_blocked_reason",
+    "assembly_silence_after_ms",
 )
 
 
@@ -123,8 +147,11 @@ def _segment_projection(segment: dict[str, Any]) -> dict[str, Any]:
     ]
     return {
         "id": str(segment.get("id") or ""),
-        **({"previous_segment_id": segment["previous_segment_id"]}
-           if segment.get("previous_segment_id") else {}),
+        **(
+            {"previous_segment_id": segment["previous_segment_id"]}
+            if segment.get("previous_segment_id")
+            else {}
+        ),
         "ordinal": segment.get("ordinal"),
         "revision": segment.get("revision"),
         "status": segment.get("status"),
@@ -243,7 +270,14 @@ def list_generation_segments(
 ) -> dict[str, Any]:
     application = runtime.require_application()
     options: dict[str, Any] = {}
-    for key in ("plan_revision_id", "fields", "segment_ids", "end_ordinal", "around_ordinal", "source_cue_id"):
+    for key in (
+        "plan_revision_id",
+        "fields",
+        "segment_ids",
+        "end_ordinal",
+        "around_ordinal",
+        "source_cue_id",
+    ):
         value = getattr(arguments, key)
         if value is not None:
             options[key] = value
@@ -277,7 +311,15 @@ def list_generation_segments(
     return {
         "schema_version": "1",
         "session_id": arguments.session_id,
-        "items": [(_segment_projection(item) if arguments.view == "full" and arguments.fields is None else item) for item in items if isinstance(item, dict)],
+        "items": [
+            (
+                _segment_projection(item)
+                if arguments.view == "full" and arguments.fields is None
+                else item
+            )
+            for item in items
+            if isinstance(item, dict)
+        ],
         "view": arguments.view,
         "audio_version_side": arguments.audio_version_side,
         "fields": payload.get("fields"),
@@ -345,14 +387,10 @@ def _topology_receipt(receipt: dict[str, Any], view: str) -> dict[str, Any]:
         if key == "operation_json" and isinstance(value, dict):
             # The service stores the whole lineage in the operation as well.
             dropped = [name for name in ("mapping", "lineage") if name in value]
-            result[key] = {
-                name: item for name, item in value.items() if name not in dropped
-            }
+            result[key] = {name: item for name, item in value.items() if name not in dropped}
             if "mapping" in dropped:
                 mapping = value["mapping"]
-                result["operation_mapping_count"] = (
-                    len(mapping) if isinstance(mapping, list) else 0
-                )
+                result["operation_mapping_count"] = len(mapping) if isinstance(mapping, list) else 0
             omitted.extend(f"operation_json.{name}" for name in dropped)
             continue
         result[key] = value
@@ -382,7 +420,13 @@ def revise_speech_block_plan(
         left_segment_id=arguments.left_segment_id,
         right_segment_id=arguments.right_segment_id,
         target_revision_id=arguments.target_revision_id,
-        **({key: getattr(arguments, key) for key in ("segment_ids", "boundaries", "max_chars") if getattr(arguments, key) is not None}),
+        **(
+            {
+                key: getattr(arguments, key)
+                for key in ("segment_ids", "boundaries", "max_chars")
+                if getattr(arguments, key) is not None
+            }
+        ),
         idempotency_key=arguments.idempotency_key,
     )
     return ToolOutcome(
@@ -390,7 +434,10 @@ def revise_speech_block_plan(
         next_actions=[
             NextAction(
                 tool="pandrator_list_generation_segments",
-                arguments={"session_id": arguments.session_id, "plan_revision_id": result.get("plan_revision_id")},
+                arguments={
+                    "session_id": arguments.session_id,
+                    "plan_revision_id": result.get("plan_revision_id"),
+                },
                 reason="Inspect the new revision. A resegmentation draft must be adopted with restore against its unchanged base revision before generation.",
             )
         ],
@@ -473,9 +520,7 @@ def _with_active_reuse_counts(
             )
         ]
     counts = {
-        key: revision[key]
-        for key in (*_REUSE_FIELDS, *_NEWER_REUSE_FIELDS)
-        if key in revision
+        key: revision[key] for key in (*_REUSE_FIELDS, *_NEWER_REUSE_FIELDS) if key in revision
     }
     merged = [
         {**item, **counts}
@@ -503,18 +548,25 @@ def prepare_speech_plan(runtime: McpRuntime, arguments: PrepareSpeechPlanInput) 
         source_artifact_id=arguments.source_artifact_id,
         idempotency_key=arguments.idempotency_key,
     )
-    return ToolOutcome(result={"schema_version": "1", **result}, next_actions=[speech_plan_review(arguments.session_id, result.get("selected_revision_id"))])
+    return ToolOutcome(
+        result={"schema_version": "1", **result},
+        next_actions=[speech_plan_review(arguments.session_id, result.get("selected_revision_id"))],
+    )
 
 
 def review_speech_plan(runtime: McpRuntime, arguments: ReviewSpeechPlanInput) -> ToolOutcome:
     result = runtime.require_application().review_speech_plan(
-        arguments.session_id, revision_id=arguments.revision_id,
-        content_signature=arguments.content_signature, idempotency_key=arguments.idempotency_key,
+        arguments.session_id,
+        revision_id=arguments.revision_id,
+        content_signature=arguments.content_signature,
+        idempotency_key=arguments.idempotency_key,
     )
     return ToolOutcome(result={"schema_version": "1", **result})
 
 
-def list_speech_plan_revisions(runtime: McpRuntime, arguments: ListSpeechPlanRevisionsInput) -> ToolOutcome:
+def list_speech_plan_revisions(
+    runtime: McpRuntime, arguments: ListSpeechPlanRevisionsInput
+) -> ToolOutcome:
     application = runtime.require_application()
     payload = application.list_speech_plan_revisions(
         arguments.session_id,
@@ -531,11 +583,10 @@ def list_speech_plan_revisions(runtime: McpRuntime, arguments: ListSpeechPlanRev
     )
 
 
-def revise_speech_block_plan_batch(runtime: McpRuntime, arguments: ReviseSpeechBlockPlanBatchInput) -> ToolOutcome:
-    operations = [
-        operation.model_dump(exclude_none=True)
-        for operation in arguments.operations
-    ]
+def revise_speech_block_plan_batch(
+    runtime: McpRuntime, arguments: ReviseSpeechBlockPlanBatchInput
+) -> ToolOutcome:
+    operations = [operation.model_dump(exclude_none=True) for operation in arguments.operations]
     try:
         result = runtime.require_application().revise_generation_plan_topology_batch(
             arguments.session_id,
@@ -559,14 +610,23 @@ def revise_speech_block_plan_batch(runtime: McpRuntime, arguments: ReviseSpeechB
             ),
         ]
         raise
-    return ToolOutcome(result=_topology_receipt(result, arguments.view), next_actions=[NextAction(
-        tool="pandrator_list_generation_segments",
-        arguments={"session_id": arguments.session_id, "plan_revision_id": result.get("plan_revision_id"), "view": "compact"},
-        reason=(
-            "Review the final revision. The receipt names the changed blocks and the "
-            "labelled result references; use view=\"full\" for every block mapping."
-        ),
-    )])
+    return ToolOutcome(
+        result=_topology_receipt(result, arguments.view),
+        next_actions=[
+            NextAction(
+                tool="pandrator_list_generation_segments",
+                arguments={
+                    "session_id": arguments.session_id,
+                    "plan_revision_id": result.get("plan_revision_id"),
+                    "view": "compact",
+                },
+                reason=(
+                    "Review the final revision. The receipt names the changed blocks and the "
+                    'labelled result references; use view="full" for every block mapping.'
+                ),
+            )
+        ],
+    )
 
 
 def generate_speech_plan(runtime: McpRuntime, arguments: GenerateSpeechPlanInput) -> ToolOutcome:
@@ -594,9 +654,7 @@ def generate_speech_plan(runtime: McpRuntime, arguments: GenerateSpeechPlanInput
     work_id = result.get("job_id") or result.get("id")
     if arguments.admission:
         next_actions = (
-            [_generation_operation_action(work_id)]
-            if isinstance(work_id, str) and work_id
-            else []
+            [_generation_operation_action(work_id)] if isinstance(work_id, str) and work_id else []
         )
     elif result.get("job_id"):
         next_actions = [follow_work(str(result["job_id"]))]
@@ -604,13 +662,21 @@ def generate_speech_plan(runtime: McpRuntime, arguments: GenerateSpeechPlanInput
         next_actions = [
             NextAction(
                 tool="pandrator_list_generation_segments",
-                arguments={"session_id": arguments.session_id, "plan_revision_id": arguments.speech_plan_revision_id, "view": "compact"},
+                arguments={
+                    "session_id": arguments.session_id,
+                    "plan_revision_id": arguments.speech_plan_revision_id,
+                    "view": "compact",
+                },
                 reason="Review synthesis progress for the pinned speech-plan revision before assembling its output.",
             )
         ]
     return ToolOutcome(
-        result={"schema_version": "1", "session_id": arguments.session_id, **result,
-                "generation_operation_id": work_id},
+        result={
+            "schema_version": "1",
+            "session_id": arguments.session_id,
+            **result,
+            "generation_operation_id": work_id,
+        },
         work=application_work_reference(result),
         next_actions=next_actions,
     )
@@ -700,7 +766,9 @@ def update_generation_segments(
             _generation_segment_update_projection(item)
             for item in (payload.get("items") or [])[:100]
             if isinstance(item, dict)
-        ] if isinstance(payload, dict) else [],
+        ]
+        if isinstance(payload, dict)
+        else [],
     }
     if isinstance(payload, dict):
         for key, value in payload.items():
@@ -717,11 +785,18 @@ def update_generation_segments(
     warnings, fork_actions = _plan_fork_notice(
         arguments.session_id, [item for item in edited if isinstance(item, dict)]
     )
-    return ToolOutcome(result=result, warnings=warnings, next_actions=[NextAction(
-        tool="pandrator_list_generation_segments",
-        arguments={"session_id": arguments.session_id, "view": "compact"},
-        reason="Review updated rows and their current revisions.",
-    ), *fork_actions])
+    return ToolOutcome(
+        result=result,
+        warnings=warnings,
+        next_actions=[
+            NextAction(
+                tool="pandrator_list_generation_segments",
+                arguments={"session_id": arguments.session_id, "view": "compact"},
+                reason="Review updated rows and their current revisions.",
+            ),
+            *fork_actions,
+        ],
+    )
 
 
 def select_take(
@@ -737,7 +812,8 @@ def select_take(
     )
     safe_result = (
         {key: result[key] for key in ("id", "revision", "active_take_id") if key in result}
-        if isinstance(result, dict) else result
+        if isinstance(result, dict)
+        else result
     )
     return ToolOutcome(result=safe_result)
 
@@ -777,9 +853,7 @@ def regenerate_segments(
         work_id = result.get("job_id") or result.get("id")
         result_data["generation_operation_id"] = work_id
         next_actions = (
-            [_generation_operation_action(work_id)]
-            if isinstance(work_id, str) and work_id
-            else []
+            [_generation_operation_action(work_id)] if isinstance(work_id, str) and work_id else []
         )
         return ToolOutcome(result=result_data, work=work, next_actions=next_actions)
     return ToolOutcome(
@@ -794,9 +868,7 @@ def regenerate_segments(
             # A replayed run from another plan revision imposes its frozen TTS
             # settings; the diff names what that changes against today's.
             "settings_source_diff": (
-                dict(result.get("settings_source_diff") or {})
-                if isinstance(result, dict)
-                else {}
+                dict(result.get("settings_source_diff") or {}) if isinstance(result, dict) else {}
             ),
         },
         work=work,
@@ -841,8 +913,13 @@ def repair_generation_timing(
             work=work,
             next_actions=(
                 [
-                    follow_work(job_id, reason=("Poll the preview job; its result lists the candidate "
-                            "blocks and the estimated synthesis calls."))
+                    follow_work(
+                        job_id,
+                        reason=(
+                            "Poll the preview job; its result lists the candidate "
+                            "blocks and the estimated synthesis calls."
+                        ),
+                    )
                 ]
                 if job_id
                 else []
@@ -861,8 +938,7 @@ def repair_generation_timing(
     return ToolOutcome(
         result={
             "schema_version": "1",
-            "generation_run_id": payload.get("generation_run_id")
-            or arguments.generation_run_id,
+            "generation_run_id": payload.get("generation_run_id") or arguments.generation_run_id,
             "session_id": payload.get("session_id"),
             "job_id": payload.get("job_id"),
             "status": payload.get("status"),
@@ -871,7 +947,10 @@ def repair_generation_timing(
         work=work,
         next_actions=(
             [
-                follow_work(str(payload["job_id"]), reason="Poll the durable repair job, then read its run summary.")
+                follow_work(
+                    str(payload["job_id"]),
+                    reason="Poll the durable repair job, then read its run summary.",
+                )
             ]
             if payload.get("job_id")
             else []
@@ -916,10 +995,18 @@ def assemble_generation_run(
 
 def adopt_subtitle_source(runtime: McpRuntime, arguments: AdoptSubtitleSourceInput) -> ToolOutcome:
     result = runtime.require_application().adopt_subtitle_source(
-        arguments.session_id, source_asset_id=arguments.source_asset_id,
-        expected_revision=arguments.expected_revision, idempotency_key=arguments.idempotency_key,
+        arguments.session_id,
+        source_asset_id=arguments.source_asset_id,
+        expected_revision=arguments.expected_revision,
+        idempotency_key=arguments.idempotency_key,
     )
-    return ToolOutcome(result={"session_id": arguments.session_id, **result}, next_actions=[NextAction(
-        tool="pandrator_get_session", arguments={"session_id": arguments.session_id},
-        reason="The existing managed subtitles now have a timed revision; inspect readiness before planning correction or translation.",
-    )])
+    return ToolOutcome(
+        result={"session_id": arguments.session_id, **result},
+        next_actions=[
+            NextAction(
+                tool="pandrator_get_session",
+                arguments={"session_id": arguments.session_id},
+                reason="The existing managed subtitles now have a timed revision; inspect readiness before planning correction or translation.",
+            )
+        ],
+    )

@@ -71,9 +71,7 @@ REMOVABLE_GENERATED_AUDIO_ROLES = frozenset(
 
 OUTPUT_JOB_KIND_PREFIXES = ("generation.assemble", "export.", "outputs.refresh")
 OUTPUT_JOB_ACTIVE_STATUSES = frozenset({"queued", "running", "cancel_requested"})
-OUTPUT_ASSEMBLY_ACTIVE_STATUSES = frozenset(
-    {"queued", "running", "cancel_requested"}
-)
+OUTPUT_ASSEMBLY_ACTIVE_STATUSES = frozenset({"queued", "running", "cancel_requested"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -225,17 +223,13 @@ class ArtifactService:
         with self.database.session() as session:
             for version in range(1, 100_000):
                 candidate = (
-                    path
-                    if version == 1
-                    else path.with_name(f"{path.stem}-{version}{path.suffix}")
+                    path if version == 1 else path.with_name(f"{path.stem}-{version}{path.suffix}")
                 )
                 if candidate.exists():
                     continue
                 relative_path = self.paths.relative_managed_path(candidate)
                 registered = session.scalar(
-                    select(Artifact.id)
-                    .where(Artifact.relative_path == relative_path)
-                    .limit(1)
+                    select(Artifact.id).where(Artifact.relative_path == relative_path).limit(1)
                 )
                 if registered is None:
                     return candidate
@@ -281,16 +275,20 @@ class ArtifactService:
                 project_id=project_id,
                 workspace_id=workspace_id,
             )
-        replaced = list(
-            session.scalars(
-                select(Artifact).where(
-                    Artifact.session_id == session_id,
-                    Artifact.role == role,
-                    Artifact.state == "current",
-                    Artifact.relative_path != relative_path,
-                )
-            ).all()
-        ) if session_id and role in SINGLETON_SESSION_ROLES else []
+        replaced = (
+            list(
+                session.scalars(
+                    select(Artifact).where(
+                        Artifact.session_id == session_id,
+                        Artifact.role == role,
+                        Artifact.state == "current",
+                        Artifact.relative_path != relative_path,
+                    )
+                ).all()
+            )
+            if session_id and role in SINGLETON_SESSION_ROLES
+            else []
+        )
         for previous in replaced:
             previous.state = "stale"
             self._mark_descendants_stale(session, previous.id)
@@ -319,17 +317,11 @@ class ArtifactService:
             artifact.role = role
             artifact.mime_type = prepared.mime_type
             artifact.size_bytes = prepared.size_bytes
-            artifact.content_hash = (
-                prepared.content_hash or artifact.content_hash
-            )
-            artifact.settings_hash = (
-                prepared.settings_hash or artifact.settings_hash
-            )
+            artifact.content_hash = prepared.content_hash or artifact.content_hash
+            artifact.settings_hash = prepared.settings_hash or artifact.settings_hash
             artifact.state = "current"
             restored_metadata = dict(
-                metadata
-                if metadata is not None
-                else artifact.metadata_json or {}
+                metadata if metadata is not None else artifact.metadata_json or {}
             )
             if was_deleted:
                 restored_metadata.pop("deleted_at", None)
@@ -339,9 +331,7 @@ class ArtifactService:
         normalized_parent_ids = list(dict.fromkeys(parent_ids or []))
         if replace_parent_ids and not created:
             session.execute(
-                delete(ArtifactEdge).where(
-                    ArtifactEdge.child_artifact_id == artifact.id
-                )
+                delete(ArtifactEdge).where(ArtifactEdge.child_artifact_id == artifact.id)
             )
         existing_parent_ids: set[str] = set()
         if normalized_parent_ids and not created:
@@ -349,9 +339,7 @@ class ArtifactService:
                 session.scalars(
                     select(ArtifactEdge.parent_artifact_id).where(
                         ArtifactEdge.child_artifact_id == artifact.id,
-                        ArtifactEdge.parent_artifact_id.in_(
-                            normalized_parent_ids
-                        ),
+                        ArtifactEdge.parent_artifact_id.in_(normalized_parent_ids),
                     )
                 ).all()
             )
@@ -382,7 +370,9 @@ class ArtifactService:
             visited.add(parent_id)
             child_ids = list(
                 session.scalars(
-                    select(ArtifactEdge.child_artifact_id).where(ArtifactEdge.parent_artifact_id == parent_id)
+                    select(ArtifactEdge.child_artifact_id).where(
+                        ArtifactEdge.parent_artifact_id == parent_id
+                    )
                 ).all()
             )
             for child_id in child_ids:
@@ -513,9 +503,7 @@ class ArtifactService:
 
         record = session.get(SessionRecord, session_id)
         if record is None:
-            raise ValueError(
-                "This output cannot be removed without its project."
-            )
+            raise ValueError("This output cannot be removed without its project.")
         storage_root = (self.paths.sessions / record.storage_key).resolve()
         try:
             path.relative_to(storage_root)
@@ -534,9 +522,7 @@ class ArtifactService:
 
         artifact_id = artifact.id
         take_id = session.scalar(
-            select(AudioTake.id)
-            .where(AudioTake.artifact_id == artifact_id)
-            .limit(1)
+            select(AudioTake.id).where(AudioTake.artifact_id == artifact_id).limit(1)
         )
         if take_id is not None:
             raise ValueError(
@@ -555,24 +541,20 @@ class ArtifactService:
                 "This output is still attached as a session source and cannot be removed."
             )
         sample_id = session.scalar(
-            select(VoiceSample.id)
-            .where(VoiceSample.artifact_id == artifact_id)
-            .limit(1)
+            select(VoiceSample.id).where(VoiceSample.artifact_id == artifact_id).limit(1)
         )
         if sample_id is not None:
-            raise ValueError(
-                "This output is still used as a voice sample and cannot be removed."
-            )
+            raise ValueError("This output is still used as a voice sample and cannot be removed.")
         shared_selection = session.scalar(
-            select(SessionStageSelection.session_id).where(
+            select(SessionStageSelection.session_id)
+            .where(
                 SessionStageSelection.session_id != session_id,
                 SessionStageSelection.artifact_id == artifact_id,
-            ).limit(1)
+            )
+            .limit(1)
         )
         if shared_selection is not None:
-            raise ValueError(
-                "This output is selected in another project and cannot be removed."
-            )
+            raise ValueError("This output is selected in another project and cannot be removed.")
         shared_assembly_id = session.scalar(
             select(OutputAssembly.id)
             .where(
@@ -608,12 +590,7 @@ class ArtifactService:
             .where(
                 Job.session_id == session_id,
                 Job.status.in_(OUTPUT_JOB_ACTIVE_STATUSES),
-                or_(
-                    *[
-                        Job.kind.startswith(prefix)
-                        for prefix in OUTPUT_JOB_KIND_PREFIXES
-                    ]
-                ),
+                or_(*[Job.kind.startswith(prefix) for prefix in OUTPUT_JOB_KIND_PREFIXES]),
             )
             .limit(1)
         )
@@ -700,10 +677,14 @@ class ArtifactService:
                 try:
                     path = self.paths.managed_path(artifact.relative_path)
                 except ValueError as error:
-                    reports.append({"artifact_id": artifact.id, "status": "escaped", "detail": str(error)})
+                    reports.append(
+                        {"artifact_id": artifact.id, "status": "escaped", "detail": str(error)}
+                    )
                     continue
                 if not path.is_file():
-                    reports.append({"artifact_id": artifact.id, "status": "missing", "path": str(path)})
+                    reports.append(
+                        {"artifact_id": artifact.id, "status": "missing", "path": str(path)}
+                    )
                     continue
                 stat = path.stat()
                 if artifact.size_bytes is not None and stat.st_size != artifact.size_bytes:

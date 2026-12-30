@@ -10,10 +10,7 @@ depends_on = None
 
 
 def upgrade() -> None:
-    columns = {
-        column["name"]
-        for column in sa.inspect(op.get_bind()).get_columns("sessions")
-    }
+    columns = {column["name"] for column in sa.inspect(op.get_bind()).get_columns("sessions")}
     if "interface_mode" not in columns:
         op.add_column(
             "sessions",
@@ -27,9 +24,6 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    columns = {
-        column["name"]
-        for column in sa.inspect(op.get_bind()).get_columns("sessions")
-    }
+    columns = {column["name"] for column in sa.inspect(op.get_bind()).get_columns("sessions")}
     if "interface_mode" in columns:
         op.drop_column("sessions", "interface_mode")

@@ -173,7 +173,12 @@ def test_explicit_administrator_enrollment_exchanges_only_requested_scopes(
     assert token.record.user_id == case.user_id
     assert token.record.user_auth_revision == case.auth_revision
     assert token.record.token_hash != token.raw_token
-    assert case.auth.resolve_api_token(token.raw_token, network_zone="loopback", target_instance_id=None) is not None
+    assert (
+        case.auth.resolve_api_token(
+            token.raw_token, network_zone="loopback", target_instance_id=None
+        )
+        is not None
+    )
 
 
 def test_admin_scope_is_explicit_and_bootstrap_defaults_remain_read_only() -> None:

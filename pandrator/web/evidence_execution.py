@@ -280,11 +280,7 @@ class EvidenceExecution:
         return _Start(_json(values), artifacts, tuple(model_headers))
 
     def check_in_session(self, session: Session, *, allow_cancelled: bool = False) -> None:
-        if (
-            not allow_cancelled
-            and self.cancel_event is not None
-            and self.cancel_event.is_set()
-        ):
+        if not allow_cancelled and self.cancel_event is not None and self.cancel_event.is_set():
             raise ProcessCancelled("Evidence transcription was canceled.")
         actual = self._read(session, allow_cancelled=allow_cancelled)
         for artifact_id, expected in self.retained.items():

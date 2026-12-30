@@ -68,9 +68,7 @@ def _scale(value: int, shorter_side: int, *, minimum: int = 1) -> int:
     return max(minimum, round(value * shorter_side / REFERENCE_SHORTER_SIDE))
 
 
-def _crowded_times(
-    cues: list[tuple[int, int, int]], limit: int
-) -> list[tuple[int, int, int]]:
+def _crowded_times(cues: list[tuple[int, int, int]], limit: int) -> list[tuple[int, int, int]]:
     """When the cues shown together have more rows than ``limit``, and how many."""
     changes: dict[int, int] = {}
     for start, end, rows in cues:
@@ -155,15 +153,18 @@ def write_bilingual_ass(
     )
     lines = [header]
     for start_ms, end_ms, layer, style, text in events:
-        rows = 0 if layer else max(
-            (many for begin, end, many in crowded if begin < end_ms and end > start_ms),
-            default=0,
+        rows = (
+            0
+            if layer
+            else max(
+                (many for begin, end, many in crowded if begin < end_ms and end > start_ms),
+                default=0,
+            )
         )
         # 0 keeps the margin of the style.
         margin = translation_margin + rows * line_height if rows else 0
         lines.append(
-            f"Dialogue: {layer},{_ass_time(start_ms)},{_ass_time(end_ms)},{style},"
-            f"{margin},{text}\n"
+            f"Dialogue: {layer},{_ass_time(start_ms)},{_ass_time(end_ms)},{style},{margin},{text}\n"
         )
     with open(output_path, "w", encoding="utf-8-sig") as handle:
         handle.write("".join(lines))

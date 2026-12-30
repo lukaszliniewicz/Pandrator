@@ -33,7 +33,7 @@ def upgrade() -> None:
     rows = list(
         connection.execute(
             sa.text(
-            """
+                """
             SELECT
                 sources.id,
                 sources.session_id,
@@ -55,17 +55,13 @@ def upgrade() -> None:
     assets_by_artifact = {
         str(row.artifact_id): str(row.id)
         for row in connection.execute(
-            sa.text(
-                "SELECT id, artifact_id FROM source_assets WHERE artifact_id IS NOT NULL"
-            )
+            sa.text("SELECT id, artifact_id FROM source_assets WHERE artifact_id IS NOT NULL")
         )
     }
     existing_links = {
         (str(row.session_id), str(row.source_asset_id), str(row.role))
         for row in connection.execute(
-            sa.text(
-                "SELECT session_id, source_asset_id, role FROM session_sources"
-            )
+            sa.text("SELECT session_id, source_asset_id, role FROM session_sources")
         )
     }
 

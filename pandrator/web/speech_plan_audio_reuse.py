@@ -59,9 +59,7 @@ def identity_pronunciation_cache(identity_context: Any, session_id: str) -> Any:
     """One reviewed-entry cache for the whole inheritance pass of a snapshot."""
     cache = getattr(identity_context, "pronunciation_cache", None)
     if cache is None:
-        cache = ReviewedPronunciationCache(
-            identity_context.session, session_id=session_id
-        )
+        cache = ReviewedPronunciationCache(identity_context.session, session_id=session_id)
         identity_context.pronunciation_cache = cache
     return cache
 
@@ -158,9 +156,7 @@ def _receipt(
         "revisions_checked": revisions_checked,
         "reused_from_older_revisions": reused_from_older_revisions,
         "reason_counts": {
-            code: int(reasons[code])
-            for code in sorted(_REASON_CODES)
-            if reasons[code]
+            code: int(reasons[code]) for code in sorted(_REASON_CODES) if reasons[code]
         },
     }
 
@@ -175,10 +171,7 @@ def _typed_refs(segment: m.GenerationSegment) -> tuple[tuple[str, int | str], ..
     refs = segment.source_segment_ids_json
     if not isinstance(refs, list) or not refs or any(not _is_ref(ref) for ref in refs):
         return None
-    return tuple(
-        ("int", ref) if isinstance(ref, int) else ("str", ref)
-        for ref in refs
-    )
+    return tuple(("int", ref) if isinstance(ref, int) else ("str", ref) for ref in refs)
 
 
 def _document_provenance_key(
@@ -253,9 +246,7 @@ def _provenance_keys(
     segments: list[m.GenerationSegment],
     *,
     document_id: str | None,
-    cues: dict[
-        str, tuple[dict[str, m.Segment], dict[int, m.Segment]]
-    ] | None,
+    cues: dict[str, tuple[dict[str, m.Segment], dict[int, m.Segment]]] | None,
     timing_tolerant: bool = False,
 ) -> dict[str, tuple[Any, ...] | None]:
     result: dict[str, tuple[Any, ...] | None] = {}
@@ -329,16 +320,9 @@ def _source_document(
     """
     source_document_revision_id = ancestor.source_revision_id
     target_document_revision_id = target_revision.source_revision_id
-    if (
-        source_document_revision_id is not None
-        and target_document_revision_id is not None
-    ):
-        source_document_revision = session.get(
-            m.DocumentRevision, source_document_revision_id
-        )
-        target_document_revision = session.get(
-            m.DocumentRevision, target_document_revision_id
-        )
+    if source_document_revision_id is not None and target_document_revision_id is not None:
+        source_document_revision = session.get(m.DocumentRevision, source_document_revision_id)
+        target_document_revision = session.get(m.DocumentRevision, target_document_revision_id)
         source_document = (
             session.get(m.Document, source_document_revision.document_id)
             if source_document_revision is not None
@@ -371,9 +355,7 @@ def _source_document(
     return True, None
 
 
-def _active_takes(
-    session: Session, segment_ids: list[str]
-) -> dict[str, list[m.AudioTake]]:
+def _active_takes(session: Session, segment_ids: list[str]) -> dict[str, list[m.AudioTake]]:
     takes_by_segment: dict[str, list[m.AudioTake]] = defaultdict(list)
     for chunk in _chunks(segment_ids):
         takes = session.scalars(
@@ -597,9 +579,7 @@ def _replaced_blocks(
     return {child: rows[old] for child, old in pairs.items() if old in rows}
 
 
-def _identity_scope(
-    pending: list[m.GenerationSegment], target_count: int
-) -> list[str] | None:
+def _identity_scope(pending: list[m.GenerationSegment], target_count: int) -> list[str] | None:
     """The blocks to freeze the cast for, or ``None`` for the whole revision.
 
     Only pending blocks are ever judged. Freezing for them alone keeps one
@@ -613,9 +593,7 @@ def _identity_scope(
     return [target.id for target in pending]
 
 
-def _give_take(
-    session: Session, target: m.GenerationSegment, source_take: m.AudioTake
-) -> None:
+def _give_take(session: Session, target: m.GenerationSegment, source_take: m.AudioTake) -> None:
     session.add(
         m.AudioTake(
             generation_segment_id=target.id,
@@ -717,9 +695,7 @@ def inherit_rebuilt_plan_audio(
 
     plan = session.get(m.GenerationPlan, target_revision.plan_id)
     source_revision = (
-        session.get(m.GenerationPlanRevision, source_revision_id)
-        if source_revision_id
-        else None
+        session.get(m.GenerationPlanRevision, source_revision_id) if source_revision_id else None
     )
     if (
         plan is None
@@ -782,9 +758,7 @@ def inherit_rebuilt_plan_audio(
         session, ancestors[0][0], target_revision, plan, other_document=ancestors[0][2]
     )
     if new_recording_conversion(snapshot):
-        reasons[
-            "rvc_enabled" if parent_document[0] else "source_document_changed"
-        ] += len(pending)
+        reasons["rvc_enabled" if parent_document[0] else "source_document_changed"] += len(pending)
         return _receipt(target_count, reused_count, reasons, matching)
 
     target_ids = [segment.id for segment in pending]
@@ -825,12 +799,8 @@ def inherit_rebuilt_plan_audio(
             )
         except Exception:
             reasons["audio_identity_unknown"] += len(pending)
-            return _receipt(
-                target_count, reused_count, reasons, matching, revisions_checked=1
-            )
-        replaced_takes = _active_takes(
-            session, sorted({source.id for source in replaced.values()})
-        )
+            return _receipt(target_count, reused_count, reasons, matching, revisions_checked=1)
+        replaced_takes = _active_takes(session, sorted({source.id for source in replaced.values()}))
         replaced_artifacts = _artifacts(session, replaced_takes)
         still_pending: list[m.GenerationSegment] = []
         for target in pending:
@@ -875,9 +845,7 @@ def inherit_rebuilt_plan_audio(
         if not document[0]:
             # An ancestor that fails the document check is skipped as a whole.
             if position == 0:
-                provisional = {
-                    target.id: "source_document_changed" for target in pending
-                }
+                provisional = {target.id: "source_document_changed" for target in pending}
             continue
         if identity_context is None and not identity_failed:
             try:
@@ -905,9 +873,7 @@ def inherit_rebuilt_plan_audio(
             )
         cue_rows: dict[str, tuple[dict[str, m.Segment], dict[int, m.Segment]]] = {}
         if ancestor.source_revision_id is not None:
-            cue_rows[ancestor.id] = _revision_cues(
-                session, cue_cache, ancestor.source_revision_id
-            )
+            cue_rows[ancestor.id] = _revision_cues(session, cue_cache, ancestor.source_revision_id)
         if target_revision.source_revision_id is not None:
             cue_rows[target_revision_id] = _revision_cues(
                 session, cue_cache, target_revision.source_revision_id

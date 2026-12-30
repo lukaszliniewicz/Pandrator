@@ -100,7 +100,9 @@ _SENSITIVE_URL_RE = re.compile(
 _CONFIG_PATH_RE = re.compile(r"(?:^|/)(?:api[-_]?base|endpoint|credentials?|config)(?:/|$)", re.I)
 _LEGACY_NOTE = "Legacy static language metadata does not establish runtime adapter parity."
 _INVALID_LANGUAGE_NOTE = "Invalid language metadata entries were ignored."
-_AZURE_LOCALE_NOTE = "Azure voice locales describe listed voices and may be a subset of model coverage."
+_AZURE_LOCALE_NOTE = (
+    "Azure voice locales describe listed voices and may be a subset of model coverage."
+)
 
 
 def _safe_route(provider_id: str, adapter: str, native_route: str) -> str:
@@ -186,11 +188,7 @@ def _source_urls(metadata: Mapping[str, Any], source_key: str) -> list[str]:
 def _metadata_language_values(metadata: Mapping[str, Any]) -> tuple[list[object], bool]:
     for field in ("supported_languages", "languages"):
         value = metadata.get(field)
-        if (
-            isinstance(value, Sequence)
-            and not isinstance(value, (str, bytes))
-            and value
-        ):
+        if isinstance(value, Sequence) and not isinstance(value, (str, bytes)) and value:
             return list(value), True
     return [], False
 

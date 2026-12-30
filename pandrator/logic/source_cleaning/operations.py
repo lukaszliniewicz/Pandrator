@@ -89,9 +89,7 @@ def apply_cleaning_operations(
                     )
                     continue
                 metadata.update(updates)
-                applied.append(
-                    _applied(index, operation, {"metadata_keys": sorted(updates)})
-                )
+                applied.append(_applied(index, operation, {"metadata_keys": sorted(updates)}))
                 continue
 
             if op == "delete_range":
@@ -106,9 +104,7 @@ def apply_cleaning_operations(
                         }
                     )
                     continue
-                range_targets = document.blocks_in_line_range(
-                    int(start_line), int(end_line)
-                )
+                range_targets = document.blocks_in_line_range(int(start_line), int(end_line))
                 if not range_targets:
                     skipped.append(
                         {
@@ -118,8 +114,10 @@ def apply_cleaning_operations(
                         }
                     )
                     continue
-                refusal = "" if index <= trusted_operations else _deletion_refusal(
-                    document, deleted_block_ids, replacements, range_targets
+                refusal = (
+                    ""
+                    if index <= trusted_operations
+                    else _deletion_refusal(document, deleted_block_ids, replacements, range_targets)
                 )
                 if refusal:
                     skipped.append(
@@ -134,21 +132,13 @@ def apply_cleaning_operations(
                 for target_block in range_targets:
                     deleted_block_ids.add(target_block.block_id)
                     delete_reasons[target_block.block_id] = code
-                applied.append(
-                    _applied(index, operation, {"deleted_blocks": len(range_targets)})
-                )
+                applied.append(_applied(index, operation, {"deleted_blocks": len(range_targets)}))
                 continue
 
             if op == "delete_blocks":
-                requested_ids = [
-                    str(block_id) for block_id in operation.get("block_ids") or []
-                ]
-                target_ids = [
-                    block_id for block_id in requested_ids if block_id in block_ids
-                ]
-                missing = [
-                    block_id for block_id in requested_ids if block_id not in block_ids
-                ]
+                requested_ids = [str(block_id) for block_id in operation.get("block_ids") or []]
+                target_ids = [block_id for block_id in requested_ids if block_id in block_ids]
+                missing = [block_id for block_id in requested_ids if block_id not in block_ids]
                 if not target_ids:
                     skipped.append(
                         {
@@ -160,12 +150,16 @@ def apply_cleaning_operations(
                     continue
                 wanted = set(target_ids)
                 # Blocks named one by one may be the notes, more than half of a book.
-                refusal = "" if index <= trusted_operations else _deletion_refusal(
-                    document,
-                    deleted_block_ids,
-                    replacements,
-                    [block for block in document.blocks if block.block_id in wanted],
-                    tenths=9,
+                refusal = (
+                    ""
+                    if index <= trusted_operations
+                    else _deletion_refusal(
+                        document,
+                        deleted_block_ids,
+                        replacements,
+                        [block for block in document.blocks if block.block_id in wanted],
+                        tenths=9,
+                    )
                 )
                 if refusal:
                     skipped.append(
@@ -209,8 +203,12 @@ def apply_cleaning_operations(
                         }
                     )
                     continue
-                refusal = "" if index <= trusted_operations else _deletion_refusal(
-                    document, deleted_block_ids, replacements, selector_targets
+                refusal = (
+                    ""
+                    if index <= trusted_operations
+                    else _deletion_refusal(
+                        document, deleted_block_ids, replacements, selector_targets
+                    )
                 )
                 if refusal:
                     skipped.append(
@@ -250,9 +248,7 @@ def apply_cleaning_operations(
                         }
                     )
                     continue
-                title = (
-                    str(operation.get("title") or "").strip() or resolved_block.text.strip()
-                )
+                title = str(operation.get("title") or "").strip() or resolved_block.text.strip()
                 chapter_marks[resolved_block.block_id] = title
                 applied.append(
                     _applied(
@@ -345,9 +341,7 @@ def apply_cleaning_operations(
                         }
                     )
                     continue
-                range_targets = document.blocks_in_line_range(
-                    int(start_line), int(end_line)
-                )
+                range_targets = document.blocks_in_line_range(int(start_line), int(end_line))
                 if not range_targets:
                     skipped.append(
                         {
@@ -488,9 +482,7 @@ def apply_cleaning_operations(
         "original_block_count": len(original_lines),
         "cleaned_block_count": len(cleaned_lines),
         "deleted_block_count": len(deleted_block_ids),
-        "chapter_count": sum(
-            1 for line in cleaned_lines if line.startswith("[[Chapter]]")
-        ),
+        "chapter_count": sum(1 for line in cleaned_lines if line.startswith("[[Chapter]]")),
         "page_continuation_join_count": joins["continuation"],
         "layout_continuation_join_count": joins["layout_continuation"],
         "applied_operation_count": len(applied),
@@ -812,9 +804,7 @@ def _resolve_operation_block(
     return blocks[0] if blocks else None
 
 
-def _applied(
-    index: int, operation: dict[str, Any], details: dict[str, Any]
-) -> dict[str, Any]:
+def _applied(index: int, operation: dict[str, Any], details: dict[str, Any]) -> dict[str, Any]:
     return {
         "index": index,
         "operation": operation,

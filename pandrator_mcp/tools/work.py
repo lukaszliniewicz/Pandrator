@@ -112,18 +112,29 @@ def get_work(
             break
 
     result = dict(result)
-    if arguments.work_type == "manager_operation" and work.state == "succeeded" and getattr(runtime, "application", None) is not None:
+    if (
+        arguments.work_type == "manager_operation"
+        and work.state == "succeeded"
+        and getattr(runtime, "application", None) is not None
+    ):
         from .e2e import _safe_tts_service
 
         try:
             catalogue = runtime.require_application().tts_catalog()
             result["tts_catalogue_refresh"] = {
                 "status": "inspected",
-                "services": [_safe_tts_service(item) for item in catalogue.get("services", []) if item.get("id") == "audio_cpp"],
+                "services": [
+                    _safe_tts_service(item)
+                    for item in catalogue.get("services", [])
+                    if item.get("id") == "audio_cpp"
+                ],
             }
         except PandratorMcpError:
             # An app restart must not hide the successful durable operation.
-            result["tts_catalogue_refresh"] = {"status": "application_unavailable", "retry_tool": "pandrator_get_tts_catalog"}
+            result["tts_catalogue_refresh"] = {
+                "status": "application_unavailable",
+                "retry_tool": "pandrator_get_tts_catalog",
+            }
     receipt = wait_receipt(
         requested=requested_seconds,
         effective=effective_seconds,
@@ -240,7 +251,11 @@ def cancel_work(
             },
             work=work,
             next_actions=[
-                follow_work(work.id, work_type="manager_operation", reason="Confirm the durable Manager cancellation state and task boundary.")
+                follow_work(
+                    work.id,
+                    work_type="manager_operation",
+                    reason="Confirm the durable Manager cancellation state and task boundary.",
+                )
             ],
         )
     result = runtime.require_application().cancel_work(

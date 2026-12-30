@@ -174,7 +174,9 @@ def graph(tmp_path: Path) -> Iterator[Graph]:
                         is_default=True,
                         is_active=True,
                     ),
-                    artifact(session, "source", "upload", metadata={"original_filename": "source.srt"}),
+                    artifact(
+                        session, "source", "upload", metadata={"original_filename": "source.srt"}
+                    ),
                     artifact(
                         session,
                         "translated",
@@ -287,10 +289,7 @@ def dispatch_metadata(
 
 
 def freshness_entry(owner: Any, stage: str) -> dict[str, Any]:
-    entries = {
-        entry["stage"]: entry
-        for entry in owner.prerequisite_freshness("voice")
-    }
+    entries = {entry["stage"]: entry for entry in owner.prerequisite_freshness("voice")}
     return entries[stage]
 
 
@@ -373,7 +372,10 @@ def test_attached_foreign_translation_input_is_safe(owner: Any, graph: Graph) ->
         session.add(
             SourceAsset(
                 workspace_id=session.get_one(Artifact, "foreign-input").workspace_id,
-                id="attached", artifact_id="foreign-input", display_name="Fixture", kind="srt"
+                id="attached",
+                artifact_id="foreign-input",
+                display_name="Fixture",
+                kind="srt",
             )
         )
         session.flush()
@@ -443,9 +445,7 @@ def test_legacy_dispatch_translation_is_reused_from_metadata(owner: Any, graph: 
     assert entry["settings_evidence"] == "dispatch_result"
 
 
-def test_dispatch_translation_target_language_change_reruns(
-    owner: Any, graph: Graph
-) -> None:
+def test_dispatch_translation_target_language_change_reruns(owner: Any, graph: Graph) -> None:
     set_metadata(graph, "translated", dispatch_metadata(language="de"))
     with graph.unmodified():
         assert owner.settings_mismatches("voice") == mismatch(
@@ -479,9 +479,7 @@ def test_dispatch_correction_result_is_reused(owner: Any, graph: Graph) -> None:
             },
         }
         session.add(
-            SessionStageSelection(
-                session_id="voice", stage_key="correct", artifact_id="corrected"
-            )
+            SessionStageSelection(session_id="voice", stage_key="correct", artifact_id="corrected")
         )
         session.flush()
         translated = session.get(Artifact, "translated")
@@ -496,9 +494,7 @@ def test_dispatch_correction_result_is_reused(owner: Any, graph: Graph) -> None:
     assert entry["settings_evidence"] == "dispatch_result"
 
 
-def select_reviewed_revision(
-    graph: Graph, *, language: str = "pl", reviewed: bool = True
-) -> None:
+def select_reviewed_revision(graph: Graph, *, language: str = "pl", reviewed: bool = True) -> None:
     """Select a saved review of the translation, as subtitle_review stores it.
 
     It records no fingerprint and no source: its edge leads to the revision
@@ -596,9 +592,7 @@ def test_a_corrected_translation_stands_for_the_translation_stage(
     assert entry["settings_evidence"] == "dispatch_result"
 
 
-def test_a_corrected_translation_in_another_language_reruns(
-    owner: Any, graph: Graph
-) -> None:
+def test_a_corrected_translation_in_another_language_reruns(owner: Any, graph: Graph) -> None:
     set_metadata(
         graph,
         "translated",
@@ -635,9 +629,7 @@ def test_dispatch_evidence_for_another_stage_is_ignored(owner: Any, graph: Graph
             },
         }
         session.add(
-            SessionStageSelection(
-                session_id="voice", stage_key="correct", artifact_id="corrected"
-            )
+            SessionStageSelection(session_id="voice", stage_key="correct", artifact_id="corrected")
         )
     with graph.unmodified():
         entry = freshness_entry(owner, "correct")
@@ -681,9 +673,7 @@ def test_dispatch_translation_result_still_requires_source_lineage(
     assert entry["settings_evidence"] == "dispatch_result"
 
 
-def test_uncomputable_current_settings_reports_its_evidence(
-    owner: Any, graph: Graph
-) -> None:
+def test_uncomputable_current_settings_reports_its_evidence(owner: Any, graph: Graph) -> None:
     with patch.object(
         owner, "_with_database_llm_settings", side_effect=ValueError("provider unavailable")
     ):
@@ -793,15 +783,17 @@ def finished_stage(graph: Graph, *, metadata: dict[str, Any], chosen: dict[str, 
         result.created_at = saved + timedelta(days=1)
         session.add(result)
         session.flush()
-        session.add_all([
-            SessionStageSelection(session_id="voice", stage_key=stage, artifact_id="finished"),
-            SessionSetting(
-                session_id="voice",
-                section="source_cleaning" if book else "stt",
-                value_json=chosen,
-                updated_at=saved,
-            ),
-        ])
+        session.add_all(
+            [
+                SessionStageSelection(session_id="voice", stage_key=stage, artifact_id="finished"),
+                SessionSetting(
+                    session_id="voice",
+                    section="source_cleaning" if book else "stt",
+                    value_json=chosen,
+                    updated_at=saved,
+                ),
+            ]
+        )
 
 
 def save_again(graph: Graph, section: str, value: dict[str, Any]) -> None:
@@ -827,9 +819,15 @@ def test_an_update_of_pandrator_does_not_transcribe_again(owner: Any, graph: Gra
     assert entry["reasons"] == []
 
     # Neither the hardware nor another recogniser's option changes the text.
-    save_again(graph, "stt", {
-        **CHOSEN_TRANSCRIPTION, "stt_compute_backend": "cpu", "moss_max_chunk_seconds": 60,
-    })
+    save_again(
+        graph,
+        "stt",
+        {
+            **CHOSEN_TRANSCRIPTION,
+            "stt_compute_backend": "cpu",
+            "moss_max_chunk_seconds": 60,
+        },
+    )
     assert freshness_entry(owner, "transcribe")["settings_match"] is True
 
 
@@ -911,7 +909,9 @@ def test_a_cleaned_text_ignores_settings_of_later_steps(owner: Any, graph: Graph
 
 def test_a_text_cleaned_in_one_phase_is_not_taken_for_all_of_them() -> None:
     def fingerprint(**settings: Any) -> dict[str, Any]:
-        return _stage_settings_fingerprint("clean_source", {"agentic": True, "model_name": "m", **settings})
+        return _stage_settings_fingerprint(
+            "clean_source", {"agentic": True, "model_name": "m", **settings}
+        )
 
     every_phase = fingerprint()
     assert fingerprint(phase_names=[]) == every_phase

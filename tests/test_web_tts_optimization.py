@@ -206,10 +206,13 @@ class TtsOptimizationResumeTests(unittest.TestCase):
             calls.append(1)
             raise LLMRequestError("provider down")
 
-        with mock.patch(
-            "pandrator.web.speech_planning.chat_completion_with_metadata",
-            side_effect=fail,
-        ), self.assertRaisesRegex(LLMRequestError, "provider down"):
+        with (
+            mock.patch(
+                "pandrator.web.speech_planning.chat_completion_with_metadata",
+                side_effect=fail,
+            ),
+            self.assertRaisesRegex(LLMRequestError, "provider down"),
+        ):
             optimize_texts(
                 [f"Line {index}." for index in range(100)],
                 {"llm_tts_batch_size": 1, "llm_concurrent_calls": 3},
@@ -260,10 +263,13 @@ class TtsOptimizationResumeTests(unittest.TestCase):
                 raise LLMRequestError("provider refused")
             return ChatCompletionResult(content=kept_speech_plan(messages))
 
-        with mock.patch(
-            "pandrator.web.speech_planning.chat_completion_with_metadata",
-            side_effect=respond,
-        ), self.assertRaisesRegex(LLMRequestError, "provider refused"):
+        with (
+            mock.patch(
+                "pandrator.web.speech_planning.chat_completion_with_metadata",
+                side_effect=respond,
+            ),
+            self.assertRaisesRegex(LLMRequestError, "provider refused"),
+        ):
             optimize_texts(
                 [
                     f"The {colour} {thing} fell."
@@ -440,7 +446,9 @@ class TtsOptimizationHandlerTests(unittest.TestCase):
     def _assert_native_candidate(self, case):
         with self.database.session() as session:
             candidates = list(
-                session.scalars(select(Artifact).where(Artifact.role == "tts_optimization_candidate"))
+                session.scalars(
+                    select(Artifact).where(Artifact.role == "tts_optimization_candidate")
+                )
             )
             self.assertEqual(1, len(candidates))
             candidate = candidates[0]
@@ -582,12 +590,8 @@ class TtsOptimizationHandlerTests(unittest.TestCase):
             responses=[],
         )
         with (
-            mock.patch.object(
-                handlers, "_with_database_llm_settings", return_value=settings
-            ),
-            mock.patch(
-                "pandrator.web.speech_planning.plan_speech_text", return_value=planned
-            ),
+            mock.patch.object(handlers, "_with_database_llm_settings", return_value=settings),
+            mock.patch("pandrator.web.speech_planning.plan_speech_text", return_value=planned),
         ):
             result = handlers.optimize_tts(
                 {"session_id": self.session.id, "source_artifact_id": source.id},
@@ -671,7 +675,9 @@ class TtsOptimizationHandlerTests(unittest.TestCase):
 
         optimized, output_path = self.artifacts.resolve(result["artifact_id"])
         segments = parse_srt(output_path.read_text(encoding="utf-8"))
-        self.assertEqual(["Room one oh one", "Doctor Jones"], [segment.text for segment in segments])
+        self.assertEqual(
+            ["Room one oh one", "Doctor Jones"], [segment.text for segment in segments]
+        )
         self.assertEqual(
             [(0, 1000), (1100, 2000)],
             [(segment.start_ms, segment.end_ms) for segment in segments],
@@ -755,15 +761,11 @@ class TtsOptimizationHandlerTests(unittest.TestCase):
 
         def refused(**_kwargs):
             calls.append(1)
-            raise llm_handler.LLMRequestError(
-                "AuthenticationError: bad key", status_code=401
-            )
+            raise llm_handler.LLMRequestError("AuthenticationError: bad key", status_code=401)
 
         progress_updates = []
         with (
-            mock.patch.object(
-                handlers, "_with_database_llm_settings", return_value=settings
-            ),
+            mock.patch.object(handlers, "_with_database_llm_settings", return_value=settings),
             mock.patch(
                 "pandrator.web.speech_planning.chat_completion_with_metadata",
                 side_effect=refused,
@@ -777,7 +779,9 @@ class TtsOptimizationHandlerTests(unittest.TestCase):
             )
         self.assertEqual(1, len(calls))
         self.assertFalse(
-            any(detail == "Speech optimization preview ready" for _value, detail in progress_updates)
+            any(
+                detail == "Speech optimization preview ready" for _value, detail in progress_updates
+            )
         )
 
     def test_guarded_job_invalid_answer_counts_the_safe_fallback_at_the_end(self):
@@ -807,9 +811,7 @@ class TtsOptimizationHandlerTests(unittest.TestCase):
 
         progress_updates = []
         with (
-            mock.patch.object(
-                handlers, "_with_database_llm_settings", return_value=settings
-            ),
+            mock.patch.object(handlers, "_with_database_llm_settings", return_value=settings),
             mock.patch(
                 "pandrator.web.speech_planning.chat_completion_with_metadata",
                 side_effect=invalid,
@@ -834,7 +836,6 @@ class TtsOptimizationHandlerTests(unittest.TestCase):
             "the model's answer for it could not be used)",
             final[-1],
         )
-
 
     def test_standalone_guarded_mode_uses_document_request_batch_size(self):
         source_path = self.session_dir / "guarded-source.srt"
@@ -879,9 +880,7 @@ class TtsOptimizationHandlerTests(unittest.TestCase):
         )
 
         with (
-            mock.patch.object(
-                handlers, "_with_database_llm_settings", return_value=hydrated
-            ),
+            mock.patch.object(handlers, "_with_database_llm_settings", return_value=hydrated),
             mock.patch(
                 "pandrator.web.speech_planning.plan_speech_text_batch",
                 return_value=planned,
@@ -910,8 +909,7 @@ class TtsOptimizationHandlerTests(unittest.TestCase):
     def test_failed_optimization_resumes_from_persisted_batch(self):
         source_path = self.session_dir / "resume-source.srt"
         source_path.write_text(
-            "1\n00:00:00,000 --> 00:00:01,000\nOne\n\n"
-            "2\n00:00:01,100 --> 00:00:02,000\nTwo\n",
+            "1\n00:00:00,000 --> 00:00:01,000\nOne\n\n2\n00:00:01,100 --> 00:00:02,000\nTwo\n",
             encoding="utf-8",
         )
         source = self.artifacts.register(
@@ -960,9 +958,7 @@ class TtsOptimizationHandlerTests(unittest.TestCase):
             "settings": {"llm_tts_document_batch_size": 1},
         }
         with (
-            mock.patch.object(
-                handlers, "_with_database_llm_settings", return_value=hydrated
-            ),
+            mock.patch.object(handlers, "_with_database_llm_settings", return_value=hydrated),
             mock.patch(
                 "pandrator.web.speech_planning.plan_speech_text",
                 side_effect=planned_once,
@@ -976,9 +972,7 @@ class TtsOptimizationHandlerTests(unittest.TestCase):
             )
 
         with self.database.session() as session:
-            run = session.scalar(
-                select(AgentRun).where(AgentRun.session_id == self.session.id)
-            )
+            run = session.scalar(select(AgentRun).where(AgentRun.session_id == self.session.id))
             self.assertEqual("failed", run.status)
             self.assertEqual(
                 1,
@@ -1011,9 +1005,7 @@ class TtsOptimizationHandlerTests(unittest.TestCase):
             )
 
         with (
-            mock.patch.object(
-                handlers, "_with_database_llm_settings", return_value=hydrated
-            ),
+            mock.patch.object(handlers, "_with_database_llm_settings", return_value=hydrated),
             mock.patch(
                 "pandrator.web.speech_planning.plan_speech_text",
                 side_effect=finish_second,
@@ -1046,6 +1038,7 @@ class TtsOptimizationHandlerTests(unittest.TestCase):
                     )
                 ),
             )
+
 
 if __name__ == "__main__":
     unittest.main()

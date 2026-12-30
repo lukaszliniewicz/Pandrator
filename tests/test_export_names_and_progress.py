@@ -28,7 +28,7 @@ from pandrator.web.step_progress import StepProgress, heartbeat_progress
         ("Война и мир", "Война_и_мир"),
         ("日本語の本", "日本語の本"),
         ("CON", "_CON"),
-        ("a/b<c>:d\"e\\f|g?h*i", "abcdefghi"),
+        ('a/b<c>:d"e\\f|g?h*i', "abcdefghi"),
         ("x" * 300, "x" * 80),
         ("हिन्दी की किताब", "हिन्दी_की_किताब"),
     ],
@@ -159,9 +159,7 @@ def test_real_export_and_download_keep_unicode_letters(tmp_path, name):
             relative = session.get(Artifact, artifact_id).relative_path
         expected_stem = export_file_stem(name, "storage-key")
         assert expected_stem in Path(relative).name
-        download = client.get(
-            f"/api/v1/artifacts/{artifact_id}/content", headers=headers
-        )
+        download = client.get(f"/api/v1/artifacts/{artifact_id}/content", headers=headers)
         assert download.status_code == 200
         assert len(download.data) == audio_path.stat().st_size
     finally:
@@ -239,7 +237,9 @@ def test_the_assistants_package_stands_on_its_own():
     root = Path(pandrator_mcp.__file__).parent
     imports = re.compile(r"^\s*(?:from|import) pandrator(?:\.|\s)", re.MULTILINE)
 
-    assert [str(path) for path in root.rglob("*.py") if imports.search(path.read_text("utf-8"))] == []
+    assert [
+        str(path) for path in root.rglob("*.py") if imports.search(path.read_text("utf-8"))
+    ] == []
 
 
 @pytest.mark.parametrize(

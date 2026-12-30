@@ -340,15 +340,11 @@ def test_handlers_forward_roots_and_keep_safe_scope_at_the_top_level():
 
     compact = voice_catalog(
         runtime,
-        VoiceCatalogInput(
-            view="compact", workspace_id="workspace-1", session_id="session-1"
-        ),
+        VoiceCatalogInput(view="compact", workspace_id="workspace-1", session_id="session-1"),
     )
     full = voice_catalog(
         runtime,
-        VoiceCatalogInput(
-            view="full", workspace_id="workspace-1", session_id="session-1"
-        ),
+        VoiceCatalogInput(view="full", workspace_id="workspace-1", session_id="session-1"),
     )
     capabilities = voice_catalog_capabilities(
         runtime,
@@ -414,7 +410,9 @@ def test_handlers_forward_roots_and_keep_safe_scope_at_the_top_level():
     }
     assert application.create_voice_collection.call_args.kwargs["workspace_id"] == "workspace-1"
     assert application.update_voice_collection.call_args.kwargs["workspace_id"] == "workspace-1"
-    assert application.update_catalog_voice_metadata.call_args.kwargs["workspace_id"] == "workspace-1"
+    assert (
+        application.update_catalog_voice_metadata.call_args.kwargs["workspace_id"] == "workspace-1"
+    )
 
 
 def test_handlers_omit_malformed_scope_metadata_and_support_legacy_responses():
@@ -518,8 +516,11 @@ def test_registered_voice_tool_schemas_expose_only_the_allowed_scope_roots():
             assert root_schema["minLength"] == 1
             assert root_schema["maxLength"] == 80
         assert tool.annotations is not None
-        assert tool.annotations.read_only_hint is (name in {
-            "pandrator_get_voice_catalog",
-            "pandrator_get_voice_capabilities",
-            "pandrator_list_voice_collections",
-        })
+        assert tool.annotations.read_only_hint is (
+            name
+            in {
+                "pandrator_get_voice_catalog",
+                "pandrator_get_voice_capabilities",
+                "pandrator_list_voice_collections",
+            }
+        )

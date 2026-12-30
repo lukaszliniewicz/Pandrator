@@ -32,6 +32,8 @@ _MOSS_CANARY_ALIASES = {
     crispasr.DEFAULT_CTC_ALIGNER_ARTIFACT.filename,
 }
 _KNOWN_AUTO_ENGINES = {"", "auto", "automatic", "parakeet_preferred"}
+
+
 def _file_asset(
     kind: str,
     asset_id: str,
@@ -83,9 +85,7 @@ def _file_asset(
         "kind": kind,
         "id": asset_id,
         "status": "cached",
-        "verification": (
-            "pinned_size_pending_hash" if pinned_size is not None else "nonempty"
-        ),
+        "verification": ("pinned_size_pending_hash" if pinned_size is not None else "nonempty"),
     }
 
 
@@ -255,8 +255,7 @@ def transcription_readiness_warnings(payload: Mapping[str, Any]) -> list[str]:
             continue
         if asset.get("status") == "will_download":
             warnings.append(
-                f"{subject} is not cached; it will be downloaded when "
-                "transcription starts."
+                f"{subject} is not cached; it will be downloaded when transcription starts."
             )
         elif asset.get("download") == ADMINISTRATOR_DOWNLOAD:
             warnings.append(
@@ -310,9 +309,7 @@ def _qwen_alignment_asset(settings: dict[str, Any]) -> dict[str, str]:
             "status": "unresolved",
             "verification": "unavailable",
         }
-    return _file_asset(
-        "aligner", "qwen3_forced_aligner", path, pinned_size=expected_size
-    )
+    return _file_asset("aligner", "qwen3_forced_aligner", path, pinned_size=expected_size)
 
 
 def _moss_aligner_assets(settings: dict[str, Any]) -> list[dict[str, str]]:
@@ -322,12 +319,14 @@ def _moss_aligner_assets(settings: dict[str, Any]) -> list[dict[str, str]]:
         try:
             custom_path = Path(configured).expanduser()
         except (OSError, RuntimeError, ValueError):
-            return [{
-                "kind": "aligner",
-                "id": "selected_local_file",
-                "status": "unresolved",
-                "verification": "unavailable",
-            }]
+            return [
+                {
+                    "kind": "aligner",
+                    "id": "selected_local_file",
+                    "status": "unresolved",
+                    "verification": "unavailable",
+                }
+            ]
         return [_file_asset("aligner", "selected_local_file", custom_path)]
 
     language = qwen_alignment.source_language(settings)
@@ -347,18 +346,12 @@ def _moss_aligner_assets(settings: dict[str, Any]) -> list[dict[str, str]]:
             },
         ]
 
-    if qwen_alignment.uses_qwen(
-        settings, model_key="moss_ctc_aligner_model"
-    ):
+    if qwen_alignment.uses_qwen(settings, model_key="moss_ctc_aligner_model"):
         return [_qwen_alignment_asset(settings)]
 
-    language_problem = crispasr.ctc_language_problem(
-        settings, model_key="moss_ctc_aligner_model"
-    )
+    language_problem = crispasr.ctc_language_problem(settings, model_key="moss_ctc_aligner_model")
     if language_problem:
-        return [
-            _not_required("aligner", "language_unsupported", "native_timing_retained")
-        ]
+        return [_not_required("aligner", "language_unsupported", "native_timing_retained")]
     return [
         _crisp_cached_asset(
             settings,
@@ -406,9 +399,9 @@ def _qwen_asr_aligner_asset(settings: dict[str, Any]) -> dict[str, str]:
 
 
 def _lid_asset(settings: dict[str, Any]) -> dict[str, str] | None:
-    language = str(
-        settings.get("stt_language") or settings.get("whisper_language") or ""
-    ).strip().lower()
+    language = (
+        str(settings.get("stt_language") or settings.get("whisper_language") or "").strip().lower()
+    )
     if language not in {"", "auto", "und", "unknown"}:
         return None
     backend = str(settings.get("stt_lid_backend") or "whisper").strip().lower()
@@ -442,9 +435,13 @@ def diagnose_transcription_readiness(
     """
 
     options = dict(settings or {})
-    raw_engine = str(
-        options.get("stt_engine") or options.get("stt_backend") or options.get("engine") or ""
-    ).strip().lower().replace("-", "_").replace(" ", "_")
+    raw_engine = (
+        str(options.get("stt_engine") or options.get("stt_backend") or options.get("engine") or "")
+        .strip()
+        .lower()
+        .replace("-", "_")
+        .replace(" ", "_")
+    )
     if raw_engine in _KNOWN_AUTO_ENGINES:
         engine = STT_ENGINE_AUTO
         status, ready = "unresolved", None
@@ -461,9 +458,7 @@ def diagnose_transcription_readiness(
             engine = crispasr.normalize_engine(raw_engine)
             if engine == crispasr.STT_ENGINE_QWEN3:
                 try:
-                    model_id = qwen_asr.normalize_qwen_asr_model(
-                        options.get("qwen_asr_model")
-                    )
+                    model_id = qwen_asr.normalize_qwen_asr_model(options.get("qwen_asr_model"))
                     assets = [
                         _pinned_crisp_asset(
                             options,
@@ -479,9 +474,7 @@ def diagnose_transcription_readiness(
                     if chunk_mode == "vad":
                         assets.append(_vad_asset(options, True))
                     else:
-                        assets.append(
-                            _not_required("vad", "disabled", "fixed_chunk_mode")
-                        )
+                        assets.append(_not_required("vad", "disabled", "fixed_chunk_mode"))
                     assets.append(
                         _qwen_asr_aligner_asset(options)
                         if word_times
@@ -512,9 +505,7 @@ def diagnose_transcription_readiness(
                         str(selected_quantization), engine
                     )
                     filename = crispasr.MODELS[engine].filenames[quantization]
-                    model_artifact = crispasr.CrispASRArtifact(
-                        filename=filename, url=""
-                    )
+                    model_artifact = crispasr.CrispASRArtifact(filename=filename, url="")
                     assets = [
                         _crisp_cached_asset(
                             options,

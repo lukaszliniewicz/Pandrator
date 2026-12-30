@@ -102,9 +102,7 @@ def _selected_source(
     return {}
 
 
-def _works_on(
-    workflow: dict[str, Any], session: dict[str, Any], keys: tuple[str, ...]
-) -> str:
+def _works_on(workflow: dict[str, Any], session: dict[str, Any], keys: tuple[str, ...]) -> str:
     """What a run would start from, so that a new source gives a new run."""
 
     # Without a named file the session's revision is the best sign of a change.
@@ -155,10 +153,20 @@ def recommend_next_steps(
 ) -> dict[str, Any]:
     raw_goal = str(arguments.goal or "").strip()
     goal = raw_goal.casefold()
-    if not arguments.session_id and any(term in goal for term in (
-        "collaborat", "shared workspace", "team workspace", "invite user",
-        "invite a user", "manage users", "reset password", "multi-user", "multiuser",
-    )):
+    if not arguments.session_id and any(
+        term in goal
+        for term in (
+            "collaborat",
+            "shared workspace",
+            "team workspace",
+            "invite user",
+            "invite a user",
+            "manage users",
+            "reset password",
+            "multi-user",
+            "multiuser",
+        )
+    ):
         return {
             "schema_version": "1",
             "goal": arguments.goal,
@@ -352,12 +360,16 @@ def recommend_next_steps(
     if stage == "import":
         steps.extend(_import_steps(session, session_id))
     # A model's run is not proposed for a step that is already done.
-    offered = set() if stage == "import" or media_edit_session else {
-        key for key in ("correct", "translate")
-        if key in incomplete or not any(
-            item.get("key") == key for item in stages or [] if isinstance(item, dict)
-        )
-    }
+    offered = (
+        set()
+        if stage == "import" or media_edit_session
+        else {
+            key
+            for key in ("correct", "translate")
+            if key in incomplete
+            or not any(item.get("key") == key for item in stages or [] if isinstance(item, dict))
+        }
+    )
     passive: dict[str, dict[str, Any]] = {}
     if "correct" in offered and ("correct" in goal or "proofread" in goal):
         steps.append(
@@ -391,8 +403,10 @@ def recommend_next_steps(
             }
         )
         passive["translate"] = steps[-1]
-    if not media_edit_session and stage != "import" and any(
-        word in goal for word in ("speech optim", "tts optim", "speakable")
+    if (
+        not media_edit_session
+        and stage != "import"
+        and any(word in goal for word in ("speech optim", "tts optim", "speakable"))
     ):
         steps.append(
             {
@@ -482,16 +496,12 @@ def recommend_next_steps(
         # A model's run needs subtitles to read; until there are some, plan.
         ready = [
             passive[key]
-            for key, inputs in (
-                ("correct", _CORRECTION_INPUTS), ("translate", _TRANSLATION_INPUTS)
-            )
+            for key, inputs in (("correct", _CORRECTION_INPUTS), ("translate", _TRANSLATION_INPUTS))
             if key in passive and _named_inputs(workflow, inputs)
         ]
         next_step = ready[0] if ready else planned
     elif stage == "import":
-        next_step = next(
-            step for step in steps if step["tool"] == "pandrator_browse_local_sources"
-        )
+        next_step = next(step for step in steps if step["tool"] == "pandrator_browse_local_sources")
     return {
         "schema_version": "1",
         "goal": arguments.goal,

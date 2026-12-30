@@ -82,9 +82,7 @@ def block_schema_before_0090() -> list[SchemaItem]:
             ["plan_revision_id"], ["generation_plan_revisions.id"], ondelete="CASCADE"
         ),
         ForeignKeyConstraint(["voice_id"], ["voices.id"], ondelete="SET NULL"),
-        UniqueConstraint(
-            "plan_revision_id", "ordinal", name="uq_generation_segment_ordinal"
-        ),
+        UniqueConstraint("plan_revision_id", "ordinal", name="uq_generation_segment_ordinal"),
     ]
 
 

@@ -471,7 +471,9 @@ def test_a_speech_service_in_the_own_network_is_refused(owner, alice, internal):
     address = f"http://{internal.place}"
     record = {"id": "custom", "name": "Custom", "api_base": address, "adapter": "openai_compatible"}
     path = "/settings/services.tts"
-    refused = alice.send("PUT", path, {"value": {"provider_configs": [record]}}, **{"If-Match": "0"})
+    refused = alice.send(
+        "PUT", path, {"value": {"provider_configs": [record]}}, **{"If-Match": "0"}
+    )
     assert refused.status_code == 422
     assert REFUSED in refused.get_json()["error"]["message"]
     switched_off = {"provider_configs": [{**record, "enabled": False}]}
@@ -661,6 +663,7 @@ def test_the_address_of_a_download_is_no_path_of_the_computer():
         "other": "/api/v2/elsewhere",
     }
     assert without_host_paths(answer) == {
-        **answer, "path": None, "other": None,
+        **answer,
+        "path": None,
+        "other": None,
     }
-

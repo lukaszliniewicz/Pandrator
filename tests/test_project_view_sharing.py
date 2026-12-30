@@ -187,9 +187,7 @@ def _workspace(
     )
     session.flush()
     for user_id, role in memberships:
-        session.add(
-            WorkspaceMembership(workspace_id=workspace_id, user_id=user_id, role=role)
-        )
+        session.add(WorkspaceMembership(workspace_id=workspace_id, user_id=user_id, role=role))
     session.flush()
     return workspace_id
 
@@ -277,9 +275,7 @@ def sharing_case(tmp_path: Path) -> Iterator[SharingCase]:
             name="Personal project",
             source_name="Personal source",
         )
-        projects["no_source"], _ = _project(
-            session, workspaces["team"], name="No source"
-        )
+        projects["no_source"], _ = _project(session, workspaces["team"], name="No source")
         projects["trashed"], _ = _project(
             session,
             workspaces["team"],
@@ -310,9 +306,7 @@ def sharing_case(tmp_path: Path) -> Iterator[SharingCase]:
             ),
         }
         session.add(
-            ProjectMembership(
-                project_id=projects["team"], user_id=ids["admin"], role="viewer"
-            )
+            ProjectMembership(project_id=projects["team"], user_id=ids["admin"], role="viewer")
         )
     case = SharingCase(
         database=database,
@@ -330,9 +324,7 @@ def sharing_case(tmp_path: Path) -> Iterator[SharingCase]:
 def _audit_count(session: Session) -> int:
     return int(
         session.scalar(
-            select(func.count(AppSetting.key)).where(
-                AppSetting.key.like("test.project-sharing.%")
-            )
+            select(func.count(AppSetting.key)).where(AppSetting.key.like("test.project-sharing.%"))
         )
         or 0
     )
@@ -356,19 +348,28 @@ def test_owner_and_team_manager_grant_and_revoke(sharing_case: SharingCase) -> N
         )
         assert target_item["access"] == "view"
         assert target_item["granted_by_user_id"] == case.people["manager"].user_id
-        assert session.get(
-            ProjectMembership,
-            (case.projects["team"], case.people["target"].user_id),
-        ) is not None
-        assert session.get(
-            WorkspaceMembership,
-            (case.workspaces["team"], case.people["target"].user_id),
-        ) is None
-        assert session.scalar(
-            select(func.count(ApiTokenProjectGrant.token_id)).where(
-                ApiTokenProjectGrant.token_id == case.people["target"].context.actor.token_id
+        assert (
+            session.get(
+                ProjectMembership,
+                (case.projects["team"], case.people["target"].user_id),
             )
-        ) == 0
+            is not None
+        )
+        assert (
+            session.get(
+                WorkspaceMembership,
+                (case.workspaces["team"], case.people["target"].user_id),
+            )
+            is None
+        )
+        assert (
+            session.scalar(
+                select(func.count(ApiTokenProjectGrant.token_id)).where(
+                    ApiTokenProjectGrant.token_id == case.people["target"].context.actor.token_id
+                )
+            )
+            == 0
+        )
 
         personal_result = case.commands.grant(
             session,
@@ -396,10 +397,13 @@ def test_owner_and_team_manager_grant_and_revoke(sharing_case: SharingCase) -> N
         )
         assert revoked["revision"] == 3
         assert all(item["user_id"] != case.people["target"].user_id for item in revoked["items"])
-        assert session.get(
-            ProjectMembership,
-            (case.projects["team"], case.people["target"].user_id),
-        ) is None
+        assert (
+            session.get(
+                ProjectMembership,
+                (case.projects["team"], case.people["target"].user_id),
+            )
+            is None
+        )
         assert _audit_count(session) == 4
         repeated_revoke = case.commands.revoke(
             session,
@@ -424,10 +428,13 @@ def test_members_and_unrelated_instance_admin_cannot_manage(sharing_case: Sharin
                 expected_revision=1,
             )
     with case.database.snapshot_session() as session:
-        assert session.get(
-            ProjectMembership,
-            (case.projects["team"], case.people["target"].user_id),
-        ) is None
+        assert (
+            session.get(
+                ProjectMembership,
+                (case.projects["team"], case.people["target"].user_id),
+            )
+            is None
+        )
 
 
 def test_target_source_and_revision_validation_and_legacy_role_normalization(
@@ -581,7 +588,9 @@ def test_revoke_removes_all_four_credential_grants_and_never_revives_old_grants(
                 ApiTokenProjectGrant(token_id=active_token_id, project_id=other_project),
                 ApiTokenProjectGrant(token_id=stale_token_id, project_id=case.projects["team"]),
                 ApiTokenProjectGrant(token_id=stale_token_id, project_id=other_project),
-                ApiTokenWorkspaceGrant(token_id=stale_token_id, workspace_id=case.workspaces["team"]),
+                ApiTokenWorkspaceGrant(
+                    token_id=stale_token_id, workspace_id=case.workspaces["team"]
+                ),
             ]
         )
 
@@ -619,10 +628,14 @@ def test_revoke_removes_all_four_credential_grants_and_never_revives_old_grants(
             [
                 AutomationClientProjectGrant(client_id=client_id, project_id=case.projects["team"]),
                 AutomationClientProjectGrant(client_id=client_id, project_id=other_project),
-                AutomationClientWorkspaceGrant(client_id=client_id, workspace_id=case.workspaces["team"]),
+                AutomationClientWorkspaceGrant(
+                    client_id=client_id, workspace_id=case.workspaces["team"]
+                ),
                 AutomationCodeProjectGrant(code_grant_id=code_id, project_id=case.projects["team"]),
                 AutomationCodeProjectGrant(code_grant_id=code_id, project_id=other_project),
-                AutomationCodeWorkspaceGrant(code_grant_id=code_id, workspace_id=case.workspaces["team"]),
+                AutomationCodeWorkspaceGrant(
+                    code_grant_id=code_id, workspace_id=case.workspaces["team"]
+                ),
             ]
         )
 
@@ -646,15 +659,22 @@ def test_revoke_removes_all_four_credential_grants_and_never_revives_old_grants(
         session.flush()
         session.add_all(
             [
-                BrowserAuthProjectGrant(browser_session_id=browser_id, project_id=case.projects["team"]),
+                BrowserAuthProjectGrant(
+                    browser_session_id=browser_id, project_id=case.projects["team"]
+                ),
                 BrowserAuthProjectGrant(browser_session_id=browser_id, project_id=other_project),
-                BrowserAuthWorkspaceGrant(browser_session_id=browser_id, workspace_id=case.workspaces["team"]),
+                BrowserAuthWorkspaceGrant(
+                    browser_session_id=browser_id, workspace_id=case.workspaces["team"]
+                ),
             ]
         )
         session.flush()
-        assert require_project_access(
-            session, case.people["target"].context, case.projects["team"]
-        ).project_id == case.projects["team"]
+        assert (
+            require_project_access(
+                session, case.people["target"].context, case.projects["team"]
+            ).project_id
+            == case.projects["team"]
+        )
 
         result = case.commands.revoke(
             session,
@@ -665,41 +685,60 @@ def test_revoke_removes_all_four_credential_grants_and_never_revives_old_grants(
         )
         assert result["revision"] == 2
         for model, owner_column, owners in (
-            (ApiTokenProjectGrant, ApiTokenProjectGrant.token_id, (active_token_id, stale_token_id)),
+            (
+                ApiTokenProjectGrant,
+                ApiTokenProjectGrant.token_id,
+                (active_token_id, stale_token_id),
+            ),
             (AutomationClientProjectGrant, AutomationClientProjectGrant.client_id, (client_id,)),
             (BrowserAuthProjectGrant, BrowserAuthProjectGrant.browser_session_id, (browser_id,)),
             (AutomationCodeProjectGrant, AutomationCodeProjectGrant.code_grant_id, (code_id,)),
         ):
-            assert session.scalar(
-                select(func.count()).select_from(model).where(
-                    owner_column.in_(owners), model.project_id == case.projects["team"]
+            assert (
+                session.scalar(
+                    select(func.count())
+                    .select_from(model)
+                    .where(owner_column.in_(owners), model.project_id == case.projects["team"])
                 )
-            ) == 0
+                == 0
+            )
             assert session.scalar(
-                select(func.count()).select_from(model).where(
-                    owner_column.in_(owners), model.project_id == other_project
-                )
+                select(func.count())
+                .select_from(model)
+                .where(owner_column.in_(owners), model.project_id == other_project)
             ) == len(owners)
-        assert session.scalar(
-            select(func.count()).select_from(ApiTokenWorkspaceGrant).where(
-                ApiTokenWorkspaceGrant.token_id.in_((active_token_id, stale_token_id))
+        assert (
+            session.scalar(
+                select(func.count())
+                .select_from(ApiTokenWorkspaceGrant)
+                .where(ApiTokenWorkspaceGrant.token_id.in_((active_token_id, stale_token_id)))
             )
-        ) == 1
-        assert session.scalar(
-            select(func.count()).select_from(AutomationClientWorkspaceGrant).where(
-                AutomationClientWorkspaceGrant.client_id == client_id
+            == 1
+        )
+        assert (
+            session.scalar(
+                select(func.count())
+                .select_from(AutomationClientWorkspaceGrant)
+                .where(AutomationClientWorkspaceGrant.client_id == client_id)
             )
-        ) == 1
-        assert session.scalar(
-            select(func.count()).select_from(AutomationCodeWorkspaceGrant).where(
-                AutomationCodeWorkspaceGrant.code_grant_id == code_id
+            == 1
+        )
+        assert (
+            session.scalar(
+                select(func.count())
+                .select_from(AutomationCodeWorkspaceGrant)
+                .where(AutomationCodeWorkspaceGrant.code_grant_id == code_id)
             )
-        ) == 1
-        assert session.scalar(
-            select(func.count()).select_from(BrowserAuthWorkspaceGrant).where(
-                BrowserAuthWorkspaceGrant.browser_session_id == browser_id
+            == 1
+        )
+        assert (
+            session.scalar(
+                select(func.count())
+                .select_from(BrowserAuthWorkspaceGrant)
+                .where(BrowserAuthWorkspaceGrant.browser_session_id == browser_id)
             )
-        ) == 1
+            == 1
+        )
         active_token = session.get(ApiToken, active_token_id)
         assert active_token is not None and active_token.revoked_at is None
         with pytest.raises(ProjectNotFound):
@@ -712,19 +751,28 @@ def test_revoke_removes_all_four_credential_grants_and_never_revives_old_grants(
             target_id,
             expected_revision=2,
         )
-        assert session.get(
-            ApiTokenProjectGrant,
-            (active_token_id, case.projects["team"]),
-        ) is None
-        assert session.get(
-            WorkspaceMembership,
-            (case.workspaces["team"], target_id),
-        ) is None
-        assert session.scalar(
-            select(credential_project_clause(case.people["target"].context.actor))
-            .select_from(Project)
-            .where(Project.id == case.projects["team"])
-        ) is False
+        assert (
+            session.get(
+                ApiTokenProjectGrant,
+                (active_token_id, case.projects["team"]),
+            )
+            is None
+        )
+        assert (
+            session.get(
+                WorkspaceMembership,
+                (case.workspaces["team"], target_id),
+            )
+            is None
+        )
+        assert (
+            session.scalar(
+                select(credential_project_clause(case.people["target"].context.actor))
+                .select_from(Project)
+                .where(Project.id == case.projects["team"])
+            )
+            is False
+        )
         with pytest.raises(ProjectNotFound):
             require_project_access(session, case.people["target"].context, case.projects["team"])
 
@@ -778,7 +826,9 @@ def test_shared_discovery_filters_before_pagination_and_escapes_search(
         member_token_id = case.people["member"].context.actor.token_id
         assert target_token_id is not None and member_token_id is not None
         for project_id in (alpha, beta, literal, wildcard):
-            session.add(ProjectMembership(project_id=project_id, user_id=target.user_id, role="viewer"))
+            session.add(
+                ProjectMembership(project_id=project_id, user_id=target.user_id, role="viewer")
+            )
             session.add(
                 ApiTokenProjectGrant(
                     token_id=target_token_id,
@@ -787,15 +837,9 @@ def test_shared_discovery_filters_before_pagination_and_escapes_search(
             )
         # Even a legacy direct row does not put an inherited workspace member
         # in Shared with me.
-        session.add(
-            ProjectMembership(project_id=inherited, user_id=member_id, role="viewer")
-        )
-        session.add(
-            ApiTokenProjectGrant(token_id=target_token_id, project_id=inherited)
-        )
-        session.add(
-            ApiTokenProjectGrant(token_id=member_token_id, project_id=inherited)
-        )
+        session.add(ProjectMembership(project_id=inherited, user_id=member_id, role="viewer"))
+        session.add(ApiTokenProjectGrant(token_id=target_token_id, project_id=inherited))
+        session.add(ApiTokenProjectGrant(token_id=member_token_id, project_id=inherited))
         first_candidate = _user(session, "Candidate underscore", login_name="cand_a_b")
         _user(session, "Candidate wildcard", login_name="cand_axb")
         session.flush()
@@ -871,13 +915,16 @@ def test_audit_failure_rolls_back_grant_revision_and_revoke_cleanup(
                 expected_revision=1,
             )
     with case.database.snapshot_session() as session:
-        assert session.scalar(
-            select(Project.revision).where(Project.id == case.projects["team"])
-        ) == 1
-        assert session.get(
-            ProjectMembership,
-            (case.projects["team"], case.people["target"].user_id),
-        ) is None
+        assert (
+            session.scalar(select(Project.revision).where(Project.id == case.projects["team"])) == 1
+        )
+        assert (
+            session.get(
+                ProjectMembership,
+                (case.projects["team"], case.people["target"].user_id),
+            )
+            is None
+        )
         assert _audit_count(session) == 0
 
     with case.database.immediate_session() as session:
@@ -904,17 +951,23 @@ def test_audit_failure_rolls_back_grant_revision_and_revoke_cleanup(
                 expected_revision=1,
             )
     with case.database.snapshot_session() as session:
-        assert session.scalar(
-            select(Project.revision).where(Project.id == case.projects["team"])
-        ) == 1
-        assert session.get(
-            ProjectMembership,
-            (case.projects["team"], case.people["target"].user_id),
-        ) is not None
-        assert session.get(
-            ApiTokenProjectGrant,
-            (case.people["target"].context.actor.token_id, case.projects["team"]),
-        ) is not None
+        assert (
+            session.scalar(select(Project.revision).where(Project.id == case.projects["team"])) == 1
+        )
+        assert (
+            session.get(
+                ProjectMembership,
+                (case.projects["team"], case.people["target"].user_id),
+            )
+            is not None
+        )
+        assert (
+            session.get(
+                ApiTokenProjectGrant,
+                (case.people["target"].context.actor.token_id, case.projects["team"]),
+            )
+            is not None
+        )
         assert _audit_count(session) == 0
 
 
@@ -947,9 +1000,7 @@ def test_viewer_list_has_an_explicit_bound(sharing_case: SharingCase) -> None:
         )
         session.add_all(
             [
-                ProjectMembership(
-                    project_id=case.projects["team"], user_id=user_id, role="viewer"
-                )
+                ProjectMembership(project_id=case.projects["team"], user_id=user_id, role="viewer")
                 for user_id in user_ids
             ]
         )
@@ -989,12 +1040,31 @@ def test_manager_can_inspect_with_read_scope_but_cannot_change_viewers(
         session.get_one(ApiToken, actor.token_id).scopes_json = ["app.read"]
     context = AccessContext(replace(actor, scopes=frozenset({"app.read"})))
     with case.database.immediate_session() as session:
-        assert ProjectSharingQueries.list_viewers(session, context, case.projects["personal"])["revision"] == 1
-        assert ProjectSharingQueries.search_users(session, context, case.projects["personal"], "Target")
+        assert (
+            ProjectSharingQueries.list_viewers(session, context, case.projects["personal"])[
+                "revision"
+            ]
+            == 1
+        )
+        assert ProjectSharingQueries.search_users(
+            session, context, case.projects["personal"], "Target"
+        )
         with pytest.raises(AccessDenied):
-            case.commands.grant(session, context, case.projects["personal"], case.people["target"].user_id, expected_revision=1)
+            case.commands.grant(
+                session,
+                context,
+                case.projects["personal"],
+                case.people["target"].user_id,
+                expected_revision=1,
+            )
         with pytest.raises(AccessDenied):
-            case.commands.revoke(session, context, case.projects["personal"], case.people["target"].user_id, expected_revision=1)
+            case.commands.revoke(
+                session,
+                context,
+                case.projects["personal"],
+                case.people["target"].user_id,
+                expected_revision=1,
+            )
 
 
 @pytest.mark.parametrize("role", ["manager", "editor", "reviewer", "viewer"])
@@ -1002,12 +1072,22 @@ def test_every_project_only_role_is_read_only(sharing_case: SharingCase, role: s
     case = sharing_case
     target = case.people["target"]
     with case.database.immediate_session() as session:
-        session.add(ProjectMembership(project_id=case.projects["personal"], user_id=target.user_id, role=role))
-        session.add(ApiTokenProjectGrant(token_id=target.context.actor.token_id, project_id=case.projects["personal"]))
+        session.add(
+            ProjectMembership(
+                project_id=case.projects["personal"], user_id=target.user_id, role=role
+            )
+        )
+        session.add(
+            ApiTokenProjectGrant(
+                token_id=target.context.actor.token_id, project_id=case.projects["personal"]
+            )
+        )
     with case.database.snapshot_session() as session:
         access = require_project_access(session, target.context, case.projects["personal"])
         assert access.allowed_actions == frozenset({ProjectAction.READ})
         for action in ProjectAction:
             if action is not ProjectAction.READ:
                 with pytest.raises(AccessDenied):
-                    require_project_access(session, target.context, case.projects["personal"], action)
+                    require_project_access(
+                        session, target.context, case.projects["personal"], action
+                    )

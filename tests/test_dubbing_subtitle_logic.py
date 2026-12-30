@@ -66,8 +66,7 @@ class DubbingSubtitleLogicTests(unittest.TestCase):
         content = srt_utils.compose_srt(segments)
         self.assertEqual(
             content,
-            "1\n00:00:00,000 --> 00:00:01,000\nFirst\n\n"
-            "2\n00:00:03,000 --> 00:00:04,000\nLast\n",
+            "1\n00:00:00,000 --> 00:00:01,000\nFirst\n\n2\n00:00:03,000 --> 00:00:04,000\nLast\n",
         )
         self.assertEqual(srt_utils.compose_srt(segments[1:3]), "")
 
@@ -120,9 +119,7 @@ Reason: explanation
         )
         # Reading a file from outside for its speakers needs a repeated label.
         segments = srt_utils.parse_srt(content, infer_speakers=True)
-        self.assertEqual(
-            [segment.speaker for segment in segments], ["", "wytsk", "WYTSK", ""]
-        )
+        self.assertEqual([segment.speaker for segment in segments], ["", "wytsk", "WYTSK", ""])
         self.assertEqual(
             [segment.text for segment in segments],
             [
@@ -257,7 +254,7 @@ fourth fragment
                     synced_video_path="video.mp4",
                     equalized_srt_path="subs.srt",
                     temp_output_path="out.mp4",
-                            video_resolution=resolution,
+                    video_resolution=resolution,
                 )
 
                 filter_arg = command[command.index("-vf") + 1]
@@ -273,7 +270,7 @@ fourth fragment
                 "video.mp4",
                 "subs.srt",
                 "out.mp4",
-                    video_resolution="900p",
+                video_resolution="900p",
             )
 
     def test_build_burned_subtitle_command_supports_vaapi_quality_and_aac(self):
@@ -303,7 +300,7 @@ fourth fragment
                 "video.mp4",
                 "subs.srt",
                 "out.mp4",
-                    video_quality=60,
+                video_quality=60,
             )
 
     def test_build_replace_video_audio_command_maps_video_and_audio_streams(self):
@@ -328,8 +325,11 @@ fourth fragment
 
     def test_build_replace_video_audio_command_pads_the_sound_to_the_length(self):
         command = video_muxing.build_replace_video_audio_command(
-            "video.mp4", "dub.wav", "out.mp4",
-            duration_seconds=60.0, audio_filters="alimiter=limit=0.97",
+            "video.mp4",
+            "dub.wav",
+            "out.mp4",
+            duration_seconds=60.0,
+            audio_filters="alimiter=limit=0.97",
         )
 
         self.assertEqual("alimiter=limit=0.97,apad", command[command.index("-af") + 1])
@@ -423,7 +423,10 @@ class VideoExportCompatibilityTests(unittest.TestCase):
         cls.encoders = {
             line.split()[1]
             for line in subprocess.run(
-                [cls.ffmpeg, "-hide_banner", "-encoders"], capture_output=True, text=True, timeout=30
+                [cls.ffmpeg, "-hide_banner", "-encoders"],
+                capture_output=True,
+                text=True,
+                timeout=30,
             ).stdout.splitlines()
             if len(line.split()) > 1
         }
@@ -435,21 +438,28 @@ class VideoExportCompatibilityTests(unittest.TestCase):
             self.skipTest(f"This FFmpeg has no {', '.join(missing)}")
 
     def run_ffmpeg(self, command):
-        return subprocess.run(
-            command, check=True, capture_output=True, text=True, timeout=90
-        )
+        return subprocess.run(command, check=True, capture_output=True, text=True, timeout=90)
 
     def probe(self, path):
-        output = self.run_ffmpeg([
-            self.ffprobe, "-v", "error", "-show_streams", "-of", "json", str(path)
-        ]).stdout
+        output = self.run_ffmpeg(
+            [self.ffprobe, "-v", "error", "-show_streams", "-of", "json", str(path)]
+        ).stdout
         return json.loads(output)["streams"]
 
     def make_video(self, path, *, size="160x120", pix_fmt="yuv420p", codec="libx264"):
         command = [
-            self.ffmpeg, "-v", "error", "-y",
-            "-f", "lavfi", "-i", f"testsrc2=size={size}:rate=5:duration=1",
-            "-pix_fmt", pix_fmt, "-c:v", codec,
+            self.ffmpeg,
+            "-v",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            f"testsrc2=size={size}:rate=5:duration=1",
+            "-pix_fmt",
+            pix_fmt,
+            "-c:v",
+            codec,
         ]
         if codec == "libvpx-vp9":
             command.extend(["-b:v", "0", "-crf", "40"])
@@ -475,19 +485,36 @@ class VideoExportCompatibilityTests(unittest.TestCase):
             self.make_video(source, size="321x241", codec="libvpx-vp9")
             self.write_srt(srt)
             for name, command in (
-                ("burned", video_muxing.build_add_subtitles_command(
-                    str(source), str(srt), str(root / "burned.mp4"),
-                    ffmpeg_executable=self.burning_ffmpeg, video_resolution="source",
-                )),
-                ("transcoded", video_muxing.build_video_transcode_command(
-                    str(source), str(root / "transcoded.mp4"),
-                    ffmpeg_executable=self.ffmpeg, video_resolution="source",
-                )),
-                ("edited", video_muxing.build_removal_only_video_command(
-                    str(source), str(root / "edited.mp4"), [(0, 1000)],
-                    has_audio=False, ffmpeg_executable=self.ffmpeg,
-                    video_resolution="source",
-                )),
+                (
+                    "burned",
+                    video_muxing.build_add_subtitles_command(
+                        str(source),
+                        str(srt),
+                        str(root / "burned.mp4"),
+                        ffmpeg_executable=self.burning_ffmpeg,
+                        video_resolution="source",
+                    ),
+                ),
+                (
+                    "transcoded",
+                    video_muxing.build_video_transcode_command(
+                        str(source),
+                        str(root / "transcoded.mp4"),
+                        ffmpeg_executable=self.ffmpeg,
+                        video_resolution="source",
+                    ),
+                ),
+                (
+                    "edited",
+                    video_muxing.build_removal_only_video_command(
+                        str(source),
+                        str(root / "edited.mp4"),
+                        [(0, 1000)],
+                        has_audio=False,
+                        ffmpeg_executable=self.ffmpeg,
+                        video_resolution="source",
+                    ),
+                ),
             ):
                 with self.subTest(name=name):
                     self.run_ffmpeg(command)
@@ -503,14 +530,20 @@ class VideoExportCompatibilityTests(unittest.TestCase):
         for encoder in ("h264_nvenc", "h264_amf", "hevc_nvenc", "hevc_amf", "h264_qsv", "hevc_qsv"):
             with self.subTest(encoder=encoder):
                 command = video_muxing.build_video_transcode_command(
-                    "ten-bit.mkv", "out.mp4", video_encoder=encoder,
+                    "ten-bit.mkv",
+                    "out.mp4",
+                    video_encoder=encoder,
                     video_resolution="source",
                 )
                 arguments = command[command.index("-c:v") + 2 :]
-                pix_fmt = arguments[arguments.index("-pix_fmt") + 1] if "-pix_fmt" in arguments else None
+                pix_fmt = (
+                    arguments[arguments.index("-pix_fmt") + 1] if "-pix_fmt" in arguments else None
+                )
                 expected = "yuv420p" if encoder in {"h264_nvenc", "h264_amf", "hevc_amf"} else None
                 self.assertEqual(expected, pix_fmt)
-                self.assertIn("scale=trunc(iw/2)*2:trunc(ih/2)*2", command[command.index("-vf") + 1])
+                self.assertIn(
+                    "scale=trunc(iw/2)*2:trunc(ih/2)*2", command[command.index("-vf") + 1]
+                )
 
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -518,8 +551,11 @@ class VideoExportCompatibilityTests(unittest.TestCase):
             output = root / "out.mp4"
             self.make_video(source, size="160x120", pix_fmt="yuv420p10le", codec="libx265")
             command = video_muxing.build_add_subtitles_command(
-                str(source), str(root / "captions.srt"), str(output),
-                ffmpeg_executable=self.burning_ffmpeg, video_resolution="source",
+                str(source),
+                str(root / "captions.srt"),
+                str(output),
+                ffmpeg_executable=self.burning_ffmpeg,
+                video_resolution="source",
             )
             self.write_srt(root / "captions.srt")
             self.run_ffmpeg(command)
@@ -539,8 +575,11 @@ class VideoExportCompatibilityTests(unittest.TestCase):
             self.make_video(source)
             self.write_srt(srt)
             command = video_muxing.build_add_subtitles_command(
-                str(source), str(srt), str(output),
-                ffmpeg_executable=self.burning_ffmpeg, video_resolution="source",
+                str(source),
+                str(srt),
+                str(output),
+                ffmpeg_executable=self.burning_ffmpeg,
+                video_resolution="source",
             )
             self.run_ffmpeg(command)
             self.assertTrue(output.is_file() and output.stat().st_size > 0)
@@ -583,8 +622,9 @@ class VideoExportCompatibilityTests(unittest.TestCase):
         from pandrator.logic import language_capabilities
 
         registry = json.loads(
-            (Path(__file__).resolve().parents[1] / "pandrator/logic/language_registry.json")
-            .read_text(encoding="utf-8")
+            (
+                Path(__file__).resolve().parents[1] / "pandrator/logic/language_registry.json"
+            ).read_text(encoding="utf-8")
         )
         for entry in registry["languages"]:
             tag = entry["tag"]
@@ -594,9 +634,7 @@ class VideoExportCompatibilityTests(unittest.TestCase):
                 self.assertRegex(code, r"^[a-z]{3}$")
                 self.assertTrue(title)
                 self.assertFalse(code == "eng" and not tag.startswith("en"))
-                self.assertTrue(
-                    language_capabilities.canonical_language_tag(tag)
-                )
+                self.assertTrue(language_capabilities.canonical_language_tag(tag))
                 if tag not in {"zh-hans", "zh-hant"}:
                     self.assertEqual(entry["label"], title)
         self.assertEqual("und", languages.ffmpeg_subtitle_language_code(""))

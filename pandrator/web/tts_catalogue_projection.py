@@ -41,61 +41,63 @@ class TtsCatalogueServiceNotFoundError(ValueError):
 # Only dropdown/status/capability fields the session view needs; heavy
 # detail (model_catalog, voice_metadata, expressive capabilities, request
 # schemas, pricing, secret references) stays on the full/detail views.
-COMPACT_TTS_SERVICE_FIELDS = frozenset({
-    "id",
-    "name",
-    "description",
-    "adapter",
-    "kind",
-    "provider",
-    "source_url",
-    "api_base",
-    "connection_mode",
-    "manager_available",
-    "manager_component_id",
-    "manager_component_state",
-    "manager_supported_actions",
-    "manager_endpoint_read_only",
-    "managed_service_id",
-    "manager_service",
-    "online",
-    "available",
-    "availability_reason",
-    "health_checked_at",
-    "catalogue",
-    "models",
-    "default_model",
-    "voices",
-    "live_voices",
-    "voice_catalogues",
-    "model_catalog",
-    "model_voice_modes",
-    "voice_metadata",
-    "voice_catalogue_warning",
-    "managed_google_voice_ids",
-    "default_voice",
-    "default_voices",
-    "default_voices_by_language",
-    "generation_prompt_models",
-    "supports_voice_cloning",
-    "supports_voice_deletion",
-    "supports_dynamic_catalog",
-    "supports_model_upload",
-    "supports_prebuilt_voices",
-    "supports_batch_synthesis",
-    "supports_parallel_synthesis",
-    "batch_synthesis",
-    "voice_reference_text",
-    "credential_required",
-    "credential_configured",
-    "credential_source",
-    "credential_origin",
-    "credential_backend",
-    "credential_reference",
-    "catalogue_role",
-    "replacement_service_id",
-    "replacement_model_family",
-})
+COMPACT_TTS_SERVICE_FIELDS = frozenset(
+    {
+        "id",
+        "name",
+        "description",
+        "adapter",
+        "kind",
+        "provider",
+        "source_url",
+        "api_base",
+        "connection_mode",
+        "manager_available",
+        "manager_component_id",
+        "manager_component_state",
+        "manager_supported_actions",
+        "manager_endpoint_read_only",
+        "managed_service_id",
+        "manager_service",
+        "online",
+        "available",
+        "availability_reason",
+        "health_checked_at",
+        "catalogue",
+        "models",
+        "default_model",
+        "voices",
+        "live_voices",
+        "voice_catalogues",
+        "model_catalog",
+        "model_voice_modes",
+        "voice_metadata",
+        "voice_catalogue_warning",
+        "managed_google_voice_ids",
+        "default_voice",
+        "default_voices",
+        "default_voices_by_language",
+        "generation_prompt_models",
+        "supports_voice_cloning",
+        "supports_voice_deletion",
+        "supports_dynamic_catalog",
+        "supports_model_upload",
+        "supports_prebuilt_voices",
+        "supports_batch_synthesis",
+        "supports_parallel_synthesis",
+        "batch_synthesis",
+        "voice_reference_text",
+        "credential_required",
+        "credential_configured",
+        "credential_source",
+        "credential_origin",
+        "credential_backend",
+        "credential_reference",
+        "catalogue_role",
+        "replacement_service_id",
+        "replacement_model_family",
+    }
+)
 
 TTS_CATALOGUE_VIEWS = ("full", "compact")
 
@@ -113,9 +115,7 @@ class TtsCatalogueModelNotFoundError(ValueError):
     def __init__(self, service_id: str, model_ids: Iterable[object]):
         missing = [str(item) for item in model_ids]
         super().__init__(
-            f"Unknown model(s) for TTS service '{service_id}': "
-            + ", ".join(missing)
-            + "."
+            f"Unknown model(s) for TTS service '{service_id}': " + ", ".join(missing) + "."
         )
         self.service_id = service_id
         self.model_ids = missing
@@ -246,9 +246,7 @@ def _slim_model_catalog(service: Mapping[str, Any]) -> list[dict[str, Any]]:
         )
         if lifecycle is not None:
             summary["model_lifecycle"] = {
-                key: lifecycle[key]
-                for key in SLIM_MODEL_LIFECYCLE_FIELDS
-                if key in lifecycle
+                key: lifecycle[key] for key in SLIM_MODEL_LIFECYCLE_FIELDS if key in lifecycle
             }
         summaries.append(summary)
     return summaries
@@ -266,11 +264,7 @@ def _slim_model_fields(item: Mapping[str, Any]) -> dict[str, Any]:
     for key in ("supported_languages",):
         value = item.get(key)
         if isinstance(value, list):
-            fields[key] = [
-                entry
-                for entry in value
-                if isinstance(entry, str) and entry.strip()
-            ]
+            fields[key] = [entry for entry in value if isinstance(entry, str) and entry.strip()]
     language_support = item.get("language_support")
     if isinstance(language_support, Mapping):
         slim_support: dict[str, Any] = {}
@@ -280,17 +274,13 @@ def _slim_model_fields(item: Mapping[str, Any]) -> dict[str, Any]:
             value = language_support.get(key)
             if value is None and key == "source_revision":
                 slim_support[key] = None
-            elif key == "schema_version" and isinstance(value, int) and not isinstance(
-                value, bool
-            ):
+            elif key == "schema_version" and isinstance(value, int) and not isinstance(value, bool):
                 slim_support[key] = value
             elif isinstance(value, str) and _safe_support_text(value):
                 slim_support[key] = value.strip()
         languages = language_support.get("languages")
         if isinstance(languages, list):
-            slim_support["languages"] = [
-                value for value in languages if _safe_support_text(value)
-            ]
+            slim_support["languages"] = [value for value in languages if _safe_support_text(value)]
         aliases = language_support.get("request_aliases")
         if isinstance(aliases, Mapping):
             slim_support["request_aliases"] = {
@@ -319,9 +309,7 @@ def _safe_support_text(value: object) -> bool:
     return (
         isinstance(value, str)
         and bool(value.strip())
-        and not any(
-            marker in value.casefold() for marker in _SENSITIVE_SUPPORT_TEXT_MARKERS
-        )
+        and not any(marker in value.casefold() for marker in _SENSITIVE_SUPPORT_TEXT_MARKERS)
     )
 
 
@@ -354,11 +342,15 @@ def _decorate_model_language_support(service: dict[str, Any]) -> None:
     """Attach model-specific language support to every selectable model row."""
     provider_id, service_id = _language_provider_id(service)
     adapter_id = normalize_service_id(service.get("adapter"))
-    audio_cpp_support = {
-        str(item.get("id") or "").strip(): item.get("language_support")
-        for item in AUDIO_CPP_MODEL_CATALOG
-        if str(item.get("id") or "").strip()
-    } if adapter_id == "audio_cpp" else {}
+    audio_cpp_support = (
+        {
+            str(item.get("id") or "").strip(): item.get("language_support")
+            for item in AUDIO_CPP_MODEL_CATALOG
+            if str(item.get("id") or "").strip()
+        }
+        if adapter_id == "audio_cpp"
+        else {}
+    )
     catalog = service.get("model_catalog")
     rows = catalog if isinstance(catalog, list) else []
     rows_by_id: dict[str, list[dict[str, Any]]] = {}
@@ -410,9 +402,7 @@ def _decorate_model_language_support(service: dict[str, Any]) -> None:
                     metadata.pop(key, None)
                 discovery = "provider_live" if verified_live_row else "static"
                 native_route = (
-                    _LIVE_LANGUAGE_NATIVE_ROUTES.get(provider_id, "")
-                    if verified_live_row
-                    else ""
+                    _LIVE_LANGUAGE_NATIVE_ROUTES.get(provider_id, "") if verified_live_row else ""
                 )
                 if verified_live_row:
                     metadata["language_coverage"] = "exact"
@@ -523,7 +513,7 @@ def _classify_voice_metadata_models(
                 break
             suffix = f":{identity}"
             if raw_key.endswith(suffix):
-                model_id = raw_key[:-len(suffix)]
+                model_id = raw_key[: -len(suffix)]
                 if model_id:
                     associations[key] = {model_id}
                     identity_models.add(model_id)
@@ -543,8 +533,7 @@ def _classify_voice_metadata_models(
         models = {
             model_id
             for model_id in known_models
-            if raw_key.startswith(f"{model_id}:")
-            and len(raw_key) > len(model_id) + 1
+            if raw_key.startswith(f"{model_id}:") and len(raw_key) > len(model_id) + 1
         }
         if not models:
             prefix, _, suffix = raw_key.partition(":")
@@ -619,8 +608,7 @@ def _filter_service_models(
         service["voice_metadata"] = {
             key: item
             for key, item in voice_metadata.items()
-            if (associated_models := metadata_models[key]) is None
-            or associated_models & wanted
+            if (associated_models := metadata_models[key]) is None or associated_models & wanted
         }
     model_voice_modes = service.get("model_voice_modes")
     if isinstance(model_voice_modes, dict):
@@ -632,16 +620,12 @@ def _filter_service_models(
     default_voices = service.get("default_voices")
     if isinstance(default_voices, dict):
         service["default_voices"] = {
-            model_id: voice
-            for model_id, voice in default_voices.items()
-            if str(model_id) in wanted
+            model_id: voice for model_id, voice in default_voices.items() if str(model_id) in wanted
         }
     generation_prompt_models = service.get("generation_prompt_models")
     if isinstance(generation_prompt_models, list):
         service["generation_prompt_models"] = [
-            model_id
-            for model_id in generation_prompt_models
-            if str(model_id) in wanted
+            model_id for model_id in generation_prompt_models if str(model_id) in wanted
         ]
     return service
 
@@ -662,8 +646,7 @@ def _audio_cpp_static_model_catalog(service: dict[str, Any]) -> list[dict[str, A
     )
     if not configured:
         configured = [
-            {"id": model_id}
-            for model_id in _dedupe_catalogue_values(service.get("models") or [])
+            {"id": model_id} for model_id in _dedupe_catalogue_values(service.get("models") or [])
         ]
     result: list[dict[str, Any]] = []
     for item in configured:
@@ -731,10 +714,7 @@ def _supports_parallel_cloud_synthesis(service: Mapping[str, Any]) -> bool:
         return True
     if adapter == "openai_compatible":
         host = (
-            urlparse(
-                str(service.get("api_base") or service.get("base_url") or "")
-            ).hostname
-            or ""
+            urlparse(str(service.get("api_base") or service.get("base_url") or "")).hostname or ""
         ).lower()
         return host == "api.openai.com" or any(
             host.endswith(suffix)

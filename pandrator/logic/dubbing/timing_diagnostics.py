@@ -44,12 +44,7 @@ def _integer(value: object) -> TypeGuard[int]:
 def _valid_interval(value: Mapping[str, Any]) -> tuple[int, int] | None:
     start_ms = value.get("start_ms")
     end_ms = value.get("end_ms")
-    if (
-        not _integer(start_ms)
-        or not _integer(end_ms)
-        or start_ms < 0
-        or end_ms <= start_ms
-    ):
+    if not _integer(start_ms) or not _integer(end_ms) or start_ms < 0 or end_ms <= start_ms:
         return None
     return start_ms, end_ms
 
@@ -101,9 +96,7 @@ def _overlap_events(
                         "start_ms": overlap_start,
                         "end_ms": overlap_end,
                         "overlap_ms": overlap_end - overlap_start,
-                        "speaker_relation": _speaker_relation(
-                            witness.speaker, current.speaker
-                        ),
+                        "speaker_relation": _speaker_relation(witness.speaker, current.speaker),
                     }
                 )
                 _mark(flags, witness.cue_id, current.cue_id, code)
@@ -197,19 +190,11 @@ def diagnose_timed_cues(
             )
 
     flags: dict[str, set[str]] = {}
-    cue_events = _overlap_events(
-        cue_intervals, code="cue_overlap", flags=flags
-    )
-    word_events = _overlap_events(
-        word_intervals, code="word_overlap", flags=flags
-    )
+    cue_events = _overlap_events(cue_intervals, code="cue_overlap", flags=flags)
+    word_events = _overlap_events(word_intervals, code="word_overlap", flags=flags)
     order_events: list[dict[str, Any]] = []
     for left, right in pairwise(source_words):
-        if (
-            left.start_ms is None
-            or right.start_ms is None
-            or right.start_ms >= left.start_ms
-        ):
+        if left.start_ms is None or right.start_ms is None or right.start_ms >= left.start_ms:
             continue
         order_events.append(
             {
@@ -229,9 +214,7 @@ def diagnose_timed_cues(
     # Put lexical-order risks first so a bounded report is not filled with
     # ordinary caption overlaps before it reaches a backwards word boundary.
     events = [*order_events, *word_events, *cue_events]
-    same_speaker_word_overlaps = sum(
-        event["speaker_relation"] == "same" for event in word_events
-    )
+    same_speaker_word_overlaps = sum(event["speaker_relation"] == "same" for event in word_events)
     different_speaker_word_overlaps = sum(
         event["speaker_relation"] == "different" for event in word_events
     )

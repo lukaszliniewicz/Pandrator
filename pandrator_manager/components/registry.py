@@ -64,7 +64,6 @@ class ComponentDriver(Protocol):
     ) -> tuple[TaskSpec, ...]: ...
 
 
-
 class ComponentRegistry:
     def __init__(
         self,
@@ -124,9 +123,7 @@ class ComponentRegistry:
                         f"{definition.default_port}."
                     )
             if definition.environment_owner:
-                previous = environments.setdefault(
-                    definition.environment_owner, component_id
-                )
+                previous = environments.setdefault(definition.environment_owner, component_id)
                 if previous != component_id:
                     raise ValueError(
                         f"Components {previous} and {component_id} share environment "
@@ -202,4 +199,3 @@ class ComponentRegistry:
         for component_id in component_ids:
             visit(component_id)
         return tuple(resolved)
-

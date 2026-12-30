@@ -21,8 +21,7 @@ def viewed_sound(f):
     saved = body(add(u.owner, u.oh, record, cue(f.owner[0]["id"])), 201)
     path = f"/api/v1/projects/{record['project_id']}/viewers"
     revision = body(u.owner.get(path))["revision"]
-    body(u.owner.put(path + "/" + u.alice_id,
-        json={"expected_revision": revision}, headers=u.oh))
+    body(u.owner.put(path + "/" + u.alice_id, json={"expected_revision": revision}, headers=u.oh))
     with f.case.database.snapshot_session() as session:
         artifact = session.get_one(m.Artifact, f.owner[0]["artifact_id"])
         original = f.services.paths.managed_path(artifact.relative_path).read_bytes()
@@ -37,8 +36,10 @@ def test_viewer_bytes_range_head_and_etag_never_hydrate_library_metadata(library
     with f.case.database.immediate_session() as session:
         other = session.get_one(m.SoundVariant, unrelated).artifact_id
         # Invalid private JSON proves serving bytes never decodes the body.
-        session.execute(text("UPDATE artifacts SET metadata_json=:value WHERE id=:id"),
-            {"value": "private invalid JSON sentinel", "id": artifact_id})
+        session.execute(
+            text("UPDATE artifacts SET metadata_json=:value WHERE id=:id"),
+            {"value": "private invalid JSON sentinel", "id": artifact_id},
+        )
     statements = []
 
     def observed(_c, _cu, sql, _p, _ctx, _many):
@@ -56,14 +57,18 @@ def test_viewer_bytes_range_head_and_etag_never_hydrate_library_metadata(library
         assert unchanged.status_code == 304
     finally:
         event.remove(f.case.database.engine, "before_cursor_execute", observed)
-    assert not any("artifacts.metadata_json" in sql
+    assert not any(
+        "artifacts.metadata_json" in sql
         or "sound_variants.provenance_json" in sql
-        or "project_sound_cues.anchor_json" in sql for sql in statements)
+        or "project_sound_cues.anchor_json" in sql
+        for sql in statements
+    )
     assert u.alice.get(f"/api/v1/artifacts/{artifact_id}/context").status_code == 404
     assert u.alice.get(f"/api/v1/artifacts/{other}/content").status_code == 404
     assert u.bob.get(path).status_code == 404
-    assert u.alice.get("/api/v1/sounds",
-        query_string={"workspace_id": f.original}).status_code == 404
+    assert (
+        u.alice.get("/api/v1/sounds", query_string={"workspace_id": f.original}).status_code == 404
+    )
 
 
 def test_latest_cue_removal_closes_bytes_while_history_remains(library):
@@ -71,9 +76,12 @@ def test_latest_cue_removal_closes_bytes_while_history_remains(library):
     record, saved, _expected = viewed_sound(f)
     path = f"/api/v1/artifacts/{f.owner[0]['artifact_id']}/content"
     assert u.alice.get(path).status_code == 200
-    body(u.owner.delete(
-        f"/api/v1/sessions/{record['id']}/sound-plan/cues/{saved['cue']['logical_id']}",
-        headers={**headers(u.oh, "remove-published-sound"), "If-Match": "1"}))
+    body(
+        u.owner.delete(
+            f"/api/v1/sessions/{record['id']}/sound-plan/cues/{saved['cue']['logical_id']}",
+            headers={**headers(u.oh, "remove-published-sound"), "If-Match": "1"},
+        )
+    )
     assert u.alice.get(path).status_code == 404
     with f.case.database.snapshot_session() as session:
         from pandrator.web.sound_project_models import ProjectSoundCue
@@ -84,18 +92,26 @@ def test_latest_cue_removal_closes_bytes_while_history_remains(library):
 def test_project_credential_can_read_selected_bytes_without_workspace_ceiling(library):
     f, u = library, library.users
     record, _saved, expected = viewed_sound(f)
-    _token, project = scoped_token(f.case, u.alice_id, {"app.read"},
-        project=record["project_id"])
-    _token, wrong_workspace = scoped_token(f.case, u.alice_id, {"app.read"},
-        workspace=u.workspace_id)
+    _token, project = scoped_token(f.case, u.alice_id, {"app.read"}, project=record["project_id"])
+    _token, wrong_workspace = scoped_token(
+        f.case, u.alice_id, {"app.read"}, workspace=u.workspace_id
+    )
     api = f.case.app.test_client()
     path = f"/api/v1/artifacts/{f.owner[0]['artifact_id']}/content"
     assert api.get(path, headers=project).data == expected
     assert api.get(path, headers=wrong_workspace).status_code == 404
-    assert api.get(f"/api/v1/artifacts/{f.owner[0]['artifact_id']}/context",
-        headers=project).status_code == 404
-    assert api.get("/api/v1/sounds", headers=project,
-        query_string={"workspace_id": f.original}).status_code == 404
+    assert (
+        api.get(
+            f"/api/v1/artifacts/{f.owner[0]['artifact_id']}/context", headers=project
+        ).status_code
+        == 404
+    )
+    assert (
+        api.get(
+            "/api/v1/sounds", headers=project, query_string={"workspace_id": f.original}
+        ).status_code
+        == 404
+    )
 
 
 def test_current_grant_and_source_lifetime_are_rechecked_for_sound_bytes(library):
@@ -110,8 +126,7 @@ def test_current_grant_and_source_lifetime_are_rechecked_for_sound_bytes(library
         session.get_one(m.SessionRecord, record["id"]).trashed_at = None
     assert u.alice.get(path).status_code == 200
     with f.case.database.immediate_session() as session:
-        session.delete(session.get_one(ProjectMembership,
-            (record["project_id"], u.alice_id)))
+        session.delete(session.get_one(ProjectMembership, (record["project_id"], u.alice_id)))
     assert u.alice.get(path).status_code == 404
 
 

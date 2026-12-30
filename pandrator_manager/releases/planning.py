@@ -144,8 +144,7 @@ class ReleasePlanner:
         }:
             raise ManagerError(
                 "unsupported_release_artifact",
-                "Atomic product activation requires a signed private-runtime "
-                "ZIP or TAR bundle.",
+                "Atomic product activation requires a signed private-runtime ZIP or TAR bundle.",
                 {
                     "filename": release.artifact.filename,
                     "kind": release.artifact.kind,
@@ -167,9 +166,7 @@ class ReleasePlanner:
                 message="The release met the embedded signature threshold.",
                 details={
                     "manifest_digest": release.manifest.digest,
-                    "verified_key_ids": list(
-                        release.manifest.verified_key_ids
-                    ),
+                    "verified_key_ids": list(release.manifest.verified_key_ids),
                     "sequence": payload.sequence,
                 },
             ),
@@ -184,9 +181,7 @@ class ReleasePlanner:
                 },
             ),
         ]
-        checks.extend(
-            self.host_preflight.evaluate(desired={}, tasks=tasks)
-        )
+        checks.extend(self.host_preflight.evaluate(desired={}, tasks=tasks))
         if offline and tasks:
             spec = ArtifactSpec(
                 url=release.artifact.url,
@@ -214,19 +209,12 @@ class ReleasePlanner:
             )
         selected_checks = tuple(checks)
         self.host_preflight.require_success(selected_checks)
-        warnings = [
-            check.message
-            for check in selected_checks
-            if check.status == "warning"
-        ]
+        warnings = [check.message for check in selected_checks if check.status == "warning"]
         if payload.channel != "stable":
-            warnings.append(
-                f"This is a {payload.channel} release, not the stable channel."
-            )
+            warnings.append(f"This is a {payload.channel} release, not the stable channel.")
         if release.exact_replay:
             warnings.append(
-                "This exact signed release is already active; no host mutation "
-                "is planned."
+                "This exact signed release is already active; no host mutation is planned."
             )
         confirmation_message = (
             f"Activate {payload.product} {payload.version}; the Manager will "
@@ -272,12 +260,8 @@ class ReleasePlanner:
             "desired": {},
             "inspections": {},
             "tasks": [task.model_dump(mode="json") for task in tasks],
-            "preflight": [
-                check.model_dump(mode="json") for check in selected_checks
-            ],
-            "confirmations": [
-                item.model_dump(mode="json") for item in confirmations
-            ],
+            "preflight": [check.model_dump(mode="json") for check in selected_checks],
+            "confirmations": [item.model_dump(mode="json") for item in confirmations],
             "warnings": warnings,
             "impacts": impacts,
             "created_at": created_at.isoformat(),
@@ -303,12 +287,8 @@ class ReleasePlanner:
             confirmations=confirmations,
             warnings=tuple(warnings),
             impacts=impacts,
-            estimated_download_bytes=sum(
-                task.estimated_download_bytes for task in tasks
-            ),
-            estimated_disk_bytes=sum(
-                task.estimated_disk_bytes for task in tasks
-            ),
+            estimated_download_bytes=sum(task.estimated_download_bytes for task in tasks),
+            estimated_disk_bytes=sum(task.estimated_disk_bytes for task in tasks),
             created_at=created_at,
             expires_at=expires_at,
             digest=digest,

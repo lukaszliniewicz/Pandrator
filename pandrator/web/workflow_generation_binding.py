@@ -416,9 +416,7 @@ def _subtitle_plan_state(
     plan = session.scalar(select(GenerationPlan).where(GenerationPlan.session_id == session_id))
     previous_revision_id = plan.active_revision_id if plan else None
     active_revision = (
-        session.get(GenerationPlanRevision, previous_revision_id)
-        if previous_revision_id
-        else None
+        session.get(GenerationPlanRevision, previous_revision_id) if previous_revision_id else None
     )
     if expected_revision_id and expected_revision_id != previous_revision_id:
         from .settings_policy import RevisionConflict
@@ -426,15 +424,10 @@ def _subtitle_plan_state(
         raise RevisionConflict("The selected speech plan changed before workflow execution.")
     reviewed = bool(
         active_revision
-        and (
-            plan_is_reviewed(session, active_revision)
-            or plan_has_edits(session, active_revision)
-        )
+        and (plan_is_reviewed(session, active_revision) or plan_has_edits(session, active_revision))
     )
     if active_revision is not None and (expected_revision_id or reviewed):
-        planned_source = str(
-            (active_revision.settings_json or {}).get("_source_artifact_id") or ""
-        )
+        planned_source = str((active_revision.settings_json or {}).get("_source_artifact_id") or "")
         from .speech_plan_source import revision_source_compatibility
 
         compatibility = revision_source_compatibility(

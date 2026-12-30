@@ -13,8 +13,7 @@ depends_on = None
 
 def _indexes(connection: sa.Connection) -> set[str]:
     return {
-        str(item.get("name"))
-        for item in sa.inspect(connection).get_indexes("subtitle_evidence")
+        str(item.get("name")) for item in sa.inspect(connection).get_indexes("subtitle_evidence")
     }
 
 

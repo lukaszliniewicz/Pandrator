@@ -86,9 +86,7 @@ class MediaEditInputsChanged(RuntimeError):
     """The prepared media inputs changed before the snapshot could be stored."""
 
     def __init__(self) -> None:
-        super().__init__(
-            "Media-edit inputs changed while preparing; retry preparation."
-        )
+        super().__init__("Media-edit inputs changed while preparing; retry preparation.")
 
 
 @dataclass(frozen=True, slots=True)
@@ -143,16 +141,13 @@ class MediaEditService:
             "size_bytes": artifact.size_bytes,
             "content_hash": artifact.content_hash,
             "state": artifact.state,
-            "filename": metadata.get("original_filename")
-            or Path(artifact.relative_path).name,
+            "filename": metadata.get("original_filename") or Path(artifact.relative_path).name,
             "content_url": f"/api/v1/artifacts/{artifact.id}/content",
             "created_at": artifact.created_at.isoformat(),
         }
 
     @staticmethod
-    def _lookup_current_artifact(
-        session, session_id: str, role: str
-    ) -> Artifact | None:
+    def _lookup_current_artifact(session, session_id: str, role: str) -> Artifact | None:
         return session.scalar(
             select(Artifact)
             .where(
@@ -222,59 +217,41 @@ class MediaEditService:
         if record is None:
             raise KeyError("session")
         if record.workflow_kind != "media_edit":
-            raise ValueError(
-                "Media-edit operations require a media_edit workflow session."
-            )
+            raise ValueError("Media-edit operations require a media_edit workflow session.")
         primary = resolve_primary_source(session, session_id).artifact
         if primary is None:
-            raise ValueError(
-                "Attach a primary source media artifact before preparing an edit."
-            )
+            raise ValueError("Attach a primary source media artifact before preparing an edit.")
         primary_metadata = dict(primary.metadata_json or {})
         if (
             classify_source(
-                name=str(
-                    primary_metadata.get("original_filename") or primary.relative_path
-                ),
+                name=str(primary_metadata.get("original_filename") or primary.relative_path),
                 kind=str(primary.kind or ""),
                 mime_type=str(primary.mime_type or ""),
             )
             != "video"
         ):
-            raise ValueError(
-                "Transcript-guided media editing currently requires video."
-            )
+            raise ValueError("Transcript-guided media editing currently requires video.")
         external = self._lookup_external_transcript(session, session_id)
-        transcription = self._lookup_current_artifact(
-            session, session_id, "transcription"
-        )
+        transcription = self._lookup_current_artifact(session, session_id, "transcription")
         if transcription is not None and not self._is_direct_derivative(
             session, primary.id, transcription.id
         ):
             transcription = None
         editorial = external or transcription
         if editorial is None:
-            raise ValueError(
-                "Attach captions or run transcription before preparing an edit."
-            )
+            raise ValueError("Attach captions or run transcription before preparing an edit.")
         timing = self._lookup_current_artifact(session, session_id, "word_timestamps")
-        if timing is not None and not self._is_direct_derivative(
-            session, primary.id, timing.id
-        ):
+        if timing is not None and not self._is_direct_derivative(session, primary.id, timing.id):
             timing = None
         return _MediaEditInputSnapshot(
             session_id=session_id,
             primary=self._snapshot_artifact(primary, label="primary source media"),
             editorial=self._snapshot_artifact(editorial, label="editorial transcript"),
-            timing=(
-                _ArtifactSnapshot.from_artifact(timing) if timing is not None else None
-            ),
+            timing=(_ArtifactSnapshot.from_artifact(timing) if timing is not None else None),
             external_editorial=external is not None,
         )
 
-    def _snapshot_paths(
-        self, snapshot: _MediaEditInputSnapshot
-    ) -> tuple[Path, Path, Path | None]:
+    def _snapshot_paths(self, snapshot: _MediaEditInputSnapshot) -> tuple[Path, Path, Path | None]:
         return (
             self.artifacts.paths.managed_path(snapshot.primary.relative_path),
             self.artifacts.paths.managed_path(snapshot.editorial.relative_path),
@@ -307,9 +284,7 @@ class MediaEditService:
         try:
             duration_ms = int(raw)
         except (TypeError, ValueError) as error:
-            raise ValueError(
-                "The duration probe returned an invalid duration."
-            ) from error
+            raise ValueError("The duration probe returned an invalid duration.") from error
         if duration_ms <= 0:
             raise ValueError("The source media duration must be greater than zero.")
         return duration_ms
@@ -408,9 +383,7 @@ class MediaEditService:
         consumed: list[MediaCue] = []
         for cue in cues:
             segment = segment_by_id[cue.id]
-            if cls._normalised_tokens(
-                str(segment.text or "")
-            ) != cls._normalised_tokens(cue.text):
+            if cls._normalised_tokens(str(segment.text or "")) != cls._normalised_tokens(cue.text):
                 return None
             cue_tokens = cls._normalised_tokens(cue.text)
             segment_start = getattr(segment, "start_ms", None)
@@ -476,6 +449,7 @@ class MediaEditService:
                     QwenAlignmentError,
                     restore_surfaces,
                 )
+
                 try:
                     restored = restore_surfaces(cue.text, [{"word": word.text} for word in words])
                 except QwenAlignmentError:
@@ -502,8 +476,7 @@ class MediaEditService:
                 if len(cue_tokens) > 1 and lexical_coverage <= 0.5:
                     return None
             aligned_words = tuple(
-                replace(word, text=surface)
-                for word, surface in zip(words, surfaces, strict=True)
+                replace(word, text=surface) for word, surface in zip(words, surfaces, strict=True)
             )
             confidence = lexical_coverage
             segment_metadata = dict(getattr(segment, "metadata", {}) or {})
@@ -515,9 +488,7 @@ class MediaEditService:
                 return None
             if not 0 <= confidence <= 1:
                 return None
-            stored_timing_source = str(
-                segment_metadata.get("timing_source") or "asr_alignment"
-            )
+            stored_timing_source = str(segment_metadata.get("timing_source") or "asr_alignment")
             if stored_timing_source not in {"asr_alignment", "ctc_alignment", "qwen3_alignment"}:
                 stored_timing_source = "asr_alignment"
             consumed.append(
@@ -594,7 +565,9 @@ class MediaEditService:
                 if cue_id:
                     incomplete_ids.add(cue_id)
                 if len(invalid_details) < 20:
-                    invalid_details.append({"cue_id": cue_id[:160], "reason": "invalid_timing_data"})
+                    invalid_details.append(
+                        {"cue_id": cue_id[:160], "reason": "invalid_timing_data"}
+                    )
                 continue
             coverage_cues.append(cue)
             if media_cue_word_coverage(cue)["status"] != "complete":
@@ -602,21 +575,23 @@ class MediaEditService:
         coverage = media_word_coverage_summary(coverage_cues)
         issues = (cast(list[dict[str, object]], coverage["issues"]) + invalid_details)[:20]
         issues_total = cast(int, coverage["issues_total"]) + invalid_count
-        coverage.update({
-            "invalid": invalid_count,
-            "invalid_cues": invalid_details,
-            "issues": issues,
-            "issues_total": issues_total,
-            "truncated": issues_total > len(issues),
-        })
+        coverage.update(
+            {
+                "invalid": invalid_count,
+                "invalid_cues": invalid_details,
+                "issues": issues,
+                "issues_total": issues_total,
+                "truncated": issues_total > len(issues),
+            }
+        )
         cues = [
             {
                 **deepcopy(dict(cue)),
-                "timing_flags": list(
-                    timing_diagnostics.cue_flags.get(str(cue.get("id") or ""), [])
-                ) + (
+                "timing_flags": list(timing_diagnostics.cue_flags.get(str(cue.get("id") or ""), []))
+                + (
                     ["incomplete_word_coverage"]
-                    if str(cue.get("id") or "") in incomplete_ids else []
+                    if str(cue.get("id") or "") in incomplete_ids
+                    else []
                 ),
             }
             if isinstance(cue, Mapping)
@@ -668,14 +643,10 @@ class MediaEditService:
         if record is None:
             raise KeyError("session")
         if record.workflow_kind != "media_edit":
-            raise ValueError(
-                "Media-edit operations require a media_edit workflow session."
-            )
+            raise ValueError("Media-edit operations require a media_edit workflow session.")
         primary = resolve_primary_source(session, session_id).artifact
         external = self._lookup_external_transcript(session, session_id)
-        transcription = self._lookup_current_artifact(
-            session, session_id, "transcription"
-        )
+        transcription = self._lookup_current_artifact(session, session_id, "transcription")
         timing = self._lookup_current_artifact(session, session_id, "word_timestamps")
         if primary is not None:
             if transcription is not None and not self._is_direct_derivative(
@@ -686,9 +657,7 @@ class MediaEditService:
                 session, primary.id, timing.id
             ):
                 timing = None
-        plan = session.scalar(
-            select(MediaEditPlan).where(MediaEditPlan.session_id == session_id)
-        )
+        plan = session.scalar(select(MediaEditPlan).where(MediaEditPlan.session_id == session_id))
         active = (
             session.get(MediaEditPlanRevision, plan.active_revision_id)
             if plan and plan.active_revision_id
@@ -714,17 +683,13 @@ class MediaEditService:
         primary_metadata = dict(primary.metadata_json or {}) if primary is not None else {}
         primary_is_video = primary is not None and (
             classify_source(
-                name=str(
-                    primary_metadata.get("original_filename") or primary.relative_path
-                ),
+                name=str(primary_metadata.get("original_filename") or primary.relative_path),
                 kind=str(primary.kind or ""),
                 mime_type=str(primary.mime_type or ""),
             )
             == "video"
         )
-        ready = primary_is_video and (
-            external is not None or transcription is not None
-        )
+        ready = primary_is_video and (external is not None or transcription is not None)
         readiness = {
             "ready": ready,
             "source_media_artifact": self._artifact_payload(primary),
@@ -734,9 +699,7 @@ class MediaEditService:
         }
         plan_payload = self._payload(active, artifacts_by_id) if active else None
         if plan_payload is not None and active is not None:
-            plan_payload["ancestor_revision_ids"] = self._ancestor_revision_ids(
-                session, active
-            )
+            plan_payload["ancestor_revision_ids"] = self._ancestor_revision_ids(session, active)
         return {
             "session_id": session_id,
             "workflow_kind": record.workflow_kind,
@@ -757,11 +720,7 @@ class MediaEditService:
             else None
         )
         # A render started before the last change can finish after it.
-        if (
-            active is None
-            or media is None
-            or not matches_active_media_edit_revision(media, active)
-        ):
+        if active is None or media is None or not matches_active_media_edit_revision(media, active):
             return None
         return {
             "media": cls._artifact_payload(media),
@@ -846,10 +805,7 @@ class MediaEditService:
                         stored_coverage = 0.0
                     if stored_coverage >= 0.5:
                         direct = self._consume_pre_aligned_cues(cues, transcript)
-                        if (
-                            direct is not None
-                            and self._token_coverage(direct) >= 0.5
-                        ):
+                        if direct is not None and self._token_coverage(direct) >= 0.5:
                             aligned = direct
                             reused_alignment = True
                         else:
@@ -879,9 +835,7 @@ class MediaEditService:
                     aligned = align_cues_to_words(cues, timing_words)
             except (OSError, ValueError, TypeError):
                 timing_words = []
-                warnings.append(
-                    "The word-timing artifact could not be used for alignment."
-                )
+                warnings.append("The word-timing artifact could not be used for alignment.")
                 aligned = cues
         else:
             aligned = cues
@@ -917,9 +871,7 @@ class MediaEditService:
         evidence = {
             "source_kind": "external_transcript" if external else "asr_transcription",
             "alignment_coverage": round(coverage, 6),
-            "alignment_confidence": round(
-                sum(confidence_values) / len(confidence_values), 6
-            )
+            "alignment_confidence": round(sum(confidence_values) / len(confidence_values), 6)
             if confidence_values
             else 0.0,
             "timing_available": bool(timing_words) or reused_alignment,
@@ -936,9 +888,7 @@ class MediaEditService:
                     "alignment_model": timing_metadata.get(
                         "ctc_model", timing_metadata.get("model", "")
                     ),
-                    "timing_quality_basis": timing_metadata.get(
-                        "timing_quality_basis", ""
-                    ),
+                    "timing_quality_basis": timing_metadata.get("timing_quality_basis", ""),
                     "alignment_request_strategy": timing_metadata.get(
                         "alignment_request_strategy", ""
                     ),
@@ -1008,9 +958,7 @@ class MediaEditService:
             duration_ms,
             external=input_snapshot.external_editorial,
             timing_metadata=(
-                dict(input_snapshot.timing.metadata)
-                if input_snapshot.timing is not None
-                else None
+                dict(input_snapshot.timing.metadata) if input_snapshot.timing is not None else None
             ),
             authoritative_artifact_id=input_snapshot.editorial.id,
         )
@@ -1023,16 +971,12 @@ class MediaEditService:
             evidence["source_frame_rate_varies"] = bool(
                 getattr(probe_info, "variable_frame_rate", False)
             )
-        keep_ranges = [
-            {"id": "keep-000001", "start_ms": 0, "end_ms": duration_ms, "label": None}
-        ]
+        keep_ranges = [{"id": "keep-000001", "start_ms": 0, "end_ms": duration_ms, "label": None}]
         instructions = ""
         operation = {"type": "prepare"}
 
         with self.database.immediate_session() as session:
-            primary, editorial, timing = self._resolve_snapshot_artifacts(
-                session, input_snapshot
-            )
+            primary, editorial, timing = self._resolve_snapshot_artifacts(session, input_snapshot)
             plan = session.scalar(
                 select(MediaEditPlan).where(MediaEditPlan.session_id == session_id)
             )
@@ -1066,9 +1010,7 @@ class MediaEditService:
                     ).all()
                 }
                 active_editorial_hash = (
-                    active_artifacts[
-                        active.editorial_transcript_artifact_id
-                    ].content_hash
+                    active_artifacts[active.editorial_transcript_artifact_id].content_hash
                     if active.editorial_transcript_artifact_id in active_artifacts
                     else None
                 )
@@ -1162,12 +1104,8 @@ class MediaEditService:
         if record is None:
             raise KeyError("session")
         if record.workflow_kind != "media_edit":
-            raise ValueError(
-                "Media-edit operations require a media_edit workflow session."
-            )
-        plan = session.scalar(
-            select(MediaEditPlan).where(MediaEditPlan.session_id == session_id)
-        )
+            raise ValueError("Media-edit operations require a media_edit workflow session.")
+        plan = session.scalar(select(MediaEditPlan).where(MediaEditPlan.session_id == session_id))
         active = (
             session.get(MediaEditPlanRevision, plan.active_revision_id)
             if plan and plan.active_revision_id
@@ -1241,9 +1179,7 @@ class MediaEditService:
             if record is None:
                 raise KeyError("session")
             if record.workflow_kind != "media_edit":
-                raise ValueError(
-                    "Media-edit operations require a media_edit workflow session."
-                )
+                raise ValueError("Media-edit operations require a media_edit workflow session.")
             plan = session.scalar(
                 select(MediaEditPlan).where(MediaEditPlan.session_id == session_id)
             )
@@ -1264,9 +1200,7 @@ class MediaEditService:
                 active.duration_ms,
             )
             normalized_ranges = [self._keep_range_payload(item) for item in normalized]
-            next_instructions = (
-                active.instructions if instructions is None else instructions
-            )
+            next_instructions = active.instructions if instructions is None else instructions
             content_changed = (
                 normalized_ranges != list(active.keep_ranges_json or [])
                 or next_instructions != active.instructions
@@ -1325,9 +1259,7 @@ class MediaEditService:
             if record is None:
                 raise KeyError("session")
             if record.workflow_kind != "media_edit":
-                raise ValueError(
-                    "Media-edit operations require a media_edit workflow session."
-                )
+                raise ValueError("Media-edit operations require a media_edit workflow session.")
             plan = session.scalar(
                 select(MediaEditPlan).where(MediaEditPlan.session_id == session_id)
             )
@@ -1353,9 +1285,7 @@ class MediaEditService:
             artifacts_by_id = {
                 artifact.id: artifact
                 for artifact in session.scalars(
-                    select(Artifact).where(
-                        Artifact.id.in_([item for item in ids if item])
-                    )
+                    select(Artifact).where(Artifact.id.in_([item for item in ids if item]))
                 ).all()
             }
             return self._payload(revision, artifacts_by_id)
@@ -1368,9 +1298,7 @@ class MediaEditService:
                 start_ms=MediaEditService._required_int(word, "start_ms"),
                 end_ms=MediaEditService._required_int(word, "end_ms"),
                 confidence=(
-                    float(word["confidence"])
-                    if word.get("confidence") is not None
-                    else None
+                    float(word["confidence"]) if word.get("confidence") is not None else None
                 ),
             )
             for word in (item.get("words") or [])
@@ -1400,17 +1328,11 @@ class MediaEditService:
         records: list[dict[str, Any]] = []
         agent = evidence.get("agent_proposal")
         if isinstance(agent, dict):
-            records.extend(
-                item for item in agent.get("cuts") or [] if isinstance(item, dict)
-            )
+            records.extend(item for item in agent.get("cuts") or [] if isinstance(item, dict))
         passive = evidence.get("passive_dispatch")
         if isinstance(passive, dict):
-            records.extend(
-                item for item in passive.get("cuts") or [] if isinstance(item, dict)
-            )
-        records.extend(
-            item for item in operation.get("cuts") or [] if isinstance(item, dict)
-        )
+            records.extend(item for item in passive.get("cuts") or [] if isinstance(item, dict))
+        records.extend(item for item in operation.get("cuts") or [] if isinstance(item, dict))
         return records
 
     @classmethod
@@ -1480,9 +1402,7 @@ class MediaEditService:
         return payloads
 
     @classmethod
-    def _cuts_payload(
-        cls, session_id: str, revision: MediaEditPlanRevision
-    ) -> dict[str, Any]:
+    def _cuts_payload(cls, session_id: str, revision: MediaEditPlanRevision) -> dict[str, Any]:
         return {
             "schema_version": "1",
             "session_id": session_id,
@@ -1547,9 +1467,7 @@ class MediaEditService:
             key=lambda cue: (
                 0
                 if cue.start_ms <= boundary_ms <= cue.end_ms
-                else min(
-                    abs(cue.start_ms - boundary_ms), abs(cue.end_ms - boundary_ms)
-                ),
+                else min(abs(cue.start_ms - boundary_ms), abs(cue.end_ms - boundary_ms)),
                 cue.start_ms,
                 cue.end_ms,
                 cue.id,
@@ -1609,17 +1527,13 @@ class MediaEditService:
             ]
             text = cue.text[:_BOUNDARY_MAX_CUE_TEXT_CHARS]
             speaker = (
-                str(cue.speaker)[:_BOUNDARY_MAX_SPEAKER_CHARS]
-                if cue.speaker is not None
-                else None
+                str(cue.speaker)[:_BOUNDARY_MAX_SPEAKER_CHARS] if cue.speaker is not None else None
             )
             text_was_truncated = len(cue.text) > len(text)
-            speaker_was_truncated = cue.speaker is not None and len(
-                str(cue.speaker)
-            ) > len(speaker or "")
-            cue_text_truncated = (
-                cue_text_truncated or text_was_truncated or speaker_was_truncated
+            speaker_was_truncated = cue.speaker is not None and len(str(cue.speaker)) > len(
+                speaker or ""
             )
+            cue_text_truncated = cue_text_truncated or text_was_truncated or speaker_was_truncated
             cues.append(
                 {
                     "id": cue.id,
@@ -1634,14 +1548,10 @@ class MediaEditService:
                     "words": words,
                 }
             )
-        reliable_words.sort(
-            key=lambda item: (item[1].start_ms, item[1].end_ms, item[0])
-        )
+        reliable_words.sort(key=lambda item: (item[1].start_ms, item[1].end_ms, item[0]))
         bounded_reliable_words = nearest_word_slice(reliable_words, _BOUNDARY_MAX_WORDS)
         gaps: list[dict[str, int]] = []
-        for (_left_id, left), (_right_id, right) in itertools.pairwise(
-            bounded_reliable_words
-        ):
+        for (_left_id, left), (_right_id, right) in itertools.pairwise(bounded_reliable_words):
             gap_start = max(window_start_ms, left.end_ms)
             gap_end = min(window_end_ms, right.start_ms)
             if gap_end > gap_start:
@@ -1742,16 +1652,12 @@ class MediaEditService:
             if record is None:
                 raise KeyError("session")
             if record.workflow_kind != "media_edit":
-                raise ValueError(
-                    "Media-edit operations require a media_edit workflow session."
-                )
+                raise ValueError("Media-edit operations require a media_edit workflow session.")
             plan = session.scalar(
                 select(MediaEditPlan).where(MediaEditPlan.session_id == session_id)
             )
             if plan is None:
-                raise ValueError(
-                    "No media-edit revision is available for this session."
-                )
+                raise ValueError("No media-edit revision is available for this session.")
             revision = (
                 session.get(MediaEditPlanRevision, plan.active_revision_id)
                 if revision_number is None
@@ -1769,15 +1675,9 @@ class MediaEditService:
                 raise ValueError("cut_index and edge must be supplied together.")
             if cut_index is None:
                 return payload
-            if (
-                not isinstance(cut_index, int)
-                or isinstance(cut_index, bool)
-                or cut_index < 1
-            ):
+            if not isinstance(cut_index, int) or isinstance(cut_index, bool) or cut_index < 1:
                 raise ValueError("cut_index must be at least 1")
-            selected = next(
-                (item for item in payload["cuts"] if item["index"] == cut_index), None
-            )
+            selected = next((item for item in payload["cuts"] if item["index"] == cut_index), None)
             if selected is None:
                 raise ValueError("The requested media-edit cut is not available.")
             return self._boundary_inspection_payload(
@@ -1816,9 +1716,7 @@ class MediaEditService:
             if record is None:
                 raise KeyError("session")
             if record.workflow_kind != "media_edit":
-                raise ValueError(
-                    "Media-edit operations require a media_edit workflow session."
-                )
+                raise ValueError("Media-edit operations require a media_edit workflow session.")
             plan = session.scalar(
                 select(MediaEditPlan).where(MediaEditPlan.session_id == session_id)
             )
@@ -1861,9 +1759,7 @@ class MediaEditService:
             if delta_ms is not None and abs(int(delta_ms)) > duration_ms:
                 raise ValueError("delta_ms must be within the media duration.")
             if target < 0 or target > duration_ms:
-                raise ValueError(
-                    "The refined boundary must be within the media duration."
-                )
+                raise ValueError("The refined boundary must be within the media duration.")
             adjacent = selected[edge].get("adjacent_keep_range_id")
             if not selected[edge].get("editable") or not adjacent:
                 raise ValueError("The selected media-edit boundary is fixed.")
@@ -1872,15 +1768,11 @@ class MediaEditService:
                 # The preceding keep range's start is the furthest permitted expansion.
                 lower = keep.start_ms
                 if target < lower or target >= int(selected["end_ms"]):
-                    raise ValueError(
-                        "The refined boundary crosses the cut or adjacent keep range."
-                    )
+                    raise ValueError("The refined boundary crosses the cut or adjacent keep range.")
             else:
                 upper = keep.end_ms
                 if target <= int(selected["start_ms"]) or target > upper:
-                    raise ValueError(
-                        "The refined boundary crosses the cut or adjacent keep range."
-                    )
+                    raise ValueError("The refined boundary crosses the cut or adjacent keep range.")
             if target == old_boundary:
                 return {
                     "schema_version": "1",

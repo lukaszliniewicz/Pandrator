@@ -69,19 +69,15 @@ def _prepare_locked_xml_plan(case):
             session,
             session_id,
             expected_revision=0,
-            characters=[
-                {"id": "alice", "display_name": "Alice", "voice_category": "female"}
-            ],
+            characters=[{"id": "alice", "display_name": "Alice", "voice_category": "female"}],
         )
     first_text = "The request was rejected."
     second_text = "Yet this defeat would be temporary."
-    first_xml = (
-        f'<segment id="{first_id}"><speaker ref="alice">{first_text}</speaker></segment>'
-    )
+    first_xml = f'<segment id="{first_id}"><speaker ref="alice">{first_text}</speaker></segment>'
     second_xml = f'<segment id="{second_id}"><narrator>{second_text}</narrator></segment>'
     plan = create(case, annotation_format="xml")
     edited = case["post"](
-        f'/{plan["id"]}',
+        f"/{plan['id']}",
         {
             "expected_version": plan["version"],
             "items": [
@@ -93,7 +89,7 @@ def _prepare_locked_xml_plan(case):
     )
     assert edited.status_code == 200, edited.get_json()
     adopted = case["post"](
-        f'/{plan["id"]}/adopt',
+        f"/{plan['id']}/adopt",
         {"expected_version": edited.get_json()["version"], "accept_unanalysed": True},
     )
     assert adopted.status_code == 200, adopted.get_json()
@@ -122,7 +118,7 @@ def test_selection_http_scopes_preview_without_idempotency_and_apply_replays_onc
     read_headers = _token_headers(case, "app.read")
     before_idempotency = _idempotency_ids(case)
     preview = case["client"].post(
-        f'/api/v1/sessions/{case["session_id"]}/speech-plan/selection-preview',
+        f"/api/v1/sessions/{case['session_id']}/speech-plan/selection-preview",
         json=body,
         headers=read_headers,
     )
@@ -132,7 +128,7 @@ def test_selection_http_scopes_preview_without_idempotency_and_apply_replays_onc
 
     apply_body = {**body, "expected_preview_revision": preview.get_json()["preview_revision"]}
     denied = case["client"].post(
-        f'/api/v1/sessions/{case["session_id"]}/speech-plan/selection',
+        f"/api/v1/sessions/{case['session_id']}/speech-plan/selection",
         json=apply_body,
         headers=read_headers,
     )
@@ -140,7 +136,7 @@ def test_selection_http_scopes_preview_without_idempotency_and_apply_replays_onc
     assert denied.get_json()["error"]["code"] == "scope_denied"
 
     missing_key = case["client"].post(
-        f'/api/v1/sessions/{case["session_id"]}/speech-plan/selection',
+        f"/api/v1/sessions/{case['session_id']}/speech-plan/selection",
         json=apply_body,
         headers=case["headers"],
     )
@@ -149,13 +145,13 @@ def test_selection_http_scopes_preview_without_idempotency_and_apply_replays_onc
 
     headers = {**case["headers"], "Idempotency-Key": "speech-selection-replay"}
     applied = case["client"].post(
-        f'/api/v1/sessions/{case["session_id"]}/speech-plan/selection',
+        f"/api/v1/sessions/{case['session_id']}/speech-plan/selection",
         json=apply_body,
         headers=headers,
     )
     assert applied.status_code == 200, applied.get_json()
     replayed = case["client"].post(
-        f'/api/v1/sessions/{case["session_id"]}/speech-plan/selection',
+        f"/api/v1/sessions/{case['session_id']}/speech-plan/selection",
         json=apply_body,
         headers=headers,
     )
@@ -169,7 +165,7 @@ def test_selection_preview_guard_rejects_changed_state_without_new_plan(case, mu
     if mutation == "adopted":
         existing = create(case, annotation_format="xml")
         adopted = case["post"](
-            f'/{existing["id"]}/adopt',
+            f"/{existing['id']}/adopt",
             {"expected_version": existing["version"], "accept_unanalysed": True},
         )
         assert adopted.status_code == 200, adopted.get_json()
@@ -204,15 +200,13 @@ def test_selection_preview_guard_rejects_changed_state_without_new_plan(case, mu
     else:
         with case["services"]["database"].session() as session:
             plan = session.scalar(
-                select(m.GenerationPlan).where(
-                    m.GenerationPlan.session_id == case["session_id"]
-                )
+                select(m.GenerationPlan).where(m.GenerationPlan.session_id == case["session_id"])
             )
             plan.active_revision_id = "selected-revision-changed"
 
     apply_body = {**body, "expected_preview_revision": preview["preview_revision"]}
     result = case["client"].post(
-        f'/api/v1/sessions/{case["session_id"]}/speech-plan/selection',
+        f"/api/v1/sessions/{case['session_id']}/speech-plan/selection",
         json=apply_body,
         headers={
             **case["headers"],
@@ -237,9 +231,7 @@ def test_locked_selection_requires_unlock_then_preserves_plan_audio_and_other_ma
         delivery={"emotion": "new"},
     )
     with case["services"]["database"].session() as session:
-        preview = preview_speech_selection(
-            case["services"], session, case["session_id"], body
-        )
+        preview = preview_speech_selection(case["services"], session, case["session_id"], body)
     assert preview["locked"] is True
     assert preview["source_performance_plan_id"] == prepared["plan_id"]
     assert preview["current_flags"] == {
@@ -251,7 +243,7 @@ def test_locked_selection_requires_unlock_then_preserves_plan_audio_and_other_ma
 
     apply_body = {**body, "expected_preview_revision": preview["preview_revision"]}
     rejected = case["client"].post(
-        f'/api/v1/sessions/{case["session_id"]}/speech-plan/selection',
+        f"/api/v1/sessions/{case['session_id']}/speech-plan/selection",
         json=apply_body,
         headers={**case["headers"], "Idempotency-Key": "locked-without-unlock"},
     )
@@ -260,7 +252,7 @@ def test_locked_selection_requires_unlock_then_preserves_plan_audio_and_other_ma
     assert {plan.id for plan in _plans(case)} == {prepared["plan_id"]}
 
     applied = case["client"].post(
-        f'/api/v1/sessions/{case["session_id"]}/speech-plan/selection',
+        f"/api/v1/sessions/{case['session_id']}/speech-plan/selection",
         json={**apply_body, "unlock_locked": True},
         headers={**case["headers"], "Idempotency-Key": "locked-with-unlock"},
     )
@@ -308,9 +300,10 @@ def test_selection_failed_apply_rolls_back_supersession(case, monkeypatch):
     # The adopted plan is amended in one call, which is the write that
     # supersedes it; a failure after it must leave the old plan adopted.
     monkeypatch.setattr(speech_selection.plans, "amend_adopted_plan", fail_after_amend)
-    with pytest.raises(RuntimeError, match="injected post-adoption failure"), case[
-        "services"
-    ]["database"].immediate_session() as session:
+    with (
+        pytest.raises(RuntimeError, match="injected post-adoption failure"),
+        case["services"]["database"].immediate_session() as session,
+    ):
         speech_selection.apply_speech_selection(
             case["services"], session, case["session_id"], request
         )
@@ -344,7 +337,7 @@ def test_legacy_delivery_spans_and_events_are_not_silently_converted(case):
         "locked": True,
     }
     edited = case["post"](
-        f'/{plan["id"]}',
+        f"/{plan['id']}",
         {
             "expected_version": plan["version"],
             "items": [{"segment_id": segment_id, "annotation": annotation}],
@@ -353,7 +346,7 @@ def test_legacy_delivery_spans_and_events_are_not_silently_converted(case):
     )
     assert edited.status_code == 200, edited.get_json()
     adopted = case["post"](
-        f'/{plan["id"]}/adopt',
+        f"/{plan['id']}/adopt",
         {"expected_version": edited.get_json()["version"], "accept_unanalysed": True},
     )
     assert adopted.status_code == 200, adopted.get_json()
@@ -361,7 +354,7 @@ def test_legacy_delivery_spans_and_events_are_not_silently_converted(case):
         before = performance_entries.annotations(session, _plans(case)[0])[segment_id]
     body = _request(case, segment_id=segment_id)
     preview = case["client"].post(
-        f'/api/v1/sessions/{case["session_id"]}/speech-plan/selection-preview',
+        f"/api/v1/sessions/{case['session_id']}/speech-plan/selection-preview",
         json=body,
         headers=case["headers"],
     )
@@ -369,7 +362,7 @@ def test_legacy_delivery_spans_and_events_are_not_silently_converted(case):
     assert "legacy structured directions" in preview.get_json()["error"]["message"]
 
     apply = case["client"].post(
-        f'/api/v1/sessions/{case["session_id"]}/speech-plan/selection',
+        f"/api/v1/sessions/{case['session_id']}/speech-plan/selection",
         json={**body, "expected_preview_revision": "0" * 64},
         headers={**case["headers"], "Idempotency-Key": "legacy-no-conversion"},
     )

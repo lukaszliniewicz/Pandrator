@@ -159,9 +159,7 @@ def _fixture_rows(engine: Engine) -> dict[str, tuple[tuple[object, ...], ...]]:
     }
     with engine.connect() as connection:
         return {
-            table_name: tuple(
-                tuple(row) for row in connection.exec_driver_sql(query).all()
-            )
+            table_name: tuple(tuple(row) for row in connection.exec_driver_sql(query).all())
             for table_name, query in queries.items()
         }
 

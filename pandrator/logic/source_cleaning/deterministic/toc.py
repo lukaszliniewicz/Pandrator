@@ -19,19 +19,20 @@ def _has_sustained_narrative(unlinked_words: int, prose_blocks: int) -> bool:
         and prose_blocks >= _NARRATIVE_MIN_PROSE_BLOCKS
     )
 
+
 def is_toc_file(href: str, parsed_doc: dict, spine: list[dict]) -> bool:
     """
     Determines if a spine document is a Table of Contents (TOC) or Navigation page.
     Uses filename checks, link density heuristics, and link count ceilings.
     """
     name_lower = href.lower()
-    
+
     # 1. Explicit filename checks (word-tokenized to prevent false positives like 'anavenger' or 'apinkstocking')
     base_name = os.path.splitext(os.path.basename(name_lower))[0]
-    clean_name = re.sub(r'[^a-z]', ' ', base_name)
+    clean_name = re.sub(r"[^a-z]", " ", base_name)
     words = clean_name.split()
-    filename_is_toc = any(w in ['toc', 'contents', 'nav', 'navigation'] for w in words)
-        
+    filename_is_toc = any(w in ["toc", "contents", "nav", "navigation"] for w in words)
+
     # Gather anchors in this document and calculate word metrics
     blocks = parsed_doc.get("blocks", [])
     anchors = []
@@ -39,10 +40,11 @@ def is_toc_file(href: str, parsed_doc: dict, spine: list[dict]) -> bool:
     link_words = 0
     unlinked_words = 0
     prose_blocks = 0
-    
+
     from .footnotes import is_footnote_ref
+
     spine_hrefs = {item["href"].lower() for item in spine}
-    
+
     for block in blocks:
         text = block.get("text", "")
         words = text.split()
@@ -62,9 +64,9 @@ def is_toc_file(href: str, parsed_doc: dict, spine: list[dict]) -> bool:
         unlinked_words += block_unlinked_words
         if block_unlinked_words >= 14 and re.search(r"[.!?](?:[\"'”’)]*)\s*$", text):
             prose_blocks += 1
-                    
+
     link_word_ratio = link_words / max(1, total_words)
-                
+
     # 2. Count internal hyperlinks pointing to other spine files
     num_spine_links = 0
     unique_targets = set()
@@ -87,7 +89,7 @@ def is_toc_file(href: str, parsed_doc: dict, spine: list[dict]) -> bool:
         if target_lower in spine_hrefs and target_lower != name_lower:
             num_spine_links += 1
             unique_targets.add(target_lower)
-            
+
     # 3. Apply Heuristics
     num_unique_targets = len(unique_targets)
 
@@ -100,16 +102,14 @@ def is_toc_file(href: str, parsed_doc: dict, spine: list[dict]) -> bool:
     # Enforce link word ratio check to prevent regular chapters with cross-references from being classified as TOC
     if link_word_ratio < 0.3:
         return False
-        
+
     # High unique target files count (real TOC links to many files)
     if num_unique_targets > 8:
         return True
-        
+
     # High unique target files count with high density of links pointing to them
-    return (
-        num_unique_targets > 4
-        and (num_spine_links / max(1, total_words)) > 0.08
-    )
+    return num_unique_targets > 4 and (num_spine_links / max(1, total_words)) > 0.08
+
 
 def _navigation_values(block: dict) -> set[str]:
     """What the block and everything around it says it is."""
@@ -132,7 +132,7 @@ def build_global_toc_map(structure: dict) -> dict[str, str]:
     toc_map = {}
     spine = structure.get("spine", [])
     parsed_docs = structure.get("parsed_documents", {})
-    
+
     # 1. Incorporate NCX TOC mapping if available
     ncx_toc = structure.get("ncx_toc", {})
     for src, title in ncx_toc.items():
@@ -162,13 +162,18 @@ def build_global_toc_map(structure: dict) -> dict[str, str]:
         # beside its table of contents, which alone names chapters.
         if href in nav_hrefs:
             blocks = [
-                block for block in blocks
-                if _navigation_values(block) & {"toc", "doc-toc"}
+                block for block in blocks if _navigation_values(block) & {"toc", "doc-toc"}
             ] or blocks
         for block in blocks:
             if _navigation_values(block) & {
-                "page-list", "pagelist", "doc-pagelist", "doc-page-list",
-                "landmarks", "landmark", "doc-landmarks", "doc-landmark",
+                "page-list",
+                "pagelist",
+                "doc-pagelist",
+                "doc-page-list",
+                "landmarks",
+                "landmark",
+                "doc-landmarks",
+                "doc-landmark",
             }:
                 # Page destinations and landmarks are navigation evidence,
                 # never chapter-title authority. Keep them in the raw index.
@@ -181,16 +186,18 @@ def build_global_toc_map(structure: dict) -> dict[str, str]:
                         # Resolve path relative to the TOC file's directory
                         target_file = h.split("#")[0].strip()
                         frag = h.split("#")[1].strip() if "#" in h else ""
-                            
+
                         curr_dir = os.path.dirname(href)
-                        resolved_file = os.path.normpath(os.path.join(curr_dir, target_file)).replace("\\", "/")
+                        resolved_file = os.path.normpath(
+                            os.path.join(curr_dir, target_file)
+                        ).replace("\\", "/")
                         resolved_href = resolved_file.lower()
                         if frag:
                             resolved_href += f"#{frag.lower()}"
-                                
+
                         toc_map[resolved_href] = title
                         base_lower = resolved_file.lower()
                         if base_lower not in toc_map:
                             toc_map[base_lower] = title
-                                
+
     return toc_map

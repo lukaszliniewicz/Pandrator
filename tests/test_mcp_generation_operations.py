@@ -309,9 +309,7 @@ def test_each_operation_poll_is_bounded_by_the_remaining_wait(monkeypatch):
         "pandrator_mcp.tools.generation_operations.time.monotonic",
         lambda: clock[0],
     )
-    monkeypatch.setattr(
-        "pandrator_mcp.tools.generation_operations.time.sleep", sleep
-    )
+    monkeypatch.setattr("pandrator_mcp.tools.generation_operations.time.sleep", sleep)
 
     outcome = get_generation_operation(
         make_runtime(application),
@@ -465,14 +463,18 @@ def test_terminal_export_action_names_the_run_with_the_timing_repairs():
         # The original misses audio; the repaired run is what counts.
         coverage=coverage_payload(),
     )
-    payload["result_coverage"] = {
-        **coverage_payload(export_ready=True), "run_id": "repaired-id"
-    }
+    payload["result_coverage"] = {**coverage_payload(export_ready=True), "run_id": "repaired-id"}
     payload["result_generation_run_id"] = "repaired-id"
     payload["timing_repair"] = {
-        "status": "completed", "kind": "repair", "applied_count": 3,
-        "attempt_count": 4, "reason": None, "detail": None, "private": "no",
-        "remaining_late_cues": 2, "remaining_worst_lag_ms": 1800,
+        "status": "completed",
+        "kind": "repair",
+        "applied_count": 3,
+        "attempt_count": 4,
+        "reason": None,
+        "detail": None,
+        "private": "no",
+        "remaining_late_cues": 2,
+        "remaining_worst_lag_ms": 1800,
     }
     outcome = get_generation_operation(
         make_runtime(FakeApplication([payload])),
@@ -485,9 +487,14 @@ def test_terminal_export_action_names_the_run_with_the_timing_repairs():
     assert outcome.result["coverage"]["export_ready"] is False
     assert outcome.result["result_coverage"]["run_id"] == "repaired-id"
     assert outcome.result["timing_repair"] == {
-        "status": "completed", "kind": "repair", "applied_count": 3,
-        "attempt_count": 4, "reason": None, "detail": None,
-        "remaining_late_cues": 2, "remaining_worst_lag_ms": 1800,
+        "status": "completed",
+        "kind": "repair",
+        "applied_count": 3,
+        "attempt_count": 4,
+        "reason": None,
+        "detail": None,
+        "remaining_late_cues": 2,
+        "remaining_worst_lag_ms": 1800,
     }
     action = outcome.next_actions[0]
     assert action.tool == "pandrator_plan_export_variant"

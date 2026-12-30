@@ -136,8 +136,4 @@ def _values_from_block(block: dict, keys: tuple[str, ...]) -> list[str]:
 
 
 def _split_value(value: str) -> list[str]:
-    return [
-        part
-        for part in re.split(r"[^0-9a-z]+", value.lower())
-        if part
-    ]
+    return [part for part in re.split(r"[^0-9a-z]+", value.lower()) if part]

@@ -39,9 +39,7 @@ def test_cancel_storage_held_job_clears_retry_projection_and_prevents_claim(
 ) -> None:
     database, queue = runtime
     project_session = SessionService(database).create("Storage cancellation test")
-    job = queue.enqueue(
-        "storage.cancel.test", session_id=project_session.id, max_attempts=3
-    )
+    job = queue.enqueue("storage.cancel.test", session_id=project_session.id, max_attempts=3)
     claimed = queue.claim("first-worker")
     assert claimed is not None and claimed.id == job.id
     assert queue.defer_for_storage(
@@ -84,9 +82,7 @@ def test_cancel_storage_held_job_clears_retry_projection_and_prevents_claim(
     with database.session() as session:
         event_types = list(
             session.scalars(
-                select(JobEvent.event_type)
-                .where(JobEvent.job_id == job.id)
-                .order_by(JobEvent.id)
+                select(JobEvent.event_type).where(JobEvent.job_id == job.id).order_by(JobEvent.id)
             )
         )
     assert "job.waiting_for_storage" in event_types
@@ -131,9 +127,7 @@ def test_running_job_cancel_keeps_lease_for_worker_acknowledgement(runtime) -> N
     assert queue.should_cancel(
         enqueued.id, "lease-owner", lease_generation=claimed.lease_generation
     )
-    assert queue.cancel_owned(
-        enqueued.id, "lease-owner", lease_generation=claimed.lease_generation
-    )
+    assert queue.cancel_owned(enqueued.id, "lease-owner", lease_generation=claimed.lease_generation)
     assert queue.get(enqueued.id).status == "canceled"
 
 

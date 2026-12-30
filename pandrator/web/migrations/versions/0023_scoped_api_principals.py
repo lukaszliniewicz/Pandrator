@@ -71,8 +71,7 @@ def upgrade() -> None:
                 )
             existing_foreign_keys = inspector.get_foreign_keys("api_tokens")
             if not any(
-                key.get("constrained_columns") == ["client_id"]
-                for key in existing_foreign_keys
+                key.get("constrained_columns") == ["client_id"] for key in existing_foreign_keys
             ):
                 batch.create_foreign_key(
                     "fk_api_tokens_client_id_automation_clients",
@@ -94,8 +93,7 @@ def upgrade() -> None:
             {"scopes": json.dumps(list(ADMIN_SCOPES))},
         )
         existing_indexes = {
-            str(index["name"])
-            for index in sa.inspect(connection).get_indexes("api_tokens")
+            str(index["name"]) for index in sa.inspect(connection).get_indexes("api_tokens")
         }
         for index_name, column in (
             ("ix_api_tokens_subject", "subject"),
@@ -122,8 +120,7 @@ def downgrade() -> None:
     if "api_tokens" in tables:
         columns = _columns(sa.inspect(connection), "api_tokens")
         existing_indexes = {
-            str(index["name"])
-            for index in sa.inspect(connection).get_indexes("api_tokens")
+            str(index["name"]) for index in sa.inspect(connection).get_indexes("api_tokens")
         }
         for index_name in (
             "ix_api_tokens_client_id",
@@ -135,9 +132,8 @@ def downgrade() -> None:
         foreign_keys = sa.inspect(connection).get_foreign_keys("api_tokens")
         with op.batch_alter_table("api_tokens") as batch:
             for foreign_key in foreign_keys:
-                if (
-                    foreign_key.get("constrained_columns") == ["client_id"]
-                    and foreign_key.get("name")
+                if foreign_key.get("constrained_columns") == ["client_id"] and foreign_key.get(
+                    "name"
                 ):
                     batch.drop_constraint(
                         str(foreign_key["name"]),

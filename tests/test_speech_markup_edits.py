@@ -14,7 +14,7 @@ CHARACTERS = [{"id": "c-alice", "voice_category": "female"}]
 def test_slice_preserves_nested_controls_narrator_and_unicode_text():
     source = (
         '<segment id="source"><dialogue><speaker ref="c-alice" voice="alice">'
-        '<emphasis>strong</emphasis>A😀</speaker></dialogue>'
+        "<emphasis>strong</emphasis>A😀</speaker></dialogue>"
         '<narrator voice="narrator"> aside </narrator></segment>'
     )
     result = slice_speech_markup(
@@ -62,18 +62,24 @@ def test_slice_event_at_end_is_selected_once_only_when_requested():
         characters=CHARACTERS,
         include_end_events=True,
     )
-    assert parse_speech_markup(
-        without_end,
-        expected_segment_id="left",
-        expected_text="Hi",
-        characters=CHARACTERS,
-    ).events == ()
-    assert [event.offset for event in parse_speech_markup(
-        with_end,
-        expected_segment_id="right",
-        expected_text="Hi",
-        characters=CHARACTERS,
-    ).events] == [2]
+    assert (
+        parse_speech_markup(
+            without_end,
+            expected_segment_id="left",
+            expected_text="Hi",
+            characters=CHARACTERS,
+        ).events
+        == ()
+    )
+    assert [
+        event.offset
+        for event in parse_speech_markup(
+            with_end,
+            expected_segment_id="right",
+            expected_text="Hi",
+            characters=CHARACTERS,
+        ).events
+    ] == [2]
 
 
 def test_join_keeps_separators_outside_speaker_and_uses_last_boundary():

@@ -222,8 +222,7 @@ def register_artifact_routes(app: DomainBlueprints, context: RouteContext) -> No
                         # the take with its place in the current plan, where
                         # that still lists the block.
                         .order_by(
-                            GenerationSegment.plan_revision_id
-                            != GenerationPlan.active_revision_id,
+                            GenerationSegment.plan_revision_id != GenerationPlan.active_revision_id,
                             GenerationSegment.ordinal,
                             GenerationSegment.id,
                             AudioTake.id,
@@ -277,9 +276,14 @@ def register_artifact_routes(app: DomainBlueprints, context: RouteContext) -> No
                 if view == "summary":
                     metadata = serialized.get("metadata_json") or {}
                     serialized["metadata_json"] = {
-                        key: metadata[key] for key in
-                        ("language", "subtitle_diagnostics", "subtitle_tracks",
-                         "true_peak_db", "integrated_lufs")
+                        key: metadata[key]
+                        for key in (
+                            "language",
+                            "subtitle_diagnostics",
+                            "subtitle_tracks",
+                            "true_peak_db",
+                            "integrated_lufs",
+                        )
                         if key in metadata
                     }
                     serialized.pop("relative_path", None)
@@ -300,7 +304,10 @@ def register_artifact_routes(app: DomainBlueprints, context: RouteContext) -> No
                 items.append(serialized)
             counts = {"total": total, "single_recordings": recordings}
             return jsonify(
-                {"items": items, **{key: count for key, count in counts.items() if count is not None}}
+                {
+                    "items": items,
+                    **{key: count for key, count in counts.items() if count is not None},
+                }
             )
 
     @app.delete("/api/v1/sessions/<session_id>/outputs/<artifact_id>")
@@ -585,9 +592,13 @@ def register_artifact_routes(app: DomainBlueprints, context: RouteContext) -> No
 
     def preparation_required(db_session, access: AccessContext, artifact_id: str):
         return error_response(
-            "preview_preparation_required", "This preview has not been prepared.", 409,
-            {"can_prepare": can_run_artifact(db_session, access, artifact_id),
-             "required_scopes": ["app.read", "app.run"]},
+            "preview_preparation_required",
+            "This preview has not been prepared.",
+            409,
+            {
+                "can_prepare": can_run_artifact(db_session, access, artifact_id),
+                "required_scopes": ["app.read", "app.run"],
+            },
         )
 
     @app.get("/api/v1/artifacts/<artifact_id>/video-preview")
@@ -595,14 +606,22 @@ def register_artifact_routes(app: DomainBlueprints, context: RouteContext) -> No
     @require_scope(GET="app.read", POST="app.run")
     def artifact_video_preview(artifact_id: str):
         try:
-            result, status = VideoPreviewService(database, paths, artifacts, jobs).request_for_actor(
-                artifact_id, context.guards.access_context(), prepare=request.method == "POST",
+            result, status = VideoPreviewService(
+                database, paths, artifacts, jobs
+            ).request_for_actor(
+                artifact_id,
+                context.guards.access_context(),
+                prepare=request.method == "POST",
             )
             if status == 409:
                 return error_response(
-                    "preview_preparation_required", "This preview has not been prepared.", 409,
-                    {"can_prepare": result["can_prepare"],
-                     "required_scopes": ["app.read", "app.run"]},
+                    "preview_preparation_required",
+                    "This preview has not been prepared.",
+                    409,
+                    {
+                        "can_prepare": result["can_prepare"],
+                        "required_scopes": ["app.read", "app.run"],
+                    },
                 )
             return jsonify(result), status
         except KeyError:
@@ -634,7 +653,8 @@ def register_artifact_routes(app: DomainBlueprints, context: RouteContext) -> No
         prepare = request.method == "POST"
         with database.immediate_session() as db_session:
             source = (
-                require_artifact_run_access(db_session, access, artifact_id) if prepare
+                require_artifact_run_access(db_session, access, artifact_id)
+                if prepare
                 else readable_preview_source(db_session, access, artifact_id)
             )
             source_path = paths.managed_path(source.relative_path)
@@ -657,21 +677,26 @@ def register_artifact_routes(app: DomainBlueprints, context: RouteContext) -> No
             if preview is not None and (preview.metadata_json or {}).get("timeline") == 2:
                 preview_path = paths.managed_path(preview.relative_path)
                 if preview_path.is_file():
-                    return jsonify({
-                        "status": "ready", "artifact_id": preview.id,
-                        "content_url": f"/api/v1/artifacts/{preview.id}/content",
-                        "mime_type": preview.mime_type or "audio/mpeg",
-                    })
+                    return jsonify(
+                        {
+                            "status": "ready",
+                            "artifact_id": preview.id,
+                            "content_url": f"/api/v1/artifacts/{preview.id}/content",
+                            "mime_type": preview.mime_type or "audio/mpeg",
+                        }
+                    )
             owner = artifact_job_ownership(db_session, [source.id])
             active_job = None
             for candidate in db_session.scalars(
-                select(Job).where(
+                select(Job)
+                .where(
                     Job.kind == "audio.preview",
                     Job.status.in_(("queued", "running")),
                     Job.workspace_id == owner.workspace_id,
                     Job.project_id == owner.project_id,
                     job_visibility_clause(db_session, access),
-                ).order_by(Job.created_at.asc(), Job.id.asc())
+                )
+                .order_by(Job.created_at.asc(), Job.id.asc())
             ).all():
                 payload = candidate.payload_json if isinstance(candidate.payload_json, dict) else {}
                 if str(payload.get("source_artifact_id") or "") == source.id:
@@ -683,8 +708,11 @@ def register_artifact_routes(app: DomainBlueprints, context: RouteContext) -> No
                 require_artifact_run_access(db_session, access, source.id)
                 with execution_actor_scope(access.actor):
                     active_job = jobs.enqueue_in_session(
-                        db_session, "audio.preview", {"source_artifact_id": source.id},
-                        session_id=None, workspace_id=owner.workspace_id,
+                        db_session,
+                        "audio.preview",
+                        {"source_artifact_id": source.id},
+                        session_id=None,
+                        workspace_id=owner.workspace_id,
                         project_id=owner.project_id,
                         resource_keys=[f"artifact:audio-preview:{source.id}"],
                     )
@@ -716,7 +744,9 @@ def register_artifact_routes(app: DomainBlueprints, context: RouteContext) -> No
             start_ms = int(raw_start or 0)
             end_ms = int(raw_end) if raw_end is not None else None
             if bounded and (
-                start_ms < 0 or end_ms is None or end_ms <= start_ms
+                start_ms < 0
+                or end_ms is None
+                or end_ms <= start_ms
                 or end_ms - start_ms > 10 * 60 * 1000
             ):
                 raise ValueError
@@ -728,24 +758,31 @@ def register_artifact_routes(app: DomainBlueprints, context: RouteContext) -> No
             )
         role = "waveform_peaks_window" if bounded else "waveform_peaks"
         job_payload = {
-            "source_artifact_id": artifact_id, "max_points": points,
-            "start_ms": start_ms, "end_ms": end_ms,
+            "source_artifact_id": artifact_id,
+            "max_points": points,
+            "start_ms": start_ms,
+            "end_ms": end_ms,
         }
 
         def cached_peak_id() -> str | None:
             with database.snapshot_session() as db_session:
                 source = readable_preview_source(db_session, access, artifact_id)
                 candidates = db_session.scalars(
-                    select(Artifact).join(
-                        ArtifactEdge, ArtifactEdge.child_artifact_id == Artifact.id,
-                    ).where(
+                    select(Artifact)
+                    .join(
+                        ArtifactEdge,
+                        ArtifactEdge.child_artifact_id == Artifact.id,
+                    )
+                    .where(
                         ArtifactEdge.parent_artifact_id == artifact_id,
-                        Artifact.role == role, Artifact.state == "current",
+                        Artifact.role == role,
+                        Artifact.state == "current",
                         Artifact.workspace_id == source.workspace_id,
                         Artifact.project_id == source.project_id,
                         Artifact.session_id == source.session_id,
                         visible_artifact_clause(db_session, access),
-                    ).order_by(Artifact.created_at.desc())
+                    )
+                    .order_by(Artifact.created_at.desc())
                 ).all()
                 for candidate in candidates:
                     metadata = candidate.metadata_json
@@ -773,31 +810,47 @@ def register_artifact_routes(app: DomainBlueprints, context: RouteContext) -> No
                     peak = require_artifact_access(db_session, access, peak_id)
                 except ArtifactNotFound:
                     return None
-                if (peak.state != "current" or peak.workspace_id != source.workspace_id
-                        or peak.project_id != source.project_id
-                        or peak.session_id != source.session_id):
+                if (
+                    peak.state != "current"
+                    or peak.workspace_id != source.workspace_id
+                    or peak.project_id != source.project_id
+                    or peak.session_id != source.session_id
+                ):
                     return None
                 path = paths.managed_path(peak.relative_path)
                 if not path.is_file():
                     return None
                 return send_file(
-                    path, mimetype="application/json", conditional=True,
+                    path,
+                    mimetype="application/json",
+                    conditional=True,
                     etag=peak.content_hash if peak.content_hash is not None else False,
                 )
 
         def active_waveform_job(db_session, source):
             candidates = db_session.scalars(
-                select(Job).where(
-                    Job.kind == "audio.waveform", Job.status.in_(("queued", "running")),
+                select(Job)
+                .where(
+                    Job.kind == "audio.waveform",
+                    Job.status.in_(("queued", "running")),
                     Job.workspace_id == source.workspace_id,
                     Job.project_id == source.project_id,
                     job_visibility_clause(db_session, access),
-                ).order_by(Job.created_at.asc(), Job.id.asc())
+                )
+                .order_by(Job.created_at.asc(), Job.id.asc())
             ).all()
-            return next((candidate for candidate in candidates
-                         if isinstance(candidate.payload_json, dict)
-                         and all(candidate.payload_json.get(key) == value
-                                 for key, value in job_payload.items())), None)
+            return next(
+                (
+                    candidate
+                    for candidate in candidates
+                    if isinstance(candidate.payload_json, dict)
+                    and all(
+                        candidate.payload_json.get(key) == value
+                        for key, value in job_payload.items()
+                    )
+                ),
+                None,
+            )
 
         cached = cached_response(cached_peak_id())
         if cached is not None:
@@ -820,7 +873,9 @@ def register_artifact_routes(app: DomainBlueprints, context: RouteContext) -> No
             try:
                 with execution_actor_scope(access.actor):
                     workflow_handlers.generate_waveform(
-                        job_payload, lambda *_args: None, threading.Event(),
+                        job_payload,
+                        lambda *_args: None,
+                        threading.Event(),
                     )
             except (AccessDenied, ActorAuthorizationDenied):
                 raise
@@ -841,9 +896,14 @@ def register_artifact_routes(app: DomainBlueprints, context: RouteContext) -> No
             owner = artifact_job_ownership(db_session, [source.id])
             with execution_actor_scope(access.actor):
                 job = jobs.enqueue_in_session(
-                    db_session, "audio.waveform", job_payload, session_id=source.session_id,
-                    workspace_id=owner.workspace_id, project_id=owner.project_id,
-                    resource_keys=[f"session:{source.session_id}"] if source.session_id
+                    db_session,
+                    "audio.waveform",
+                    job_payload,
+                    session_id=source.session_id,
+                    workspace_id=owner.workspace_id,
+                    project_id=owner.project_id,
+                    resource_keys=[f"session:{source.session_id}"]
+                    if source.session_id
                     else [f"artifact:waveform:{source.id}"],
                 )
         return jsonify({"status": "queued", "job_id": job.id}), 202

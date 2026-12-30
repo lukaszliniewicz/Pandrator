@@ -26,14 +26,20 @@ GUTENBERG_END = "gutenberg-end"
 
 
 def extract_clean_epub_with_left_out(
-    epub_path: str, remove_footnotes: bool = False, filter_citations: bool = True, *,
-    epub_table_mode: str = "headers", epub_image_mode: str = "descriptions",
+    epub_path: str,
+    remove_footnotes: bool = False,
+    filter_citations: bool = True,
+    *,
+    epub_table_mode: str = "headers",
+    epub_image_mode: str = "descriptions",
 ) -> tuple[str, list[LeftOut]]:
     """Extract clean text and every passage the rules left out of it."""
     left_out: list[LeftOut] = []
     validate_narration_modes(epub_table_mode, epub_image_mode)
     structure = parser.unpack_epub_structure(
-        epub_path, epub_table_mode=epub_table_mode, epub_image_mode=epub_image_mode,
+        epub_path,
+        epub_table_mode=epub_table_mode,
+        epub_image_mode=epub_image_mode,
     )
     spine = structure["spine"]
     parsed_docs = structure["parsed_documents"]
@@ -50,9 +56,7 @@ def extract_clean_epub_with_left_out(
         global_toc,
     )
 
-    book_words = sum(
-        boilerplate.document_words(doc.get("blocks")) for doc in parsed_docs.values()
-    )
+    book_words = sum(boilerplate.document_words(doc.get("blocks")) for doc in parsed_docs.values())
     front_hrefs = {
         item["href"]
         for idx, item in enumerate(spine)
@@ -77,7 +81,12 @@ def extract_clean_epub_with_left_out(
             note_files.append(href)
             continue
         if boilerplate.is_front_boilerplate(
-            idx, total_spine_files, size, href, blocks=blocks, book_words=book_words,
+            idx,
+            total_spine_files,
+            size,
+            href,
+            blocks=blocks,
+            book_words=book_words,
         ):
             _, entries = leave_out(blocks, range(len(blocks)), "publishing_details", file=href)
             left_out.extend(entries)
@@ -249,11 +258,15 @@ def extract_clean_epub_with_left_out(
         for idx_in_doc, block in enumerate(blocks):
             block_copy = block.copy()
             title = chapter_titles.get(idx_in_doc, "")
-            if not title and allow_heading_fallback and chapters.is_chapter_block(
-                block,
-                idx_in_doc,
-                lang=detected_lang,
-                allow_heading_fallback=True,
+            if (
+                not title
+                and allow_heading_fallback
+                and chapters.is_chapter_block(
+                    block,
+                    idx_in_doc,
+                    lang=detected_lang,
+                    allow_heading_fallback=True,
+                )
             ):
                 title = block.get("text", "").strip()
 
@@ -303,25 +316,25 @@ def extract_clean_epub_with_left_out(
     prefix_paragraphs = start_removed = 0
     start_match = boilerplate.PROJECT_GUTENBERG_START_RE.search(full_text)
     if start_match:
-        removed = full_text[:start_match.end()].strip()
+        removed = full_text[: start_match.end()].strip()
         if removed:
             left_out.append(
                 LeftOut(removed, "publishing_details", "before Chapter 1", file=GUTENBERG_START)
             )
         all_paragraphs = len(cleaned_paragraphs(full_text))
         prefix_paragraphs = len(cleaned_paragraphs(removed))
-        full_text = full_text[start_match.end():].strip()
+        full_text = full_text[start_match.end() :].strip()
         # The last of them stays if only its beginning was cut.
         start_removed = all_paragraphs - len(cleaned_paragraphs(full_text))
 
     end_match = boilerplate.PROJECT_GUTENBERG_END_RE.search(full_text)
     if end_match:
-        removed = full_text[end_match.start():].strip()
+        removed = full_text[end_match.start() :].strip()
         if removed:
             left_out.append(
                 LeftOut(removed, "publishing_details", "at the end", file=GUTENBERG_END)
             )
-        full_text = full_text[:end_match.start()].strip()
+        full_text = full_text[: end_match.start()].strip()
 
     # Exact paragraph numbers for every block of every spine document, in one
     # pass from the end. No search by text is used anywhere.
@@ -503,7 +516,9 @@ def _inline_toc_indexes(blocks: list[dict], detected_lang: str) -> set[int]:
                 break
             if next_block.get("tag", "").lower() in chapters.HEADING_TAGS:
                 break
-            if boilerplate.looks_like_toc_entry(next_block) or chapters.is_plausible_heading_text(next_text):
+            if boilerplate.looks_like_toc_entry(next_block) or chapters.is_plausible_heading_text(
+                next_text
+            ):
                 to_remove.add(idx)
                 idx += 1
                 continue
@@ -898,9 +913,8 @@ def _is_toc_validated_numbered_heading(
     """
     block = blocks[block_index]
     text = re.sub(r"\s+", " ", block.get("text", "") or "").strip()
-    if (
-        str(block.get("tag", "")).lower() not in {"h1", "h2"}
-        or not _is_standalone_chapter_number(text)
+    if str(block.get("tag", "")).lower() not in {"h1", "h2"} or not _is_standalone_chapter_number(
+        text
     ):
         return False
 

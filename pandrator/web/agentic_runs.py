@@ -43,9 +43,7 @@ def operation_settings_snapshot(
             or ""
         ),
         "backend": str(
-            usage_settings.get("translation_backend")
-            or usage_settings.get("backend")
-            or "llm"
+            usage_settings.get("translation_backend") or usage_settings.get("backend") or "llm"
         ),
         "reasoning_effort": str(
             usage_settings.get("reasoning_effort")
@@ -130,27 +128,17 @@ class AgenticRunStore:
         if requested_run_id:
             run = session.get(AgentRun, requested_run_id)
             if run is None or run.session_id != session_id or run.kind != kind:
-                raise ValueError(
-                    "The requested resumable operation does not exist."
-                )
+                raise ValueError("The requested resumable operation does not exist.")
             if run.status not in {"failed", "interrupted", "retrying"}:
-                raise ValueError(
-                    "Only a failed or interrupted operation can be resumed."
-                )
+                raise ValueError("Only a failed or interrupted operation can be resumed.")
             if run.result_artifact_id is not None:
                 raise ValueError("This operation already produced an artifact.")
             if run.source_artifact_id != source_artifact.id:
-                raise ValueError(
-                    "The source artifact changed; start a new operation."
-                )
+                raise ValueError("The source artifact changed; start a new operation.")
             if str(run.source_content_hash or "") != source_hash:
-                raise ValueError(
-                    "The source content changed; start a new operation."
-                )
+                raise ValueError("The source content changed; start a new operation.")
             if str(run.settings_hash or "") != settings_hash:
-                raise ValueError(
-                    "The operation settings changed; start a new operation."
-                )
+                raise ValueError("The operation settings changed; start a new operation.")
         else:
             candidates = list(
                 session.scalars(
@@ -204,9 +192,7 @@ class AgenticRunStore:
         last = session.scalar(
             select(func.max(AgentStep.ordinal)).where(AgentStep.agent_run_id == run.id)
         )
-        return ResumableAgentRun(
-            run.id, resumed, completed, 0 if last is None else last + 1
-        )
+        return ResumableAgentRun(run.id, resumed, completed, 0 if last is None else last + 1)
 
     def checkpoint(
         self,
@@ -222,9 +208,15 @@ class AgenticRunStore:
     ) -> None:
         with self.database.session() as session:
             self.checkpoint_in_session(
-                session, run_id, unit_key=unit_key, ordinal=ordinal,
-                input_value=input_value, output=output, phase=phase,
-                summary=summary, cost_usd=cost_usd,
+                session,
+                run_id,
+                unit_key=unit_key,
+                ordinal=ordinal,
+                input_value=input_value,
+                output=output,
+                phase=phase,
+                summary=summary,
+                cost_usd=cost_usd,
             )
 
     def checkpoint_in_session(
@@ -269,9 +261,7 @@ class AgenticRunStore:
         step.status = "completed"
         step.summary = summary
         step.input_json = (
-            dict(input_value)
-            if isinstance(input_value, Mapping)
-            else {"value": input_value}
+            dict(input_value) if isinstance(input_value, Mapping) else {"value": input_value}
         )
         step.output_json = dict(output)
         step.cost_usd = cost_usd
@@ -283,13 +273,13 @@ class AgenticRunStore:
         with self.database.immediate_session() as session:
             self.finish_in_session(session, run_id, artifact_id=artifact_id)
 
-    def finish_in_session(self, session: Session, run_id: str, *, artifact_id: str | None = None) -> None:
+    def finish_in_session(
+        self, session: Session, run_id: str, *, artifact_id: str | None = None
+    ) -> None:
         run = session.get(AgentRun, run_id)
         if run is None:
             raise KeyError(run_id)
-        owner = usage_creation_ownership(
-            session, agent_run_id=run_id, artifact_id=artifact_id
-        )
+        owner = usage_creation_ownership(session, agent_run_id=run_id, artifact_id=artifact_id)
         inconsistent = session.scalar(
             select(UsageEvent.id)
             .where(
@@ -314,9 +304,7 @@ class AgenticRunStore:
                 .values(artifact_id=artifact_id)
             )
 
-    def fail(
-        self, run_id: str, error: BaseException | str, *, interrupted: bool = False
-    ) -> None:
+    def fail(self, run_id: str, error: BaseException | str, *, interrupted: bool = False) -> None:
         """Mark an error without discarding accepted units needed for resume."""
         with self.database.session() as session:
             run = session.get(AgentRun, run_id)

@@ -17,8 +17,27 @@ _MAX_WIDTH = 256
 _MAX_SPAN = 256
 _MAX_GRID_SLOTS = 100_000
 _BLOCKS = {
-    "p", "div", "li", "ul", "ol", "table", "tr", "td", "th", "section", "article",
-    "h1", "h2", "h3", "h4", "h5", "h6", "aside", "blockquote", "dd", "dt",
+    "p",
+    "div",
+    "li",
+    "ul",
+    "ol",
+    "table",
+    "tr",
+    "td",
+    "th",
+    "section",
+    "article",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "aside",
+    "blockquote",
+    "dd",
+    "dt",
 }
 
 
@@ -127,8 +146,7 @@ def _header_labels(cell: _Cell, headers: list[_Cell], ids: dict[str, _Cell]) -> 
             continue
         scope = str(header.tag.get("scope", "")).lower()
         overlap = (
-            header.column < cell.column + cell.width
-            and cell.column < header.column + header.width
+            header.column < cell.column + cell.width and cell.column < header.column + header.width
         )
         if scope == "row":
             matches = header.row <= cell.row < header.row + header.height
@@ -143,7 +161,8 @@ def _header_labels(cell: _Cell, headers: list[_Cell], ids: dict[str, _Cell]) -> 
                     columns = group.find_all("col", recursive=False)
                     width = (
                         sum(int(str(column.get("span", "1"))) for column in columns)
-                        if columns else int(str(group.get("span", "1")))
+                        if columns
+                        else int(str(group.get("span", "1")))
                     )
                 except ValueError:
                     break
@@ -164,12 +183,11 @@ def _header_labels(cell: _Cell, headers: list[_Cell], ids: dict[str, _Cell]) -> 
                 item.name == "th" for item in siblings.find_all(["td", "th"], recursive=False)
             )
             in_head = header.tag.find_parent("thead") is not None
-            matches = (
-                overlap and header.row < cell.row and (header_row or in_head)
-            ) or (
+            matches = (overlap and header.row < cell.row and (header_row or in_head)) or (
                 header.row <= cell.row < header.row + header.height
                 and header.column < cell.column
-                and not header_row and not in_head
+                and not header_row
+                and not in_head
             )
         if matches and _text(header.tag):
             labels.append(header.tag)
@@ -194,11 +212,16 @@ def replace_tables(soup: BeautifulSoup, *, mode: str, labels: dict[str, str]) ->
         # Legacy whole-page layout tables carry narrative block boundaries.
         # The existing parser traverses their cells and nested blocks once;
         # replacing them with row paragraphs would erase chapters and pauses.
-        if presentation or nested or (
-            not has_headers and any(
-                cell.find(["h1", "h2", "h3", "h4", "h5", "h6"]) is not None
-                or len(cell.find_all("p")) > 1
-                for cell in table.find_all(["td", "th"])
+        if (
+            presentation
+            or nested
+            or (
+                not has_headers
+                and any(
+                    cell.find(["h1", "h2", "h3", "h4", "h5", "h6"]) is not None
+                    or len(cell.find_all("p")) > 1
+                    for cell in table.find_all(["td", "th"])
+                )
             )
         ):
             # The parser knows the cells and what is in them, and no caption.
@@ -216,9 +239,7 @@ def replace_tables(soup: BeautifulSoup, *, mode: str, labels: dict[str, str]) ->
             table.unwrap()
             continue
         positioned = _positions(rows, cells)
-        structured = (
-            mode == "headers" and positioned is not None and has_headers
-        )
+        structured = mode == "headers" and positioned is not None and has_headers
         rendered = []
         caption = table.find("caption", recursive=False)
         if structured:
@@ -234,7 +255,9 @@ def replace_tables(soup: BeautifulSoup, *, mode: str, labels: dict[str, str]) ->
             rendered.append(paragraph)
 
         headers = [
-            cell for row in positioned or [] for cell in row
+            cell
+            for row in positioned or []
+            for cell in row
             if cell.tag.name == "th" or cell.tag.find_parent("thead") is not None
         ]
         ids = {str(cell.tag["id"]): cell for cell in headers if cell.tag.get("id")}
@@ -252,7 +275,7 @@ def replace_tables(soup: BeautifulSoup, *, mode: str, labels: dict[str, str]) ->
                 paragraph["id"] = str(rows[row_index]["id"])
             if structured and not is_heading and any(cell_texts):
                 body_number += 1
-                paragraph.append(f'{labels["row"]} {body_number}{labels["period"]} ')
+                paragraph.append(f"{labels['row']} {body_number}{labels['period']} ")
             narrated_cells = 0
             for cell, cell_text in zip(row_cells, cell_texts, strict=True):
                 if not cell_text:

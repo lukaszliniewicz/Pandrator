@@ -26,13 +26,10 @@ def archive_members(path: Path) -> tuple[list[str], bytes]:
     if path.suffix == ".whl":
         with zipfile.ZipFile(path) as archive:
             names = archive.namelist()
-            metadata_names = [
-                name for name in names if name.endswith(".dist-info/METADATA")
-            ]
+            metadata_names = [name for name in names if name.endswith(".dist-info/METADATA")]
             if len(metadata_names) != 1:
                 raise ValueError(
-                    f"{path.name}: expected one wheel METADATA file, found "
-                    f"{len(metadata_names)}"
+                    f"{path.name}: expected one wheel METADATA file, found {len(metadata_names)}"
                 )
             return names, archive.read(metadata_names[0])
 
@@ -50,8 +47,7 @@ def archive_members(path: Path) -> tuple[list[str], bytes]:
             ]
             if len(metadata_members) != 1:
                 raise ValueError(
-                    f"{path.name}: expected one sdist PKG-INFO file, found "
-                    f"{len(metadata_members)}"
+                    f"{path.name}: expected one sdist PKG-INFO file, found {len(metadata_members)}"
                 )
             extracted = archive.extractfile(metadata_members[0])
             if extracted is None:
@@ -106,9 +102,7 @@ def is_private_archive_member(raw_name: str) -> bool:
 
 def validate_members(path: Path, names: list[str]) -> None:
     rejected = [
-        raw_name.replace("\\", "/")
-        for raw_name in names
-        if is_private_archive_member(raw_name)
+        raw_name.replace("\\", "/") for raw_name in names if is_private_archive_member(raw_name)
     ]
 
     if rejected:
@@ -159,15 +153,12 @@ def main() -> int:
             f"expected={sorted(expected)!r}, observed={sorted(observed_identities)!r}"
         )
 
-    expected_artifacts = {
-        (*identity, kind) for identity in expected for kind in ("sdist", "wheel")
-    }
+    expected_artifacts = {(*identity, kind) for identity in expected for kind in ("sdist", "wheel")}
     observed_artifacts = set(artifacts)
     duplicates = {key: count for key, count in artifacts.items() if count != 1}
     if observed_artifacts != expected_artifacts or duplicates:
         raise ValueError(
-            f"expected one wheel and one sdist per project: "
-            f"observed={sorted(artifacts.items())!r}"
+            f"expected one wheel and one sdist per project: observed={sorted(artifacts.items())!r}"
         )
 
     print(

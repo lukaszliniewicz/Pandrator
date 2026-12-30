@@ -346,7 +346,9 @@ def test_denied_queued_worker_records_own_failure_without_blocking_source_change
     event.listen(f.case.database.engine, "before_cursor_execute", capture)
     try:
         assert Worker(
-            f.services.jobs, "denied-source-cleaning-worker", f.services.workflow_handlers.handlers()
+            f.services.jobs,
+            "denied-source-cleaning-worker",
+            f.services.workflow_handlers.handlers(),
         ).run_once()
     finally:
         event.remove(f.case.database.engine, "before_cursor_execute", capture)

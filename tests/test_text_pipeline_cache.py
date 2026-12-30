@@ -26,11 +26,15 @@ class TextPipelineCacheTests(unittest.TestCase):
         calls = []
         cold = TextPipelineCache(self.path)
 
-        first = cold.answer("nemo", "digest", "number 2", lambda text: calls.append(text) or text.upper())
+        first = cold.answer(
+            "nemo", "digest", "number 2", lambda text: calls.append(text) or text.upper()
+        )
         cold.close()
 
         warm = TextPipelineCache(self.path)
-        second = warm.answer("nemo", "digest", "number 2", lambda text: calls.append(text) or text.upper())
+        second = warm.answer(
+            "nemo", "digest", "number 2", lambda text: calls.append(text) or text.upper()
+        )
         warm.close()
 
         self.assertEqual("NUMBER 2", first)
@@ -72,7 +76,9 @@ class TextPipelineCacheTests(unittest.TestCase):
         cache = TextPipelineCache(self.path)
 
         for _ in range(2):
-            cache.answer("wtpsplit", "digest", "One. Two.", lambda text: computed.append(text) or text)
+            cache.answer(
+                "wtpsplit", "digest", "One. Two.", lambda text: computed.append(text) or text
+            )
         cache.close()
 
         self.assertEqual(["One. Two."], computed)
@@ -88,7 +94,12 @@ class TextPipelineCacheTests(unittest.TestCase):
             for text in ("first", "second"):
                 self.assertEqual(
                     text.upper(),
-                    cache.answer("nemo", "digest", text, lambda value: computed.append(value) or value.upper()),
+                    cache.answer(
+                        "nemo",
+                        "digest",
+                        text,
+                        lambda value: computed.append(value) or value.upper(),
+                    ),
                 )
             cache.close()
 
@@ -142,7 +153,9 @@ class TextPipelineCacheTests(unittest.TestCase):
         computed = []
         fourth = TextPipelineCache(self.path, max_entries=2)
         for text in ("alpha", "beta", "gamma"):
-            fourth.answer("nemo", "digest", text, lambda value: computed.append(value) or value.upper())
+            fourth.answer(
+                "nemo", "digest", text, lambda value: computed.append(value) or value.upper()
+            )
         fourth.close()
 
         self.assertEqual(["beta"], computed)
@@ -178,8 +191,12 @@ class TextPipelineCacheContextTests(unittest.TestCase):
             identity_digest("nemo", identity),
             identity_digest("nemo", dict(reversed(list(identity.items())))),
         )
-        self.assertNotEqual(identity_digest("nemo", identity), identity_digest("nemo", {"language": "de"}))
-        self.assertNotEqual(identity_digest("nemo", identity), identity_digest("wtpsplit", identity))
+        self.assertNotEqual(
+            identity_digest("nemo", identity), identity_digest("nemo", {"language": "de"})
+        )
+        self.assertNotEqual(
+            identity_digest("nemo", identity), identity_digest("wtpsplit", identity)
+        )
 
 
 if __name__ == "__main__":

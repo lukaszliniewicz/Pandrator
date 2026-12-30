@@ -40,9 +40,7 @@ class CompactGuidanceTests(unittest.TestCase):
         self.assertFalse(arguments.include_live_context)
         schema = ExplainSystemInput.model_json_schema()
         self.assertEqual("summary", schema["properties"]["detail"]["default"])
-        self.assertFalse(
-            schema["properties"]["include_live_context"]["default"]
-        )
+        self.assertFalse(schema["properties"]["include_live_context"]["default"])
 
     def test_default_summary_uses_canonical_alias_without_live_calls(self):
         application = _CountingApplication()
@@ -128,15 +126,9 @@ class CompactGuidanceServerTests(unittest.IsolatedAsyncioTestCase):
             build_server(_runtime(application)), mode="auto", raise_exceptions=True
         ) as client:
             listed = await client.list_tools()
-            tool = next(
-                tool
-                for tool in listed.tools
-                if tool.name == "pandrator_explain_system"
-            )
+            tool = next(tool for tool in listed.tools if tool.name == "pandrator_explain_system")
             self.assertEqual("summary", tool.input_schema["properties"]["detail"]["default"])
-            self.assertFalse(
-                tool.input_schema["properties"]["include_live_context"]["default"]
-            )
+            self.assertFalse(tool.input_schema["properties"]["include_live_context"]["default"])
 
             compact = await client.call_tool("pandrator_explain_system", {})
             self.assertFalse(compact.is_error)
@@ -169,9 +161,9 @@ if __name__ == "__main__":
 def test_collaboration_guide_is_packaged_and_aliases_resolve_without_live_calls():
     application = _CountingApplication()
     runtime = _runtime(application)
-    for topic in ('collaboration', 'shared workspace', 'teams'):
-        result = explain_system(runtime, ExplainSystemInput(topic=topic, detail='full'))
-        assert result['topic'] == 'collaboration'
-        assert 'pandrator_create_workspace' in result['related_tools']
-        assert result['content']
+    for topic in ("collaboration", "shared workspace", "teams"):
+        result = explain_system(runtime, ExplainSystemInput(topic=topic, detail="full"))
+        assert result["topic"] == "collaboration"
+        assert "pandrator_create_workspace" in result["related_tools"]
+        assert result["content"]
     assert application.health_calls == application.identity_calls == 0

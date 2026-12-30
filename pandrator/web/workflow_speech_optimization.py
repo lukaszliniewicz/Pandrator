@@ -77,9 +77,7 @@ def _block_end_keys(plan: Any) -> dict[str, Any]:
 
 
 @contextmanager
-def _own_wording(
-    session, block_ids: Collection[str], guarded: dict[str, bool]
-) -> Iterator[None]:
+def _own_wording(session, block_ids: Collection[str], guarded: dict[str, bool]) -> Iterator[None]:
     """Move the guard of runs along with the words this pass writes itself.
 
     A run that names its plan revision stops when the revision changes. What the pass
@@ -163,7 +161,10 @@ def optimize_tts(context: SpeechOptimizationContext, payload, progress, cancel_e
         return _optimize_tts(context, payload, progress, cancel_event)
     try:
         return _optimize_tts(
-            context, payload, operation.progress(progress), operation.stop,
+            context,
+            payload,
+            operation.progress(progress),
+            operation.stop,
             operation=operation,
         )
     except Exception as error:
@@ -173,7 +174,9 @@ def optimize_tts(context: SpeechOptimizationContext, payload, progress, cancel_e
         operation.cleanup()
 
 
-def _optimize_tts(context: SpeechOptimizationContext, payload, progress, cancel_event, *, operation=None):
+def _optimize_tts(
+    context: SpeechOptimizationContext, payload, progress, cancel_event, *, operation=None
+):
     """Create a separate, previewable text revision optimized only for speech."""
     from dataclasses import replace
     from types import SimpleNamespace
@@ -297,7 +300,10 @@ def _optimize_tts(context: SpeechOptimizationContext, payload, progress, cancel_
             else:
                 known_by_key = {
                     (text, languages[index]): operation.reviewed(
-                        pronunciation_library, text, languages[index], backend,
+                        pronunciation_library,
+                        text,
+                        languages[index],
+                        backend,
                     )
                     for index, text in enumerate(source_texts)
                 }
@@ -347,7 +353,11 @@ def _optimize_tts(context: SpeechOptimizationContext, payload, progress, cancel_
                             usage_stage="tts_optimization",
                             usage_settings=settings,
                         ),
-                        **({"completion_func": operation.completion()} if operation is not None else {}),
+                        **(
+                            {"completion_func": operation.completion()}
+                            if operation is not None
+                            else {}
+                        ),
                     )
                 except Exception as error:
                     partial = getattr(error, "result", None)
@@ -390,8 +400,14 @@ def _optimize_tts(context: SpeechOptimizationContext, payload, progress, cancel_
                     cancel_event=cancel_event,
                     source_markup=source_markup,
                     on_usage=record_annotation_usage,
-                    **({"completion_func": operation.completion(), "before_data_access": operation.prove}
-                       if operation is not None else {}),
+                    **(
+                        {
+                            "completion_func": operation.completion(),
+                            "before_data_access": operation.prove,
+                        }
+                        if operation is not None
+                        else {}
+                    ),
                 )
                 if operation is not None:
                     operation.prove()
@@ -414,13 +430,12 @@ def _optimize_tts(context: SpeechOptimizationContext, payload, progress, cancel_
     progress(0.02, "Preparing speech optimization preview")
     if suffix == ".srt":
         segments = parse_srt(
-            source_path.read_text(encoding="utf-8-sig") if operation is None
+            source_path.read_text(encoding="utf-8-sig")
+            if operation is None
             else operation.read_text(source_path, encoding="utf-8-sig"),
             infer_speakers=labels_left_in_text(source_artifact),
         )
-        revision_id = str(
-            (source_artifact.metadata_json or {}).get("revision_id") or ""
-        )
+        revision_id = str((source_artifact.metadata_json or {}).get("revision_id") or "")
         if revision_id:
             with context.database.session() as session:
                 # Only the speakers and times, and only of this project's own text.
@@ -458,7 +473,9 @@ def _optimize_tts(context: SpeechOptimizationContext, payload, progress, cancel_
         segments = [
             replace(segment, text=text) for segment, text in zip(segments, optimized, strict=True)
         ]
-        destination = (context._session_dir(session_id) if operation is None else operation.session_dir()) / f"tts-optimized-{context.new_id()}.srt"
+        destination = (
+            context._session_dir(session_id) if operation is None else operation.session_dir()
+        ) / f"tts-optimized-{context.new_id()}.srt"
         if operation is None:
             destination.write_text(compose_srt(segments), encoding="utf-8")
         else:
@@ -466,7 +483,8 @@ def _optimize_tts(context: SpeechOptimizationContext, payload, progress, cancel_
         kind = "srt"
     elif suffix == ".json":
         rows = json.loads(
-            source_path.read_text(encoding="utf-8") if operation is None
+            source_path.read_text(encoding="utf-8")
+            if operation is None
             else operation.read_text(source_path, encoding="utf-8")
         )
         if not isinstance(rows, list):
@@ -525,21 +543,28 @@ def _optimize_tts(context: SpeechOptimizationContext, payload, progress, cancel_
                     row["speech_plan"] = merged_plan
                     if merged_plan.get("speech_xml"):
                         row["speech_xml"] = merged_plan["speech_xml"]
-        destination = (context._session_dir(session_id) if operation is None else operation.session_dir()) / f"tts-optimized-{context.new_id()}.json"
+        destination = (
+            context._session_dir(session_id) if operation is None else operation.session_dir()
+        ) / f"tts-optimized-{context.new_id()}.json"
         if operation is None:
             destination.write_text(json.dumps(rows, ensure_ascii=False, indent=2), encoding="utf-8")
         else:
-            destination = operation.write_text(destination, json.dumps(rows, ensure_ascii=False, indent=2), encoding="utf-8")
+            destination = operation.write_text(
+                destination, json.dumps(rows, ensure_ascii=False, indent=2), encoding="utf-8"
+            )
         kind = "json"
     else:
         source_texts = [
-            source_path.read_text(encoding="utf-8-sig") if operation is None
+            source_path.read_text(encoding="utf-8-sig")
+            if operation is None
             else operation.read_text(source_path, encoding="utf-8-sig")
         ]
         optimized, usage = optimize_units(source_texts, [default_language])
         if cancel_event.is_set():
             return {}
-        destination = (context._session_dir(session_id) if operation is None else operation.session_dir()) / f"tts-optimized-{context.new_id()}.txt"
+        destination = (
+            context._session_dir(session_id) if operation is None else operation.session_dir()
+        ) / f"tts-optimized-{context.new_id()}.txt"
         if operation is None:
             destination.write_text(optimized[0], encoding="utf-8")
         else:
@@ -548,7 +573,9 @@ def _optimize_tts(context: SpeechOptimizationContext, payload, progress, cancel_
     progress(0.92, "Speech optimization complete; preparing preview artifact")
     speech_plan_artifact_id = ""
     if any(speech_plans):
-        plan_path = (context._session_dir(session_id) if operation is None else operation.session_dir()) / f"speech-plans-{context.new_id()}.json"
+        plan_path = (
+            context._session_dir(session_id) if operation is None else operation.session_dir()
+        ) / f"speech-plans-{context.new_id()}.json"
         if operation is None:
             plan_path.write_text(
                 json.dumps(
@@ -568,7 +595,8 @@ def _optimize_tts(context: SpeechOptimizationContext, payload, progress, cancel_
                 encoding="utf-8",
             )
         else:
-            plan_path = operation.write_text(plan_path,
+            plan_path = operation.write_text(
+                plan_path,
                 json.dumps(
                     [
                         {
@@ -607,17 +635,20 @@ def _optimize_tts(context: SpeechOptimizationContext, payload, progress, cancel_
             )
             speech_plan_artifact_id = plan_artifact.id
         else:
-            operation.plan = (plan_path, {
-                "source_artifact_id": source_artifact.id,
-                "model": model_name,
-                "mode": speech_mode,
-                "plan_count": len(speech_plans),
-                "speech_markup": {
-                    str(index + 1): str(plan["speech_xml"])
-                    for index, plan in enumerate(speech_plans)
-                    if isinstance(plan, dict) and isinstance(plan.get("speech_xml"), str)
+            operation.plan = (
+                plan_path,
+                {
+                    "source_artifact_id": source_artifact.id,
+                    "model": model_name,
+                    "mode": speech_mode,
+                    "plan_count": len(speech_plans),
+                    "speech_markup": {
+                        str(index + 1): str(plan["speech_xml"])
+                        for index, plan in enumerate(speech_plans)
+                        if isinstance(plan, dict) and isinstance(plan.get("speech_xml"), str)
+                    },
                 },
-            })
+            )
     publication_parent_ids = [
         source_artifact.id,
         *([speech_plan_artifact_id] if speech_plan_artifact_id else []),
@@ -625,7 +656,9 @@ def _optimize_tts(context: SpeechOptimizationContext, payload, progress, cancel_
     if operation is not None:
         progress(0.97, "Registering speech optimization artifacts")
         artifact = operation.publish(
-            destination, kind=kind, settings=settings,
+            destination,
+            kind=kind,
+            settings=settings,
             segments=segments if suffix == ".srt" else None,
             source_cues=source_cues if suffix == ".srt" else None,
             metadata={
@@ -681,12 +714,15 @@ def _optimize_tts(context: SpeechOptimizationContext, payload, progress, cancel_
                     session_id,
                     artifact,
                     "tts_optimization",
-                    language=str((source_artifact.metadata_json or {}).get("language") or "") or None,
+                    language=str((source_artifact.metadata_json or {}).get("language") or "")
+                    or None,
                     parent_artifact=source_artifact,
                 )
                 if cancel_event.is_set():
                     raise ProcessCancelled("Speech optimization was canceled.")
-                registration = context.artifacts.prepare_registration(destination, settings=settings)
+                registration = context.artifacts.prepare_registration(
+                    destination, settings=settings
+                )
                 with context.database.session() as session:
                     if cancel_event.is_set():
                         raise ProcessCancelled("Speech optimization was canceled.")
@@ -860,9 +896,7 @@ def optimize_generation_texts(
     if generation_run_id is not None:
         with context.database.session() as session:
             run_revision_id = session.scalar(
-                select(GenerationRun.plan_revision_id).where(
-                    GenerationRun.id == generation_run_id
-                )
+                select(GenerationRun.plan_revision_id).where(GenerationRun.id == generation_run_id)
             )
 
     def load_block(session, segment_id: str):
@@ -1082,7 +1116,9 @@ def optimize_generation_texts(
                 }
         for position, (segment_id, text) in enumerate(zip(segment_ids, texts, strict=True)):
             state = segment_state.get(segment_id, {})
-            language = pronunciation_language_override or str(state.get("language") or default_language)
+            language = pronunciation_language_override or str(
+                state.get("language") or default_language
+            )
             known = (
                 cache.resolve(
                     text,
@@ -1150,10 +1186,10 @@ def optimize_generation_texts(
                     )
                 output[position] = revised
                 continue
-            if (
-                plan.get("status") == "safe_fallback"
-                and state.get("optimization_status") in {"optimized", "reviewed"}
-            ):
+            if plan.get("status") == "safe_fallback" and state.get("optimization_status") in {
+                "optimized",
+                "reviewed",
+            }:
                 replanned_fallbacks += 1
             pending_positions.append(position)
             pending_texts.append(text)
@@ -1277,7 +1313,8 @@ def optimize_generation_texts(
             require_job_lease(session)
             blocks = [load_block(session, segment_ids[position]) for position in pending_positions]
             unfinished = [
-                block for block in blocks
+                block
+                for block in blocks
                 if block is not None and block.optimization_status == "running"
             ]
             with _own_wording(session, [block.id for block in unfinished], guarded_runs):

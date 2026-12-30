@@ -237,9 +237,7 @@ def test_agentic_worker_completes_owned_run_and_records_one_response(cleaning, m
     assert path.read_text() == TEXT
 
 
-def test_empty_answer_cost_is_recorded_once_when_the_provider_then_refuses(
-    cleaning, monkeypatch
-):
+def test_empty_answer_cost_is_recorded_once_when_the_provider_then_refuses(cleaning, monkeypatch):
     f, u = cleaning, cleaning.u
     record = book(f, u.alice, u.ah, u.workspace_id)
     original, path = source(f, record)
@@ -297,9 +295,7 @@ def test_empty_answer_cost_is_recorded_once_when_the_provider_then_refuses(
     assert path.read_text() == TEXT
 
 
-def test_queued_cleaning_cancelled_during_a_model_request_ends_cancelled(
-    cleaning, monkeypatch
-):
+def test_queued_cleaning_cancelled_during_a_model_request_ends_cancelled(cleaning, monkeypatch):
     f, u = cleaning, cleaning.u
     record = book(f, u.alice, u.ah, u.workspace_id)
     original, path = source(f, record)

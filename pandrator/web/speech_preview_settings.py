@@ -22,9 +22,8 @@ def public_preview_settings(settings: object) -> dict[str, Any]:
     return {
         key: value
         for key, value in settings.items()
-        if (
-            key in _TEXT_FIELDS and type(value) is str and len(value) <= _TEXT_FIELDS[key]
-        ) or (key in _SEED_FIELDS and type(value) is int and 0 <= value <= 2**32 - 1)
+        if (key in _TEXT_FIELDS and type(value) is str and len(value) <= _TEXT_FIELDS[key])
+        or (key in _SEED_FIELDS and type(value) is int and 0 <= value <= 2**32 - 1)
     }
 
 

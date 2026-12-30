@@ -71,9 +71,7 @@ def test_native_voice_survives_explicit_mcp_switch_and_aliases_are_reset():
     assert "provider_switch_reviewed" not in result
 
 
-@pytest.mark.parametrize(
-    "voice,default_voice", [(None, ""), (None, "Vivian"), ("Vivian", "")]
-)
+@pytest.mark.parametrize("voice,default_voice", [(None, ""), (None, "Vivian"), ("Vivian", "")])
 def test_cloning_cannot_reuse_a_prebuilt_or_missing_voice(voice, default_voice):
     with pytest.raises(PandratorMcpError, match="ready audio.cpp reference link"):
         configure("cloning", voice, default_voice=default_voice)

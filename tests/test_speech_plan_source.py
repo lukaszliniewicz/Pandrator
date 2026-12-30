@@ -283,18 +283,14 @@ def test_same_artifact_and_hash_is_exact():
 
 def test_same_text_and_timing_in_another_artifact_is_exact():
     assert (
-        plan_source_compatibility(
-            _settings(), _current(), {"text": "text", "timing": "timing"}
-        )
+        plan_source_compatibility(_settings(), _current(), {"text": "text", "timing": "timing"})
         == "exact"
     )
 
 
 def test_same_text_with_different_timing_is_timing_only():
     assert (
-        plan_source_compatibility(
-            _settings(), _current(), {"text": "text", "timing": "retimed"}
-        )
+        plan_source_compatibility(_settings(), _current(), {"text": "text", "timing": "retimed"})
         == "timing_only"
     )
 
@@ -305,9 +301,7 @@ def test_old_revision_without_signatures_falls_back_to_identity():
         "_source_content_hash": "hash-1",
     }
     assert (
-        plan_source_compatibility(
-            without_signatures, _current("artifact-1", "hash-1"), None
-        )
+        plan_source_compatibility(without_signatures, _current("artifact-1", "hash-1"), None)
         == "exact"
     )
     assert (
@@ -317,9 +311,7 @@ def test_old_revision_without_signatures_falls_back_to_identity():
         == "incompatible"
     )
     assert (
-        plan_source_compatibility(
-            without_signatures, _current("artifact-1", "changed"), None
-        )
+        plan_source_compatibility(without_signatures, _current("artifact-1", "changed"), None)
         == "incompatible"
     )
 
@@ -327,10 +319,7 @@ def test_old_revision_without_signatures_falls_back_to_identity():
 def test_revision_without_a_source_artifact_stays_compatible():
     assert plan_source_compatibility({}, _current(), None) == "exact"
     assert (
-        plan_source_compatibility(
-            {"_source_content_hash": "hash-1"}, _current(), None
-        )
-        == "exact"
+        plan_source_compatibility({"_source_content_hash": "hash-1"}, _current(), None) == "exact"
     )
 
 

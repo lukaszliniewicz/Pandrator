@@ -26,9 +26,7 @@ STAGE_OUTPUT_ROLES: dict[str, tuple[str, ...]] = {
     "optimize_tts": ("tts_optimized",),
 }
 ROLE_TO_STAGE = {
-    role: stage_key
-    for stage_key, roles in STAGE_OUTPUT_ROLES.items()
-    for role in roles
+    role: stage_key for stage_key, roles in STAGE_OUTPUT_ROLES.items() for role in roles
 }
 STAGE_RANK = {
     "transcribe": 10,
@@ -58,7 +56,10 @@ _FRONTIER_CHUNK = 500
 
 
 def _reachable(
-    session: Session, start: str, *, upward: bool,
+    session: Session,
+    start: str,
+    *,
+    upward: bool,
 ) -> tuple[dict[str, set[str]], set[str]]:
     """The lineage edges reachable from ``start``, read one frontier at a time.
 
@@ -106,7 +107,9 @@ def _closure(seed: str, graph: dict[str, set[str]]) -> set[str]:
     return found
 
 
-def _upsert(session: Session, session_id: str, stage_key: str, artifact_id: str) -> SessionStageSelection:
+def _upsert(
+    session: Session, session_id: str, stage_key: str, artifact_id: str
+) -> SessionStageSelection:
     record = session.get(SessionStageSelection, (session_id, stage_key))
     if record is None:
         record = SessionStageSelection(
@@ -192,9 +195,7 @@ def stage_histories(
         return {}, {}
     for stage_key in requested_keys:
         if stage_key not in STAGE_OUTPUT_ROLES:
-            raise ValueError(
-                f"Stage '{stage_key}' does not have selectable artifacts."
-            )
+            raise ValueError(f"Stage '{stage_key}' does not have selectable artifacts.")
     if before_version is not None and len(requested_keys) != 1:
         raise ValueError("A history cursor can only be used for one stage.")
     page_limit = max(1, min(int(limit), MAX_STAGE_HISTORY_LIMIT))
@@ -209,9 +210,7 @@ def stage_histories(
             )
         ).all()
     )
-    selection_by_stage = {
-        selection.stage_key: selection for selection, _artifact in selection_rows
-    }
+    selection_by_stage = {selection.stage_key: selection for selection, _artifact in selection_rows}
     selected: dict[str, Artifact] = {
         selection.stage_key: artifact
         for selection, artifact in selection_rows
@@ -220,9 +219,7 @@ def stage_histories(
     selected_ids = {artifact.id for artifact in selected.values()}
 
     role_to_stage = {
-        role: stage_key
-        for stage_key in requested_keys
-        for role in STAGE_OUTPUT_ROLES[stage_key]
+        role: stage_key for stage_key in requested_keys for role in STAGE_OUTPUT_ROLES[stage_key]
     }
     stage_expression = case(role_to_stage, value=Artifact.role)
     ranked = (
@@ -293,9 +290,7 @@ def stage_histories(
         list[tuple[Artifact, int, int, int]],
     ] = {stage_key: [] for stage_key in requested_keys}
     for artifact, stage_key, version, total, recent_rank in history_rows:
-        rows_by_stage[str(stage_key)].append(
-            (artifact, int(version), int(total), int(recent_rank))
-        )
+        rows_by_stage[str(stage_key)].append((artifact, int(version), int(total), int(recent_rank)))
 
     explicit_stages = set(selection_by_stage)
     if before_version is None:
@@ -327,9 +322,7 @@ def stage_histories(
                 "metadata_json": artifact.metadata_json or {},
                 "parent_ids": parent_ids_by_child.get(artifact.id, []),
                 "created_at": artifact.created_at.isoformat(),
-                "is_selected": bool(
-                    selected_artifact and selected_artifact.id == artifact.id
-                ),
+                "is_selected": bool(selected_artifact and selected_artifact.id == artifact.id),
             }
             for artifact, version, _total, _recent_rank in rows
         ]
@@ -345,15 +338,11 @@ def stage_histories(
             if before_version is not None or recent_rank <= page_limit
         ]
         has_more = bool(page_recent_ranks and max(page_recent_ranks) < total)
-        next_before_version = (
-            min(page_versions) if page_versions and has_more else None
-        )
+        next_before_version = min(page_versions) if page_versions and has_more else None
         selection = selection_by_stage.get(stage_key)
         histories[stage_key] = {
             "stage_key": stage_key,
-            "selected_artifact_id": (
-                selected_artifact.id if selected_artifact else None
-            ),
+            "selected_artifact_id": (selected_artifact.id if selected_artifact else None),
             "revision": selection.revision if selection else 0,
             "items": items,
             "total": total,
@@ -375,11 +364,7 @@ def choose_artifact(
     if session.get(SessionRecord, session_id) is None:
         raise KeyError(session_id)
     artifact = session.get(Artifact, artifact_id)
-    if (
-        artifact is None
-        or artifact.state == "deleted"
-        or artifact.session_id != session_id
-    ):
+    if artifact is None or artifact.state == "deleted" or artifact.session_id != session_id:
         raise KeyError(artifact_id)
     if artifact.role not in STAGE_OUTPUT_ROLES.get(stage_key, ()):
         raise ValueError(f"Artifact role '{artifact.role}' is not produced by stage '{stage_key}'.")
@@ -421,7 +406,11 @@ def choose_artifact(
     cleared: list[str] = []
     chosen_rank = STAGE_RANK.get(stage_key, 0)
     for row in selected_rows:
-        if not row.artifact_id or row.stage_key in restored or STAGE_RANK.get(row.stage_key, 0) <= chosen_rank:
+        if (
+            not row.artifact_id
+            or row.stage_key in restored
+            or STAGE_RANK.get(row.stage_key, 0) <= chosen_rank
+        ):
             continue
         # The chosen artifact is among this row's ancestors exactly when the
         # row's artifact is among the chosen artifact's descendants.
@@ -450,16 +439,10 @@ def trash_stage_artifact(
     if session.get(SessionRecord, session_id) is None:
         raise KeyError(session_id)
     artifact = session.get(Artifact, artifact_id)
-    if (
-        artifact is None
-        or artifact.state == "deleted"
-        or artifact.session_id != session_id
-    ):
+    if artifact is None or artifact.state == "deleted" or artifact.session_id != session_id:
         raise KeyError(artifact_id)
     if artifact.role not in STAGE_OUTPUT_ROLES.get(stage_key, ()):
-        raise ValueError(
-            f"Artifact role '{artifact.role}' is not produced by stage '{stage_key}'."
-        )
+        raise ValueError(f"Artifact role '{artifact.role}' is not produced by stage '{stage_key}'.")
 
     parents, children = _edges(session)
     selected = selected_artifacts(session, session_id)
@@ -516,7 +499,9 @@ def activate_registered_artifact(session: Session, artifact: Artifact) -> None:
         choose_artifact(session, artifact.session_id, stage_key, artifact.id)
 
 
-def select_source_path(session: Session, session_id: str, source_artifact_id: str | None) -> dict[str, Any]:
+def select_source_path(
+    session: Session, session_id: str, source_artifact_id: str | None
+) -> dict[str, Any]:
     """Restore the newest coherent path below a source, or clear stage choices."""
     rows = list(
         session.scalars(
@@ -529,19 +514,23 @@ def select_source_path(session: Session, session_id: str, source_artifact_id: st
         return {"restored": {}, "cleared": [row.stage_key for row in rows]}
     _parents, children = _edges(session)
     descendant_ids = _closure(source_artifact_id, children)
-    candidates = [
-        artifact
-        for artifact in session.scalars(
-            select(Artifact)
-            .where(
-                Artifact.session_id == session_id,
-                Artifact.id.in_(descendant_ids),
-                Artifact.state != "deleted",
-            )
-            .order_by(Artifact.created_at.desc())
-        ).all()
-        if artifact.role in ROLE_TO_STAGE
-    ] if descendant_ids else []
+    candidates = (
+        [
+            artifact
+            for artifact in session.scalars(
+                select(Artifact)
+                .where(
+                    Artifact.session_id == session_id,
+                    Artifact.id.in_(descendant_ids),
+                    Artifact.state != "deleted",
+                )
+                .order_by(Artifact.created_at.desc())
+            ).all()
+            if artifact.role in ROLE_TO_STAGE
+        ]
+        if descendant_ids
+        else []
+    )
     candidates.sort(
         key=lambda artifact: (STAGE_RANK.get(ROLE_TO_STAGE[artifact.role], 0), artifact.created_at),
         reverse=True,
@@ -580,7 +569,12 @@ def clear_selection(session: Session, session_id: str, stage_key: str) -> dict[s
         _mark_cleared(session, session_id, stage_key)
     session.flush()
     record = session.get(SessionStageSelection, (session_id, stage_key))
-    return {"stage_key": stage_key, "artifact_id": None, "revision": record.revision if record else 0, "cleared": cleared}
+    return {
+        "stage_key": stage_key,
+        "artifact_id": None,
+        "revision": record.revision if record else 0,
+        "cleared": cleared,
+    }
 
 
 def stage_history(

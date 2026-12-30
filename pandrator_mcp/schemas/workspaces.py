@@ -1,4 +1,5 @@
 """Strict, bounded inputs for workspace collaboration tools."""
+
 from __future__ import annotations
 
 from typing import Literal
@@ -67,9 +68,18 @@ class EnableCollaborationInput(WorkspaceToolInput):
 
 
 WORKSPACE_INPUT_MODELS = (
-    WorkspaceToolInput, ListWorkspacesInput, GetWorkspaceInput, CreateWorkspaceInput,
-    WorkspaceRevisionInput, RenameWorkspaceInput, WorkspaceMemberInput,
-    WorkspaceMemberRoleInput, InviteWorkspaceUserInput, RevokeWorkspaceInvitationInput,
-    RespondWorkspaceInvitationInput, SearchWorkspaceUsersInput, EnableCollaborationInput,
+    WorkspaceToolInput,
+    ListWorkspacesInput,
+    GetWorkspaceInput,
+    CreateWorkspaceInput,
+    WorkspaceRevisionInput,
+    RenameWorkspaceInput,
+    WorkspaceMemberInput,
+    WorkspaceMemberRoleInput,
+    InviteWorkspaceUserInput,
+    RevokeWorkspaceInvitationInput,
+    RespondWorkspaceInvitationInput,
+    SearchWorkspaceUsersInput,
+    EnableCollaborationInput,
     ListWorkspacesWithoutManagerInput,
 )

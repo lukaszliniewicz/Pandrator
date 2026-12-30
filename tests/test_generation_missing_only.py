@@ -57,11 +57,20 @@ class GenerationMissingOnlyTests(unittest.TestCase):
                 self.generation.start(session_id, run_override=self._override(), **options)
         with self.assertRaises(RevisionConflict):
             self.generation.start(
-                session_id, run_override=self._override(), expected_selection_hash="outdated-selection",
+                session_id,
+                run_override=self._override(),
+                expected_selection_hash="outdated-selection",
             )
         with self.database.session() as session:
             self.assertEqual(before_jobs, session.scalar(select(func.count()).select_from(Job)))
-            self.assertEqual(0, session.scalar(select(func.count()).select_from(GenerationRun).where(GenerationRun.session_id == session_id)))
+            self.assertEqual(
+                0,
+                session.scalar(
+                    select(func.count())
+                    .select_from(GenerationRun)
+                    .where(GenerationRun.session_id == session_id)
+                ),
+            )
 
     def test_segment_null_rejection_and_mixed_field_update_preserve_contract(self):
         _session_id, _revision, ids = self._create_case(texts=["Original"])
@@ -72,21 +81,29 @@ class GenerationMissingOnlyTests(unittest.TestCase):
         headers = {**self.headers, "If-Match": f'"{revision}"'}
         response = self.client.patch(
             f"/api/v1/generation-segments/{ids[0]}",
-            json={"text": "Changed", "node_kind": None}, headers=headers,
+            json={"text": "Changed", "node_kind": None},
+            headers=headers,
         )
         self.assertEqual(422, response.status_code)
         self.assertEqual("node_kind cannot be null.", response.get_json()["error"]["message"])
         with self.database.session() as session:
             unchanged = plan_blocks.block_by_id(session, ids[0])
-            self.assertEqual(("Original", revision, original_silence), (unchanged.text, unchanged.revision, unchanged.silence_after_ms))
+            self.assertEqual(
+                ("Original", revision, original_silence),
+                (unchanged.text, unchanged.revision, unchanged.silence_after_ms),
+            )
         response = self.client.patch(
             f"/api/v1/generation-segments/{ids[0]}",
-            json={"text": " Changed ", "optimized_text": " Spoken ", "silence_after_ms": 250}, headers=headers,
+            json={"text": " Changed ", "optimized_text": " Spoken ", "silence_after_ms": 250},
+            headers=headers,
         )
         self.assertEqual(200, response.status_code, response.get_json())
         with self.database.session() as session:
             changed = plan_blocks.block_by_id(session, ids[0])
-            self.assertEqual(("Changed", "Spoken", 250, revision + 1), (changed.text, changed.optimized_text, changed.silence_after_ms, changed.revision))
+            self.assertEqual(
+                ("Changed", "Spoken", 250, revision + 1),
+                (changed.text, changed.optimized_text, changed.silence_after_ms, changed.revision),
+            )
 
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
@@ -140,26 +157,20 @@ class GenerationMissingOnlyTests(unittest.TestCase):
             session_id,
             source_revision_id=None,
             settings={},
-            segments=[
-                {"text": text} for text in (texts or ["One", "Two", "Three", "Four"])
-            ],
+            segments=[{"text": text} for text in (texts or ["One", "Two", "Three", "Four"])],
         )
         with self.database.session() as session:
             ids = list(
                 session.scalars(
                     select(GenerationSegment.id)
-                    .where(
-                        GenerationSegment.plan_revision_id == plan["active_revision_id"]
-                    )
+                    .where(GenerationSegment.plan_revision_id == plan["active_revision_id"])
                     .order_by(GenerationSegment.ordinal)
                 )
             )
         return session_id, plan["active_revision_id"], ids
 
     def _resolved(self, session_id, override):
-        snapshot, _ = self.services["workspace_settings"].resolve(
-            session_id, run_override=override
-        )
+        snapshot, _ = self.services["workspace_settings"].resolve(session_id, run_override=override)
         return snapshot
 
     def _wave_path(self, label):
@@ -173,9 +184,7 @@ class GenerationMissingOnlyTests(unittest.TestCase):
             output.writeframes(b"\x00\x00" * 1600)
         return path
 
-    def _seed_completed(
-        self, session_id, segment_ids, override, *, include_identity=True
-    ):
+    def _seed_completed(self, session_id, segment_ids, override, *, include_identity=True):
         from pandrator.web.generation_audio_identity import AudioIdentityContext
 
         snapshot = self._resolved(session_id, override)
@@ -184,9 +193,7 @@ class GenerationMissingOnlyTests(unittest.TestCase):
             expected = {
                 segment.id: context.for_segment(segment)
                 for segment in session.scalars(
-                    select(GenerationSegment).where(
-                        GenerationSegment.id.in_(segment_ids)
-                    )
+                    select(GenerationSegment).where(GenerationSegment.id.in_(segment_ids))
                 )
             }
         take_ids = {}
@@ -265,14 +272,10 @@ class GenerationMissingOnlyTests(unittest.TestCase):
             missing_only=True,
             expected_selection_hash=body["selection_hash"],
         )
-        self.assertEqual(
-            [segment_ids[-1]], self._job_payload(result["job_id"])["segment_ids"]
-        )
+        self.assertEqual([segment_ids[-1]], self._job_payload(result["job_id"])["segment_ids"])
 
     def test_edited_block_reports_replacement_not_missing(self):
-        session_id, _revision, segment_ids = self._create_case(
-            texts=["Keep", "Edit me"]
-        )
+        session_id, _revision, segment_ids = self._create_case(texts=["Keep", "Edit me"])
         old_takes = self._seed_completed(session_id, segment_ids, self._override())
         self.generation.update_segment(
             segment_ids[1],
@@ -301,15 +304,11 @@ class GenerationMissingOnlyTests(unittest.TestCase):
             missing_only=True,
             expected_selection_hash=body["selection_hash"],
         )
-        self.assertEqual(
-            [segment_ids[1]], self._job_payload(result["job_id"])["segment_ids"]
-        )
+        self.assertEqual([segment_ids[1]], self._job_payload(result["job_id"])["segment_ids"])
 
     def test_unknown_identity_preserved_by_missing_regenerated_by_stale(self):
         session_id, _revision, segment_ids = self._create_case(texts=["Legacy"])
-        self._seed_completed(
-            session_id, segment_ids, self._override(), include_identity=False
-        )
+        self._seed_completed(session_id, segment_ids, self._override(), include_identity=False)
 
         missing = self.generation.preview_selection(
             session_id, run_override=self._override(), missing_only=True
@@ -342,9 +341,7 @@ class GenerationMissingOnlyTests(unittest.TestCase):
     def test_all_mode_uses_requested_bucket(self):
         session_id, _revision, segment_ids = self._create_case(texts=["A", "B"])
         self._seed_completed(session_id, segment_ids, self._override())
-        body = self.generation.preview_selection(
-            session_id, run_override=self._override()
-        )
+        body = self.generation.preview_selection(session_id, run_override=self._override())
         self.assertEqual("all", body["mode"])
         self.assertEqual(2, body["generate_count"])
         self.assertEqual(0, body["preserve_count"])
@@ -377,9 +374,7 @@ class GenerationMissingOnlyTests(unittest.TestCase):
             session_id, run_override=self._override(), stale_only=True
         )
         self.assertEqual([segment_ids[1]], prepared["requested_segment_ids"])
-        self.assertEqual(
-            takes[segment_ids[0]], prepared["reusable_take_ids"][segment_ids[0]]
-        )
+        self.assertEqual(takes[segment_ids[0]], prepared["reusable_take_ids"][segment_ids[0]])
 
     # --- preview endpoint behaviour ---
 
@@ -423,25 +418,19 @@ class GenerationMissingOnlyTests(unittest.TestCase):
     def test_start_rejects_invalid_missing_combinations(self):
         session_id, _revision, segment_ids = self._create_case()
         with self.assertRaises(ValueError):
-            self.generation.prepare_start(
-                session_id, stale_only=True, missing_only=True
-            )
+            self.generation.prepare_start(session_id, stale_only=True, missing_only=True)
         with self.assertRaises(ValueError):
             self.generation.prepare_start(
                 session_id, missing_only=True, segment_ids=segment_ids[:1]
             )
         with self.assertRaises(ValueError):
-            self.generation.prepare_start(
-                session_id, missing_only=True, operation="rvc"
-            )
+            self.generation.prepare_start(session_id, missing_only=True, operation="rvc")
 
     # --- optimism guard ---
 
     def test_guarded_start_conflicts_after_take_mutation(self):
         session_id, _revision, segment_ids = self._create_case(texts=["A", "B"])
-        body = self.generation.preview_selection(
-            session_id, run_override=self._override()
-        )
+        body = self.generation.preview_selection(session_id, run_override=self._override())
         self._seed_completed(session_id, segment_ids[:1], self._override())
         with self.assertRaises(RevisionConflict):
             self.generation.prepare_start(
@@ -475,9 +464,7 @@ class GenerationMissingOnlyTests(unittest.TestCase):
 
     def test_all_mode_guarded_start_conflicts_on_mutation(self):
         session_id, _revision, segment_ids = self._create_case(texts=["A", "B"])
-        body = self.generation.preview_selection(
-            session_id, run_override=self._override()
-        )
+        body = self.generation.preview_selection(session_id, run_override=self._override())
         self._seed_completed(session_id, segment_ids[:1], self._override())
         with self.assertRaises(RevisionConflict):
             self.generation.prepare_start(
@@ -529,9 +516,7 @@ class GenerationMissingOnlyTests(unittest.TestCase):
         # The Generate button's first start is stale-only (Refresh changed
         # audio); with nothing rendered it covers the whole plan too.
         fresh_session, _revision, _segment_ids = self._create_case(name="stale-fresh")
-        fresh = self.generation.start(
-            fresh_session, run_override=self._override(), stale_only=True
-        )
+        fresh = self.generation.start(fresh_session, run_override=self._override(), stale_only=True)
         with self.database.session() as session:
             snapshot = session.get(GenerationRun, fresh["id"]).settings_snapshot_json
         self.assertEqual("plan", snapshot["generation_selection_scope"])
@@ -611,16 +596,12 @@ class GenerationMissingOnlyTests(unittest.TestCase):
         self.assertEqual(201, created.status_code, created.get_json())
         session_id = created.get_json()["id"]
         source_path = self.services["paths"].uploads / f"workflow-{uuid.uuid4().hex}.json"
-        source_path.write_text(
-            json.dumps([{"text": "One."}, {"text": "Two."}]), encoding="utf-8"
-        )
+        source_path.write_text(json.dumps([{"text": "One."}, {"text": "Two."}]), encoding="utf-8")
         source = self.services["artifacts"].register(
             source_path, kind="json", role="prepared_text", session_id=session_id
         )
         override = self._override(speech_block_early_repair_enabled=True)
-        with patch.object(
-            self.handlers, "run_generation", return_value={"status": "completed"}
-        ):
+        with patch.object(self.handlers, "run_generation", return_value={"status": "completed"}):
             self.handlers._run_reviewable_generation(
                 {
                     "session_id": session_id,
@@ -649,9 +630,7 @@ class GenerationMissingOnlyTests(unittest.TestCase):
             run.status = "failed"
         self.assertEqual(2, len(segment_ids))
         self._seed_completed(session_id, segment_ids[:1], override)
-        started = self.generation.start(
-            session_id, run_override=override, missing_only=True
-        )
+        started = self.generation.start(session_id, run_override=override, missing_only=True)
         with self.database.session() as session:
             completion = session.get(GenerationRun, started["id"])
             snapshot = dict(completion.settings_snapshot_json)
@@ -693,9 +672,7 @@ class GenerationMissingOnlyTests(unittest.TestCase):
             self.assertEqual(
                 first["id"], interrupted_run_to_complete(session, session_id, edited.id)
             )
-            self.assertIsNone(
-                interrupted_run_to_complete(session, session_id, unrelated.id)
-            )
+            self.assertIsNone(interrupted_run_to_complete(session, session_id, unrelated.id))
 
     def test_a_chosen_block_voiced_in_between_leaves_the_rest_to_complete(self):
         session_id, _revision, segment_ids = self._create_case()
@@ -742,7 +719,10 @@ class GenerationMissingOnlyTests(unittest.TestCase):
         self.assertEqual("pinned", snapshot["generation_selection_scope"])
         with_repair = {**snapshot, "tts": {"speech_block_early_repair_enabled": True}}
         for scope, expected in (
-            ("plan", "repair"), ("completion", "repair"), ("blocks", None), ("pinned", None),
+            ("plan", "repair"),
+            ("completion", "repair"),
+            ("blocks", None),
+            ("pinned", None),
         ):
             with self.subTest(scope=scope):
                 frozen = {**with_repair, "generation_selection_scope": scope}
@@ -761,7 +741,9 @@ class GenerationMissingOnlyTests(unittest.TestCase):
 
         with self.database.immediate_session() as edit:
             save_generation_controls(
-                edit, session_id, expected_revision=0,
+                edit,
+                session_id,
+                expected_revision=0,
                 characters=[{"id": "late", "display_name": "Late"}],
             )
 
@@ -869,9 +851,7 @@ class GenerationMissingOnlyTests(unittest.TestCase):
         with self.database.session() as session:
             from pandrator.web.generation_audio_identity import plan_audio_identities
 
-            snapshot = dict(
-                session.get(GenerationRun, started["id"]).settings_snapshot_json or {}
-            )
+            snapshot = dict(session.get(GenerationRun, started["id"]).settings_snapshot_json or {})
             whole = plan_audio_identities(session, revision_id, snapshot)
         self.assertEqual(segment_ids, list(whole))
         for segment_id, identity in stored.items():
@@ -889,9 +869,7 @@ class GenerationMissingOnlyTests(unittest.TestCase):
         with self.database.session() as session:
             from pandrator.web.generation_audio_identity import plan_audio_identities
 
-            snapshot = dict(
-                session.get(GenerationRun, started["id"]).settings_snapshot_json or {}
-            )
+            snapshot = dict(session.get(GenerationRun, started["id"]).settings_snapshot_json or {})
             whole = plan_audio_identities(session, revision_id, snapshot)
         self.assertEqual(segment_ids, list(whole))
         for segment_id, identity in stored.items():
@@ -901,20 +879,14 @@ class GenerationMissingOnlyTests(unittest.TestCase):
         session_id, revision_id, segment_ids = self._create_case()
         self._seed_completed(session_id, segment_ids, self._override())
         self._back_to_ready([segment_ids[-1]])
-        started = self.generation.start(
-            session_id, run_override=self._override(), stale_only=True
-        )
-        self.assertEqual(
-            [segment_ids[-1]], self._job_payload(started["job_id"])["segment_ids"]
-        )
+        started = self.generation.start(session_id, run_override=self._override(), stale_only=True)
+        self.assertEqual([segment_ids[-1]], self._job_payload(started["job_id"])["segment_ids"])
         stored = self._stored_identities(started["id"])
         self.assertEqual([segment_ids[-1]], list(stored))
         with self.database.session() as session:
             from pandrator.web.generation_audio_identity import plan_audio_identities
 
-            snapshot = dict(
-                session.get(GenerationRun, started["id"]).settings_snapshot_json or {}
-            )
+            snapshot = dict(session.get(GenerationRun, started["id"]).settings_snapshot_json or {})
             whole = plan_audio_identities(session, revision_id, snapshot)
         self.assertEqual(segment_ids, list(whole))
         for segment_id, identity in stored.items():
@@ -984,9 +956,7 @@ class GenerationMissingOnlyTests(unittest.TestCase):
             missing = self.generation.preview_selection(
                 session_id, run_override=self._override(), missing_only=True
             )
-            full = self.generation.preview_selection(
-                session_id, run_override=self._override()
-            )
+            full = self.generation.preview_selection(session_id, run_override=self._override())
         self.assertEqual(0, missing["generate_count"])
         self.assertEqual(1, full["generate_count"])
         stale = self.generation.preview_selection(
@@ -1011,9 +981,7 @@ class GenerationMissingOnlyTests(unittest.TestCase):
                 for segment_id in segment_ids
             ],
         )
-        body = self.generation.preview_selection(
-            session_id, run_override=self._override()
-        )
+        body = self.generation.preview_selection(session_id, run_override=self._override())
         self.assertEqual(0, body["total_count"])
         self.assertEqual(0, body["generate_count"])
         self.assertIn("blocked_reason", body)
@@ -1053,9 +1021,7 @@ class GenerationMissingOnlyTests(unittest.TestCase):
             generation_run_id=full["id"],
             operation="regenerate",
         )
-        self.assertEqual(
-            segment_ids[:1], self._job_payload(targeted["job_id"])["segment_ids"]
-        )
+        self.assertEqual(segment_ids[:1], self._job_payload(targeted["job_id"])["segment_ids"])
 
     # --- central acceptance: worker executes only the edited block ---
 
@@ -1080,9 +1046,7 @@ class GenerationMissingOnlyTests(unittest.TestCase):
                 )
             }
             before_metadata = {
-                artifact_id: dict(
-                    session.get(Artifact, artifact_id).metadata_json or {}
-                )
+                artifact_id: dict(session.get(Artifact, artifact_id).metadata_json or {})
                 for artifact_id in before_artifacts.values()
             }
             old_take_ids = {
@@ -1132,9 +1096,7 @@ class GenerationMissingOnlyTests(unittest.TestCase):
             return AudioSegment.silent(duration=20)
 
         with (
-            patch.object(
-                self.handlers.tts_providers, "synthesize", side_effect=synthesize
-            ),
+            patch.object(self.handlers.tts_providers, "synthesize", side_effect=synthesize),
             patch.object(
                 self.handlers.tts_providers,
                 "synthesis_capabilities",
@@ -1156,9 +1118,7 @@ class GenerationMissingOnlyTests(unittest.TestCase):
         with self.database.session() as session:
             run_takes = list(
                 session.scalars(
-                    select(AudioTake).where(
-                        AudioTake.generation_run_id == started["id"]
-                    )
+                    select(AudioTake).where(AudioTake.generation_run_id == started["id"])
                 )
             )
             # Only the edited block was rendered; the run lists the others.
@@ -1169,12 +1129,14 @@ class GenerationMissingOnlyTests(unittest.TestCase):
             rendered = run_takes[0]
             self.assertEqual("completed", rendered.status)
             self.assertTrue(rendered.is_active)
-            listed = dict(session.execute(
-                select(
-                    generation_run_takes_table.c.block_id,
-                    generation_run_takes_table.c.take_id,
-                ).where(generation_run_takes_table.c.run_id == started["id"])
-            ).all())
+            listed = dict(
+                session.execute(
+                    select(
+                        generation_run_takes_table.c.block_id,
+                        generation_run_takes_table.c.take_id,
+                    ).where(generation_run_takes_table.c.run_id == started["id"])
+                ).all()
+            )
             # Preserved rows are the takes the blocks already had, listed.
             self.assertEqual(
                 {
@@ -1301,20 +1263,14 @@ class GenerationMissingOnlyTests(unittest.TestCase):
         sources = self._seed_completed(session_id, segment_ids[:-1], self._override())
         started = self._run_missing_only(session_id, segment_ids[:-1], [segment_ids[-1]])
         with self.database.session() as session:
-            self.assertEqual(
-                "completed", session.get(GenerationRun, started["id"]).status
-            )
+            self.assertEqual("completed", session.get(GenerationRun, started["id"]).status)
             own = list(
                 session.scalars(
-                    select(AudioTake).where(
-                        AudioTake.generation_run_id == started["id"]
-                    )
+                    select(AudioTake).where(AudioTake.generation_run_id == started["id"])
                 )
             )
             # Only the block it rendered has a take of the run.
-            self.assertEqual(
-                [segment_ids[-1]], [take.generation_segment_id for take in own]
-            )
+            self.assertEqual([segment_ids[-1]], [take.generation_segment_id for take in own])
             self.assertEqual(sorted(sources.items()), self._listed(started["id"]))
             # A kept block still holds the take it had, active and unchanged.
             for take_id in sources.values():
@@ -1409,9 +1365,7 @@ class GenerationMissingOnlyTests(unittest.TestCase):
                 {
                     take.generation_segment_id
                     for take in session.scalars(
-                        select(AudioTake).where(
-                            AudioTake.generation_segment_id == segment_ids[-1]
-                        )
+                        select(AudioTake).where(AudioTake.generation_segment_id == segment_ids[-1])
                     )
                 },
             )
@@ -1435,9 +1389,7 @@ class GenerationMissingOnlyTests(unittest.TestCase):
                     take.revision,
                 )
                 for take in session.scalars(
-                    select(AudioTake).where(
-                        AudioTake.generation_segment_id.in_(segment_ids[:-1])
-                    )
+                    select(AudioTake).where(AudioTake.generation_segment_id.in_(segment_ids[:-1]))
                 )
             )
 
@@ -1453,9 +1405,7 @@ class GenerationMissingOnlyTests(unittest.TestCase):
                     take.revision,
                 )
                 for take in session.scalars(
-                    select(AudioTake).where(
-                        AudioTake.generation_segment_id.in_(segment_ids[:-1])
-                    )
+                    select(AudioTake).where(AudioTake.generation_segment_id.in_(segment_ids[:-1]))
                 )
             )
             self.assertEqual(before, after)
@@ -1487,9 +1437,7 @@ class GenerationMissingOnlyTests(unittest.TestCase):
         with self.database.session() as session:
             self.assertEqual(
                 0,
-                session.scalar(
-                    select(func.count()).select_from(generation_run_takes_table)
-                ),
+                session.scalar(select(func.count()).select_from(generation_run_takes_table)),
             )
             self.assertEqual(
                 0,
@@ -1551,18 +1499,14 @@ class GenerationMissingOnlyTests(unittest.TestCase):
 
         session_id, ids = self._repaused_case()
         # Nothing is rendered yet, so the missing-only run names every block.
-        first = self.generation.start(
-            session_id, run_override=self._override(), missing_only=True
-        )
+        first = self.generation.start(session_id, run_override=self._override(), missing_only=True)
         self.assertEqual(ids, self._job_payload(first["job_id"])["segment_ids"])
         finished, _calls = self._render(first)
         self.assertEqual("completed", finished["status"])
         first_assembly, _pauses = self._assembled(session_id, first["id"])
         # Block 0 alone is missing again: the others keep the run's takes.
         self._back_to_ready([ids[0]])
-        second = self.generation.start(
-            session_id, run_override=self._override(), missing_only=True
-        )
+        second = self.generation.start(session_id, run_override=self._override(), missing_only=True)
         self.assertEqual([ids[0]], self._job_payload(second["job_id"])["segment_ids"])
         finished, _calls = self._render(second)
         self.assertEqual("completed", finished["status"])
@@ -1581,9 +1525,9 @@ class GenerationMissingOnlyTests(unittest.TestCase):
                 )
                 self.assertIsNotNone(match, run_id)
                 self.assertEqual(assembly_id, match.id)
-                resolved_settings = session.get(
-                    OutputAssembly, assembly_id
-                ).settings_json["resolved"]
+                resolved_settings = session.get(OutputAssembly, assembly_id).settings_json[
+                    "resolved"
+                ]
                 self.assertNotIn("speech_boundary_keys", resolved_settings)
 
     # --- a run frozen before every block kept its pause ---
@@ -1619,7 +1563,8 @@ class GenerationMissingOnlyTests(unittest.TestCase):
     def _assembled(self, session_id, run_id):
         """Assemble the run and return its assembly row and take silences."""
         queued = self.generation.create_assembly(
-            session_id, generation_run_id=run_id,
+            session_id,
+            generation_run_id=run_id,
             run_override={"output": {"format": "wav"}},
         )
         result = self.handlers.assemble_generation_output(
@@ -1733,6 +1678,7 @@ class GenerationMissingOnlyTests(unittest.TestCase):
             [400, 400],
             [item["assembly_silence_after_ms"] for item in listing["items"]],
         )
+
 
 if __name__ == "__main__":
     unittest.main()

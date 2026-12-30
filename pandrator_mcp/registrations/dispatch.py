@@ -239,9 +239,7 @@ def register_dispatch_batch_tools(
         idempotency_key: IdempotencyKey,
         lease_seconds: Annotated[int, Field(ge=30, le=3_600)] = 900,
         packet_format: Literal["standard", "compact"] = "compact",
-        known_manifest_hash: Annotated[
-            str | None, Field(pattern=r"^[a-f0-9]{64}$")
-        ] = None,
+        known_manifest_hash: Annotated[str | None, Field(pattern=r"^[a-f0-9]{64}$")] = None,
         response_mode: Literal["standard", "structured"] = "standard",
     ) -> dict[str, Any]:
         """Claim one canonical task packet; each cue and timing value appears once."""

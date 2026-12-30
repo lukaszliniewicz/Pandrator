@@ -99,8 +99,12 @@ def filter_segment_tts_override(
 
 
 def remapped_markup(
-    xml: str, segment_id: str, text: str, characters: list[dict],
-    *, _parsed_markup: ParsedMarkupMemo | None = None,
+    xml: str,
+    segment_id: str,
+    text: str,
+    characters: list[dict],
+    *,
+    _parsed_markup: ParsedMarkupMemo | None = None,
 ) -> ParsedSpeechMarkup:
     """Parse one block's markup under another ID, optionally through a memo.
 
@@ -119,9 +123,7 @@ def remapped_markup(
     memo = _parsed_markup
     if memo is not None:
         remembered = memo.get((xml, segment_id, text))
-        if remembered is not None and (
-            remembered[0] is characters or remembered[0] == characters
-        ):
+        if remembered is not None and (remembered[0] is characters or remembered[0] == characters):
             return remembered[1]
     # Validate before ElementTree touches the input (DTD/entity guards and bounds).
     match = re.search(r'<segment\s[^>]*\bid\s*=\s*["\']([^"\']+)', xml)
@@ -209,9 +211,7 @@ def lookup_cast_resolution(
     return deepcopy(dict(value))
 
 
-def segment_cast_snapshot(
-    frozen: Mapping[str, Any], segment_id: str
-) -> dict[str, Any]:
+def segment_cast_snapshot(frozen: Mapping[str, Any], segment_id: str) -> dict[str, Any]:
     """Copy snapshot metadata and select this segment's independent key map."""
     result = dict(frozen)
     segments = frozen.get("segments", {})
@@ -253,7 +253,8 @@ def validate_retained_cast_resolution(
     settings: dict,
     resolved: Mapping[str, Any],
     _service_config_cache=None,
-    *, _pending_proof: PendingSpeechProof | None = None,
+    *,
+    _pending_proof: PendingSpeechProof | None = None,
     _pending_revision_id: str | None = None,
     _proofs: set[tuple[Any, ...]] | None = None,
     _registry: TtsProviderRegistry | None = None,
@@ -291,9 +292,7 @@ def validate_retained_cast_resolution(
     from .speech_inputs import check_speech_input, speech_input_adapter
 
     pin = validate_speech_input_pin(result[PROJECT_SPEECH_INPUT_KEY])
-    retained_binding = normalize_speech_reference_binding(
-        result[PROJECT_SPEECH_BINDING_KEY]
-    )
+    retained_binding = normalize_speech_reference_binding(result[PROJECT_SPEECH_BINDING_KEY])
     for name in ("voice_id", "service", "model", "voice_description"):
         if result.get(name) != normalized.get(name):
             raise ValueError("Retained cast resolution changed its source selector.")
@@ -306,10 +305,7 @@ def validate_retained_cast_resolution(
     adapter, _registrations = speech_input_adapter(settings)
     capability = resolve_capabilities(settings, None, _service_config_cache)
     selected_model = str(
-        capability.get("model")
-        or settings.get("xtts_model")
-        or settings.get("model")
-        or ""
+        capability.get("model") or settings.get("xtts_model") or settings.get("model") or ""
     )
     if (
         normalized["voice_description"]
@@ -329,31 +325,32 @@ def validate_retained_cast_resolution(
         "model": retained_binding["model"],
         "voice_description": "",
     }
-    checked = resolve_binding(
-        session, pure_binding, settings, _service_config_cache, _registry
-    )
+    checked = resolve_binding(session, pure_binding, settings, _service_config_cache, _registry)
     if checked.get("voice") != alias:
         raise ValueError("Retained cast voice is incompatible with this selection.")
 
     input_key: tuple[Any, ...] | None = None
     if _proofs is not None:
         input_key = (
-            "input", session_id, _pending_revision_id,
-            canonical_json(pin), canonical_json(retained_binding),
+            "input",
+            session_id,
+            _pending_revision_id,
+            canonical_json(pin),
+            canonical_json(retained_binding),
         )
     if _proofs is None or input_key not in _proofs:
         project = session_project(session, session_id)
         owner = SpeechInputOwner(project.workspace_id, project.id, session_id)
-        if _pending_proof is None or not _pending_proof(session, owner, _pending_revision_id, pin, retained_binding):
+        if _pending_proof is None or not _pending_proof(
+            session, owner, _pending_revision_id, pin, retained_binding
+        ):
             check_speech_input(session, pin, owner=owner)
         if _proofs is not None and input_key is not None:
             _proofs.add(input_key)
     result[PROJECT_SPEECH_INPUT_KEY] = pin
     result[PROJECT_SPEECH_BINDING_KEY] = retained_binding
     result[PROJECT_SPEECH_SELECTOR_KEY] = _binding_key(normalized)
-    result["_recast_reference_fingerprint"] = (
-        [pin["content_hash"]] if pin is not None else []
-    )
+    result["_recast_reference_fingerprint"] = [pin["content_hash"]] if pin is not None else []
     return result
 
 
@@ -387,15 +384,24 @@ def saved_reference_gained_transcript(
     ):
         return False
     return _remembered(
-        proofs, ("library", owner, pin["content_hash"], binding["model"], canonical_json(selector)),
+        proofs,
+        ("library", owner, pin["content_hash"], binding["model"], canonical_json(selector)),
         lambda: _library_has_transcript(
-            session, owner, selector, settings, binding["model"], paths,
-            source_authorization_guard, _service_config_cache,
+            session,
+            owner,
+            selector,
+            settings,
+            binding["model"],
+            paths,
+            source_authorization_guard,
+            _service_config_cache,
         ),
     )
 
 
-def _remembered(proofs: set[tuple[Any, ...]], fact: tuple[Any, ...], ask: Callable[[], bool]) -> bool:
+def _remembered(
+    proofs: set[tuple[Any, ...]], fact: tuple[Any, ...], ask: Callable[[], bool]
+) -> bool:
     """Ask once per pass; both answers are remembered."""
     for answer in (True, False):
         if (*fact, answer) in proofs:
@@ -406,9 +412,16 @@ def _remembered(proofs: set[tuple[Any, ...]], fact: tuple[Any, ...], ask: Callab
 
 
 def carried_reference_gives_way(
-    session: Session, session_id: str, owner: SpeechInputOwner, slot_key: str | None,
-    selector: dict[str, Any], settings: dict[str, Any], binding: dict[str, str],
-    pin: dict[str, Any] | None, *, _service_config_cache: dict | None = None,
+    session: Session,
+    session_id: str,
+    owner: SpeechInputOwner,
+    slot_key: str | None,
+    selector: dict[str, Any],
+    settings: dict[str, Any],
+    binding: dict[str, str],
+    pin: dict[str, Any] | None,
+    *,
+    _service_config_cache: dict | None = None,
     _proofs: set[tuple[Any, ...]] | None = None,
 ) -> bool:
     """Whether an earlier run's copy its model refuses has something better to replace it.
@@ -423,8 +436,14 @@ def carried_reference_gives_way(
     )
 
     if saved_reference_gained_transcript(
-        session, owner, selector, settings, binding, pin,
-        _service_config_cache=_service_config_cache, _proofs=_proofs,
+        session,
+        owner,
+        selector,
+        settings,
+        binding,
+        pin,
+        _service_config_cache=_service_config_cache,
+        _proofs=_proofs,
     ):
         return True
     if slot_key is None or not saved_reference_is_refused(
@@ -432,7 +451,9 @@ def carried_reference_gives_way(
     ):
         return False
     stored = get_project_speech_reference(
-        session, session_id, slot_key,
+        session,
+        session_id,
+        slot_key,
         authorization_guard=lambda current: require_current_session_access(current, session_id),
     )
     return (
@@ -447,8 +468,12 @@ def carried_reference_gives_way(
 
 
 def saved_reference_is_refused(
-    session: Session, owner: SpeechInputOwner, settings: dict[str, Any],
-    binding: dict[str, str], pin: dict[str, Any] | None, _service_config_cache: dict | None = None,
+    session: Session,
+    owner: SpeechInputOwner,
+    settings: dict[str, Any],
+    binding: dict[str, str],
+    pin: dict[str, Any] | None,
+    _service_config_cache: dict | None = None,
     _proofs: set[tuple[Any, ...]] | None = None,
 ) -> bool:
     """Whether the model refuses this copy for want of a transcript, from rows alone."""
@@ -459,8 +484,10 @@ def saved_reference_is_refused(
     return _remembered(
         _proofs if _proofs is not None else set(),
         ("refused", owner, pin["artifact_id"], pin["content_hash"], binding["model"]),
-        lambda: _model_requires_transcript(settings, binding["model"], _service_config_cache)
-        and speech_input_lacks_transcript(session, pin, binding, owner=owner),
+        lambda: (
+            _model_requires_transcript(settings, binding["model"], _service_config_cache)
+            and speech_input_lacks_transcript(session, pin, binding, owner=owner)
+        ),
     )
 
 
@@ -476,9 +503,14 @@ def _model_requires_transcript(settings: dict[str, Any], model: str, cache: dict
 
 
 def _library_has_transcript(
-    session: Session, owner: SpeechInputOwner, selector: dict[str, Any],
-    settings: dict[str, Any], model: str, paths: DataPaths | None,
-    source_authorization_guard: Callable[[Session], None] | None, cache: dict | None,
+    session: Session,
+    owner: SpeechInputOwner,
+    selector: dict[str, Any],
+    settings: dict[str, Any],
+    model: str,
+    paths: DataPaths | None,
+    source_authorization_guard: Callable[[Session], None] | None,
+    cache: dict | None,
 ) -> bool:
     """Whether capturing this choice now would store a reviewed transcript."""
     if paths is None:
@@ -492,11 +524,19 @@ def _library_has_transcript(
                 source_authorization_guard(session)
             require_current_voice_library_read(session, owner.workspace_id)
             resolved = resolve_binding(
-                session, selector, selected, cache, workspace_id=owner.workspace_id,
+                session,
+                selector,
+                selected,
+                cache,
+                workspace_id=owner.workspace_id,
             )
             selected["voice"] = selected["speaker"] = resolved["voice"]
             capture = capture_speech_input(
-                session, paths, selected, owner=owner, voice_id=selector.get("voice_id"),
+                session,
+                paths,
+                selected,
+                owner=owner,
+                voice_id=selector.get("voice_id"),
             )
         if capture.envelope_json is None or not json.loads(capture.envelope_json)["reference_text"]:
             return False
@@ -549,19 +589,22 @@ def resolve_project_cast_binding(
     normalized = _normalized_voice_binding(binding)
     if normalized["voice_description"]:
         return None
-    actual_service = str(
-        settings.get("service") or settings.get("tts_service") or service
-    )
+    actual_service = str(settings.get("service") or settings.get("tts_service") or service)
     registration_services = {
         normalize_service_id(service),
         normalize_service_id(actual_service),
     }
     registration_services.update(linked_services)
     requested_service = normalized.get("service")
-    if requested_service and requested_service.casefold() not in {
-        service.casefold(),
-        actual_service.casefold(),
-    } and normalize_service_id(requested_service) not in registration_services:
+    if (
+        requested_service
+        and requested_service.casefold()
+        not in {
+            service.casefold(),
+            actual_service.casefold(),
+        }
+        and normalize_service_id(requested_service) not in registration_services
+    ):
         return None
     normalized_slot = normalize_speech_reference_slot(slot_key)
     if not (normalized_slot.startswith("cast:") or normalized_slot.startswith("segment:")):
@@ -581,7 +624,10 @@ def resolve_project_cast_binding(
 
     if _saved_references is None:
         stored = get_project_speech_reference(
-            session, session_id, normalized_slot, authorization_guard=guard,
+            session,
+            session_id,
+            normalized_slot,
+            authorization_guard=guard,
         )
     else:
         from .speech_input_contracts import SpeechInputOwner
@@ -589,9 +635,8 @@ def resolve_project_cast_binding(
         stored = _saved_references.get(normalized_slot)
         if stored is not None:
             project = session_project(session, session_id)
-            if (
-                stored.slot_key != normalized_slot
-                or stored.owner != SpeechInputOwner(project.workspace_id, project.id, session_id)
+            if stored.slot_key != normalized_slot or stored.owner != SpeechInputOwner(
+                project.workspace_id, project.id, session_id
             ):
                 raise ValueError("The saved segment voice does not belong to this project.")
     if stored is None:
@@ -601,10 +646,7 @@ def resolve_project_cast_binding(
         return None
     retained_binding = normalize_speech_reference_binding(stored.binding)
     selected_model = str(
-        capability.get("model")
-        or settings.get("xtts_model")
-        or settings.get("model")
-        or ""
+        capability.get("model") or settings.get("xtts_model") or settings.get("model") or ""
     )
     if (
         retained_binding["adapter"] != adapter
@@ -614,8 +656,14 @@ def resolve_project_cast_binding(
     ):
         return None
     if saved_reference_gained_transcript(
-        session, stored.owner, normalized, settings, retained_binding, stored.pin,
-        _service_config_cache=_service_config_cache, _proofs=_proofs,
+        session,
+        stored.owner,
+        normalized,
+        settings,
+        retained_binding,
+        stored.pin,
+        _service_config_cache=_service_config_cache,
+        _proofs=_proofs,
     ):
         # Nothing can be voiced from this copy, so the choice counts as unsaved:
         # a run captures its own, and saving the cast replaces it.
@@ -644,36 +692,41 @@ def resolve_project_cast_binding(
 
 
 def resolve_binding(
-    session, binding: dict, settings: dict, _service_config_cache=None, _registry=None,
-    *, workspace_id: str | None = None,
+    session,
+    binding: dict,
+    settings: dict,
+    _service_config_cache=None,
+    _registry=None,
+    *,
+    workspace_id: str | None = None,
 ) -> dict:
     """Resolve a managed reference once; never treat a character name as a voice."""
     binding = VoiceBinding.model_validate(binding).model_dump(mode="json")
     registry = _registry if _registry is not None else TtsProviderRegistry()
     service = registry.service_id_for_settings(settings)
     requested_service = binding.get("service")
-    actual_service = str(
-        settings.get("service") or settings.get("tts_service") or service
-    )
+    actual_service = str(settings.get("service") or settings.get("tts_service") or service)
     registration_services = {normalize_service_id(service), normalize_service_id(actual_service)}
     if service == "audio_cpp":
         from .speech_inputs import speech_input_adapter
 
         _adapter, linked_services = speech_input_adapter(settings)
         registration_services.update(linked_services)
-    if requested_service and requested_service.casefold() not in {
-        service.casefold(),
-        actual_service.casefold(),
-    } and normalize_service_id(requested_service) not in registration_services:
+    if (
+        requested_service
+        and requested_service.casefold()
+        not in {
+            service.casefold(),
+            actual_service.casefold(),
+        }
+        and normalize_service_id(requested_service) not in registration_services
+    ):
         raise ValueError(
             f"Cast voice is assigned to {requested_service}; this run uses {actual_service}. Reassign the cast for the selected service."
         )
     capability = resolve_capabilities(settings, None, _service_config_cache)
     model = str(
-        capability.get("model")
-        or settings.get("xtts_model")
-        or settings.get("model")
-        or ""
+        capability.get("model") or settings.get("xtts_model") or settings.get("model") or ""
     )
     if binding.get("model") and model and binding["model"] != model:
         raise ValueError(
@@ -691,6 +744,7 @@ def resolve_binding(
         )
     if service == "audio_cpp" and capability.get("voice_mode") == "prebuilt" and voice_name:
         from pandrator.logic.tts_handler import get_service_config
+
         config = get_service_config(settings, service, _service_config_cache) or {}
         catalogues = cast(Mapping[str, list[str]], config.get("voice_catalogues") or {})
         allowed = catalogues.get(model) or []
@@ -699,9 +753,12 @@ def resolve_binding(
     if managed_id:
         workspace = voice_creation_workspace(session, workspace_id=workspace_id)
         require_current_voice_library_read(session, workspace.id)
-        voice = session.scalar(select(m.Voice).where(
-            m.Voice.id == managed_id, m.Voice.workspace_id == workspace.id,
-        ))
+        voice = session.scalar(
+            select(m.Voice).where(
+                m.Voice.id == managed_id,
+                m.Voice.workspace_id == workspace.id,
+            )
+        )
         if voice is None:
             raise ValueError(f"Managed cast voice no longer exists: {managed_id}")
         voice_workspace(session, voice, workspace_id=workspace.id)
@@ -709,8 +766,7 @@ def resolve_binding(
         registrations = [
             (key, value)
             for key, value in providers.items()
-            if isinstance(value, dict)
-            and normalize_service_id(key) in registration_services
+            if isinstance(value, dict) and normalize_service_id(key) in registration_services
         ]
         ready = next(
             (value for _, value in registrations if value.get("status") == "ready"),
@@ -720,19 +776,13 @@ def resolve_binding(
             raise ValueError(
                 f"Publish or link '{voice.name}' to {actual_service} before casting it."
             )
-        if service in {"gemini", "vertex_ai"} and ready.get(
-            "resource_kind"
-        ) == "designed_voice":
+        if service in {"gemini", "vertex_ai"} and ready.get("resource_kind") == "designed_voice":
             from pandrator.logic import google_tts_audio, tts_handler
             from pandrator.logic.google_voice_scope import google_voice_scope
 
-            normalized_model = tts_handler._normalize_model_for_provider(
-                model, service
-            )
+            normalized_model = tts_handler._normalize_model_for_provider(model, service)
             if normalized_model not in google_tts_audio.STRUCTURED_TTS_MODELS:
-                raise ValueError(
-                    "Designed Google voices require Gemini 3.8 TTS."
-                )
+                raise ValueError("Designed Google voices require Gemini 3.8 TTS.")
             service_config = tts_handler.get_service_config(
                 settings, service, _service_config_cache
             )
@@ -751,21 +801,15 @@ def resolve_binding(
                 ) from None
             saved_scope = str(ready.get("scope_fingerprint") or "").strip()
             if not saved_scope:
-                raise ValueError(
-                    "Designed Google voice registration is missing its saved scope."
-                )
+                raise ValueError("Designed Google voice registration is missing its saved scope.")
             if scope["fingerprint"] != saved_scope:
                 raise ValueError(
                     "Google voice credentials or project changed since this voice was designed."
                 )
-        voice_name = str(
-            ready.get("provider_voice_id") or ready.get("voice_id") or voice.name
-        )
+        voice_name = str(ready.get("provider_voice_id") or ready.get("voice_id") or voice.name)
     # Voice-design models have a stable voice-description channel; other models
     # must not turn a voice identity description into a local emotion.
-    if binding.get("voice_description") and not capability.get(
-        "voice_design"
-    ):
+    if binding.get("voice_description") and not capability.get("voice_design"):
         raise ValueError(
             "A cast voice description requires a voice-design model. Choose a provider voice or managed reference for this model."
         )
@@ -784,9 +828,7 @@ def apply_resolved_binding(
     result = dict(settings)
     if not binding:
         return result
-    key = cast_resolution_key(
-        binding, slot_key, schema_version=schema_version
-    )
+    key = cast_resolution_key(binding, slot_key, schema_version=schema_version)
     if not isinstance(resolutions, Mapping):
         raise ValueError("Invalid frozen cast resolution map.")
     resolved_value = resolutions.get(key)
@@ -807,15 +849,10 @@ def apply_resolved_binding(
         if resolved.get(PROJECT_SPEECH_SELECTOR_KEY) != _binding_key(normalized):
             raise ValueError("Retained cast resolution belongs to another cast selector.")
         pin = validate_speech_input_pin(resolved[PROJECT_SPEECH_INPUT_KEY])
-        retained_binding = normalize_speech_reference_binding(
-            resolved[PROJECT_SPEECH_BINDING_KEY]
-        )
+        retained_binding = normalize_speech_reference_binding(resolved[PROJECT_SPEECH_BINDING_KEY])
         capability = resolve_capabilities(settings, None, _service_config_cache)
         selected_model = str(
-            capability.get("model")
-            or settings.get("xtts_model")
-            or settings.get("model")
-            or ""
+            capability.get("model") or settings.get("xtts_model") or settings.get("model") or ""
         )
         if selected_model != retained_binding["model"]:
             raise ValueError("Retained cast resolution is incompatible with this model.")
@@ -844,9 +881,14 @@ def apply_resolved_binding(
         result[PROJECT_SPEECH_INPUT_KEY] = resolved[PROJECT_SPEECH_INPUT_KEY]
         result[PROJECT_SPEECH_BINDING_KEY] = retained_binding
         result[PROJECT_SPEECH_SELECTOR_KEY] = resolved[PROJECT_SPEECH_SELECTOR_KEY]
-        if validate_speech_source_reference(
-            resolved.get(PROJECT_SPEECH_SOURCE_KEY), resolved[PROJECT_SPEECH_INPUT_KEY], retained_binding,
-        ) is not None:
+        if (
+            validate_speech_source_reference(
+                resolved.get(PROJECT_SPEECH_SOURCE_KEY),
+                resolved[PROJECT_SPEECH_INPUT_KEY],
+                retained_binding,
+            )
+            is not None
+        ):
             result[PROJECT_SPEECH_SOURCE_KEY] = deepcopy(resolved[PROJECT_SPEECH_SOURCE_KEY])
     if resolved.get("voice"):
         result["voice"] = result["speaker"] = resolved["voice"]
@@ -857,14 +899,10 @@ def apply_resolved_binding(
         result["_cast_voice_id"] = resolved["voice_id"]
     if resolved.get("voice_description"):
         general = str(
-            result.get("generation_prompt")
-            or result.get("openai_audio_instructions")
-            or ""
+            result.get("generation_prompt") or result.get("openai_audio_instructions") or ""
         ).strip()
         description = resolved["voice_description"]
-        combined = "\n".join(
-            dict.fromkeys(part for part in (description, general) if part)
-        )
+        combined = "\n".join(dict.fromkeys(part for part in (description, general) if part))
         result["generation_prompt"] = combined
         result["openai_audio_instructions"] = combined
     if retained_binding is not None:
@@ -875,27 +913,37 @@ def apply_resolved_binding(
     return result
 
 
-def segment_voice_binding(segment: m.GenerationSegment, snapshot: dict | None = None) -> dict | None:
+def segment_voice_binding(
+    segment: m.GenerationSegment, snapshot: dict | None = None
+) -> dict | None:
     """An alternate take's voice wins over the persistent block assignment."""
     alternate = filter_segment_tts_override(
-        (snapshot or {}).get("tts"), ((snapshot or {}).get("selected_segment_override") or {}).get("tts"),
+        (snapshot or {}).get("tts"),
+        ((snapshot or {}).get("selected_segment_override") or {}).get("tts"),
     )
     managed_id = str(alternate.get("voice_id") or "").strip()
     voice = str(alternate.get("voice") or "").strip() or str(alternate.get("speaker") or "").strip()
     if managed_id or voice:
-        return VoiceBinding.model_validate({"voice_id": managed_id or None, "voice": voice}).model_dump(
-            mode="json", exclude_defaults=True, exclude_none=True)
+        return VoiceBinding.model_validate(
+            {"voice_id": managed_id or None, "voice": voice}
+        ).model_dump(mode="json", exclude_defaults=True, exclude_none=True)
     if segment.voice_id:
         return VoiceBinding.model_validate({"voice_id": segment.voice_id}).model_dump(
-            mode="json", exclude_defaults=True, exclude_none=True)
+            mode="json", exclude_defaults=True, exclude_none=True
+        )
     if segment.voice:
         return VoiceBinding.model_validate({"voice": segment.voice}).model_dump(
-            mode="json", exclude_defaults=True, exclude_none=True)
+            mode="json", exclude_defaults=True, exclude_none=True
+        )
     return None
 
 
 def apply_segment_voice(
-    settings: dict, snapshot: dict, segment_id: str, *, _service_config_cache=None,
+    settings: dict,
+    snapshot: dict,
+    segment_id: str,
+    *,
+    _service_config_cache=None,
 ) -> dict:
     from .generation_rendering import is_strict_single_voice
 
@@ -934,7 +982,10 @@ def apply_segment_voice(
 
 
 def freeze_cast_snapshot(
-    session, revision_id: str, snapshot: dict, settings: dict,
+    session,
+    revision_id: str,
+    snapshot: dict,
+    settings: dict,
     _service_config_cache=None,
     *,
     _settings_copy=None,
@@ -988,7 +1039,9 @@ def freeze_cast_snapshot(
 
     segment_references = _segment_references or {}
     if _segment_references is None and uses_segment_speech_references(settings):
-        segment_references = SegmentSpeechReferenceIndex(session).for_revision(plan.session_id, revision_id)
+        segment_references = SegmentSpeechReferenceIndex(session).for_revision(
+            plan.session_id, revision_id
+        )
     entries, resolutions = {}, {}
     current_resolutions: dict[str, dict[str, Any]] = {}
     live_resolutions: dict[str, dict[str, Any]] = {}
@@ -1013,8 +1066,10 @@ def freeze_cast_snapshot(
         raise_if_abandoned()
         carried_entry = None
         if _carried_snapshot is not None:
-            if (cast_snapshot_version(_carried_snapshot) != 2
-                    or _carried_snapshot.get("plan_revision_id") != revision_id):
+            if (
+                cast_snapshot_version(_carried_snapshot) != 2
+                or _carried_snapshot.get("plan_revision_id") != revision_id
+            ):
                 raise ValueError("Carried cast snapshot belongs to another revision.")
             carried_entry = (_carried_snapshot.get("segments") or {}).get(segment.id)
             if carried_entry is None:
@@ -1022,14 +1077,17 @@ def freeze_cast_snapshot(
                     raise ValueError("Carried cast text changed after freezing.")
                 # The source run did not freeze this block. Nothing of it is
                 # carried: the block is frozen as the cast and the plan are now.
-            elif carried_entry.get("text_hash") != content_hash(segment.optimized_text or segment.text):
+            elif carried_entry.get("text_hash") != content_hash(
+                segment.optimized_text or segment.text
+            ):
                 raise ValueError("Carried cast text changed after freezing.")
         scoped_controls: Any
         if carried_entry is not None:
             assert _carried_snapshot is not None
             scoped_controls = deepcopy(carried_entry.get("controls", _carried_snapshot["controls"]))
             scoped_controls["_retained_cast_resolutions"] = segment_cast_snapshot(
-                _carried_snapshot, segment.id,
+                _carried_snapshot,
+                segment.id,
             )["resolved_bindings"]
         elif controls_by_segment is not None and segment.id in controls_by_segment:
             scoped_controls = deepcopy(controls_by_segment[segment.id])
@@ -1037,21 +1095,26 @@ def freeze_cast_snapshot(
             scoped_controls = dict(shared_controls)
         text = segment.optimized_text or segment.text
         record = (performance.get(segment.id) or {}).get("annotation") or {}
-        xml = record.get("_speech_xml") or (segment.speech_plan_json or {}).get(
-            "speech_xml"
-        )
+        xml = record.get("_speech_xml") or (segment.speech_plan_json or {}).get("speech_xml")
         if carried_entry is not None:
             xml = carried_entry.get("speech_xml")
         if xml:
             xml = remapped_markup(
-                xml, segment.id, text, scoped_controls["characters"],
+                xml,
+                segment.id,
+                text,
+                scoped_controls["characters"],
                 _parsed_markup=_parsed_markup,
             ).xml
         voice_binding = segment_voice_binding(segment, snapshot)
         if carried_entry is not None:
             voice_binding = deepcopy(carried_entry.get("voice_binding"))
         saved_segment = segment_references.get(f"segment:{segment.id}")
-        if saved_segment is not None and carried_entry is None and not has_selected_voice_override(snapshot):
+        if (
+            saved_segment is not None
+            and carried_entry is None
+            and not has_selected_voice_override(snapshot)
+        ):
             if (
                 saved_segment.slot_key != f"segment:{segment.id}"
                 or saved_segment.owner.session_id != plan.session_id
@@ -1063,12 +1126,18 @@ def freeze_cast_snapshot(
         entry = {
             "text_hash": content_hash(text),
             "speech_xml": xml,
-            "source_speaker": carried_entry.get("source_speaker") if carried_entry is not None else segment.speaker,
-            "subtitle_timed": carried_entry.get("subtitle_timed", False) if carried_entry is not None else segment.node_kind == "subtitle_cue",
+            "source_speaker": carried_entry.get("source_speaker")
+            if carried_entry is not None
+            else segment.speaker,
+            "subtitle_timed": carried_entry.get("subtitle_timed", False)
+            if carried_entry is not None
+            else segment.node_kind == "subtitle_cue",
             "voice_binding": voice_binding,
         }
         entries[segment.id] = entry
-        if carried_entry is not None or (controls_by_segment is not None and segment.id in controls_by_segment):
+        if carried_entry is not None or (
+            controls_by_segment is not None and segment.id in controls_by_segment
+        ):
             stored_controls = deepcopy(scoped_controls)
             stored_controls.pop("_retained_cast_resolutions", None)
             entry["controls"] = stored_controls
@@ -1099,7 +1168,9 @@ def freeze_cast_snapshot(
             _carries_retained_resolutions=carries_retained_resolutions,
             _carried_resolutions=carried_resolutions,
             _scoped_resolution_conflict=scoped_resolution_conflict,
-            _scoped_controls=scoped_controls, _entry=entry, _requested=requested,
+            _scoped_controls=scoped_controls,
+            _entry=entry,
+            _requested=requested,
         ):
             nonlocal reference_index, reference_index_denied
             if not binding and _root_binding is not None:
@@ -1139,17 +1210,24 @@ def freeze_cast_snapshot(
                             _registry=registry,
                         )
                         use_carried = not carried_reference_gives_way(
-                            session, plan.session_id, speech_owner, slot_key,
+                            session,
+                            plan.session_id,
+                            speech_owner,
+                            slot_key,
                             _normalized_voice_binding(binding),
-                            part_settings, resolved[PROJECT_SPEECH_BINDING_KEY],
+                            part_settings,
+                            resolved[PROJECT_SPEECH_BINDING_KEY],
                             resolved[PROJECT_SPEECH_INPUT_KEY],
-                            _service_config_cache=_service_config_cache, _proofs=proofs,
+                            _service_config_cache=_service_config_cache,
+                            _proofs=proofs,
                         )
                 if not use_carried:
                     resolved = None
                     current = current_resolutions.get(key)
                     metadata_only = (
-                        current is not None and _requested and _missing_selection is not None
+                        current is not None
+                        and _requested
+                        and _missing_selection is not None
                         and not _retained_binding_markers(current)
                     )
                     if current is not None and not metadata_only:
@@ -1179,34 +1257,62 @@ def freeze_cast_snapshot(
                             selected = dict(part_settings)
                             for name in _VOICE_IDENTITY_KEYS:
                                 selected.pop(name, None)
-                            selected.update(voice=normalized["voice"], speaker=normalized["voice"],
-                                            voice_id=normalized["voice_id"])
+                            selected.update(
+                                voice=normalized["voice"],
+                                speaker=normalized["voice"],
+                                voice_id=normalized["voice_id"],
+                            )
                             from .speech_inputs import speech_input_adapter
 
-                            eligible = retained_speech_selection(selected,
+                            eligible = retained_speech_selection(
+                                selected,
                                 speech_input_adapter(selected)[0],
-                                resolve_capabilities(selected, None, _service_config_cache))
-                            fresh = (_missing_selection(session, normalized, eligible[1])
-                                     if eligible is not None and not normalized["voice_description"] else None)
+                                resolve_capabilities(selected, None, _service_config_cache),
+                            )
+                            fresh = (
+                                _missing_selection(session, normalized, eligible[1])
+                                if eligible is not None and not normalized["voice_description"]
+                                else None
+                            )
                             if fresh is not None:
                                 assert eligible is not None
                                 if not isinstance(fresh, PreparedSpeechSelection):
                                     raise ValueError("Invalid prepared cast selection.")
                                 retained_binding = normalize_speech_reference_binding(fresh.binding)
                                 pin = validate_speech_input_pin(fresh.pin)
-                                if (fresh.selector_json != canonical_json(normalized)
-                                        or retained_binding["adapter"] != "audio_cpp"
-                                        or retained_binding["model"] != eligible[1]["model"]
-                                        or (not normalized["voice_id"] and retained_binding["voice"] != normalized["voice"])):
-                                    raise ValueError("Prepared cast selection disagrees with its selector.")
+                                if (
+                                    fresh.selector_json != canonical_json(normalized)
+                                    or retained_binding["adapter"] != "audio_cpp"
+                                    or retained_binding["model"] != eligible[1]["model"]
+                                    or (
+                                        not normalized["voice_id"]
+                                        and retained_binding["voice"] != normalized["voice"]
+                                    )
+                                ):
+                                    raise ValueError(
+                                        "Prepared cast selection disagrees with its selector."
+                                    )
                                 # This new pin has no DB graph until final publication.
-                                resolve_binding(session, {**normalized, "voice_id": None,
-                                    "voice": retained_binding["voice"]}, selected, _service_config_cache)
-                                resolved = {**normalized, "voice": retained_binding["voice"],
+                                resolve_binding(
+                                    session,
+                                    {
+                                        **normalized,
+                                        "voice_id": None,
+                                        "voice": retained_binding["voice"],
+                                    },
+                                    selected,
+                                    _service_config_cache,
+                                )
+                                resolved = {
+                                    **normalized,
+                                    "voice": retained_binding["voice"],
                                     PROJECT_SPEECH_INPUT_KEY: pin,
                                     PROJECT_SPEECH_BINDING_KEY: retained_binding,
                                     PROJECT_SPEECH_SELECTOR_KEY: _binding_key(normalized),
-                                    "_recast_reference_fingerprint": [pin["content_hash"]] if pin else []}
+                                    "_recast_reference_fingerprint": [pin["content_hash"]]
+                                    if pin
+                                    else [],
+                                }
                                 if fresh.source is not None:
                                     resolved[PROJECT_SPEECH_SOURCE_KEY] = fresh.source
                         if resolved is None:
@@ -1259,8 +1365,9 @@ def freeze_cast_snapshot(
                 if existing is None:
                     resolutions[key] = deepcopy(resolved)
                 elif existing != resolved:
-                    if (not _retained_binding_markers(existing)
-                            and _retained_binding_markers(resolved)):
+                    if not _retained_binding_markers(existing) and _retained_binding_markers(
+                        resolved
+                    ):
                         # A requested choice upgrades earlier ordinary metadata
                         # for this exact shared selector to its one retained graph.
                         resolutions[key] = deepcopy(resolved)
@@ -1302,9 +1409,7 @@ def freeze_cast_snapshot(
             # Whole-plan identities still need ordinary metadata for untouched
             # takes. An unavailable unrequested choice stays fail-closed.
 
-        if scoped_resolutions and (
-            carries_retained_resolutions or scoped_resolution_conflict[0]
-        ):
+        if scoped_resolutions and (carries_retained_resolutions or scoped_resolution_conflict[0]):
             # An entry map is complete for this segment's selectors and takes
             # precedence over the shared outer map when reading the snapshot.
             entry["resolved_bindings"] = deepcopy(scoped_resolutions)
@@ -1324,9 +1429,14 @@ def freeze_cast_snapshot(
 
 
 def segment_render_parts(
-    settings: dict, snapshot: dict, segment_id: str, text: str,
-    *, _settings_copy=None,
-    _validate_binding: Callable[[dict[str, Any], dict[str, Any], dict[str, Any]], None] | None = None,
+    settings: dict,
+    snapshot: dict,
+    segment_id: str,
+    text: str,
+    *,
+    _settings_copy=None,
+    _validate_binding: Callable[[dict[str, Any], dict[str, Any], dict[str, Any]], None]
+    | None = None,
     _service_config_cache=None,
     _read_only_controls: bool = False,
     _validated_controls: dict[str, tuple[object, Any]] | None = None,
@@ -1337,9 +1447,7 @@ def segment_render_parts(
     frozen = snapshot.get("generation_control_snapshot") or {}
     if not frozen:
         if settings.get("casting_enabled"):
-            raise ValueError(
-                "Casting requires a frozen character/cast snapshot. Start a new run."
-            )
+            raise ValueError("Casting requires a frozen character/cast snapshot. Start a new run.")
         return build_render_parts(text, settings, _settings_copy=_settings_copy)
     version = cast_snapshot_version(frozen)
     segments = frozen.get("segments") or {}
@@ -1350,13 +1458,9 @@ def segment_render_parts(
         if outside_frozen_scope(frozen, segment_id):
             # Absence in a scoped freeze is not a change: say which it is.
             raise ValueError(OUTSIDE_FROZEN_SCOPE)
-        raise ValueError(
-            "Spoken text changed after the cast was frozen. Review a new speech plan."
-        )
+        raise ValueError("Spoken text changed after the cast was frozen. Review a new speech plan.")
     if entry.get("text_hash") != content_hash(text):
-        raise ValueError(
-            "Spoken text changed after the cast was frozen. Review a new speech plan."
-        )
+        raise ValueError("Spoken text changed after the cast was frozen. Review a new speech plan.")
     selected = segment_cast_snapshot(frozen, segment_id)
     settings = dict(settings)
     controls = entry.get("controls", frozen["controls"])
@@ -1365,7 +1469,8 @@ def segment_render_parts(
     apply_base_voice_settings(settings, controls)
     audio = snapshot.get("audio") or {}
     settings["in_segment_voice_change_silence_ms"] = int(
-        audio.get("in_segment_voice_change_silence_ms", audio.get("voice_change_silence_ms", 0)) or 0
+        audio.get("in_segment_voice_change_silence_ms", audio.get("voice_change_silence_ms", 0))
+        or 0
     )
     settings["_subtitle_timed"] = bool(entry.get("subtitle_timed"))
     if version == 1:
@@ -1389,15 +1494,21 @@ def segment_render_parts(
             _validated_controls=_validated_controls,
             _parsed_markup=_parsed_markup,
         )
+
     def apply_at_slot(binding, base, slot_key):
         if binding is not None and _validate_binding is not None:
             resolved = lookup_cast_resolution(selected, binding, slot_key)
             if resolved is None:
                 raise ValueError("The cast assignment is absent from this run snapshot.")
             _validate_binding(binding, base, resolved)
-        return apply_resolved_binding(binding, base, selected["resolved_bindings"],
-            slot_key=slot_key, schema_version=2,
-            _service_config_cache=_service_config_cache)
+        return apply_resolved_binding(
+            binding,
+            base,
+            selected["resolved_bindings"],
+            slot_key=slot_key,
+            schema_version=2,
+            _service_config_cache=_service_config_cache,
+        )
 
     return build_render_parts(
         text,
@@ -1443,7 +1554,11 @@ def preview_render_parts(
     def apply_at_slot(binding, base, slot_key):
         if not binding:
             return apply_resolved_binding(
-                binding, base, resolutions, slot_key=slot_key, schema_version=2,
+                binding,
+                base,
+                resolutions,
+                slot_key=slot_key,
+                schema_version=2,
                 _service_config_cache=service_config_cache,
             )
         key = cast_resolution_key(binding, slot_key, schema_version=2)
@@ -1485,7 +1600,10 @@ def preview_render_parts(
 
     segment = session.scalar(
         select(m.GenerationSegment)
-        .join(m.GenerationPlanRevision, m.GenerationPlanRevision.id == m.GenerationSegment.plan_revision_id)
+        .join(
+            m.GenerationPlanRevision,
+            m.GenerationPlanRevision.id == m.GenerationSegment.plan_revision_id,
+        )
         .join(m.GenerationPlan, m.GenerationPlan.id == m.GenerationPlanRevision.plan_id)
         .where(m.GenerationSegment.id == segment_id, m.GenerationPlan.session_id == session_id)
     )
@@ -1499,7 +1617,9 @@ def preview_render_parts(
         from .project_speech_references import get_project_speech_reference
 
         saved = get_project_speech_reference(
-            session, session_id, f"segment:{segment_id}",
+            session,
+            session_id,
+            f"segment:{segment_id}",
             authorization_guard=lambda current: require_current_session_access(current, session_id),
         )
         segment_references = {saved.slot_key: saved} if saved is not None else {}

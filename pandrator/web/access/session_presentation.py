@@ -32,21 +32,30 @@ def session_access_payloads(
     actor = context.actor
     statement = (
         select(
-            SessionRecord.id, Workspace.id.label("workspace_id"),
-            Workspace.name, Workspace.kind, Workspace.personal_owner_user_id,
+            SessionRecord.id,
+            Workspace.id.label("workspace_id"),
+            Workspace.name,
+            Workspace.kind,
+            Workspace.personal_owner_user_id,
             WorkspaceMembership.role.label("workspace_role"),
             ProjectMembership.role.label("project_role"),
         )
         .join(Project, Project.id == SessionRecord.project_id)
         .join(Workspace, Workspace.id == Project.workspace_id)
-        .outerjoin(WorkspaceMembership, and_(
-            WorkspaceMembership.workspace_id == Workspace.id,
-            WorkspaceMembership.user_id == actor.user_id,
-        ))
-        .outerjoin(ProjectMembership, and_(
-            ProjectMembership.project_id == Project.id,
-            ProjectMembership.user_id == actor.user_id,
-        ))
+        .outerjoin(
+            WorkspaceMembership,
+            and_(
+                WorkspaceMembership.workspace_id == Workspace.id,
+                WorkspaceMembership.user_id == actor.user_id,
+            ),
+        )
+        .outerjoin(
+            ProjectMembership,
+            and_(
+                ProjectMembership.project_id == Project.id,
+                ProjectMembership.user_id == actor.user_id,
+            ),
+        )
         .where(SessionRecord.id.in_(session_ids), Workspace.state == "active")
     )
     result: dict[str, dict[str, Any]] = {}
@@ -58,13 +67,22 @@ def session_access_payloads(
             role = None
         actions = (
             WORKSPACE_ROLE_ACTIONS.get(role, frozenset())
-            if role is not None else PROJECT_ROLE_ACTIONS.get(row.project_role, frozenset())
+            if role is not None
+            else PROJECT_ROLE_ACTIONS.get(row.project_role, frozenset())
         )
         result[row.id] = {
             "workspace_id": row.workspace_id,
             # A project-only viewer cannot enumerate the private workspace name.
             "workspace_name": row.name if role is not None else None,
-            "workspace_role": ("owner" if row.kind == "personal" and role == "owner" else "manager" if role in {"admin", "owner"} else role),
-            "allowed_actions": sorted(action.value for action in actions if ACTION_SCOPES[action] <= actor.scopes),
+            "workspace_role": (
+                "owner"
+                if row.kind == "personal" and role == "owner"
+                else "manager"
+                if role in {"admin", "owner"}
+                else role
+            ),
+            "allowed_actions": sorted(
+                action.value for action in actions if ACTION_SCOPES[action] <= actor.scopes
+            ),
         }
     return result

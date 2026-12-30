@@ -35,10 +35,15 @@ def register_repair_batch_routes(app, context) -> None:
         try:
             paging_args = paging()
             summary = paging_args.pop("summary_flags")
-            return jsonify(grouped_revision_history(
-                services.database, session_id, **paging_args,
-                include_audio_reuse=not summary, include_undo_eligibility=not summary,
-            ))
+            return jsonify(
+                grouped_revision_history(
+                    services.database,
+                    session_id,
+                    **paging_args,
+                    include_audio_reuse=not summary,
+                    include_undo_eligibility=not summary,
+                )
+            )
         except KeyError:
             return guards.error_response("not_found", "Project not found.", 404)
         except ValueError as error:
@@ -50,7 +55,9 @@ def register_repair_batch_routes(app, context) -> None:
         try:
             paging_args = paging()
             paging_args.pop("summary_flags", None)  # Detail is always authoritative full.
-            return jsonify(repair_batch_detail(services.database, session_id, batch_id, **paging_args))
+            return jsonify(
+                repair_batch_detail(services.database, session_id, batch_id, **paging_args)
+            )
         except KeyError:
             return guards.error_response("not_found", "Project or repair batch not found.", 404)
         except ValueError as error:
@@ -71,9 +78,15 @@ def register_repair_batch_routes(app, context) -> None:
         try:
             with services.database.immediate_session() as session:
                 reservation = services.idempotency.begin(
-                    session, principal=guards.principal(), operation_id="undoSpeechPlanRepairBatch",
+                    session,
+                    principal=guards.principal(),
+                    operation_id="undoSpeechPlanRepairBatch",
                     idempotency_key=key,
-                    payload={"session_id": session_id, "batch_id": batch_id, **payload.model_dump()},
+                    payload={
+                        "session_id": session_id,
+                        "batch_id": batch_id,
+                        **payload.model_dump(),
+                    },
                 )
                 if reservation.response is not None:
                     body, status = reservation.response
@@ -82,11 +95,19 @@ def register_repair_batch_routes(app, context) -> None:
                     response.headers["Idempotency-Replayed"] = "true"
                     return response
                 result = undo_repair_batch_in_session(
-                    services.generation, session, session_id, batch_id, **payload.model_dump(),
+                    services.generation,
+                    session,
+                    session_id,
+                    batch_id,
+                    **payload.model_dump(),
                 )
                 services.idempotency.complete(
-                    session, reservation, response=result, status_code=201,
-                    resource_kind="generation_plan_revision", resource_id=result["plan_revision_id"],
+                    session,
+                    reservation,
+                    response=result,
+                    status_code=201,
+                    resource_kind="generation_plan_revision",
+                    resource_id=result["plan_revision_id"],
                 )
             return jsonify(result), 201
         except KeyError:
@@ -94,6 +115,8 @@ def register_repair_batch_routes(app, context) -> None:
         except RevisionConflict as error:
             return guards.error_response("revision_conflict", str(error), 409)
         except (IdempotencyConflict, IdempotencyInProgress) as error:
-            return guards.error_response(error.code, str(error), 409, {"retryable": error.retryable})
+            return guards.error_response(
+                error.code, str(error), 409, {"retryable": error.retryable}
+            )
         except ValueError as error:
             return guards.error_response("validation_error", error_message(error), 422)

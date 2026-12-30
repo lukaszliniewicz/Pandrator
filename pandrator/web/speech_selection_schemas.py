@@ -14,9 +14,7 @@ class SpeechSelectionDelivery(StrictModel):
 
     instruction: str | None = Field(default=None, max_length=1200)
     emotion: str | None = Field(default=None, max_length=80)
-    emotion_intensity: float | None = Field(
-        default=None, ge=0, le=2, allow_inf_nan=False
-    )
+    emotion_intensity: float | None = Field(default=None, ge=0, le=2, allow_inf_nan=False)
     pace: Literal["", "natural", "slower", "brisk"] | None = None
     cadence: Literal["", "continuing", "concluding", "questioning", "contrast"] | None = None
     emphasis: Literal["", "light", "moderate", "strong"] | None = None
@@ -24,8 +22,15 @@ class SpeechSelectionDelivery(StrictModel):
 
 class SpeechSelectionVocalEvent(StrictModel):
     kind: Literal[
-        "pause", "laugh", "chuckle", "sigh", "inhale", "exhale",
-        "cough", "gasp", "clear_throat",
+        "pause",
+        "laugh",
+        "chuckle",
+        "sigh",
+        "inhale",
+        "exhale",
+        "cough",
+        "gasp",
+        "clear_throat",
     ]
     position: Literal["before", "after"] = "before"
     duration_ms: int | None = Field(default=None, ge=50, le=5000)
@@ -65,9 +70,17 @@ class SpeechSelectionRequest(StrictModel):
         if self.end == self.start:
             if self.vocal_event is None:
                 raise ValueError("An empty speech selection requires a vocal_event.")
-            if self.speaker != "unchanged" or {
-                "voice", "character_id", "voice_category", "delivery", "speech_xml",
-            } & self.model_fields_set:
+            if (
+                self.speaker != "unchanged"
+                or {
+                    "voice",
+                    "character_id",
+                    "voice_category",
+                    "delivery",
+                    "speech_xml",
+                }
+                & self.model_fields_set
+            ):
                 raise ValueError(
                     "A cursor selection only supports a vocal_event without speech edits."
                 )
@@ -77,7 +90,8 @@ class SpeechSelectionRequest(StrictModel):
             raise ValueError("vocal_event must be an object when provided.")
         if self.speech_xml is not None and (
             self.speaker != "unchanged"
-            or {"character_id", "voice_category", "voice", "delivery", "vocal_event"} & self.model_fields_set
+            or {"character_id", "voice_category", "voice", "delivery", "vocal_event"}
+            & self.model_fields_set
         ):
             raise ValueError(
                 "speech_xml cannot be combined with speaker, voice, or delivery edits."
@@ -85,9 +99,7 @@ class SpeechSelectionRequest(StrictModel):
         if self.speaker == "character" and self.character_id is None:
             raise ValueError("character_id is required for a character selection.")
         if self.speaker != "character" and self.character_id is not None:
-            raise ValueError(
-                "character_id is only valid for a character selection."
-            )
+            raise ValueError("character_id is only valid for a character selection.")
         if self.speaker != "dialogue" and self.voice_category is not None:
             raise ValueError("voice_category is only valid for a dialogue selection.")
         return self

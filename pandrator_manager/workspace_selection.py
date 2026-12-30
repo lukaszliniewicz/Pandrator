@@ -60,9 +60,7 @@ def normalized_system(system: str | None = None) -> str:
 
 
 def _resolved_home(home: str | os.PathLike[str] | None = None) -> Path:
-    return Path(home if home is not None else Path.home()).expanduser().resolve(
-        strict=False
-    )
+    return Path(home if home is not None else Path.home()).expanduser().resolve(strict=False)
 
 
 def launcher_settings_directory(
@@ -75,11 +73,7 @@ def launcher_settings_directory(
     selected_home = _resolved_home(home)
     if normalized_system(system) == "windows":
         configured = str(values.get("LOCALAPPDATA") or "").strip()
-        root = (
-            Path(configured).expanduser()
-            if configured
-            else selected_home / "AppData" / "Local"
-        )
+        root = Path(configured).expanduser() if configured else selected_home / "AppData" / "Local"
     else:
         configured = str(values.get("XDG_CONFIG_HOME") or "").strip()
         expanded = Path(configured).expanduser() if configured else None
@@ -97,11 +91,14 @@ def launcher_settings_path(
     environ: Mapping[str, str] | None = None,
     home: str | os.PathLike[str] | None = None,
 ) -> Path:
-    return launcher_settings_directory(
-        system=system,
-        environ=environ,
-        home=home,
-    ) / SETTINGS_FILENAME
+    return (
+        launcher_settings_directory(
+            system=system,
+            environ=environ,
+            home=home,
+        )
+        / SETTINGS_FILENAME
+    )
 
 
 def legacy_launcher_settings_path(
@@ -110,11 +107,14 @@ def legacy_launcher_settings_path(
     environ: Mapping[str, str] | None = None,
     home: str | os.PathLike[str] | None = None,
 ) -> Path:
-    return launcher_settings_directory(
-        system=system,
-        environ=environ,
-        home=home,
-    ) / LEGACY_SETTINGS_FILENAME
+    return (
+        launcher_settings_directory(
+            system=system,
+            environ=environ,
+            home=home,
+        )
+        / LEGACY_SETTINGS_FILENAME
+    )
 
 
 def _workspace_from_settings(path: Path, *, legacy: bool) -> Path | None:
@@ -187,9 +187,7 @@ def remember_workspace(
     directory = destination.parent
     directory.mkdir(parents=True, mode=0o700, exist_ok=True)
     if _redirected_directory(directory) or not directory.is_dir():
-        raise RuntimeError(
-            f"Manager launcher settings directory is redirected: {directory}"
-        )
+        raise RuntimeError(f"Manager launcher settings directory is redirected: {directory}")
     control_files.atomic_write(
         destination,
         json.dumps(
@@ -368,7 +366,7 @@ def _desktop_command(
             "-e",
             (
                 'POSIX path of (choose folder with prompt "Choose the parent '
-                'folder for Pandrator. A Pandrator folder is created inside; '
+                "folder for Pandrator. A Pandrator folder is created inside; "
                 'about 4 to 5 GB of free space is needed." default location '
                 f'POSIX file "{escaped}")'
             ),
@@ -382,12 +380,8 @@ def _select_command_directory(
     system: str,
     environ: Mapping[str, str],
 ) -> Path | None:
-    if system == "linux" and not (
-        environ.get("DISPLAY") or environ.get("WAYLAND_DISPLAY")
-    ):
-        raise WorkspaceSelectionUnavailable(
-            "No graphical Linux desktop session is available."
-        )
+    if system == "linux" and not (environ.get("DISPLAY") or environ.get("WAYLAND_DISPLAY")):
+        raise WorkspaceSelectionUnavailable("No graphical Linux desktop session is available.")
     command = _desktop_command(initial, system=system)
     if command is None:
         raise WorkspaceSelectionUnavailable(
@@ -403,9 +397,7 @@ def _select_command_directory(
         env=host_process_environment(environ),
     )
     error_text = result.stderr.strip()
-    if result.returncode in {1, 130} and (
-        not error_text or "cancel" in error_text.casefold()
-    ):
+    if result.returncode in {1, 130} and (not error_text or "cancel" in error_text.casefold()):
         return None
     if result.returncode != 0:
         message = error_text or result.stdout.strip()
@@ -414,14 +406,10 @@ def _select_command_directory(
         )
     value = result.stdout.strip()
     if not value:
-        raise WorkspaceSelectionUnavailable(
-            "The desktop directory chooser returned no directory."
-        )
+        raise WorkspaceSelectionUnavailable("The desktop directory chooser returned no directory.")
     selected = Path(value).expanduser().resolve(strict=False)
     if not selected.is_dir():
-        raise WorkspaceSelectionUnavailable(
-            f"The selected directory is unavailable: {selected}"
-        )
+        raise WorkspaceSelectionUnavailable(f"The selected directory is unavailable: {selected}")
     return selected
 
 

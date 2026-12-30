@@ -105,9 +105,9 @@ def test_segment_search_does_not_hold_a_statement_open_across_matching(tmp_path)
     app = create_app(data_root=tmp_path, testing=True, bootstrap_tokens=bootstrap)
     client = app.test_client()
     headers = {
-        "X-CSRF-Token": client.post(
-            "/api/v1/auth/bootstrap", json={"token": token}
-        ).get_json()["csrf_token"]
+        "X-CSRF-Token": client.post("/api/v1/auth/bootstrap", json={"token": token}).get_json()[
+            "csrf_token"
+        ]
     }
     services = app.extensions["pandrator"]
     database = services["database"]

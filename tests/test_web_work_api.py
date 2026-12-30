@@ -30,9 +30,7 @@ class WorkApiTests(unittest.TestCase):
         # Direct queue calls below run outside a request as the CLI host worker.
         # Pin that validated actor instead of inheriting a stale execution
         # context from another test module in the same pytest worker.
-        self.execution_actor_token = current_execution_actor.set(
-            HostActor("pandrator-cli")
-        )
+        self.execution_actor_token = current_execution_actor.set(HostActor("pandrator-cli"))
         self.bootstrap = BootstrapTokenStore()
         self.bootstrap_token = self.bootstrap.issue()
         self.app = create_app(
@@ -56,33 +54,49 @@ class WorkApiTests(unittest.TestCase):
 
     def test_job_activity_projects_and_recovery_survive_compact_snapshots(self):
         project = self.client.post(
-            "/api/v1/sessions", json={"name": "A recoverable project"},
+            "/api/v1/sessions",
+            json={"name": "A recoverable project"},
             headers={"X-CSRF-Token": self.csrf_token},
         ).get_json()
         queue = self.app.extensions["pandrator"]["jobs"]
         job = queue.enqueue(
-            "generation.run", {"session_id": project["id"], "generation_run_id": "failed-run"},
+            "generation.run",
+            {"session_id": project["id"], "generation_run_id": "failed-run"},
             session_id=project["id"],
         )
-        for path in ("/api/v1/jobs", "/api/v1/events/snapshot?view=compact", f"/api/v1/jobs/{job.id}"):
+        for path in (
+            "/api/v1/jobs",
+            "/api/v1/events/snapshot?view=compact",
+            f"/api/v1/jobs/{job.id}",
+        ):
             with self.subTest(path=path):
                 response = self.client.get(path)
                 self.assertEqual(200, response.status_code)
                 body = response.get_json()
                 if "snapshot" in path:
                     body = body["jobs"]
-                item = next(row for row in body["items"] if row["id"] == job.id) if "items" in body else body
-                self.assertEqual(item["project"], {
-                    "id": project["id"], "name": "A recoverable project",
-                    "available": True, "trashed": False,
-                })
+                item = (
+                    next(row for row in body["items"] if row["id"] == job.id)
+                    if "items" in body
+                    else body
+                )
+                self.assertEqual(
+                    item["project"],
+                    {
+                        "id": project["id"],
+                        "name": "A recoverable project",
+                        "available": True,
+                        "trashed": False,
+                    },
+                )
                 self.assertEqual(item["generation_run_id"], "failed-run")
                 if "compact" in path:
                     self.assertNotIn("payload_json", item)
 
     def test_job_project_metadata_identifies_trash_without_offering_recovery(self):
         project = self.client.post(
-            "/api/v1/sessions", json={"name": "Retained project name"},
+            "/api/v1/sessions",
+            json={"name": "Retained project name"},
             headers={"X-CSRF-Token": self.csrf_token},
         ).get_json()
         services = self.app.extensions["pandrator"]
@@ -91,10 +105,15 @@ class WorkApiTests(unittest.TestCase):
             record = session.get(SessionRecord, project["id"])
             record.trashed_at = utcnow()
         item = self.client.get(f"/api/v1/jobs/{job.id}").get_json()
-        self.assertEqual(item["project"], {
-            "id": project["id"], "name": "Retained project name",
-            "available": False, "trashed": True,
-        })
+        self.assertEqual(
+            item["project"],
+            {
+                "id": project["id"],
+                "name": "Retained project name",
+                "available": False,
+                "trashed": True,
+            },
+        )
         self.assertIsNone(item["generation_run_id"])
 
     def test_work_projection_omits_payload_and_preserves_legacy_job_contract(self):
@@ -115,9 +134,7 @@ class WorkApiTests(unittest.TestCase):
         self.assertEqual("1", work_payload["schema_version"])
         self.assertEqual("job", work_payload["type"])
         self.assertNotIn("payload_json", work_payload)
-        self.assertNotIn(
-            "must-never-be-model-visible", work_response.get_data(as_text=True)
-        )
+        self.assertNotIn("must-never-be-model-visible", work_response.get_data(as_text=True))
         self.assertEqual(200, legacy_response.status_code)
         self.assertIn("payload_json", legacy_response.get_json())
 
@@ -138,18 +155,12 @@ class WorkApiTests(unittest.TestCase):
         events = self.client.get(f"/api/v1/work/{first.id}/events")
 
         self.assertEqual(200, listing.status_code)
-        self.assertEqual(
-            [first.id], [item["id"] for item in listing.get_json()["items"]]
-        )
+        self.assertEqual([first.id], [item["id"] for item in listing.get_json()["items"]])
         self.assertEqual(200, events.status_code)
         serialized = events.get_data(as_text=True)
         self.assertNotIn("remote-secret-token", serialized)
         self.assertNotIn("not-visible", serialized)
-        log = next(
-            item
-            for item in events.get_json()["items"]
-            if item["event_type"] == "job.log"
-        )
+        log = next(item for item in events.get_json()["items"] if item["event_type"] == "job.log")
         self.assertIn("[REDACTED]", log["data"]["message"])
         self.assertLessEqual(len(log["data"]["trace"]), 8_020)
 
@@ -159,7 +170,10 @@ class WorkApiTests(unittest.TestCase):
         job = queue.enqueue("noop", {}, max_attempts=2)
         first = queue.claim("test-worker")
         queue.fail(
-            job.id, "test-worker", "worker_lease_lost", "Previous lease failure",
+            job.id,
+            "test-worker",
+            "worker_lease_lost",
+            "Previous lease failure",
             lease_generation=first.lease_generation,
         )
         second = queue.claim("test-worker")
@@ -228,9 +242,7 @@ class WorkApiTests(unittest.TestCase):
             conflict.get_json()["error"]["code"],
         )
         canceled = [
-            event
-            for event in queue.events_for(first.id)
-            if event.event_type == "job.canceled"
+            event for event in queue.events_for(first.id) if event.event_type == "job.canceled"
         ]
         self.assertEqual(1, len(canceled))
 
@@ -318,9 +330,7 @@ class WorkApiTests(unittest.TestCase):
         with database.session() as session:
             event_types = [
                 item.event_type
-                for item in session.query(JobEvent)
-                .filter(JobEvent.job_id == committed_id)
-                .all()
+                for item in session.query(JobEvent).filter(JobEvent.job_id == committed_id).all()
             ]
         self.assertEqual(["job.queued"], event_types)
 
@@ -344,9 +354,7 @@ class WorkServiceListingTests(unittest.TestCase):
         self.temporary.cleanup()
 
     def _insert_jobs(self, rows):
-        session_ids = {
-            row.get("session_id") for row in rows if row.get("session_id")
-        }
+        session_ids = {row.get("session_id") for row in rows if row.get("session_id")}
         now = utcnow()
         with self.database.session() as session:
             for session_id in session_ids:
@@ -383,9 +391,7 @@ class WorkServiceListingTests(unittest.TestCase):
                     started_at=row.get("started_at"),
                     finished_at=row.get("finished_at"),
                 )
-                ownership = job_creation_ownership(
-                    session, session_id=row.get("session_id")
-                )
+                ownership = job_creation_ownership(session, session_id=row.get("session_id"))
                 job.workspace_id = ownership.workspace_id
                 job.project_id = ownership.project_id
                 jobs.append(job)
@@ -412,9 +418,7 @@ class WorkServiceListingTests(unittest.TestCase):
         )
         self._insert_jobs(rows)
 
-        listing = self.work.list(
-            states=("queued", "running", "cancel_requested"), limit=100
-        )
+        listing = self.work.list(states=("queued", "running", "cancel_requested"), limit=100)
 
         self.assertEqual(["old-queued"], [item.id for item in listing])
         self.assertEqual("queued", listing[0].state)
@@ -593,9 +597,7 @@ class WorkServiceListingTests(unittest.TestCase):
             event.remove(self.database.engine, "before_cursor_execute", capture_sql)
 
         views = {item.id: item for item in listing}
-        self.assertEqual(
-            {"ordinary-job", *targets, "preview-job"}, set(views)
-        )
+        self.assertEqual({"ordinary-job", *targets, "preview-job"}, set(views))
         self.assertTrue(views["ordinary-job"].cancellable)
         for job_id, target_id in targets.items():
             self.assertEqual(target_id, views[job_id].target_session_id)
@@ -634,9 +636,7 @@ class WorkServiceListingTests(unittest.TestCase):
             ("unknown-status", "mystery"),
             ("spaces-status", "   "),
         ]
-        self._insert_jobs(
-            [{"id": job_id, "status": status} for job_id, status in rows]
-        )
+        self._insert_jobs([{"id": job_id, "status": status} for job_id, status in rows])
         requests = (
             "CANCELED",
             "cancelled",
@@ -651,14 +651,9 @@ class WorkServiceListingTests(unittest.TestCase):
             for requested in requests:
                 expected_state = _work_state(requested)
                 expected_ids = [
-                    job_id
-                    for job_id, status in rows
-                    if _work_state(status) == expected_state
+                    job_id for job_id, status in rows if _work_state(status) == expected_state
                 ]
-                actual_ids = [
-                    item.id
-                    for item in self.work.list(states=(requested,), limit=100)
-                ]
+                actual_ids = [item.id for item in self.work.list(states=(requested,), limit=100)]
                 self.assertCountEqual(expected_ids, actual_ids, requested)
 
             no_filter = self.work.list(states=("  ",), limit=100)
@@ -670,9 +665,7 @@ class WorkServiceListingTests(unittest.TestCase):
 
     def test_diagnostic_list_retains_complete_raw_job_payload(self):
         raw_payload = {"private_input": "diagnostic-only"}
-        self._insert_jobs(
-            [{"id": "diagnostic-job", "payload_json": raw_payload}]
-        )
+        self._insert_jobs([{"id": "diagnostic-job", "payload_json": raw_payload}])
 
         result = self.queue.list(10)
 

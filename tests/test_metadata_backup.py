@@ -146,9 +146,7 @@ def _fresh_paths(tmp_path: Path) -> DataPaths:
 
 
 def _stamped_backups(paths: DataPaths) -> list[Path]:
-    return sorted(
-        entry for entry in paths.backups.glob("pre-web-*") if _STAMPED.match(entry.name)
-    )
+    return sorted(entry for entry in paths.backups.glob("pre-web-*") if _STAMPED.match(entry.name))
 
 
 def _behind_head(paths: DataPaths) -> None:
@@ -181,8 +179,7 @@ def test_an_unknown_revision_is_refused_three_times_without_a_copy(
         with pytest.raises(LibraryUpgradeRefusal) as raised:
             legacy_migration.import_legacy_data(paths)
         assert str(raised.value) == (
-            "This library was last used by a newer Pandrator. "
-            "Install the newest version."
+            "This library was last used by a newer Pandrator. Install the newest version."
         )
     assert list(paths.backups.iterdir()) == []
 
@@ -281,8 +278,7 @@ def test_the_newer_library_message_omits_copies_this_release_cannot_open(
         legacy_migration.import_legacy_data(paths)
 
     assert str(raised.value) == (
-        "This library was last used by a newer Pandrator. "
-        "Install the newest version."
+        "This library was last used by a newer Pandrator. Install the newest version."
     )
 
 
@@ -301,9 +297,7 @@ def test_not_enough_free_space_refuses_before_copying(
     with pytest.raises(LibraryUpgradeRefusal) as raised:
         legacy_migration.import_legacy_data(paths)
 
-    needed = legacy_migration._format_size(
-        legacy_migration._upgrade_space_needed(paths)
-    )
+    needed = legacy_migration._format_size(legacy_migration._upgrade_space_needed(paths))
     message = str(raised.value)
     assert "not enough free disk space" in message
     assert f"about {needed} is needed and 1 KB is free" in message
@@ -353,9 +347,7 @@ def test_an_operational_error_is_not_taken_for_damage(
     with closing(sqlite3.connect(paths.database)) as connection:
         connection.execute("CREATE TABLE kept (value TEXT)")
         connection.commit()
-    _patch_backup_error(
-        monkeypatch, paths, sqlite3.OperationalError("disk I/O error")
-    )
+    _patch_backup_error(monkeypatch, paths, sqlite3.OperationalError("disk I/O error"))
     copies: list[tuple] = []
     monkeypatch.setattr(
         legacy_migration.shutil, "copy2", lambda *args, **kwargs: copies.append(args)
@@ -431,9 +423,7 @@ def test_a_hot_rollback_journal_is_recovered_before_backup(tmp_path: Path) -> No
         "pathlib.Path(sys.argv[2]).write_text('ready')\n"
         "time.sleep(60)\n"
     )
-    child = subprocess.Popen(
-        [sys.executable, "-c", script, str(paths.database), str(marker)]
-    )
+    child = subprocess.Popen([sys.executable, "-c", script, str(paths.database), str(marker)])
     try:
         deadline = time.monotonic() + 10
         while not marker.exists():
@@ -499,8 +489,11 @@ def test_three_upgrades_keep_the_two_newest_copies(tmp_path: Path) -> None:
         legacy_migration.import_legacy_data(paths)
         made.append(
             max(
-                (entry for entry in paths.backups.iterdir() if _STAMPED.match(entry.name)
-                 and entry not in made),
+                (
+                    entry
+                    for entry in paths.backups.iterdir()
+                    if _STAMPED.match(entry.name) and entry not in made
+                ),
                 key=lambda entry: entry.name,
             )
         )

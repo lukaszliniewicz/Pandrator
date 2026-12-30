@@ -98,25 +98,15 @@ def upgrade() -> None:
         sa.Column("run_id", sa.String(length=36), primary_key=True),
         sa.Column("block_id", sa.String(length=36), primary_key=True),
         sa.Column("take_id", sa.String(length=36), nullable=False),
-        sa.ForeignKeyConstraint(
-            ["run_id"], ["generation_runs.id"], ondelete="CASCADE"
-        ),
-        sa.ForeignKeyConstraint(
-            ["block_id"], ["generation_segments.id"], ondelete="CASCADE"
-        ),
-        sa.ForeignKeyConstraint(
-            ["take_id"], ["audio_takes.id"], ondelete="CASCADE"
-        ),
+        sa.ForeignKeyConstraint(["run_id"], ["generation_runs.id"], ondelete="CASCADE"),
+        sa.ForeignKeyConstraint(["block_id"], ["generation_segments.id"], ondelete="CASCADE"),
+        sa.ForeignKeyConstraint(["take_id"], ["audio_takes.id"], ondelete="CASCADE"),
     )
     _index("ix_generation_run_takes_take_id", "generation_run_takes", "take_id")
 
 
 def downgrade() -> None:
-    if (
-        op.get_bind()
-        .execute(sa.text("SELECT 1 FROM generation_run_takes LIMIT 1"))
-        .first()
-    ):
+    if op.get_bind().execute(sa.text("SELECT 1 FROM generation_run_takes LIMIT 1")).first():
         raise RuntimeError("Cannot discard the takes a run lists.")
     op.drop_index("ix_generation_run_takes_take_id", table_name="generation_run_takes")
     op.drop_table("generation_run_takes")

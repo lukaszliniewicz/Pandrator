@@ -272,12 +272,8 @@ class SupervisorPersistenceTests(unittest.TestCase):
                 self.assertRaisesRegex(RuntimeError, "Unable to inspect"),
             ):
                 self._tick(clock, 101, 101)
-            self.assertEqual(
-                [self.spec.service_id, other_spec.service_id], calls_for
-            )
-            self.assertIn(
-                self.spec.service_id, self.supervisor._check_retry_until
-            )
+            self.assertEqual([self.spec.service_id, other_spec.service_id], calls_for)
+            self.assertIn(self.spec.service_id, self.supervisor._check_retry_until)
             self._tick(clock, 102, 102)
             self.assertEqual(
                 [
@@ -358,9 +354,7 @@ class SupervisorPersistenceTests(unittest.TestCase):
     def test_monitor_probes_each_tick_and_persists_first_and_five_minute_boundary(self):
         clock = _FakeClock()
         checked_at = datetime(2026, 10, 2, tzinfo=timezone.utc)
-        checked_times = iter(
-            checked_at + timedelta(seconds=offset) for offset in range(3)
-        )
+        checked_times = iter(checked_at + timedelta(seconds=offset) for offset in range(3))
 
         def probe(_spec: ManagedProcessSpec) -> HealthResult:
             return HealthResult(
@@ -379,7 +373,9 @@ class SupervisorPersistenceTests(unittest.TestCase):
                 "pandrator_manager.supervisor.runtime.validate_identity",
                 return_value=object(),
             ),
-            mock.patch("pandrator_manager.supervisor.runtime.probe_health", side_effect=probe) as probe_mock,
+            mock.patch(
+                "pandrator_manager.supervisor.runtime.probe_health", side_effect=probe
+            ) as probe_mock,
         ):
             self.supervisor.monitor_once()
             self.assertEqual(len(self.store.saved), 1)
@@ -405,35 +401,21 @@ class SupervisorPersistenceTests(unittest.TestCase):
             "id": lambda service: setattr(service, "id", "changed.service"),
             "component_id": lambda service: setattr(service, "component_id", "changed"),
             "service_key": lambda service: setattr(service, "service_key", "changed"),
-            "desired_running": lambda service: setattr(
-                service, "desired_running", False
-            ),
-            "endpoint": lambda service: setattr(
-                service, "endpoint", "http://127.0.0.1:12346"
-            ),
+            "desired_running": lambda service: setattr(service, "desired_running", False),
+            "endpoint": lambda service: setattr(service, "endpoint", "http://127.0.0.1:12346"),
             "port": lambda service: setattr(service, "port", 12346),
-            "capabilities": lambda service: setattr(
-                service, "capabilities", ("changed",)
-            ),
-            "health.state": lambda service: setattr(
-                service.health, "state", HealthState.DEGRADED
-            ),
+            "capabilities": lambda service: setattr(service, "capabilities", ("changed",)),
+            "health.state": lambda service: setattr(service.health, "state", HealthState.DEGRADED),
             "health.service_id": lambda service: setattr(
                 service.health, "service_id", "changed.service"
             ),
             "health.protocol_version": lambda service: setattr(
                 service.health, "protocol_version", "v2"
             ),
-            "health.message": lambda service: setattr(
-                service.health, "message", "changed"
-            ),
-            "health.details": lambda service: service.health.details.update(
-                {"count": 2}
-            ),
+            "health.message": lambda service: setattr(service.health, "message", "changed"),
+            "health.details": lambda service: service.health.details.update({"count": 2}),
             "process.pid": lambda service: setattr(service.process, "pid", 12346),
-            "process.create_time": lambda service: setattr(
-                service.process, "create_time", 101.0
-            ),
+            "process.create_time": lambda service: setattr(service.process, "create_time", 101.0),
             "process.executable": lambda service: setattr(
                 service.process, "executable", "/usr/bin/changed-service"
             ),
@@ -446,9 +428,7 @@ class SupervisorPersistenceTests(unittest.TestCase):
             "process.process_group_id": lambda service: setattr(
                 service.process, "process_group_id", 12346
             ),
-            "process.session_id": lambda service: setattr(
-                service.process, "session_id", 12346
-            ),
+            "process.session_id": lambda service: setattr(service.process, "session_id", 12346),
             "restart_count": lambda service: setattr(service, "restart_count", 1),
         }
 
@@ -459,9 +439,7 @@ class SupervisorPersistenceTests(unittest.TestCase):
             self.supervisor._save_runtime_service(self.runtime, original, force=True)
             for name, change in changes.items():
                 with self.subTest(field=name):
-                    candidate = self.runtime.last_persisted_service.model_copy(
-                        deep=True
-                    )
+                    candidate = self.runtime.last_persisted_service.model_copy(deep=True)
                     change(candidate)
                     previous_count = len(self.store.saved)
                     self.supervisor._save_runtime_service(self.runtime, candidate)
@@ -685,7 +663,9 @@ class SupervisorPersistenceTests(unittest.TestCase):
                 "pandrator_manager.supervisor.runtime.validate_identity",
                 return_value=identity,
             ),
-            mock.patch("pandrator_manager.supervisor.runtime.probe_health", side_effect=probe) as probed,
+            mock.patch(
+                "pandrator_manager.supervisor.runtime.probe_health", side_effect=probe
+            ) as probed,
             mock.patch.object(self.supervisor, "_terminate") as terminate,
             mock.patch.object(self.supervisor, "_start_one") as start,
             mock.patch.object(
@@ -694,9 +674,7 @@ class SupervisorPersistenceTests(unittest.TestCase):
                 wraps=self.supervisor._schedule_restart,
             ) as scheduled,
         ):
-            yield mock.Mock(
-                probe=probed, terminate=terminate, start=start, scheduled=scheduled
-            )
+            yield mock.Mock(probe=probed, terminate=terminate, start=start, scheduled=scheduled)
 
     def _tick(self, clock: _FakeClock, first: int, last: int) -> None:
         for second in range(first, last + 1):
@@ -734,9 +712,7 @@ class SupervisorPersistenceTests(unittest.TestCase):
 
         calls.scheduled.assert_called_once()
         calls.terminate.assert_called_once_with(self.runtime)
-        self.assertEqual(
-            calls.scheduled.call_args.kwargs["reason"], "No answer for 120 seconds."
-        )
+        self.assertEqual(calls.scheduled.call_args.kwargs["reason"], "No answer for 120 seconds.")
 
     def test_silence_counts_from_the_first_failed_probe_not_the_last_answer(self) -> None:
         clock = _FakeClock()
@@ -831,9 +807,7 @@ class SupervisorPersistenceTests(unittest.TestCase):
         with self._supervised(clock, self._silence_probe(clock)) as calls:
             self._tick(clock, 101, 216)
             with (
-                mock.patch.object(
-                    self.store, "save_service", side_effect=OSError("disk full")
-                ),
+                mock.patch.object(self.store, "save_service", side_effect=OSError("disk full")),
                 self.assertRaises(OSError),
             ):
                 self._tick(clock, 221, 221)
@@ -895,9 +869,7 @@ class SupervisorPersistenceTests(unittest.TestCase):
 
     def test_probe_names_the_kind_of_failure(self) -> None:
         http = self.spec.model_copy(
-            update={
-                "readiness": HealthProbeSpec(kind="http", url="http://127.0.0.1:1/health")
-            }
+            update={"readiness": HealthProbeSpec(kind="http", url="http://127.0.0.1:1/health")}
         )
         cases = (
             (TimeoutError("timed out"), "timeout"),
@@ -918,9 +890,7 @@ class SupervisorPersistenceTests(unittest.TestCase):
                 self.assertEqual(result.state, HealthState.UNHEALTHY)
                 self.assertEqual(result.details["failure"], failure)
 
-        tcp = self.spec.model_copy(
-            update={"readiness": HealthProbeSpec(kind="tcp", port=1)}
-        )
+        tcp = self.spec.model_copy(update={"readiness": HealthProbeSpec(kind="tcp", port=1)})
         for error, failure in (
             (TimeoutError("timed out"), "timeout"),
             (ConnectionRefusedError("refused"), "refused"),

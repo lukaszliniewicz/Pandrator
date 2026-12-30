@@ -275,15 +275,11 @@ def test_mix_and_resolution_http_admission_scopes_revisions_and_replays(case, mo
     with monkeypatch.context() as no_stale_mix_audio_work:
         no_stale_mix_audio_work.setattr(
             "pandrator.web.sound_mix_snapshot._base_geometry",
-            lambda *_args, **_kwargs: pytest.fail(
-                "stale render request inspected audio geometry"
-            ),
+            lambda *_args, **_kwargs: pytest.fail("stale render request inspected audio geometry"),
         )
         no_stale_mix_audio_work.setattr(
             "pandrator.web.sound_mix_snapshot.verify_prepared_files",
-            lambda *_args, **_kwargs: pytest.fail(
-                "stale render request hashed audio inputs"
-            ),
+            lambda *_args, **_kwargs: pytest.fail("stale render request hashed audio inputs"),
         )
         stale_mix = client.post(
             render_path,
@@ -401,7 +397,9 @@ def test_mix_and_resolution_http_admission_scopes_revisions_and_replays(case, mo
             ).status_code
             == 403
         )
-        assert client.post(resolve_path, json=resolve_body, headers=headers("run")).status_code == 400
+        assert (
+            client.post(resolve_path, json=resolve_body, headers=headers("run")).status_code == 400
+        )
         too_many = client.post(
             resolve_path,
             json={"expected_revision": 1, "cue_ids": [f"cue-{index}" for index in range(21)]},

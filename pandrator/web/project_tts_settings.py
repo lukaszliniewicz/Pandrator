@@ -74,7 +74,9 @@ class ProjectTtsSettingsWrite:
 def _retained_selection(settings: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]] | None:
     adapter = speech_input_adapter(settings)[0]
     return retained_speech_selection(
-        settings, adapter, resolve_capabilities(settings) if adapter == "audio_cpp" else {},
+        settings,
+        adapter,
+        resolve_capabilities(settings) if adapter == "audio_cpp" else {},
     )
 
 
@@ -94,11 +96,15 @@ def same_choice_hashes(selector: dict[str, Any], settings: dict[str, Any]) -> fr
 
 
 def bind_project_tts_reference(
-    session: Session, session_id: str, snapshot: dict[str, Any], *,
+    session: Session,
+    session_id: str,
+    snapshot: dict[str, Any],
+    *,
     _missing_selection: MissingSpeechSelection | None = None,
     _resolve_missing_managed: bool = False,
 ) -> None:
     """Freeze an already saved narrator reference without consulting its library."""
+
     def guard(current: Session) -> None:
         require_current_session_access(current, session_id)
 
@@ -117,7 +123,9 @@ def bind_project_tts_reference(
         pin = validate_speech_input_pin(settings[PROJECT_SPEECH_INPUT_KEY])
         carried_selector = settings.get(PROJECT_SPEECH_SELECTOR_KEY)
         if type(carried_selector) is not str or SHA256.fullmatch(carried_selector) is None:
-            raise SpeechInputError("Saved speech selection identity is incomplete. Start a new run.")
+            raise SpeechInputError(
+                "Saved speech selection identity is incomplete. Start a new run."
+            )
     selection = _retained_selection(settings)
     if selection is None:
         settings.pop(PROJECT_SPEECH_SOURCE_KEY, None)
@@ -170,11 +178,15 @@ def bind_project_tts_reference(
                 pin = validate_speech_input_pin(fresh.pin)
                 from .speech_input_contracts import canonical_json
 
-                if (fresh.selector_json != canonical_json(selector)
-                        or saved_binding["adapter"] != "audio_cpp"
-                        or saved_binding["model"] != selected["model"]
-                        or (not selector["voice_id"] and saved_binding["voice"] != selector["voice"])):
-                    raise SpeechInputError("Prepared narrator disagrees with the selected speech settings.")
+                if (
+                    fresh.selector_json != canonical_json(selector)
+                    or saved_binding["adapter"] != "audio_cpp"
+                    or saved_binding["model"] != selected["model"]
+                    or (not selector["voice_id"] and saved_binding["voice"] != selector["voice"])
+                ):
+                    raise SpeechInputError(
+                        "Prepared narrator disagrees with the selected speech settings."
+                    )
                 if fresh.source is not None:
                     settings[PROJECT_SPEECH_SOURCE_KEY] = fresh.source
                 freshly_prepared = True
@@ -184,12 +196,22 @@ def bind_project_tts_reference(
 
                     require_current_voice_library_read(session, root.workspace_id)
                     resolved = resolve_binding(
-                        session, selector, selected, workspace_id=root.workspace_id,
+                        session,
+                        selector,
+                        selected,
+                        workspace_id=root.workspace_id,
                     )
-                    settings.update(model=selected["model"], xtts_model=selected["model"],
-                        voice=resolved["voice"], speaker=resolved["voice"])
-                    for key in (PROJECT_SPEECH_INPUT_KEY, PROJECT_SPEECH_BINDING_KEY,
-                                PROJECT_SPEECH_SELECTOR_KEY):
+                    settings.update(
+                        model=selected["model"],
+                        xtts_model=selected["model"],
+                        voice=resolved["voice"],
+                        speaker=resolved["voice"],
+                    )
+                    for key in (
+                        PROJECT_SPEECH_INPUT_KEY,
+                        PROJECT_SPEECH_BINDING_KEY,
+                        PROJECT_SPEECH_SELECTOR_KEY,
+                    ):
                         settings.pop(key, None)
                     snapshot["tts"] = settings
                     return
@@ -213,8 +235,10 @@ def bind_project_tts_reference(
     for key in ("audio_cpp_voice_ref", "audio_cpp_voice_ref_hash", "audio_cpp_reference_text"):
         settings.pop(key, None)
     settings.update(
-        model=saved_binding["model"], xtts_model=saved_binding["model"],
-        voice=saved_binding["voice"], speaker=saved_binding["voice"],
+        model=saved_binding["model"],
+        xtts_model=saved_binding["model"],
+        voice=saved_binding["voice"],
+        speaker=saved_binding["voice"],
     )
     settings[PROJECT_SPEECH_INPUT_KEY] = pin
     settings[PROJECT_SPEECH_BINDING_KEY] = saved_binding
@@ -261,15 +285,23 @@ def write_project_tts_settings(
             return None
         assert idempotency is not None and principal is not None
         with session.no_autoflush:
-            header = session.execute(select(
-                ApiIdempotency.resource_kind, ApiIdempotency.resource_id,
-            ).where(
-                ApiIdempotency.principal_subject == principal.subject,
-                ApiIdempotency.operation_id == operation,
-                ApiIdempotency.idempotency_key == idempotency_key,
-            )).one_or_none()
-            if header is not None and (header.resource_kind is not None or header.resource_id is not None):
-                if header.resource_kind != "session_settings" or type(header.resource_id) is not str:
+            header = session.execute(
+                select(
+                    ApiIdempotency.resource_kind,
+                    ApiIdempotency.resource_id,
+                ).where(
+                    ApiIdempotency.principal_subject == principal.subject,
+                    ApiIdempotency.operation_id == operation,
+                    ApiIdempotency.idempotency_key == idempotency_key,
+                )
+            ).one_or_none()
+            if header is not None and (
+                header.resource_kind is not None or header.resource_id is not None
+            ):
+                if (
+                    header.resource_kind != "session_settings"
+                    or type(header.resource_id) is not str
+                ):
                     raise SessionNotFound()
                 original_session, separator, original_section = header.resource_id.rpartition(":")
                 if not separator or not original_session or not original_section:
@@ -277,8 +309,11 @@ def write_project_tts_settings(
                 if original_session != session_id:
                     require_current_session_access(session, original_session, ProjectAction.EDIT)
         reservation = idempotency.replay_if_present(
-            session, principal=principal, operation_id=operation,
-            idempotency_key=idempotency_key, payload=payload,
+            session,
+            principal=principal,
+            operation_id=operation,
+            idempotency_key=idempotency_key,
+            payload=payload,
         )
         if reservation is None or reservation.response is None:
             return None
@@ -295,8 +330,11 @@ def write_project_tts_settings(
         if idempotency_key is not None:
             assert idempotency is not None and principal is not None
             reservation = idempotency.begin(
-                session, principal=principal, operation_id=operation,
-                idempotency_key=idempotency_key, payload=payload,
+                session,
+                principal=principal,
+                operation_id=operation,
+                idempotency_key=idempotency_key,
+                payload=payload,
             )
             if reservation.response is not None:
                 body, status = reservation.response
@@ -318,21 +356,35 @@ def write_project_tts_settings(
             if selection is None:
                 from .settings_policy import RevisionConflict
 
-                raise RevisionConflict("The selected project voice changed while retaining its input.")
+                raise RevisionConflict(
+                    "The selected project voice changed while retaining its input."
+                )
             publish_project_speech_reference(
-                session, paths, capture, prepared, settings=selection[1],
-                authorization_guard=guard, source_authorization_guard=source_guard,
+                session,
+                paths,
+                capture,
+                prepared,
+                settings=selection[1],
+                authorization_guard=guard,
+                source_authorization_guard=source_guard,
             )
         elif previous is not None:
             clear_project_speech_reference(
-                session, session_id, "tts", expected_revision=previous.revision,
+                session,
+                session_id,
+                "tts",
+                expected_revision=previous.revision,
                 authorization_guard=guard,
             )
         if reservation is not None:
             assert idempotency is not None
             idempotency.complete(
-                session, reservation, response=result, status_code=200,
-                resource_kind="session_settings", resource_id=f"{session_id}:tts",
+                session,
+                reservation,
+                response=result,
+                status_code=200,
+                resource_kind="session_settings",
+                resource_id=f"{session_id}:tts",
             )
         return ProjectTtsSettingsWrite(result)
 
@@ -351,8 +403,14 @@ def write_project_tts_settings(
             if selection is None:
                 return finish(session)
             capture = capture_project_speech_reference(
-                session, paths, session_id, "tts", selector=selection[0], settings=selection[1],
-                authorization_guard=guard, source_authorization_guard=source_guard,
+                session,
+                paths,
+                session_id,
+                "tts",
+                selector=selection[0],
+                settings=selection[1],
+                authorization_guard=guard,
+                source_authorization_guard=source_guard,
             )
 
         def before_io() -> None:

@@ -20,9 +20,7 @@ from .kobold_qwen_contracts import KoboldQwenBatchAudioEvent, KoboldQwenBatchMes
 logger = logging.getLogger(__name__)
 _IS_WINDOWS = sys.platform == "win32"
 _CANCEL_IO_EX_ERROR_NOT_FOUND = 1168
-_WindowsCancelIoEx = Callable[
-    [wintypes.HANDLE, ctypes.c_void_p | None], wintypes.BOOL
-]
+_WindowsCancelIoEx = Callable[[wintypes.HANDLE, ctypes.c_void_p | None], wintypes.BOOL]
 _windows_cancel_io_ex: _WindowsCancelIoEx | None = None
 
 
