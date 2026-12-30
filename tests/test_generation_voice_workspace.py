@@ -264,7 +264,9 @@ def _qwen_settings(voice="shared"):
     return {"service": "Qwen3 TTS", "model": "Voice Cloning", "speaker": voice}
 
 
-def test_a_missing_qwen_voice_is_named_and_a_present_one_remembered_per_workspace(case, monkeypatch):
+def test_a_missing_qwen_voice_is_named_and_a_present_one_remembered_per_workspace(
+    case, monkeypatch
+):
     catalogue = Mock(return_value=[])
     monkeypatch.setattr(tts_handler, "get_kobold_qwen_voice_catalog", catalogue)
     publish = Mock()
@@ -278,7 +280,9 @@ def test_a_missing_qwen_voice_is_named_and_a_present_one_remembered_per_workspac
 
     owners = ({"workspace_id": case.owners[0]}, {"workspace_id": case.owners[1]}, {})
     for owner in owners:
-        with pytest.raises(ValueError, match="no longer has the Qwen voice 'shared'.*Voice Library"):
+        with pytest.raises(
+            ValueError, match="no longer has the Qwen voice 'shared'.*Voice Library"
+        ):
             check(**owner)
     # A job uses a voice; sending its sample again is for a person to start.
     publish.assert_not_called()
@@ -558,7 +562,9 @@ def test_audio_cpp_identity_resolves_own_sample_for_identical_alias(case):
 
 
 @pytest.mark.parametrize("service", ["audio_cpp", "silero"])
-def test_a_reader_without_the_library_does_not_see_recordings_as_changed(case, monkeypatch, service):
+def test_a_reader_without_the_library_does_not_see_recordings_as_changed(
+    case, monkeypatch, service
+):
     """A guest with a project link learns nothing of the library, not even that a voice changed."""
     from pandrator.web import generation_voice_references as references
     from pandrator.web.access.contracts import WorkspaceNotFound
@@ -570,7 +576,11 @@ def test_a_reader_without_the_library_does_not_see_recordings_as_changed(case, m
 
     def verdict(stored, expected):
         return stored_take_reuse_reason(
-            "completed", "completed", "current", {IDENTITY_KEY: identity_for_storage(stored)}, expected
+            "completed",
+            "completed",
+            "current",
+            {IDENTITY_KEY: identity_for_storage(stored)},
+            expected,
         )
 
     owner = identity()

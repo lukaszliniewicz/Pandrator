@@ -105,9 +105,7 @@ def test_warm_connection_checks_reuse_catalogue_and_keep_live_reads_fresh(
         if isinstance(key, tuple) and key[0] == "service_configs"
     )
     cached_gemini = next(row for row in cached_catalogue if row.get("id") == "gemini")
-    cached_gemini["model_catalog"] = [
-        {"id": "not-the-selected-model", "body": DeepcopyBomb()}
-    ]
+    cached_gemini["model_catalog"] = [{"id": "not-the-selected-model", "body": DeepcopyBomb()}]
 
     connection_tests._require(case, proof)
     connection_tests._require(case, proof)

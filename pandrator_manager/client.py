@@ -78,9 +78,7 @@ def read_answer(model: type[_Answer], payload: Any) -> _Answer:
     try:
         return model.model_validate(payload)
     except ValidationError as error:
-        unknown = [
-            item["loc"] for item in error.errors() if item["type"] == "extra_forbidden"
-        ]
+        unknown = [item["loc"] for item in error.errors() if item["type"] == "extra_forbidden"]
         if not unknown:
             raise
     known = copy.deepcopy(payload)
@@ -156,9 +154,7 @@ class ManagerClient:
             ipaddress.ip_address(host)
             port = parsed.port
         except ValueError as error:
-            raise ManagerUnavailable(
-                "Manager descriptor contains an unsafe endpoint."
-            ) from error
+            raise ManagerUnavailable("Manager descriptor contains an unsafe endpoint.") from error
         if (
             parsed.scheme != "http"
             or port is None
@@ -216,9 +212,7 @@ class ManagerClient:
                     )
                     or status
                     for status in uninstall_statuses(layout)
-                    if str(status.get("status") or "").startswith(
-                        "succeeded"
-                    )
+                    if str(status.get("status") or "").startswith("succeeded")
                 ),
                 None,
             )
@@ -261,9 +255,7 @@ class ManagerClient:
             ) as error:
                 last_error = error
                 time.sleep(0.1)
-        raise ManagerUnavailable(
-            f"Manager did not become ready: {last_error or 'timeout'}"
-        )
+        raise ManagerUnavailable(f"Manager did not become ready: {last_error or 'timeout'}")
 
     @classmethod
     def _idle(cls, client: "ManagerClient") -> bool:
@@ -301,11 +293,7 @@ class ManagerClient:
         finished = {state.value for state in TERMINAL_OPERATION_STATES}
         operations = client.request("GET", "/v1/operations").json()["items"]
         return next(
-            (
-                operation
-                for operation in operations
-                if operation.get("state") not in finished
-            ),
+            (operation for operation in operations if operation.get("state") not in finished),
             None,
         )
 
@@ -348,9 +336,7 @@ class ManagerClient:
         if not pending:
             return
         if len(pending) != 1:
-            raise ManagerUnavailable(
-                "Multiple pending uninstalls require manual recovery."
-            )
+            raise ManagerUnavailable("Multiple pending uninstalls require manual recovery.")
         operation_id = pending[0]
         deadline = time.monotonic() + timeout_seconds
         attempts = 0
@@ -379,32 +365,22 @@ class ManagerClient:
                     + str((status or {}).get("rollback_error") or "unknown error")
                 )
             if return_code is not None:
-                if (
-                    state == "cleanup_interrupted"
-                    and pending_uninstalls(layout)
-                    and attempts < 3
-                ):
+                if state == "cleanup_interrupted" and pending_uninstalls(layout) and attempts < 3:
                     process = None
                 elif state:
-                    raise ManagerUnavailable(
-                        f"Uninstall helper stopped with status {state}."
-                    )
+                    raise ManagerUnavailable(f"Uninstall helper stopped with status {state}.")
                 elif busy:
                     # Another helper is doing the uninstall and will write
                     # the status. Do not start a second one.
                     time.sleep(0.1)
                     continue
                 else:
-                    raise ManagerUnavailable(
-                        f"Uninstall helper exited with code {return_code}."
-                    )
+                    raise ManagerUnavailable(f"Uninstall helper exited with code {return_code}.")
             if process is None and not busy:
                 process = cls.start_daemon(layout.workspace)
                 attempts += 1
             time.sleep(0.1)
-        raise ManagerUnavailable(
-            "Pending uninstall did not finish before the recovery timeout."
-        )
+        raise ManagerUnavailable("Pending uninstall did not finish before the recovery timeout.")
 
     @staticmethod
     def start_daemon(workspace: str | Path) -> subprocess.Popen:
@@ -412,12 +388,9 @@ class ManagerClient:
         manager_pending = pending_handoffs(layout)
         uninstall_pending = pending_uninstalls(layout)
         if uninstall_pending and any(
-            manager_handoff_is_waiting(layout, operation_id)
-            for operation_id in manager_pending
+            manager_handoff_is_waiting(layout, operation_id) for operation_id in manager_pending
         ):
-            raise ManagerUnavailable(
-                "Multiple pending external handoffs require recovery."
-            )
+            raise ManagerUnavailable("Multiple pending external handoffs require recovery.")
         if uninstall_pending:
             control = uninstall_control_root(layout)
             control.mkdir(parents=True, exist_ok=True)
@@ -429,24 +402,18 @@ class ManagerClient:
         pending = manager_pending
         stable = installed_launcher(layout)
         active = active_manager_bundle(layout)
-        if active is not None and stable is not None and _is_newer(
-            stable.version, active.metadata.version
+        if (
+            active is not None
+            and stable is not None
+            and _is_newer(stable.version, active.metadata.version)
         ):
             # A newer download was opened after an update made in the Manager.
             active = None
-        cwd = (
-            str(active.application_root)
-            if active is not None
-            else str(layout.root)
-        )
+        cwd = str(active.application_root) if active is not None else str(layout.root)
         if uninstall_pending:
             cwd = str(uninstall_control_root(layout))
         fallback = LauncherRuntime(
-            mode=(
-                "native_launcher"
-                if bool(getattr(sys, "frozen", False))
-                else "python"
-            ),
+            mode=("native_launcher" if bool(getattr(sys, "frozen", False)) else "python"),
             executable=current_runtime_executable(),
         )
         if uninstall_pending:
@@ -545,16 +512,12 @@ class ManagerClient:
             stream=stream,
         )
         try:
-            response_instance = str(
-                response.headers.get("X-Pandrator-Manager-Instance") or ""
-            )
+            response_instance = str(response.headers.get("X-Pandrator-Manager-Instance") or "")
             if not hmac.compare_digest(
                 response_instance,
                 self.descriptor.instance_id,
             ):
-                raise ManagerUnavailable(
-                    "Manager response identity does not match its descriptor."
-                )
+                raise ManagerUnavailable("Manager response identity does not match its descriptor.")
             if response.status_code >= 400:
                 try:
                     payload = response.json()
@@ -588,16 +551,12 @@ class ManagerClient:
         except requests.Timeout:
             return True
         try:
-            response_instance = str(
-                response.headers.get("X-Pandrator-Manager-Instance") or ""
-            )
+            response_instance = str(response.headers.get("X-Pandrator-Manager-Instance") or "")
             if not hmac.compare_digest(
                 response_instance,
                 self.descriptor.instance_id,
             ):
-                raise ManagerUnavailable(
-                    "Manager response identity does not match its descriptor."
-                )
+                raise ManagerUnavailable("Manager response identity does not match its descriptor.")
             content_type = str(response.headers.get("Content-Type") or "")
             return (
                 response.status_code == 200
@@ -651,9 +610,7 @@ class ManagerClient:
         return self.request("GET", "/v1/releases").json()
 
     def doctor(self) -> DoctorReport:
-        return read_answer(
-            DoctorReport, self.request("GET", "/v1/doctor", timeout=120).json()
-        )
+        return read_answer(DoctorReport, self.request("GET", "/v1/doctor", timeout=120).json())
 
     def legacy_report(self) -> dict:
         return self.request("GET", "/v1/legacy").json()
@@ -684,10 +641,7 @@ class ManagerClient:
     ) -> OperationPlan:
         payload = {
             "kind": kind.value,
-            "desired": {
-                key: value.model_dump(mode="json")
-                for key, value in desired.items()
-            },
+            "desired": {key: value.model_dump(mode="json") for key, value in desired.items()},
             "expected_revision": expected_revision,
         }
         response = self.request(

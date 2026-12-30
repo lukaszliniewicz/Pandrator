@@ -59,7 +59,12 @@ class GenerationSummary(BaseModel):
 # read deliberately keeps actual repair workers; expanded histories separately
 # group those children under their original run for display and controls.
 _ACTIVE_RUN_STATUSES = (
-    "running", "pausing", "pause_requested", "cancel_requested", "queued", "paused"
+    "running",
+    "pausing",
+    "pause_requested",
+    "cancel_requested",
+    "queued",
+    "paused",
 )
 
 
@@ -83,7 +88,9 @@ def _activity(
     )
 
 
-def _generation_run_usage(db: Session, session_id: str, generation_run_id: str) -> dict[str, Any] | None:
+def _generation_run_usage(
+    db: Session, session_id: str, generation_run_id: str
+) -> dict[str, Any] | None:
     """Aggregate only the selected run's compact usage fields in SQL."""
     stage = func.coalesce(func.nullif(UsageEvent.stage, ""), "other")
     commercial_flag = UsageEvent.raw_usage_json["commercial"].as_boolean()
@@ -93,16 +100,14 @@ def _generation_run_usage(db: Session, session_id: str, generation_run_id: str) 
             stage.label("stage"),
             UsageEvent.model_id.label("model_id"),
             func.count(UsageEvent.id).label("event_count"),
-            func.sum(
-                case((UsageEvent.cost_usd.is_not(None), 1), else_=0)
-            ).label("priced_event_count"),
+            func.sum(case((UsageEvent.cost_usd.is_not(None), 1), else_=0)).label(
+                "priced_event_count"
+            ),
             func.sum(
                 case((UsageEvent.cost_usd.is_not(None), UsageEvent.cost_usd), else_=0.0)
             ).label("cost_usd"),
             func.sum(func.coalesce(UsageEvent.input_tokens, 0)).label("input_tokens"),
-            func.sum(
-                func.coalesce(UsageEvent.cached_input_tokens, 0)
-            ).label("cached_input_tokens"),
+            func.sum(func.coalesce(UsageEvent.cached_input_tokens, 0)).label("cached_input_tokens"),
             func.sum(func.coalesce(UsageEvent.output_tokens, 0)).label("output_tokens"),
             func.max(case((commercial_flag.is_(True), 1), else_=0)).label("commercial"),
             func.max(
@@ -187,8 +192,7 @@ def _generation_run_usage(db: Session, session_id: str, generation_run_id: str) 
         "total_tokens": input_tokens + output_tokens,
         "model_ids": sorted(model_ids),
         "stages": [
-            {"stage": stage_name, **values}
-            for stage_name, values in sorted(stages.items())
+            {"stage": stage_name, **values} for stage_name, values in sorted(stages.items())
         ],
     }
 
@@ -251,12 +255,14 @@ def _changed_after_recording(db: Session, plan_revision_id: str | None) -> int:
                                 func.coalesce(
                                     func.json_type(
                                         Artifact.metadata_json, f"$.{PRONUNCIATION_MARK_KEY}"
-                                    ) == "array",
+                                    )
+                                    == "array",
                                     false(),
                                 ),
                                 func.coalesce(
                                     func.json_extract(Artifact.metadata_json, "$.llm_model"), ""
-                                ) != "",
+                                )
+                                != "",
                             ),
                         ),
                     ),
@@ -271,9 +277,7 @@ def get_generation_summary(database: Database, session_id: str) -> dict[str, Any
     """Read one snapshot without hydrating plans, histories, takes or artifacts."""
     with database.snapshot_session() as db:
         require_current_session_access(db, session_id, ProjectAction.READ)
-        source_artifact_id = GenerationPlanRevision.settings_json[
-            "_source_artifact_id"
-        ].as_string()
+        source_artifact_id = GenerationPlanRevision.settings_json["_source_artifact_id"].as_string()
         header = db.execute(
             select(SessionRecord.id, GenerationPlanRevision.id, Artifact.role)
             .outerjoin(GenerationPlan, GenerationPlan.session_id == SessionRecord.id)
@@ -292,7 +296,8 @@ def get_generation_summary(database: Database, session_id: str) -> dict[str, Any
                     func.json_type(
                         GenerationPlanRevision.settings_json,
                         "$._source_artifact_id",
-                    ) == "text",
+                    )
+                    == "text",
                 ),
             )
             .where(SessionRecord.id == session_id, SessionRecord.trashed_at.is_(None))
@@ -303,9 +308,9 @@ def get_generation_summary(database: Database, session_id: str) -> dict[str, Any
         plan_source_role = header[2]
         total, included_total = 0, 0
         if plan_revision_id is not None:
-            total, included_total = plan_blocks.revision_block_counts(
-                db, [plan_revision_id]
-            ).get(plan_revision_id, (0, 0))
+            total, included_total = plan_blocks.revision_block_counts(db, [plan_revision_id]).get(
+                plan_revision_id, (0, 0)
+            )
         run = db.execute(
             select(
                 GenerationRun.id,
@@ -353,13 +358,15 @@ def get_generation_summary(database: Database, session_id: str) -> dict[str, Any
                 *run[:4],
                 job_id=run[4],
                 usage=_generation_run_usage(db, session_id, run[0]),
-            ).model_copy(update=run_failure_fields(
-                db,
-                receipt_failures(run[5]),
-                plan_revision_id=plan_revision_id,
-                run_status=run[1],
-                job_error_message=run[6],
-            ))
+            ).model_copy(
+                update=run_failure_fields(
+                    db,
+                    receipt_failures(run[5]),
+                    plan_revision_id=plan_revision_id,
+                    run_status=run[1],
+                    job_error_message=run[6],
+                )
+            )
         return GenerationSummary(
             session_id=session_id,
             plan_revision_id=plan_revision_id,

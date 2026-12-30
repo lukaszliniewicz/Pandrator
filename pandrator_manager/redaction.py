@@ -100,14 +100,12 @@ class DiagnosticRedactor:
                     matched = raw.startswith(path)
                 if not matched:
                     continue
-                replaced = replacement + raw[len(path):]
+                replaced = replacement + raw[len(path) :]
                 tokens.add(replaced)
                 tokens.add(replaced.replace("\\", "/"))
                 tokens.add(replaced.replace("\\", "\\\\"))
                 break
-        alternatives = "|".join(
-            re.escape(token) for token in sorted(tokens, key=len, reverse=True)
-        )
+        alternatives = "|".join(re.escape(token) for token in sorted(tokens, key=len, reverse=True))
         expression = (
             r"(?<![\w])(?P<prefix>"
             + alternatives
@@ -132,9 +130,7 @@ class DiagnosticRedactor:
                 host = f"[{host}]"
             port = parsed.port
             netloc = f"{host}:{port}" if port is not None else host
-            value = urlunsplit(
-                (parsed.scheme, netloc, parsed.path, "", "")
-            )
+            value = urlunsplit((parsed.scheme, netloc, parsed.path, "", ""))
         except ValueError:
             value = "<redacted-url>"
         return value + trailing
@@ -247,12 +243,8 @@ class DiagnosticRedactor:
                     elif name == "public_url" and isinstance(item, str):
                         redacted[name] = alias_url(item)
                     elif name == "bind_host" and isinstance(item, str):
-                        redacted[name] = (
-                            item if item in _LOOPBACK_OR_WILDCARD else alias(item)
-                        )
-                    elif any(
-                        marker in name.casefold() for marker in _SECRET_KEY_MARKERS
-                    ):
+                        redacted[name] = item if item in _LOOPBACK_OR_WILDCARD else alias(item)
+                    elif any(marker in name.casefold() for marker in _SECRET_KEY_MARKERS):
                         redacted[name] = "<redacted>"
                     else:
                         redacted[name] = transform(item)
@@ -270,10 +262,7 @@ class DiagnosticRedactor:
             redacted: dict[str, Any] = {}
             for key, item in value.items():
                 name = str(key)
-                if any(
-                    marker in name.casefold()
-                    for marker in _SECRET_KEY_MARKERS
-                ):
+                if any(marker in name.casefold() for marker in _SECRET_KEY_MARKERS):
                     redacted[name] = "<redacted>"
                 elif isinstance(item, dict) and (
                     name == "network"

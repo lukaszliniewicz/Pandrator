@@ -104,7 +104,7 @@ class NewBlock:
     """A block that a new revision creates."""
 
     values: dict[str, Any]
-    block_id: str | None = None   # an ID already handed to a caller
+    block_id: str | None = None  # an ID already handed to a caller
 
 
 RevisionItem = KeptBlock | ListedBlock | NewBlock
@@ -116,9 +116,7 @@ def block_values(segment: GenerationSegment) -> dict[str, Any]:
     return {
         "ordinal": segment.ordinal,
         "source_segment_ids_json": list(segment.source_segment_ids_json or []),
-        "speech_block_provenance_json": deepcopy(
-            segment.speech_block_provenance_json or {}
-        ),
+        "speech_block_provenance_json": deepcopy(segment.speech_block_provenance_json or {}),
         "alignment_group": segment.alignment_group,
         "node_kind": segment.node_kind,
         "paragraph_break_after": segment.paragraph_break_after,
@@ -157,9 +155,7 @@ def add_blocks(
         return segments
     plan_id = _plan_ids(session, [revision_id])[revision_id]
     for values, block_id in rows:
-        segment = GenerationSegment(
-            plan_id=plan_id, plan_revision_id=revision_id, **values
-        )
+        segment = GenerationSegment(plan_id=plan_id, plan_revision_id=revision_id, **values)
         if block_id is not None:
             segment.id = block_id
         session.add(segment)
@@ -208,9 +204,7 @@ def _listing_insert_statement() -> str:
     """The INSERT list_blocks sends to the driver, one placeholder per column."""
 
     listing = generation_revision_blocks_table
-    columns = ", ".join(
-        f'"{listing.c[name].name}"' for name in _LISTING_INSERT_COLUMNS
-    )
+    columns = ", ".join(f'"{listing.c[name].name}"' for name in _LISTING_INSERT_COLUMNS)
     values = ", ".join("?" for _name in _LISTING_INSERT_COLUMNS)
     return f'INSERT INTO "{listing.name}" ({columns}) VALUES ({values})'
 
@@ -301,15 +295,10 @@ def state_columns() -> list[Any]:
 def state_column_definitions() -> Mapping[str, Column[Any]]:
     """Return the table column behind each state field (type, nullability)."""
 
-    return {
-        name: getattr(GenerationSegment, name).property.columns[0]
-        for name in STATE_FIELDS
-    }
+    return {name: getattr(GenerationSegment, name).property.columns[0] for name in STATE_FIELDS}
 
 
-def revision_block_rows(
-    session: Session, revision_ids: Iterable[str]
-) -> list[dict[str, Any]]:
+def revision_block_rows(session: Session, revision_ids: Iterable[str]) -> list[dict[str, Any]]:
     """Return every block of the given revisions as a row of state fields.
 
     Rows come ordered by revision and position.
@@ -323,14 +312,8 @@ def revision_block_rows(
             dict(row)
             for row in session.execute(
                 select(*columns)
-                .where(
-                    GenerationSegment.plan_revision_id.in_(
-                        ids[start : start + _ROW_CHUNK]
-                    )
-                )
-                .order_by(
-                    GenerationSegment.plan_revision_id, GenerationSegment.ordinal
-                )
+                .where(GenerationSegment.plan_revision_id.in_(ids[start : start + _ROW_CHUNK]))
+                .order_by(GenerationSegment.plan_revision_id, GenerationSegment.ordinal)
             ).mappings()
         )
     return rows
@@ -353,9 +336,7 @@ def revision_block_counts(
             select(
                 listing.c.revision_id,
                 func.count(),
-                func.coalesce(
-                    func.sum(case((listing.c.removed.is_(False), 1), else_=0)), 0
-                ),
+                func.coalesce(func.sum(case((listing.c.removed.is_(False), 1), else_=0)), 0),
             )
             .where(listing.c.revision_id.in_(ids[start : start + _ROW_CHUNK]))
             .group_by(listing.c.revision_id)
@@ -453,9 +434,7 @@ def blocks_in_revision(
     return {row.id: row for row in rows}
 
 
-def listing_revisions(
-    session: Session, block_ids: Iterable[str]
-) -> dict[str, str]:
+def listing_revisions(session: Session, block_ids: Iterable[str]) -> dict[str, str]:
     """For each block, the revision through which :func:`block_by_id` returns it."""
 
     ids = list(dict.fromkeys(str(value) for value in block_ids if str(value)))
@@ -563,9 +542,7 @@ def block_by_id(session: Session, block_id: str) -> GenerationSegment | None:
     return blocks_by_id(session, [block_id]).get(block_id)
 
 
-def blocks_by_id(
-    session: Session, block_ids: Iterable[str]
-) -> dict[str, GenerationSegment]:
+def blocks_by_id(session: Session, block_ids: Iterable[str]) -> dict[str, GenerationSegment]:
     """Return the given blocks by ID, each as :func:`block_by_id` would."""
 
     ids = list(dict.fromkeys(block_ids))
@@ -577,8 +554,7 @@ def blocks_by_id(
             .join(GenerationPlan, GenerationPlan.id == GenerationSegment.plan_id)
             .where(
                 GenerationSegment.id.in_(ids[start : start + _ROW_CHUNK]),
-                GenerationSegment.plan_revision_id
-                == GenerationPlan.active_revision_id,
+                GenerationSegment.plan_revision_id == GenerationPlan.active_revision_id,
             )
         )
         for row in rows:
@@ -640,9 +616,7 @@ def revisions_listing(session: Session, block_ids: Iterable[str]) -> dict[str, l
     }
 
 
-def kept_blocks(
-    session: Session, source_revision_id: str, revision_id: str
-) -> set[str]:
+def kept_blocks(session: Session, source_revision_id: str, revision_id: str) -> set[str]:
     """Return the blocks both revisions list, by ID.
 
     These are the blocks the second revision kept rather than created. A
@@ -665,9 +639,7 @@ def kept_blocks(
     )
 
 
-def content_rows(
-    session: Session, block_ids: Iterable[str]
-) -> list[dict[str, Any]]:
+def content_rows(session: Session, block_ids: Iterable[str]) -> list[dict[str, Any]]:
     """Return the given blocks' rows of the content table, in the order given."""
 
     ids = list(dict.fromkeys(str(value) for value in block_ids if str(value)))

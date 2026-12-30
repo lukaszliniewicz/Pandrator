@@ -15,6 +15,7 @@ Between phases the pipeline builds a filtered view of the original document
 never re-indexed, all operations can be applied in a single final call to
 apply_cleaning_operations().
 """
+
 from __future__ import annotations
 
 import logging
@@ -117,6 +118,7 @@ _PHASE_MIN_ITERATIONS = {
 # Configuration
 # ---------------------------------------------------------------------------
 
+
 @dataclass
 class SourceCleaningPipelineConfig:
     """User-facing configuration for the multi-phase pipeline."""
@@ -141,6 +143,7 @@ class SourceCleaningPipelineConfig:
 # ---------------------------------------------------------------------------
 # Public entry point
 # ---------------------------------------------------------------------------
+
 
 def run_cleaning_pipeline(
     document: SourceDocument,
@@ -266,13 +269,15 @@ def run_cleaning_pipeline(
         pipeline_result.phases.append(phase_result)
 
         # Build a brief summary for subsequent phases
-        previous_summaries.append({
-            "phase": phase_name,
-            "description": description,
-            "operations_proposed": len(agent_result.operations),
-            "iterations_used": agent_result.iterations,
-            "warnings": list(agent_result.warnings[:3]),
-        })
+        previous_summaries.append(
+            {
+                "phase": phase_name,
+                "description": description,
+                "operations_proposed": len(agent_result.operations),
+                "iterations_used": agent_result.iterations,
+                "warnings": list(agent_result.warnings[:3]),
+            }
+        )
 
         logger.debug(
             "Phase %s done: %d operations, %d iterations",
@@ -287,6 +292,7 @@ def run_cleaning_pipeline(
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
 
 def _distribute_budget(total: int, phase_names: list[str]) -> dict[str, int]:
     """Allocate total iterations proportionally across phases, respecting minimums.
@@ -348,7 +354,7 @@ def _merge_llm_usage(totals: dict[str, Any], phase_usage: dict[str, Any]) -> Non
     for key, value in phase_usage.items():
         if key in {"models", "cost_sources"}:
             existing = totals.setdefault(key, [])
-            for item in (value or []):
+            for item in value or []:
                 if item not in existing:
                     existing.append(item)
         elif key == "token_details" and isinstance(value, dict):

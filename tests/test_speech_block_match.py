@@ -98,7 +98,11 @@ def test_several_edits_far_apart_each_stay_local():
 
 
 def test_added_and_removed_blocks_have_no_counterpart():
-    added = [*SENTENCES[:4], "An entirely new paragraph was added here by the editor.", *SENTENCES[4:]]
+    added = [
+        *SENTENCES[:4],
+        "An entirely new paragraph was added here by the editor.",
+        *SENTENCES[4:],
+    ]
     found = _found(SENTENCES, added)
     assert [kind for kind, _parents, _new in found] == [SAME] * len(SENTENCES)
     assert 4 not in {new for _kind, _parents, new in found}

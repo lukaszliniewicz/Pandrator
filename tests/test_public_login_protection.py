@@ -363,18 +363,12 @@ def test_consent_page_shares_both_limits_and_logs_events(app_factory, monkeypatc
     assert login_blocked.get_json()["error"]["code"] == "login_throttled"
     assert int(login_blocked.headers["Retry-After"]) >= 1
 
-    consent_blocked = _consent_password(
-        app.test_client(), query, "203.0.113.8", "wrong-password"
-    )
+    consent_blocked = _consent_password(app.test_client(), query, "203.0.113.8", "wrong-password")
     assert consent_blocked.status_code == 429
     assert int(consent_blocked.headers["Retry-After"]) >= 1
     assert "Too many failed sign-in attempts" in consent_blocked.get_data(as_text=True)
 
-    records = [
-        json.loads(line)
-        for line in capsys.readouterr().out.splitlines()
-        if line
-    ]
+    records = [json.loads(line) for line in capsys.readouterr().out.splitlines() if line]
     failed_routes = {
         record["route"] for record in records if record["event"] == "authentication_failed"
     }
@@ -418,9 +412,7 @@ def test_consent_page_renders_the_form_again_and_signs_in(app_factory):
     assert "code=" in right.headers["Location"]
 
 
-def test_remote_mode_limits_loopback_sign_in_through_both_doors(
-    app_factory, monkeypatch
-):
+def test_remote_mode_limits_loopback_sign_in_through_both_doors(app_factory, monkeypatch):
     app, services = app_factory("remote-loopback", remote_mode=True)
     auth = services["auth"]
     auth.initialize_owner("disposable owner password")
@@ -442,7 +434,5 @@ def test_remote_mode_limits_loopback_sign_in_through_both_doors(
         environ_overrides={"REMOTE_ADDR": "127.0.0.1"},
     )
     assert blocked.status_code == 429
-    consent = _consent_password(
-        app.test_client(), query, "127.0.0.1", "wrong-password"
-    )
+    consent = _consent_password(app.test_client(), query, "127.0.0.1", "wrong-password")
     assert consent.status_code == 429

@@ -60,10 +60,17 @@ _UPLOAD_CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 _UPLOAD_UUID_PREFIX = re.compile(
     r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}-"
 )
-_RESERVED_UPLOAD_STEMS = frozenset({
-    "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$",
-    *(f"{prefix}{digit}" for prefix in ("COM", "LPT") for digit in "123456789¹²³"),
-})
+_RESERVED_UPLOAD_STEMS = frozenset(
+    {
+        "CON",
+        "PRN",
+        "AUX",
+        "NUL",
+        "CONIN$",
+        "CONOUT$",
+        *(f"{prefix}{digit}" for prefix in ("COM", "LPT") for digit in "123456789¹²³"),
+    }
+)
 
 logger = logging.getLogger(__name__)
 
@@ -202,12 +209,15 @@ def _join_parts(directory: Path, record: UploadSessionRecord) -> str:
         length = _chunk_length(record, index)
         output.seek(index * record.chunk_size)
         joined = output.read(length)
-        whole = len(joined) == length and hashlib.sha256(joined).hexdigest() == received.get(str(index))
+        whole = len(joined) == length and hashlib.sha256(joined).hexdigest() == received.get(
+            str(index)
+        )
         return joined if whole else None
 
     def lost_from(output: IO[bytes], start: int) -> list[int]:
         return [
-            index for index in range(start, record.chunk_count)
+            index
+            for index in range(start, record.chunk_count)
             if not _part_path(directory, index).exists() and is_joined(output, index) is None
         ]
 
@@ -221,10 +231,9 @@ def _join_parts(directory: Path, record: UploadSessionRecord) -> str:
                 if not part.exists():
                     raise _ChunksLost(lost_from(output, index))
                 data = part.read_bytes()
-                if (
-                    len(data) != _chunk_length(record, index)
-                    or hashlib.sha256(data).hexdigest() != received.get(str(index))
-                ):
+                if len(data) != _chunk_length(record, index) or hashlib.sha256(
+                    data
+                ).hexdigest() != received.get(str(index)):
                     part.unlink()
                     raise _ChunksLost(lost_from(output, index))
                 output.seek(index * record.chunk_size)
@@ -341,14 +350,14 @@ class ChunkUploadService:
         created_directories: list[_OwnedUploadDirectory] | None = None,
     ) -> UploadSessionRecord:
         if type(attach_to_session) is not bool or (not attach_to_session and session_id is None):
-            raise ValueError("Staged uploads require an explicit session and a strict boolean flag.")
+            raise ValueError(
+                "Staged uploads require an explicit session and a strict boolean flag."
+            )
         display_name = upload_display_name(filename)
         size_bytes = int(size_bytes)
         chunk_size = max(1024 * 1024, min(int(chunk_size), MAX_CHUNK_SIZE))
         if size_bytes <= 0 or size_bytes > max_size:
-            raise ValueError(
-                f"Upload size must be between 1 byte and {max_size} bytes."
-            )
+            raise ValueError(f"Upload size must be between 1 byte and {max_size} bytes.")
         if expected_hash and (
             len(expected_hash) != 64
             or any(char not in "0123456789abcdefABCDEF" for char in expected_hash)
@@ -362,7 +371,9 @@ class ChunkUploadService:
             raise ValueError("Staged uploads require an existing project.")
         self._writable_owner(db_session, session_id)
         _require_free_space(self.paths.root, size_bytes)
-        relative = (self.paths.temporary / "uploads" / upload_id).relative_to(self.paths.root).as_posix()
+        relative = (
+            (self.paths.temporary / "uploads" / upload_id).relative_to(self.paths.root).as_posix()
+        )
         directory = managed_upload_directory(self.paths, upload_id, relative)
         directory.mkdir(parents=True, exist_ok=False)
         visible = directory.lstat()
@@ -429,15 +440,11 @@ class ChunkUploadService:
                 raise KeyError(upload_id)
             upload_ownership(session, record, workspace_id=selected_workspace_id)
             if validate_result:
-                validate_upload_result(
-                    session, record, workspace_id=selected_workspace_id
-                )
+                validate_upload_result(session, record, workspace_id=selected_workspace_id)
         return record
 
     @classmethod
-    def _maintenance_record(
-        cls, session: Session, upload_id: str
-    ) -> UploadSessionRecord | None:
+    def _maintenance_record(cls, session: Session, upload_id: str) -> UploadSessionRecord | None:
         with session.no_autoflush:
             record = session.get(UploadSessionRecord, upload_id)
             if record is not None:
@@ -457,9 +464,7 @@ class ChunkUploadService:
         )
         self._writable_owner(session, record.session_id)
         if replay and record.state == "completed":
-            validate_upload_result(
-                session, record, workspace_id=record.workspace_id
-            )
+            validate_upload_result(session, record, workspace_id=record.workspace_id)
             return record
         expires_at = record.expires_at
         if expires_at.tzinfo is None:
@@ -488,9 +493,7 @@ class ChunkUploadService:
             return record
 
     def status(self, upload_id: str, *, workspace_id: str | None = None) -> dict:
-        record = self._record(
-            upload_id, workspace_id=workspace_id, validate_result=True
-        )
+        record = self._record(upload_id, workspace_id=workspace_id, validate_result=True)
         return self.status_payload(record)
 
     @staticmethod
@@ -547,16 +550,16 @@ class ChunkUploadService:
         supplied_hash: str | None = None,
         workspace_id: str | None = None,
     ) -> dict:
-        initial = self._record(
-            upload_id, workspace_id=workspace_id, action=ProjectAction.EDIT
-        )
+        initial = self._record(upload_id, workspace_id=workspace_id, action=ProjectAction.EDIT)
         with upload_activity(self.paths, session_id=initial.session_id, upload_id=upload_id):
             record = self._locked_record(initial, workspace_id=workspace_id)
             index = int(index)
             if index < 0 or index >= record.chunk_count:
                 raise ValueError("Chunk index is outside the upload.")
             expected_size = _chunk_length(record, index)
-            directory = managed_upload_directory(self.paths, record.id, record.temporary_relative_path)
+            directory = managed_upload_directory(
+                self.paths, record.id, record.temporary_relative_path
+            )
             destination = _regular_upload_file(directory / f"{index:08d}.part")
             temporary = directory / f"{index:08d}-{uuid.uuid4()}.tmp"
             digest = hashlib.sha256()
@@ -571,16 +574,18 @@ class ChunkUploadService:
                         output.write(chunk)
                         digest.update(chunk)
                 if written != expected_size:
-                    raise ValueError(f"Chunk size mismatch: expected {expected_size}, received {written}.")
+                    raise ValueError(
+                        f"Chunk size mismatch: expected {expected_size}, received {written}."
+                    )
                 actual_hash = digest.hexdigest()
                 if supplied_hash and supplied_hash.lower() != actual_hash:
                     raise ValueError("Chunk SHA-256 mismatch.")
                 with self.database.immediate_session() as session:
-                    current = self._current(
-                        session, upload_id, workspace_id=workspace_id
-                    )
+                    current = self._current(session, upload_id, workspace_id=workspace_id)
                     self._same_owner(record, current)
-                    managed_upload_directory(self.paths, current.id, current.temporary_relative_path)
+                    managed_upload_directory(
+                        self.paths, current.id, current.temporary_relative_path
+                    )
                     _regular_upload_file(destination)
                     os.replace(temporary, destination)
                     received = dict(current.received_json or {})
@@ -593,16 +598,10 @@ class ChunkUploadService:
             finally:
                 temporary.unlink(missing_ok=True)
 
-    def complete(
-        self, upload_id: str, *, workspace_id: str | None = None
-    ) -> dict:
-        initial = self._record(
-            upload_id, workspace_id=workspace_id, action=ProjectAction.EDIT
-        )
+    def complete(self, upload_id: str, *, workspace_id: str | None = None) -> dict:
+        initial = self._record(upload_id, workspace_id=workspace_id, action=ProjectAction.EDIT)
         with upload_activity(self.paths, session_id=initial.session_id, upload_id=upload_id):
-            record = self._locked_record(
-                initial, workspace_id=workspace_id, replay=True
-            )
+            record = self._locked_record(initial, workspace_id=workspace_id, replay=True)
             if record.state == "completed":
                 if record.result_json:
                     return dict(record.result_json)
@@ -611,7 +610,9 @@ class ChunkUploadService:
             missing = [index for index in range(record.chunk_count) if str(index) not in received]
             if missing:
                 raise ValueError(f"Upload is incomplete; missing {len(missing)} chunk(s).")
-            directory = managed_upload_directory(self.paths, record.id, record.temporary_relative_path)
+            directory = managed_upload_directory(
+                self.paths, record.id, record.temporary_relative_path
+            )
             assembled = directory / _ASSEMBLED_NAME
             safe_name = safe_upload_filename(record.filename)
             # Named after the upload, so that an interrupted publication is found again.
@@ -634,23 +635,24 @@ class ChunkUploadService:
                 if safe_name.lower().endswith(".epub"):
                     from .epub_source_metadata import prepare_epub_book_metadata
 
-                    epub_metadata, cover_path = prepare_epub_book_metadata(
-                        assembled, self.paths
-                    )
+                    epub_metadata, cover_path = prepare_epub_book_metadata(assembled, self.paths)
                 prepared = replace(
                     self.artifacts.prepare_registration(assembled, calculate_hash=False),
                     relative_path=destination.relative_to(self.paths.root).as_posix(),
                     mime_type=media_type(destination.name),
                 )
                 with self.database.immediate_session() as session:
-                    current = self._current(
-                        session, upload_id, workspace_id=workspace_id
-                    )
+                    current = self._current(session, upload_id, workspace_id=workspace_id)
                     self._same_owner(record, current)
-                    managed_upload_directory(self.paths, current.id, current.temporary_relative_path)
+                    managed_upload_directory(
+                        self.paths, current.id, current.temporary_relative_path
+                    )
                     os.replace(assembled, destination)
                     artifact = self.artifacts.register_in_session(
-                        session, destination, kind="source", role="upload",
+                        session,
+                        destination,
+                        kind="source",
+                        role="upload",
                         workspace_id=current.workspace_id,
                         project_id=current.project_id,
                         session_id=current.session_id,
@@ -670,18 +672,25 @@ class ChunkUploadService:
                             session, self.artifacts, artifact, epub_metadata, cover_path
                         )
                     asset = self.sources.ensure_for_artifact_in_session(
-                        session, artifact.id, display_name=current.filename,
+                        session,
+                        artifact.id,
+                        display_name=current.filename,
                         kind=Path(safe_name).suffix.lower().lstrip(".") or "file",
                         workspace_id=current.workspace_id,
                     )
                     attachment = (
                         self.sources.attach(current.session_id, asset.id, db_session=session)
-                        if current.session_id and current.attach_to_session else None
+                        if current.session_id and current.attach_to_session
+                        else None
                     )
                     result = {
-                        "upload_id": upload_id, "artifact_id": artifact.id,
-                        "source_asset_id": asset.id, "attachment": attachment,
-                        "filename": current.filename, "size_bytes": size, "sha256": actual_hash,
+                        "upload_id": upload_id,
+                        "artifact_id": artifact.id,
+                        "source_asset_id": asset.id,
+                        "attachment": attachment,
+                        "filename": current.filename,
+                        "size_bytes": size,
+                        "sha256": actual_hash,
                     }
                     current.state = "completed"
                     current.result_json = result
@@ -707,7 +716,9 @@ class ChunkUploadService:
                 self._same_owner(record, current)
                 if current.state != "completed":
                     return result
-                directory = managed_upload_directory(self.paths, current.id, current.temporary_relative_path)
+                directory = managed_upload_directory(
+                    self.paths, current.id, current.temporary_relative_path
+                )
             shutil.rmtree(directory, ignore_errors=True)
             return result
 
@@ -726,7 +737,9 @@ class ChunkUploadService:
             current = self._current(session, upload_id, workspace_id=workspace_id)
             lost = {str(index) for index in indexes}
             current.received_json = {
-                key: value for key, value in (current.received_json or {}).items() if key not in lost
+                key: value
+                for key, value in (current.received_json or {}).items()
+                if key not in lost
             }
             current.updated_at = utcnow()
 
@@ -744,17 +757,22 @@ class ChunkUploadService:
         with ExitStack() as held:
             files = []
             for upload_id in upload_ids:
-                initial = self._record(upload_id, workspace_id=workspace_id, action=ProjectAction.EDIT)
+                initial = self._record(
+                    upload_id, workspace_id=workspace_id, action=ProjectAction.EDIT
+                )
                 if initial.session_id is not None:
                     raise ValueError("Start these uploads without a project.")
                 held.enter_context(upload_activity(self.paths, upload_id=upload_id))
                 record = self._locked_record(initial, workspace_id=workspace_id)
-                directory = managed_upload_directory(self.paths, record.id, record.temporary_relative_path)
+                directory = managed_upload_directory(
+                    self.paths, record.id, record.temporary_relative_path
+                )
                 received = record.received_json or {}
                 # A part of the wrong length is as lost as an absent one. Its
                 # contents are not read for this: a model is gigabytes.
                 missing = [
-                    index for index in range(record.chunk_count)
+                    index
+                    for index in range(record.chunk_count)
                     if str(index) not in received
                     or not _part_path(directory, index).exists()
                     or _part_path(directory, index).stat().st_size != _chunk_length(record, index)
@@ -776,17 +794,15 @@ class ChunkUploadService:
             yield files
 
     def cancel(self, upload_id: str, *, workspace_id: str | None = None) -> None:
-        initial = self._record(
-            upload_id, workspace_id=workspace_id, action=ProjectAction.EDIT
-        )
+        initial = self._record(upload_id, workspace_id=workspace_id, action=ProjectAction.EDIT)
         with upload_activity(self.paths, session_id=initial.session_id, upload_id=upload_id):
             record = self._locked_record(initial, workspace_id=workspace_id)
-            directory = managed_upload_directory(self.paths, record.id, record.temporary_relative_path)
+            directory = managed_upload_directory(
+                self.paths, record.id, record.temporary_relative_path
+            )
             self._discard_files(record, directory)
             with self.database.immediate_session() as session:
-                current = self._current(
-                    session, upload_id, workspace_id=workspace_id
-                )
+                current = self._current(session, upload_id, workspace_id=workspace_id)
                 self._same_owner(record, current)
                 current.state = "canceled"
                 current.updated_at = utcnow()
@@ -795,9 +811,14 @@ class ChunkUploadService:
         removed = 0
         with self.database.session() as session:
             require_upload_maintenance_access(session)
-            identifiers = list(session.scalars(select(UploadSessionRecord.id).where(
-                UploadSessionRecord.expires_at <= utcnow(), UploadSessionRecord.state == "open",
-            )).all())
+            identifiers = list(
+                session.scalars(
+                    select(UploadSessionRecord.id).where(
+                        UploadSessionRecord.expires_at <= utcnow(),
+                        UploadSessionRecord.state == "open",
+                    )
+                ).all()
+            )
         for identifier in identifiers:
             try:
                 with self.database.session() as session:
@@ -805,7 +826,9 @@ class ChunkUploadService:
                     if initial is None:
                         continue
                     session.expunge(initial)
-                with upload_activity(self.paths, session_id=initial.session_id, upload_id=identifier):
+                with upload_activity(
+                    self.paths, session_id=initial.session_id, upload_id=identifier
+                ):
                     with self.database.session() as session:
                         current = self._maintenance_record(session, identifier)
                         if current is None or current.state != "open":
@@ -817,7 +840,9 @@ class ChunkUploadService:
                             expires_at = expires_at.replace(tzinfo=UTC)
                         if expires_at > utcnow():
                             continue
-                        directory = managed_upload_directory(self.paths, current.id, current.temporary_relative_path)
+                        directory = managed_upload_directory(
+                            self.paths, current.id, current.temporary_relative_path
+                        )
                     self._discard_files(initial, directory)
                     with self.database.immediate_session() as session:
                         current = self._maintenance_record(session, identifier)

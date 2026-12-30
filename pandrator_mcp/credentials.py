@@ -87,9 +87,7 @@ class EnvironmentCredentialBackend:
 
     def delete(self, reference: CredentialReference) -> None:
         _ = reference
-        raise CredentialResolutionError(
-            "Environment credentials must be removed by their owner."
-        )
+        raise CredentialResolutionError("Environment credentials must be removed by their owner.")
 
 
 @dataclass(slots=True)
@@ -216,15 +214,11 @@ class CredentialResolver:
                 "The credential audience does not match the downstream service."
             )
         if reference.backend not in APPROVED_CREDENTIAL_BACKENDS:
-            raise CredentialResolutionError(
-                "The target uses an unapproved credential backend."
-            )
+            raise CredentialResolutionError("The target uses an unapproved credential backend.")
         backend = self._backends.get(reference.backend)
         store = getattr(backend, "store", None)
         if backend is None or store is None:
-            raise CredentialResolutionError(
-                "The selected credential backend is read-only."
-            )
+            raise CredentialResolutionError("The selected credential backend is read-only.")
         store(reference, value)
 
     def delete(

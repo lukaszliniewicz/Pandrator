@@ -10,17 +10,13 @@ import json
 from importlib.resources import files
 from typing import Any
 
-_POLICY = json.loads(
-    files("pandrator").joinpath("provider_policy.json").read_text("utf-8")
-)
+_POLICY = json.loads(files("pandrator").joinpath("provider_policy.json").read_text("utf-8"))
 DEFAULT_TTS_SERVICE_ID: str = _POLICY["default_service_id"]
 PROVIDER_POLICIES: dict[str, dict[str, Any]] = {
     item["service_id"]: item for item in _POLICY["providers"]
 }
 COMPATIBILITY_SERVICE_IDS = frozenset(
-    key
-    for key, value in PROVIDER_POLICIES.items()
-    if value["catalogue_role"] == "compatibility"
+    key for key, value in PROVIDER_POLICIES.items() if value["catalogue_role"] == "compatibility"
 )
 
 

@@ -162,10 +162,7 @@ def collect_requirements(
                 )
             )
             outcome["transformations"].update(
-                {
-                    key: bool(text.get(key))
-                    for key in SPEECH_OPTIMIZATION_KEYS
-                }
+                {key: bool(text.get(key)) for key in SPEECH_OPTIMIZATION_KEYS}
             )
         stored = outcome.get("transformations")
         stored = stored if isinstance(stored, dict) else {}
@@ -177,9 +174,7 @@ def collect_requirements(
         }
         active = {
             _STAGE[item["key"]]
-            for item in resolve_pipeline(
-                {**outcome, "transformations": {**stored, **decided}}
-            )
+            for item in resolve_pipeline({**outcome, "transformations": {**stored, **decided}})
             if item["key"] in _STAGE
         }
         for purpose, (section, field, aliases) in _PURPOSES.items():
@@ -490,7 +485,13 @@ def validate_connection_graph(
 def validate_connection_state(
     state: Mapping[str, Any], rows: Mapping[str, Any], *, ready: bool = True
 ) -> list[dict[str, Any]]:
-    expected = {"schema_version", "rows", "binding_fields", "unsupported_counts", "destination_connections"}
+    expected = {
+        "schema_version",
+        "rows",
+        "binding_fields",
+        "unsupported_counts",
+        "destination_connections",
+    }
     if set(state) != expected:
         raise project_copy_error("copy_graph_invalid")
     bindings = state.get("destination_connections", [])

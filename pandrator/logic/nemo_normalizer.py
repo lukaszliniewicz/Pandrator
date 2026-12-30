@@ -102,7 +102,19 @@ _NORMALIZER_OPTIONS = {
 # English inch/pound/foot units and the metric units are language-specific so a
 # dot in ordinary prose (including a lower-case next sentence) is never lost.
 _INTERNATIONAL_MEASURE_UNITS = (
-    "kg", "g", "mg", "cm", "mm", "km", "m", "ml", "l", "min", "sec", "hr", "hrs",
+    "kg",
+    "g",
+    "mg",
+    "cm",
+    "mm",
+    "km",
+    "m",
+    "ml",
+    "l",
+    "min",
+    "sec",
+    "hr",
+    "hrs",
 )
 _MEASURE_UNITS: dict[str, tuple[str, ...]] = {
     "en": ("lbs", "oz", "ft", "in", "yd", "mi", "sq", "cu", *_INTERNATIONAL_MEASURE_UNITS),
@@ -128,9 +140,7 @@ def _measure_dot_pattern(language: str) -> regex.Pattern[str] | None:
     # Only a number followed by an abbreviated unit with a dot and either a
     # comma or a space plus a Unicode lower-case letter: the sentence is still
     # going on, so that dot belongs to the unit and not to a sentence end.
-    return regex.compile(
-        rf"(?<=\d)\s*(?i:{alternatives})\.(?=\s+\p{{Ll}}|,)"
-    )
+    return regex.compile(rf"(?<=\d)\s*(?i:{alternatives})\.(?=\s+\p{{Ll}}|,)")
 
 
 def _remove_expanded_measure_dots(text: str, language: str) -> str:
@@ -218,8 +228,7 @@ def _create_normalizer(language: str):
 def _grammars_built(language: str) -> bool:
     """Whether the cache folder already holds this language's grammars."""
     return any(
-        name.endswith(".far")
-        and not name.endswith(("_verbalizer.far", "_post_processing.far"))
+        name.endswith(".far") and not name.endswith(("_verbalizer.far", "_post_processing.far"))
         for name in os.listdir(_get_cache_dir(language))
     )
 
@@ -269,8 +278,7 @@ def _build_grammars_in_child(language: str) -> None:
         raise
     except Exception as exc:
         logging.warning(
-            "Could not build the '%s' reading rules in another process (%s); "
-            "building them here.",
+            "Could not build the '%s' reading rules in another process (%s); building them here.",
             language,
             exc,
         )
@@ -325,7 +333,9 @@ def _split_long_unit(text: str) -> list[str]:
 
     units = []
     start = 0
-    for word_index in range(_MAX_WORDS_PER_NORMALIZATION_UNIT, len(words), _MAX_WORDS_PER_NORMALIZATION_UNIT):
+    for word_index in range(
+        _MAX_WORDS_PER_NORMALIZATION_UNIT, len(words), _MAX_WORDS_PER_NORMALIZATION_UNIT
+    ):
         end = words[word_index - 1].end()
         units.append(text[start:end])
         start = end
@@ -345,9 +355,7 @@ def _call_normalizer(normalizer, core: str) -> str:
     )
 
 
-def _normalize_body_segment(
-    normalize_core: Callable[[str], str], body: str, language: str
-) -> str:
+def _normalize_body_segment(normalize_core: Callable[[str], str], body: str, language: str) -> str:
     if not body or not body.strip():
         return body
 
@@ -370,10 +378,14 @@ def _normalize_body_segment(
         return body
 
     if not str(normalized or "").strip():
-        logging.warning("NeMo text normalization returned an empty text segment; using the source text.")
+        logging.warning(
+            "NeMo text normalization returned an empty text segment; using the source text."
+        )
         return body
     if _INTERNAL_TOKEN_MARKUP_RE.search(str(normalized)):
-        logging.warning("NeMo text normalization returned internal token markup; using the source text.")
+        logging.warning(
+            "NeMo text normalization returned internal token markup; using the source text."
+        )
         return body
     return f"{leading}{normalized}{trailing}"
 
@@ -393,7 +405,7 @@ def _normalize_body_with_literal_apostrophes(
     cursor = 0
     for match in matches:
         normalized_parts.append(
-            _normalize_body_segment(normalize_core, body[cursor:match.start()], language)
+            _normalize_body_segment(normalize_core, body[cursor : match.start()], language)
         )
         normalized_parts.append(match.group(0))
         cursor = match.end()
@@ -401,9 +413,7 @@ def _normalize_body_with_literal_apostrophes(
     return "".join(normalized_parts)
 
 
-def _normalize_unit(
-    normalize_core: Callable[[str], str], text: str, language: str
-) -> str:
+def _normalize_unit(normalize_core: Callable[[str], str], text: str, language: str) -> str:
     if not text or not text.strip():
         return text
 

@@ -250,9 +250,10 @@ def test_an_epub_keeps_places_and_share_after_a_models_edits(book):
     restored = book.put_back(clean, *clean.left_out)
     assert restored.metadata["left_out_source_words"] == words
     assert restored.metadata["left_out_word_share"] == 0
-    assert restored.text.replace("[[Chapter]]", "").split() == source.replace(
-        "[[Chapter]]", ""
-    ).split()
+    assert (
+        restored.text.replace("[[Chapter]]", "").split()
+        == source.replace("[[Chapter]]", "").split()
+    )
 
 
 @pytest.mark.parametrize("ending", ["cancelled", "failed", "failed while saving", "done"])
@@ -287,7 +288,10 @@ def test_a_cleaning_that_does_not_end_leaves_no_cover_behind(book, ending):
             "failed": "pandrator.web.source_left_out.get_choices",
             "failed while saving": "pandrator.web.artifacts.ArtifactService.register_in_session",
         }[ending]
-        with patch(place, autospec=True, side_effect=fail), pytest.raises(RuntimeError, match="disk is full"):
+        with (
+            patch(place, autospec=True, side_effect=fail),
+            pytest.raises(RuntimeError, match="disk is full"),
+        ):
             book.clean()
     assert set(uploads.glob("epub-cover-*")) == before
 
@@ -318,7 +322,9 @@ def test_saved_choices_move_the_places_of_what_is_still_left_out():
     text = "One.\n\nTwo shortened.\n\nThree.\n\nThree again.\n\nFour."
     entries = [
         LeftOut("Head.\n\nAnd its second line.", "note", "", before_index=0, order=0),
-        LeftOut("Two in all its\n\nlength.", "model_left_out", "", before_index=1, replaces=1, order=1),
+        LeftOut(
+            "Two in all its\n\nlength.", "model_left_out", "", before_index=1, replaces=1, order=1
+        ),
         LeftOut("Twice.", "note", "", before_index=2, count=2, order=2),
         LeftOut("Three as it was.", "model_left_out", "", before_index=2, replaces=2, order=3),
         LeftOut("The last.", "note", "", before_index=None, order=4),

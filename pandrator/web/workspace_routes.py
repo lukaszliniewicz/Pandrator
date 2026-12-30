@@ -49,11 +49,14 @@ def register_workspace_routes(app: DomainBlueprints, context: RouteContext) -> N
             except (InstallationModeError, WorkspaceCommandError) as error:
                 return guards.error_response(error.code, error.message, error.status_code)
             except ActorAuthorizationDenied:
-                return guards.error_response("forbidden", "The requested action is not permitted.", 403)
+                return guards.error_response(
+                    "forbidden", "The requested action is not permitted.", 403
+                )
             except WorkspaceNotFound:
                 return guards.error_response("not_found", "Workspace not found.", 404)
             except (IdempotencyConflict, IdempotencyInProgress) as error:
                 return guards.error_response(error.code, str(error), 409)
+
         return wrapped
 
     def read_payload(model):
@@ -84,7 +87,9 @@ def register_workspace_routes(app: DomainBlueprints, context: RouteContext) -> N
     def installation_get():
         with services.database.snapshot_session() as session:
             access = guards.access_context()
-            require_actor_in_session(session, access.actor, required_scopes={"app.admin"}, require_admin=True)
+            require_actor_in_session(
+                session, access.actor, required_scopes={"app.admin"}, require_admin=True
+            )
             return jsonify(installation_mode_in_session(session).payload())
 
     @app.post("/api/v1/admin/installation/collaboration")
@@ -95,11 +100,16 @@ def register_workspace_routes(app: DomainBlueprints, context: RouteContext) -> N
         with services.database.immediate_session() as session:
             access = guards.access_context()
             before = installation_mode_in_session(session)
-            result = enable_collaboration_in_session(session, access, expected_revision=payload.expected_revision)
+            result = enable_collaboration_in_session(
+                session, access, expected_revision=payload.expected_revision
+            )
             if not before.enabled:
                 services.audit.record_command_in_session(
-                    session, access, action="installation.collaboration.enable",
-                    workspace_id="auth.installation", resource_kind="installation",
+                    session,
+                    access,
+                    action="installation.collaboration.enable",
+                    workspace_id="auth.installation",
+                    resource_kind="installation",
                     metadata={"mode": "collaboration", "revision": result.revision},
                 )
             return jsonify(result.payload())
@@ -110,9 +120,15 @@ def register_workspace_routes(app: DomainBlueprints, context: RouteContext) -> N
     def workspace_list():
         with services.database.snapshot_session() as session:
             access = collaboration(session)
-            return jsonify({"items": WorkspaceQueries.list_workspaces(
-                session, access, include_archived=request.args.get("include_archived") == "true"
-            )})
+            return jsonify(
+                {
+                    "items": WorkspaceQueries.list_workspaces(
+                        session,
+                        access,
+                        include_archived=request.args.get("include_archived") == "true",
+                    )
+                }
+            )
 
     @app.post("/api/v1/workspaces")
     @guards.require_scope("app.workspaces.enroll")
@@ -121,13 +137,19 @@ def register_workspace_routes(app: DomainBlueprints, context: RouteContext) -> N
         payload, idempotency_key = read_payload(WorkspaceCreateRequest), key()
         with services.database.immediate_session() as session:
             access = collaboration(session)
-            require_actor_in_session(session, access.actor, required_scopes={"app.read", "app.write", "app.workspaces.enroll"})
+            require_actor_in_session(
+                session,
+                access.actor,
+                required_scopes={"app.read", "app.write", "app.workspaces.enroll"},
+            )
             principal = guards.principal()
             assert principal is not None
             reservation = services.idempotency.begin(
-                session, principal=principal,
+                session,
+                principal=principal,
                 operation_id=f"workspaces.{access.actor.user_id}.create",
-                idempotency_key=idempotency_key, payload=payload.model_dump(mode="json"),
+                idempotency_key=idempotency_key,
+                payload=payload.model_dump(mode="json"),
             )
             if reservation.replayed:
                 identifier = reservation.record.resource_id
@@ -137,8 +159,12 @@ def register_workspace_routes(app: DomainBlueprints, context: RouteContext) -> N
             else:
                 result = commands.create(session, access, name=payload.name)
                 services.idempotency.complete(
-                    session, reservation, response=result, status_code=201,
-                    resource_kind="workspace", resource_id=result["id"],
+                    session,
+                    reservation,
+                    response=result,
+                    status_code=201,
+                    resource_kind="workspace",
+                    resource_id=result["id"],
                 )
             mark(result["id"])
             response = jsonify(result)
@@ -156,7 +182,13 @@ def register_workspace_routes(app: DomainBlueprints, context: RouteContext) -> N
             try:
                 result = require_workspace_access(session, access, workspace_id)
             except WorkspaceNotFound:
-                result = require_workspace_access(session, access, workspace_id, action=WorkspaceAction.MANAGE_READ, allow_archived=True)
+                result = require_workspace_access(
+                    session,
+                    access,
+                    workspace_id,
+                    action=WorkspaceAction.MANAGE_READ,
+                    allow_archived=True,
+                )
             return jsonify(workspace_payload(result))
 
     @app.patch("/api/v1/workspaces/<workspace_id>")
@@ -165,7 +197,13 @@ def register_workspace_routes(app: DomainBlueprints, context: RouteContext) -> N
     def workspace_rename(workspace_id: str):
         payload = read_payload(WorkspaceRenameRequest)
         with services.database.immediate_session() as session:
-            result = commands.rename(session, collaboration(session), workspace_id, name=payload.name, expected_revision=payload.expected_revision)
+            result = commands.rename(
+                session,
+                collaboration(session),
+                workspace_id,
+                name=payload.name,
+                expected_revision=payload.expected_revision,
+            )
             mark(workspace_id)
             return jsonify(result)
 
@@ -174,14 +212,25 @@ def register_workspace_routes(app: DomainBlueprints, context: RouteContext) -> N
     @errors
     def workspace_members(workspace_id: str):
         with services.database.snapshot_session() as session:
-            return jsonify({"items": WorkspaceQueries.members(session, collaboration(session), workspace_id)})
+            return jsonify(
+                {"items": WorkspaceQueries.members(session, collaboration(session), workspace_id)}
+            )
 
     @app.get("/api/v1/workspaces/<workspace_id>/user-search")
     @guards.require_scope("app.read")
     @errors
     def workspace_user_search(workspace_id: str):
         with services.database.snapshot_session() as session:
-            return jsonify({"items": WorkspaceQueries.search_users(session, collaboration(session), workspace_id, str(request.args.get("q") or ""))})
+            return jsonify(
+                {
+                    "items": WorkspaceQueries.search_users(
+                        session,
+                        collaboration(session),
+                        workspace_id,
+                        str(request.args.get("q") or ""),
+                    )
+                }
+            )
 
     @app.patch("/api/v1/workspaces/<workspace_id>/members/<user_id>")
     @guards.require_scope("app.write")
@@ -189,7 +238,14 @@ def register_workspace_routes(app: DomainBlueprints, context: RouteContext) -> N
     def workspace_member_role(workspace_id: str, user_id: str):
         payload = read_payload(WorkspaceRoleRequest)
         with services.database.immediate_session() as session:
-            result = commands.set_member_role(session, collaboration(session), workspace_id, user_id=user_id, role=payload.role, expected_revision=payload.expected_revision)
+            result = commands.set_member_role(
+                session,
+                collaboration(session),
+                workspace_id,
+                user_id=user_id,
+                role=payload.role,
+                expected_revision=payload.expected_revision,
+            )
             mark(workspace_id)
             return jsonify(result)
 
@@ -199,7 +255,13 @@ def register_workspace_routes(app: DomainBlueprints, context: RouteContext) -> N
     def workspace_member_remove(workspace_id: str, user_id: str):
         payload = read_payload(WorkspaceRevisionRequest)
         with services.database.immediate_session() as session:
-            result = commands.remove_member(session, collaboration(session), workspace_id, user_id=user_id, expected_revision=payload.expected_revision)
+            result = commands.remove_member(
+                session,
+                collaboration(session),
+                workspace_id,
+                user_id=user_id,
+                expected_revision=payload.expected_revision,
+            )
             mark(workspace_id)
             return jsonify(result)
 
@@ -207,8 +269,14 @@ def register_workspace_routes(app: DomainBlueprints, context: RouteContext) -> N
         payload = read_payload(WorkspaceRevisionRequest)
         with services.database.immediate_session() as session:
             access = collaboration(session)
-            command = {"leave": commands.leave, "archive": commands.archive, "restore": commands.restore}[action]
-            result = command(session, access, workspace_id, expected_revision=payload.expected_revision)
+            command = {
+                "leave": commands.leave,
+                "archive": commands.archive,
+                "restore": commands.restore,
+            }[action]
+            result = command(
+                session, access, workspace_id, expected_revision=payload.expected_revision
+            )
             mark(workspace_id)
             return jsonify(result)
 
@@ -235,7 +303,13 @@ def register_workspace_routes(app: DomainBlueprints, context: RouteContext) -> N
     @errors
     def workspace_invitations(workspace_id: str):
         with services.database.snapshot_session() as session:
-            return jsonify({"items": WorkspaceQueries.invitations(session, collaboration(session), workspace_id)})
+            return jsonify(
+                {
+                    "items": WorkspaceQueries.invitations(
+                        session, collaboration(session), workspace_id
+                    )
+                }
+            )
 
     @app.post("/api/v1/workspaces/<workspace_id>/invitations")
     @guards.require_scope("app.write")
@@ -248,17 +322,42 @@ def register_workspace_routes(app: DomainBlueprints, context: RouteContext) -> N
             principal = guards.principal()
             assert principal is not None
             reservation = services.idempotency.begin(
-                session, principal=principal,
+                session,
+                principal=principal,
                 operation_id=f"workspaces.{access.actor.user_id}.{workspace_id}.invite",
-                idempotency_key=idempotency_key, payload=payload.model_dump(mode="json"),
+                idempotency_key=idempotency_key,
+                payload=payload.model_dump(mode="json"),
             )
             if reservation.replayed:
-                result = next((row for row in WorkspaceQueries.invitations(session, access, workspace_id) if row["id"] == reservation.record.resource_id), None)
+                result = next(
+                    (
+                        row
+                        for row in WorkspaceQueries.invitations(session, access, workspace_id)
+                        if row["id"] == reservation.record.resource_id
+                    ),
+                    None,
+                )
                 if result is None:
-                    raise WorkspaceCommandError("invitation_not_found", "Invitation not found.", 404)
+                    raise WorkspaceCommandError(
+                        "invitation_not_found", "Invitation not found.", 404
+                    )
             else:
-                result = commands.invite(session, access, workspace_id, user_id=payload.user_id, role=payload.role, expected_revision=payload.expected_revision)
-                services.idempotency.complete(session, reservation, response=result, status_code=201, resource_kind="workspace_invitation", resource_id=result["id"])
+                result = commands.invite(
+                    session,
+                    access,
+                    workspace_id,
+                    user_id=payload.user_id,
+                    role=payload.role,
+                    expected_revision=payload.expected_revision,
+                )
+                services.idempotency.complete(
+                    session,
+                    reservation,
+                    response=result,
+                    status_code=201,
+                    resource_kind="workspace_invitation",
+                    resource_id=result["id"],
+                )
             mark(workspace_id)
             response = jsonify(result)
             if reservation.replayed:
@@ -271,7 +370,13 @@ def register_workspace_routes(app: DomainBlueprints, context: RouteContext) -> N
     def workspace_invite_revoke(workspace_id: str, invitation_id: str):
         payload = read_payload(WorkspaceRevisionRequest)
         with services.database.immediate_session() as session:
-            result = commands.revoke_invitation(session, collaboration(session), workspace_id, invitation_id=invitation_id, expected_revision=payload.expected_revision)
+            result = commands.revoke_invitation(
+                session,
+                collaboration(session),
+                workspace_id,
+                invitation_id=invitation_id,
+                expected_revision=payload.expected_revision,
+            )
             mark(workspace_id)
             return jsonify(result)
 

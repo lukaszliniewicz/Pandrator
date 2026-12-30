@@ -158,9 +158,7 @@ def _completion(case, monkeypatch, expected_user, *, kind="text.optimize_tts", e
             "model": kwargs["model"],
             "choices": [
                 {
-                    "message": {
-                        "content": json.dumps(response_plan(kwargs["messages"]))
-                    },
+                    "message": {"content": json.dumps(response_plan(kwargs["messages"]))},
                     "finish_reason": "stop",
                 }
             ],
@@ -189,9 +187,7 @@ def _run(case, receipt):
 
 def _admit(client, csrf, sid, settings):
     return body(
-        client.post(
-            f"/api/v1/sessions/{sid}/stages/optimize_tts/run", json=settings, headers=csrf
-        ),
+        client.post(f"/api/v1/sessions/{sid}/stages/optimize_tts/run", json=settings, headers=csrf),
         202,
     )
 

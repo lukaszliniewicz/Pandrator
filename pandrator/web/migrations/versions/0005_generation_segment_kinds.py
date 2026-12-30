@@ -15,7 +15,14 @@ def upgrade() -> None:
         columns = {column["name"] for column in inspector.get_columns(table)}
         if "node_kind" not in columns:
             with op.batch_alter_table(table) as batch:
-                batch.add_column(sa.Column("node_kind", sa.String(length=40), nullable=False, server_default="paragraph"))
+                batch.add_column(
+                    sa.Column(
+                        "node_kind",
+                        sa.String(length=40),
+                        nullable=False,
+                        server_default="paragraph",
+                    )
+                )
 
 
 def downgrade() -> None:

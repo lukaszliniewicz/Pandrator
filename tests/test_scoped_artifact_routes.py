@@ -269,9 +269,7 @@ def test_artifact_reads_filter_reached_rows_without_an_id_subquery(case):
     root, _ = artifact(case, parents=[parent.id])
     artifact(case, parents=[root.id])
     audio, _ = artifact(case)
-    preview = derived(
-        audio.id, "source_audio_preview", kind="audio", metadata={"timeline": 2}
-    )
+    preview = derived(audio.id, "source_audio_preview", kind="audio", metadata={"timeline": 2})
     waveform_source, _ = artifact(case)
     derived(
         waveform_source.id,
@@ -295,9 +293,7 @@ def test_artifact_reads_filter_reached_rows_without_an_id_subquery(case):
             ),
             "role": viewer.client.get("/api/v1/artifacts?role=export", headers=viewer.headers),
             "kind": viewer.client.get("/api/v1/artifacts?kind=text", headers=viewer.headers),
-            "summary": viewer.client.get(
-                "/api/v1/artifacts?view=summary", headers=viewer.headers
-            ),
+            "summary": viewer.client.get("/api/v1/artifacts?view=summary", headers=viewer.headers),
             "context": viewer.client.get(
                 f"/api/v1/artifacts/{root.id}/context", headers=viewer.headers
             ),
@@ -314,7 +310,16 @@ def test_artifact_reads_filter_reached_rows_without_an_id_subquery(case):
     finally:
         event.remove(case.database.engine, "before_cursor_execute", record)
 
-    for name in ("list", "session", "role", "kind", "summary", "context", "audio_preview", "waveform"):
+    for name in (
+        "list",
+        "session",
+        "role",
+        "kind",
+        "summary",
+        "context",
+        "audio_preview",
+        "waveform",
+    ):
         assert responses[name].status_code == 200, (name, responses[name].get_json())
     assert responses["video_preview"].status_code == 409
     assert responses["audio_preview"].get_json()["artifact_id"] == preview.id

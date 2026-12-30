@@ -65,7 +65,9 @@ def get_choices(session, session_id: str) -> list[dict[str, str]]:
     row = session.get(SessionSetting, (session_id, CHOICES_SECTION))
     if row is None:
         return []
-    return [dict(item) for item in (row.value_json or {}).get("choices", []) if isinstance(item, dict)]
+    return [
+        dict(item) for item in (row.value_json or {}).get("choices", []) if isinstance(item, dict)
+    ]
 
 
 def set_choices(session, session_id: str, choices: list[dict[str, str]]) -> None:
@@ -271,7 +273,9 @@ def insert_passages(
         replace(item, order=item.order if item.order is not None else position)
         for position, item in enumerate(selected)
     ]
-    ordered = sorted(ranked, key=lambda item: (item.order if item.order is not None else 10**9, item.entry_id))
+    ordered = sorted(
+        ranked, key=lambda item: (item.order if item.order is not None else 10**9, item.entry_id)
+    )
     for entry in ordered:
         index = _find_anchor(paragraphs, entry)
         if index is None or index + entry.replaces > len(paragraphs):
@@ -333,10 +337,15 @@ def shift_entries(
         for position, delta, order in shifts:
             # In front of the same paragraph the order of the source decides. An
             # entry that stands for the paragraph itself moves with it.
-            if position < index or position == index and (
-                order is None
-                or entry.replaces
-                or entry.order is not None and order < entry.order
+            if (
+                position < index
+                or position == index
+                and (
+                    order is None
+                    or entry.replaces
+                    or entry.order is not None
+                    and order < entry.order
+                )
             ):
                 index += delta
         updated.append(
@@ -361,9 +370,13 @@ def apply_kept_choices(
     remaining: list[LeftOut] = []
     for entry in entries:
         first = numbers.get(entry.entry_id, 0)
-        kept = 0 if entry.part else sum(
-            choice_key(entry.text, number) in kept_keys
-            for number in range(first, first + entry.count)
+        kept = (
+            0
+            if entry.part
+            else sum(
+                choice_key(entry.text, number) in kept_keys
+                for number in range(first, first + entry.count)
+            )
         )
         if kept:
             selected.append(replace(entry, count=kept))
@@ -418,7 +431,9 @@ def put_back_left_out(
         if not removed:
             raise LeftOutError("No matching choice was found to take back.")
         removed_keys = {item["key"] for item in removed}
-        set_choices(session, session_id, [item for item in choices if item["key"] not in removed_keys])
+        set_choices(
+            session, session_id, [item for item in choices if item["key"] not in removed_keys]
+        )
         return {
             "taken_back": sorted(removed_keys),
             "message": "The next cleaning will leave this passage out again.",

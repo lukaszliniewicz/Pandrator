@@ -142,9 +142,7 @@ def register_speech_optimization_dispatch_tools(
         idempotency_key: IdempotencyKey,
         lease_seconds: Annotated[int, Field(ge=30, le=3_600)] = 900,
         packet_format: Literal["standard", "compact"] = "compact",
-        known_manifest_hash: Annotated[
-            str | None, Field(pattern=r"^[a-f0-9]{64}$")
-        ] = None,
+        known_manifest_hash: Annotated[str | None, Field(pattern=r"^[a-f0-9]{64}$")] = None,
         response_mode: Literal["standard", "structured"] = "standard",
     ) -> dict[str, Any]:
         """Claim the next sequential units plus read-only boundary context."""
@@ -265,6 +263,10 @@ def register_speech_optimization_dispatch_tools(
                 **({"expected_status": expected_status} if expected_status is not None else {}),
                 **({"action": action} if action != "cancelled" else {}),
                 **({"reason": reason} if reason != "Cancelled." else {}),
-                **({"replacement_run_id": replacement_run_id} if replacement_run_id is not None else {}),
+                **(
+                    {"replacement_run_id": replacement_run_id}
+                    if replacement_run_id is not None
+                    else {}
+                ),
             },
         )

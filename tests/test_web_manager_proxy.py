@@ -203,19 +203,13 @@ class LocalManagerProxyTests(unittest.TestCase):
             proxy.inventory()
             proxy.request_json("GET", "/v1/health")
             proxy.inventory()
-            self.assertEqual(
-                1, sum(1 for _method, path in calls if path == "inventory")
-            )
+            self.assertEqual(1, sum(1 for _method, path in calls if path == "inventory"))
             clock[0] += 5.1
             proxy.inventory()
-            self.assertEqual(
-                2, sum(1 for _method, path in calls if path == "inventory")
-            )
+            self.assertEqual(2, sum(1 for _method, path in calls if path == "inventory"))
             proxy.request_json("POST", "/v1/plans", body={})
             proxy.inventory()
-            self.assertEqual(
-                3, sum(1 for _method, path in calls if path == "inventory")
-            )
+            self.assertEqual(3, sum(1 for _method, path in calls if path == "inventory"))
 
     def test_inventory_started_before_a_change_is_not_cached_after_it(self):
         proxy = LocalManagerProxy()
@@ -280,9 +274,7 @@ class LocalManagerProxyTests(unittest.TestCase):
         self.assertEqual([], errors)
         self.assertEqual({"state": "before"}, results["first"]["health"])
         self.assertEqual({"state": "after"}, second["health"])
-        self.assertEqual(
-            [("GET", "inventory"), ("POST", "plans"), ("GET", "inventory")], calls
-        )
+        self.assertEqual([("GET", "inventory"), ("POST", "plans"), ("GET", "inventory")], calls)
 
     def test_slower_inventory_read_does_not_replace_a_newer_cached_snapshot(self):
         proxy = LocalManagerProxy()
@@ -429,9 +421,7 @@ class ManagerProxyRouteTests(unittest.TestCase):
             testing=True,
             bootstrap_tokens=bootstrap,
         )
-        self.addCleanup(
-            self.app.extensions["pandrator"]["database"].dispose
-        )
+        self.addCleanup(self.app.extensions["pandrator"]["database"].dispose)
         self.client = self.app.test_client()
         self.csrf = self.client.post(
             "/api/v1/auth/bootstrap",
@@ -617,9 +607,7 @@ class ManagerProxyRouteTests(unittest.TestCase):
                 },
             )
         self.assertEqual(response.status_code, 201, response.get_json())
-        impacts = response.get_json()["application_impacts"][
-            "managed_provider_bindings"
-        ]
+        impacts = response.get_json()["application_impacts"]["managed_provider_bindings"]
         self.assertEqual(impacts[0]["service_id"], "tts.xtts")
         self.assertTrue(impacts[0]["selected_default"])
 

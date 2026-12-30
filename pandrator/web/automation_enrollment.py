@@ -149,9 +149,7 @@ class AutomationEnrollmentService:
         method: object,
     ) -> str:
         challenge = str(value or "").strip()
-        if str(method or "") != "S256" or not _CHALLENGE.fullmatch(
-            challenge
-        ):
+        if str(method or "") != "S256" or not _CHALLENGE.fullmatch(challenge):
             raise EnrollmentError(
                 "invalid_request",
                 "A valid S256 PKCE code challenge is required.",
@@ -270,26 +268,46 @@ class AutomationEnrollmentService:
         approval_actor: UserActor | None = None,
     ) -> AutomationClient:
         validated_id = self.validate_client_id(client_id)
-        validated_redirects = [
-            self.validate_redirect_uri(value) for value in redirect_uris
-        ]
+        validated_redirects = [self.validate_redirect_uri(value) for value in redirect_uris]
         selected_scopes = self.validate_scopes(scopes)
         with self.database.immediate_session() as session:
             if approval_actor is not None:
                 try:
-                    require_actor_in_session(session, approval_actor, required_scopes=selected_scopes | {"app.admin", "app.credentials.write"}, require_admin=True)
-                    if approval_actor.user_id != user_id or approval_actor.auth_revision != auth_revision:
+                    require_actor_in_session(
+                        session,
+                        approval_actor,
+                        required_scopes=selected_scopes | {"app.admin", "app.credentials.write"},
+                        require_admin=True,
+                    )
+                    if (
+                        approval_actor.user_id != user_id
+                        or approval_actor.auth_revision != auth_revision
+                    ):
                         raise PermissionError("The approving account changed.")
-                    resource_grants = require_delegation_resources(session, approval_actor, default_personal_resources(session, approval_actor.user_id) if resource_grants is None else resource_grants)
+                    resource_grants = require_delegation_resources(
+                        session,
+                        approval_actor,
+                        default_personal_resources(session, approval_actor.user_id)
+                        if resource_grants is None
+                        else resource_grants,
+                    )
                 except PermissionError:
-                    raise EnrollmentError("access_denied", "The approving credential cannot register this client.", 403) from None
+                    raise EnrollmentError(
+                        "access_denied",
+                        "The approving credential cannot register this client.",
+                        403,
+                    ) from None
             try:
                 actor = account_state_in_session(
-                    session, user_id if user_id is not None else initial_user_id(session),
-                    auth_revision=auth_revision, require_admin=True,
+                    session,
+                    user_id if user_id is not None else initial_user_id(session),
+                    auth_revision=auth_revision,
+                    require_admin=True,
                 )
             except PermissionError as error:
-                raise EnrollmentError("access_denied", "An active Administrator is required.", 403) from error
+                raise EnrollmentError(
+                    "access_denied", "An active Administrator is required.", 403
+                ) from error
             client = self._register_in_session(
                 session,
                 client_id=validated_id,
@@ -339,7 +357,9 @@ class AutomationEnrollmentService:
                 or approved_by.kind != "owner_session"
                 or (not collaboration and not approved_by.has_scope("app.admin"))
             ):
-                raise EnrollmentError("access_denied", "Sign in with an account allowed to approve enrollment.", 403)
+                raise EnrollmentError(
+                    "access_denied", "Sign in with an account allowed to approve enrollment.", 403
+                )
             try:
                 actor = actor_from_principal(approved_by)
                 if (
@@ -352,7 +372,8 @@ class AutomationEnrollmentService:
                 approving_account = require_actor_in_session(
                     session,
                     actor,
-                    required_scopes=selected_scopes | ({"app.credentials.write"} if collaboration else {"app.admin"}),
+                    required_scopes=selected_scopes
+                    | ({"app.credentials.write"} if collaboration else {"app.admin"}),
                     require_admin=not collaboration,
                     allow_host=False,
                 )
@@ -370,10 +391,14 @@ class AutomationEnrollmentService:
                 else resource_grants
             )
             try:
-                selected_resources = require_delegation_resources(session, actor, selected_resources)
+                selected_resources = require_delegation_resources(
+                    session, actor, selected_resources
+                )
             except PermissionError as error:
                 raise EnrollmentError(
-                    "access_denied", "The approving credential cannot delegate these resources.", 403
+                    "access_denied",
+                    "The approving credential cannot delegate these resources.",
+                    403,
                 ) from error
             client = self._register_in_session(
                 session,
@@ -431,8 +456,7 @@ class AutomationEnrollmentService:
             grants = list(
                 session.scalars(
                     select(AutomationEnrollmentGrant).where(
-                        AutomationEnrollmentGrant.code_prefix
-                        == raw_code[:16]
+                        AutomationEnrollmentGrant.code_prefix == raw_code[:16]
                     )
                 ).all()
             )
@@ -482,14 +506,20 @@ class AutomationEnrollmentService:
                     session, client.user_id, auth_revision=client.user_auth_revision
                 )
             except PermissionError as error:
-                raise EnrollmentError("invalid_grant", "The consenting account has changed.", 400) from error
+                raise EnrollmentError(
+                    "invalid_grant", "The consenting account has changed.", 400
+                ) from error
             try:
                 allowed_scopes = self.validate_scopes(client.allowed_scopes_json)
                 grant_scopes = self.validate_scopes(grant.scopes_json)
             except EnrollmentError as error:
-                raise EnrollmentError("invalid_grant", "The client's approved scopes have changed.", 400) from error
+                raise EnrollmentError(
+                    "invalid_grant", "The client's approved scopes have changed.", 400
+                ) from error
             if not grant_scopes <= allowed_scopes:
-                raise EnrollmentError("invalid_grant", "The client's approved scopes have changed.", 400)
+                raise EnrollmentError(
+                    "invalid_grant", "The client's approved scopes have changed.", 400
+                )
             selected_resources = resources_for_owner(session, CredentialOwner.CODE, grant.id)
             client_resources = resources_for_owner(session, CredentialOwner.CLIENT, client.id)
             try:
@@ -535,35 +565,23 @@ class AutomationEnrollmentService:
             if actor is not None:
                 require_actor_in_session(session, actor, required_scopes={"app.credentials.read"})
                 statement = statement.where(AutomationClient.user_id == actor.user_id)
-            clients = list(
-                session.scalars(
-                    statement
-                ).all()
-            )
+            clients = list(session.scalars(statement).all())
             return [
                 {
                     "id": client.id,
                     "name": client.name,
                     "subject": client.subject,
-                    "redirect_uris": list(
-                        client.redirect_uris_json or []
-                    ),
-                    "allowed_scopes": list(
-                        client.allowed_scopes_json or []
-                    ),
+                    "redirect_uris": list(client.redirect_uris_json or []),
+                    "allowed_scopes": list(client.allowed_scopes_json or []),
                     "target_instance_id": client.target_instance_id,
                     "canonical_origin": client.canonical_origin,
                     "created_by": client.created_by,
                     "created_at": as_utc(client.created_at).isoformat(),
                     "last_used_at": (
-                        as_utc(client.last_used_at).isoformat()
-                        if client.last_used_at
-                        else None
+                        as_utc(client.last_used_at).isoformat() if client.last_used_at else None
                     ),
                     "revoked_at": (
-                        as_utc(client.revoked_at).isoformat()
-                        if client.revoked_at
-                        else None
+                        as_utc(client.revoked_at).isoformat() if client.revoked_at else None
                     ),
                 }
                 for client in clients

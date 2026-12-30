@@ -44,9 +44,7 @@ def _response_from_error(error: BaseException) -> Any | None:
         response = getattr(current, "response", None)
         if response is not None:
             return response
-        next_error = getattr(current, "__cause__", None) or getattr(
-            current, "__context__", None
-        )
+        next_error = getattr(current, "__cause__", None) or getattr(current, "__context__", None)
         current = next_error if isinstance(next_error, BaseException) else None
     return None
 
@@ -71,9 +69,7 @@ def retryable_error(error: BaseException) -> bool:
     if status:
         return status in RETRYABLE_HTTP_STATUSES or status >= 500
     name = type(error).__name__.lower()
-    if name in NON_RETRYABLE_EXCEPTION_NAMES or isinstance(
-        error, (TypeError, ValueError)
-    ):
+    if name in NON_RETRYABLE_EXCEPTION_NAMES or isinstance(error, (TypeError, ValueError)):
         return False
     if name in RETRYABLE_EXCEPTION_NAMES:
         return True
@@ -89,9 +85,7 @@ def _error_chain(error: BaseException) -> Iterator[BaseException]:
     while current is not None and id(current) not in visited:
         visited.add(id(current))
         yield current
-        next_error = getattr(current, "__cause__", None) or getattr(
-            current, "__context__", None
-        )
+        next_error = getattr(current, "__cause__", None) or getattr(current, "__context__", None)
         current = next_error if isinstance(next_error, BaseException) else None
 
 
@@ -135,9 +129,7 @@ def _retry_after_value(value: Any, *, now: datetime) -> float:
         return 0.0
     if parsed.tzinfo is None:
         parsed = parsed.replace(tzinfo=timezone.utc)
-    delay = (
-        parsed.astimezone(timezone.utc) - now.astimezone(timezone.utc)
-    ).total_seconds()
+    delay = (parsed.astimezone(timezone.utc) - now.astimezone(timezone.utc)).total_seconds()
     return max(0.0, delay) if math.isfinite(delay) else 0.0
 
 

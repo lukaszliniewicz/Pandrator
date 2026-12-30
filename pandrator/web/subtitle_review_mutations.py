@@ -61,7 +61,9 @@ class SubtitleReviewMutationService:
         # Absent from older requests, whose stored retry hashes must still match.
         if not request_payload["replace_document"]:
             del request_payload["replace_document"]
-        elif payload.source_artifact_id is not None or payload.translation_of_artifact_id is not None:
+        elif (
+            payload.source_artifact_id is not None or payload.translation_of_artifact_id is not None
+        ):
             raise ValueError(
                 "replace_document is for captions from a file, without "
                 "source_artifact_id or translation_of_artifact_id."
@@ -157,8 +159,11 @@ class SubtitleReviewMutationService:
         with self.database.snapshot_session() as session:
             require_current_session_access(session, session_id, ProjectAction.EDIT)
             reservation = self.idempotency.replay_if_present(
-                session, principal=principal, operation_id=operation_id,
-                idempotency_key=idempotency_key, payload=request_payload,
+                session,
+                principal=principal,
+                operation_id=operation_id,
+                idempotency_key=idempotency_key,
+                payload=request_payload,
             )
             if reservation is not None and reservation.response is not None:
                 result, status_code = reservation.response
@@ -221,9 +226,9 @@ class SubtitleReviewMutationService:
                 if reservation is not None and reservation.response is not None:
                     result, status_code = reservation.response
                     return SubtitleMutationResult(result, status_code, replayed=True)
-                result = (
-                    publish or self.review.publish_prepared_review_in_session
-                )(session, prepared, published_paths)
+                result = (publish or self.review.publish_prepared_review_in_session)(
+                    session, prepared, published_paths
+                )
                 if reservation is not None:
                     self.idempotency.complete(
                         session,

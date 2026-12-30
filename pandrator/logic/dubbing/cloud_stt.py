@@ -131,9 +131,7 @@ def _positive_setting(
     try:
         value = float(raw)
     except (TypeError, ValueError) as error:
-        raise CloudSTTConfigurationError(
-            f"{label} must be a positive number."
-        ) from error
+        raise CloudSTTConfigurationError(f"{label} must be a positive number.") from error
     if not math.isfinite(value) or value <= 0:
         raise CloudSTTConfigurationError(f"{label} must be a positive number.")
     return value
@@ -331,12 +329,8 @@ def _choose_boundary(
     max_end_frame: int,
     config: _ChunkConfig,
 ) -> int:
-    lower = max(
-        min_end_frame, target_frame - round(config.search_seconds * info.sample_rate)
-    )
-    upper = min(
-        max_end_frame, target_frame + round(config.search_seconds * info.sample_rate)
-    )
+    lower = max(min_end_frame, target_frame - round(config.search_seconds * info.sample_rate))
+    upper = min(max_end_frame, target_frame + round(config.search_seconds * info.sample_rate))
     if upper <= lower:
         return max(lower, min(max_end_frame, target_frame))
     window_frames = max(1, round(info.sample_rate * config.rms_window_ms / 1000.0))
@@ -606,9 +600,7 @@ def _api_key(settings: Mapping[str, Any], profile: Mapping[str, Any]) -> str:
     return value
 
 
-def _language_locale(
-    language: Any, *, profile: Mapping[str, Any] | None = None
-) -> str | None:
+def _language_locale(language: Any, *, profile: Mapping[str, Any] | None = None) -> str | None:
     raw = str(language or "").strip()
     if raw.casefold() in _AUTO_LANGUAGE_VALUES:
         return None
@@ -637,10 +629,7 @@ def _language_locale(
         return None
     model = str((profile or {}).get("model") or "mai-transcribe-1.5").strip()
     if (
-        str((profile or {}).get("id") or "")
-        .strip()
-        .lower()
-        .replace("-", "_")
+        str((profile or {}).get("id") or "").strip().lower().replace("-", "_")
         == STT_ENGINE_AZURE_MAI_TRANSCRIBE_1_5
     ):
         model = "MAI-Transcribe-1.5"
@@ -762,9 +751,7 @@ def _number(value: Any, *, field: str) -> float:
     try:
         number = float(value)
     except (TypeError, ValueError) as error:
-        raise CloudSTTResponseError(
-            f"Azure response has a non-numeric {field}."
-        ) from error
+        raise CloudSTTResponseError(f"Azure response has a non-numeric {field}.") from error
     if not math.isfinite(number) or number < 0:
         raise CloudSTTResponseError(f"Azure response has an invalid {field}.")
     return number
@@ -775,9 +762,7 @@ def _azure_span(item: Mapping[str, Any], *, context: str) -> tuple[int, int] | N
     duration = item.get("durationMilliseconds")
     if offset is not None or duration is not None:
         if offset is None or duration is None:
-            raise CloudSTTResponseError(
-                f"Azure response {context} has an incomplete timed span."
-            )
+            raise CloudSTTResponseError(f"Azure response {context} has an incomplete timed span.")
         start = round(_number(offset, field=f"{context} offsetMilliseconds"))
         end = start + round(_number(duration, field=f"{context} durationMilliseconds"))
         return (start, end) if end > start else None
@@ -786,26 +771,20 @@ def _azure_span(item: Mapping[str, Any], *, context: str) -> tuple[int, int] | N
     if start_value is None and end_value is None:
         return None
     if start_value is None or end_value is None:
-        raise CloudSTTResponseError(
-            f"Azure response {context} has an incomplete timed span."
-        )
+        raise CloudSTTResponseError(f"Azure response {context} has an incomplete timed span.")
     start = round(_number(start_value, field=f"{context} startMilliseconds"))
     end = round(_number(end_value, field=f"{context} endMilliseconds"))
     return (start, end) if end > start else None
 
 
-def _azure_word(
-    item: Mapping[str, Any], *, segment_index: int, word_index: int
-) -> TimedWord | str:
+def _azure_word(item: Mapping[str, Any], *, segment_index: int, word_index: int) -> TimedWord | str:
     """The word, or only its text where the service gave it no length."""
     text = str(item.get("word") or item.get("text") or "").strip()
     if not text:
         raise CloudSTTResponseError(
             f"Azure response phrase {segment_index + 1} word {word_index + 1} has no text."
         )
-    span = _azure_span(
-        item, context=f"phrase {segment_index + 1} word {word_index + 1}"
-    )
+    span = _azure_span(item, context=f"phrase {segment_index + 1} word {word_index + 1}")
     if span is None:
         return text
     excluded = {
@@ -816,9 +795,7 @@ def _azure_word(
         "startMilliseconds",
         "endMilliseconds",
     }
-    metadata = {
-        key: deepcopy(value) for key, value in item.items() if key not in excluded
-    }
+    metadata = {key: deepcopy(value) for key, value in item.items() if key not in excluded}
     confidence = item.get("confidence", item.get("probability"))
     try:
         normalized_confidence = float(confidence) if confidence is not None else None
@@ -850,9 +827,7 @@ def _azure_words(
                 waiting = ""
             words.append(word)
         elif words:
-            words[-1] = replace(
-                words[-1], text=join_fragments((words[-1].text, word))
-            )
+            words[-1] = replace(words[-1], text=join_fragments((words[-1].text, word)))
         else:
             waiting = join_fragments((waiting, word))
     if waiting and phrase_span is not None:
@@ -882,9 +857,7 @@ def _transcript_profile(
     if isinstance(selected, Mapping):
         return selected
     if selected is not None:
-        normalized = (
-            str(selected).strip().lower().replace("-", "_").replace(" ", "_")
-        )
+        normalized = str(selected).strip().lower().replace("-", "_").replace(" ", "_")
         resolved = get_stt_provider_profile(normalized)
         if resolved is not None:
             return resolved
@@ -909,24 +882,16 @@ def parse_azure_response(
     if phrases is None:
         text = str(payload.get("text") or payload.get("displayText") or "").strip()
         if text:
-            raise CloudSTTResponseError(
-                "Azure Speech returned text but no timed words."
-            )
-        raise CloudSTTResponseError(
-            "Azure Speech response did not contain phrases or timed words."
-        )
+            raise CloudSTTResponseError("Azure Speech returned text but no timed words.")
+        raise CloudSTTResponseError("Azure Speech response did not contain phrases or timed words.")
     if not isinstance(phrases, list):
-        raise CloudSTTResponseError(
-            "Azure Speech response contained malformed phrases."
-        )
+        raise CloudSTTResponseError("Azure Speech response contained malformed phrases.")
 
     segments: list[TimedSegment] = []
     locale_speaking_ms: dict[str, int] = {}
     for segment_index, phrase in enumerate(phrases):
         if not isinstance(phrase, Mapping):
-            raise CloudSTTResponseError(
-                f"Azure response phrase {segment_index + 1} is malformed."
-            )
+            raise CloudSTTResponseError(f"Azure response phrase {segment_index + 1} is malformed.")
         phrase_text = str(phrase.get("text") or phrase.get("phrase") or "").strip()
         raw_words = phrase.get("words")
         if not raw_words:
@@ -944,16 +909,14 @@ def parse_azure_response(
                 f"Azure response phrase {segment_index + 1} has malformed words."
             )
         phrase_span = _azure_span(phrase, context=f"phrase {segment_index + 1}")
-        words = _azure_words(
-            raw_words, segment_index=segment_index, phrase_span=phrase_span
-        )
+        words = _azure_words(raw_words, segment_index=segment_index, phrase_span=phrase_span)
         if not words:
             continue
         span = phrase_span or (words[0].start_ms, max(word.end_ms for word in words))
         if base_locale := _base_locale(phrase.get("locale")):
-            locale_speaking_ms[base_locale] = locale_speaking_ms.get(
-                base_locale, 0
-            ) + _speaking_ms(words)
+            locale_speaking_ms[base_locale] = locale_speaking_ms.get(base_locale, 0) + _speaking_ms(
+                words
+            )
         metadata = {
             key: deepcopy(value)
             for key, value in phrase.items()
@@ -974,21 +937,15 @@ def parse_azure_response(
                 start_ms=span[0],
                 end_ms=span[1],
                 identifier=str(
-                    phrase.get("id")
-                    or phrase.get("phraseId")
-                    or f"azure-{segment_index + 1}"
+                    phrase.get("id") or phrase.get("phraseId") or f"azure-{segment_index + 1}"
                 ),
                 words=words,
                 metadata=metadata,
             )
         )
     selected_profile = _transcript_profile(profile, engine=engine)
-    selected_engine = str(
-        selected_profile.get("id") or STT_ENGINE_AZURE_MAI_TRANSCRIBE_1_5
-    )
-    selected_model = str(
-        selected_profile.get("model") or "mai-transcribe-1.5"
-    )
+    selected_engine = str(selected_profile.get("id") or STT_ENGINE_AZURE_MAI_TRANSCRIBE_1_5)
+    selected_model = str(selected_profile.get("model") or "mai-transcribe-1.5")
     top_metadata = {
         key: deepcopy(value)
         for key, value in payload.items()
@@ -996,18 +953,14 @@ def parse_azure_response(
     }
     language = str(payload.get("locale") or payload.get("language") or "").strip()
     if not language and locale_speaking_ms:
-        language = max(
-            locale_speaking_ms, key=lambda code: (locale_speaking_ms[code], code)
-        )
+        language = max(locale_speaking_ms, key=lambda code: (locale_speaking_ms[code], code))
     return NormalizedTranscript(
         segments=tuple(sorted(segments, key=lambda item: (item.start_ms, item.end_ms))),
         source_format="azure-speech-fast-transcription",
         language=language,
         metadata={
             "provider": "azure",
-            "adapter": str(
-                selected_profile.get("adapter") or "azure_speech_fast_transcription"
-            ),
+            "adapter": str(selected_profile.get("adapter") or "azure_speech_fast_transcription"),
             "engine": selected_engine,
             "model": selected_model,
             "remote": True,
@@ -1041,9 +994,7 @@ def _response_json(response: Any) -> Mapping[str, Any]:
     return payload
 
 
-def _request_function(
-    request_func: RequestFunc | None, session: Any | None
-) -> RequestFunc:
+def _request_function(request_func: RequestFunc | None, session: Any | None) -> RequestFunc:
     if request_func is not None:
         return request_func
     if session is not None and callable(getattr(session, "post", None)):
@@ -1084,9 +1035,7 @@ def _write_wav_chunk(
             f"Could not write temporary cloud STT WAV chunk: {destination}"
         ) from error
     if remaining:
-        raise CloudSTTConfigurationError(
-            f"Source WAV ended while writing chunk {chunk.index}."
-        )
+        raise CloudSTTConfigurationError(f"Source WAV ended while writing chunk {chunk.index}.")
 
 
 def _retry_after_seconds(headers: Any) -> float | None:
@@ -1264,20 +1213,16 @@ def _merge_chunk_transcripts(
     metadata["audio_channels"] = info.channels
     metadata["audio_sample_width"] = info.sample_width
     if len(transcripts) > 1:
-        metadata["chunk_responses"] = [
-            deepcopy(transcript.metadata) for transcript in transcripts
-        ]
+        metadata["chunk_responses"] = [deepcopy(transcript.metadata) for transcript in transcripts]
     # By phrase: one part of a recording can hold several languages.
     language_durations: dict[str, int] = {}
     for transcript in transcripts:
         for segment in transcript.segments:
-            spoken_in = _base_locale(
-                segment.metadata.get("locale") or transcript.language
-            )
+            spoken_in = _base_locale(segment.metadata.get("locale") or transcript.language)
             if spoken_in:
-                language_durations[spoken_in] = language_durations.get(
-                    spoken_in, 0
-                ) + _speaking_ms(segment.words)
+                language_durations[spoken_in] = language_durations.get(spoken_in, 0) + _speaking_ms(
+                    segment.words
+                )
     language = (
         max(language_durations, key=lambda code: (language_durations[code], code))
         if language_durations
@@ -1293,9 +1238,7 @@ def _merge_chunk_transcripts(
     )
 
 
-def _estimated_usage(
-    info: _WavInfo, profile: Mapping[str, Any]
-) -> dict[str, Any]:
+def _estimated_usage(info: _WavInfo, profile: Mapping[str, Any]) -> dict[str, Any]:
     """Describe estimated audio billing without claiming provider-reported cost."""
 
     submitted_seconds = info.frame_count / info.sample_rate
@@ -1360,16 +1303,12 @@ def transcribe(
         before_io()
     profile = _profile_for(settings)
     if not is_cloud_stt_engine(profile["id"]):
-        raise CloudSTTConfigurationError(
-            f"Unsupported cloud STT profile '{profile['id']}'."
-        )
+        raise CloudSTTConfigurationError(f"Unsupported cloud STT profile '{profile['id']}'.")
     audio = Path(audio_path)
     if before_io is not None:
         before_io()
     if not audio.is_file():
-        raise CloudSTTConfigurationError(
-            f"Normalized audio file does not exist: {audio}"
-        )
+        raise CloudSTTConfigurationError(f"Normalized audio file does not exist: {audio}")
     session_path = Path(session_dir)
     if before_io is not None:
         before_io()
@@ -1402,15 +1341,11 @@ def transcribe(
             "stt_request_timeout_seconds must be a positive number."
         ) from error
     if not math.isfinite(timeout) or timeout <= 0:
-        raise CloudSTTConfigurationError(
-            "stt_request_timeout_seconds must be a positive number."
-        )
+        raise CloudSTTConfigurationError("stt_request_timeout_seconds must be a positive number.")
     parsed_chunks: list[NormalizedTranscript] = []
     if before_io is not None:
         before_io()
-    with tempfile.TemporaryDirectory(
-        prefix="cloud-stt-", dir=str(session_path)
-    ) as temp_dir:
+    with tempfile.TemporaryDirectory(prefix="cloud-stt-", dir=str(session_path)) as temp_dir:
         temporary_root = Path(temp_dir)
         for chunk_index, chunk in enumerate(chunks):
             _check_cancelled(cancel_event)
@@ -1451,9 +1386,7 @@ def transcribe(
                     )
                     _wait_for_retry(attempt, error, cancel_event)
             else:
-                raise CloudSTTRequestError(
-                    "Azure Speech request failed after the retry limit."
-                )
+                raise CloudSTTRequestError("Azure Speech request failed after the retry limit.")
             _check_cancelled(cancel_event)
             parsed_chunks.append(_rebase_transcript(parsed, chunk))
             if progress_callback is not None:

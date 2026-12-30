@@ -33,11 +33,7 @@ _UNIT_METADATA_FIELDS = (
 def summary_settings(settings: dict[str, Any]) -> dict[str, Any]:
     """Return only settings that help interpret a compact plan read."""
 
-    return {
-        key: deepcopy(settings[key])
-        for key in SUMMARY_SETTING_FIELDS
-        if key in settings
-    }
+    return {key: deepcopy(settings[key]) for key in SUMMARY_SETTING_FIELDS if key in settings}
 
 
 def capability_profile_id(capabilities: Any) -> str:
@@ -102,9 +98,7 @@ def intern_capability_profiles(
     for item in items:
         compact = dict(item)
         capabilities = compact.pop("capabilities", {})
-        profile_id = compact.get("capability_profile_id") or capability_profile_id(
-            capabilities
-        )
+        profile_id = compact.get("capability_profile_id") or capability_profile_id(capabilities)
         compact["capability_profile_id"] = profile_id
         profiles.setdefault(profile_id, deepcopy(capabilities))
         projected.append(compact)

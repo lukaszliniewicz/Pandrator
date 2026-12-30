@@ -23,8 +23,12 @@ PASSWORD = "disposable test password for named login"
 
 def new_account(case, login="alice", role="user"):
     commands = AccountCommands(case.database)
-    account = commands.create_user(case.actor, login_name=login, display_name=login.title(), role=role)
-    grant = commands.issue_password_reset(case.actor, account.user_id, expected_auth_revision=account.auth_revision)
+    account = commands.create_user(
+        case.actor, login_name=login, display_name=login.title(), role=role
+    )
+    grant = commands.issue_password_reset(
+        case.actor, account.user_id, expected_auth_revision=account.auth_revision
+    )
     commands.redeem_password_reset(grant.raw_token, PASSWORD)
     return account
 
@@ -32,7 +36,8 @@ def new_account(case, login="alice", role="user"):
 def enable(case, monkeypatch):
     case.auth.initialize_owner(PASSWORD)
     response = case.client.post(
-        "/api/v1/admin/installation/collaboration", json={"expected_revision": 0},
+        "/api/v1/admin/installation/collaboration",
+        json={"expected_revision": 0},
         headers={"X-CSRF-Token": case.csrf},
     )
     assert response.status_code == 200, response.get_json()
@@ -77,16 +82,39 @@ def test_enable_requires_password_and_preserves_private_data(case, monkeypatch):
         ).status_code
         == 403
     )
-    response = case.client.post("/api/v1/admin/installation/collaboration", json={"expected_revision": 0}, headers=headers)
+    response = case.client.post(
+        "/api/v1/admin/installation/collaboration", json={"expected_revision": 0}, headers=headers
+    )
     assert response.status_code == 409
     assert response.get_json()["error"]["code"] == "administrator_password_required"
     state = enable(case, monkeypatch)
     assert state["collaboration_enabled"] is True and state["revision"] == 1
-    assert case.client.post("/api/v1/admin/installation/collaboration", json={"expected_revision": 0}, headers=headers).status_code == 409
-    assert case.client.post("/api/v1/admin/installation/collaboration", json={"expected_revision": 1}, headers=headers).status_code == 200
+    assert (
+        case.client.post(
+            "/api/v1/admin/installation/collaboration",
+            json={"expected_revision": 0},
+            headers=headers,
+        ).status_code
+        == 409
+    )
+    assert (
+        case.client.post(
+            "/api/v1/admin/installation/collaboration",
+            json={"expected_revision": 1},
+            headers=headers,
+        ).status_code
+        == 200
+    )
     with case.database.snapshot_session() as session:
         assert session.scalar(select(func.count()).select_from(User)) == 1
-        assert session.scalar(select(func.count()).select_from(AuditEvent).where(AuditEvent.action == "installation.collaboration.enable")) == 1
+        assert (
+            session.scalar(
+                select(func.count())
+                .select_from(AuditEvent)
+                .where(AuditEvent.action == "installation.collaboration.enable")
+            )
+            == 1
+        )
 
 
 def test_installation_mode_uses_the_callers_snapshot_during_activation(case, monkeypatch):
@@ -104,30 +132,43 @@ def test_named_login_has_user_scopes_and_reset_revokes_cookie(case, monkeypatch)
     enable(case, monkeypatch)
     client = case.app.test_client()
     for login in ("unknown", ""):
-        response = client.post("/api/v1/auth/login", json={"login_name": login or "missing", "password": PASSWORD})
+        response = client.post(
+            "/api/v1/auth/login", json={"login_name": login or "missing", "password": PASSWORD}
+        )
         assert response.status_code == 401
         assert response.get_json()["error"]["code"] == "invalid_credentials"
-    response = client.post("/api/v1/auth/login", json={"login_name": " ALIce ", "password": PASSWORD})
+    response = client.post(
+        "/api/v1/auth/login", json={"login_name": " ALIce ", "password": PASSWORD}
+    )
     assert response.status_code == 200, response.get_json()
     status = client.get("/api/v1/auth/status").get_json()
     principal = status["principal"]
     assert principal["user_id"] == account.user_id
     assert principal["role"] == "user"
     assert "app.workspaces.enroll" in principal["scopes"]
-    assert not set(principal["scopes"]) & {"app.admin", "manager.read", "manager.runtime", "manager.mutate"}
+    assert not set(principal["scopes"]) & {
+        "app.admin",
+        "manager.read",
+        "manager.runtime",
+        "manager.mutate",
+    }
     assert client.get("/api/v1/admin/users").status_code == 403
     assert client.get("/api/v1/workspaces").status_code == 200
     commands = AccountCommands(case.database)
     with case.database.snapshot_session() as session:
         revision = session.get(UserCredential, account.user_id).auth_revision
-    reset = commands.issue_password_reset(case.actor, account.user_id, expected_auth_revision=revision)
+    reset = commands.issue_password_reset(
+        case.actor, account.user_id, expected_auth_revision=revision
+    )
     commands.redeem_password_reset(reset.raw_token, PASSWORD + " changed")
     assert client.get("/api/v1/sessions").status_code == 401
     assert client.get("/api/v1/auth/status").get_json()["principal"] is None
 
 
 @pytest.mark.parametrize("retire", ["demote", "deactivate"])
-def test_initial_administrator_can_retire_after_collaboration_and_replacement(case, monkeypatch, retire):
+def test_initial_administrator_can_retire_after_collaboration_and_replacement(
+    case, monkeypatch, retire
+):
     replacement = new_account(case, "other-admin", "administrator")
     initial = case.auth.initial_account()
     enable(case, monkeypatch)
@@ -145,7 +186,9 @@ def test_initial_administrator_can_retire_after_collaboration_and_replacement(ca
     assert response.status_code == 200, response.get_json()
     assert case.auth.initialized() is True
     client = case.app.test_client()
-    signed_in = client.post("/api/v1/auth/login", json={"login_name": "other-admin", "password": PASSWORD})
+    signed_in = client.post(
+        "/api/v1/auth/login", json={"login_name": "other-admin", "password": PASSWORD}
+    )
     assert signed_in.status_code == 200, signed_in.get_json()
     status = client.get("/api/v1/auth/status").get_json()
     assert status["principal"]["user_id"] == replacement.user_id
@@ -172,7 +215,12 @@ def test_initial_administrator_can_retire_after_collaboration_and_replacement(ca
     commands = AccountCommands(case.database)
     revision = status["principal"]["auth_revision"]
     with pytest.raises(AccountCommandError, match="Another active Administrator"):
-        commands.update_user(AccountActor(replacement.user_id, revision, ALL_SCOPES), replacement.user_id, expected_auth_revision=revision, is_active=False)
+        commands.update_user(
+            AccountActor(replacement.user_id, revision, ALL_SCOPES),
+            replacement.user_id,
+            expected_auth_revision=revision,
+            is_active=False,
+        )
     root = Path(case.app.extensions["pandrator"]["paths"].root)
     root.joinpath("config.json").write_text(
         '{"crispasr_engine": "whisper-large-v3"}', encoding="utf-8"

@@ -60,12 +60,28 @@ def test_retention_counts_native_deletes_and_preserves_recent_and_external_files
         session_id = record.id
         workspace_id = initial_personal_workspace(session).id
         for created in (old, recent):
-            session.add_all([
-                JobEvent(event_type="retention.contract", payload_json={}, created_at=created),
-                AppSettingHistory(key="retention.contract", revision=1, value_json={}, created_at=created),
-                SessionSettingHistory(session_id=session_id, section="tts", revision=1, value_json={}, created_at=created),
-                WorkspaceSettingHistory(workspace_id=workspace_id, key="retention.contract", revision=1, value_json={}, created_at=created),
-            ])
+            session.add_all(
+                [
+                    JobEvent(event_type="retention.contract", payload_json={}, created_at=created),
+                    AppSettingHistory(
+                        key="retention.contract", revision=1, value_json={}, created_at=created
+                    ),
+                    SessionSettingHistory(
+                        session_id=session_id,
+                        section="tts",
+                        revision=1,
+                        value_json={},
+                        created_at=created,
+                    ),
+                    WorkspaceSettingHistory(
+                        workspace_id=workspace_id,
+                        key="retention.contract",
+                        revision=1,
+                        value_json={},
+                        created_at=created,
+                    ),
+                ]
+            )
         session.flush()
         for model in (JobEvent, AppSettingHistory, SessionSettingHistory, WorkspaceSettingHistory):
             result = session.execute(delete(model).where(model.created_at < old))
@@ -86,20 +102,68 @@ def test_retention_counts_native_deletes_and_preserves_recent_and_external_files
     link = services.paths.temporary / "retention-external-link"
     link.symlink_to(outside)
     assert apply_retention(services.database, services.paths, 30) == {
-        "job_events": 1, "app_setting_history": 1, "session_setting_history": 1, "files": 2,
+        "job_events": 1,
+        "app_setting_history": 1,
+        "session_setting_history": 1,
+        "files": 2,
         "workspace_setting_history": 1,
     }
     assert all(not path.exists() for path in expired)
     assert all(path.read_text() == "current" for path in current)
     assert outside.read_text() == "protected source" and link.is_symlink()
     with services.database.session() as session:
-        assert len(list(session.scalars(select(JobEvent).where(JobEvent.event_type == "retention.contract")))) == 1
-        assert len(list(session.scalars(select(AppSettingHistory).where(AppSettingHistory.key == "retention.contract")))) == 1
-        assert len(list(session.scalars(select(SessionSettingHistory).where(SessionSettingHistory.session_id == session_id)))) == 1
+        assert (
+            len(
+                list(
+                    session.scalars(
+                        select(JobEvent).where(JobEvent.event_type == "retention.contract")
+                    )
+                )
+            )
+            == 1
+        )
+        assert (
+            len(
+                list(
+                    session.scalars(
+                        select(AppSettingHistory).where(
+                            AppSettingHistory.key == "retention.contract"
+                        )
+                    )
+                )
+            )
+            == 1
+        )
+        assert (
+            len(
+                list(
+                    session.scalars(
+                        select(SessionSettingHistory).where(
+                            SessionSettingHistory.session_id == session_id
+                        )
+                    )
+                )
+            )
+            == 1
+        )
         assert session.get(SessionRecord, session_id) is not None
-        assert len(list(session.scalars(select(WorkspaceSettingHistory).where(WorkspaceSettingHistory.workspace_id == workspace_id)))) == 1
+        assert (
+            len(
+                list(
+                    session.scalars(
+                        select(WorkspaceSettingHistory).where(
+                            WorkspaceSettingHistory.workspace_id == workspace_id
+                        )
+                    )
+                )
+            )
+            == 1
+        )
     assert apply_retention(services.database, services.paths, 30) == {
-        "job_events": 0, "app_setting_history": 0, "session_setting_history": 0, "files": 0,
+        "job_events": 0,
+        "app_setting_history": 0,
+        "session_setting_history": 0,
+        "files": 0,
         "workspace_setting_history": 0,
     }
 

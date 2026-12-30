@@ -361,7 +361,10 @@ def _resolve_language_argument(
 
 
 def conjunction_split_positions(
-    text: str, language: object = None, *, language_code: object = None,
+    text: str,
+    language: object = None,
+    *,
+    language_code: object = None,
     safe_only: bool = True,
 ) -> list[int]:
     """Return whole-word conjunction onset offsets usable as split points.
@@ -483,7 +486,10 @@ SAFE_CLAUSE_CONJUNCTIONS: dict[str, list[str]] = {
 
 
 def conjunction_tiers(
-    text: str, language: object = None, *, language_code: object = None,
+    text: str,
+    language: object = None,
+    *,
+    language_code: object = None,
     safe_only: bool = True,
 ) -> dict[int, str]:
     """Tier each conjunction onset as ``comma_led`` or ``bare``.
@@ -501,9 +507,7 @@ def conjunction_tiers(
     ):
         preceding = value[:position].rstrip()
         tiers[position] = (
-            "comma_led"
-            if preceding and preceding[-1] in _COMMA_LED_PRECEDERS
-            else "bare"
+            "comma_led" if preceding and preceding[-1] in _COMMA_LED_PRECEDERS else "bare"
         )
     return tiers
 
@@ -525,8 +529,10 @@ def starts_with_safe_conjunction(
         )
         if match is not None:
             # This use of because introduces a noun phrase, not a clause.
-            if resolved == "en" and conjunction == "because" and re.match(
-                r"\s+of\b", value[match.end():], re.IGNORECASE
+            if (
+                resolved == "en"
+                and conjunction == "because"
+                and re.match(r"\s+of\b", value[match.end() :], re.IGNORECASE)
             ):
                 continue
             return True
@@ -544,10 +550,9 @@ def _sentence_end_is_genuine(text: str, end: int) -> bool:
         return not (text[index - 1 : index].isdigit() and text[end : end + 1].isdigit())
     if index < 0 or text[index] != ".":
         return True
-    if text[end:end + 1] == ".":
+    if text[end : end + 1] == ".":
         return False  # Keep an ellipsis together.
-    if (index > 0 and text[index - 1].isalnum()
-            and text[end:end + 1].isalnum()):
+    if index > 0 and text[index - 1].isalnum() and text[end : end + 1].isalnum():
         return False  # Decimal, URL, or another token-internal period.
     return not period_is_non_boundary(text[: index + 1], text[end:])
 
@@ -575,9 +580,7 @@ def boundary_strength_rank(terminal: str) -> int | None:
     return None
 
 
-def classify_boundary(
-    left: str, right: str, *, language_code: object = None
-) -> int | None:
+def classify_boundary(left: str, right: str, *, language_code: object = None) -> int | None:
     """Rank the boundary between two text fragments, if any.
 
     Sentence terminals rank 0, strong clause marks 1, commas 2, and a safe
@@ -595,8 +598,10 @@ def classify_boundary(
         rank = boundary_strength_rank(terminal)
         if rank is not None:
             numeric_separator = (
-                terminal in ".,:，：" and len(stripped) > 1
-                and stripped[-2].isdigit() and right_text.lstrip()[:1].isdigit()
+                terminal in ".,:，："
+                and len(stripped) > 1
+                and stripped[-2].isdigit()
+                and right_text.lstrip()[:1].isdigit()
             )
             if not numeric_separator and (
                 terminal != "." or not period_is_non_boundary(stripped, right_text)
@@ -627,14 +632,22 @@ def natural_split_candidates(
             continue
         candidates.setdefault(match.end(), "sentence")
     for match in _STRONG_END_RE.finditer(value):
-        if classify_boundary(value[:match.end()], value[match.end():], language_code=language_code) is not None:
+        if (
+            classify_boundary(
+                value[: match.end()], value[match.end() :], language_code=language_code
+            )
+            is not None
+        ):
             candidates.setdefault(match.end(), "strong")
     for match in _WEAK_END_RE.finditer(value):
-        if classify_boundary(value[:match.end()], value[match.end():], language_code=language_code) is not None:
+        if (
+            classify_boundary(
+                value[: match.end()], value[match.end() :], language_code=language_code
+            )
+            is not None
+        ):
             candidates.setdefault(match.end(), "comma")
-    for position in conjunction_split_positions(
-        value, language, language_code=language_code
-    ):
+    for position in conjunction_split_positions(value, language, language_code=language_code):
         candidates.setdefault(position, "conjunction")
     rank = {"sentence": 0, "strong": 1, "comma": 2, "conjunction": 3}
     return sorted(candidates.items(), key=lambda item: (rank[item[1]], item[0]))

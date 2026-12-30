@@ -127,9 +127,7 @@ def test_generation_child_prepares_fresh_outside_writer_and_cleans_after_commit(
                 state["writer_depth"] -= 1
 
     def guard_spy(db: Any, *args: Any, **kwargs: Any) -> Any:
-        state["guards"].append(
-            (id(db), state["writer_depth"], current_execution_actor.get())
-        )
+        state["guards"].append((id(db), state["writer_depth"], current_execution_actor.get()))
         return enqueue_guard(db, *args, **kwargs)
 
     def prepare_spy(session_id: str, **kwargs: Any) -> dict[str, Any]:
@@ -182,9 +180,7 @@ def test_generation_child_prepares_fresh_outside_writer_and_cleans_after_commit(
     assert state["cleaned"] == [state["prepared"]]
     assert state["guards"]
     assert any(
-        session_id in state["snapshot_sessions"]
-        and writer_depth == 0
-        and seen_actor == actor
+        session_id in state["snapshot_sessions"] and writer_depth == 0 and seen_actor == actor
         for session_id, writer_depth, seen_actor in state["guards"]
     )
     assert "prepared" not in preview_before["captures"][branch["id"]]
@@ -269,9 +265,7 @@ def test_receipt_replay_skips_or_cleans_losing_fresh_preparation(case: Any) -> N
     # The first look finds nothing yet; the winner is there once the loser has prepared.
     receipts = iter([{}])
     with (
-        patch.object(
-            case.operations, "_receipt", side_effect=lambda *_args: next(receipts, first)
-        ),
+        patch.object(case.operations, "_receipt", side_effect=lambda *_args: next(receipts, first)),
         patch.object(generation, "prepare_start", return_value=losing) as prepared,
         patch.object(
             generation, "cleanup_prepared_start", wraps=generation.cleanup_prepared_start
@@ -404,8 +398,9 @@ def test_rollback_after_start_cleans_preparation_after_writer_exits(case: Any) -
     assert state["cleaned"] == [state["prepared"]]
     assert jobs(case) == []
     with case.database.session() as db:
-        assert db.scalar(
-            select(m.GenerationRun.id).where(
-                m.GenerationRun.session_id == child["session_id"]
+        assert (
+            db.scalar(
+                select(m.GenerationRun.id).where(m.GenerationRun.session_id == child["session_id"])
             )
-        ) is None
+            is None
+        )

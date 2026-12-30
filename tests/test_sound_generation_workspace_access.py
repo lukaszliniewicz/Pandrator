@@ -383,7 +383,9 @@ def test_worker_acquisition_context_allows_verified_reuse_and_only_current_admin
 
     def native(*args, **kwargs):
         kwargs["before_io"]()
-        assets._ensure_trusted_file_locked(spec, destination, None, None, opener=opener, manager_source=None)
+        assets._ensure_trusted_file_locked(
+            spec, destination, None, None, opener=opener, manager_source=None
+        )
         return original(*args, **kwargs)
 
     monkeypatch.setattr(sfx, "generate_sound", native)

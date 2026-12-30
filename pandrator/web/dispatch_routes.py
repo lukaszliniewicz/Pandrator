@@ -105,9 +105,7 @@ def register_dispatch_routes(app: DomainBlueprints, context: RouteContext) -> No
     @app.post("/api/v1/sessions/<session_id>/dispatch-runs")
     @require_scope("app.run")
     def create_dispatch_run(session_id: str):
-        payload = DispatchRunCreateRequest.model_validate(
-            request.get_json(silent=True) or {}
-        )
+        payload = DispatchRunCreateRequest.model_validate(request.get_json(silent=True) or {})
         key, key_error = request_key(required=False)
         if key_error is not None:
             return key_error
@@ -183,7 +181,9 @@ def register_dispatch_routes(app: DomainBlueprints, context: RouteContext) -> No
         payload = arguments.model_dump(mode="json")
         principal = context.guards.principal()
         if principal is None:
-            return error_response("authentication_required", "Sign in to terminate a dispatch run.", 401)
+            return error_response(
+                "authentication_required", "Sign in to terminate a dispatch run.", 401
+            )
         key, key_error = request_key(required=True)
         if key_error is not None:
             return key_error
@@ -230,9 +230,7 @@ def register_dispatch_routes(app: DomainBlueprints, context: RouteContext) -> No
     @app.post("/api/v1/dispatch-runs/<run_id>/claim")
     @require_scope("app.run")
     def claim_dispatch_batch(run_id: str):
-        payload = DispatchBatchClaimRequest.model_validate(
-            request.get_json(silent=True) or {}
-        )
+        payload = DispatchBatchClaimRequest.model_validate(request.get_json(silent=True) or {})
         key, key_error = request_key(required=True)
         if key_error is not None:
             return key_error
@@ -260,7 +258,9 @@ def register_dispatch_routes(app: DomainBlueprints, context: RouteContext) -> No
         try:
             with database.session() as db_session:
                 result = dispatch.inspect_split_boundaries_in_session(
-                    db_session, batch_id=batch_id, **payload.model_dump(),
+                    db_session,
+                    batch_id=batch_id,
+                    **payload.model_dump(),
                 )
             return jsonify(result)
         except DispatchError as error:
@@ -269,9 +269,7 @@ def register_dispatch_routes(app: DomainBlueprints, context: RouteContext) -> No
     @app.post("/api/v1/dispatch-batches/<batch_id>/renew")
     @require_scope("app.run")
     def renew_dispatch_batch(batch_id: str):
-        payload = DispatchBatchRenewRequest.model_validate(
-            request.get_json(silent=True) or {}
-        )
+        payload = DispatchBatchRenewRequest.model_validate(request.get_json(silent=True) or {})
         key, key_error = request_key(required=False)
         if key_error is not None:
             return key_error
@@ -318,9 +316,7 @@ def register_dispatch_routes(app: DomainBlueprints, context: RouteContext) -> No
     @app.post("/api/v1/dispatch-batches/<batch_id>/release")
     @require_scope("app.run")
     def release_dispatch_batch(batch_id: str):
-        payload = DispatchBatchReleaseRequest.model_validate(
-            request.get_json(silent=True) or {}
-        )
+        payload = DispatchBatchReleaseRequest.model_validate(request.get_json(silent=True) or {})
         key, key_error = request_key(required=False)
         if key_error is not None:
             return key_error

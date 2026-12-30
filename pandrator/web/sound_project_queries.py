@@ -55,8 +55,14 @@ def cue_rows(
     root = aliased(SessionRecord)
     statement = (
         select(
-            ProjectSoundCue, SoundVariant, SoundItem, Artifact,
-            Project.id, Workspace.id, Workspace.state, root.project_id,
+            ProjectSoundCue,
+            SoundVariant,
+            SoundItem,
+            Artifact,
+            Project.id,
+            Workspace.id,
+            Workspace.state,
+            root.project_id,
         )
         .join(ProjectSoundPlan, ProjectSoundPlan.id == ProjectSoundCue.plan_id)
         .join(SessionRecord, SessionRecord.id == ProjectSoundPlan.session_id)
@@ -82,10 +88,16 @@ def cue_rows(
     rows = session.execute(statement).all()
     for _cue, variant, item, artifact, project_id, workspace_id, state, root_project_id in rows:
         if (
-            project_id is None or workspace_id is None or state != "active"
-            or root_project_id != project_id or variant.workspace_id != workspace_id
+            project_id is None
+            or workspace_id is None
+            or state != "active"
+            or root_project_id != project_id
+            or variant.workspace_id != workspace_id
             or (variant.item_id is not None and (item is None or item.workspace_id != workspace_id))
-            or (variant.artifact_id is not None and (artifact is None or artifact.workspace_id != workspace_id))
+            or (
+                variant.artifact_id is not None
+                and (artifact is None or artifact.workspace_id != workspace_id)
+            )
         ):
             raise ValueError("The sound cue has inconsistent workspace ownership.")
     return [(row[0], row[1], row[2], row[3]) for row in rows]

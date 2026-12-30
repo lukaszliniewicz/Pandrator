@@ -29,10 +29,20 @@ class SubtitlePassagePatch(ToolInput):
 
     @model_validator(mode="after")
     def require_edit(self) -> SubtitlePassagePatch:
-        if not any(
-            getattr(self, field) is not None
-            for field in ("text", "speaker", "start_ms", "end_ms", "review_state", "review_note")
-        ) and not self.starts_new_turn:
+        if (
+            not any(
+                getattr(self, field) is not None
+                for field in (
+                    "text",
+                    "speaker",
+                    "start_ms",
+                    "end_ms",
+                    "review_state",
+                    "review_note",
+                )
+            )
+            and not self.starts_new_turn
+        ):
             raise ValueError("A passage patch must change text, timing, review or turn metadata.")
         return self
 

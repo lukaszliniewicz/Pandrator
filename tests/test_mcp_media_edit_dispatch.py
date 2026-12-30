@@ -79,9 +79,7 @@ class _Application:
             "batch": {
                 "duration_ms": 5000,
                 "keep_ranges": [{"start_ms": 0, "end_ms": 5000}],
-                "cues": [
-                    {"id": "cue-1", "start_ms": 0, "end_ms": 500, "text": "hello"}
-                ],
+                "cues": [{"id": "cue-1", "start_ms": 0, "end_ms": 500, "text": "hello"}],
                 "evidence": {},
                 "artifact_ids": {},
                 "private": True,
@@ -155,9 +153,7 @@ class MediaEditDispatchMcpToolTests(unittest.TestCase):
         self.assertNotIn("settings_json", created.result)
         claimed = claim_media_edit_dispatch_batch(
             self.runtime,
-            ClaimMediaEditDispatchBatchInput(
-                run_id="run-1", idempotency_key="media:claim:1"
-            ),
+            ClaimMediaEditDispatchBatchInput(run_id="run-1", idempotency_key="media:claim:1"),
         )
         self.assertEqual("lease-capability", claimed.result["lease_token"])
         self.assertNotIn("words", json.dumps(claimed.result))
@@ -254,17 +250,11 @@ class MediaEditDispatchApplicationClientTests(unittest.TestCase):
         )
         create, listed, fetched, claim, renew, release, submit = session.calls
         self.assertTrue(
-            create["url"].endswith(
-                "/api/v1/sessions/session-1/media-edit-dispatch-runs"
-            )
+            create["url"].endswith("/api/v1/sessions/session-1/media-edit-dispatch-runs")
         )
-        self.assertEqual(
-            {"revision": 2, "instructions": "trim"}, json.loads(create["data"])
-        )
+        self.assertEqual({"revision": 2, "instructions": "trim"}, json.loads(create["data"]))
         self.assertEqual({"limit": 20}, listed["params"])
-        self.assertTrue(
-            fetched["url"].endswith("/api/v1/media-edit-dispatch-runs/run-1")
-        )
+        self.assertTrue(fetched["url"].endswith("/api/v1/media-edit-dispatch-runs/run-1"))
         self.assertEqual("media:claim:1", claim["headers"]["Idempotency-Key"])
         self.assertEqual("media:renew:1", renew["headers"]["Idempotency-Key"])
         self.assertEqual("media:release:1", release["headers"]["Idempotency-Key"])
@@ -311,8 +301,12 @@ class MediaEditDispatchApplicationClientTests(unittest.TestCase):
         self.assertEqual({}, json.loads(source["data"]))
         self.assertEqual({}, json.loads(speech["data"]))
         self.assertTrue(default["url"].endswith("/api/v1/media-edit-dispatch-runs/run-1/terminate"))
-        self.assertTrue(source["url"].endswith("/api/v1/source-cleaning-dispatch-runs/run-4/terminate"))
-        self.assertTrue(speech["url"].endswith("/api/v1/speech-optimization-dispatch-runs/run-5/terminate"))
+        self.assertTrue(
+            source["url"].endswith("/api/v1/source-cleaning-dispatch-runs/run-4/terminate")
+        )
+        self.assertTrue(
+            speech["url"].endswith("/api/v1/speech-optimization-dispatch-runs/run-5/terminate")
+        )
 
 
 if __name__ == "__main__":

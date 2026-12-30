@@ -187,9 +187,7 @@ def test_sharing_copy_owns_the_plain_part_and_shares_the_frozen_one():
     assert copied["voice_metadata"] is record["nested"]
     # Aliasing inside the plain part is kept: one copy, reachable twice.
     assert (
-        copied["left"]
-        is copied["right"]
-        is copied["settings"]["nested"]
+        copied["left"] is copied["right"] is copied["settings"]["nested"]
         and copied["left"] is not aliased
     )
     # A copy without the sharing memo still thaws at every level.
@@ -241,9 +239,12 @@ def test_frozen_digest_is_the_sorted_json_hash_of_the_plain_copy(monkeypatch):
     ).hexdigest()
 
     assert frozen_digest(record) == expected
-    assert frozen_digest(record["rows"]) == hashlib.sha256(
-        json.dumps(PLAIN_RECORD["rows"], sort_keys=True, default=str).encode("utf-8")
-    ).hexdigest()
+    assert (
+        frozen_digest(record["rows"])
+        == hashlib.sha256(
+            json.dumps(PLAIN_RECORD["rows"], sort_keys=True, default=str).encode("utf-8")
+        ).hexdigest()
+    )
     assert frozen_digest(freeze({"other": ["value"]})) != expected
 
 

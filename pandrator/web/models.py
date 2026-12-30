@@ -122,11 +122,7 @@ class WorkspaceSettingHistory(Base):
         DateTime(timezone=True), default=utcnow, nullable=False
     )
 
-    __table_args__ = (
-        Index(
-            "ix_workspace_settings_history_workspace_key", "workspace_id", "key"
-        ),
-    )
+    __table_args__ = (Index("ix_workspace_settings_history_workspace_key", "workspace_id", "key"),)
 
 
 class StoredCredential(Base):
@@ -166,9 +162,7 @@ class Provider(Base):
     enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     base_url: Mapped[str | None] = mapped_column(Text)
     secret_ref: Mapped[str | None] = mapped_column(String(255))
-    options_json: Mapped[dict[str, Any]] = mapped_column(
-        JSON, nullable=False, default=dict
-    )
+    options_json: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
     revision: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, nullable=False
@@ -212,9 +206,7 @@ class ProviderModel(Base):
     input_cost_per_million: Mapped[float | None] = mapped_column(Float)
     cached_input_cost_per_million: Mapped[float | None] = mapped_column(Float)
     output_cost_per_million: Mapped[float | None] = mapped_column(Float)
-    context_window_tokens: Mapped[int] = mapped_column(
-        Integer, nullable=False, default=262_144
-    )
+    context_window_tokens: Mapped[int] = mapped_column(Integer, nullable=False, default=262_144)
     max_output_tokens: Mapped[int | None] = mapped_column(Integer)
     input_modalities_json: Mapped[list[str]] = mapped_column(
         JSON, nullable=False, default=lambda: ["text"]
@@ -222,9 +214,7 @@ class ProviderModel(Base):
     output_modalities_json: Mapped[list[str]] = mapped_column(
         JSON, nullable=False, default=lambda: ["text"]
     )
-    options_json: Mapped[dict[str, Any]] = mapped_column(
-        JSON, nullable=False, default=dict
-    )
+    options_json: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
     revision: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, nullable=False
@@ -233,9 +223,7 @@ class ProviderModel(Base):
         DateTime(timezone=True), default=utcnow, nullable=False
     )
 
-    __table_args__ = (
-        UniqueConstraint("provider_id", "model_id", name="uq_provider_model"),
-    )
+    __table_args__ = (UniqueConstraint("provider_id", "model_id", name="uq_provider_model"),)
 
 
 class SessionRecord(Base):
@@ -243,9 +231,7 @@ class SessionRecord(Base):
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
     project_id: Mapped[str] = mapped_column(
-        ForeignKey(
-            "projects.id", ondelete="RESTRICT", name="fk_sessions_project_id_projects"
-        ),
+        ForeignKey("projects.id", ondelete="RESTRICT", name="fk_sessions_project_id_projects"),
         index=True,
         nullable=False,
     )
@@ -255,25 +241,15 @@ class SessionRecord(Base):
     )
     legacy_name: Mapped[str | None] = mapped_column(String(255), index=True)
     legacy_path: Mapped[str | None] = mapped_column(Text)
-    workflow_kind: Mapped[str] = mapped_column(
-        String(32), nullable=False, default="audiobook"
-    )
+    workflow_kind: Mapped[str] = mapped_column(String(32), nullable=False, default="audiobook")
     interface_mode: Mapped[str] = mapped_column(
         String(16), nullable=False, default="advanced", server_default="advanced"
     )
-    source_language: Mapped[str] = mapped_column(
-        String(40), nullable=False, default="auto"
-    )
+    source_language: Mapped[str] = mapped_column(String(40), nullable=False, default="auto")
     target_language: Mapped[str | None] = mapped_column(String(40))
-    workflow_preset: Mapped[str] = mapped_column(
-        String(64), nullable=False, default="custom"
-    )
-    included_stages_json: Mapped[list[str]] = mapped_column(
-        JSON, nullable=False, default=list
-    )
-    status: Mapped[str] = mapped_column(
-        String(32), nullable=False, default="idle", index=True
-    )
+    workflow_preset: Mapped[str] = mapped_column(String(64), nullable=False, default="custom")
+    included_stages_json: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="idle", index=True)
     revision: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, nullable=False
@@ -296,16 +272,18 @@ class SessionPurge(Base):
     expected_revision: Mapped[int] = mapped_column(Integer, nullable=False)
     impact_token: Mapped[str] = mapped_column(String(64), nullable=False)
     error_message: Mapped[str | None] = mapped_column(Text)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
 
 
 class TranslationProject(Base):
     __tablename__ = "translation_projects"
     __table_args__ = (
-        UniqueConstraint(
-            "project_root_id", name="uq_translation_projects_project_root_id"
-        ),
+        UniqueConstraint("project_root_id", name="uq_translation_projects_project_root_id"),
     )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
@@ -329,8 +307,12 @@ class TranslationProject(Base):
     source_media_edit_revision_id: Mapped[str | None] = mapped_column(String(36))
     source_media_edit_content_hash: Mapped[str | None] = mapped_column(String(128))
     revision: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
 
 
 class TranslationProjectBranch(Base):
@@ -348,7 +330,9 @@ class TranslationProjectBranch(Base):
         ForeignKey("artifacts.id", ondelete="RESTRICT"), nullable=False
     )
     source_content_hash: Mapped[str] = mapped_column(String(128), nullable=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
 
     __table_args__ = (
         UniqueConstraint("project_id", "target_language", name="uq_translation_project_language"),
@@ -433,12 +417,8 @@ class TranslationBranchHold(Base):
     )
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     released_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    attribution_json: Mapped[dict[str, Any]] = mapped_column(
-        JSON, nullable=False, default=dict
-    )
-    overrides_json: Mapped[list[dict[str, Any]]] = mapped_column(
-        JSON, nullable=False, default=list
-    )
+    attribution_json: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    overrides_json: Mapped[list[dict[str, Any]]] = mapped_column(JSON, nullable=False, default=list)
     release_note: Mapped[str | None] = mapped_column(Text)
     release_attribution_json: Mapped[dict[str, Any] | None] = mapped_column(JSON)
 
@@ -469,8 +449,12 @@ class TranslationProjectOperation(Base):
     children_json: Mapped[list[dict[str, Any]]] = mapped_column(JSON, nullable=False, default=list)
     revision: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     cancel_requested: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
@@ -481,9 +465,7 @@ class SessionSetting(Base):
         ForeignKey("sessions.id", ondelete="CASCADE"), primary_key=True
     )
     section: Mapped[str] = mapped_column(String(80), primary_key=True)
-    value_json: Mapped[dict[str, Any]] = mapped_column(
-        JSON, nullable=False, default=dict
-    )
+    value_json: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
     revision: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, nullable=False
@@ -498,9 +480,7 @@ class SessionSettingHistory(Base):
         ForeignKey("sessions.id", ondelete="CASCADE"), nullable=False, index=True
     )
     section: Mapped[str] = mapped_column(String(80), nullable=False)
-    value_json: Mapped[dict[str, Any]] = mapped_column(
-        JSON, nullable=False, default=dict
-    )
+    value_json: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
     revision: Mapped[int] = mapped_column(Integer, nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, nullable=False
@@ -513,9 +493,7 @@ class OutcomePlan(Base):
     session_id: Mapped[str] = mapped_column(
         ForeignKey("sessions.id", ondelete="CASCADE"), primary_key=True
     )
-    value_json: Mapped[dict[str, Any]] = mapped_column(
-        JSON, nullable=False, default=dict
-    )
+    value_json: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
     revision: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, nullable=False
@@ -532,9 +510,7 @@ class OutcomePlanHistory(Base):
     session_id: Mapped[str] = mapped_column(
         ForeignKey("sessions.id", ondelete="CASCADE"), nullable=False, index=True
     )
-    value_json: Mapped[dict[str, Any]] = mapped_column(
-        JSON, nullable=False, default=dict
-    )
+    value_json: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
     revision: Mapped[int] = mapped_column(Integer, nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, nullable=False
@@ -550,14 +526,10 @@ class SourceRecord(Base):
     )
     kind: Mapped[str] = mapped_column(String(48), nullable=False)
     display_name: Mapped[str] = mapped_column(String(255), nullable=False)
-    artifact_id: Mapped[str | None] = mapped_column(
-        ForeignKey("artifacts.id", ondelete="SET NULL")
-    )
+    artifact_id: Mapped[str | None] = mapped_column(ForeignKey("artifacts.id", ondelete="SET NULL"))
     external_path: Mapped[str | None] = mapped_column(Text)
     content_hash: Mapped[str | None] = mapped_column(String(128))
-    metadata_json: Mapped[dict[str, Any]] = mapped_column(
-        JSON, nullable=False, default=dict
-    )
+    metadata_json: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, nullable=False
     )
@@ -585,12 +557,8 @@ class SourceAsset(Base):
     external_path: Mapped[str | None] = mapped_column(Text)
     size_bytes: Mapped[int | None] = mapped_column(Integer)
     content_hash: Mapped[str | None] = mapped_column(String(128), index=True)
-    state: Mapped[str] = mapped_column(
-        String(32), nullable=False, default="current", index=True
-    )
-    metadata_json: Mapped[dict[str, Any]] = mapped_column(
-        JSON, nullable=False, default=dict
-    )
+    state: Mapped[str] = mapped_column(String(32), nullable=False, default="current", index=True)
+    metadata_json: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
     revision: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, nullable=False
@@ -636,9 +604,7 @@ class WorkflowRun(Base):
     )
     preset: Mapped[str] = mapped_column(String(64), nullable=False)
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="pending")
-    settings_json: Mapped[dict[str, Any]] = mapped_column(
-        JSON, nullable=False, default=dict
-    )
+    settings_json: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, nullable=False
     )
@@ -657,16 +623,12 @@ class StageRun(Base):
     stage_key: Mapped[str] = mapped_column(String(80), nullable=False)
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="ready")
     settings_hash: Mapped[str | None] = mapped_column(String(128))
-    artifact_id: Mapped[str | None] = mapped_column(
-        ForeignKey("artifacts.id", ondelete="SET NULL")
-    )
+    artifact_id: Mapped[str | None] = mapped_column(ForeignKey("artifacts.id", ondelete="SET NULL"))
     detail: Mapped[str | None] = mapped_column(Text)
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
-    __table_args__ = (
-        UniqueConstraint("workflow_run_id", "stage_key", name="uq_workflow_stage"),
-    )
+    __table_args__ = (UniqueConstraint("workflow_run_id", "stage_key", name="uq_workflow_stage"),)
 
 
 class Job(Base):
@@ -697,15 +659,9 @@ class Job(Base):
     workflow_run_id: Mapped[str | None] = mapped_column(
         ForeignKey("workflow_runs.id", ondelete="CASCADE")
     )
-    status: Mapped[str] = mapped_column(
-        String(32), nullable=False, default="queued", index=True
-    )
-    payload_json: Mapped[dict[str, Any]] = mapped_column(
-        JSON, nullable=False, default=dict
-    )
-    resource_keys_json: Mapped[list[str]] = mapped_column(
-        JSON, nullable=False, default=list
-    )
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="queued", index=True)
+    payload_json: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    resource_keys_json: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
     result_json: Mapped[dict[str, Any] | None] = mapped_column(JSON)
     external_effect_json: Mapped[dict[str, Any] | None] = mapped_column(
         JSON(none_as_null=True), nullable=True
@@ -718,13 +674,9 @@ class Job(Base):
     error_code: Mapped[str | None] = mapped_column(String(120))
     error_message: Mapped[str | None] = mapped_column(Text)
     lease_owner: Mapped[str | None] = mapped_column(String(120), index=True)
-    lease_expires_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), index=True
-    )
+    lease_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
     lease_generation: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
-    available_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), index=True
-    )
+    available_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
     attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     max_attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     # Short work the main worker lane takes before longer jobs.
@@ -746,9 +698,7 @@ class StorageReservation(Base):
 
     __tablename__ = "storage_reservations"
 
-    job_id: Mapped[str] = mapped_column(
-        ForeignKey("jobs.id", ondelete="CASCADE"), primary_key=True
-    )
+    job_id: Mapped[str] = mapped_column(ForeignKey("jobs.id", ondelete="CASCADE"), primary_key=True)
     filesystem_key: Mapped[str] = mapped_column(String(128), primary_key=True)
     lease_owner: Mapped[str] = mapped_column(String(120), nullable=False)
     lease_generation: Mapped[int] = mapped_column(Integer, nullable=False)
@@ -760,9 +710,7 @@ class StorageReservation(Base):
         DateTime(timezone=True), default=utcnow, nullable=False
     )
 
-    __table_args__ = (
-        CheckConstraint("reserved_bytes >= 0", name="ck_storage_reservations_bytes"),
-    )
+    __table_args__ = (CheckConstraint("reserved_bytes >= 0", name="ck_storage_reservations_bytes"),)
 
 
 class QuickTranscription(Base):
@@ -795,9 +743,7 @@ class JobEvent(Base):
         ForeignKey("jobs.id", ondelete="CASCADE"), index=True
     )
     event_type: Mapped[str] = mapped_column(String(80), nullable=False, index=True)
-    payload_json: Mapped[dict[str, Any]] = mapped_column(
-        JSON, nullable=False, default=dict
-    )
+    payload_json: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, nullable=False, index=True
     )
@@ -835,9 +781,7 @@ class Artifact(Base):
     content_hash: Mapped[str | None] = mapped_column(String(128), index=True)
     state: Mapped[str] = mapped_column(String(32), nullable=False, default="current")
     settings_hash: Mapped[str | None] = mapped_column(String(128))
-    metadata_json: Mapped[dict[str, Any]] = mapped_column(
-        JSON, nullable=False, default=dict
-    )
+    metadata_json: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, nullable=False
     )
@@ -850,9 +794,7 @@ class Artifact(Base):
     # are created only by migration 0098. Declared here, a fresh migration
     # chain fails at 0061 ("artifacts.workspace_id must have exactly one
     # ownership index").
-    __table_args__ = (
-        UniqueConstraint("relative_path", name="uq_artifact_relative_path"),
-    )
+    __table_args__ = (UniqueConstraint("relative_path", name="uq_artifact_relative_path"),)
 
 
 class ArtifactEdge(Base):
@@ -864,9 +806,7 @@ class ArtifactEdge(Base):
     child_artifact_id: Mapped[str] = mapped_column(
         ForeignKey("artifacts.id", ondelete="CASCADE"), primary_key=True
     )
-    relation: Mapped[str] = mapped_column(
-        String(80), nullable=False, default="derived_from"
-    )
+    relation: Mapped[str] = mapped_column(String(80), nullable=False, default="derived_from")
 
 
 class SubtitleEvidence(Base):
@@ -899,12 +839,8 @@ class SubtitleEvidence(Base):
     clip_end_ms: Mapped[int] = mapped_column(Integer, nullable=False)
     reason: Mapped[str] = mapped_column(Text, nullable=False)
     routes_json: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
-    audio_model_ids_json: Mapped[list[str]] = mapped_column(
-        JSON, nullable=False, default=list
-    )
-    status: Mapped[str] = mapped_column(
-        String(32), nullable=False, default="queued", index=True
-    )
+    audio_model_ids_json: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="queued", index=True)
     job_id: Mapped[str | None] = mapped_column(
         ForeignKey("jobs.id", ondelete="SET NULL"), unique=True, index=True
     )
@@ -914,9 +850,7 @@ class SubtitleEvidence(Base):
     candidates_json: Mapped[list[dict[str, Any]]] = mapped_column(
         JSON, nullable=False, default=list
     )
-    resolution_json: Mapped[dict[str, Any]] = mapped_column(
-        JSON, nullable=False, default=dict
-    )
+    resolution_json: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
     error_message: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, nullable=False
@@ -1000,16 +934,12 @@ class Segment(Base):
         index=True,
     )
     ordinal: Mapped[int] = mapped_column(Integer, nullable=False)
-    node_kind: Mapped[str] = mapped_column(
-        String(40), nullable=False, default="subtitle_cue"
-    )
+    node_kind: Mapped[str] = mapped_column(String(40), nullable=False, default="subtitle_cue")
     start_ms: Mapped[int | None] = mapped_column(Integer)
     end_ms: Mapped[int | None] = mapped_column(Integer)
     text: Mapped[str] = mapped_column(Text, nullable=False)
     speaker: Mapped[str | None] = mapped_column(String(160))
-    metadata_json: Mapped[dict[str, Any]] = mapped_column(
-        JSON, nullable=False, default=dict
-    )
+    metadata_json: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
 
     __table_args__ = (
         UniqueConstraint("revision_id", "ordinal", name="uq_revision_segment_ordinal"),
@@ -1047,13 +977,9 @@ class TimedWord(Base):
     end_ms: Mapped[int] = mapped_column(Integer, nullable=False)
     speaker: Mapped[str | None] = mapped_column(String(160))
     confidence: Mapped[float | None] = mapped_column(Float)
-    metadata_json: Mapped[dict[str, Any]] = mapped_column(
-        JSON, nullable=False, default=dict
-    )
+    metadata_json: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
 
-    __table_args__ = (
-        UniqueConstraint("revision_id", "ordinal", name="uq_timed_word_ordinal"),
-    )
+    __table_args__ = (UniqueConstraint("revision_id", "ordinal", name="uq_timed_word_ordinal"),)
 
 
 class GenerationPlan(Base):
@@ -1091,21 +1017,15 @@ class GenerationPlanRevision(Base):
         ForeignKey("generation_plan_revisions.id", ondelete="SET NULL"), index=True
     )
     revision_number: Mapped[int] = mapped_column(Integer, nullable=False)
-    settings_json: Mapped[dict[str, Any]] = mapped_column(
-        JSON, nullable=False, default=dict
-    )
-    operation_json: Mapped[dict[str, Any]] = mapped_column(
-        JSON, nullable=False, default=dict
-    )
+    settings_json: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    operation_json: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
     content_hash: Mapped[str] = mapped_column(String(128), nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, nullable=False
     )
 
     __table_args__ = (
-        UniqueConstraint(
-            "plan_id", "revision_number", name="uq_generation_plan_revision"
-        ),
+        UniqueConstraint("plan_id", "revision_number", name="uq_generation_plan_revision"),
     )
 
 
@@ -1118,7 +1038,9 @@ class SpeechPlanReview(Base):
         ForeignKey("generation_plan_revisions.id", ondelete="CASCADE"), primary_key=True
     )
     content_hash: Mapped[str] = mapped_column(String(128), nullable=False)
-    reviewed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    reviewed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
 
 
 class MediaEditPlan(Base):
@@ -1177,15 +1099,9 @@ class MediaEditPlanRevision(Base):
     keep_ranges_json: Mapped[list[dict[str, Any]]] = mapped_column(
         JSON, nullable=False, default=list
     )
-    cues_json: Mapped[list[dict[str, Any]]] = mapped_column(
-        JSON, nullable=False, default=list
-    )
-    evidence_json: Mapped[dict[str, Any]] = mapped_column(
-        JSON, nullable=False, default=dict
-    )
-    operation_json: Mapped[dict[str, Any]] = mapped_column(
-        JSON, nullable=False, default=dict
-    )
+    cues_json: Mapped[list[dict[str, Any]]] = mapped_column(JSON, nullable=False, default=list)
+    evidence_json: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    operation_json: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
     reviewed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     content_hash: Mapped[str] = mapped_column(String(128), nullable=False)
     created_at: Mapped[datetime] = mapped_column(
@@ -1193,9 +1109,7 @@ class MediaEditPlanRevision(Base):
     )
 
     __table_args__ = (
-        UniqueConstraint(
-            "plan_id", "revision_number", name="uq_media_edit_plan_revision"
-        ),
+        UniqueConstraint("plan_id", "revision_number", name="uq_media_edit_plan_revision"),
     )
 
 
@@ -1221,18 +1135,10 @@ class GenerationRun(Base):
         ForeignKey("jobs.id", ondelete="SET NULL"), index=True
     )
     sequence_number: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
-    operation: Mapped[str] = mapped_column(
-        String(32), nullable=False, default="generate"
-    )
-    status: Mapped[str] = mapped_column(
-        String(32), nullable=False, default="ready", index=True
-    )
-    pause_requested: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=False
-    )
-    cancel_requested: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=False
-    )
+    operation: Mapped[str] = mapped_column(String(32), nullable=False, default="generate")
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="ready", index=True)
+    pause_requested: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    cancel_requested: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     resume_source_on_completion: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False
     )
@@ -1249,9 +1155,7 @@ class GenerationRun(Base):
     )
 
     __table_args__ = (
-        UniqueConstraint(
-            "session_id", "sequence_number", name="uq_generation_run_sequence"
-        ),
+        UniqueConstraint("session_id", "sequence_number", name="uq_generation_run_sequence"),
     )
 
 
@@ -1265,14 +1169,20 @@ class PerformancePlan(Base):
 
     __tablename__ = "performance_plans"
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
-    session_id: Mapped[str] = mapped_column(ForeignKey("sessions.id", ondelete="CASCADE"), nullable=False, index=True)
-    plan_revision_id: Mapped[str] = mapped_column(ForeignKey("generation_plan_revisions.id", ondelete="CASCADE"), nullable=False, index=True)
+    session_id: Mapped[str] = mapped_column(
+        ForeignKey("sessions.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    plan_revision_id: Mapped[str] = mapped_column(
+        ForeignKey("generation_plan_revisions.id", ondelete="CASCADE"), nullable=False, index=True
+    )
     base_signature: Mapped[str] = mapped_column(String(128), nullable=False)
     settings_json: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="draft", index=True)
     version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     job_id: Mapped[str | None] = mapped_column(String(36))
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
     adopted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
@@ -1281,7 +1191,9 @@ class PerformanceBatch(Base):
 
     __tablename__ = "performance_batches"
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
-    performance_plan_id: Mapped[str] = mapped_column(ForeignKey("performance_plans.id", ondelete="CASCADE"), nullable=False, index=True)
+    performance_plan_id: Mapped[str] = mapped_column(
+        ForeignKey("performance_plans.id", ondelete="CASCADE"), nullable=False, index=True
+    )
     ordinal: Mapped[int] = mapped_column(Integer, nullable=False)
     segment_ids_json: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="pending", index=True)
@@ -1290,7 +1202,9 @@ class PerformanceBatch(Base):
     annotations_json: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
     response_hash: Mapped[str | None] = mapped_column(String(128))
     usage_json: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
-    __table_args__ = (UniqueConstraint("performance_plan_id", "ordinal", name="uq_performance_batch_ordinal"),)
+    __table_args__ = (
+        UniqueConstraint("performance_plan_id", "ordinal", name="uq_performance_batch_ordinal"),
+    )
 
 
 # A speaker plan keeps one entry per block it plans, as a revision keeps one
@@ -1428,9 +1342,7 @@ generation_revision_blocks_table = Table(
     Column("ordinal", Integer, nullable=False),
     Column("alignment_group", String(64)),
     Column("removed", Boolean, nullable=False, default=False),
-    UniqueConstraint(
-        "revision_id", "ordinal", name="uq_generation_revision_block_ordinal"
-    ),
+    UniqueConstraint("revision_id", "ordinal", name="uq_generation_revision_block_ordinal"),
 )
 
 
@@ -1505,9 +1417,7 @@ class GenerationSegment(Base):
         generation_blocks_table.c.id, generation_revision_blocks_table.c.block_id
     )
     plan_id: Mapped[str] = column_property(generation_blocks_table.c.plan_id)
-    plan_revision_id: Mapped[str] = column_property(
-        generation_revision_blocks_table.c.revision_id
-    )
+    plan_revision_id: Mapped[str] = column_property(generation_revision_blocks_table.c.revision_id)
     ordinal: Mapped[int] = column_property(generation_revision_blocks_table.c.ordinal)
     source_segment_ids_json: Mapped[list[str | int]] = column_property(
         generation_blocks_table.c.source_segment_ids_json
@@ -1524,9 +1434,7 @@ class GenerationSegment(Base):
     )
     speaker: Mapped[str | None] = column_property(generation_blocks_table.c.speaker)
     text: Mapped[str] = column_property(generation_blocks_table.c.text)
-    optimized_text: Mapped[str | None] = column_property(
-        generation_blocks_table.c.optimized_text
-    )
+    optimized_text: Mapped[str | None] = column_property(generation_blocks_table.c.optimized_text)
     speech_plan_json: Mapped[dict[str, Any]] = column_property(
         generation_blocks_table.c.speech_plan_json
     )
@@ -1545,16 +1453,12 @@ class GenerationSegment(Base):
     voice_id: Mapped[str | None] = column_property(generation_blocks_table.c.voice_id)
     voice: Mapped[str | None] = column_property(generation_blocks_table.c.voice)
     language: Mapped[str | None] = column_property(generation_blocks_table.c.language)
-    silence_after_ms: Mapped[int] = column_property(
-        generation_blocks_table.c.silence_after_ms
-    )
+    silence_after_ms: Mapped[int] = column_property(generation_blocks_table.c.silence_after_ms)
     marked: Mapped[bool] = column_property(generation_blocks_table.c.marked)
     removed: Mapped[bool] = column_property(generation_revision_blocks_table.c.removed)
     status: Mapped[str] = column_property(generation_blocks_table.c.status)
     revision: Mapped[int] = column_property(generation_blocks_table.c.revision)
-    content_hash: Mapped[str | None] = column_property(
-        generation_blocks_table.c.content_hash
-    )
+    content_hash: Mapped[str | None] = column_property(generation_blocks_table.c.content_hash)
     created_at: Mapped[datetime] = column_property(generation_blocks_table.c.created_at)
     updated_at: Mapped[datetime] = column_property(generation_blocks_table.c.updated_at)
 
@@ -1593,24 +1497,16 @@ class GenerationSegmentRevision(Base):
         JSON, nullable=False, default=dict
     )
     alignment_group: Mapped[str | None] = mapped_column(String(64))
-    node_kind: Mapped[str] = mapped_column(
-        String(40), nullable=False, default="paragraph"
-    )
-    paragraph_break_after: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=False
-    )
+    node_kind: Mapped[str] = mapped_column(String(40), nullable=False, default="paragraph")
+    paragraph_break_after: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     speaker: Mapped[str | None] = mapped_column(String(160))
     text: Mapped[str] = mapped_column(Text, nullable=False)
     optimized_text: Mapped[str | None] = mapped_column(Text)
-    speech_plan_json: Mapped[dict[str, Any]] = mapped_column(
-        JSON, nullable=False, default=dict
-    )
+    speech_plan_json: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
     optimization_status: Mapped[str] = mapped_column(
         String(32), nullable=False, default="not_requested"
     )
-    optimization_reviewed: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=False
-    )
+    optimization_reviewed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     marked: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     removed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     voice_id: Mapped[str | None] = mapped_column(String(36))
@@ -1641,9 +1537,7 @@ class AudioTake(Base):
         ForeignKey("audio_takes.id", ondelete="SET NULL"), index=True
     )
     kind: Mapped[str] = mapped_column(String(32), nullable=False, default="tts")
-    status: Mapped[str] = mapped_column(
-        String(32), nullable=False, default="queued", index=True
-    )
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="queued", index=True)
     settings_hash: Mapped[str | None] = mapped_column(String(128))
     duration_ms: Mapped[int | None] = mapped_column(Integer)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
@@ -1666,13 +1560,9 @@ class OutputAssembly(Base):
     job_id: Mapped[str | None] = mapped_column(
         ForeignKey("jobs.id", ondelete="SET NULL"), index=True
     )
-    artifact_id: Mapped[str | None] = mapped_column(
-        ForeignKey("artifacts.id", ondelete="SET NULL")
-    )
+    artifact_id: Mapped[str | None] = mapped_column(ForeignKey("artifacts.id", ondelete="SET NULL"))
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="queued")
-    settings_json: Mapped[dict[str, Any]] = mapped_column(
-        JSON, nullable=False, default=dict
-    )
+    settings_json: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
     settings_hash: Mapped[str | None] = mapped_column(String(128))
     error_message: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(
@@ -1732,14 +1622,10 @@ class UploadSessionRecord(Base):
     size_bytes: Mapped[int] = mapped_column(Integer, nullable=False)
     chunk_size: Mapped[int] = mapped_column(Integer, nullable=False)
     chunk_count: Mapped[int] = mapped_column(Integer, nullable=False)
-    received_json: Mapped[dict[str, str]] = mapped_column(
-        JSON, nullable=False, default=dict
-    )
+    received_json: Mapped[dict[str, str]] = mapped_column(JSON, nullable=False, default=dict)
     expected_hash: Mapped[str | None] = mapped_column(String(128))
     temporary_relative_path: Mapped[str] = mapped_column(Text, nullable=False)
-    state: Mapped[str] = mapped_column(
-        String(32), nullable=False, default="open", index=True
-    )
+    state: Mapped[str] = mapped_column(String(32), nullable=False, default="open", index=True)
     result_json: Mapped[dict[str, Any] | None] = mapped_column(JSON)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, nullable=False
@@ -1768,19 +1654,13 @@ class AgentRun(Base):
     result_artifact_id: Mapped[str | None] = mapped_column(
         ForeignKey("artifacts.id", ondelete="SET NULL")
     )
-    job_id: Mapped[str | None] = mapped_column(
-        ForeignKey("jobs.id", ondelete="SET NULL")
-    )
-    status: Mapped[str] = mapped_column(
-        String(32), nullable=False, default="ready", index=True
-    )
+    job_id: Mapped[str | None] = mapped_column(ForeignKey("jobs.id", ondelete="SET NULL"))
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="ready", index=True)
     source_content_hash: Mapped[str | None] = mapped_column(String(128), index=True)
     settings_hash: Mapped[str | None] = mapped_column(String(128), index=True)
     checkpoint_revision: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     error_message: Mapped[str | None] = mapped_column(Text)
-    settings_json: Mapped[dict[str, Any]] = mapped_column(
-        JSON, nullable=False, default=dict
-    )
+    settings_json: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, nullable=False
     )
@@ -1792,9 +1672,7 @@ class AgentRun(Base):
 # Final statuses shared by every passive dispatch run, including the editing
 # kinds. A run in one of these states no longer holds a lease or blocks source
 # changes and permanent deletion.
-FINAL_DISPATCH_RUN_STATUSES = frozenset(
-    {"completed", "failed", "cancelled", "superseded"}
-)
+FINAL_DISPATCH_RUN_STATUSES = frozenset({"completed", "failed", "cancelled", "superseded"})
 
 
 class DispatchRun(Base):
@@ -1816,17 +1694,11 @@ class DispatchRun(Base):
         nullable=False,
         index=True,
     )
-    source_state: Mapped[str] = mapped_column(
-        String(24), nullable=False, default="current"
-    )
+    source_state: Mapped[str] = mapped_column(String(24), nullable=False, default="current")
     source_content_hash: Mapped[str] = mapped_column(String(128), nullable=False)
-    source_language: Mapped[str] = mapped_column(
-        String(40), nullable=False, default="auto"
-    )
+    source_language: Mapped[str] = mapped_column(String(40), nullable=False, default="auto")
     target_language: Mapped[str | None] = mapped_column(String(40))
-    settings_json: Mapped[dict[str, Any]] = mapped_column(
-        JSON, nullable=False, default=dict
-    )
+    settings_json: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
     selection_snapshot_json: Mapped[dict[str, Any]] = mapped_column(
         JSON, nullable=False, default=dict
     )
@@ -1840,16 +1712,10 @@ class DispatchRun(Base):
     result_revision_id: Mapped[str | None] = mapped_column(
         ForeignKey("document_revisions.id", ondelete="SET NULL"), index=True
     )
-    glossary_json: Mapped[dict[str, str]] = mapped_column(
-        JSON, nullable=False, default=dict
-    )
-    status: Mapped[str] = mapped_column(
-        String(24), nullable=False, default="ready", index=True
-    )
+    glossary_json: Mapped[dict[str, str]] = mapped_column(JSON, nullable=False, default=dict)
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="ready", index=True)
     batch_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
-    completed_batch_count: Mapped[int] = mapped_column(
-        Integer, nullable=False, default=0
-    )
+    completed_batch_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     error_code: Mapped[str | None] = mapped_column(String(120))
     error_message: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(
@@ -1865,9 +1731,7 @@ class DispatchBatch(Base):
 
     __tablename__ = "dispatch_batches"
     __table_args__ = (
-        UniqueConstraint(
-            "dispatch_run_id", "ordinal", name="uq_dispatch_batch_ordinal"
-        ),
+        UniqueConstraint("dispatch_run_id", "ordinal", name="uq_dispatch_batch_ordinal"),
     )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
@@ -1875,18 +1739,12 @@ class DispatchBatch(Base):
         ForeignKey("dispatch_runs.id", ondelete="CASCADE"), nullable=False, index=True
     )
     ordinal: Mapped[int] = mapped_column(Integer, nullable=False)
-    input_json: Mapped[list[dict[str, Any]]] = mapped_column(
-        JSON, nullable=False, default=list
-    )
+    input_json: Mapped[list[dict[str, Any]]] = mapped_column(JSON, nullable=False, default=list)
     input_hash: Mapped[str] = mapped_column(String(64), nullable=False)
-    status: Mapped[str] = mapped_column(
-        String(24), nullable=False, default="ready", index=True
-    )
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="ready", index=True)
     lease_token: Mapped[str | None] = mapped_column(String(160))
     claim_key: Mapped[str | None] = mapped_column(String(200))
-    lease_expires_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), index=True
-    )
+    lease_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
     normalized_output_json: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON)
     output_hash: Mapped[str | None] = mapped_column(String(64))
     submission_key: Mapped[str | None] = mapped_column(String(200))
@@ -1914,14 +1772,10 @@ class SourceCleaningDispatchRun(Base):
     source_artifact_id: Mapped[str] = mapped_column(
         ForeignKey("artifacts.id", ondelete="RESTRICT"), nullable=False, index=True
     )
-    source_state: Mapped[str] = mapped_column(
-        String(24), nullable=False, default="current"
-    )
+    source_state: Mapped[str] = mapped_column(String(24), nullable=False, default="current")
     source_content_hash: Mapped[str] = mapped_column(String(128), nullable=False)
     source_format: Mapped[str] = mapped_column(String(16), nullable=False)
-    settings_json: Mapped[dict[str, Any]] = mapped_column(
-        JSON, nullable=False, default=dict
-    )
+    settings_json: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
     selection_snapshot_json: Mapped[dict[str, Any]] = mapped_column(
         JSON, nullable=False, default=dict
     )
@@ -1938,22 +1792,12 @@ class SourceCleaningDispatchRun(Base):
     result_artifact_id: Mapped[str | None] = mapped_column(
         ForeignKey("artifacts.id", ondelete="SET NULL"), index=True
     )
-    status: Mapped[str] = mapped_column(
-        String(24), nullable=False, default="preparing", index=True
-    )
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="preparing", index=True)
     batch_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
-    completed_batch_count: Mapped[int] = mapped_column(
-        Integer, nullable=False, default=0
-    )
-    accepted_operation_count: Mapped[int] = mapped_column(
-        Integer, nullable=False, default=0
-    )
-    rejected_proposal_count: Mapped[int] = mapped_column(
-        Integer, nullable=False, default=0
-    )
-    validation_json: Mapped[dict[str, Any]] = mapped_column(
-        JSON, nullable=False, default=dict
-    )
+    completed_batch_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    accepted_operation_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    rejected_proposal_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    validation_json: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
     error_code: Mapped[str | None] = mapped_column(String(120))
     error_message: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(
@@ -1984,18 +1828,12 @@ class SourceCleaningDispatchBatch(Base):
     )
     ordinal: Mapped[int] = mapped_column(Integer, nullable=False)
     phase: Mapped[str] = mapped_column(String(80), nullable=False, index=True)
-    input_json: Mapped[dict[str, Any]] = mapped_column(
-        JSON, nullable=False, default=dict
-    )
+    input_json: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
     input_hash: Mapped[str] = mapped_column(String(64), nullable=False)
-    status: Mapped[str] = mapped_column(
-        String(24), nullable=False, default="ready", index=True
-    )
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="ready", index=True)
     lease_token: Mapped[str | None] = mapped_column(String(160))
     claim_key: Mapped[str | None] = mapped_column(String(200))
-    lease_expires_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), index=True
-    )
+    lease_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
     normalized_output_json: Mapped[dict[str, Any] | None] = mapped_column(JSON)
     output_hash: Mapped[str | None] = mapped_column(String(64))
     submission_key: Mapped[str | None] = mapped_column(String(200))
@@ -2020,17 +1858,13 @@ class SpeechOptimizationDispatchRun(Base):
     source_artifact_id: Mapped[str] = mapped_column(
         ForeignKey("artifacts.id", ondelete="RESTRICT"), nullable=False, index=True
     )
-    source_state: Mapped[str] = mapped_column(
-        String(24), nullable=False, default="current"
-    )
+    source_state: Mapped[str] = mapped_column(String(24), nullable=False, default="current")
     source_content_hash: Mapped[str] = mapped_column(String(128), nullable=False)
     source_format: Mapped[str] = mapped_column(String(16), nullable=False)
     language: Mapped[str] = mapped_column(String(40), nullable=False, default="auto")
     voice_language: Mapped[str | None] = mapped_column(String(40))
     tts_service: Mapped[str | None] = mapped_column(String(80))
-    settings_json: Mapped[dict[str, Any]] = mapped_column(
-        JSON, nullable=False, default=dict
-    )
+    settings_json: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
     selection_snapshot_json: Mapped[dict[str, Any]] = mapped_column(
         JSON, nullable=False, default=dict
     )
@@ -2044,13 +1878,9 @@ class SpeechOptimizationDispatchRun(Base):
     result_revision_id: Mapped[str | None] = mapped_column(
         ForeignKey("document_revisions.id", ondelete="SET NULL"), index=True
     )
-    status: Mapped[str] = mapped_column(
-        String(24), nullable=False, default="ready", index=True
-    )
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="ready", index=True)
     batch_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
-    completed_batch_count: Mapped[int] = mapped_column(
-        Integer, nullable=False, default=0
-    )
+    completed_batch_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     error_code: Mapped[str | None] = mapped_column(String(120))
     error_message: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(
@@ -2080,18 +1910,12 @@ class SpeechOptimizationDispatchBatch(Base):
         index=True,
     )
     ordinal: Mapped[int] = mapped_column(Integer, nullable=False)
-    input_json: Mapped[dict[str, Any]] = mapped_column(
-        JSON, nullable=False, default=dict
-    )
+    input_json: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
     input_hash: Mapped[str] = mapped_column(String(64), nullable=False)
-    status: Mapped[str] = mapped_column(
-        String(24), nullable=False, default="ready", index=True
-    )
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="ready", index=True)
     lease_token: Mapped[str | None] = mapped_column(String(160))
     claim_key: Mapped[str | None] = mapped_column(String(200))
-    lease_expires_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), index=True
-    )
+    lease_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
     normalized_output_json: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON)
     output_hash: Mapped[str | None] = mapped_column(String(64))
     submission_key: Mapped[str | None] = mapped_column(String(200))
@@ -2121,17 +1945,11 @@ class MediaEditDispatchRun(Base):
     source_revision_number: Mapped[int] = mapped_column(Integer, nullable=False)
     source_content_hash: Mapped[str] = mapped_column(String(128), nullable=False)
     instructions: Mapped[str] = mapped_column(Text, nullable=False, default="")
-    settings_json: Mapped[dict[str, Any]] = mapped_column(
-        JSON, nullable=False, default=dict
-    )
+    settings_json: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
     input_hash: Mapped[str] = mapped_column(String(64), nullable=False)
-    status: Mapped[str] = mapped_column(
-        String(24), nullable=False, default="ready", index=True
-    )
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="ready", index=True)
     batch_count: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
-    completed_batch_count: Mapped[int] = mapped_column(
-        Integer, nullable=False, default=0
-    )
+    completed_batch_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     result_revision_id: Mapped[str | None] = mapped_column(
         ForeignKey("media_edit_plan_revisions.id", ondelete="SET NULL"), index=True
     )
@@ -2164,18 +1982,12 @@ class MediaEditDispatchBatch(Base):
         index=True,
     )
     ordinal: Mapped[int] = mapped_column(Integer, nullable=False)
-    input_json: Mapped[dict[str, Any]] = mapped_column(
-        JSON, nullable=False, default=dict
-    )
+    input_json: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
     input_hash: Mapped[str] = mapped_column(String(64), nullable=False)
-    status: Mapped[str] = mapped_column(
-        String(24), nullable=False, default="ready", index=True
-    )
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="ready", index=True)
     lease_token: Mapped[str | None] = mapped_column(String(160))
     claim_key: Mapped[str | None] = mapped_column(String(200))
-    lease_expires_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), index=True
-    )
+    lease_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
     normalized_output_json: Mapped[dict[str, Any] | None] = mapped_column(JSON)
     output_hash: Mapped[str | None] = mapped_column(String(64))
     submission_key: Mapped[str | None] = mapped_column(String(200))
@@ -2201,12 +2013,8 @@ class AgentStep(Base):
     phase: Mapped[str] = mapped_column(String(80), nullable=False)
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="completed")
     summary: Mapped[str | None] = mapped_column(Text)
-    input_json: Mapped[dict[str, Any]] = mapped_column(
-        JSON, nullable=False, default=dict
-    )
-    output_json: Mapped[dict[str, Any]] = mapped_column(
-        JSON, nullable=False, default=dict
-    )
+    input_json: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    output_json: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
     cost_usd: Mapped[float | None] = mapped_column(Float)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, nullable=False
@@ -2231,13 +2039,9 @@ class KnowledgeLedger(Base):
         ForeignKey("sessions.id", ondelete="CASCADE"), nullable=False, index=True
     )
     kind: Mapped[str] = mapped_column(String(32), nullable=False)
-    source_language: Mapped[str] = mapped_column(
-        String(40), nullable=False, default="auto"
-    )
+    source_language: Mapped[str] = mapped_column(String(40), nullable=False, default="auto")
     target_language: Mapped[str] = mapped_column(String(40), nullable=False, default="")
-    payload_json: Mapped[dict[str, Any]] = mapped_column(
-        JSON, nullable=False, default=dict
-    )
+    payload_json: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
     revision: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, nullable=False
@@ -2282,12 +2086,8 @@ class ResearchCacheEntry(Base):
     )
     provider: Mapped[str] = mapped_column(String(40), nullable=False, index=True)
     operation: Mapped[str] = mapped_column(String(40), nullable=False, index=True)
-    request_json: Mapped[dict[str, Any]] = mapped_column(
-        JSON, nullable=False, default=dict
-    )
-    response_json: Mapped[dict[str, Any]] = mapped_column(
-        JSON, nullable=False, default=dict
-    )
+    request_json: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    response_json: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, nullable=False
     )
@@ -2319,35 +2119,21 @@ class PronunciationEntry(Base):
         ),
         index=True,
     )
-    scope: Mapped[str] = mapped_column(
-        String(16), nullable=False, default="global", index=True
-    )
+    scope: Mapped[str] = mapped_column(String(16), nullable=False, default="global", index=True)
     session_id: Mapped[str | None] = mapped_column(
         ForeignKey("sessions.id", ondelete="CASCADE"),
         index=True,
     )
     source_form: Mapped[str] = mapped_column(Text, nullable=False)
-    normalized_form: Mapped[str] = mapped_column(
-        String(512), nullable=False, index=True
-    )
-    language: Mapped[str] = mapped_column(
-        String(40), nullable=False, default="und", index=True
-    )
+    normalized_form: Mapped[str] = mapped_column(String(512), nullable=False, index=True)
+    language: Mapped[str] = mapped_column(String(40), nullable=False, default="und", index=True)
     phonetic: Mapped[str] = mapped_column(Text, nullable=False)
-    alphabet: Mapped[str] = mapped_column(
-        String(32), nullable=False, default="respelling"
-    )
-    backend: Mapped[str] = mapped_column(
-        String(80), nullable=False, default="*", index=True
-    )
-    status: Mapped[str] = mapped_column(
-        String(24), nullable=False, default="reviewed", index=True
-    )
+    alphabet: Mapped[str] = mapped_column(String(32), nullable=False, default="respelling")
+    backend: Mapped[str] = mapped_column(String(80), nullable=False, default="*", index=True)
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="reviewed", index=True)
     source: Mapped[str] = mapped_column(String(40), nullable=False, default="manual")
     notes: Mapped[str | None] = mapped_column(Text)
-    metadata_json: Mapped[dict[str, Any]] = mapped_column(
-        JSON, nullable=False, default=dict
-    )
+    metadata_json: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
     revision: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, nullable=False
@@ -2394,9 +2180,7 @@ class Voice(Base):
     language: Mapped[str | None] = mapped_column(String(40))
     description: Mapped[str | None] = mapped_column(Text)
     rvc_model_ref: Mapped[str | None] = mapped_column(String(255))
-    metadata_json: Mapped[dict[str, Any]] = mapped_column(
-        JSON, nullable=False, default=dict
-    )
+    metadata_json: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
     revision: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, nullable=False
@@ -2405,9 +2189,7 @@ class Voice(Base):
         DateTime(timezone=True), default=utcnow, nullable=False
     )
 
-    __table_args__ = (
-        UniqueConstraint("workspace_id", "name", name="uq_voices_workspace_name"),
-    )
+    __table_args__ = (UniqueConstraint("workspace_id", "name", name="uq_voices_workspace_name"),)
 
 
 class VoiceSample(Base):
@@ -2431,9 +2213,7 @@ class VoiceSample(Base):
     )
     transcript: Mapped[str | None] = mapped_column(Text)
     transcript_language: Mapped[str | None] = mapped_column(String(40))
-    transcript_reviewed: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=False
-    )
+    transcript_reviewed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, nullable=False
     )
@@ -2469,12 +2249,8 @@ class TrainingRun(Base):
         ForeignKey("artifacts.id", ondelete="SET NULL")
     )
     model_name: Mapped[str] = mapped_column(String(255), nullable=False)
-    status: Mapped[str] = mapped_column(
-        String(32), nullable=False, default="queued", index=True
-    )
-    settings_json: Mapped[dict[str, Any]] = mapped_column(
-        JSON, nullable=False, default=dict
-    )
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="queued", index=True)
+    settings_json: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
     error_message: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, nullable=False
@@ -2541,9 +2317,7 @@ class UsageEvent(Base):
     output_tokens: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     cost_usd: Mapped[float | None] = mapped_column(Float)
     cost_source: Mapped[str | None] = mapped_column(String(40))
-    raw_usage_json: Mapped[dict[str, Any]] = mapped_column(
-        JSON, nullable=False, default=dict
-    )
+    raw_usage_json: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, nullable=False, index=True
     )
@@ -2564,15 +2338,9 @@ class ExportRecord(Base):
     session_id: Mapped[str] = mapped_column(
         ForeignKey("sessions.id", ondelete="CASCADE"), nullable=False, index=True
     )
-    job_id: Mapped[str | None] = mapped_column(
-        ForeignKey("jobs.id", ondelete="SET NULL")
-    )
-    artifact_id: Mapped[str | None] = mapped_column(
-        ForeignKey("artifacts.id", ondelete="SET NULL")
-    )
-    options_json: Mapped[dict[str, Any]] = mapped_column(
-        JSON, nullable=False, default=dict
-    )
+    job_id: Mapped[str | None] = mapped_column(ForeignKey("jobs.id", ondelete="SET NULL"))
+    artifact_id: Mapped[str | None] = mapped_column(ForeignKey("artifacts.id", ondelete="SET NULL"))
+    options_json: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="pending")
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, nullable=False
@@ -2607,12 +2375,8 @@ class AutomationClient(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
     name: Mapped[str] = mapped_column(String(160), nullable=False)
     subject: Mapped[str] = mapped_column(String(200), nullable=False, unique=True)
-    redirect_uris_json: Mapped[list[str]] = mapped_column(
-        JSON, nullable=False, default=list
-    )
-    allowed_scopes_json: Mapped[list[str]] = mapped_column(
-        JSON, nullable=False, default=list
-    )
+    redirect_uris_json: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
+    allowed_scopes_json: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
     target_instance_id: Mapped[str] = mapped_column(String(36), nullable=False)
     canonical_origin: Mapped[str] = mapped_column(Text, nullable=False)
     created_by: Mapped[str] = mapped_column(String(200), nullable=False)
@@ -2628,9 +2392,7 @@ class AutomationClient(Base):
         DateTime(timezone=True), default=utcnow, nullable=False
     )
     last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    revoked_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), index=True
-    )
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
 
 
 class AutomationEnrollmentGrant(Base):
@@ -2647,15 +2409,11 @@ class AutomationEnrollmentGrant(Base):
     redirect_uri: Mapped[str | None] = mapped_column(Text)
     scopes_json: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
     code_challenge: Mapped[str] = mapped_column(String(128), nullable=False)
-    code_challenge_method: Mapped[str] = mapped_column(
-        String(16), nullable=False, default="S256"
-    )
+    code_challenge_method: Mapped[str] = mapped_column(String(16), nullable=False, default="S256")
     expires_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, index=True
     )
-    token_expires_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False
-    )
+    token_expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, nullable=False
@@ -2680,12 +2438,8 @@ class ApiToken(Base):
     token_prefix: Mapped[str] = mapped_column(String(16), nullable=False, index=True)
     subject: Mapped[str | None] = mapped_column(String(200), index=True)
     scopes_json: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
-    expires_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), index=True
-    )
-    principal_kind: Mapped[str] = mapped_column(
-        String(40), nullable=False, default="api_token"
-    )
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
+    principal_kind: Mapped[str] = mapped_column(String(40), nullable=False, default="api_token")
     created_by: Mapped[str | None] = mapped_column(String(200))
     user_id: Mapped[str | None] = mapped_column(
         ForeignKey(
@@ -2714,9 +2468,7 @@ class AuditEvent(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     request_id: Mapped[str] = mapped_column(String(80), nullable=False, index=True)
     traceparent: Mapped[str | None] = mapped_column(String(80))
-    principal_subject: Mapped[str] = mapped_column(
-        String(200), nullable=False, index=True
-    )
+    principal_subject: Mapped[str] = mapped_column(String(200), nullable=False, index=True)
     principal_kind: Mapped[str] = mapped_column(String(40), nullable=False)
     scopes_json: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
     action: Mapped[str] = mapped_column(String(160), nullable=False, index=True)
@@ -2730,9 +2482,7 @@ class AuditEvent(Base):
     outcome: Mapped[str] = mapped_column(String(40), nullable=False, index=True)
     status_code: Mapped[int] = mapped_column(Integer, nullable=False)
     duration_ms: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
-    metadata_json: Mapped[dict[str, Any]] = mapped_column(
-        JSON, nullable=False, default=dict
-    )
+    metadata_json: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, nullable=False, index=True
     )
@@ -2754,9 +2504,7 @@ class ApiIdempotency(Base):
     operation_id: Mapped[str] = mapped_column(String(160), nullable=False)
     idempotency_key: Mapped[str] = mapped_column(String(200), nullable=False)
     request_digest: Mapped[str] = mapped_column(String(64), nullable=False)
-    state: Mapped[str] = mapped_column(
-        String(24), nullable=False, default="in_progress"
-    )
+    state: Mapped[str] = mapped_column(String(24), nullable=False, default="in_progress")
     status_code: Mapped[int | None] = mapped_column(Integer)
     response_json: Mapped[dict[str, Any] | None] = mapped_column(JSON)
     resource_kind: Mapped[str | None] = mapped_column(String(80))
@@ -2833,9 +2581,7 @@ class CapabilitySnapshot(Base):
     __tablename__ = "capability_snapshots"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    payload_json: Mapped[dict[str, Any]] = mapped_column(
-        JSON, nullable=False, default=dict
-    )
+    payload_json: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, nullable=False, index=True
     )
@@ -2865,9 +2611,7 @@ class VoiceCollection(Base):
     )
 
     __table_args__ = (
-        UniqueConstraint(
-            "workspace_id", "name", name="uq_voice_collections_workspace_name"
-        ),
+        UniqueConstraint("workspace_id", "name", name="uq_voice_collections_workspace_name"),
     )
 
 
@@ -3064,20 +2808,12 @@ class SoundVariant(Base):
         index=True,
         nullable=False,
     )
-    item_id: Mapped[str | None] = mapped_column(
-        ForeignKey("sound_items.id", ondelete="RESTRICT")
-    )
-    job_id: Mapped[str | None] = mapped_column(
-        ForeignKey("jobs.id", ondelete="RESTRICT")
-    )
-    artifact_id: Mapped[str | None] = mapped_column(
-        ForeignKey("artifacts.id", ondelete="RESTRICT")
-    )
+    item_id: Mapped[str | None] = mapped_column(ForeignKey("sound_items.id", ondelete="RESTRICT"))
+    job_id: Mapped[str | None] = mapped_column(ForeignKey("jobs.id", ondelete="RESTRICT"))
+    artifact_id: Mapped[str | None] = mapped_column(ForeignKey("artifacts.id", ondelete="RESTRICT"))
     state: Mapped[str] = mapped_column(String(16), nullable=False, default="queued")
     fingerprint: Mapped[str | None] = mapped_column(String(64))
-    provenance_json: Mapped[dict[str, Any]] = mapped_column(
-        JSON, nullable=False, default=dict
-    )
+    provenance_json: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
     sample_rate: Mapped[int | None] = mapped_column(Integer)
     channels: Mapped[int | None] = mapped_column(Integer)
     frame_count: Mapped[int | None] = mapped_column(Integer)

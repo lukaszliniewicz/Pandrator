@@ -64,11 +64,7 @@ def _split_noninitial_model_reference(value: str) -> tuple[str, str]:
 
 def estimate_tokens(value: Any, model: str = "") -> int:
     """Count with LiteLLM when possible, otherwise use a conservative fallback."""
-    text = (
-        value
-        if isinstance(value, str)
-        else json.dumps(value, ensure_ascii=False, default=str)
-    )
+    text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, default=str)
     try:
         prepare_litellm_import()
         from litellm import token_counter
@@ -152,11 +148,7 @@ class ContextBudgetService:
             record = matched or (candidates[0][0] if candidates else None)
         context = max(
             4_096,
-            int(
-                record.context_window_tokens
-                if record
-                else DEFAULT_CONTEXT_WINDOW_TOKENS
-            ),
+            int(record.context_window_tokens if record else DEFAULT_CONTEXT_WINDOW_TOKENS),
         )
         output = max(
             1_024,
@@ -169,9 +161,7 @@ class ContextBudgetService:
         bounded_fraction = min(0.8, max(0.1, float(fraction or 0.8)))
         gross = math.floor(context * bounded_fraction)
         overhead = sum(
-            estimate_tokens(value, model)
-            for value in (fixed_prompt, ledger, tools)
-            if value
+            estimate_tokens(value, model) for value in (fixed_prompt, ledger, tools) if value
         )
         return ContextBudget(
             model=model,

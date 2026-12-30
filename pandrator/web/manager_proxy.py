@@ -48,9 +48,7 @@ def _loopback(value: object) -> bool:
 def _same_path(first: str | os.PathLike[str], second: str | os.PathLike[str]) -> bool:
     return os.path.normcase(
         str(Path(first).expanduser().resolve(strict=False))
-    ) == os.path.normcase(
-        str(Path(second).expanduser().resolve(strict=False))
-    )
+    ) == os.path.normcase(str(Path(second).expanduser().resolve(strict=False)))
 
 
 class ManagerProxyError(RuntimeError):
@@ -87,12 +85,8 @@ class LocalManagerProxy:
         credential_path: str | os.PathLike[str] | None = None,
         session: requests.Session | None = None,
     ) -> None:
-        configured_descriptor = descriptor_path or os.environ.get(
-            "PANDRATOR_MANAGER_DESCRIPTOR"
-        )
-        configured_credential = credential_path or os.environ.get(
-            "PANDRATOR_MANAGER_CREDENTIAL"
-        )
+        configured_descriptor = descriptor_path or os.environ.get("PANDRATOR_MANAGER_DESCRIPTOR")
+        configured_credential = credential_path or os.environ.get("PANDRATOR_MANAGER_CREDENTIAL")
         self.descriptor_path = (
             Path(configured_descriptor).expanduser().resolve(strict=False)
             if configured_descriptor
@@ -188,9 +182,7 @@ class LocalManagerProxy:
                 "The manager process cannot be validated.",
             ) from error
 
-        credential = self.credential_path or (
-            self.descriptor_path.parent / "client.secret"
-        )
+        credential = self.credential_path or (self.descriptor_path.parent / "client.secret")
         # The manager credential is always co-located with its protected
         # descriptor.  Refuse an environment-injected path outside that state
         # directory so a compromised app configuration cannot read arbitrary
@@ -244,21 +236,15 @@ class LocalManagerProxy:
             "Authorization": f"Bearer {connection.secret}",
         }
         if has_request_context():
-            request_id = str(
-                getattr(g, "request_id", "") or ""
-            )
-            traceparent = str(
-                getattr(g, "traceparent", "") or ""
-            )
+            request_id = str(getattr(g, "request_id", "") or "")
+            traceparent = str(getattr(g, "traceparent", "") or "")
             if request_id:
                 headers["X-Request-ID"] = request_id[:120]
             if traceparent:
                 headers["traceparent"] = traceparent[:160]
         mutation = method.upper() not in {"GET", "HEAD"}
         if mutation:
-            headers["Idempotency-Key"] = (
-                idempotency_key or str(uuid.uuid4())
-            )
+            headers["Idempotency-Key"] = idempotency_key or str(uuid.uuid4())
         # One session per request: a slow Manager call must not hold up others.
         request_session = requests.Session() if self._owns_session else self.session
         if self._owns_session:
@@ -304,9 +290,7 @@ class LocalManagerProxy:
                         f"Manager request failed ({response.status_code}).",
                         status=response.status_code,
                     )
-                response_instance = str(
-                    response.headers.get("X-Pandrator-Manager-Instance") or ""
-                )
+                response_instance = str(response.headers.get("X-Pandrator-Manager-Instance") or "")
                 payload_instance = (
                     str(payload.get("instance_id") or "")
                     if path == "/v1/health"
@@ -419,9 +403,7 @@ def register_manager_routes(
         *,
         body: dict[str, Any] | None = None,
         timeout: float = 30,
-        response_transform: (
-            Callable[[dict[str, Any]], dict[str, Any]] | None
-        ) = None,
+        response_transform: (Callable[[dict[str, Any]], dict[str, Any]] | None) = None,
     ):
         if method.upper() not in {"GET", "HEAD"} and not mutation_allowed():
             return error_response(
@@ -493,9 +475,7 @@ def register_manager_routes(
     @app.post("/api/v1/manager/releases/plans")
     @require_scope("manager.read")
     def manager_release_plans():
-        payload = ManagerReleasePlanRequest.model_validate(
-            request.get_json(silent=True) or {}
-        )
+        payload = ManagerReleasePlanRequest.model_validate(request.get_json(silent=True) or {})
         return forward(
             "POST",
             "/v1/releases/plans",
@@ -505,9 +485,7 @@ def register_manager_routes(
     @app.post("/api/v1/manager/plans")
     @require_scope("manager.read")
     def manager_plans():
-        payload = ManagerPlanRequest.model_validate(
-            request.get_json(silent=True) or {}
-        )
+        payload = ManagerPlanRequest.model_validate(request.get_json(silent=True) or {})
         body = payload.model_dump(mode="json", exclude_none=True)
         transform = plan_response_transform
         return forward(
@@ -515,11 +493,7 @@ def register_manager_routes(
             "/v1/plans",
             body=body,
             response_transform=(
-                (
-                    lambda response: transform(response, body)
-                )
-                if transform is not None
-                else None
+                (lambda response: transform(response, body)) if transform is not None else None
             ),
         )
 
@@ -528,9 +502,7 @@ def register_manager_routes(
     def manager_operations():
         body = None
         if request.method == "POST":
-            payload = ManagerOperationRequest.model_validate(
-                request.get_json(silent=True) or {}
-            )
+            payload = ManagerOperationRequest.model_validate(request.get_json(silent=True) or {})
             body = payload.model_dump(mode="json")
         return forward(
             request.method,
@@ -566,9 +538,7 @@ def register_manager_routes(
                 "Runtime action must be start, stop, or restart.",
                 422,
             )
-        payload = ManagerRuntimeRequest.model_validate(
-            request.get_json(silent=True) or {}
-        )
+        payload = ManagerRuntimeRequest.model_validate(request.get_json(silent=True) or {})
         return forward(
             "POST",
             f"/v1/runtime/{action}",

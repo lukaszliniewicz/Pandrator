@@ -361,14 +361,18 @@ def enroll_workspace_resources(session: Session, actor: UserActor, workspace_id:
             raise CredentialResourcesDenied()
         for owner, owner_id in _actor_owners(actor):
             workspace_model, _project_model, owner_column = _models(owner, owner_id)
-            existing = session.scalar(select(workspace_model.workspace_id).where(
-                getattr(workspace_model, owner_column) == owner_id,
-                workspace_model.workspace_id == workspace_id,
-            ))
+            existing = session.scalar(
+                select(workspace_model.workspace_id).where(
+                    getattr(workspace_model, owner_column) == owner_id,
+                    workspace_model.workspace_id == workspace_id,
+                )
+            )
             if existing is None:
-                session.execute(insert(workspace_model.__table__).values(
-                    **{owner_column: owner_id, "workspace_id": workspace_id}
-                ))
+                session.execute(
+                    insert(workspace_model.__table__).values(
+                        **{owner_column: owner_id, "workspace_id": workspace_id}
+                    )
+                )
 
 
 def remove_user_workspace_resources(session: Session, user_id: str, workspace_id: str) -> None:
@@ -380,8 +384,12 @@ def remove_user_workspace_resources(session: Session, user_id: str, workspace_id
     _identifier(workspace_id)
     owner_ids = {
         CredentialOwner.TOKEN: select(ApiToken.id).where(ApiToken.user_id == user_id),
-        CredentialOwner.CLIENT: select(AutomationClient.id).where(AutomationClient.user_id == user_id),
-        CredentialOwner.BROWSER: select(BrowserAuthSession.id).where(BrowserAuthSession.user_id == user_id),
+        CredentialOwner.CLIENT: select(AutomationClient.id).where(
+            AutomationClient.user_id == user_id
+        ),
+        CredentialOwner.BROWSER: select(BrowserAuthSession.id).where(
+            BrowserAuthSession.user_id == user_id
+        ),
         CredentialOwner.CODE: (
             select(AutomationEnrollmentGrant.id)
             .join(AutomationClient, AutomationClient.id == AutomationEnrollmentGrant.client_id)
@@ -392,14 +400,18 @@ def remove_user_workspace_resources(session: Session, user_id: str, workspace_id
     with session.no_autoflush:
         for owner, identifiers in owner_ids.items():
             workspace_model, project_model, owner_column = _MODELS[owner]
-            session.execute(delete(workspace_model.__table__).where(
-                getattr(workspace_model, owner_column).in_(identifiers),
-                workspace_model.workspace_id == workspace_id,
-            ))
-            session.execute(delete(project_model.__table__).where(
-                getattr(project_model, owner_column).in_(identifiers),
-                project_model.project_id.in_(project_ids),
-            ))
+            session.execute(
+                delete(workspace_model.__table__).where(
+                    getattr(workspace_model, owner_column).in_(identifiers),
+                    workspace_model.workspace_id == workspace_id,
+                )
+            )
+            session.execute(
+                delete(project_model.__table__).where(
+                    getattr(project_model, owner_column).in_(identifiers),
+                    project_model.project_id.in_(project_ids),
+                )
+            )
 
 
 def remove_user_project_resources(session: Session, user_id: str, project_id: str) -> bool:

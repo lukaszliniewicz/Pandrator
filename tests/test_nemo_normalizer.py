@@ -80,9 +80,7 @@ def _stub_normalizer(answer=_answer_locally) -> MagicMock:
 
 def _rows(path: Path) -> list[tuple[str, str, str]]:
     with sqlite3.connect(path) as connection:
-        return connection.execute(
-            "SELECT key, stage, value FROM entries ORDER BY key"
-        ).fetchall()
+        return connection.execute("SELECT key, stage, value FROM entries ORDER BY key").fetchall()
 
 
 class _BreakingPool:
@@ -144,10 +142,14 @@ class NeMoNormalizerTests(unittest.TestCase):
     @patch("pandrator.logic.nemo_normalizer._get_normalizer")
     def test_normalization_preserves_chapter_markers_and_newlines(self, get_normalizer):
         normalizer = MagicMock()
-        normalizer.normalize.side_effect = lambda text, **_kwargs: text.replace("2", "two").replace("5", "five")
+        normalizer.normalize.side_effect = lambda text, **_kwargs: text.replace("2", "two").replace(
+            "5", "five"
+        )
         get_normalizer.return_value = normalizer
 
-        result = nemo_normalizer.normalize_text_for_tts("[[Chapter]]Chapter 2\nPay 5 dollars.", "en")
+        result = nemo_normalizer.normalize_text_for_tts(
+            "[[Chapter]]Chapter 2\nPay 5 dollars.", "en"
+        )
 
         self.assertEqual(result, "[[Chapter]]Chapter 2\nPay five dollars.")
         self.assertEqual(normalizer.normalize.call_count, 1)
@@ -240,7 +242,9 @@ class NeMoNormalizerCacheTests(unittest.TestCase):
         get_normalizer.assert_not_called()
 
     @patch("pandrator.logic.nemo_normalizer._get_normalizer")
-    def test_a_core_whose_normalizer_raised_once_is_normalized_on_the_next_run(self, get_normalizer):
+    def test_a_core_whose_normalizer_raised_once_is_normalized_on_the_next_run(
+        self, get_normalizer
+    ):
         normalizer = MagicMock()
         normalizer.normalize.side_effect = [RuntimeError("grammar failed"), "Pay two dollars."]
         get_normalizer.return_value = normalizer
@@ -269,7 +273,9 @@ class NeMoNormalizerCacheTests(unittest.TestCase):
         self.assertEqual(2, normalizer.normalize.call_count)
 
     @patch("pandrator.logic.nemo_normalizer._get_normalizer")
-    def test_a_kept_internal_markup_answer_still_falls_back_to_the_source_text(self, get_normalizer):
+    def test_a_kept_internal_markup_answer_still_falls_back_to_the_source_text(
+        self, get_normalizer
+    ):
         normalizer = MagicMock()
         normalizer.normalize.return_value = 'tokens { cardinal { integer: "twelve" } }'
         get_normalizer.return_value = normalizer
@@ -301,7 +307,9 @@ class NeMoNormalizerCacheTests(unittest.TestCase):
                 self.assertEqual(calls + 1, normalizer.normalize.call_count)
 
     @patch("pandrator.logic.nemo_normalizer._get_normalizer", return_value=None)
-    def test_a_normalizer_that_cannot_load_leaves_the_text_as_without_a_cache(self, _get_normalizer):
+    def test_a_normalizer_that_cannot_load_leaves_the_text_as_without_a_cache(
+        self, _get_normalizer
+    ):
         text = (
             f"{nemo_normalizer._CHAPTER_MARKER}\n  Pay 2 dollars.\n\n"
             "\u2019tis 3 o'clock.  \n" + "word " * 400
@@ -439,9 +447,7 @@ class NeMoFirstBuildTests(unittest.TestCase):
             ],
             messages,
         )
-        self.assertEqual(
-            ["_cased_de_tn_True_deterministic.far"], os.listdir(self.folder / "de")
-        )
+        self.assertEqual(["_cased_de_tn_True_deterministic.far"], os.listdir(self.folder / "de"))
 
     def test_built_grammars_are_loaded_without_a_message_or_a_child(self):
         self._write_tagger("de")
@@ -547,9 +553,7 @@ class NeMoNormalizerWorkerTests(unittest.TestCase):
             patch.object(nemo_normalizer, "_get_normalizer") as get_normalizer,
             using(warm),
         ):
-            self.assertEqual(
-                sequential, nemo_normalizer.normalize_text_for_tts(text, "en")
-            )
+            self.assertEqual(sequential, nemo_normalizer.normalize_text_for_tts(text, "en"))
 
         executor.assert_not_called()
         get_normalizer.assert_not_called()
@@ -645,9 +649,7 @@ class NeMoNormalizerWorkerFallbackTests(unittest.TestCase):
                 raise RuntimeError("grammar exploded")
             return _answer_locally(core)
 
-        with patch.object(
-            nemo_normalizer, "_WORKER_NORMALIZER", _stub_normalizer(raise_for_bad)
-        ):
+        with patch.object(nemo_normalizer, "_WORKER_NORMALIZER", _stub_normalizer(raise_for_bad)):
             answers = nemo_normalizer._worker_normalize(["good line.", "bad line."])
         self.assertEqual(
             [(True, "local(good line.)"), (False, "RuntimeError: grammar exploded")],
@@ -672,12 +674,8 @@ class NeMoNormalizerWorkerFallbackTests(unittest.TestCase):
         self.assertEqual(from_local, from_worker)
         self.assertIn("bad line.", from_worker)
         self.assertNotIn("local(bad line.)", from_worker)
-        self.assertIn(
-            "NeMo text normalization skipped a text segment", worker_logs.output[0]
-        )
-        self.assertIn(
-            "NeMo text normalization skipped a text segment", local_logs.output[0]
-        )
+        self.assertIn("NeMo text normalization skipped a text segment", worker_logs.output[0])
+        self.assertIn("NeMo text normalization skipped a text segment", local_logs.output[0])
 
     @patch("pandrator.logic.nemo_normalizer._get_normalizer")
     def test_no_pool_below_the_threshold(self, get_normalizer):
@@ -756,9 +754,7 @@ class NeMoWorkerExitTests(unittest.TestCase):
                 env=environment,
             )
 
-        self.assertEqual(
-            0, parent.returncode, stderr_file.read_text(encoding="utf-8")
-        )
+        self.assertEqual(0, parent.returncode, stderr_file.read_text(encoding="utf-8"))
         worker_pid = int(pid_file.read_text(encoding="utf-8"))
         deadline = time.monotonic() + 30
         while time.monotonic() < deadline and not _worker_is_gone(worker_pid):
@@ -813,32 +809,38 @@ def test_only_a_measured_unit_dot_is_removed_from_the_source():
     ]
     for language, text in untouched:
         assert nemo_normalizer._remove_expanded_measure_dots(text, language) == text
-    assert nemo_normalizer._remove_expanded_measure_dots(
-        "It weighed 2 lbs. of tea, and then some.", "en"
-    ) == "It weighed 2 lbs of tea, and then some."
+    assert (
+        nemo_normalizer._remove_expanded_measure_dots(
+            "It weighed 2 lbs. of tea, and then some.", "en"
+        )
+        == "It weighed 2 lbs of tea, and then some."
+    )
     assert nemo_normalizer._remove_expanded_measure_dots("He is 6 ft. tall.", "en") == (
         "He is 6 ft tall."
     )
-    assert nemo_normalizer._remove_expanded_measure_dots(
-        "Er war 2 Std. später da.", "de"
-    ) == "Er war 2 Std später da."
+    assert (
+        nemo_normalizer._remove_expanded_measure_dots("Er war 2 Std. später da.", "de")
+        == "Er war 2 Std später da."
+    )
 
 
 def test_expanded_unit_keeps_no_full_stop_inside_a_sentence():
     pytest.importorskip("nemo_text_processing")
 
-    assert nemo_normalizer.normalize_text_for_tts(
-        "It weighed 2 lbs. of tea, and then some.", "en"
-    ) == "It weighed two pounds of tea, and then some."
+    assert (
+        nemo_normalizer.normalize_text_for_tts("It weighed 2 lbs. of tea, and then some.", "en")
+        == "It weighed two pounds of tea, and then some."
+    )
     assert nemo_normalizer.normalize_text_for_tts("He is 6 ft. tall.", "en") == (
         "He is six feet tall."
     )
     assert nemo_normalizer.normalize_text_for_tts("It weighed 2 lbs.", "en") == (
         "It weighed two pounds."
     )
-    assert nemo_normalizer.normalize_text_for_tts(
-        "hello. how are you. fine, thanks. and you.", "en"
-    ) == "hello. how are you. fine, thanks. and you."
+    assert (
+        nemo_normalizer.normalize_text_for_tts("hello. how are you. fine, thanks. and you.", "en")
+        == "hello. how are you. fine, thanks. and you."
+    )
     assert nemo_normalizer.normalize_text_for_tts("usw. und so weiter", "de") == (
         "usw. und so weiter"
     )

@@ -67,7 +67,9 @@ class WorkerWarningTests(unittest.TestCase):
 
             self.assertEqual(0, result)
             self.assertIn("Another Pandrator worker appears to be active", stderr.getvalue())
-            self.assertEqual("existing", json.loads(record.read_text(encoding="utf-8"))["worker_id"])
+            self.assertEqual(
+                "existing", json.loads(record.read_text(encoding="utf-8"))["worker_id"]
+            )
 
 
 class WorkerLivenessTests(unittest.TestCase):
@@ -94,9 +96,7 @@ class WorkerLivenessTests(unittest.TestCase):
         started_at = psutil.Process(os.getpid()).create_time()
         with tempfile.TemporaryDirectory() as directory:
             liveness = Path(directory) / "worker-liveness"
-            write_liveness_record(
-                liveness, "remote-worker", process_create_time=started_at
-            )
+            write_liveness_record(liveness, "remote-worker", process_create_time=started_at)
             self.assertTrue(worker_is_alive(liveness, "remote-worker"))
             write_liveness_record(
                 liveness,
@@ -121,9 +121,7 @@ class WorkerLivenessTests(unittest.TestCase):
             }
             path.write_text(json.dumps(payload), encoding="utf-8")
             self.assertTrue(worker_is_alive(liveness, "expected-worker"))
-            path.write_text(
-                json.dumps({**payload, "worker_id": "other-worker"}), encoding="utf-8"
-            )
+            path.write_text(json.dumps({**payload, "worker_id": "other-worker"}), encoding="utf-8")
             self.assertFalse(worker_is_alive(liveness, "expected-worker"))
 
     def test_record_of_a_finished_process_is_not_proof_of_life(self):
@@ -195,7 +193,9 @@ class WorkerLivenessTests(unittest.TestCase):
             dead = liveness / "dead.json"
             dead.write_text(json.dumps({"worker_id": "dead", "host": host, "pid": exited.pid}))
             foreign = liveness / "foreign.json"
-            foreign.write_text(json.dumps({"worker_id": "far", "host": host + "-elsewhere", "pid": exited.pid}))
+            foreign.write_text(
+                json.dumps({"worker_id": "far", "host": host + "-elsewhere", "pid": exited.pid})
+            )
             with WorkerLiveness(liveness, "other-live") as other:
                 with WorkerLiveness(liveness, "starting"):
                     self.assertFalse(dead.exists())
@@ -301,9 +301,7 @@ class WorkerLivenessTests(unittest.TestCase):
                     process_create_time=psutil.Process(other.pid).create_time(),
                 )
                 with WorkerLiveness(liveness, "shared"):
-                    self.assertTrue(
-                        worker_is_alive(liveness, "shared", excluding_pid=os.getpid())
-                    )
+                    self.assertTrue(worker_is_alive(liveness, "shared", excluding_pid=os.getpid()))
                 # Leaving removed only this process's record.
                 self.assertTrue(worker_is_alive(liveness, "shared"))
             finally:

@@ -24,11 +24,13 @@ WORKSPACE_ROLES = _WORKSPACE_ROLES
 def shared_project_source_clause() -> ColumnElement[bool]:
     """Project-only viewing stops while the retained source is in the trash."""
     return exists(
-        select(SessionRecord.id).where(
+        select(SessionRecord.id)
+        .where(
             SessionRecord.id == Project.source_session_id,
             SessionRecord.project_id == Project.id,
             SessionRecord.trashed_at.is_(None),
-        ).correlate(Project)
+        )
+        .correlate(Project)
     )
 
 

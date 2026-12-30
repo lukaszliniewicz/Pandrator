@@ -85,9 +85,7 @@ def default_vaapi_render_device() -> str | None:
     dri = Path("/dev/dri")
     if not dri.is_dir():
         return None
-    return next(
-        (str(path) for path in sorted(dri.glob("renderD*")) if path.exists()), None
-    )
+    return next((str(path) for path in sorted(dri.glob("renderD*")) if path.exists()), None)
 
 
 def _video_transcode_arguments(
@@ -129,13 +127,9 @@ def _video_transcode_arguments(
         filters.append("scale=trunc(iw/2)*2:trunc(ih/2)*2")
     filters.extend(extra_filters)
     if normalized_encoder.endswith("_vaapi"):
-        resolved_device = str(
-            hardware_device or default_vaapi_render_device() or ""
-        ).strip()
+        resolved_device = str(hardware_device or default_vaapi_render_device() or "").strip()
         if not resolved_device:
-            raise ValueError(
-                "VA-API encoding requires an accessible /dev/dri/renderD* device."
-            )
+            raise ValueError("VA-API encoding requires an accessible /dev/dri/renderD* device.")
         before_input.extend(["-vaapi_device", resolved_device])
         filters.extend(["format=nv12", "hwupload"])
 
@@ -279,6 +273,7 @@ def build_video_transcode_command(
         output_path,
     ]
 
+
 def build_web_optimized_remux_command(
     video_path: str,
     output_path: str,
@@ -372,9 +367,7 @@ def build_removal_only_video_command(
         else:
             tuple_item = cast(tuple[int, int], item)
             if len(tuple_item) != 2:
-                raise ValueError(
-                    "Each keep range must contain start and end milliseconds"
-                )
+                raise ValueError("Each keep range must contain start and end milliseconds")
             start_ms, end_ms = tuple_item
         if not isinstance(start_ms, int) or isinstance(start_ms, bool):
             raise TypeError("keep range start must be an integer")
@@ -404,14 +397,13 @@ def build_removal_only_video_command(
     has_grid = frame_rate is not None and math.isfinite(frame_rate) and frame_rate > 0
     format_time = (
         (lambda value: _format_frame_time(value, frame_rate))
-        if has_grid and frame_rate is not None else _format_filter_time
+        if has_grid and frame_rate is not None
+        else _format_filter_time
     )
     # A variable frame rate has pictures of different lengths, so trim alone
     # cannot land on one grid. Normalising the picture to the chosen grid first
     # makes every concat part as long as its snapped range.
-    video_prefix = (
-        f"[0:v]fps={frame_rate:.6f}," if has_grid and variable_frame_rate else "[0:v]"
-    )
+    video_prefix = f"[0:v]fps={frame_rate:.6f}," if has_grid and variable_frame_rate else "[0:v]"
     filter_parts: list[str] = []
     concat_inputs: list[str] = []
     for index, (start_ms, end_ms) in enumerate(normalized_ranges):
@@ -427,9 +419,7 @@ def build_removal_only_video_command(
                 f"atrim=start={format_time(start_ms)}:"
                 f"end={format_time(end_ms)},asetpts=PTS-STARTPTS"
             )
-            filter_parts.append(
-                f"[0:a:0]{timeline_audio_filter(audio_trim)}[{audio_label}]"
-            )
+            filter_parts.append(f"[0:a:0]{timeline_audio_filter(audio_trim)}[{audio_label}]")
             concat_inputs.append(f"[{audio_label}]")
     output_video_label = "vout"
     concat_video_label = "vconcat" if output_video_filter else output_video_label
@@ -443,9 +433,7 @@ def build_removal_only_video_command(
         f"a={1 if has_audio else 0}{concat_outputs}"
     )
     if output_video_filter:
-        filter_parts.append(
-            f"[{concat_video_label}]{output_video_filter}[{output_video_label}]"
-        )
+        filter_parts.append(f"[{concat_video_label}]{output_video_filter}[{output_video_label}]")
     filter_arguments = ["-filter_complex", ";".join(filter_parts)]
     if filter_script_path is not None:
         Path(filter_script_path).write_text(";".join(filter_parts), encoding="utf-8")
@@ -652,9 +640,7 @@ def build_video_tail_extension_command(
         audio_bitrate=audio_bitrate,
         hardware_device=hardware_device,
         video_resolution=video_resolution,
-        extra_filters=(
-            f"tpad=stop_mode=clone:stop_duration={float(extra_seconds):.3f}",
-        ),
+        extra_filters=(f"tpad=stop_mode=clone:stop_duration={float(extra_seconds):.3f}",),
     )
     return [
         ffmpeg_executable,
@@ -719,9 +705,7 @@ def build_multi_soft_subtitle_command(
         video_path,
     ]
     for track in subtitle_tracks:
-        command.extend(
-            [*LOCAL_MEDIA_INPUT_OPTIONS, "-i", str(track.get("path") or "")]
-        )
+        command.extend([*LOCAL_MEDIA_INPUT_OPTIONS, "-i", str(track.get("path") or "")])
     command.extend(["-map", "0:v:0", "-map", "0:a?"])
     for index in range(len(subtitle_tracks)):
         command.extend(["-map", f"{index + 1}:0"])
@@ -738,9 +722,7 @@ def build_multi_soft_subtitle_command(
     for index, track in enumerate(subtitle_tracks):
         track_language = str(track.get("language") or "und")
         language = ffmpeg_subtitle_language_code(track_language)
-        title = str(
-            track.get("title") or subtitle_language_title(track_language)
-        )
+        title = str(track.get("title") or subtitle_language_title(track_language))
         disposition = "default" if bool(track.get("default")) else "0"
         command.extend(
             [

@@ -36,9 +36,7 @@ def assert_revision(plan: ProjectSoundPlan | None, expected: int) -> None:
         )
 
 
-def require_variant(
-    session: Session, variant_id: str, *, session_id: str
-) -> SoundVariant:
+def require_variant(session: Session, variant_id: str, *, session_id: str) -> SoundVariant:
     owner = resolve_artifact_ownership(session, session_id=session_id)
     if current_execution_actor.get() is not None:
         # The caller has proved project EDIT. Previously attached material stays
@@ -56,9 +54,7 @@ def require_variant(
             require_sound_library_workspace(
                 session, ProjectAction.READ, workspace_id=owner.workspace_id
             )
-        require_sound_library_headers(
-            session, owner.workspace_id, candidate_id=variant_id
-        )
+        require_sound_library_headers(session, owner.workspace_id, candidate_id=variant_id)
     variant = session.get(SoundVariant, variant_id)
     if variant is None or variant.state != "ready" or not variant.artifact_id:
         raise ValueError("Choose a ready sound variant with a managed artifact.")
@@ -83,10 +79,10 @@ def validate_sound_cue_workspaces(
         owner = resolve_artifact_ownership(session, session_id=session_id)
         identifiers = sorted({str(cue["variant_id"]) for cue in cues})
         for start in range(0, len(identifiers), 400):
-            requested = identifiers[start:start + 400]
-            variants = list(session.scalars(
-                select(SoundVariant).where(SoundVariant.id.in_(requested))
-            ))
+            requested = identifiers[start : start + 400]
+            variants = list(
+                session.scalars(select(SoundVariant).where(SoundVariant.id.in_(requested)))
+            )
             if len(variants) != len(requested):
                 raise ValueError("A sound cue references a missing variant.")
             for variant in variants:

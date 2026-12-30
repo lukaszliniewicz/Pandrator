@@ -159,9 +159,7 @@ def attribution_from_actor(actor: object) -> dict[str, Any] | None:
     return {
         "actor": {
             "user_id": user_id,
-            "via": _via(
-                token_id, browser_session_id, getattr(actor, "principal_kind", None)
-            ),
+            "via": _via(token_id, browser_session_id, getattr(actor, "principal_kind", None)),
             "token_id": token_id,
         },
         "on_behalf_of": None,

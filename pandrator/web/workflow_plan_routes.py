@@ -55,12 +55,8 @@ def register_workflow_plan_routes(
                 "The workflow-plan request exceeds the size limit.",
                 413,
             )
-        payload = WorkflowPlanCreateRequest.model_validate(
-            request.get_json(silent=True) or {}
-        )
-        inline_error = context.guards.inline_credential_error(
-            payload.overrides
-        )
+        payload = WorkflowPlanCreateRequest.model_validate(request.get_json(silent=True) or {})
+        inline_error = context.guards.inline_credential_error(payload.overrides)
         if inline_error is not None:
             return inline_error
         scope_error = context.guards.connection_scope_error(
@@ -76,9 +72,7 @@ def register_workflow_plan_routes(
             return scope_error
         principal = context.guards.principal()
         assert principal is not None
-        identity = services.identity.snapshot(
-            observed_origin=request.url_root
-        )
+        identity = services.identity.snapshot(observed_origin=request.url_root)
         try:
             plan = plans.create(
                 principal=principal,
@@ -142,14 +136,10 @@ def register_workflow_plan_routes(
                 "The workflow-plan execution request exceeds the size limit.",
                 413,
             )
-        payload = WorkflowPlanExecuteRequest.model_validate(
-            request.get_json(silent=True) or {}
-        )
+        payload = WorkflowPlanExecuteRequest.model_validate(request.get_json(silent=True) or {})
         principal = context.guards.principal()
         assert principal is not None
-        identity = services.identity.snapshot(
-            observed_origin=request.url_root
-        )
+        identity = services.identity.snapshot(observed_origin=request.url_root)
         from .workflows import StageAlreadyRunning
 
         try:

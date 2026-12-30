@@ -57,9 +57,7 @@ class OpenAiSpeechRowTests(unittest.TestCase):
             with self.subTest(model_id=model_id):
                 self.assertEqual(alias["shutdown_date"], entry["shutdown_date"])
                 self.assertEqual(alias["source_url"], entry["source_url"])
-                self.assertEqual(
-                    alias["replacement_model_ids"], entry["replacement_model_ids"]
-                )
+                self.assertEqual(alias["replacement_model_ids"], entry["replacement_model_ids"])
                 self.assertEqual(alias["migration_kind"], entry["migration_kind"])
 
     def test_the_lookup_returns_a_copy(self):
@@ -97,7 +95,10 @@ def test_the_warning_names_the_date_and_what_the_provider_offers(on):
     on(2026, 12, 22)
     google = lifecycle_warning(model_lifecycle("gemini", "gemini-2.5-pro-preview-tts"))
     assert google is not None
-    assert "Google will shut gemini-2.5-pro-preview-tts down on 30 January 2027 at the earliest." in google
+    assert (
+        "Google will shut gemini-2.5-pro-preview-tts down on 30 January 2027 at the earliest."
+        in google
+    )
     assert "Google suggests gemini-3.8-flash-tts or gemini-3.8-flash-lite-tts." in google
 
 
@@ -328,7 +329,6 @@ def test_vertex_has_its_own_dates_for_a_model_that_gemini_offers_too(on):
     gemini = model_lifecycle("gemini", "gemini-3.1-flash-tts-preview")
     assert vertex is not None and gemini is not None
     assert "shutdown_is_earliest" not in vertex and gemini["shutdown_is_earliest"]
-    assert (
-        "Google will shut gemini-3.1-flash-tts-preview down on 28 February 2027. "
-        in str(lifecycle_warning(vertex))
+    assert "Google will shut gemini-3.1-flash-tts-preview down on 28 February 2027. " in str(
+        lifecycle_warning(vertex)
     )

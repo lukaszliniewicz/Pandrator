@@ -115,7 +115,9 @@ def test_the_memo_never_holds_more_than_sixteen_builds():
     catalogue.clear_service_catalogue_memo()
 
     for index in range(20):
-        settings = {"service_configs": [{"id": "xtts", "api_base": f"http://fixture{index}.invalid"}]}
+        settings = {
+            "service_configs": [{"id": "xtts", "api_base": f"http://fixture{index}.invalid"}]
+        }
         assert catalogue.get_service_config(settings, "xtts") is not None
         assert len(catalogue._service_catalogue_memo) <= catalogue._SERVICE_CATALOGUE_MEMO_SIZE
 
@@ -206,9 +208,7 @@ def frozen_catalogue_settings():
                 "voice_metadata": freeze(
                     {"fixture-model": {"voice_id": "fixture-voice", "labels": ["a"]}}
                 ),
-                "expressive_capabilities": freeze(
-                    {"fixture-model": {"styles": ["neutral"]}}
-                ),
+                "expressive_capabilities": freeze({"fixture-model": {"styles": ["neutral"]}}),
                 "voice_catalogues": freeze({"fixture-model": ["fixture-voice"]}),
             }
         ],

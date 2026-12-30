@@ -64,9 +64,9 @@ class VoiceLibraryApiTests(unittest.TestCase):
             data_root=self.temporary.name, testing=True, bootstrap_tokens=bootstrap
         )
         self.client = self.app.test_client()
-        self.csrf = self.client.post(
-            "/api/v1/auth/bootstrap", json={"token": token}
-        ).get_json()["csrf_token"]
+        self.csrf = self.client.post("/api/v1/auth/bootstrap", json={"token": token}).get_json()[
+            "csrf_token"
+        ]
 
     def tearDown(self):
         self.app.extensions["pandrator"]["database"].dispose()
@@ -114,9 +114,7 @@ class VoiceLibraryApiTests(unittest.TestCase):
                     source = paths.uploads / f"{name}.wav"
                     source.write_bytes(wav_of_seconds(seconds))
                     artifacts = ArtifactService(database, paths)
-                    upload = artifacts.register(
-                        source, kind="audio", role="recording_upload"
-                    )
+                    upload = artifacts.register(source, kind="audio", role="recording_upload")
                     result = handler.normalize_voice_recording(
                         {
                             "voice_id": voice_id,
@@ -163,9 +161,7 @@ class VoiceLibraryApiTests(unittest.TestCase):
                 }
                 with database.session() as session:
                     voice = session.get(Voice, long_id)
-                    payload = voice_payload(
-                        session, paths, voice, workspace_id=voice.workspace_id
-                    )
+                    payload = voice_payload(session, paths, voice, workspace_id=voice.workspace_id)
                 entry = catalog_entries([payload], {"services": [service]}, [])[0]
                 compatibility = entry["compatibility"][0]
                 self.assertEqual("too_long", compatibility["status"])
@@ -211,9 +207,7 @@ class VoiceLibraryApiTests(unittest.TestCase):
                     voice.revision += 1
                 with database.session() as session:
                     voice = session.get(Voice, long_id)
-                    payload = voice_payload(
-                        session, paths, voice, workspace_id=voice.workspace_id
-                    )
+                    payload = voice_payload(session, paths, voice, workspace_id=voice.workspace_id)
                 entry = catalog_entries([payload], {"services": [service]}, [])[0]
                 self.assertEqual("too_long", entry["compatibility"][0]["status"])
                 with self.assertRaises(ValueError) as legacy:
@@ -241,9 +235,7 @@ class VoiceLibraryApiTests(unittest.TestCase):
         sample_path = paths.voices / voice["id"] / "sample.wav"
         sample_path.parent.mkdir(parents=True, exist_ok=True)
         sample_path.write_bytes(silent_wav())
-        artifact = extension["artifacts"].register(
-            sample_path, kind="audio", role="voice_sample"
-        )
+        artifact = extension["artifacts"].register(sample_path, kind="audio", role="voice_sample")
         with database.session() as session:
             sample = VoiceSample(
                 workspace_id=initial_personal_workspace(session).id,
@@ -313,12 +305,8 @@ class VoiceLibraryApiTests(unittest.TestCase):
             sha256_file(preview_path),
             queued["payload_json"]["source_artifact_sha256"],
         )
-        self.assertEqual(
-            "tts_voice_preview", queued["payload_json"]["source_artifact_role"]
-        )
-        self.assertEqual(
-            "Reviewed design words.", queued["payload_json"]["reviewed_transcript"]
-        )
+        self.assertEqual("tts_voice_preview", queued["payload_json"]["source_artifact_role"])
+        self.assertEqual("Reviewed design words.", queued["payload_json"]["reviewed_transcript"])
         self.assertEqual("en", queued["payload_json"]["transcript_language"])
         provenance = queued["payload_json"]["sample_provenance"]
         self.assertEqual("generated_voice_design", provenance["source_kind"])
@@ -586,12 +574,8 @@ class VoiceLibraryApiTests(unittest.TestCase):
 
     def test_voice_list_seeds_bundled_reference_sample(self):
         voices = self.client.get("/api/v1/voices").get_json()["items"]
-        bundled = next(
-            item for item in voices if item["metadata_json"].get("bundled_voice")
-        )
-        samples = self.client.get(f"/api/v1/voices/{bundled['id']}/samples").get_json()[
-            "items"
-        ]
+        bundled = next(item for item in voices if item["metadata_json"].get("bundled_voice"))
+        samples = self.client.get(f"/api/v1/voices/{bundled['id']}/samples").get_json()["items"]
         self.assertEqual(bundled["name"], "Pandrator sample voice")
         self.assertEqual(len(samples), 1)
         self.assertTrue(samples[0]["transcript_reviewed"])
@@ -646,12 +630,7 @@ class VoiceLibraryApiTests(unittest.TestCase):
         self.assertEqual(200, self.client.get("/api/v1/voices").status_code)
         extension = self.app.extensions["pandrator"]
         target = extension["paths"].voices / BUNDLED_VOICE_KEY / "sample.wav"
-        source = (
-            Path(__file__).resolve().parents[1]
-            / "pandrator"
-            / "web"
-            / "sample_male_new.wav"
-        )
+        source = Path(__file__).resolve().parents[1] / "pandrator" / "web" / "sample_male_new.wav"
         with extension["database"].session() as session:
             sample = session.scalar(
                 select(VoiceSample).where(VoiceSample.voice_id == BUNDLED_VOICE_KEY)
@@ -746,9 +725,7 @@ class VoiceLibraryApiTests(unittest.TestCase):
         sample_path = extension["paths"].voices / voice["id"] / "sample.wav"
         sample_path.parent.mkdir(parents=True, exist_ok=True)
         sample_path.write_bytes(silent_wav())
-        artifact = extension["artifacts"].register(
-            sample_path, kind="audio", role="voice_sample"
-        )
+        artifact = extension["artifacts"].register(sample_path, kind="audio", role="voice_sample")
         with extension["database"].session() as session:
             session.add(
                 VoiceSample(
@@ -782,9 +759,7 @@ class VoiceLibraryApiTests(unittest.TestCase):
         sample_path = extension["paths"].voices / voice["id"] / "sample.wav"
         sample_path.parent.mkdir(parents=True, exist_ok=True)
         sample_path.write_bytes(silent_wav())
-        artifact = extension["artifacts"].register(
-            sample_path, kind="audio", role="voice_sample"
-        )
+        artifact = extension["artifacts"].register(sample_path, kind="audio", role="voice_sample")
         with extension["database"].session() as session:
             sample = VoiceSample(
                 workspace_id=initial_personal_workspace(session).id,
@@ -922,7 +897,9 @@ class VoiceLibraryApiTests(unittest.TestCase):
         transcript_path = path.with_suffix(".txt")
         transcript_path.write_text("Shared reference transcript", encoding="utf-8")
         descendant = extension["artifacts"].register(
-            transcript_path, kind="text", role="voice_transcription",
+            transcript_path,
+            kind="text",
+            role="voice_transcription",
             parent_ids=[artifact.id],
         )
         with extension["database"].session() as session:
@@ -982,9 +959,14 @@ class VoiceLibraryApiTests(unittest.TestCase):
 
         with mock.patch("pandrator.web.workflow_voice.run_media_process", side_effect=normalize):
             result = extension["workflow_handlers"].normalize_voice_recording(
-                {"voice_id": voice_id, "source_artifact_id": source.id,
-                 "replace_sample_id": sample_ids[0], "expected_voice_revision": 1},
-                lambda *_: None, threading.Event(),
+                {
+                    "voice_id": voice_id,
+                    "source_artifact_id": source.id,
+                    "replace_sample_id": sample_ids[0],
+                    "expected_voice_revision": 1,
+                },
+                lambda *_: None,
+                threading.Event(),
             )
         self.assertEqual(sample_ids[0], result["sample_id"])
         self.assertNotEqual(artifact.id, result["artifact_id"])
@@ -1044,14 +1026,10 @@ class VoiceLibraryApiTests(unittest.TestCase):
             session.flush()
             sample_id = sample.id
 
-        listed = self.client.get(f"/api/v1/voices/{voice['id']}/samples").get_json()[
-            "items"
-        ]
+        listed = self.client.get(f"/api/v1/voices/{voice['id']}/samples").get_json()["items"]
         self.assertTrue(listed[0]["available"])
         sample_path.unlink()
-        missing = self.client.get(f"/api/v1/voices/{voice['id']}/samples").get_json()[
-            "items"
-        ]
+        missing = self.client.get(f"/api/v1/voices/{voice['id']}/samples").get_json()["items"]
         self.assertEqual("missing", missing[0]["file_status"])
 
         replacement = self.client.post(
@@ -1107,9 +1085,7 @@ class VoiceLibraryApiTests(unittest.TestCase):
             for item in self.client.get("/api/v1/voices").get_json()["items"]
             if item["bundled"]
         )
-        sample = self.client.get(f"/api/v1/voices/{bundled['id']}/samples").get_json()[
-            "items"
-        ][0]
+        sample = self.client.get(f"/api/v1/voices/{bundled['id']}/samples").get_json()["items"][0]
 
         voice_delete = self.client.delete(
             f"/api/v1/voices/{bundled['id']}",
@@ -1148,9 +1124,7 @@ class VoiceNormalizationTests(unittest.TestCase):
                 source = paths.uploads / "reference.wav"
                 source.write_bytes(silent_wav())
                 artifacts = ArtifactService(database, paths)
-                upload = artifacts.register(
-                    source, kind="audio", role="recording_upload"
-                )
+                upload = artifacts.register(source, kind="audio", role="recording_upload")
                 result = WorkflowHandlers(database, paths).normalize_voice_recording(
                     {
                         "voice_id": voice_id,
@@ -1240,9 +1214,7 @@ class VoiceNormalizationTests(unittest.TestCase):
                         "generated_voice_design",
                         artifact.metadata_json["sample_provenance"]["source_kind"],
                     )
-                    self.assertNotIn(
-                        "api_key", artifact.metadata_json["sample_provenance"]
-                    )
+                    self.assertNotIn("api_key", artifact.metadata_json["sample_provenance"])
             finally:
                 database.dispose()
 
@@ -1291,9 +1263,7 @@ class VoiceNormalizationTests(unittest.TestCase):
                         [],
                         list(
                             session.scalars(
-                                select(VoiceSample).where(
-                                    VoiceSample.voice_id == voice_id
-                                )
+                                select(VoiceSample).where(VoiceSample.voice_id == voice_id)
                             )
                         ),
                     )
@@ -1385,7 +1355,15 @@ class InstallerAsrPreferenceTests(unittest.TestCase):
     def test_existing_explicit_stt_default_survives_installer_preferences(self):
         with tempfile.TemporaryDirectory() as directory:
             prepare_web_test_data_root(directory)
-            Path(directory, "config.json").write_text(json.dumps({"crispasr_engine": "parakeet-tdt-0.6b-v3", "crispasr_model_quantization": "q4_k"}), encoding="utf-8")
+            Path(directory, "config.json").write_text(
+                json.dumps(
+                    {
+                        "crispasr_engine": "parakeet-tdt-0.6b-v3",
+                        "crispasr_model_quantization": "q4_k",
+                    }
+                ),
+                encoding="utf-8",
+            )
             existing = {"stt_engine": "whisper", "stt_model_quantization": "q5_0"}
             first_app = create_app(data_root=directory, testing=True)
             database = first_app.extensions["pandrator"]["database"]
@@ -1419,18 +1397,14 @@ class InstallerAsrPreferenceTests(unittest.TestCase):
             prepare_web_test_data_root(directory)
             bootstrap = BootstrapTokenStore()
             token = bootstrap.issue()
-            app = create_app(
-                data_root=directory, testing=True, bootstrap_tokens=bootstrap
-            )
+            app = create_app(data_root=directory, testing=True, bootstrap_tokens=bootstrap)
             database = app.extensions["pandrator"]["database"]
             try:
                 with database.session() as session:
                     workspace_id = initial_personal_workspace(session).id
                     defaults = session.get(WorkspaceSetting, (workspace_id, "defaults.stt"))
                     self.assertEqual(defaults.value_json["stt_engine"], "auto")
-                    self.assertEqual(
-                        defaults.value_json["stt_model_quantization"], "q4_k"
-                    )
+                    self.assertEqual(defaults.value_json["stt_model_quantization"], "q4_k")
 
                 client = app.test_client()
                 client.post("/api/v1/auth/bootstrap", json={"token": token})
@@ -1463,18 +1437,14 @@ class InstallerAsrPreferenceTests(unittest.TestCase):
             prepare_web_test_data_root(directory)
             bootstrap = BootstrapTokenStore()
             token = bootstrap.issue()
-            app = create_app(
-                data_root=directory, testing=True, bootstrap_tokens=bootstrap
-            )
+            app = create_app(data_root=directory, testing=True, bootstrap_tokens=bootstrap)
             database = app.extensions["pandrator"]["database"]
             try:
                 with database.session() as session:
                     workspace_id = initial_personal_workspace(session).id
                     defaults = session.get(WorkspaceSetting, (workspace_id, "defaults.stt"))
                     self.assertEqual(defaults.value_json["stt_engine"], "auto")
-                    self.assertEqual(
-                        defaults.value_json["stt_model_quantization"], "q8_0"
-                    )
+                    self.assertEqual(defaults.value_json["stt_model_quantization"], "q8_0")
 
                 client = app.test_client()
                 client.post("/api/v1/auth/bootstrap", json={"token": token})
@@ -1493,9 +1463,7 @@ class InstallerAsrPreferenceTests(unittest.TestCase):
                 self.assertEqual(capabilities["default_engine"], "auto")
                 self.assertEqual(capabilities["installer_preferences"]["engine"], "moss")
                 self.assertEqual(capabilities["default_model_quantization"], "q8_0")
-                self.assertEqual(
-                    capabilities["models"]["moss"]["diarization"], "native"
-                )
+                self.assertEqual(capabilities["models"]["moss"]["diarization"], "native")
                 self.assertEqual(capabilities["models"]["moss"]["word_timing"], "ctc")
                 for engine in ("whisper", "parakeet", "qwen3"):
                     self.assertEqual(
@@ -1586,9 +1554,7 @@ class VoiceProviderPublishTests(unittest.TestCase):
                     prepared["audio_cpp_reference_text"],
                 )
                 self.assertTrue(
-                    prepared["audio_cpp_voice_ref"]["data"].startswith(
-                        "data:audio/wav;base64,"
-                    )
+                    prepared["audio_cpp_voice_ref"]["data"].startswith("data:audio/wav;base64,")
                 )
                 self.assertEqual(1, len(handler._audio_cpp_voice_ref_cache))
 
@@ -1607,9 +1573,7 @@ class VoiceProviderPublishTests(unittest.TestCase):
                         self.assertNotIn("voice", payload)
                         encoded = payload["voice_ref"]["data"].split(",", 1)[1]
                         self.assertEqual(silent_wav(), base64.b64decode(encoded))
-                        self.assertEqual(
-                            "Reviewed audio.cpp reference.", payload["reference_text"]
-                        )
+                        self.assertEqual("Reviewed audio.cpp reference.", payload["reference_text"])
 
                 with mock.patch.object(handler.tts_providers, "delete_voice") as remove:
                     unlinked = handler.unpublish_voice(
@@ -1841,9 +1805,7 @@ class VoiceProviderPublishTests(unittest.TestCase):
                 sample_path.parent.mkdir(parents=True)
                 sample_path.write_bytes(silent_wav())
                 artifacts = ArtifactService(database, paths)
-                artifact = artifacts.register(
-                    sample_path, kind="audio", role="voice_sample"
-                )
+                artifact = artifacts.register(sample_path, kind="audio", role="voice_sample")
                 with database.session() as session:
                     session.add(
                         VoiceSample(
@@ -2050,7 +2012,9 @@ class VoiceProviderPublishTests(unittest.TestCase):
                     ),
                     mock.patch.object(handler, "publish_voice") as publish,
                 ):
-                    with self.assertRaisesRegex(ValueError, "Qwen voice 'My_narrator'.*Voice Library"):
+                    with self.assertRaisesRegex(
+                        ValueError, "Qwen voice 'My_narrator'.*Voice Library"
+                    ):
                         handler._ensure_qwen_cloned_voice(
                             {
                                 "service": "Qwen3 TTS",
@@ -2074,9 +2038,7 @@ class VoiceProviderPublishTests(unittest.TestCase):
                 with (
                     mock.patch(
                         "pandrator.logic.tts_handler.get_kobold_qwen_voice_catalog",
-                        return_value=[
-                            {"id": "kobo", "type": "cloned", "model": "Voice Cloning"}
-                        ],
+                        return_value=[{"id": "kobo", "type": "cloned", "model": "Voice Cloning"}],
                     ),
                     self.assertRaisesRegex(ValueError, "Add a voice with a recording"),
                 ):

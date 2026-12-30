@@ -57,13 +57,16 @@ def test_intentional_speaker_metadata_omission_remains():
     assert "SPEAKER" not in compose_srt([SubtitleSegment(1, 0, 2000, "Hello.", "Alice")])
 
 
-@pytest.mark.parametrize("text", [
-    "Chapter One: The Beginning",
-    "Achtung: heisse Oberfläche.",
-    "Look: I told you so.",
-    "Step 2: open the door.",
-    "At 10: the bell rang.",
-])
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Chapter One: The Beginning",
+        "Achtung: heisse Oberfläche.",
+        "Look: I told you so.",
+        "Step 2: open the door.",
+        "At 10: the bell rang.",
+    ],
+)
 def test_a_word_before_a_colon_stays_in_the_caption(text):
     source = _srt(text)
     parsed = parse_srt(source)[0]
@@ -74,13 +77,15 @@ def test_a_word_before_a_colon_stays_in_the_caption(text):
 
 
 def test_only_a_repeated_label_becomes_a_speaker():
-    content = compose_srt([
-        SubtitleSegment(1, 0, 1000, "Anna: Good morning."),
-        SubtitleSegment(2, 1000, 2000, "Ben: Morning."),
-        SubtitleSegment(3, 2000, 3000, "Anna: Chapter One: The Beginning."),
-        SubtitleSegment(4, 3000, 4000, "Ben: Remember: the door stays shut."),
-        SubtitleSegment(5, 4000, 5000, "Step 2: open the door."),
-    ])
+    content = compose_srt(
+        [
+            SubtitleSegment(1, 0, 1000, "Anna: Good morning."),
+            SubtitleSegment(2, 1000, 2000, "Ben: Morning."),
+            SubtitleSegment(3, 2000, 3000, "Anna: Chapter One: The Beginning."),
+            SubtitleSegment(4, 3000, 4000, "Ben: Remember: the door stays shut."),
+            SubtitleSegment(5, 4000, 5000, "Step 2: open the door."),
+        ]
+    )
     assert [(item.speaker, item.text) for item in parse_srt(content)] == [
         ("", "Anna: Good morning."),
         ("", "Ben: Morning."),
@@ -98,11 +103,14 @@ def test_only_a_repeated_label_becomes_a_speaker():
 
 
 @pytest.mark.parametrize("space", ["\u00a0", "\u202f", "\u2009"])
-@pytest.mark.parametrize("text", [
-    "Vraiment{space}?",
-    "Ah{space}!",
-    "Il y a 10{space}000 personnes qui attendent{space}!",
-])
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Vraiment{space}?",
+        "Ah{space}!",
+        "Il y a 10{space}000 personnes qui attendent{space}!",
+    ],
+)
 def test_french_spacing_exports_with_its_words(tmp_path: Path, space, text):
     source, destination = tmp_path / "source.srt", tmp_path / "final.srt"
     body = text.format(space=space)
@@ -114,10 +122,12 @@ def test_french_spacing_exports_with_its_words(tmp_path: Path, space, text):
 
 
 def test_an_empty_line_inside_a_caption_keeps_the_rest(tmp_path: Path):
-    composed = compose_srt([
-        SubtitleSegment(1, 0, 2000, "First line.\n\nSecond line."),
-        SubtitleSegment(2, 2000, 3000, "Next."),
-    ])
+    composed = compose_srt(
+        [
+            SubtitleSegment(1, 0, 2000, "First line.\n\nSecond line."),
+            SubtitleSegment(2, 2000, 3000, "Next."),
+        ]
+    )
     assert [item.text for item in parse_srt(composed)] == [
         "First line.\nSecond line.",
         "Next.",
@@ -133,21 +143,24 @@ def test_the_line_after_an_empty_one_keeps_its_indentation():
 
 
 def test_an_empty_line_inside_an_approved_caption_is_closed_up():
-    content = compose_exact_srt([
-        SubtitleSegment(1, 0, 2000, "First line.\n\nSecond line."),
-    ])
-    assert [item.text for item in parse_exact_srt(content)] == [
-        "First line.\nSecond line."
-    ]
+    content = compose_exact_srt(
+        [
+            SubtitleSegment(1, 0, 2000, "First line.\n\nSecond line."),
+        ]
+    )
+    assert [item.text for item in parse_exact_srt(content)] == ["First line.\nSecond line."]
 
 
-@pytest.mark.parametrize("fragments,expected", [
-    (["for", '"What matters"', "today."], 'for "What matters" today.'),
-    (['"What matters', '"', "today."], '"What matters" today.'),
-    (['He said "', 'hello",', "then left."], 'He said "hello", then left.'),
-    (["für", "„Was zählt", "“", "heute."], "für „Was zählt“ heute."),
-    (["日本語", '"What matters"', "today."], '日本語"What matters" today.'),
-])
+@pytest.mark.parametrize(
+    "fragments,expected",
+    [
+        (["for", '"What matters"', "today."], 'for "What matters" today.'),
+        (['"What matters', '"', "today."], '"What matters" today.'),
+        (['He said "', 'hello",', "then left."], 'He said "hello", then left.'),
+        (["für", "„Was zählt", "“", "heute."], "für „Was zählt“ heute."),
+        (["日本語", '"What matters"', "today."], '日本語"What matters" today.'),
+    ],
+)
 def test_quote_seams_use_context(fragments, expected):
     assert clean_text("\n".join(fragments)) == expected
     assert join_fragments(fragments) == expected
@@ -164,14 +177,21 @@ def test_integrity_detects_missing_latin_quote_space_independently():
     assert result["source_sha256"] != result["final_sha256"]
 
 
-@pytest.mark.parametrize("source,final,matches", [
-    ("A B.", "AB.", False),
-    ("Hello, world!", "Hello world!", False),
-    ("„Bewusstsein“ im Alltag.", "„Bewusstsein“im Alltag.", False),
-    ("日本語 ABC word 日本語 DEF word 日本語", "日本語\nABC word\n日本語 DEF word 日本語", True),
-    ("日本語日本語", "日本語\n日本語", True),
-    ("日本語 ABC word", "日本語 ABCword", False),
-])
+@pytest.mark.parametrize(
+    "source,final,matches",
+    [
+        ("A B.", "AB.", False),
+        ("Hello, world!", "Hello world!", False),
+        ("„Bewusstsein“ im Alltag.", "„Bewusstsein“im Alltag.", False),
+        (
+            "日本語 ABC word 日本語 DEF word 日本語",
+            "日本語\nABC word\n日本語 DEF word 日本語",
+            True,
+        ),
+        ("日本語日本語", "日本語\n日本語", True),
+        ("日本語 ABC word", "日本語 ABCword", False),
+    ],
+)
 def test_independent_integrity_literal_expectations(source, final, matches):
     assert _integrity(_srt(source), _srt(final))["matches"] is matches
 
@@ -187,15 +207,19 @@ def test_preserve_timing_keeps_terminal_short_cue_and_diagnostic():
     assert "duration_below_minimum" in diagnostic["issues"][0]["reasons"]
 
 
-@pytest.mark.parametrize("text,end", [
-    ("one two three four five six seven eight nine ten eleven twelve", 100),
-    ("Supercalifragilisticexpialidocious", 20000),
-    ("日本語 ABC word 日本語 DEF word 日本語", 100),
-])
+@pytest.mark.parametrize(
+    "text,end",
+    [
+        ("one two three four five six seven eight nine ten eleven twelve", 100),
+        ("Supercalifragilisticexpialidocious", 20000),
+        ("日本語 ABC word 日本語 DEF word 日本語", 100),
+    ],
+)
 def test_preserving_split_retains_outer_bounds_and_all_text(text, end):
     source = _srt(text, 0, end)
     final = finalize_srt_content(
-        source, {"subtitle_max_chars_per_line": 8, "subtitle_max_lines": 1},
+        source,
+        {"subtitle_max_chars_per_line": 8, "subtitle_max_lines": 1},
         preserve_timing=True,
     )
     cues = parse_srt(final, infer_speakers=False)
@@ -209,11 +233,13 @@ def test_preserving_split_retains_outer_bounds_and_all_text(text, end):
 
 
 def test_duration_warning_boundaries_are_exact_and_invalid_spans_stay_separate():
-    source = compose_srt([
-        SubtitleSegment(1, 0, 833, "Minimum."),
-        SubtitleSegment(2, 1000, 8000, "Maximum."),
-        SubtitleSegment(3, 9000, 9000, "Invalid."),
-    ])
+    source = compose_srt(
+        [
+            SubtitleSegment(1, 0, 833, "Minimum."),
+            SubtitleSegment(2, 1000, 8000, "Maximum."),
+            SubtitleSegment(3, 9000, 9000, "Invalid."),
+        ]
+    )
     diagnostic = diagnose_srt_content(source)
     assert diagnostic["min_duration_violating_cues"] == 0
     assert diagnostic["max_duration_violating_cues"] == 0
@@ -228,34 +254,44 @@ def test_file_export_preserves_timing_by_default(tmp_path: Path):
 
 
 def test_nested_source_cues_keep_each_envelope_in_preservation_mode():
-    source = compose_srt([
-        SubtitleSegment(1, 0, 10000, "Outer."),
-        SubtitleSegment(2, 2000, 3000, "Inner."),
-        SubtitleSegment(3, 9000, 12000, "Tail."),
-    ])
+    source = compose_srt(
+        [
+            SubtitleSegment(1, 0, 10000, "Outer."),
+            SubtitleSegment(2, 2000, 3000, "Inner."),
+            SubtitleSegment(3, 9000, 12000, "Tail."),
+        ]
+    )
     final = finalize_srt_content(source, preserve_timing=True)
     cues = parse_srt(final, infer_speakers=False)
     assert [(cue.start_ms, cue.end_ms, cue.text) for cue in cues] == [
-        (0, 10000, "Outer."), (2000, 3000, "Inner."), (9000, 12000, "Tail."),
+        (0, 10000, "Outer."),
+        (2000, 3000, "Inner."),
+        (9000, 12000, "Tail."),
     ]
     assert _integrity(source, final)["matches"] is True
     assert diagnose_srt_content(final)["overlapping_cues"] == 2
 
 
 @pytest.mark.parametrize("existing", [False, True])
-@pytest.mark.parametrize("original,broken", [
-    ("Erstens: A complete sentence.", "A complete sentence."),
-    ('for\n"What matters"\ntoday.', 'for"What matters" today.'),
-])
+@pytest.mark.parametrize(
+    "original,broken",
+    [
+        ("Erstens: A complete sentence.", "A complete sentence."),
+        ('for\n"What matters"\ntoday.', 'for"What matters" today.'),
+    ],
+)
 def test_file_export_rejects_loss_before_writing(tmp_path: Path, existing, original, broken):
     source, destination = tmp_path / "source.srt", tmp_path / "final.srt"
     source.write_text(_srt(original), encoding="utf-8")
     if existing:
         destination.write_text("existing artifact", encoding="utf-8")
-    with patch(
-        "pandrator.logic.dubbing.subtitle_finalization.finalize_srt_content",
-        return_value=_srt(broken),
-    ), pytest.raises(ValueError, match="preserv"):
+    with (
+        patch(
+            "pandrator.logic.dubbing.subtitle_finalization.finalize_srt_content",
+            return_value=_srt(broken),
+        ),
+        pytest.raises(ValueError, match="preserv"),
+    ):
         finalize_srt_file(source, destination)
     if existing:
         assert destination.read_text(encoding="utf-8") == "existing artifact"
@@ -281,17 +317,25 @@ def test_file_export_preserves_interior_ideographic_space(tmp_path: Path):
 def test_file_export_rejects_removed_ideographic_space(tmp_path: Path):
     source, destination = tmp_path / "source.srt", tmp_path / "final.srt"
     source.write_text(_srt("日本語\u3000本文"), encoding="utf-8")
-    with patch(
-        "pandrator.logic.dubbing.subtitle_finalization.finalize_srt_content",
-        return_value=_srt("日本語本文"),
-    ), pytest.raises(ValueError, match="preserv"):
+    with (
+        patch(
+            "pandrator.logic.dubbing.subtitle_finalization.finalize_srt_content",
+            return_value=_srt("日本語本文"),
+        ),
+        pytest.raises(ValueError, match="preserv"),
+    ):
         finalize_srt_file(source, destination)
     assert not destination.exists()
 
 
-@pytest.mark.parametrize("timestamp", [
-    "bad --> 00:00:02,000", "00:00:00,000 --> bad", "bad timestamp",
-])
+@pytest.mark.parametrize(
+    "timestamp",
+    [
+        "bad --> 00:00:02,000",
+        "00:00:00,000 --> bad",
+        "bad timestamp",
+    ],
+)
 def test_integrity_refuses_malformed_timestamp_body_loss(timestamp):
     good = _srt("Other good cue.")
     source = good + f"\n2\n{timestamp}\nReviewed words in bad block.\n"
@@ -327,10 +371,13 @@ def test_file_export_refuses_malformed_source_before_destination_write(tmp_path:
         assert not destination.exists()
 
 
-@pytest.mark.parametrize("text,expected_spaces", [
-    ("日本語\u3000\n本文", 1),
-    ("日本語\u3000本文日本語\u3000本文日本語\u3000本文", 3),
-])
+@pytest.mark.parametrize(
+    "text,expected_spaces",
+    [
+        ("日本語\u3000\n本文", 1),
+        ("日本語\u3000本文日本語\u3000本文日本語\u3000本文", 3),
+    ],
+)
 def test_file_export_never_publishes_layout_space_loss(tmp_path: Path, text, expected_spaces):
     source, destination = tmp_path / "source.srt", tmp_path / "final.srt"
     source.write_text(_srt(text), encoding="utf-8")

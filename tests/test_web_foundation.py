@@ -69,6 +69,7 @@ class DataPathsTests(unittest.TestCase):
             with self.assertRaises(PathBoundaryError):
                 paths.managed_path("../escape.txt")
 
+
 class SchemaUpgradeTests(unittest.TestCase):
     def test_legacy_api_tokens_gain_compatible_admin_scopes(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -159,115 +160,81 @@ class SchemaUpgradeTests(unittest.TestCase):
             with closing(sqlite3.connect(database_path)) as connection:
                 self.assertEqual(
                     "0003_parity_workspace",
-                    connection.execute(
-                        "SELECT version_num FROM alembic_version"
-                    ).fetchone()[0],
+                    connection.execute("SELECT version_num FROM alembic_version").fetchone()[0],
                 )
                 self.assertNotIn(
                     "job_id",
-                    [
-                        row[1]
-                        for row in connection.execute(
-                            "PRAGMA table_info(output_assemblies)"
-                        )
-                    ],
+                    [row[1] for row in connection.execute("PRAGMA table_info(output_assemblies)")],
                 )
                 self.assertNotIn(
                     "source_text_artifact_id",
-                    [
-                        row[1]
-                        for row in connection.execute(
-                            "PRAGMA table_info(training_runs)"
-                        )
-                    ],
+                    [row[1] for row in connection.execute("PRAGMA table_info(training_runs)")],
                 )
             upgrade_database(database_path)
             with closing(sqlite3.connect(database_path)) as connection:
                 self.assertEqual(
                     SCHEMA_HEAD,
-                    connection.execute(
-                        "SELECT version_num FROM alembic_version"
-                    ).fetchone()[0],
+                    connection.execute("SELECT version_num FROM alembic_version").fetchone()[0],
                 )
                 self.assertIn(
                     "job_id",
-                    [
-                        row[1]
-                        for row in connection.execute(
-                            "PRAGMA table_info(output_assemblies)"
-                        )
-                    ],
+                    [row[1] for row in connection.execute("PRAGMA table_info(output_assemblies)")],
                 )
                 self.assertIn(
                     "source_text_artifact_id",
-                    [
-                        row[1]
-                        for row in connection.execute(
-                            "PRAGMA table_info(training_runs)"
-                        )
-                    ],
+                    [row[1] for row in connection.execute("PRAGMA table_info(training_runs)")],
                 )
                 self.assertIn(
                     "resume_source_on_completion",
-                    [
-                        row[1]
-                        for row in connection.execute(
-                            "PRAGMA table_info(generation_runs)"
-                        )
-                    ],
+                    [row[1] for row in connection.execute("PRAGMA table_info(generation_runs)")],
                 )
                 output_owner_column = next(
-                    row for row in connection.execute("PRAGMA table_info(generation_runs)")
+                    row
+                    for row in connection.execute("PRAGMA table_info(generation_runs)")
                     if row[1] == "output_generation_run_id"
                 )
                 self.assertEqual(0, output_owner_column[3])
-                self.assertTrue(any(
-                    row[2] == "generation_runs" and row[3] == "output_generation_run_id" and row[6] == "CASCADE"
-                    for row in connection.execute("PRAGMA foreign_key_list(generation_runs)")
-                ))
+                self.assertTrue(
+                    any(
+                        row[2] == "generation_runs"
+                        and row[3] == "output_generation_run_id"
+                        and row[6] == "CASCADE"
+                        for row in connection.execute("PRAGMA foreign_key_list(generation_runs)")
+                    )
+                )
                 self.assertIn(
                     "node_kind",
                     [
                         row[1]
-                        for row in connection.execute(
-                            "PRAGMA table_info(generation_segments)"
-                        )
+                        for row in connection.execute("PRAGMA table_info(generation_segments)")
                     ],
                 )
                 self.assertIn(
                     "paragraph_break_after",
                     [
                         row[1]
-                        for row in connection.execute(
-                            "PRAGMA table_info(generation_segments)"
-                        )
+                        for row in connection.execute("PRAGMA table_info(generation_segments)")
                     ],
                 )
                 self.assertIn(
                     "voice",
                     [
                         row[1]
-                        for row in connection.execute(
-                            "PRAGMA table_info(generation_segments)"
-                        )
+                        for row in connection.execute("PRAGMA table_info(generation_segments)")
                     ],
                 )
                 self.assertIn(
                     "speaker",
                     [
                         row[1]
-                        for row in connection.execute(
-                            "PRAGMA table_info(generation_segments)"
-                        )
+                        for row in connection.execute("PRAGMA table_info(generation_segments)")
                     ],
                 )
                 self.assertIn(
                     "speech_plan_json",
                     [
                         row[1]
-                        for row in connection.execute(
-                            "PRAGMA table_info(generation_segments)"
-                        )
+                        for row in connection.execute("PRAGMA table_info(generation_segments)")
                     ],
                 )
                 self.assertIn(
@@ -344,10 +311,7 @@ class SchemaUpgradeTests(unittest.TestCase):
                 )
                 self.assertIn(
                     "kind",
-                    [
-                        row[1]
-                        for row in connection.execute("PRAGMA table_info(agent_runs)")
-                    ],
+                    [row[1] for row in connection.execute("PRAGMA table_info(agent_runs)")],
                 )
                 self.assertIn(
                     "stored_credentials",
@@ -378,26 +342,15 @@ class SchemaUpgradeTests(unittest.TestCase):
                 )
                 self.assertIn(
                     "source_language",
-                    [
-                        row[1]
-                        for row in connection.execute("PRAGMA table_info(sessions)")
-                    ],
+                    [row[1] for row in connection.execute("PRAGMA table_info(sessions)")],
                 )
                 self.assertIn(
                     "target_language",
-                    [
-                        row[1]
-                        for row in connection.execute("PRAGMA table_info(sessions)")
-                    ],
+                    [row[1] for row in connection.execute("PRAGMA table_info(sessions)")],
                 )
                 self.assertIn(
                     "is_active",
-                    [
-                        row[1]
-                        for row in connection.execute(
-                            "PRAGMA table_info(provider_models)"
-                        )
-                    ],
+                    [row[1] for row in connection.execute("PRAGMA table_info(provider_models)")],
                 )
                 self.assertIn(
                     "session_stage_selections",
@@ -422,12 +375,7 @@ class SchemaUpgradeTests(unittest.TestCase):
                 )
                 self.assertIn(
                     "lease_generation",
-                    [
-                        row[1]
-                        for row in connection.execute(
-                            "PRAGMA table_info(resource_claims)"
-                        )
-                    ],
+                    [row[1] for row in connection.execute("PRAGMA table_info(resource_claims)")],
                 )
                 self.assertIn(
                     "capability_snapshots",
@@ -447,17 +395,11 @@ class SchemaUpgradeTests(unittest.TestCase):
         target = "0049_segment_count_index"
 
         def index_names(connection):
-            return {
-                row[1]
-                for row in connection.execute("PRAGMA index_list(generation_segments)")
-            }
+            return {row[1] for row in connection.execute("PRAGMA index_list(generation_segments)")}
 
         def assert_index(connection):
             self.assertIn(index_name, index_names(connection))
-            columns = [
-                row[2]
-                for row in connection.execute(f"PRAGMA index_info({index_name})")
-            ]
+            columns = [row[2] for row in connection.execute(f"PRAGMA index_info({index_name})")]
             self.assertEqual(["plan_revision_id", "removed", "status"], columns)
 
         def version(connection):
@@ -624,13 +566,9 @@ class SchemaUpgradeTests(unittest.TestCase):
             with closing(sqlite3.connect(database_path)) as connection:
                 self.assertEqual(
                     "0039_subtitle_evidence_media_provenance",
-                    connection.execute(
-                        "SELECT version_num FROM alembic_version"
-                    ).fetchone()[0],
+                    connection.execute("SELECT version_num FROM alembic_version").fetchone()[0],
                 )
-                self.assertEqual(
-                    [], connection.execute("PRAGMA foreign_key_check").fetchall()
-                )
+                self.assertEqual([], connection.execute("PRAGMA foreign_key_check").fetchall())
                 for table, expected_id in (
                     ("generation_plan_revisions", expected_ids["plan_revision"]),
                     ("generation_runs", expected_ids["generation_run"]),
@@ -653,13 +591,9 @@ class SchemaUpgradeTests(unittest.TestCase):
             with closing(sqlite3.connect(database_path)) as connection:
                 self.assertEqual(
                     SCHEMA_HEAD,
-                    connection.execute(
-                        "SELECT version_num FROM alembic_version"
-                    ).fetchone()[0],
+                    connection.execute("SELECT version_num FROM alembic_version").fetchone()[0],
                 )
-                self.assertEqual(
-                    [], connection.execute("PRAGMA foreign_key_check").fetchall()
-                )
+                self.assertEqual([], connection.execute("PRAGMA foreign_key_check").fetchall())
                 self.assertIn(
                     "parent_revision_id",
                     {
@@ -763,9 +697,7 @@ class SchemaUpgradeTests(unittest.TestCase):
                         "services.tts",
                         json.dumps(
                             {
-                                "provider_configs": [
-                                    {"id": "openai", "api_key": secret}
-                                ],
+                                "provider_configs": [{"id": "openai", "api_key": secret}],
                                 "deepl_api_key": "legacy-deepl-secret",
                             }
                         ),
@@ -811,9 +743,7 @@ class SchemaUpgradeTests(unittest.TestCase):
             with database.session() as session:
                 session_id = "legacy-source-session"
                 # Reflect the downgraded schema so current ORM defaults stay out.
-                legacy_sessions = Table(
-                    "sessions", MetaData(), autoload_with=session.connection()
-                )
+                legacy_sessions = Table("sessions", MetaData(), autoload_with=session.connection())
                 session.execute(
                     legacy_sessions.insert().values(
                         id=session_id,
@@ -1002,9 +932,7 @@ class LegacyMigrationTests(unittest.TestCase):
                 self.assertEqual(record.name, "Legacy Book")
                 self.assertEqual(record.workflow_kind, "voiceover")
                 self.assertNotEqual(record.storage_key, record.name)
-                self.assertEqual(
-                    session.scalar(select(func.count()).select_from(Segment)), 2
-                )
+                self.assertEqual(session.scalar(select(func.count()).select_from(Segment)), 2)
                 generation_segments = list(
                     session.scalars(
                         select(GenerationSegment).order_by(GenerationSegment.ordinal)
@@ -1024,9 +952,7 @@ class LegacyMigrationTests(unittest.TestCase):
             with (
                 mock.patch(
                     "pandrator.web.legacy_migration._legacy_session_rows",
-                    side_effect=AssertionError(
-                        "completed imports must not rescan legacy sessions"
-                    ),
+                    side_effect=AssertionError("completed imports must not rescan legacy sessions"),
                 ),
                 mock.patch(
                     "pandrator.web.legacy_migration._import_generation",
@@ -1247,9 +1173,7 @@ class DurableJobTests(unittest.TestCase):
         Worker(self.queue, "worker-one", {"logged": logged}).run_once()
 
         captured = [
-            event
-            for event in self.queue.events_for(job.id)
-            if event.event_type == "job.log"
+            event for event in self.queue.events_for(job.id) if event.event_type == "job.log"
         ]
         self.assertEqual(1, len(captured))
         self.assertEqual("INFO", captured[0].payload_json["level"])
@@ -1267,13 +1191,9 @@ class DurableJobTests(unittest.TestCase):
         self.assertEqual(1.0, completed.progress)
         self.assertEqual("Processed 4 of 10 units", completed.progress_detail)
         progress_events = [
-            event
-            for event in self.queue.events_for(job.id)
-            if event.event_type == "job.progress"
+            event for event in self.queue.events_for(job.id) if event.event_type == "job.progress"
         ]
-        self.assertEqual(
-            "Processed 4 of 10 units", progress_events[-1].payload_json["detail"]
-        )
+        self.assertEqual("Processed 4 of 10 units", progress_events[-1].payload_json["detail"])
 
     def test_worker_fails_a_queued_legacy_generation_kind_without_a_handler(self):
         for kind, payload in (
@@ -1360,18 +1280,14 @@ class WebApiTests(unittest.TestCase):
         self.temporary.cleanup()
 
     def authenticate(self):
-        response = self.client.post(
-            "/api/v1/auth/bootstrap", json={"token": self.token}
-        )
+        response = self.client.post("/api/v1/auth/bootstrap", json={"token": self.token})
         self.assertEqual(response.status_code, 200)
         return response.get_json()["csrf_token"]
 
     def test_event_snapshot_captures_high_water_and_new_streams_do_not_replay(self):
         self.authenticate()
         queue = self.app.extensions["pandrator"]["jobs"]
-        workspace = self.app.extensions["pandrator"]["sessions"].create(
-            "Event snapshot"
-        )
+        workspace = self.app.extensions["pandrator"]["sessions"].create("Event snapshot")
         queue.enqueue(
             "source.clean",
             {
@@ -1389,7 +1305,9 @@ class WebApiTests(unittest.TestCase):
             snapshot_response = self.client.get("/api/v1/events/snapshot")
         self.assertEqual(200, snapshot_response.status_code)
         snapshot = snapshot_response.get_json()
-        self.assertEqual(latest_event_id(self.app.extensions["pandrator"]["database"]), snapshot["cursor"])
+        self.assertEqual(
+            latest_event_id(self.app.extensions["pandrator"]["database"]), snapshot["cursor"]
+        )
         self.assertIn("sessions", snapshot)
         self.assertIn("jobs", snapshot)
         self.assertIn("capabilities", snapshot)
@@ -1406,17 +1324,21 @@ class WebApiTests(unittest.TestCase):
         full_jobs = snapshot["jobs"]["items"]
         self.assertTrue(full_jobs)
         self.assertEqual(
-            [{key: value for key, value in job.items()
-              if key not in {"payload_json", "result_json"}} for job in full_jobs],
+            [
+                {
+                    key: value
+                    for key, value in job.items()
+                    if key not in {"payload_json", "result_json"}
+                }
+                for job in full_jobs
+            ],
             compact["jobs"]["items"],
         )
         self.assertLess(len(compact_response.data), len(snapshot_response.data) / 2)
-        detail = self.client.get(f'/api/v1/jobs/{full_jobs[0]["id"]}').get_json()
+        detail = self.client.get(f"/api/v1/jobs/{full_jobs[0]['id']}").get_json()
         self.assertEqual(full_jobs[0]["payload_json"], detail["payload_json"])
         self.assertNotIn("must-not-stream", snapshot_response.data.decode())
-        self.assertEqual(
-            422, self.client.get("/api/v1/events/snapshot?view=typo").status_code
-        )
+        self.assertEqual(422, self.client.get("/api/v1/events/snapshot?view=typo").status_code)
 
         response = self.client.get("/api/v1/events", buffered=False)
         try:
@@ -1445,9 +1367,7 @@ class WebApiTests(unittest.TestCase):
         finally:
             response.close()
         self.assertIn("event: job.queued", first_chunk)
-        data_line = next(
-            line for line in first_chunk.splitlines() if line.startswith("data: ")
-        )
+        data_line = next(line for line in first_chunk.splitlines() if line.startswith("data: "))
         payload = json.loads(data_line.removeprefix("data: "))
         self.assertEqual("source.clean", payload["job_kind"])
         self.assertEqual(workspace.id, payload["session_id"])
@@ -1464,9 +1384,7 @@ class WebApiTests(unittest.TestCase):
         queue.enqueue("second")
         database = self.app.extensions["pandrator"]["database"]
         with database.session() as db_session:
-            oldest = db_session.scalar(
-                select(JobEvent).order_by(JobEvent.id.asc()).limit(1)
-            )
+            oldest = db_session.scalar(select(JobEvent).order_by(JobEvent.id.asc()).limit(1))
             db_session.delete(oldest)
 
         response = self.client.get("/api/v1/events?after=0", buffered=False)
@@ -1574,17 +1492,15 @@ class WebApiTests(unittest.TestCase):
 
         active = self.client.get("/api/v1/sessions").get_json()["items"]
         self.assertEqual([replaced.get_json()["id"]], [item["id"] for item in active])
-        including_trash = self.client.get(
-            "/api/v1/sessions?include_trashed=true"
-        ).get_json()["items"]
+        including_trash = self.client.get("/api/v1/sessions?include_trashed=true").get_json()[
+            "items"
+        ]
         old = next(item for item in including_trash if item["id"] == original["id"])
         self.assertEqual("trashed", old["status"])
 
     def test_session_documents_uses_one_revision_query_for_all_documents(self):
         self.authenticate()
-        workspace = self.app.extensions["pandrator"]["sessions"].create(
-            "Document catalog"
-        )
+        workspace = self.app.extensions["pandrator"]["sessions"].create("Document catalog")
         database = self.app.extensions["pandrator"]["database"]
         base = utcnow()
         with database.session() as db_session:
@@ -1684,9 +1600,7 @@ class WebApiTests(unittest.TestCase):
             )
             artifacts = []
             ownership = resolve_artifact_ownership(db_session, session_id=workspace.id)
-            for index, revision in enumerate(
-                [older_r1, older_r2, newer_r1, newer_r2], start=1
-            ):
+            for index, revision in enumerate([older_r1, older_r2, newer_r1, newer_r2], start=1):
                 artifacts.append(
                     Artifact(
                         workspace_id=ownership.workspace_id,
@@ -1716,9 +1630,7 @@ class WebApiTests(unittest.TestCase):
 
         select_count = 0
 
-        def count_selects(
-            _connection, _cursor, statement, _parameters, _context, _executemany
-        ):
+        def count_selects(_connection, _cursor, statement, _parameters, _context, _executemany):
             nonlocal select_count
             if statement.lstrip().upper().startswith("SELECT"):
                 select_count += 1
@@ -1734,9 +1646,7 @@ class WebApiTests(unittest.TestCase):
         # made before the handler and again in it, independent of document count.
         self.assertEqual(13, select_count)
         documents = response.get_json()["items"]
-        self.assertEqual(
-            [older.id, newer.id], [document["id"] for document in documents]
-        )
+        self.assertEqual([older.id, newer.id], [document["id"] for document in documents])
         self.assertEqual(
             [[2, 1], [2, 1]],
             [
@@ -1774,15 +1684,11 @@ class WebApiTests(unittest.TestCase):
 
     def test_session_documents_skips_revision_query_when_session_has_no_documents(self):
         self.authenticate()
-        workspace = self.app.extensions["pandrator"]["sessions"].create(
-            "Empty document catalog"
-        )
+        workspace = self.app.extensions["pandrator"]["sessions"].create("Empty document catalog")
         database = self.app.extensions["pandrator"]["database"]
         select_count = 0
 
-        def count_selects(
-            _connection, _cursor, statement, _parameters, _context, _executemany
-        ):
+        def count_selects(_connection, _cursor, statement, _parameters, _context, _executemany):
             nonlocal select_count
             if statement.lstrip().upper().startswith("SELECT"):
                 select_count += 1
@@ -1839,9 +1745,7 @@ class WebApiTests(unittest.TestCase):
         favicon.close()
 
     def test_frontend_script_assets_use_javascript_mime_without_authentication(self):
-        static_app = (
-            Path(__file__).resolve().parents[1] / "pandrator" / "web" / "static" / "_app"
-        )
+        static_app = Path(__file__).resolve().parents[1] / "pandrator" / "web" / "static" / "_app"
         js_assets = sorted(path for path in static_app.rglob("*.js") if path.is_file())
         mjs_assets = sorted(path for path in static_app.rglob("*.mjs") if path.is_file())
         self.assertTrue(js_assets)
@@ -1871,9 +1775,7 @@ class WebApiTests(unittest.TestCase):
 
     def test_job_logs_endpoint_returns_the_durable_timeline(self):
         self.authenticate()
-        job = self.app.extensions["pandrator"]["jobs"].enqueue(
-            "noop", {"echo": "logged"}
-        )
+        job = self.app.extensions["pandrator"]["jobs"].enqueue("noop", {"echo": "logged"})
 
         response = self.client.get(f"/api/v1/jobs/{job.id}/logs")
 
@@ -1890,10 +1792,7 @@ class WebApiTests(unittest.TestCase):
         ).get_json()
         extension = self.app.extensions["pandrator"]
         output_path = (
-            extension["paths"].sessions
-            / record["storage_key"]
-            / "exports"
-            / "finished.wav"
+            extension["paths"].sessions / record["storage_key"] / "exports" / "finished.wav"
         )
         output_path.parent.mkdir(parents=True, exist_ok=True)
         output_path.write_bytes(b"finished export")
@@ -1942,9 +1841,9 @@ class WebApiTests(unittest.TestCase):
         self.assertFalse(output_path.exists())
         visible_ids = {
             item["id"]
-            for item in self.client.get(
-                f"/api/v1/artifacts?session_id={record['id']}"
-            ).get_json()["items"]
+            for item in self.client.get(f"/api/v1/artifacts?session_id={record['id']}").get_json()[
+                "items"
+            ]
         }
         self.assertNotIn(exported.id, visible_ids)
         deleted = self.client.get(
@@ -1978,10 +1877,7 @@ class WebApiTests(unittest.TestCase):
         ).get_json()
         extension = self.app.extensions["pandrator"]
         output_path = (
-            extension["paths"].sessions
-            / record["storage_key"]
-            / "exports"
-            / "finished.mp4"
+            extension["paths"].sessions / record["storage_key"] / "exports" / "finished.mp4"
         )
         output_path.parent.mkdir(parents=True, exist_ok=True)
         output_path.write_bytes(b"historical export")
@@ -2167,16 +2063,12 @@ class WebApiTests(unittest.TestCase):
         snapshot = self.client.get(f"/api/v1/sessions/{session_id}/workflow").get_json()
         self.assertEqual(
             "unavailable",
-            next(stage for stage in snapshot["stages"] if stage["key"] == "preview")[
-                "status"
-            ],
+            next(stage for stage in snapshot["stages"] if stage["key"] == "preview")["status"],
         )
 
         extension = self.app.extensions["pandrator"]
         transcription_path = extension["paths"].artifacts / "media-preview.srt"
-        transcription_path.write_text(
-            "1\n00:00:00,000 --> 00:00:01,000\nReady\n", encoding="utf-8"
-        )
+        transcription_path.write_text("1\n00:00:00,000 --> 00:00:01,000\nReady\n", encoding="utf-8")
         extension["artifacts"].register(
             transcription_path,
             kind="srt",
@@ -2186,9 +2078,7 @@ class WebApiTests(unittest.TestCase):
         ready = self.client.get(f"/api/v1/sessions/{session_id}/workflow").get_json()
         self.assertEqual(
             "ready",
-            next(stage for stage in ready["stages"] if stage["key"] == "preview")[
-                "status"
-            ],
+            next(stage for stage in ready["stages"] if stage["key"] == "preview")["status"],
         )
 
     def test_session_languages_are_first_class_and_revision_safe(self):

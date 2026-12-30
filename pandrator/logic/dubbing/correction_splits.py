@@ -17,11 +17,7 @@ def _lexeme(text: str) -> str:
 
 
 def _has_supported_cjk(text: str) -> bool:
-    return any(
-        start <= ord(character) <= end
-        for character in text
-        for start, end in _CJK_RANGES
-    )
+    return any(start <= ord(character) <= end for character in text for start, end in _CJK_RANGES)
 
 
 def _lexeme_with_source_offsets(text: str) -> tuple[str, list[int]]:
@@ -57,11 +53,7 @@ def _cjk_split_boundaries(
     if any(not value for value in word_lexemes):
         return []
     full_lexeme, source_offsets = _lexeme_with_source_offsets(text)
-    if (
-        not full_lexeme
-        or full_lexeme != _lexeme(text)
-        or "".join(word_lexemes) != full_lexeme
-    ):
+    if not full_lexeme or full_lexeme != _lexeme(text) or "".join(word_lexemes) != full_lexeme:
         return []
 
     start, end = passage["start_ms"], passage["end_ms"]
@@ -85,9 +77,7 @@ def _cjk_split_boundaries(
 
     boundaries: list[dict[str, Any]] = []
     normalized_offset = 0
-    for index, (left, right) in enumerate(
-        zip(selected, selected[1:], strict=False), 1
-    ):
+    for index, (left, right) in enumerate(zip(selected, selected[1:], strict=False), 1):
         normalized_offset += len(word_lexemes[index - 1])
         if normalized_offset >= len(source_offsets):
             continue

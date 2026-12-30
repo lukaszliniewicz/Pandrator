@@ -43,21 +43,44 @@ def _make_recording(path: Path, kind: str) -> None:
     video = ["-f", "lavfi", "-i", "color=c=black:s=160x90:d=12:r=25"]
     if kind == "plain":
         audio = [
-            "-f", "lavfi", "-i", "sine=f=800:d=12",
-            "-map", "0:v", "-map", "1:a",
-            "-af", "volume=0:enable='lt(t,5)'",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=f=800:d=12",
+            "-map",
+            "0:v",
+            "-map",
+            "1:a",
+            "-af",
+            "volume=0:enable='lt(t,5)'",
         ]
     elif kind == "late":
         audio = [
-            "-itsoffset", "3", "-f", "lavfi", "-i", "sine=f=800:d=9",
-            "-map", "0:v", "-map", "1:a",
-            "-af", "volume=0:enable='lt(t,5)'",
+            "-itsoffset",
+            "3",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=f=800:d=9",
+            "-map",
+            "0:v",
+            "-map",
+            "1:a",
+            "-af",
+            "volume=0:enable='lt(t,5)'",
         ]
     elif kind == "gap":
         audio = [
-            "-f", "lavfi", "-i", "sine=f=800:d=12",
-            "-map", "0:v", "-map", "1:a",
-            "-af", "volume=0:enable='lt(t,5)',aselect='not(between(t,1,4))'",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=f=800:d=12",
+            "-map",
+            "0:v",
+            "-map",
+            "1:a",
+            "-af",
+            "volume=0:enable='lt(t,5)',aselect='not(between(t,1,4))'",
         ]
     else:
         raise ValueError(kind)
@@ -71,8 +94,11 @@ def _make_recording(path: Path, kind: str) -> None:
         # The FFmpeg installed on Windows reads these files and cannot make them.
         pytest.skip(f"This FFmpeg has no {' and no '.join(sorted(missing))}")
     fmt = (
-        ["-f", "mpegts"] if extension in {"ts", "mts"}
-        else ["-f", "mpeg"] if extension == "mpg" else []
+        ["-f", "mpegts"]
+        if extension in {"ts", "mts"}
+        else ["-f", "mpeg"]
+        if extension == "mpg"
+        else []
     )
     _run(["ffmpeg", "-v", "error", "-y", *video, *audio, *codecs, *fmt, str(path)])
 
@@ -106,13 +132,19 @@ def test_every_recording_reader_places_the_tone_at_five_seconds(
     peaks = generate_waveform_peaks(source, max_points=600)
     first_peak = next((index for index, value in enumerate(peaks.points) if value > 0.02), None)
     assert first_peak is not None
-    assert peaks.start_ms + first_peak * (peaks.end_ms - peaks.start_ms) / len(peaks.points) == pytest.approx(5000, abs=120)
+    assert peaks.start_ms + first_peak * (peaks.end_ms - peaks.start_ms) / len(
+        peaks.points
+    ) == pytest.approx(5000, abs=120)
     assert len(peaks.points) >= 580
 
     window = generate_waveform_peaks(source, max_points=600, start_ms=3500, end_ms=9500)
-    first_window_peak = next((index for index, value in enumerate(window.points) if value > 0.02), None)
+    first_window_peak = next(
+        (index for index, value in enumerate(window.points) if value > 0.02), None
+    )
     assert first_window_peak is not None
-    assert window.start_ms + first_window_peak * (window.end_ms - window.start_ms) / len(window.points) == pytest.approx(5000, abs=120)
+    assert window.start_ms + first_window_peak * (window.end_ms - window.start_ms) / len(
+        window.points
+    ) == pytest.approx(5000, abs=120)
 
     edited = tmp_path / f"{kind}_{extension}_edit.mp4"
     command = build_removal_only_video_command(
@@ -122,7 +154,22 @@ def test_every_recording_reader_places_the_tone_at_five_seconds(
         command[command.index("-preset") + 1] = "ultrafast"
     _run(command)
     wav = tmp_path / f"{kind}_{extension}_edit.wav"
-    _run(["ffmpeg", "-v", "error", "-y", "-i", str(edited), "-vn", "-ac", "1", "-ar", "16000", str(wav)])
+    _run(
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-y",
+            "-i",
+            str(edited),
+            "-vn",
+            "-ac",
+            "1",
+            "-ar",
+            "16000",
+            str(wav),
+        ]
+    )
     assert _onset(wav) == pytest.approx(5.0, abs=0.1)
 
 
@@ -140,16 +187,39 @@ def test_two_audio_tracks_are_read_from_the_first_everywhere(tmp_path: Path) -> 
     """A stereo 300 Hz first track and a 5.1 1000 Hz second track, with no default mark."""
 
     source = tmp_path / "two_tracks.mkv"
-    _run([
-        "ffmpeg", "-v", "error", "-y",
-        "-f", "lavfi", "-i", "color=c=black:s=160x90:d=4:r=25",
-        "-f", "lavfi", "-i", "sine=f=300:d=4",
-        "-f", "lavfi", "-i", "sine=f=1000:d=4",
-        "-filter_complex",
-        "[1:a]aformat=channel_layouts=stereo[s];[2:a]aformat=channel_layouts=5.1[f]",
-        "-map", "0:v", "-map", "[s]", "-map", "[f]",
-        "-c:v", "libx264", "-c:a", "aac", str(source),
-    ])
+    _run(
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=black:s=160x90:d=4:r=25",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=f=300:d=4",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=f=1000:d=4",
+            "-filter_complex",
+            "[1:a]aformat=channel_layouts=stereo[s];[2:a]aformat=channel_layouts=5.1[f]",
+            "-map",
+            "0:v",
+            "-map",
+            "[s]",
+            "-map",
+            "[f]",
+            "-c:v",
+            "libx264",
+            "-c:a",
+            "aac",
+            str(source),
+        ]
+    )
     extracted = extract_audio(source, tmp_path, "two_tracks")
     assert _dominant_hz(extracted) == pytest.approx(300, abs=20)
     excerpt = extract_audio_excerpt(source, tmp_path, "two_tracks_excerpt", 500, 2500)
@@ -162,7 +232,22 @@ def test_two_audio_tracks_are_read_from_the_first_everywhere(tmp_path: Path) -> 
         command[command.index("-preset") + 1] = "ultrafast"
     _run(command)
     wav = tmp_path / "two_tracks_edit.wav"
-    _run(["ffmpeg", "-v", "error", "-y", "-i", str(edited), "-vn", "-ac", "1", "-ar", "16000", str(wav)])
+    _run(
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-y",
+            "-i",
+            str(edited),
+            "-vn",
+            "-ac",
+            "1",
+            "-ar",
+            "16000",
+            str(wav),
+        ]
+    )
     assert _dominant_hz(wav) == pytest.approx(300, abs=20)
 
 

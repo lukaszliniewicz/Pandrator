@@ -93,17 +93,13 @@ def test_allowlist_pins_existing_assets_with_immutable_sources():
     assert MODELS["mel_band_roformer"]["sha256"].startswith("2dd898ce")
     # Existing model pins are unchanged; HTDemucs has a separate immutable
     # model revision from the verified 0.9.0 runtime revision.
-    assert MODELS["bs_roformer"]["revision"] == (
-        "406756ee8e3b16e902ce40112986c1010775f888"
-    )
+    assert MODELS["bs_roformer"]["revision"] == ("406756ee8e3b16e902ce40112986c1010775f888")
     htdemucs = model_info("htdemucs_q8_0")
     assert htdemucs["id"] == "htdemucs_q8_0"
     assert htdemucs["family"] == htdemucs["cli_family"] == "htdemucs"
     assert htdemucs["cli_task"] == "sep"
     assert htdemucs["repo"] == "audio-cpp/audio.cpp-gguf"
-    assert htdemucs["revision"] == (
-        "351dbab8d8534675ee29440bb402e348b09e55e2"
-    )
+    assert htdemucs["revision"] == ("351dbab8d8534675ee29440bb402e348b09e55e2")
     assert htdemucs["url"] == (
         "https://huggingface.co/audio-cpp/audio.cpp-gguf/resolve/"
         "351dbab8d8534675ee29440bb402e348b09e55e2/"
@@ -114,9 +110,7 @@ def test_allowlist_pins_existing_assets_with_immutable_sources():
         "b0f532ac6e5f373aeb11fa0df73253251e133832d9c8b9942dc58f50bc5b4388"
     )
     dfn2 = MODELS["deepfilternet2"]
-    assert dfn2["sha256"] == (
-        "544740171cd81e55dcc7c5d1d889ec79df5808a75eb840a669a681f0d34b0626"
-    )
+    assert dfn2["sha256"] == ("544740171cd81e55dcc7c5d1d889ec79df5808a75eb840a669a681f0d34b0626")
     assert dfn2["size_bytes"] == 9368328
     assert "f2b4937306daa25f5c78520f3c626ed31495a37a" in dfn2["url"]
 
@@ -152,9 +146,7 @@ def test_unknown_model_is_rejected_without_network(settings):
     opener.assert_not_called()
 
 
-def test_availability_is_readonly_and_reports_the_runtime(
-    settings, workspace, monkeypatch
-):
+def test_availability_is_readonly_and_reports_the_runtime(settings, workspace, monkeypatch):
     opener = Mock(side_effect=AssertionError("status must not download"))
     monkeypatch.setattr("pandrator.logic.audio_cpp_assets.urlopen", opener)
     monkeypatch.setattr(
@@ -223,9 +215,7 @@ def test_oversize_download_is_rejected(settings, monkeypatch, host_model_acquisi
     entry, payload = probe_spec(size=16)
     monkeypatch.setitem(MODELS, "probe", entry)
     with pytest.raises(AudioAssetsError, match="expected size"):
-        ensure_model(
-            "probe", settings, opener=lambda *a, **k: FakeResponse(payload + b"extra")
-        )
+        ensure_model("probe", settings, opener=lambda *a, **k: FakeResponse(payload + b"extra"))
     assert not cache_path("probe", settings).exists()
 
 
@@ -258,7 +248,9 @@ def test_manager_asset_is_detected_and_reused_without_download(
     monkeypatch.setitem(MODELS, "probe", entry)
     managed = (
         workspace
-        / "Pandrator/services/audio_cpp" / slot / "models"
+        / "Pandrator/services/audio_cpp"
+        / slot
+        / "models"
         / entry["directory"]
         / entry["filename"]
     )

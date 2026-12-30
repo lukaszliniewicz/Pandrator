@@ -25,9 +25,7 @@ from .models import (
 
 def _standalone_regenerate(run: GenerationRun | None) -> TypeGuard[GenerationRun]:
     return (
-        run is not None
-        and run.operation == "regenerate"
-        and run.output_generation_run_id is None
+        run is not None and run.operation == "regenerate" and run.output_generation_run_id is None
     )
 
 
@@ -76,9 +74,7 @@ def finalize_generation_run(
             )
         elif operation == "regenerate" and _standalone_regenerate(
             output_run := (
-                run
-                if output_run_id == run_id
-                else session.get(GenerationRun, output_run_id)
+                run if output_run_id == run_id else session.get(GenerationRun, output_run_id)
             )
         ):
             # The output run is what a person assembles, so it is judged as its
@@ -149,8 +145,11 @@ def finalize_generation_run(
                 final_status = "canceled"
                 run.status = final_status
                 run.updated_at = utcnow()
-        elif (version_summary is not None and run.status == "failed"
-              and version_summary["generated_count"] == 0):
+        elif (
+            version_summary is not None
+            and run.status == "failed"
+            and version_summary["generated_count"] == 0
+        ):
             final_status = "failed"
         elif run.pause_requested or run.status in {"pausing", "pause_requested", "paused"}:
             final_status = "paused"
@@ -165,10 +164,10 @@ def finalize_generation_run(
             run.updated_at = utcnow()
             if held_for_repair:
                 _record_first_pass_status(session, run, final_status)
-        if (
-            (run.settings_snapshot_json or {}).get("missing_only")
-            and final_status in {"completed", "partial"}
-        ):
+        if (run.settings_snapshot_json or {}).get("missing_only") and final_status in {
+            "completed",
+            "partial",
+        }:
             _list_kept_takes(session, output_run_id, plan_revision_id)
         if output_run_id != run_id and final_status in {"completed", "partial"}:
             output_run = session.get(GenerationRun, output_run_id)
@@ -227,9 +226,7 @@ def _list_kept_takes(session: Any, run_id: str, plan_revision_id: str) -> None:
         session.execute(insert(generation_run_takes_table), list(listed.values()))
 
 
-def _record_first_pass_status(
-    session: Any, run: GenerationRun, final_status: str
-) -> None:
+def _record_first_pass_status(session: Any, run: GenerationRun, final_status: str) -> None:
     """Keep the finished first pass's status on the job that is still running.
 
     The optional pass runs inside the same job, after synthesis finished. If

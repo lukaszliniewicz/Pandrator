@@ -277,9 +277,7 @@ def register_session_lifecycle_routes(
                     active = db_session.scalar(
                         select(Job).where(
                             Job.session_id == existing.id,
-                            Job.status.in_(
-                                ("queued", "running", "cancel_requested")
-                            ),
+                            Job.status.in_(("queued", "running", "cancel_requested")),
                         )
                     )
                     if active is not None:
@@ -397,7 +395,11 @@ def register_session_lifecycle_routes(
                 record = get_session_record(db_session, access, session_id)
                 payload = _session_payload(record)
                 if services.auth.collaboration_enabled(db_session=db_session):
-                    payload.update(session_access_payloads(db_session, access, [session_id]).get(session_id, {}))
+                    payload.update(
+                        session_access_payloads(db_session, access, [session_id]).get(
+                            session_id, {}
+                        )
+                    )
                 payload["translation_project"] = session_project_memberships(
                     database, [session_id], db_session=db_session
                 ).get(session_id)

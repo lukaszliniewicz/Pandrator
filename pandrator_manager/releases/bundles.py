@@ -27,12 +27,7 @@ def release_cache_path(
     layout: WorkspaceLayout,
     artifact: ReleaseArtifact,
 ) -> Path:
-    target = (
-        layout.cache
-        / "releases"
-        / artifact.sha256
-        / artifact.filename
-    )
+    target = layout.cache / "releases" / artifact.sha256 / artifact.filename
     return layout.require_within(target, roots=(layout.cache,))
 
 
@@ -142,9 +137,7 @@ def active_manager_bundle(
         )
     except Exception:
         return None
-    if not active.is_dir() or not (
-        active / BUNDLE_METADATA_NAME
-    ).is_file():
+    if not active.is_dir() or not (active / BUNDLE_METADATA_NAME).is_file():
         return None
     try:
         return validate_release_bundle(

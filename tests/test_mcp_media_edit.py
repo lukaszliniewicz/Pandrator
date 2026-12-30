@@ -82,9 +82,7 @@ class _Application:
     def propose_media_edit(
         self, session_id, *, revision, instructions, model=None, idempotency_key
     ):
-        self.calls.append(
-            ("propose", (session_id, revision, instructions, model, idempotency_key))
-        )
+        self.calls.append(("propose", (session_id, revision, instructions, model, idempotency_key)))
         return {"id": "job-propose", "status": "queued", "progress": 0.0}
 
     def render_media_edit(self, session_id, *, revision, idempotency_key, subtitles_only=False):
@@ -104,9 +102,7 @@ class _Application:
 
 class MediaEditSchemaTests(unittest.TestCase):
     def test_media_edit_workflow_kind_is_allowed_in_session_and_parameter_filters(self):
-        self.assertEqual(
-            "media_edit", ListSessionsInput(workflow_kind="media_edit").workflow_kind
-        )
+        self.assertEqual("media_edit", ListSessionsInput(workflow_kind="media_edit").workflow_kind)
         self.assertEqual(
             "media_edit",
             CreateSessionInput(
@@ -320,9 +316,7 @@ class MediaEditClientTests(unittest.TestCase):
         )
 
         client.get_media_edit("session-1")
-        client.prepare_media_edit(
-            "session-1", force=True, idempotency_key="media:prepare:1"
-        )
+        client.prepare_media_edit("session-1", force=True, idempotency_key="media:prepare:1")
         client.update_media_edit(
             "session-1",
             expected_revision=1,
@@ -338,9 +332,7 @@ class MediaEditClientTests(unittest.TestCase):
             model="custom/provider-model",
             idempotency_key="media:propose:1",
         )
-        client.render_media_edit(
-            "session-1", revision=2, idempotency_key="media:render:1"
-        )
+        client.render_media_edit("session-1", revision=2, idempotency_key="media:render:1")
 
         calls = session.calls
         self.assertEqual(
@@ -381,7 +373,9 @@ class MediaEditClientTests(unittest.TestCase):
         client.render_media_edit(
             "session-1", revision=2, idempotency_key="media:subtitles:1", subtitles_only=True
         )
-        self.assertEqual({"revision": 2, "subtitles_only": True}, json.loads(session.calls[-1]["data"]))
+        self.assertEqual(
+            {"revision": 2, "subtitles_only": True}, json.loads(session.calls[-1]["data"])
+        )
 
     def test_client_boundary_methods_use_bounded_query_and_atomic_patch(self):
         session = FakeSession(
@@ -582,10 +576,16 @@ class MediaEditToolTests(unittest.TestCase):
         self.assertEqual("succeeded", completed.work.state)
         self.assertEqual(("wait", ("job-render", 17)), self.application.calls[-1])
         self.assertEqual({"artifact_id": "artifact-1"}, completed.result["result"])
-        render_media_edit(self.runtime, RenderMediaEditArguments(
-            session_id="session-1", revision=1, wait=False,
-            subtitles_only=True, idempotency_key="media:subtitles:2",
-        ))
+        render_media_edit(
+            self.runtime,
+            RenderMediaEditArguments(
+                session_id="session-1",
+                revision=1,
+                wait=False,
+                subtitles_only=True,
+                idempotency_key="media:subtitles:2",
+            ),
+        )
         self.assertTrue(self.application.subtitles_only)
 
     def test_boundary_tools_return_concise_reinspection_actions(self):

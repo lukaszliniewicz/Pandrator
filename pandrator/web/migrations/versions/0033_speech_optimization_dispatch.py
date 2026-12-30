@@ -42,9 +42,7 @@ def upgrade() -> None:
             ),
             sa.Column("source_content_hash", sa.String(length=128), nullable=False),
             sa.Column("source_format", sa.String(length=16), nullable=False),
-            sa.Column(
-                "language", sa.String(length=40), nullable=False, server_default="auto"
-            ),
+            sa.Column("language", sa.String(length=40), nullable=False, server_default="auto"),
             sa.Column("voice_language", sa.String(length=40), nullable=True),
             sa.Column("tts_service", sa.String(length=80), nullable=True),
             sa.Column("settings_json", sa.JSON(), nullable=False),
@@ -68,9 +66,7 @@ def upgrade() -> None:
                 sa.ForeignKey("document_revisions.id", ondelete="SET NULL"),
                 nullable=True,
             ),
-            sa.Column(
-                "status", sa.String(length=24), nullable=False, server_default="ready"
-            ),
+            sa.Column("status", sa.String(length=24), nullable=False, server_default="ready"),
             sa.Column("batch_count", sa.Integer(), nullable=False, server_default="0"),
             sa.Column(
                 "completed_batch_count",
@@ -125,17 +121,13 @@ def upgrade() -> None:
             sa.Column(
                 "dispatch_run_id",
                 sa.String(length=36),
-                sa.ForeignKey(
-                    "speech_optimization_dispatch_runs.id", ondelete="CASCADE"
-                ),
+                sa.ForeignKey("speech_optimization_dispatch_runs.id", ondelete="CASCADE"),
                 nullable=False,
             ),
             sa.Column("ordinal", sa.Integer(), nullable=False),
             sa.Column("input_json", sa.JSON(), nullable=False),
             sa.Column("input_hash", sa.String(length=64), nullable=False),
-            sa.Column(
-                "status", sa.String(length=24), nullable=False, server_default="ready"
-            ),
+            sa.Column("status", sa.String(length=24), nullable=False, server_default="ready"),
             sa.Column("lease_token", sa.String(length=160), nullable=True),
             sa.Column("claim_key", sa.String(length=200), nullable=True),
             sa.Column("lease_expires_at", sa.DateTime(timezone=True), nullable=True),

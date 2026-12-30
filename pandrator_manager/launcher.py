@@ -58,24 +58,24 @@ from .workspace_selection import (
 )
 
 __all__ = [
-    'LAUNCHER_METADATA_NAME',
-    'LAUNCHER_SCHEMA_VERSION',
-    'LauncherRuntime',
-    'LauncherWorkspaceResolution',
-    'MAXIMUM_LAUNCHER_BYTES',
-    'current_runtime_executable',
-    'deployment_endpoint',
-    'external_cleanup_runtime',
-    'install_stable_launcher',
-    'installed_launcher',
-    'launcher_filename',
-    'launcher_metadata_path',
-    'main',
-    'native_manager_installation',
-    'resolve_launcher_workspace',
-    'runtime_command',
-    'stable_launcher_path',
-    'stage_cleanup_launcher',
+    "LAUNCHER_METADATA_NAME",
+    "LAUNCHER_SCHEMA_VERSION",
+    "LauncherRuntime",
+    "LauncherWorkspaceResolution",
+    "MAXIMUM_LAUNCHER_BYTES",
+    "current_runtime_executable",
+    "deployment_endpoint",
+    "external_cleanup_runtime",
+    "install_stable_launcher",
+    "installed_launcher",
+    "launcher_filename",
+    "launcher_metadata_path",
+    "main",
+    "native_manager_installation",
+    "resolve_launcher_workspace",
+    "runtime_command",
+    "stable_launcher_path",
+    "stage_cleanup_launcher",
 ]
 
 
@@ -177,10 +177,7 @@ def deployment_endpoint(
     except ValueError as error:
         raise ValueError("Remote URL contains an invalid port.") from error
     if parsed.scheme == "http" and not allow_insecure_private_network:
-        raise ValueError(
-            "An http:// remote URL requires "
-            "--allow-insecure-private-network."
-        )
+        raise ValueError("An http:// remote URL requires --allow-insecure-private-network.")
     if parsed.scheme == "http":
         external_port = external_port or 80
         internal_port = configured_port or external_port
@@ -217,8 +214,10 @@ def _installed_launcher_workspace(
     if executable is None and not bool(getattr(sys, "frozen", False)):
         return None
     selected = (
-        executable if executable is not None else current_runtime_executable()
-    ).expanduser().resolve(strict=False)
+        (executable if executable is not None else current_runtime_executable())
+        .expanduser()
+        .resolve(strict=False)
+    )
     if (
         selected.name.casefold() != launcher_filename().casefold()
         or selected.parent.name.casefold() != "bin"
@@ -229,10 +228,7 @@ def _installed_launcher_workspace(
     try:
         layout = WorkspaceLayout.from_value(workspace)
         installed = installed_launcher(layout)
-        if (
-            installed is not None
-            and installed.executable.resolve(strict=False) == selected
-        ):
+        if installed is not None and installed.executable.resolve(strict=False) == selected:
             return layout.workspace
     except (ManagerError, OSError):
         return None
@@ -302,12 +298,7 @@ def resolve_launcher_workspace(
 
     should_select = command == "setup" and (
         choose_workspace
-        or (
-            allow_selection
-            and candidates is None
-            and installed is None
-            and remembered is None
-        )
+        or (allow_selection and candidates is None and installed is None and remembered is None)
     )
     if should_select:
         initial = (
@@ -638,8 +629,7 @@ def _hand_over_to_installed_launcher(
         "recovery_url": None,
         "browser_opened": False,
         "workspace_source": resolution.source,
-        "workspace_remembered": resolution.source
-        in {"remembered", "installed_launcher"},
+        "workspace_remembered": resolution.source in {"remembered", "installed_launcher"},
         "workspace_settings": None,
         "warnings": warnings,
     }
@@ -695,8 +685,7 @@ def _open_pandrator(
             "recovery_url": url if target == "manager" and not opened else None,
             "browser_opened": opened,
             "workspace_source": resolution.source,
-            "workspace_remembered": resolution.source
-            in {"remembered", "installed_launcher"},
+            "workspace_remembered": resolution.source in {"remembered", "installed_launcher"},
             "workspace_settings": None,
             "warnings": warnings,
         },
@@ -834,9 +823,7 @@ def _run_launcher_command(
                     configured_port=args.manager_port,
                     default_port=8098,
                     trusted_proxy_hops=args.trusted_proxy_hops,
-                    allow_insecure_private_network=(
-                        args.allow_insecure_private_network
-                    ),
+                    allow_insecure_private_network=(args.allow_insecure_private_network),
                 ),
                 application=deployment_endpoint(
                     args.remote_pandrator_url,
@@ -845,9 +832,7 @@ def _run_launcher_command(
                     configured_port=args.pandrator_port,
                     default_port=8097,
                     trusted_proxy_hops=args.trusted_proxy_hops,
-                    allow_insecure_private_network=(
-                        args.allow_insecure_private_network
-                    ),
+                    allow_insecure_private_network=(args.allow_insecure_private_network),
                 ),
             )
             from .tray import desktop_session_available
@@ -857,19 +842,14 @@ def _run_launcher_command(
             if desktop_session_available():
                 tray_stopped, tray_reason = stop_tray_background(layout)
                 if tray_reason:
-                    warnings.append(
-                        f"The desktop tray could not be stopped: {tray_reason}"
-                    )
+                    warnings.append(f"The desktop tray could not be stopped: {tray_reason}")
             installed = install_stable_launcher(layout)
             try:
                 from .desktop_entry import install_desktop_entry
 
                 install_desktop_entry(layout, installed.executable)
             except (OSError, RuntimeError, ValueError) as error:
-                warnings.append(
-                    "The application menu entry could not be created: "
-                    f"{error}"
-                )
+                warnings.append(f"The application menu entry could not be created: {error}")
             save_network_configuration(
                 layout,
                 configured_network,
@@ -894,13 +874,8 @@ def _run_launcher_command(
                         first_installation=first_installation,
                     )
                 except (OSError, RuntimeError, ValueError) as error:
-                    warnings.append(
-                        "The login start setting could not be applied: "
-                        f"{error}"
-                    )
-            left_running = ManagerClient.stop_older(
-                layout.workspace, than=__version__
-            )
+                    warnings.append(f"The login start setting could not be applied: {error}")
+            left_running = ManagerClient.stop_older(layout.workspace, than=__version__)
             if left_running:
                 warnings.append(left_running)
         if args.command == "open" and not layout.database.is_file():
@@ -927,22 +902,12 @@ def _run_launcher_command(
                 warnings=warnings,
                 result_file=result_file,
             )
-        should_prepare_recovery = (
-            args.command == "setup" or bool(args.open_recovery)
-        )
+        should_prepare_recovery = args.command == "setup" or bool(args.open_recovery)
         should_open_browser = (
-            not args.no_open
-            if args.command == "setup"
-            else bool(args.open_recovery)
+            not args.no_open if args.command == "setup" else bool(args.open_recovery)
         )
-        recovery_url = (
-            client.recovery_url() if should_prepare_recovery else None
-        )
-        opened = (
-            open_desktop_url(recovery_url)
-            if recovery_url and should_open_browser
-            else False
-        )
+        recovery_url = client.recovery_url() if should_prepare_recovery else None
+        opened = open_desktop_url(recovery_url) if recovery_url and should_open_browser else False
         if getattr(sys, "frozen", False) and should_open_browser:
             from .tray import launch_tray_background
 
@@ -956,9 +921,7 @@ def _run_launcher_command(
             tray_started, tray_reason = launch_tray_background(layout)
             tray_restart_attempted = True
             if tray_reason:
-                warnings.append(
-                    f"The desktop tray did not start again: {tray_reason}"
-                )
+                warnings.append(f"The desktop tray did not start again: {tray_reason}")
         _emit_launcher_result(
             {
                 "status": "ready",
@@ -980,9 +943,7 @@ def _run_launcher_command(
                     settings_path is not None
                     or resolution.source in {"remembered", "installed_launcher"}
                 ),
-                "workspace_settings": (
-                    str(settings_path) if settings_path is not None else None
-                ),
+                "workspace_settings": (str(settings_path) if settings_path is not None else None),
                 "warnings": warnings,
             },
             result_file=result_file,

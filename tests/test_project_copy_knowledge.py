@@ -132,12 +132,24 @@ def test_capture_saves_current_ledgers_for_every_language_without_creating_rows(
     case = copy_case
     session_ids = [case.source.id, *(branch["session_id"] for branch in case.branches)]
     payloads = [
-        {"evidence": [{"url": "https://research.invalid/source", "quote": "Saved quote"}],
-         "warnings": [" Keep  this warning "], "summary": " Research   summary ",
-         "custom": {"note": "extra field"}},
-        {"entries": [{"source": "  source phrase ", "target": "  target phrase ",
-                       "locked": True, "status": "disabled", "note": "keep exact"}],
-         "conflicts": [{"term": "source phrase", "candidates": ["a", "b"]}]},
+        {
+            "evidence": [{"url": "https://research.invalid/source", "quote": "Saved quote"}],
+            "warnings": [" Keep  this warning "],
+            "summary": " Research   summary ",
+            "custom": {"note": "extra field"},
+        },
+        {
+            "entries": [
+                {
+                    "source": "  source phrase ",
+                    "target": "  target phrase ",
+                    "locked": True,
+                    "status": "disabled",
+                    "note": "keep exact",
+                }
+            ],
+            "conflicts": [{"term": "source phrase", "candidates": ["a", "b"]}],
+        },
     ]
     ids = []
     for index, session_id in enumerate(session_ids):
@@ -234,9 +246,7 @@ def test_unknown_ledger_kind_is_blocked_counted_and_body_is_not_captured(copy_ca
     assert secret_body not in snapshot.state_json
 
     with case.database.immediate_session() as session:
-        unknown = session.scalar(
-            select(m.KnowledgeLedger).where(m.KnowledgeLedger.kind == "terms")
-        )
+        unknown = session.scalar(select(m.KnowledgeLedger).where(m.KnowledgeLedger.kind == "terms"))
         session.delete(unknown)
     _insert_ledger(
         case,
@@ -272,7 +282,11 @@ def test_known_ledger_cap_fails_after_count_and_before_payload_select(copy_case)
 
     def observe(_conn, _cursor, statement, _parameters, _context, _executemany):
         normalized = statement.lower()
-        if "select" in normalized and "knowledge_ledgers" in normalized and "payload_json" in normalized:
+        if (
+            "select" in normalized
+            and "knowledge_ledgers" in normalized
+            and "payload_json" in normalized
+        ):
             selected_payloads.append(statement)
 
     event.listen(case.database.engine, "before_cursor_execute", observe)
@@ -341,9 +355,7 @@ def test_real_worker_copies_scoped_ledgers_and_copy_edits_are_independent(job_ca
                                     "api_key": private_secret,
                                 }
                             ],
-                            "conflicts": [
-                                {"term": "source phrase", "candidates": ["one", "two"]}
-                            ],
+                            "conflicts": [{"term": "source phrase", "candidates": ["one", "two"]}],
                             "source_path": private_path,
                             "generation_run_id": new_id(),
                         },
@@ -383,9 +395,7 @@ def test_real_worker_copies_scoped_ledgers_and_copy_edits_are_independent(job_ca
         target_id = copy_identity(admitted["id"], "knowledge_ledgers", item["id"])
         copied = copied_by_id[target_id]
         assert target_id != item["id"]
-        assert copied["session_id"] == copy_identity(
-            admitted["id"], "sessions", item["session_id"]
-        )
+        assert copied["session_id"] == copy_identity(admitted["id"], "sessions", item["session_id"])
         assert copied["kind"] == item["kind"]
         assert copied["source_language"] == source_row["source_language"]
         assert copied["target_language"] == source_row["target_language"]
@@ -413,14 +423,10 @@ def test_real_worker_copies_scoped_ledgers_and_copy_edits_are_independent(job_ca
             assert entry["target"] == "  target phrase "
             assert entry["locked"] is True and entry["status"] == "disabled"
             assert entry["note"].startswith("Human UUID ")
-            assert payload["conflicts"] == [
-                {"term": "source phrase", "candidates": ["one", "two"]}
-            ]
+            assert payload["conflicts"] == [{"term": "source phrase", "candidates": ["one", "two"]}]
 
     glossary_source_id = next(item["id"] for item in source_rows if item["kind"] == "glossary")
-    glossary_target_id = copy_identity(
-        admitted["id"], "knowledge_ledgers", glossary_source_id
-    )
+    glossary_target_id = copy_identity(admitted["id"], "knowledge_ledgers", glossary_source_id)
     changed_payload = {
         **copied_by_id[glossary_target_id]["payload_json"],
         "entries": [
@@ -447,9 +453,7 @@ def test_forged_ledger_scopes_are_rejected_before_any_publication(publication_ca
         "malformed_payload",
     ):
         state = json.loads(snapshot.state_json)
-        row = next(
-            item for item in state["rows"]["knowledge_ledgers"] if item["id"] == original_id
-        )
+        row = next(item for item in state["rows"]["knowledge_ledgers"] if item["id"] == original_id)
         if mutation == "duplicate_scope":
             duplicate = dict(row)
             duplicate["id"] = new_id()
@@ -473,10 +477,13 @@ def test_forged_ledger_scopes_are_rejected_before_any_publication(publication_ca
         assert str(failure) == _COPY_ERROR
         with case.database.snapshot_session() as session:
             assert session.get(m.KnowledgeLedger, original_id) is not None
-            assert session.get(
-                m.KnowledgeLedger,
-                copy_identity(case.copy_id, "knowledge_ledgers", original_id),
-            ) is None
+            assert (
+                session.get(
+                    m.KnowledgeLedger,
+                    copy_identity(case.copy_id, "knowledge_ledgers", original_id),
+                )
+                is None
+            )
 
 
 def test_caller_rollback_removes_published_ledger_and_graph(publication_case):
@@ -543,9 +550,7 @@ def test_current_snapshot_round_trips_attribution(publication_case):
     snapshot = _capture_publication(case)
     state = json.loads(snapshot.state_json)
     assert state["schema_version"] == COPY_STATE_VERSION == 17
-    stored = next(
-        row for row in state["rows"]["document_revisions"] if row["id"] == revision_id
-    )
+    stored = next(row for row in state["rows"]["document_revisions"] if row["id"] == revision_id)
     assert stored["attribution_json"] == attribution
 
     digest, encoded = copy_jobs._encode_snapshot(snapshot)
@@ -555,12 +560,6 @@ def test_current_snapshot_round_trips_attribution(publication_case):
         row for row in working_rows["document_revisions"] if row["id"] == revision_id
     )
     assert round_tripped["attribution_json"] == attribution
-
-
-
-
-
-
 
 
 def test_durable_codec_rejects_unsupported_or_boolean_state_versions(publication_case):
@@ -577,5 +576,3 @@ def test_durable_codec_rejects_unsupported_or_boolean_state_versions(publication
             copy_jobs._decode_snapshot(encoded, digest)
 
         assert failure.value.code == "copy_input_invalid"
-
-

@@ -23,9 +23,11 @@ from pandrator_mcp.tools.sessions import get_workflow
 class TransportTests(unittest.IsolatedAsyncioTestCase):
     async def test_passage_edits_and_evidence_detail_use_native_validated_schemas(self):
         with tempfile.TemporaryDirectory() as directory:
-            runtime = build_runtime(McpSettings(
-                target_name="missing", configuration_path=Path(directory) / "missing.json"
-            ))
+            runtime = build_runtime(
+                McpSettings(
+                    target_name="missing", configuration_path=Path(directory) / "missing.json"
+                )
+            )
             async with Client(build_server(runtime), mode="auto", raise_exceptions=False) as client:
                 tools = {tool.name: tool for tool in (await client.list_tools()).tools}
                 preview_schema = tools["pandrator_preview_subtitle_passages"].input_schema
@@ -37,13 +39,19 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIn("starts_new_turn", json.dumps(patch_schema))
                 self.assertEqual("summary", evidence_schema["properties"]["detail"]["default"])
                 arguments = {
-                    "session_id": "s", "source_artifact_id": "a", "expected_source_hash": "h",
-                    "expected_revision": 3, "expected_composition_hash": "c",
+                    "session_id": "s",
+                    "source_artifact_id": "a",
+                    "expected_source_hash": "h",
+                    "expected_revision": 3,
+                    "expected_composition_hash": "c",
                     "passages": [{"id": "p", "starts_new_turn": True}],
-                    "idempotency_key": "native-passage-1", "dry_run": True,
+                    "idempotency_key": "native-passage-1",
+                    "dry_run": True,
                 }
-                with patch("pandrator_mcp.registrations.subtitle_passages.patch_subtitle_passages",
-                           return_value=ToolOutcome(result={"validated": True})) as handler:
+                with patch(
+                    "pandrator_mcp.registrations.subtitle_passages.patch_subtitle_passages",
+                    return_value=ToolOutcome(result={"validated": True}),
+                ) as handler:
                     result = await client.call_tool("pandrator_patch_subtitle_passages", arguments)
                     self.assertFalse(result.is_error)
                     self.assertTrue(result.structured_content["result"]["validated"])
@@ -54,22 +62,38 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
                         {**arguments, "dry_run": "true"},
                         {**arguments, "passages": [{"id": "p", "turn_id": "invented"}]},
                     ):
-                        failure = await client.call_tool("pandrator_patch_subtitle_passages", invalid)
+                        failure = await client.call_tool(
+                            "pandrator_patch_subtitle_passages", invalid
+                        )
                         self.assertTrue(failure.is_error)
                     self.assertEqual(1, handler.call_count)
-                with patch("pandrator_mcp.registrations.subtitle_passages.preview_subtitle_passages",
-                           return_value={"passages": []}) as handler:
-                    result = await client.call_tool("pandrator_preview_subtitle_passages", {
-                        "session_id": "s", "artifact_id": "a", "query": "Name", "limit": 1,
-                    })
+                with patch(
+                    "pandrator_mcp.registrations.subtitle_passages.preview_subtitle_passages",
+                    return_value={"passages": []},
+                ) as handler:
+                    result = await client.call_tool(
+                        "pandrator_preview_subtitle_passages",
+                        {
+                            "session_id": "s",
+                            "artifact_id": "a",
+                            "query": "Name",
+                            "limit": 1,
+                        },
+                    )
                     self.assertFalse(result.is_error)
                     self.assertEqual("Name", handler.call_args.args[1].query)
-                with patch("pandrator_mcp.server.get_subtitle_evidence",
-                           return_value=ToolOutcome(result={"candidates": []})) as handler:
+                with patch(
+                    "pandrator_mcp.server.get_subtitle_evidence",
+                    return_value=ToolOutcome(result={"candidates": []}),
+                ) as handler:
                     for detail in ("summary", "full"):
-                        result = await client.call_tool("pandrator_get_subtitle_evidence", {
-                            "evidence_id": "e", "detail": detail,
-                        })
+                        result = await client.call_tool(
+                            "pandrator_get_subtitle_evidence",
+                            {
+                                "evidence_id": "e",
+                                "detail": detail,
+                            },
+                        )
                         self.assertFalse(result.is_error)
                         self.assertEqual(detail, handler.call_args.args[1].detail)
 
@@ -78,20 +102,34 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
         runtime = SimpleNamespace(require_application=lambda: application)
         with patch.object(application, "_request_json", return_value={"stages": []}) as request:
             get_workflow(runtime, GetWorkflowInput(session_id="s"))
-        request.assert_called_once_with("/api/v1/sessions/s/workflow", parameters={"view": "summary"})
+        request.assert_called_once_with(
+            "/api/v1/sessions/s/workflow", parameters={"view": "summary"}
+        )
 
     async def test_structured_response_preserves_data_and_shortens_text(self):
         with tempfile.TemporaryDirectory() as directory:
-            runtime = build_runtime(McpSettings(target_name="missing", configuration_path=Path(directory) / "missing.json"))
+            runtime = build_runtime(
+                McpSettings(
+                    target_name="missing", configuration_path=Path(directory) / "missing.json"
+                )
+            )
             data = {"session_id": "s", "rows": [{"text": "Full text remains intact. " * 100}]}
             with patch("pandrator_mcp.server.get_workflow", return_value=data):
-                async with Client(build_server(runtime), mode="auto", raise_exceptions=True) as client:
+                async with Client(
+                    build_server(runtime), mode="auto", raise_exceptions=True
+                ) as client:
                     standard = await client.call_tool("pandrator_get_workflow", {"session_id": "s"})
-                    compact = await client.call_tool("pandrator_get_workflow", {"session_id": "s", "response_mode": "structured"})
+                    compact = await client.call_tool(
+                        "pandrator_get_workflow", {"session_id": "s", "response_mode": "structured"}
+                    )
                     self.assertEqual(data, standard.structured_content["result"])
                     self.assertEqual(data, compact.structured_content["result"])
-                    self.assertLess(len(compact.content[0].text), len(standard.content[0].text) // 5)
-                    self.assertEqual("structuredContent", json.loads(compact.content[0].text)["data"])
+                    self.assertLess(
+                        len(compact.content[0].text), len(standard.content[0].text) // 5
+                    )
+                    self.assertEqual(
+                        "structuredContent", json.loads(compact.content[0].text)["data"]
+                    )
 
     async def test_routine_catalogue_and_work_tools_use_standard_or_compact_envelopes(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -170,7 +208,11 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_nested_capsule_fields_are_discoverable_and_invalid_input_has_path(self):
         with tempfile.TemporaryDirectory() as directory:
-            runtime = build_runtime(McpSettings(target_name="missing", configuration_path=Path(directory) / "missing.json"))
+            runtime = build_runtime(
+                McpSettings(
+                    target_name="missing", configuration_path=Path(directory) / "missing.json"
+                )
+            )
             async with Client(build_server(runtime), mode="auto", raise_exceptions=False) as client:
                 tools = {tool.name: tool for tool in (await client.list_tools()).tools}
                 schema = tools["pandrator_create_dispatch_run"].input_schema
@@ -178,22 +220,39 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
                 serialized = json.dumps(schema)
                 self.assertIn('"overview"', serialized)
                 self.assertIn('"style_rules"', serialized)
-                failure = await client.call_tool("pandrator_select_workflow_input", {
-                    "session_id": "s", "consumer": "translation", "role": "translation", "artifact_id": "a",
-                    "expected_outcome_revision": 0, "expected_selection_revision": 0,
-                    "idempotency_key": "input-invalid-1",
-                })
+                failure = await client.call_tool(
+                    "pandrator_select_workflow_input",
+                    {
+                        "session_id": "s",
+                        "consumer": "translation",
+                        "role": "translation",
+                        "artifact_id": "a",
+                        "expected_outcome_revision": 0,
+                        "expected_selection_revision": 0,
+                        "idempotency_key": "input-invalid-1",
+                    },
+                )
                 self.assertTrue(failure.is_error)
                 text = failure.content[0].text
-                details, _ = json.JSONDecoder().raw_decode(text[text.index("{"):])
+                details, _ = json.JSONDecoder().raw_decode(text[text.index("{") :])
                 self.assertEqual("validation_error", details["code"])
                 self.assertIn("loc", details["details"]["errors"][0])
 
 
 def test_media_edit_summary_is_bounded_and_full_is_unchanged():
-    data = {"ready": True, "plan": {"revision": 3, "cues": [{"text": "sentinel"}] * 1000,
-            "evidence": ["private"] * 1000, "instructions": "long", "keep_ranges": [{"start_ms": 10, "end_ms": 90}]}}
-    runtime = SimpleNamespace(require_application=lambda: SimpleNamespace(get_media_edit=lambda _: data))
+    data = {
+        "ready": True,
+        "plan": {
+            "revision": 3,
+            "cues": [{"text": "sentinel"}] * 1000,
+            "evidence": ["private"] * 1000,
+            "instructions": "long",
+            "keep_ranges": [{"start_ms": 10, "end_ms": 90}],
+        },
+    }
+    runtime = SimpleNamespace(
+        require_application=lambda: SimpleNamespace(get_media_edit=lambda _: data)
+    )
     summary = get_media_edit(runtime, GetMediaEditArguments(session_id="s"))
     assert summary["ready"] is True
     assert summary["plan"]["cue_count"] == 1000

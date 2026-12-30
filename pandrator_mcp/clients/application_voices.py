@@ -479,9 +479,7 @@ class ApplicationVoiceMethods(ApplicationRequests):
         }
         if not parameters:
             return self._request_json("/api/v1/voice-collections")
-        return self._request_json(
-            "/api/v1/voice-collections", parameters=parameters
-        )
+        return self._request_json("/api/v1/voice-collections", parameters=parameters)
 
     def create_voice_collection(
         self,
@@ -592,7 +590,8 @@ class ApplicationVoiceMethods(ApplicationRequests):
         if view == "full":
             parameters["include_profiles"] = "false"
             return self._request_json(
-                "/api/v1/services/tts", parameters=parameters,
+                "/api/v1/services/tts",
+                parameters=parameters,
             )
         return self._request_json("/api/v1/services/tts", parameters=parameters)
 
@@ -657,9 +656,7 @@ class ApplicationVoiceMethods(ApplicationRequests):
     def list_providers(self, *, workspace_id: str | None = None) -> dict[str, Any]:
         if workspace_id is None:
             return self._request_json("/api/v1/providers")
-        return self._request_json(
-            "/api/v1/providers", parameters={"workspace_id": workspace_id}
-        )
+        return self._request_json("/api/v1/providers", parameters={"workspace_id": workspace_id})
 
     def list_voices(
         self,

@@ -214,9 +214,13 @@ def register_account_routes(app: Any, context: RouteContext) -> None:
             with services.database.immediate_session() as session:
                 account_actor, transport, principal = authorize_admin(session)
                 initial_id = initial_user_id(session)
-                if not installation_mode_in_session(session).enabled and user_id == initial_id and (
-                    ("role" in payload.model_fields_set and payload.role != "administrator")
-                    or payload.is_active is False
+                if (
+                    not installation_mode_in_session(session).enabled
+                    and user_id == initial_id
+                    and (
+                        ("role" in payload.model_fields_set and payload.role != "administrator")
+                        or payload.is_active is False
+                    )
                 ):
                     raise AccountCommandError(
                         "initial_administrator_required",

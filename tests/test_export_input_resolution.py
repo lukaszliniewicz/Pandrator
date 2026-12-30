@@ -172,9 +172,13 @@ class ExportInputResolutionTests(unittest.TestCase):
         self.assertEqual(original_path.read_bytes(), output_path.read_bytes())
         self.assertNotEqual(replacement_path.read_bytes(), output_path.read_bytes())
         with self.database.session() as session:
-            parents = set(session.scalars(select(ArtifactEdge.parent_artifact_id).where(
-                ArtifactEdge.child_artifact_id == exported.id
-            )))
+            parents = set(
+                session.scalars(
+                    select(ArtifactEdge.parent_artifact_id).where(
+                        ArtifactEdge.child_artifact_id == exported.id
+                    )
+                )
+            )
         self.assertEqual({original.id}, parents)
 
     def test_preserve_export_ignores_irrelevant_generation_run_id(self):
@@ -236,9 +240,12 @@ class ExportInputResolutionTests(unittest.TestCase):
         probe.assert_not_called()
         self.assertFalse((self.session_dir / "exports").exists())
         with self.database.session() as session:
-            self.assertEqual(0, session.scalar(
-                select(func.count()).select_from(Artifact).where(Artifact.kind == "export")
-            ))
+            self.assertEqual(
+                0,
+                session.scalar(
+                    select(func.count()).select_from(Artifact).where(Artifact.kind == "export")
+                ),
+            )
 
     def test_worker_rejects_missing_pinned_source_before_output(self):
         self.attach_audio("original.wav", 100)
@@ -320,8 +327,7 @@ class ExportInputResolutionTests(unittest.TestCase):
         self.prepare_audiobook()
         with self.database.session() as session:
             artifact = session.scalar(
-                select(Artifact)
-                .where(
+                select(Artifact).where(
                     Artifact.session_id == self.session.id,
                     Artifact.role == "assembled_audio",
                 )
@@ -340,12 +346,8 @@ class ExportInputResolutionTests(unittest.TestCase):
         from pandrator.web.export_inputs import resolve_export_inputs
 
         inputs = resolve_export_inputs(self.handlers, payload)
-        self.assertEqual(
-            1, len(inputs.assembled_audio_candidates)
-        )
-        self.assertTrue(
-            inputs.assembled_audio_candidates[0].relative_path.endswith(".m4b")
-        )
+        self.assertEqual(1, len(inputs.assembled_audio_candidates))
+        self.assertTrue(inputs.assembled_audio_candidates[0].relative_path.endswith(".m4b"))
 
     def test_unpinned_audiobook_export_rejects_ambiguous_assemblies(self):
         self.prepare_audiobook()
@@ -511,9 +513,7 @@ class ExportInputResolutionTests(unittest.TestCase):
                     plan_revision_id=revision_id,
                     sequence_number=run_number,
                     status=run_status,
-                    audio_version_json=(
-                        {"version": 1, "kind": "recast"} if recast else None
-                    ),
+                    audio_version_json=({"version": 1, "kind": "recast"} if recast else None),
                 )
                 session.add(run)
                 session.flush()
@@ -534,9 +534,7 @@ class ExportInputResolutionTests(unittest.TestCase):
             return artifact, assembly.id, run_id, path
 
     def new_audiobook_session(self, title):
-        self.session = SessionService(self.database).create(
-            title, workflow_kind="audiobook"
-        )
+        self.session = SessionService(self.database).create(title, workflow_kind="audiobook")
         self.session_dir = self.paths.sessions / self.session.storage_key
         self.session_dir.mkdir()
 
@@ -555,12 +553,8 @@ class ExportInputResolutionTests(unittest.TestCase):
                 self.new_audiobook_session(f"Active among older {older_first}")
                 revisions = self.add_plan_with_revisions()
                 specs = [("older", revisions[0], 5, 1), ("active", revisions[1], 9, 2)]
-                for name, revision, minutes, number in (
-                    specs if older_first else reversed(specs)
-                ):
-                    made = self.add_assembly(
-                        name, revision, minutes=minutes, run_number=number
-                    )
+                for name, revision, minutes, number in specs if older_first else reversed(specs):
+                    made = self.add_assembly(name, revision, minutes=minutes, run_number=number)
                     if name == "active":
                         active = made
                 description = self.describe()
@@ -619,14 +613,14 @@ class ExportInputResolutionTests(unittest.TestCase):
                     [item["artifact_id"] for item in description["candidates"]],
                 )
                 with self.assertRaises(ValueError) as refused:
-                    self.handlers.export(
-                        self.unpinned_payload(), mock.Mock(), threading.Event()
-                    )
+                    self.handlers.export(self.unpinned_payload(), mock.Mock(), threading.Event())
                 message = str(refused.exception)
-                self.assertTrue(message.startswith(
-                    "Multiple assembled audio versions are available. Select a "
-                    "completed audio version and export again."
-                ))
+                self.assertTrue(
+                    message.startswith(
+                        "Multiple assembled audio versions are available. Select a "
+                        "completed audio version and export again."
+                    )
+                )
                 for item in description["candidates"]:
                     self.assertIn(item["generation_run_id"], message)
                     self.assertIn(item["assembled_at"], message)
@@ -657,16 +651,14 @@ class ExportInputResolutionTests(unittest.TestCase):
             self.assertIn(f"({item['generation_run_id']})", message)
         for item in candidates[MESSAGE_CANDIDATE_LIMIT:]:
             self.assertNotIn(f"({item['generation_run_id']})", message)
-        self.assertTrue(message.endswith(
-            "; and 2 more, which the export plan and the Output page list."
-        ))
+        self.assertTrue(
+            message.endswith("; and 2 more, which the export plan and the Output page list.")
+        )
         self.assertNotIn("more", ambiguous_versions_message(candidates[:2]))
 
     def test_export_audio_reports_no_assembly(self):
         self.new_audiobook_session("Empty")
-        self.assertEqual(
-            {"status": "none", "version": None, "candidates": []}, self.describe()
-        )
+        self.assertEqual({"status": "none", "version": None, "candidates": []}, self.describe())
 
     def test_export_audio_names_legacy_audio_the_export_falls_back_to(self):
         # With no assembly, the audiobook export uses current audiobook_audio
@@ -686,9 +678,7 @@ class ExportInputResolutionTests(unittest.TestCase):
         self.assertIsNone(described["version"]["generation_run_id"])
         self.assertEqual([], described["candidates"])
         # A voiceover session's export falls back to dubbing_audio, not this.
-        self.session = SessionService(self.database).create(
-            "Other kind", workflow_kind="voiceover"
-        )
+        self.session = SessionService(self.database).create("Other kind", workflow_kind="voiceover")
         self.assertEqual("none", self.describe()["status"])
 
     def test_candidate_without_a_run_is_listed_as_no_run(self):
@@ -717,18 +707,14 @@ class ExportInputResolutionTests(unittest.TestCase):
         # The rule counts only the stored revision, so nothing is singled out.
         self.assertEqual("ambiguous", description["status"])
         candidate = next(
-            item
-            for item in description["candidates"]
-            if item["artifact_id"] == unstored[0].id
+            item for item in description["candidates"] if item["artifact_id"] == unstored[0].id
         )
         # The run still fills the revision it belongs to, but it is not "active".
         self.assertEqual(revisions[1], candidate["plan_revision_id"])
         self.assertEqual(2, candidate["plan_revision_number"])
         self.assertFalse(candidate["active_revision"])
 
-    def finalize_regenerate_into(
-        self, revision_id, output_run_id, *, run_number, declined=0
-    ):
+    def finalize_regenerate_into(self, revision_id, output_run_id, *, run_number, declined=0):
         """Run a regenerate into another run and settle it as 0.16 does.
 
         ``finalize_generation_run`` writes the regenerate's result onto the
@@ -764,9 +750,7 @@ class ExportInputResolutionTests(unittest.TestCase):
         self.new_audiobook_session("Partial output run")
         revisions = self.add_plan_with_revisions()
         made = self.add_assembly("output", revisions[1], minutes=5, run_number=3)
-        first, first_status = self.finalize_regenerate_into(
-            revisions[1], made[2], run_number=4
-        )
+        first, first_status = self.finalize_regenerate_into(revisions[1], made[2], run_number=4)
         self.assertEqual("completed", first_status)
         version = self.describe()["version"]
         self.assertEqual(made[2], version["generation_run_id"])
@@ -791,9 +775,7 @@ class ExportInputResolutionTests(unittest.TestCase):
         self.assertIsNone(version["audio_version_side"])
         # Export still accepts a no-run export of that assembly; only a named
         # run is refused.
-        result = self.handlers.export(
-            self.unpinned_payload(), mock.Mock(), threading.Event()
-        )
+        result = self.handlers.export(self.unpinned_payload(), mock.Mock(), threading.Event())
         _exported, output = self.artifacts.resolve(result["artifact_ids"][0])
         self.assertEqual(made[3].read_bytes(), output.read_bytes())
 
@@ -827,19 +809,18 @@ class ExportInputResolutionTests(unittest.TestCase):
         description = self.describe()
         self.assertEqual("ambiguous", description["status"])
         flags = {
-            item["generation_run_id"]: item["run_exportable"]
-            for item in description["candidates"]
+            item["generation_run_id"]: item["run_exportable"] for item in description["candidates"]
         }
         self.assertEqual({partial[2]: False, done[2]: True, canceled[2]: False}, flags)
         with self.assertRaises(ValueError) as refused:
-            self.handlers.export(
-                self.unpinned_payload(), mock.Mock(), threading.Event()
-            )
+            self.handlers.export(self.unpinned_payload(), mock.Mock(), threading.Event())
         message = str(refused.exception)
-        self.assertTrue(message.startswith(
-            "Multiple assembled audio versions are available. Select a "
-            "completed audio version and export again."
-        ))
+        self.assertTrue(
+            message.startswith(
+                "Multiple assembled audio versions are available. Select a "
+                "completed audio version and export again."
+            )
+        )
         self.assertRegex(
             message,
             rf"run 1 \({partial[2]}\), partial, cannot be chosen until the run is completed, assembled",
@@ -869,8 +850,7 @@ class ExportInputResolutionTests(unittest.TestCase):
         description = self.describe()
         self.assertEqual("ambiguous", description["status"])
         sides = {
-            item["artifact_id"]: item["audio_version_side"]
-            for item in description["candidates"]
+            item["artifact_id"]: item["audio_version_side"] for item in description["candidates"]
         }
         self.assertEqual({after[0].id: "after", before[0].id: "before"}, sides)
         for item in description["candidates"]:
@@ -878,9 +858,7 @@ class ExportInputResolutionTests(unittest.TestCase):
         message = ambiguous_versions_message(description["candidates"])
         self.assertIn("before recast audio", message)
         self.assertIn("after recast audio", message)
-        self.assertLess(
-            message.index("after recast audio"), message.index("before recast audio")
-        )
+        self.assertLess(message.index("after recast audio"), message.index("before recast audio"))
         self.assertNotIn("cannot be chosen", message)
 
     def test_revisions_that_share_blocks_name_the_active_revisions_assembly(self):
@@ -940,9 +918,7 @@ class ExportInputResolutionTests(unittest.TestCase):
         # The derived revision carries blocks over rather than copying them.
         self.assertTrue(shared)
         self.add_assembly("older", older, minutes=4, run_number=1)
-        active = self.add_assembly(
-            "active", newer, minutes=8, run_number=2, run_status="partial"
-        )
+        active = self.add_assembly("active", newer, minutes=8, run_number=2, run_status="partial")
         description = self.describe()
         self.assertEqual("named", description["status"])
         version = description["version"]
@@ -1002,9 +978,7 @@ class ExportInputResolutionTests(unittest.TestCase):
 
     def test_utc_iso_serves_naive_aware_and_missing_times(self):
         self.assertIsNone(utc_iso(None))
-        self.assertEqual(
-            "2026-11-21T10:09:00+00:00", utc_iso(datetime(2026, 11, 21, 10, 9))
-        )
+        self.assertEqual("2026-11-21T10:09:00+00:00", utc_iso(datetime(2026, 11, 21, 10, 9)))
         plus_two = timezone(timedelta(hours=2))
         self.assertEqual(
             "2026-11-21T10:09:00+00:00",

@@ -392,6 +392,7 @@ def register_source_document_routes(app: DomainBlueprints, context: RouteContext
             return error_response("not_found", "Project not found.", 404)
         return jsonify(result)
 
+
 def register_source_ingestion_routes(app: DomainBlueprints, context: RouteContext) -> None:
     database = context.services.database
     jobs = context.services.jobs

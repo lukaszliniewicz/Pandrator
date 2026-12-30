@@ -60,9 +60,7 @@ def _finite_number(value: Any, *, field: str) -> float:
     return result
 
 
-def _validate_parameter_value(
-    name: str, value: Any, descriptor: dict[str, Any]
-) -> Any:
+def _validate_parameter_value(name: str, value: Any, descriptor: dict[str, Any]) -> Any:
     field = f"parameters.{name}"
     expected_type = descriptor["type"]
     if expected_type == "integer":
@@ -79,9 +77,7 @@ def _validate_parameter_value(
         if not isinstance(value, str):
             raise ValueError(f"{field} must be a string.")
         if len(value) > _MAX_PARAMETER_STRING_LENGTH:
-            raise ValueError(
-                f"{field} must be at most {_MAX_PARAMETER_STRING_LENGTH} characters."
-            )
+            raise ValueError(f"{field} must be at most {_MAX_PARAMETER_STRING_LENGTH} characters.")
         normalized = value
     else:
         raise ValueError(f"Unsupported parameter type for {name!r}.")
@@ -115,9 +111,7 @@ def validate_request(
         raise ValueError("Audio.cpp generation request must be an object.")
     unknown = [field for field in payload if field not in _REQUEST_FIELDS]
     if unknown:
-        raise ValueError(
-            f"This sound request has a field Pandrator does not know: {unknown[0]!r}."
-        )
+        raise ValueError(f"This sound request has a field Pandrator does not know: {unknown[0]!r}.")
 
     model_id = payload.get("model_id", get_model("stable_audio_3_small_sfx_q8_0").id)
     if not isinstance(model_id, str):
@@ -126,9 +120,8 @@ def validate_request(
         spec = get_model(model_id)
     except ValueError as error:
         raise ValueError("model_id must be a registered audio.cpp generation model.") from error
-    legacy_sfx = (
-        model_id == "stable_audio_3_small_sfx_q8_0"
-        and not (_NEW_STYLE_FIELDS & payload.keys())
+    legacy_sfx = model_id == "stable_audio_3_small_sfx_q8_0" and not (
+        _NEW_STYLE_FIELDS & payload.keys()
     )
 
     prompt = payload.get("prompt")
@@ -172,9 +165,7 @@ def validate_request(
     if legacy_sfx and backend != "cpu":
         raise ValueError("Stable Audio SFX legacy requests support only the cpu backend.")
     if backend not in spec.backends:
-        raise ValueError(
-            f"backend for {model_id} must be one of {', '.join(spec.backends)}."
-        )
+        raise ValueError(f"backend for {model_id} must be one of {', '.join(spec.backends)}.")
 
     raw_lyrics = payload.get("lyrics", "")
     if not isinstance(raw_lyrics, str):
@@ -189,9 +180,7 @@ def validate_request(
 
     raw_kind = payload.get("kind", default_kind(model_id))
     if not isinstance(raw_kind, str) or raw_kind not in spec.kinds:
-        raise ValueError(
-            f"kind for {model_id} must be one of {', '.join(spec.kinds)}."
-        )
+        raise ValueError(f"kind for {model_id} must be one of {', '.join(spec.kinds)}.")
 
     descriptors = spec.parameter_descriptors()
     raw_parameters = payload.get("parameters", {})
@@ -207,9 +196,7 @@ def validate_request(
             )
         if key not in descriptors:
             raise ValueError(f"Unknown parameter for {model_id}: {key!r}.")
-        parameters[key] = _validate_parameter_value(
-            key, value, descriptors[key]
-        )
+        parameters[key] = _validate_parameter_value(key, value, descriptors[key])
 
     if legacy_sfx:
         for name, expected in (("num_inference_steps", 8), ("guidance_scale", 1.0)):
@@ -235,9 +222,7 @@ def validate_request(
             continue
         if name not in descriptors:
             raise ValueError(f"{name} is not supported by {model_id}.")
-        alias_value = _validate_parameter_value(
-            name, payload[name], descriptors[name]
-        )
+        alias_value = _validate_parameter_value(name, payload[name], descriptors[name])
         if name in parameters and parameters[name] != alias_value:
             raise ValueError(
                 f"Conflicting {name} values were supplied in parameters and at the top level."
@@ -247,9 +232,7 @@ def validate_request(
 
     for name, descriptor in descriptors.items():
         if name not in parameters and "default" in descriptor:
-            parameters[name] = _validate_parameter_value(
-                name, descriptor["default"], descriptor
-            )
+            parameters[name] = _validate_parameter_value(name, descriptor["default"], descriptor)
 
     if spec.family == "yue2":
         if parameters.get("instrumental"):
@@ -283,7 +266,13 @@ def _request_option(command: list[str], name: str, value: Any) -> None:
     if isinstance(value, bool):
         rendered = "true" if value else "false"
     else:
-        rendered = str(value) if isinstance(value, int) else _number(value) if isinstance(value, float) else value
+        rendered = (
+            str(value)
+            if isinstance(value, int)
+            else _number(value)
+            if isinstance(value, float)
+            else value
+        )
     if isinstance(rendered, str) and not rendered:
         return
     command.extend(("--request-option", f"{name}={rendered}"))
@@ -303,8 +292,7 @@ def _music3_component(spec, prefix: str) -> str:
     matches = [
         Path(item.path).name
         for item in spec.files
-        if Path(item.path).name.startswith(prefix)
-        and Path(item.path).name.endswith(".gguf")
+        if Path(item.path).name.startswith(prefix) and Path(item.path).name.endswith(".gguf")
     ]
     if len(matches) != 1:
         raise ValueError(
@@ -467,9 +455,7 @@ def build_argv(
                 )
             )
     elif spec.family == "minimax_h3":
-        for name in (
-            "num_inference_steps", "guidance_scale", "flow_shift", "audio_flow_shift"
-        ):
+        for name in ("num_inference_steps", "guidance_scale", "flow_shift", "audio_flow_shift"):
             _request_option(command, name, parameters[name])
         requested_frames = max(5, math.ceil(canonical["duration_seconds"] * 24))
         aligned_frames = ((requested_frames - 5 + 16) // 17) * 17 + 5

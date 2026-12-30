@@ -13,9 +13,7 @@ def _source_tree_version() -> str | None:
 
     project_file = Path(__file__).resolve().parents[1] / "pyproject.toml"
     try:
-        project = tomllib.loads(project_file.read_text(encoding="utf-8")).get(
-            "project"
-        )
+        project = tomllib.loads(project_file.read_text(encoding="utf-8")).get("project")
     except (OSError, tomllib.TOMLDecodeError):
         return None
     if not isinstance(project, dict) or project.get("name") != "pandrator":

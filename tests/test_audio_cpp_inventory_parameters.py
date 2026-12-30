@@ -51,9 +51,7 @@ class AudioCppInventoryParameterTests(unittest.TestCase):
             {"type": "string", "enum": ["fast", "slow"], "default": "fast"},
             parameters["native_enum"],
         )
-        self.assertEqual(
-            {"type": "string", "default": "hello"}, parameters["native_string"]
-        )
+        self.assertEqual({"type": "string", "default": "hello"}, parameters["native_string"])
 
     def test_reserved_and_non_scalar_inventory_fields_are_omitted(self):
         reserved = (
@@ -80,9 +78,7 @@ class AudioCppInventoryParameterTests(unittest.TestCase):
             "path",
             "audio_path",
         )
-        fixture_options = [
-            {"name": name, "type": "string"} for name in reserved
-        ] + [
+        fixture_options = [{"name": name, "type": "string"} for name in reserved] + [
             {"name": "unsafe_name-", "type": "string"},
             {"name": "UpperCase", "type": "string"},
         ]
@@ -190,9 +186,7 @@ class AudioCppInventoryParameterTests(unittest.TestCase):
                 validate_model_options("fixture", {"unknown": 1})
 
     def test_unknown_family_has_no_options(self):
-        with patch(
-            "pandrator.logic.audio_cpp_parameters.family_metadata", return_value={}
-        ):
+        with patch("pandrator.logic.audio_cpp_parameters.family_metadata", return_value={}):
             self.assertEqual({}, request_parameters_for_family("unknown_family"))
             with self.assertRaisesRegex(ValueError, "Unknown"):
                 validate_model_options("unknown_family", {"temperature": 0.8})

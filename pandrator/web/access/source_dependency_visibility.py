@@ -29,9 +29,9 @@ def current_source_dependency_clause(
     readable project in the same active workspace.
     """
     root_session = aliased(SessionRecord)
-    readable_projects = project_ids_for_user(
-        actor.user_id, action=ProjectAction.READ
-    ).where(credential_project_clause(actor))
+    readable_projects = project_ids_for_user(actor.user_id, action=ProjectAction.READ).where(
+        credential_project_clause(actor)
+    )
 
     target_filters: list[ColumnElement[bool]] = []
     if project_id is not None:

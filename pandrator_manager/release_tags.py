@@ -63,18 +63,12 @@ def is_newer(version: str, installed: str) -> bool:
         return True
 
 
-def release_of_version(
-    context: ManagerContext, repo_url: str, version: str
-) -> ReleaseTag | None:
+def release_of_version(context: ManagerContext, repo_url: str, version: str) -> ReleaseTag | None:
     try:
         wanted = Version(version)
     except InvalidVersion:
         return None
     return next(
-        (
-            tag
-            for tag in release_tags(context, repo_url)
-            if Version(tag.version) == wanted
-        ),
+        (tag for tag in release_tags(context, repo_url) if Version(tag.version) == wanted),
         None,
     )

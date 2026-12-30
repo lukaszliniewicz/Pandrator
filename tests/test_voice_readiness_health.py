@@ -61,15 +61,11 @@ def _configure_audio_cpp(services):
         )
 
 
-def test_health_refresh_is_reused_without_probe_until_expiry(
-    catalogue_case, monkeypatch
-):
+def test_health_refresh_is_reused_without_probe_until_expiry(catalogue_case, monkeypatch):
     catalogue, services = catalogue_case
     _configure_audio_cpp(services)
     clock = [100.0]
-    monkeypatch.setattr(
-        "pandrator.web.tts_catalogue_service.monotonic", lambda: clock[0]
-    )
+    monkeypatch.setattr("pandrator.web.tts_catalogue_service.monotonic", lambda: clock[0])
     health = Mock(return_value=TtsHealth(True, True))
     monkeypatch.setattr(catalogue.providers, "health", health)
     monkeypatch.setattr(
@@ -95,9 +91,7 @@ def test_health_refresh_is_reused_without_probe_until_expiry(
     assert health.call_count == 1
 
     clock[0] = 160.0
-    expired, _ = catalogue.snapshot(
-        service_ids=["audio_cpp"], include_profiles=False
-    )
+    expired, _ = catalogue.snapshot(service_ids=["audio_cpp"], include_profiles=False)
     stale = expired["services"][0]
     assert stale["available"] is None
     assert stale["online"] is None
@@ -106,18 +100,12 @@ def test_health_refresh_is_reused_without_probe_until_expiry(
     assert health.call_count == 1
 
     def fail_enrichment(_service, **_kwargs):
-        raise TtsProviderError(
-            "audio_cpp", "catalogue", "Fixture catalogue error", retryable=True
-        )
+        raise TtsProviderError("audio_cpp", "catalogue", "Fixture catalogue error", retryable=True)
 
     monkeypatch.setattr(catalogue.providers, "enrich_catalog", fail_enrichment)
-    failed, _ = catalogue.snapshot(
-        refresh=True, service_ids=["audio_cpp"], include_profiles=False
-    )
+    failed, _ = catalogue.snapshot(refresh=True, service_ids=["audio_cpp"], include_profiles=False)
     failed_service = failed["services"][0]
-    reused_failure, _ = catalogue.snapshot(
-        service_ids=["audio_cpp"], include_profiles=False
-    )
+    reused_failure, _ = catalogue.snapshot(service_ids=["audio_cpp"], include_profiles=False)
     reused_service = reused_failure["services"][0]
     assert failed_service["online"] is True
     assert failed_service["available"] is True
@@ -159,8 +147,7 @@ def test_health_observation_identity_changes_with_credential_and_is_bounded(
                 "available": False,
                 "online": True,
                 "availability_reason": (
-                    "credential=fixture-secret-value at "
-                    "/fixture/private/credential.txt"
+                    "credential=fixture-secret-value at /fixture/private/credential.txt"
                 ),
             }
         ],
@@ -179,10 +166,7 @@ def test_health_observation_identity_changes_with_credential_and_is_bounded(
     assert changed_identity["health_checked_at"] is None
 
     keys = [f"health-{index}" for index in range(130)]
-    services = [
-        {"available": True, "online": True, "availability_reason": None}
-        for _ in keys
-    ]
+    services = [{"available": True, "online": True, "availability_reason": None} for _ in keys]
     catalogue._remember_health_observations(services, keys, [() for _ in keys])
     assert len(catalogue._health_observations) == 128
     assert "health-0" not in catalogue._health_observations
@@ -194,9 +178,7 @@ def _managed_voice(identifier, *, sample_count, registration=None):
         "name": identifier,
         "revision": 1,
         "available_sample_count": sample_count,
-        "metadata_json": {
-            "providers": {"fixture-provider": registration} if registration else {}
-        },
+        "metadata_json": {"providers": {"fixture-provider": registration} if registration else {}},
     }
 
 
@@ -265,9 +247,7 @@ def test_prepared_reference_is_independent_of_health(
         (1, None, "needs_link"),
     ],
 )
-def test_unprepared_reference_states_remain_unprepared(
-    sample_count, registration, status
-):
+def test_unprepared_reference_states_remain_unprepared(sample_count, registration, status):
     entry = catalog_entries(
         [_managed_voice("managed-voice", sample_count=sample_count, registration=registration)],
         {"services": [_clone_service(available=True)]},
@@ -370,14 +350,10 @@ def test_scope_mismatch_stays_blocked_and_stock_provider_voice_is_prepared():
         "id": "gemini",
         "models": ["gemini-3.8-flash-tts"],
         "available": None,
-        "model_catalog": [
-            {"id": "gemini-3.8-flash-tts", "voice_mode": "prebuilt"}
-        ],
+        "model_catalog": [{"id": "gemini-3.8-flash-tts", "voice_mode": "prebuilt"}],
         "managed_google_voice_ids": [],
     }
-    mismatch = catalog_entries([managed], {"services": [gemini]}, [])[0][
-        "compatibility"
-    ][0]
+    mismatch = catalog_entries([managed], {"services": [gemini]}, [])[0]["compatibility"][0]
     assert mismatch["status"] == "scope_mismatch"
     assert mismatch["prepared"] is False
 
@@ -388,9 +364,7 @@ def test_scope_mismatch_stays_blocked_and_stock_provider_voice_is_prepared():
                 {
                     "id": "fixture-provider",
                     "models": ["stock-model"],
-                    "model_catalog": [
-                        {"id": "stock-model", "voice_mode": "prebuilt"}
-                    ],
+                    "model_catalog": [{"id": "stock-model", "voice_mode": "prebuilt"}],
                     "voice_catalogues": {"stock-model": ["stock-voice"]},
                     "available": None,
                 }
@@ -414,9 +388,7 @@ def test_scope_mismatch_stays_blocked_and_stock_provider_voice_is_prepared():
         ("application_default", True, "application_default"),
     ],
 )
-def test_credential_origin_uses_resolver_metadata_only(
-    catalogue_case, source, configured, origin
-):
+def test_credential_origin_uses_resolver_metadata_only(catalogue_case, source, configured, origin):
     catalogue, _services = catalogue_case
     service = {
         "id": "elevenlabs",
@@ -461,14 +433,10 @@ def test_commercial_health_does_not_open_a_socket(monkeypatch):
     assert missing.online is None and missing.available is False
 
 
-def test_commercial_discovery_answers_health_when_online_was_unknown(
-    catalogue_case, monkeypatch
-):
+def test_commercial_discovery_answers_health_when_online_was_unknown(catalogue_case, monkeypatch):
     catalogue, _services = catalogue_case
     health = Mock(return_value=TtsHealth(online=None, available=True))
-    enrich = Mock(
-        return_value={"models": ["model"], "model_catalog": [{"id": "model"}]}
-    )
+    enrich = Mock(return_value={"models": ["model"], "model_catalog": [{"id": "model"}]})
     monkeypatch.setattr(catalogue.providers, "health", health)
     monkeypatch.setattr(catalogue.providers, "enrich_catalog", enrich)
     service = {

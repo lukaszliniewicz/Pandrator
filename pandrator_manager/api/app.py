@@ -145,17 +145,13 @@ def create_api(
     )
     session_cookie_name = _scoped_recovery_cookie_name(security_context)
     if recovery_sessions is None:
-        private_http = (
-            selected_manager_exposure.mode.value == "private_network"
-        )
+        private_http = selected_manager_exposure.mode.value == "private_network"
         sessions = RecoverySessionManager(
             store=application.store,
             security_context=security_context,
             csrf_secret=csrf_secret,
             session_ttl_seconds=12 * 60 * 60,
-            remembered_idle_ttl_seconds=(
-                7 * 24 * 60 * 60 if private_http else 30 * 24 * 60 * 60
-            ),
+            remembered_idle_ttl_seconds=(7 * 24 * 60 * 60 if private_http else 30 * 24 * 60 * 60),
             remembered_absolute_ttl_seconds=(
                 30 * 24 * 60 * 60 if private_http else 90 * 24 * 60 * 60
             ),
@@ -190,16 +186,10 @@ def create_api(
     automation = ManagerAutomationService(
         application.store,
         manager_instance_id=str(application.instance_id or ""),
-        canonical_recovery_origin=str(
-            selected_manager_exposure.public_url or ""
-        ),
-        enabled=(
-            selected_manager_exposure.mode.value == "https_proxy"
-        ),
+        canonical_recovery_origin=str(selected_manager_exposure.public_url or ""),
+        enabled=(selected_manager_exposure.mode.value == "https_proxy"),
     )
-    recovery_rate_limiter = (
-        automation_rate_limiter or ManagerAutomationRateLimiter()
-    )
+    recovery_rate_limiter = automation_rate_limiter or ManagerAutomationRateLimiter()
 
     automation_read_endpoints = {
         "status",
@@ -244,11 +234,7 @@ def create_api(
     def automation_scope_for_request() -> str | None:
         endpoint = str(request.endpoint or "")
         if endpoint == "operations":
-            return (
-                "manager.read"
-                if request.method == "GET"
-                else "manager.mutate"
-            )
+            return "manager.read" if request.method == "GET" else "manager.mutate"
         if endpoint in automation_read_endpoints:
             return "manager.read"
         if endpoint in automation_plan_endpoints:
@@ -262,16 +248,10 @@ def create_api(
     def session_policy() -> dict:
         return {
             "mode": selected_manager_exposure.mode.value,
-            "insecure_private_http": (
-                selected_manager_exposure.mode.value == "private_network"
-            ),
+            "insecure_private_http": (selected_manager_exposure.mode.value == "private_network"),
             "transient_ttl_seconds": sessions.session_ttl_seconds,
-            "remembered_idle_ttl_seconds": (
-                sessions.remembered_idle_ttl_seconds
-            ),
-            "remembered_absolute_ttl_seconds": (
-                sessions.remembered_absolute_ttl_seconds
-            ),
+            "remembered_idle_ttl_seconds": (sessions.remembered_idle_ttl_seconds),
+            "remembered_absolute_ttl_seconds": (sessions.remembered_absolute_ttl_seconds),
         }
 
     def session_payload(selected) -> dict:
@@ -324,15 +304,11 @@ def create_api(
     @api.after_request
     def security_headers(response):
         if application.instance_id:
-            response.headers["X-Pandrator-Manager-Instance"] = (
-                application.instance_id
-            )
+            response.headers["X-Pandrator-Manager-Instance"] = application.instance_id
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "no-referrer"
         response.headers["X-Frame-Options"] = "DENY"
-        response.headers["Permissions-Policy"] = (
-            "camera=(), geolocation=(), microphone=()"
-        )
+        response.headers["Permissions-Policy"] = "camera=(), geolocation=(), microphone=()"
         response.headers["Content-Security-Policy"] = (
             "default-src 'self'; frame-ancestors 'none'; "
             "img-src 'self' data:; connect-src 'self'; "
@@ -359,19 +335,13 @@ def create_api(
                 "automation.request",
                 {
                     "subject": str(principal.get("subject") or "")[:200],
-                    "client_id": str(
-                        principal.get("client_id") or ""
-                    )[:80],
+                    "client_id": str(principal.get("client_id") or "")[:80],
                     "scopes": list(principal.get("scopes") or ()),
                     "method": request.method,
                     "path": request.path[:300],
                     "status_code": response.status_code,
-                    "request_id": str(
-                        request.headers.get("X-Request-ID") or ""
-                    )[:120],
-                    "traceparent": str(
-                        request.headers.get("traceparent") or ""
-                    )[:160],
+                    "request_id": str(request.headers.get("X-Request-ID") or "")[:120],
+                    "traceparent": str(request.headers.get("traceparent") or "")[:160],
                 },
             )
         return response
@@ -457,9 +427,7 @@ def create_api(
             with arrival_lock:
                 active = active_keys.get(key)
                 if active is not None and active[0] != request_payload:
-                    raise ConflictError(
-                        "Idempotency key was already used for a different request."
-                    )
+                    raise ConflictError("Idempotency key was already used for a different request.")
                 owner = active is None
                 active_lock = active[1] if active is not None else None
                 if owner:
@@ -501,10 +469,7 @@ def create_api(
 
     @api.before_request
     def enforce_boundary():
-        if (
-            not selected_manager_exposure.remote_enabled
-            and not is_loopback(request.remote_addr)
-        ):
+        if not selected_manager_exposure.remote_enabled and not is_loopback(request.remote_addr):
             return jsonify(error={"code": "loopback_required"}), 403
         host = _host_name(request.host).lower().rstrip(".")
         if host not in selected_manager_exposure.allowed_hosts:
@@ -548,20 +513,13 @@ def create_api(
             and hmac.compare_digest(bearer, client_secret)
         )
         automation_principal = (
-            None
-            if bearer_valid or not bearer
-            else automation.authenticate(bearer)
+            None if bearer_valid or not bearer else automation.authenticate(bearer)
         )
         selected_session, scoped_cookie_present = request_session()
         requires_csrf = request.method not in {"GET", "HEAD", "OPTIONS"}
         supplied_csrf = request.headers.get("X-CSRF-Token", "")
-        if (
-            request.endpoint == "automation_authorize"
-            and request.method == "POST"
-        ):
-            supplied_csrf = str(
-                request.form.get("csrf_token") or supplied_csrf
-            )
+        if request.endpoint == "automation_authorize" and request.method == "POST":
+            supplied_csrf = str(request.form.get("csrf_token") or supplied_csrf)
         session_valid = selected_session is not None and (
             not requires_csrf
             or hmac.compare_digest(
@@ -580,10 +538,7 @@ def create_api(
                 response = jsonify(
                     error={
                         "code": "automation_rate_limited",
-                        "message": (
-                            "The Manager recovery client exceeded its "
-                            "request rate limit."
-                        ),
+                        "message": ("The Manager recovery client exceeded its request rate limit."),
                     }
                 )
                 response.status_code = 429
@@ -596,23 +551,19 @@ def create_api(
                         error={
                             "code": "automation_route_denied",
                             "message": (
-                                "This Manager route is not available to "
-                                "automation principals."
+                                "This Manager route is not available to automation principals."
                             ),
                         }
                     ),
                     403,
                 )
-            if required_scope not in set(
-                automation_principal.get("scopes") or ()
-            ):
+            if required_scope not in set(automation_principal.get("scopes") or ()):
                 return (
                     jsonify(
                         error={
                             "code": "scope_denied",
                             "message": (
-                                "The Manager automation principal lacks "
-                                f"{required_scope}."
+                                f"The Manager automation principal lacks {required_scope}."
                             ),
                         }
                     ),
@@ -706,15 +657,11 @@ def create_api(
                         "client_id": request.args.get("client_id"),
                         "client_name": request.args.get("client_name"),
                         "subject": request.args.get("subject"),
-                        "application_instance_id": request.args.get(
-                            "application_instance_id"
-                        ),
+                        "application_instance_id": request.args.get("application_instance_id"),
                         "canonical_application_origin": request.args.get(
                             "canonical_application_origin"
                         ),
-                        "canonical_recovery_origin": request.args.get(
-                            "canonical_recovery_origin"
-                        ),
+                        "canonical_recovery_origin": request.args.get("canonical_recovery_origin"),
                         "requested_scopes": request.args.get(
                             "scope",
                             "",
@@ -723,12 +670,8 @@ def create_api(
                             "expires_in_seconds",
                             "604800",
                         ),
-                        "code_challenge": request.args.get(
-                            "code_challenge"
-                        ),
-                        "code_challenge_method": request.args.get(
-                            "code_challenge_method"
-                        ),
+                        "code_challenge": request.args.get("code_challenge"),
+                        "code_challenge_method": request.args.get("code_challenge_method"),
                         "redirect_uri": request.args.get("redirect_uri"),
                         "state": request.args.get("state"),
                     }
@@ -746,13 +689,13 @@ def create_api(
             selected_session = g.recovery_session
             return Response(
                 (
-                    "<!doctype html><html lang=\"en\"><head>"
-                    "<meta charset=\"utf-8\"><meta name=\"viewport\" "
-                    "content=\"width=device-width,initial-scale=1\">"
+                    '<!doctype html><html lang="en"><head>'
+                    '<meta charset="utf-8"><meta name="viewport" '
+                    'content="width=device-width,initial-scale=1">'
                     "<title>Authorize Pandrator recovery agent</title>"
-                    "<link rel=\"stylesheet\" href=\"/recovery/styles.css\">"
-                    "</head><body><main><section class=\"panel\">"
-                    "<p class=\"eyebrow\">Agent access</p>"
+                    '<link rel="stylesheet" href="/recovery/styles.css">'
+                    '</head><body><main><section class="panel">'
+                    '<p class="eyebrow">Agent access</p>'
                     "<h1>Authorize recovery access?</h1>"
                     f"<p><strong>{html.escape(pending.client_name)}</strong> "
                     "is requesting a separate, expiring Manager credential.</p>"
@@ -765,22 +708,20 @@ def create_api(
                     "</dl><p>This credential cannot change network settings, "
                     "read arbitrary files, reveal the permanent Manager "
                     "credential, or bypass exact operation plans.</p>"
-                    "<form method=\"post\" action=\"/v1/automation/authorize\">"
-                    f"<input type=\"hidden\" name=\"authorization_nonce\" value=\"{html.escape(pending.nonce)}\">"
-                    f"<input type=\"hidden\" name=\"csrf_token\" value=\"{html.escape(selected_session.csrf_token)}\">"
-                    "<button class=\"button primary\" name=\"decision\" "
-                    "value=\"approve\" type=\"submit\">Authorize</button> "
-                    "<button class=\"button secondary\" name=\"decision\" "
-                    "value=\"deny\" type=\"submit\">Deny</button>"
+                    '<form method="post" action="/v1/automation/authorize">'
+                    f'<input type="hidden" name="authorization_nonce" value="{html.escape(pending.nonce)}">'
+                    f'<input type="hidden" name="csrf_token" value="{html.escape(selected_session.csrf_token)}">'
+                    '<button class="button primary" name="decision" '
+                    'value="approve" type="submit">Authorize</button> '
+                    '<button class="button secondary" name="decision" '
+                    'value="deny" type="submit">Deny</button>'
                     "</form></section></main></body></html>"
                 ),
                 content_type="text/html; charset=utf-8",
                 headers={"Cache-Control": "no-store"},
             )
 
-        nonce = str(
-            request.form.get("authorization_nonce") or ""
-        )
+        nonce = str(request.form.get("authorization_nonce") or "")
         decision = str(request.form.get("decision") or "")
         try:
             if decision == "approve":
@@ -792,9 +733,7 @@ def create_api(
             else:
                 pending = automation.deny(nonce)
                 if pending is None:
-                    raise ValueError(
-                        "The Manager automation authorization expired."
-                    )
+                    raise ValueError("The Manager automation authorization expired.")
                 callback = automation.callback_url(
                     pending,
                     error="access_denied",
@@ -812,10 +751,10 @@ def create_api(
         if callback.startswith("urn:"):
             return Response(
                 (
-                    "<!doctype html><html lang=\"en\"><head>"
-                    "<meta charset=\"utf-8\"><title>Manager agent access</title>"
-                    "<link rel=\"stylesheet\" href=\"/recovery/styles.css\">"
-                    "</head><body><main><section class=\"panel\">"
+                    '<!doctype html><html lang="en"><head>'
+                    '<meta charset="utf-8"><title>Manager agent access</title>'
+                    '<link rel="stylesheet" href="/recovery/styles.css">'
+                    '</head><body><main><section class="panel">'
                     "<h1>Authorization result</h1>"
                     f"<p><code>{html.escape(callback)}</code></p>"
                     "<p>Return this value to the waiting trusted CLI.</p>"
@@ -832,9 +771,7 @@ def create_api(
             request.get_json(silent=False) or {}
         )
         try:
-            result = automation.create_grant(
-                payload.model_dump(mode="python")
-            )
+            result = automation.create_grant(payload.model_dump(mode="python"))
         except PermissionError as error:
             return (
                 jsonify(
@@ -859,13 +796,9 @@ def create_api(
 
     @api.post("/v1/automation/token")
     def automation_token():
-        payload = AutomationTokenRequest.model_validate(
-            request.get_json(silent=False) or {}
-        )
+        payload = AutomationTokenRequest.model_validate(request.get_json(silent=False) or {})
         try:
-            result = automation.exchange(
-                payload.model_dump(mode="python")
-            )
+            result = automation.exchange(payload.model_dump(mode="python"))
         except PermissionError as error:
             return (
                 jsonify(
@@ -900,10 +833,7 @@ def create_api(
                 jsonify(
                     error={
                         "code": "automation_authentication_required",
-                        "message": (
-                            "A Manager recovery automation credential "
-                            "is required."
-                        ),
+                        "message": ("A Manager recovery automation credential is required."),
                     }
                 ),
                 401,
@@ -912,17 +842,13 @@ def create_api(
 
     @api.get("/v1/automation/clients")
     def automation_clients():
-        if (
-            g.recovery_session is None
-            and not g.manager_bearer_authenticated
-        ):
+        if g.recovery_session is None and not g.manager_bearer_authenticated:
             return (
                 jsonify(
                     error={
                         "code": "owner_control_required",
                         "message": (
-                            "An authorized recovery browser or local Manager "
-                            "client is required."
+                            "An authorized recovery browser or local Manager client is required."
                         ),
                     }
                 ),
@@ -933,17 +859,13 @@ def create_api(
     @api.delete("/v1/automation/clients/<client_id>")
     @partial(idempotent, lock=planning_lock)
     def automation_client_revoke(client_id: str):
-        if (
-            g.recovery_session is None
-            and not g.manager_bearer_authenticated
-        ):
+        if g.recovery_session is None and not g.manager_bearer_authenticated:
             return (
                 jsonify(
                     error={
                         "code": "owner_control_required",
                         "message": (
-                            "An authorized recovery browser or local Manager "
-                            "client is required."
+                            "An authorized recovery browser or local Manager client is required."
                         ),
                     }
                 ),
@@ -983,9 +905,7 @@ def create_api(
     @api.put("/v1/autostart")
     @idempotent
     def autostart_update():
-        payload = AutostartRequest.model_validate(
-            request.get_json(silent=True) or {}
-        )
+        payload = AutostartRequest.model_validate(request.get_json(silent=True) or {})
         if payload.enabled is not None:
             layout = application.context.layout
             from ..tray_autostart import configure_tray_autostart
@@ -1030,7 +950,9 @@ def create_api(
             },
             status=application.status().model_dump(mode="json"),
             components=application.list_components(),
-            services=application_runtime.service_entries(supervisor.snapshot(wait_seconds=READ_WAIT_SECONDS)),
+            services=application_runtime.service_entries(
+                supervisor.snapshot(wait_seconds=READ_WAIT_SECONDS)
+            ),
         )
 
     @api.get("/v1/capabilities")
@@ -1055,9 +977,7 @@ def create_api(
     @api.get("/v1/doctor")
     def doctor():
         return jsonify(
-            application.doctor(supervisor=supervisor, stop=api_shutdown).model_dump(
-                mode="json"
-            )
+            application.doctor(supervisor=supervisor, stop=api_shutdown).model_dump(mode="json")
         )
 
     @api.post("/v1/doctor/library")
@@ -1084,19 +1004,13 @@ def create_api(
         report = application.legacy_report()
         return jsonify(
             available=report is not None,
-            report=(
-                report.model_dump(mode="json")
-                if report is not None
-                else None
-            ),
+            report=(report.model_dump(mode="json") if report is not None else None),
         )
 
     @api.post("/v1/legacy/import")
     @idempotent
     def legacy_import():
-        payload = LegacyImportRequest.model_validate(
-            request.get_json(silent=False) or {}
-        )
+        payload = LegacyImportRequest.model_validate(request.get_json(silent=False) or {})
         return jsonify(
             application.import_legacy(
                 source_digest=payload.source_digest,
@@ -1123,7 +1037,11 @@ def create_api(
 
     @api.get("/v1/services")
     def services():
-        return jsonify(items=application_runtime.service_entries(supervisor.snapshot(wait_seconds=READ_WAIT_SECONDS)))
+        return jsonify(
+            items=application_runtime.service_entries(
+                supervisor.snapshot(wait_seconds=READ_WAIT_SECONDS)
+            )
+        )
 
     @api.get("/v1/services/<service_id>")
     def service(service_id: str):
@@ -1187,21 +1105,15 @@ def create_api(
     @api.get("/v1/network")
     def network_status():
         return jsonify(
-            application_runtime.network_snapshot(
-                request_host_url=request.host_url.rstrip("/")
-            )
+            application_runtime.network_snapshot(request_host_url=request.host_url.rstrip("/"))
         )
 
     @api.put("/v1/network/application")
     @idempotent
     def network_application_update():
-        payload = ApplicationNetworkRequest.model_validate(
-            request.get_json(silent=False) or {}
-        )
+        payload = ApplicationNetworkRequest.model_validate(request.get_json(silent=False) or {})
         password = (
-            payload.owner_password.get_secret_value()
-            if payload.owner_password is not None
-            else ""
+            payload.owner_password.get_secret_value() if payload.owner_password is not None else ""
         )
         result = application_runtime.update_network(
             payload.exposure,
@@ -1218,9 +1130,7 @@ def create_api(
     @partial(idempotent, lock=planning_lock)
     def plans():
         try:
-            payload = PlanRequest.model_validate(
-                request.get_json(silent=False) or {}
-            )
+            payload = PlanRequest.model_validate(request.get_json(silent=False) or {})
         except ValidationError as error:
             issues = error.errors(
                 include_url=False,
@@ -1228,12 +1138,8 @@ def create_api(
                 include_input=False,
             )
             issue = issues[0] if issues else {}
-            location = ".".join(
-                str(part) for part in issue.get("loc", ())
-            )
-            message = " ".join(
-                str(issue.get("msg") or "Request validation failed.").split()
-            )[:800]
+            location = ".".join(str(part) for part in issue.get("loc", ()))
+            message = " ".join(str(issue.get("msg") or "Request validation failed.").split())[:800]
             if location:
                 message = f"{location}: {message}"
             raise ManagerError(
@@ -1246,9 +1152,7 @@ def create_api(
                 kind=payload.kind,
                 desired=payload.desired,
                 expected_revision=payload.expected_revision,
-                interface_language=_accepted_language(
-                    request.headers.get("Accept-Language")
-                ),
+                interface_language=_accepted_language(request.headers.get("Accept-Language")),
             )
         except PlannerValidationError as error:
             raise ManagerError(
@@ -1265,9 +1169,7 @@ def create_api(
             selected = application.store.accepted_release(product)
             if selected is not None:
                 current[product] = {
-                    key: value
-                    for key, value in selected.items()
-                    if key != "envelope"
+                    key: value for key, value in selected.items() if key != "envelope"
                 }
         return jsonify(
             items=application.store.release_slots(),
@@ -1281,9 +1183,7 @@ def create_api(
     @api.post("/v1/releases/plans")
     @partial(idempotent, lock=planning_lock)
     def release_plans():
-        payload = ReleasePlanRequest.model_validate(
-            request.get_json(silent=False) or {}
-        )
+        payload = ReleasePlanRequest.model_validate(request.get_json(silent=False) or {})
         plan = application.release_plan(
             payload.manifest,
             expected_revision=payload.expected_revision,
@@ -1294,9 +1194,7 @@ def create_api(
     @api.post("/v1/uninstall/plans")
     @partial(idempotent, lock=planning_lock)
     def uninstall_plans():
-        payload = UninstallPlanRequest.model_validate(
-            request.get_json(silent=False) or {}
-        )
+        payload = UninstallPlanRequest.model_validate(request.get_json(silent=False) or {})
         plan = application.uninstall_plan(
             expected_revision=payload.expected_revision,
             purge_data=payload.purge_data,
@@ -1314,9 +1212,7 @@ def create_api(
                     for operation in application.store.list_operations()
                 ]
             )
-        payload = OperationRequest.model_validate(
-            request.get_json(silent=False) or {}
-        )
+        payload = OperationRequest.model_validate(request.get_json(silent=False) or {})
         idempotency_key = request.headers["Idempotency-Key"].strip()
         operation, created = application.submit_operation(
             plan_id=payload.plan_id,
@@ -1331,9 +1227,7 @@ def create_api(
 
     @api.get("/v1/operations/<operation_id>")
     def operation(operation_id: str):
-        return jsonify(
-            application.store.get_operation(operation_id).model_dump(mode="json")
-        )
+        return jsonify(application.store.get_operation(operation_id).model_dump(mode="json"))
 
     @api.get("/v1/operations/<operation_id>/tasks")
     def operation_tasks(operation_id: str):
@@ -1371,9 +1265,7 @@ def create_api(
         try:
             plan = application.retry_plan(operation_id)
         except PlannerValidationError as error:
-            raise ManagerError(
-                "validation_error", str(error)[:2_000], http_status=400
-            ) from error
+            raise ManagerError("validation_error", str(error)[:2_000], http_status=400) from error
         return jsonify(plan.model_dump(mode="json")), 201
 
     @api.post("/v1/operations/<operation_id>/cancel")
@@ -1416,18 +1308,12 @@ def create_api(
             )
         except ValueError:
             return jsonify(error={"code": "invalid_log_limit"}), 400
-        path = (
-            application.context.layout.logs
-            / "services"
-            / f"{service_id}.log"
-        )
+        path = application.context.layout.logs / "services" / f"{service_id}.log"
         return jsonify(service_id=service_id, tail=_tail(path, maximum))
 
     @lifecycle_guard("runtime")
     def runtime_action(action: str):
-        payload = RuntimeRequest.model_validate(
-            request.get_json(silent=True) or {}
-        )
+        payload = RuntimeRequest.model_validate(request.get_json(silent=True) or {})
         snapshot = supervisor.snapshot()
         known_service_ids = {service.id for service in snapshot}
         # A component's name means all of its services.
@@ -1445,8 +1331,7 @@ def create_api(
                 unknown_service_ids.append(name)
         if unknown_service_ids:
             raise NotFoundError(
-                "Unknown service or component name: "
-                f"{', '.join(unknown_service_ids)}.",
+                f"Unknown service or component name: {', '.join(unknown_service_ids)}.",
                 {
                     "unknown_service_ids": unknown_service_ids,
                     "known_service_ids": sorted(known_service_ids),
@@ -1456,14 +1341,11 @@ def create_api(
         requested = list(dict.fromkeys(requested))
         selected = tuple(requested) or tuple(service.id for service in snapshot)
         stopped: list[str] = []
-        if (
-            action in {"start", "restart"}
-            and {
-                PANDRATOR_API_SERVICE,
-                PANDRATOR_MCP_SERVICE,
-                *PANDRATOR_WORKER_SERVICES,
-            }.intersection(selected)
-        ):
+        if action in {"start", "restart"} and {
+            PANDRATOR_API_SERVICE,
+            PANDRATOR_MCP_SERVICE,
+            *PANDRATOR_WORKER_SERVICES,
+        }.intersection(selected):
             # The daemon registers a conservative fallback before a first
             # Pandrator installation exists. Recompose that launch contract
             # after activation so the generic runtime API, CLI, and MCP paths
@@ -1471,11 +1353,10 @@ def create_api(
             # guided application-start endpoint does.
             application_runtime.ensure_application_installed()
             if action == "restart":
-                stopped = application_runtime.stop_launched_from_old_configuration(
-                    selected
-                )
+                stopped = application_runtime.stop_launched_from_old_configuration(selected)
             application_runtime.refresh_specs()
         results = []
+
         def relaunchable(service_id: str) -> bool:
             # After a restart's refresh, a Pandrator service the current
             # launch no longer registers (MCP unsupported, fewer workers)
@@ -1492,9 +1373,7 @@ def create_api(
             *(
                 (
                     service_id,
-                    "start"
-                    if stopped and service_id in PANDRATOR_SERVICE_STOP_ORDER
-                    else action,
+                    "start" if stopped and service_id in PANDRATOR_SERVICE_STOP_ORDER else action,
                 )
                 for service_id in selected
                 if action != "restart" or relaunchable(service_id)
@@ -1551,14 +1430,10 @@ def create_api(
                     # launch no longer registers cannot be started and is left
                     # out.
                     running = {
-                        item.id
-                        for item in supervisor.snapshot()
-                        if item.process is not None
+                        item.id for item in supervisor.snapshot() if item.process is not None
                     }
                     details["left_stopped"] = [
-                        item
-                        for item in stopped
-                        if item not in running and relaunchable(item)
+                        item for item in stopped if item not in running and relaunchable(item)
                     ]
                 raise ManagerError(
                     "runtime_action_failed",
@@ -1581,9 +1456,7 @@ def create_api(
         return runtime_action("start")
 
     def end_requested_starts() -> None:
-        selected = RuntimeRequest.model_validate(
-            request.get_json(silent=True) or {}
-        ).service_ids
+        selected = RuntimeRequest.model_validate(request.get_json(silent=True) or {}).service_ids
         services = application.store.list_services()
         known = {
             *(service.id for service in services),
@@ -1648,9 +1521,7 @@ def create_api(
 
     @api.post("/v1/recovery/exchange")
     def recovery_exchange():
-        payload = RecoveryExchangeRequest.model_validate(
-            request.get_json(silent=False) or {}
-        )
+        payload = RecoveryExchangeRequest.model_validate(request.get_json(silent=False) or {})
         previous_session, _scoped = request_session()
         session = sessions.exchange(
             payload.token,

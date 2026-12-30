@@ -53,15 +53,11 @@ def _write(path: Path, content: bytes = b"model") -> Path:
 
 def _asset(result, kind: str, asset_id: str):
     return next(
-        item
-        for item in result["assets"]
-        if item["kind"] == kind and item["id"] == asset_id
+        item for item in result["assets"] if item["kind"] == kind and item["id"] == asset_id
     )
 
 
-def test_a_companion_in_crispasr_own_folder_counts_as_present(
-    tmp_path, monkeypatch, _empty_home
-):
+def test_a_companion_in_crispasr_own_folder_counts_as_present(tmp_path, monkeypatch, _empty_home):
     monkeypatch.setenv("CRISPASR_CACHE_DIR", str(tmp_path))
     _write(tmp_path / "ggml-large-v3.bin")
     _write(_empty_home / ".cache" / "crispasr" / "ggml-silero-v6.2.0.bin")
@@ -98,8 +94,7 @@ def test_cached_asr_with_missing_default_silero_reports_an_on_demand_download(
     }
     assert _asset(result, "vad", "silero")["status"] == "will_download"
     assert transcription_readiness_warnings(result) == [
-        "The Silero VAD model is not cached; it will be downloaded when "
-        "transcription starts."
+        "The Silero VAD model is not cached; it will be downloaded when transcription starts."
     ]
     assert str(tmp_path) not in repr(result)
 
@@ -166,8 +161,7 @@ def test_named_vad_absence_is_a_download_not_a_readiness_blocker(tmp_path, monke
     assert missing["status"] == "will_download"
     assert missing["ready"] is True
     assert transcription_readiness_warnings(missing) == [
-        "The FireRed VAD model is not cached; it will be downloaded when "
-        "transcription starts."
+        "The FireRed VAD model is not cached; it will be downloaded when transcription starts."
     ]
 
     _write(cache / "firered-vad.gguf")
@@ -187,9 +181,7 @@ def test_named_vad_absence_is_a_download_not_a_readiness_blocker(tmp_path, monke
     assert transcription_readiness_warnings(disabled) == []
 
 
-def test_wrong_quantization_does_not_adopt_another_installed_variant(
-    tmp_path, monkeypatch
-):
+def test_wrong_quantization_does_not_adopt_another_installed_variant(tmp_path, monkeypatch):
     monkeypatch.setenv("CRISPASR_CACHE_DIR", str(tmp_path))
     _write(tmp_path / "parakeet-tdt-0.6b-v3.gguf")
 
@@ -207,9 +199,7 @@ def test_wrong_quantization_does_not_adopt_another_installed_variant(
 
 def test_automatic_engine_is_unresolved_and_cloud_engine_needs_no_local_asset():
     automatic = diagnose_transcription_readiness({"stt_engine": "automatic"})
-    cloud = diagnose_transcription_readiness(
-        {"stt_engine": "azure_mai_transcribe_1_5"}
-    )
+    cloud = diagnose_transcription_readiness({"stt_engine": "azure_mai_transcribe_1_5"})
 
     assert automatic["engine"] == "auto"
     assert automatic["status"] == "unresolved"
@@ -259,9 +249,7 @@ def test_moss_uses_its_vad_default_and_reports_conditional_aligner(tmp_path, mon
     assert _asset(moss_vad_enabled, "vad", "firered")["status"] == "cached"
 
 
-def test_moss_can_disable_optional_alignment_and_uses_qwen_for_known_cjk(
-    tmp_path, monkeypatch
-):
+def test_moss_can_disable_optional_alignment_and_uses_qwen_for_known_cjk(tmp_path, monkeypatch):
     cache = tmp_path / "crisp"
     qwen_cache = tmp_path / "qwen-aligner"
     monkeypatch.setenv("CRISPASR_CACHE_DIR", str(cache))
@@ -358,9 +346,7 @@ def test_qwen_checks_only_the_selected_model_and_resolved_chunk_mode(
     assert forced_vad["ready"] is True
 
 
-def test_auto_language_includes_tiny_lid_only_when_whisper_lid_is_selected(
-    tmp_path, monkeypatch
-):
+def test_auto_language_includes_tiny_lid_only_when_whisper_lid_is_selected(tmp_path, monkeypatch):
     monkeypatch.setenv("CRISPASR_CACHE_DIR", str(tmp_path))
     _write(tmp_path / "ggml-large-v3.bin")
     _write(tmp_path / "ggml-tiny.bin")
@@ -418,22 +404,20 @@ def test_custom_vad_override_must_match_the_saved_selection_exactly(tmp_path):
     selected = str(tmp_path / "selected-vad.gguf")
     stored = {"crispasr_vad_model": selected}
 
-    assert _validate_overrides(
-        {"crispasr_vad_model": selected}, stored
-    ) == {"crispasr_vad_model": selected}
+    assert _validate_overrides({"crispasr_vad_model": selected}, stored) == {
+        "crispasr_vad_model": selected
+    }
     with pytest.raises(ReadinessRequestError):
-        _validate_overrides(
-            {"crispasr_vad_model": str(tmp_path / "other-vad.gguf")}, stored
-        )
+        _validate_overrides({"crispasr_vad_model": str(tmp_path / "other-vad.gguf")}, stored)
 
 
 def test_custom_moss_aligner_override_must_match_saved_selection_exactly(tmp_path):
     selected = str(tmp_path / "selected-aligner.gguf")
     stored = {"moss_ctc_aligner_model": selected}
 
-    assert _validate_overrides(
-        {"moss_ctc_aligner_model": selected}, stored
-    ) == {"moss_ctc_aligner_model": selected}
+    assert _validate_overrides({"moss_ctc_aligner_model": selected}, stored) == {
+        "moss_ctc_aligner_model": selected
+    }
     with pytest.raises(ReadinessRequestError):
         _validate_overrides(
             {"moss_ctc_aligner_model": str(tmp_path / "other-aligner.gguf")},
@@ -490,9 +474,7 @@ def readiness_web(tmp_path):
             user_id=owner_id,
             auth_revision=owner_revision,
             scopes={"app.read", "app.write", "app.run"},
-            resource_grants=CredentialResources(
-                workspace_ids=frozenset({workspace_id})
-            ),
+            resource_grants=CredentialResources(workspace_ids=frozenset({workspace_id})),
         )
         client = app.test_client()
         return client, {"Authorization": f"Bearer {token}"}
@@ -516,9 +498,7 @@ def readiness_web(tmp_path):
         assert response.status_code == 201, response.get_json()
         return response.get_json()["id"]
 
-    alice_session = create_session(
-        alice, alice_headers, "Readiness Alice", personal_workspace_id
-    )
+    alice_session = create_session(alice, alice_headers, "Readiness Alice", personal_workspace_id)
     bob_session = create_session(bob, bob_headers, "Readiness Bob", team_workspace_id)
     yield SimpleNamespace(
         app=app,
@@ -593,13 +573,14 @@ def test_route_rejects_arbitrary_paths_and_privileged_overrides_before_assessmen
         ]
 
     assert all(response.status_code == 422 for response in responses)
-    assert all(str(readiness_web.temp_path) not in response.get_data(as_text=True) for response in responses)
+    assert all(
+        str(readiness_web.temp_path) not in response.get_data(as_text=True)
+        for response in responses
+    )
     diagnose.assert_not_called()
 
 
-def test_route_returns_path_free_read_only_summary_and_openapi_scope(
-    readiness_web, monkeypatch
-):
+def test_route_returns_path_free_read_only_summary_and_openapi_scope(readiness_web, monkeypatch):
     cache = readiness_web.temp_path / "local-models"
     _write(cache / "ggml-large-v3.bin")
     monkeypatch.setenv("CRISPASR_CACHE_DIR", str(cache))
@@ -643,9 +624,12 @@ def test_route_returns_path_free_read_only_summary_and_openapi_scope(
         "/api/v1/sessions/{sessionId}/transcription-readiness"
     ]["post"]
     assert operation["x-required-scopes"] == ["app.read"]
-    assert operation["requestBody"]["content"]["application/json"]["schema"][
-        "properties"
-    ]["settings"]["additionalProperties"] is False
+    assert (
+        operation["requestBody"]["content"]["application/json"]["schema"]["properties"]["settings"][
+            "additionalProperties"
+        ]
+        is False
+    )
 
 
 def test_assessment_request_size_is_bounded_before_json_diagnostics(readiness_web):
@@ -704,9 +688,7 @@ def test_workflow_plan_reports_files_for_transcribe_without_gating_creation(
         readiness_web.alice_session,
         asset.id,
     )
-    monkeypatch.setenv(
-        "CRISPASR_CACHE_DIR", str(readiness_web.temp_path / "missing-model-cache")
-    )
+    monkeypatch.setenv("CRISPASR_CACHE_DIR", str(readiness_web.temp_path / "missing-model-cache"))
 
     response = readiness_web.alice.post(
         f"/api/v1/sessions/{readiness_web.alice_session}/workflow-plans",
@@ -796,8 +778,7 @@ def test_workflow_plan_warns_about_an_uncached_named_vad_model(
         assert readiness["ready"] is True
         assert _asset(readiness, "vad", "silero")["status"] == "will_download"
         assert (
-            "The Silero VAD model is not cached; it will be downloaded when "
-            "transcription starts."
+            "The Silero VAD model is not cached; it will be downloaded when transcription starts."
         ) in plan["warnings"]
     else:
         assert readiness["status"] == "missing"
@@ -852,9 +833,7 @@ def test_route_promises_a_download_only_to_someone_who_may_download(
         assert vad["download"] == "administrator_required"
 
 
-def test_route_withholds_the_download_from_a_token_without_admin_scope(
-    readiness_web, monkeypatch
-):
+def test_route_withholds_the_download_from_a_token_without_admin_scope(readiness_web, monkeypatch):
     # The fixture's tokens carry read, write and run but not app.admin.
     cache = readiness_web.temp_path / "route-vad-real-gate"
     _write(cache / "ggml-large-v3.bin")
@@ -874,15 +853,11 @@ def test_route_withholds_the_download_from_a_token_without_admin_scope(
         headers=readiness_web.alice_headers,
     )
     assert response.status_code == 200, response.get_json()
-    assert _asset(response.get_json(), "vad", "silero")["download"] == (
-        "administrator_required"
-    )
+    assert _asset(response.get_json(), "vad", "silero")["download"] == ("administrator_required")
 
 
 @pytest.mark.parametrize("engine", ["whisper", "parakeet", "qwen3"])
-def test_diarization_announces_the_foxnose_embedder_download(
-    tmp_path, monkeypatch, engine
-):
+def test_diarization_announces_the_foxnose_embedder_download(tmp_path, monkeypatch, engine):
     monkeypatch.setenv("CRISPASR_CACHE_DIR", str(tmp_path))
     settings = _settings(stt_engine=engine, diarization_enabled=True)
     if engine != "qwen3":

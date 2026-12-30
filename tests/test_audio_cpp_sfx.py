@@ -219,7 +219,9 @@ def test_sound_catalogue_cache_flag_uses_size_without_hashing(tmp_path, monkeypa
     monkeypatch.setattr(
         sfx.generation_assets,
         "get_model",
-        lambda requested: model_spec if requested == model_id else sfx.generation_models.get_model(requested),
+        lambda requested: (
+            model_spec if requested == model_id else sfx.generation_models.get_model(requested)
+        ),
     )
     monkeypatch.setattr(
         sfx.generation_assets,
@@ -232,7 +234,10 @@ def test_sound_catalogue_cache_flag_uses_size_without_hashing(tmp_path, monkeypa
         lambda *args, **kwargs: pytest.fail("catalogue must not hash binaries"),
     )
 
-    settings = {"audio_cpp_executable": str(executable), "audio_cpp_cache_dir": str(tmp_path / "cache")}
+    settings = {
+        "audio_cpp_executable": str(executable),
+        "audio_cpp_cache_dir": str(tmp_path / "cache"),
+    }
     cache_file = sfx.generation_assets.model_path(model_id, settings)
     cache_file.parent.mkdir(parents=True)
     catalogue = sfx.sound_catalogue(settings)
@@ -353,31 +358,23 @@ def test_runtime_backend_parser_ignores_unrecognized_build_flags(tmp_path, monke
     monkeypatch.setattr(
         sfx.subprocess,
         "run",
-        lambda *args, **kwargs: _version_result(
-            "audio.cpp 0.9.1\nbackends: rocm,cpu,metal\n"
-        ),
+        lambda *args, **kwargs: _version_result("audio.cpp 0.9.1\nbackends: rocm,cpu,metal\n"),
     )
     assert sfx.runtime_backends({}) == ("cpu",)
     with pytest.raises(sfx.AudioCppSfxError, match="Unknown audio.cpp backend"):
         sfx.require_backend({}, "metal")
 
 
-def test_cpu_only_runtime_marks_cuda_only_model_unavailable_in_catalogue(
-    tmp_path, monkeypatch
-):
+def test_cpu_only_runtime_marks_cuda_only_model_unavailable_in_catalogue(tmp_path, monkeypatch):
     _runtime_file(tmp_path, monkeypatch)
     monkeypatch.setattr(
         sfx.subprocess,
         "run",
-        lambda *args, **kwargs: _version_result(
-            "audio.cpp 0.9.1\nbackends: cpu\n"
-        ),
+        lambda *args, **kwargs: _version_result("audio.cpp 0.9.1\nbackends: cpu\n"),
     )
     monkeypatch.setattr(sfx.generation_assets, "is_cached", lambda *_args: False)
     catalogue = sfx.sound_catalogue({})
-    int8 = next(
-        model for model in catalogue["models"] if model["id"] == "minimax_h3_q4_k_int8_dit"
-    )
+    int8 = next(model for model in catalogue["models"] if model["id"] == "minimax_h3_q4_k_int8_dit")
     assert catalogue["backends"] == catalogue["runtime"]["backends"] == ["cpu"]
     assert int8["backends"] == []
     assert int8["available"] is False
@@ -426,18 +423,19 @@ def test_cuda_runtime_admits_h3_int8_model_before_download(tmp_path, monkeypatch
     monkeypatch.setattr(
         sfx.subprocess,
         "run",
-        lambda *args, **kwargs: _version_result(
-            "audio.cpp 0.9.1\nbackends: cpu,cuda\n"
-        ),
+        lambda *args, **kwargs: _version_result("audio.cpp 0.9.1\nbackends: cpu,cuda\n"),
     )
     settings = {}
-    assert sfx.validate_request(
-        {
-            "model_id": "minimax_h3_q4_k_int8_dit",
-            "prompt": "A short ambient sound",
-            "seed": 3,
-        }
-    )["backend"] == "cuda"
+    assert (
+        sfx.validate_request(
+            {
+                "model_id": "minimax_h3_q4_k_int8_dit",
+                "prompt": "A short ambient sound",
+                "seed": 3,
+            }
+        )["backend"]
+        == "cuda"
+    )
     sfx.require_backend(settings, "cuda")
 
 
@@ -462,9 +460,9 @@ def test_model_aware_runtime_identity_pins_every_asset_without_private_settings(
         {"path": item.path, "size_bytes": item.size_bytes, "sha256": item.sha256}
         for item in model.files
     ]
-    manifest = json.dumps(
-        identity["model_assets"], sort_keys=True, separators=(",", ":")
-    ).encode("utf-8")
+    manifest = json.dumps(identity["model_assets"], sort_keys=True, separators=(",", ":")).encode(
+        "utf-8"
+    )
     assert identity["model_sha256"] == hashlib.sha256(manifest).hexdigest()
     assert str(executable) not in serialized
     assert str(tmp_path / "private-cache") not in serialized
@@ -517,7 +515,9 @@ def test_generation_fingerprint_changes_with_request_or_runtime_identity():
 
 
 @pytest.mark.parametrize("instrumental", (False, True))
-def test_yue2_generation_only_installs_and_passes_adapter_when_selected(tmp_path, monkeypatch, instrumental):
+def test_yue2_generation_only_installs_and_passes_adapter_when_selected(
+    tmp_path, monkeypatch, instrumental
+):
     calls = []
     base_path = tmp_path / "base-model"
     adapter_path = tmp_path / "managed adapter.safetensors"
@@ -539,10 +539,16 @@ def test_yue2_generation_only_installs_and_passes_adapter_when_selected(tmp_path
 
     sfx.generate_sound(
         {
-            "model_id": "yue2_main_q8_0", "prompt": "Solo piano", "seed": 4,
-            "duration_seconds": 8, "parameters": {"instrumental": instrumental},
+            "model_id": "yue2_main_q8_0",
+            "prompt": "Solo piano",
+            "seed": 4,
+            "duration_seconds": 8,
+            "parameters": {"instrumental": instrumental},
         },
-        tmp_path / "result.wav", settings={}, cancel_event=Event(), run_func=runner,
+        tmp_path / "result.wav",
+        settings={},
+        cancel_event=Event(),
+        run_func=runner,
     )
     assert len(calls) == int(instrumental)
     assert captured[0][0] == str(executable)
@@ -566,11 +572,17 @@ def test_yue2_adapter_failure_prevents_native_generation(tmp_path, monkeypatch):
     with pytest.raises(assets.AudioAssetsError, match="SHA-256"):
         sfx.generate_sound(
             {
-                "model_id": "yue2_main_q8_0", "prompt": "Solo piano", "seed": 4,
+                "model_id": "yue2_main_q8_0",
+                "prompt": "Solo piano",
+                "seed": 4,
                 "parameters": {"instrumental": True},
             },
-            tmp_path / "result.wav", settings={}, cancel_event=Event(),
-            run_func=lambda *_args, **_kwargs: pytest.fail("unverified adapter reached native runtime"),
+            tmp_path / "result.wav",
+            settings={},
+            cancel_event=Event(),
+            run_func=lambda *_args, **_kwargs: pytest.fail(
+                "unverified adapter reached native runtime"
+            ),
         )
 
 

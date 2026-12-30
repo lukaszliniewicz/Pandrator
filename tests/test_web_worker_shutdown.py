@@ -100,7 +100,9 @@ class WorkerShutdownTests(unittest.TestCase):
         export = self.queue.enqueue("export.create", {"session_id": "missing"}, max_attempts=1)
         deadline = time.monotonic() + 10
         while self.queue.get(export.id).status in {"queued", "running"}:
-            self.assertLess(time.monotonic(), deadline, "The delivery lane did not claim the export")
+            self.assertLess(
+                time.monotonic(), deadline, "The delivery lane did not claim the export"
+            )
             time.sleep(0.02)
         # Only the lane can have run it: the main loop is still on the long job.
         self.assertEqual(self.queue.get(busy.id).status, "running")
@@ -115,7 +117,9 @@ class WorkerShutdownTests(unittest.TestCase):
         self._wait_job(child, busy.id, "running")
         export = self.queue.enqueue("export.create", {"session_id": "missing"}, max_attempts=1)
         time.sleep(0.5)
-        self.assertEqual((self.queue.get(export.id).status, self.queue.get(export.id).attempts), ("queued", 0))
+        self.assertEqual(
+            (self.queue.get(export.id).status, self.queue.get(export.id).attempts), ("queued", 0)
+        )
         child.send_signal(signal.SIGTERM)
         self.assertEqual(child.wait(timeout=10), 0)
 

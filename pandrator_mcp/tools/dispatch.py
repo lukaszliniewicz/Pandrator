@@ -733,7 +733,5 @@ def submit_dispatch_batch(
     elif run_id and (_is_accepted(result) or result.get("run_status") == "running"):
         # A refused batch comes back, so its ID alone would repeat an old claim.
         lease = hashlib.sha256(arguments.lease_token.encode()).hexdigest()[:12]
-        next_actions.append(
-            _claim_next_action(run_id, sequence=f"{arguments.batch_id}:{lease}")
-        )
+        next_actions.append(_claim_next_action(run_id, sequence=f"{arguments.batch_id}:{lease}"))
     return ToolOutcome(result=projected, next_actions=next_actions)

@@ -73,7 +73,9 @@ def patch_project_settings(
             f"{', '.join(branches) or 'none'}."
         )
     if unused := sorted(set(exceptions) - set(targets)):
-        raise ValueError(f"Exceptions name languages that are not being changed: {', '.join(unused)}.")
+        raise ValueError(
+            f"Exceptions name languages that are not being changed: {', '.join(unused)}."
+        )
     if expected_revisions is not None and set(expected_revisions) != set(targets):
         raise ValueError("expected_revisions must name every language being changed, and no other.")
 

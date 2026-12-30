@@ -38,10 +38,18 @@ class SessionBundleTests(unittest.TestCase):
         directory.mkdir()
         source_path = directory / "source.srt"
         source_path.write_text("1\n00:00:00,000 --> 00:00:01,000\nHello\n", encoding="utf-8")
-        source = self.artifacts.register(source_path, kind="srt", role="transcription", session_id=source_session.id)
+        source = self.artifacts.register(
+            source_path, kind="srt", role="transcription", session_id=source_session.id
+        )
         corrected_path = directory / "corrected.srt"
         corrected_path.write_text("1\n00:00:00,000 --> 00:00:01,000\nHello.\n", encoding="utf-8")
-        self.artifacts.register(corrected_path, kind="srt", role="correction", session_id=source_session.id, parent_ids=[source.id])
+        self.artifacts.register(
+            corrected_path,
+            kind="srt",
+            role="correction",
+            session_id=source_session.id,
+            parent_ids=[source.id],
+        )
         bundle_path = self.paths.root / "portable.pandrator-session"
 
         export_updates = []
@@ -83,10 +91,16 @@ class SessionBundleTests(unittest.TestCase):
             self.assertEqual(record.name, "Portable copy")
             self.assertEqual(record.interface_mode, "simple")
             self.assertEqual(record.included_stages_json, ["correct", "generate_audio"])
-            imported_artifacts = list(session.scalars(select(Artifact).where(Artifact.session_id == imported["session_id"])).all())
+            imported_artifacts = list(
+                session.scalars(
+                    select(Artifact).where(Artifact.session_id == imported["session_id"])
+                ).all()
+            )
             self.assertEqual(len(imported_artifacts), 2)
             imported_ids = {item.id for item in imported_artifacts}
-            edge = session.scalar(select(ArtifactEdge).where(ArtifactEdge.child_artifact_id.in_(imported_ids)))
+            edge = session.scalar(
+                select(ArtifactEdge).where(ArtifactEdge.child_artifact_id.in_(imported_ids))
+            )
             self.assertIn(edge.parent_artifact_id, imported_ids)
             self.assertIn(edge.child_artifact_id, imported_ids)
         for artifact in imported_artifacts:
@@ -115,7 +129,16 @@ class SessionBundleTests(unittest.TestCase):
             "format": "pandrator-session",
             "version": 1,
             "session": {"name": "Bad", "workflow_kind": "audiobook"},
-            "artifacts": [{"source_id": "one", "kind": "text", "role": "upload", "size_bytes": 4, "sha256": "0" * 64, "archive_path": "files/one/source.txt"}],
+            "artifacts": [
+                {
+                    "source_id": "one",
+                    "kind": "text",
+                    "role": "upload",
+                    "size_bytes": 4,
+                    "sha256": "0" * 64,
+                    "archive_path": "files/one/source.txt",
+                }
+            ],
             "artifact_edges": [],
         }
         with zipfile.ZipFile(malicious, "w") as archive:
@@ -169,7 +192,16 @@ class SessionBundleTests(unittest.TestCase):
             "format": "pandrator-session",
             "version": 1,
             "session": {"name": "Escape", "workflow_kind": "audiobook"},
-            "artifacts": [{"source_id": "one", "kind": "text", "role": "upload", "size_bytes": 4, "sha256": "0" * 64, "archive_path": "../escape.txt"}],
+            "artifacts": [
+                {
+                    "source_id": "one",
+                    "kind": "text",
+                    "role": "upload",
+                    "size_bytes": 4,
+                    "sha256": "0" * 64,
+                    "archive_path": "../escape.txt",
+                }
+            ],
             "artifact_edges": [],
         }
         with zipfile.ZipFile(malicious, "w") as archive:
@@ -247,7 +279,9 @@ def test_session_export_help_and_output_say_it_carries_files_only(monkeypatch):
         def export_bundle(self, session_id, destination, include_sources=True):
             return {"path": str(destination), "sha256": "a" * 64, "artifacts": 1, "version": 1}
 
-    monkeypatch.setattr(cli, "_database", lambda args: (None, SimpleNamespace(dispose=lambda: None)))
+    monkeypatch.setattr(
+        cli, "_database", lambda args: (None, SimpleNamespace(dispose=lambda: None))
+    )
     monkeypatch.setattr(cli, "SessionBundleService", FakeService)
     args = cli.build_parser().parse_args(
         ["--data-dir", "/nonexistent", "--json", "session", "export", "session-1", "/tmp/out"]

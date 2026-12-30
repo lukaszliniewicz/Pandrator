@@ -26,21 +26,15 @@ STRONG_CLAUSE_MARKS = frozenset(";:\u2014\u2013\uff1b\uff1a\u061b")
 WEAK_CLAUSE_MARKS = frozenset(",\u060c\uff0c\u3001")
 # Only marks that can close: a Japanese or Chinese opening quote belongs to
 # the sentence after it.
-CLOSING_MARKS = frozenset(
-    "\"'“‘”’»›«‹)]}）］｝〕】〉》〙〛」』〟〞〃"
-)
+CLOSING_MARKS = frozenset("\"'“‘”’»›«‹)]}）］｝〕】〉》〙〛」』〟〞〃")
 
 _CLOSING_PATTERN = "[" + re.escape("".join(sorted(CLOSING_MARKS))) + "]*"
-SENTENCE_END_PATTERN = (
-    "[" + re.escape("".join(sorted(SENTENCE_ENDS))) + "]" + _CLOSING_PATTERN
-)
+SENTENCE_END_PATTERN = "[" + re.escape("".join(sorted(SENTENCE_ENDS))) + "]" + _CLOSING_PATTERN
 SENTENCE_END_RE = re.compile(SENTENCE_END_PATTERN + r"$")
 STRONG_CLAUSE_PATTERN = (
     "[" + re.escape("".join(sorted(STRONG_CLAUSE_MARKS))) + "]" + _CLOSING_PATTERN
 )
-WEAK_CLAUSE_PATTERN = (
-    "[" + re.escape("".join(sorted(WEAK_CLAUSE_MARKS))) + "]" + _CLOSING_PATTERN
-)
+WEAK_CLAUSE_PATTERN = "[" + re.escape("".join(sorted(WEAK_CLAUSE_MARKS))) + "]" + _CLOSING_PATTERN
 # After_sentence: a run of sentence marks (mixed scripts included) is one
 # ending, not one per mark. ASCII-only runs need whitespace or end of text so
 # decimals and version numbers are never cut; a run with a full-width or

@@ -63,9 +63,7 @@ def test_the_reaper_fails_a_dead_workflow_runs_generation_and_it_can_be_cancelle
             run_ids.append(run.id)
         raise SystemExit("the worker process was killed")
 
-    job = queue.enqueue(
-        "workflow.continue", {"session_id": record.id}, session_id=record.id
-    )
+    job = queue.enqueue("workflow.continue", {"session_id": record.id}, session_id=record.id)
     worker = Worker(queue, "killed-workflow-worker", {"workflow.continue": handler})
     with pytest.raises(SystemExit):
         worker.run_once()
@@ -86,9 +84,7 @@ def test_the_reaper_fails_a_dead_workflow_runs_generation_and_it_can_be_cancelle
 
 def test_starting_the_api_beside_a_healthy_workflow_run_leaves_it_running(ownership):
     database, queue, record, revision_id, _paths = ownership
-    job = queue.enqueue(
-        "workflow.continue", {"session_id": record.id}, session_id=record.id
-    )
+    job = queue.enqueue("workflow.continue", {"session_id": record.id}, session_id=record.id)
     claimed = queue.claim("live-workflow-worker", lease_seconds=300)
     assert claimed is not None and claimed.id == job.id
     with database.immediate_session() as session:
@@ -113,9 +109,7 @@ def test_starting_the_api_beside_a_healthy_workflow_run_leaves_it_running(owners
 
 def test_a_lost_workflow_job_finishes_only_the_run_whose_first_pass_ended(ownership):
     database, queue, record, revision_id, _paths = ownership
-    job = queue.enqueue(
-        "workflow.continue", {"session_id": record.id}, session_id=record.id
-    )
+    job = queue.enqueue("workflow.continue", {"session_id": record.id}, session_id=record.id)
     claimed = queue.claim("lost-workflow-worker", lease_seconds=300)
     assert claimed is not None
     with database.immediate_session() as session:

@@ -130,15 +130,15 @@ class WorkflowService:
     def generation_input(self, session_id: str) -> dict[str, Any] | None:
         return resolve_generation_input(self.database, session_id)
 
-    def snapshot(self, session_id: str, *, access_context: AccessContext | None = None) -> dict[str, Any]:
+    def snapshot(
+        self, session_id: str, *, access_context: AccessContext | None = None
+    ) -> dict[str, Any]:
         if access_context is not None:
             with execution_actor_scope(access_context.actor):
                 return build_workflow_snapshot(
                     self.database, session_id, access_context=access_context
                 )
-        return build_workflow_snapshot(
-            self.database, session_id, access_context=access_context
-        )
+        return build_workflow_snapshot(self.database, session_id, access_context=access_context)
 
     def resolve_stage(
         self,
@@ -157,12 +157,20 @@ class WorkflowService:
                 require_session_access(session, access_context, session_id, ProjectAction.RUN)
                 with execution_actor_scope(access_context.actor):
                     return self._resolve_stage_in_session(
-                        session, session_id, stage_key, settings, continuation=continuation,
+                        session,
+                        session_id,
+                        stage_key,
+                        settings,
+                        continuation=continuation,
                         resolved_snapshot=resolved_snapshot,
                         subtitle_settings_snapshot=subtitle_settings_snapshot,
                     )
             return self._resolve_stage_in_session(
-                session, session_id, stage_key, settings, continuation=continuation,
+                session,
+                session_id,
+                stage_key,
+                settings,
+                continuation=continuation,
                 resolved_snapshot=resolved_snapshot,
                 subtitle_settings_snapshot=subtitle_settings_snapshot,
             )
@@ -179,7 +187,12 @@ class WorkflowService:
         subtitle_settings_snapshot: dict[str, Any] | None = None,
     ) -> ResolvedWorkflowStage:
         return resolve_workflow_stage_in_session(
-            self.database, session, session_id, stage_key, settings, continuation=continuation,
+            self.database,
+            session,
+            session_id,
+            stage_key,
+            settings,
+            continuation=continuation,
             resolved_snapshot=resolved_snapshot,
             subtitle_settings_snapshot=subtitle_settings_snapshot,
         )
@@ -214,12 +227,18 @@ class WorkflowService:
         with self.database.immediate_session() as session:
             _require_idle_stage(session, session_id, stage_key, resolved.workflow_kind)
             return self.jobs.enqueue_in_session(
-                session, resolved.job_kind, resolved.payload, session_id=session_id,
+                session,
+                resolved.job_kind,
+                resolved.payload,
+                session_id=session_id,
                 resource_keys=list(resolved.resource_keys),
             )
 
     def run_stage_for_user(
-        self, context: AccessContext, session_id: str, stage_key: str,
+        self,
+        context: AccessContext,
+        session_id: str,
+        stage_key: str,
         settings: dict[str, Any] | None = None,
         *,
         ask_about_voice: bool = False,
@@ -233,7 +252,10 @@ class WorkflowService:
         with execution_actor_scope(context.actor):
             self.keep_installed_model(session_id, stage_key, settings)
         resolved = self.resolve_stage(
-            session_id, stage_key, settings, access_context=context,
+            session_id,
+            stage_key,
+            settings,
+            access_context=context,
         )
         if ask_about_voice and stage_key == "generate_audio":
             with self.database.session() as session:
@@ -258,7 +280,10 @@ class WorkflowService:
                     )
                 _require_idle_stage(session, session_id, stage_key, resolved.workflow_kind)
                 return self.jobs.enqueue_in_session(
-                    session, resolved.job_kind, resolved.payload, session_id=session_id,
+                    session,
+                    resolved.job_kind,
+                    resolved.payload,
+                    session_id=session_id,
                     resource_keys=list(resolved.resource_keys),
                 )
 
@@ -273,7 +298,12 @@ class WorkflowService:
             return self._decide_video_tail_in_session(session, previous, action, context=context)
 
     def _decide_video_tail_in_session(
-        self, session: Session, previous: Job, action: str, *, context: AccessContext | None = None,
+        self,
+        session: Session,
+        previous: Job,
+        action: str,
+        *,
+        context: AccessContext | None = None,
     ) -> Job:
         if action not in ("stop", "extend"):
             raise ValueError("Choose stop or extend for the video duration warning.")
@@ -292,7 +322,8 @@ class WorkflowService:
         if continued_id:
             continued = (
                 require_job_access(session, context, continued_id, JobAction.RUN)
-                if context is not None else session.get(Job, continued_id)
+                if context is not None
+                else session.get(Job, continued_id)
             )
             if continued is None:
                 raise ValueError("The continued export is no longer available.")

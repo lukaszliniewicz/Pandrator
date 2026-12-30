@@ -156,9 +156,7 @@ def rig(tmp_path):
                 artifact_path.parent.mkdir(parents=True, exist_ok=True)
                 artifact_path.write_bytes(b"audio")
             with database.session() as session:
-                ownership = resolve_artifact_ownership(
-                    session, session_id=session_id
-                )
+                ownership = resolve_artifact_ownership(session, session_id=session_id)
                 artifact = Artifact(
                     workspace_id=ownership.workspace_id,
                     project_id=ownership.project_id,
@@ -485,9 +483,7 @@ def test_an_ended_operation_names_the_repaired_run_and_covers_it(rig):
     ],
 )
 @pytest.mark.parametrize("workflow", [False, True])
-def test_an_ended_operation_says_that_its_second_pass_failed(
-    rig, setting, receipt, workflow
-):
+def test_an_ended_operation_says_that_its_second_pass_failed(rig, setting, receipt, workflow):
     """It failed before it counted anything; the speech itself is there."""
 
     child_id = rig.create_job(kind="generation.run", status="succeeded")
@@ -707,9 +703,7 @@ def test_a_writers_coverage_is_its_output_runs_coverage(rig):
         )
         for segment_id in rig.segment_ids[2:]:
             plan_blocks.block_by_id(session, segment_id).removed = True
-    writer_id = rig.create_run(
-        sequence=3, operation="regenerate", output_run_id=output_id
-    )
+    writer_id = rig.create_run(sequence=3, operation="regenerate", output_run_id=output_id)
 
     writer = get_generation_run_coverage(rig.database, writer_id)
     output = get_generation_run_coverage(rig.database, output_id)
@@ -722,9 +716,7 @@ def test_a_writers_coverage_is_its_output_runs_coverage(rig):
         "missing_audio_count",
         "export_ready",
     )
-    assert {key: writer[key] for key in counters} == {
-        key: output[key] for key in counters
-    }
+    assert {key: writer[key] for key in counters} == {key: output[key] for key in counters}
     # The output run made one block's take and lists the other's: both are
     # its audio, so both are the writer's, and only the one it made is new.
     assert writer["run_audio_count"] == 2
@@ -745,9 +737,7 @@ def test_coverage_counts_run_owned_shared_artifact_as_inherited_and_new_artifact
         artifact_path.parent.mkdir(parents=True, exist_ok=True)
         artifact_path.write_bytes(b"audio")
         with rig.database.session() as session:
-            ownership = resolve_artifact_ownership(
-                session, session_id=rig.session_id
-            )
+            ownership = resolve_artifact_ownership(session, session_id=rig.session_id)
             artifact = Artifact(
                 workspace_id=ownership.workspace_id,
                 project_id=ownership.project_id,
@@ -922,9 +912,7 @@ def test_selected_take_lookups_are_batched_at_500(rig):
     artifact_path.parent.mkdir(parents=True, exist_ok=True)
     artifact_path.write_bytes(b"audio")
     with rig.database.session() as session:
-        ownership = resolve_artifact_ownership(
-            session, session_id=rig.session_id
-        )
+        ownership = resolve_artifact_ownership(session, session_id=rig.session_id)
         artifact = Artifact(
             workspace_id=ownership.workspace_id,
             project_id=ownership.project_id,

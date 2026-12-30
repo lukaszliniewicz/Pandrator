@@ -532,7 +532,9 @@ def download_source_url(
         resolved_destination_dir = destination_dir.resolve()
         _check_source_ingress(context, session_id, "source.download_url")
         if resolved_destination_dir not in output.parents or not output.is_file():
-            raise RuntimeError("Downloaded source was not created in the managed session directory.")
+            raise RuntimeError(
+                "Downloaded source was not created in the managed session directory."
+            )
         _forward_source_progress(
             context,
             session_id,
@@ -777,7 +779,9 @@ def prepare_text(
         session_id,
         requested_source_id,
     )
-    if refresh_guard is not None and sha256_file(source_path) != refresh_guard.get("source_content_hash"):
+    if refresh_guard is not None and sha256_file(source_path) != refresh_guard.get(
+        "source_content_hash"
+    ):
         raise RevisionConflict("The source text file changed before narration preparation.")
     supplied_markup = source_metadata.get("speech_markup") or {}
     source_revision_id = str(source_metadata.get("revision_id") or "") or None
@@ -1026,9 +1030,7 @@ def prepare_text(
         artifact_id = str(artifact.id)
         relative_path = str(artifact.relative_path)
         previous_revision_id = unit.scalar(
-            select(GenerationPlan.active_revision_id).where(
-                GenerationPlan.session_id == session_id
-            )
+            select(GenerationPlan.active_revision_id).where(GenerationPlan.session_id == session_id)
         )
         generation_revision_id, _segment_ids = context._store_generation_plan(
             session_id,
@@ -1064,5 +1066,10 @@ def prepare_text(
             **({"warnings": [damaged_note]} if damaged_note else {}),
         }
 
-    progress(1.0, " ".join(["Narration segments ready.", damaged_note]) if damaged_note else "Narration segments ready")
+    progress(
+        1.0,
+        " ".join(["Narration segments ready.", damaged_note])
+        if damaged_note
+        else "Narration segments ready",
+    )
     return result

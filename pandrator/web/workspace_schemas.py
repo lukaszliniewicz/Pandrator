@@ -141,12 +141,25 @@ class WorkspaceManagerRecoveryResponse(BaseModel):
 WORKSPACE_SCHEMAS = {
     model.__name__: model
     for model in (
-        InstallationModeResponse, EnableCollaborationRequest,
-        WorkspaceCreateRequest, WorkspaceRevisionRequest, WorkspaceRenameRequest,
-        WorkspaceRoleRequest, WorkspaceInviteRequest, WorkspaceResponse,
-        WorkspaceListResponse, WorkspaceMembersResponse, WorkspaceInvitationResponse,
-        WorkspaceInvitationsResponse, WorkspaceRemovalResponse, WorkspaceUserSearchResponse,
-        WorkspaceRecoveryQuery, WorkspaceManagerRecoveryRequest, WorkspaceRecoveryCandidate,
-        WorkspaceRecoveryItem, WorkspaceRecoveryList, WorkspaceManagerRecoveryResponse,
+        InstallationModeResponse,
+        EnableCollaborationRequest,
+        WorkspaceCreateRequest,
+        WorkspaceRevisionRequest,
+        WorkspaceRenameRequest,
+        WorkspaceRoleRequest,
+        WorkspaceInviteRequest,
+        WorkspaceResponse,
+        WorkspaceListResponse,
+        WorkspaceMembersResponse,
+        WorkspaceInvitationResponse,
+        WorkspaceInvitationsResponse,
+        WorkspaceRemovalResponse,
+        WorkspaceUserSearchResponse,
+        WorkspaceRecoveryQuery,
+        WorkspaceManagerRecoveryRequest,
+        WorkspaceRecoveryCandidate,
+        WorkspaceRecoveryItem,
+        WorkspaceRecoveryList,
+        WorkspaceManagerRecoveryResponse,
     )
 }

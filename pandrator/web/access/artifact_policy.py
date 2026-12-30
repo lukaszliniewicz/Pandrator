@@ -138,8 +138,11 @@ def require_artifact_content_access(
     """
     actor = _fresh_actor(session, context)
     statement = select(
-        Artifact.id, Artifact.relative_path, Artifact.mime_type,
-        Artifact.content_hash, Artifact.state,
+        Artifact.id,
+        Artifact.relative_path,
+        Artifact.mime_type,
+        Artifact.content_hash,
+        Artifact.state,
     ).where(Artifact.id == artifact_id)
     with session.no_autoflush:
         row = session.execute(

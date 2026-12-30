@@ -18,12 +18,8 @@ CATALOGUE_ONLY_PACKAGES = {
     "longcat_audiodit2_nar_3_5b_dmdr_f16": (
         "with audio.cpp 0.9.9 it speaks noise in English, while the Q8 version reads well"
     ),
-    "qwen3_tts_0_6b_customvoice_bf16": (
-        "its weights live in a third party's repository"
-    ),
-    "qwen3_tts_0_6b_customvoice_q8_0": (
-        "its weights live in a third party's repository"
-    ),
+    "qwen3_tts_0_6b_customvoice_bf16": ("its weights live in a third party's repository"),
+    "qwen3_tts_0_6b_customvoice_q8_0": ("its weights live in a third party's repository"),
     "yue2_rs_ftw_4_6b_bf16": "its makers replaced it with version 2, which is offered",
     "yue2_rs_ftw_4_6b_q8_0": "its makers replaced it with version 2, which is offered",
 }

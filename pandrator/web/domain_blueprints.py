@@ -43,7 +43,9 @@ def route_domain(rule: str) -> str:
         )
     ):
         return "workflow"
-    if rule.startswith(("/api/v1/auth/", "/api/v1/admin/", "/api/v1/workspaces", "/api/v1/workspace-invitations")):
+    if rule.startswith(
+        ("/api/v1/auth/", "/api/v1/admin/", "/api/v1/workspaces", "/api/v1/workspace-invitations")
+    ):
         return "auth"
     if rule.startswith("/api/v1/services/tts"):
         return "tts"
@@ -62,14 +64,19 @@ def route_domain(rule: str) -> str:
         return "library"
     if rule.startswith(("/api/v1/jobs", "/api/v1/events", "/api/v1/work", "/api/v1/requests")):
         return "jobs"
-    if rule.startswith(
-        (
-            "/api/v1/uploads",
-            "/api/v1/sources",
-            "/api/v1/artifacts",
-            "/api/v1/document-revisions",
+    if (
+        rule.startswith(
+            (
+                "/api/v1/uploads",
+                "/api/v1/sources",
+                "/api/v1/artifacts",
+                "/api/v1/document-revisions",
+            )
         )
-    ) or "/sources" in rule or "/outputs/" in rule or "/pdf/" in rule:
+        or "/sources" in rule
+        or "/outputs/" in rule
+        or "/pdf/" in rule
+    ):
         return "media"
     if rule.startswith(
         (
@@ -127,10 +134,7 @@ class DomainBlueprints:
 
     def __init__(self, app: Flask):
         self.config = app.config
-        self._blueprints = {
-            domain: Blueprint(domain, __name__)
-            for domain in DOMAIN_ORDER
-        }
+        self._blueprints = {domain: Blueprint(domain, __name__) for domain in DOMAIN_ORDER}
         self._registered = False
 
     @property

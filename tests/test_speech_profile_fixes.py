@@ -41,9 +41,7 @@ def test_field_delivery_and_voice_delivery_profiles_use_request_and_phrase_hints
 
 
 def test_voice_description_keeps_phrase_instruction_transport_disabled():
-    profile = capabilities_for_model(
-        "moss_voicegen_bf16_codec_f16_decode", backend="audio_cpp"
-    )
+    profile = capabilities_for_model("moss_voicegen_bf16_codec_f16_decode", backend="audio_cpp")
 
     assert profile["instruction_kind"] == "voice_description"
     assert profile["phrase_instruction_transport"] == "none"
@@ -63,9 +61,7 @@ def test_fish_and_eleven_inline_profiles_mark_phrase_hints_as_best_effort():
 
 def test_gemini_context_transports_are_route_and_generation_specific():
     gemini38 = capabilities_for_model("gemini-3.8-flash-tts", backend="gemini")
-    legacy = capabilities_for_model(
-        "gemini-2.5-flash-preview-tts", backend="vertex_ai"
-    )
+    legacy = capabilities_for_model("gemini-2.5-flash-preview-tts", backend="vertex_ai")
 
     assert gemini38["native_instruction_scope"] == ["request"]
     assert gemini38["phrase_instruction_transport"] == "quoted_hint"
@@ -110,11 +106,14 @@ def test_eleven_exhale_and_exact_v4_pause_profiles():
     assert "event_pause" not in v4_turbo
 
 
-@pytest.mark.parametrize("model", [
-    "eleven_multilingual_v2",
-    "eleven_flash_v2_5",
-    "eleven_flash_v2",
-])
+@pytest.mark.parametrize(
+    "model",
+    [
+        "eleven_multilingual_v2",
+        "eleven_flash_v2_5",
+        "eleven_flash_v2",
+    ],
+)
 def test_only_verified_legacy_eleven_models_map_ssml_pause(model: str):
     profile = capabilities_for_model(model, backend="elevenlabs")
 
@@ -208,15 +207,9 @@ def test_moss_ttsd_models_use_request_delivery_field_without_extra_effects(model
 
 
 def test_exact_legacy_gemini_variants_keep_route_specific_events():
-    vertex31 = capabilities_for_model(
-        "gemini-3.1-flash-tts-preview", backend="vertex_ai"
-    )
-    vertex25 = capabilities_for_model(
-        "gemini-2.5-flash-preview-tts", backend="vertex_ai"
-    )
-    flash_lite = capabilities_for_model(
-        "gemini-2.5-flash-lite-preview-tts", backend="vertex_ai"
-    )
+    vertex31 = capabilities_for_model("gemini-3.1-flash-tts-preview", backend="vertex_ai")
+    vertex25 = capabilities_for_model("gemini-2.5-flash-preview-tts", backend="vertex_ai")
+    flash_lite = capabilities_for_model("gemini-2.5-flash-lite-preview-tts", backend="vertex_ai")
 
     assert vertex31["event_tags"] == {"sigh": "sigh", "laugh": "laughs"}
     assert vertex25["event_tags"] == {"sigh": "sigh"}

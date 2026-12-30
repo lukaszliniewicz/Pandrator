@@ -21,9 +21,7 @@ from pandrator_manager.failures import explain
         (stat.S_IFREG, 0, False),
     ),
 )
-def test_only_links_and_junctions_lead_somewhere_else(
-    tmp_path, monkeypatch, mode, tag, redirected
-):
+def test_only_links_and_junctions_lead_somewhere_else(tmp_path, monkeypatch, mode, tag, redirected):
     # Every one of these but the last has the reparse attribute on Windows.
     found = SimpleNamespace(st_mode=mode, st_reparse_tag=tag, st_file_attributes=0x400)
     monkeypatch.setattr(control_files.os, "lstat", lambda _path: found)

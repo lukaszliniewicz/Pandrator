@@ -228,7 +228,9 @@ def test_changed_project_cannot_publish_under_the_new_root(
     harness = upload_harness
     # Exercise the publication fence on the genuine schema that allowed retargeting.
     config = Config()
-    config.set_main_option("script_location", str(Path(__file__).parents[1] / "pandrator/web/migrations"))
+    config.set_main_option(
+        "script_location", str(Path(__file__).parents[1] / "pandrator/web/migrations")
+    )
     config.set_main_option("sqlalchemy.url", sqlite_url(harness.database.path))
     command.downgrade(config, "0075_mandatory_ownership")
     session_id = harness.sessions["alpha"]

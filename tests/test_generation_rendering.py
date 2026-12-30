@@ -29,18 +29,24 @@ CONTROLS = {
 
 def xml(text: str) -> str:
     return (
-        '<segment id="s"><dialogue><speaker ref="c-one">'
-        + text
-        + '</speaker></dialogue></segment>'
+        '<segment id="s"><dialogue><speaker ref="c-one">' + text + "</speaker></dialogue></segment>"
     )
 
 
 def test_character_delivery_merges_before_projection_without_voice_splits():
     controls = {
-        "characters": [{
-            "id": "c-one", "display_name": "One", "voice_category": "male",
-            "delivery": {"instruction": "Character default", "emotion": "calm", "pace": "slower"},
-        }],
+        "characters": [
+            {
+                "id": "c-one",
+                "display_name": "One",
+                "voice_category": "male",
+                "delivery": {
+                    "instruction": "Character default",
+                    "emotion": "calm",
+                    "pace": "slower",
+                },
+            }
+        ],
         "cast": {},
     }
     markup = (
@@ -48,9 +54,12 @@ def test_character_delivery_merges_before_projection_without_voice_splits():
         '<speaker ref="c-one"><ins>Text direction</ins><pace>brisk</pace>B</speaker></segment>'
     )
     settings = {
-        "casting_enabled": False, "performance_enabled": True,
-        "voice_mode_version": 1, "generation_prompt": "Project direction",
-        "service": "unknown", "model": "unknown",
+        "casting_enabled": False,
+        "performance_enabled": True,
+        "voice_mode_version": 1,
+        "generation_prompt": "Project direction",
+        "service": "unknown",
+        "model": "unknown",
     }
     parts = build_render_parts("AB", settings, speech_xml=markup, segment_id="s", controls=controls)
     assert len(parts) == 1
@@ -65,8 +74,11 @@ def test_character_delivery_merges_before_projection_without_voice_splits():
     assert "Text direction" not in compiled.instructions
 
     disabled = build_render_parts(
-        "AB", {**settings, "performance_enabled": False}, speech_xml=markup,
-        segment_id="s", controls=controls,
+        "AB",
+        {**settings, "performance_enabled": False},
+        speech_xml=markup,
+        segment_id="s",
+        controls=controls,
     )
     assert "_performance" not in disabled[0]["settings"]
     assert "_performance_markup_scope" not in disabled[0]["settings"]
@@ -82,36 +94,59 @@ def test_character_delivery_merges_before_projection_without_voice_splits():
     )
     assert "_performance_markup_scope" not in without_xml[0]["settings"]
     old_controls = {"characters": [{"id": "c-one", "display_name": "One"}], "cast": {}}
-    old = build_render_parts("AB", settings, speech_xml=markup, segment_id="s", controls=old_controls)
-    assert old[0]["settings"]["_performance"]["spans"][0]["delivery"]["instruction"] == "Text direction"
+    old = build_render_parts(
+        "AB", settings, speech_xml=markup, segment_id="s", controls=old_controls
+    )
+    assert (
+        old[0]["settings"]["_performance"]["spans"][0]["delivery"]["instruction"]
+        == "Text direction"
+    )
 
 
 def test_character_delivery_combined_instruction_bound_is_actionable():
-    controls = {"characters": [{
-        "id": "c-one", "display_name": "One",
-        "delivery": {"instruction": "a" * 1200},
-    }], "cast": {}}
+    controls = {
+        "characters": [
+            {
+                "id": "c-one",
+                "display_name": "One",
+                "delivery": {"instruction": "a" * 1200},
+            }
+        ],
+        "cast": {},
+    }
     with pytest.raises(ValueError, match="c-one.*shorten its default or the text direction"):
         build_render_parts(
-            "A", {"performance_enabled": True},
+            "A",
+            {"performance_enabled": True},
             speech_xml='<segment id="s"><speaker ref="c-one"><ins>x</ins>A</speaker></segment>',
-            segment_id="s", controls=controls,
+            segment_id="s",
+            controls=controls,
         )
 
 
 def test_gemini_compiles_book_character_and_text_directions_once_in_order():
-    controls = {"characters": [{
-        "id": "c-one", "display_name": "One",
-        "delivery": {"instruction": "Character default"},
-    }], "cast": {}}
+    controls = {
+        "characters": [
+            {
+                "id": "c-one",
+                "display_name": "One",
+                "delivery": {"instruction": "Character default"},
+            }
+        ],
+        "cast": {},
+    }
     parts = build_render_parts(
-        "Hello", {
-            "service": "gemini", "model": "gemini-2.5-flash-tts",
-            "casting_enabled": False, "performance_enabled": True,
+        "Hello",
+        {
+            "service": "gemini",
+            "model": "gemini-2.5-flash-tts",
+            "casting_enabled": False,
+            "performance_enabled": True,
             "generation_prompt": "Book instruction",
         },
         speech_xml='<segment id="s"><speaker ref="c-one"><ins>Text direction</ins>Hello</speaker></segment>',
-        segment_id="s", controls=controls,
+        segment_id="s",
+        controls=controls,
     )
     assert len(parts) == 1
     compiled = compile_performance(parts[0]["text"], parts[0]["settings"])
@@ -123,14 +158,22 @@ def test_gemini_compiles_book_character_and_text_directions_once_in_order():
 
 
 def test_character_defaults_do_not_replace_legacy_plain_source_annotation():
-    controls = {"characters": [{
-        "id": "c-one", "display_name": "One",
-        "delivery": {"instruction": "Character default"},
-    }], "cast": {}}
+    controls = {
+        "characters": [
+            {
+                "id": "c-one",
+                "display_name": "One",
+                "delivery": {"instruction": "Character default"},
+            }
+        ],
+        "cast": {},
+    }
     legacy = {"decision": "steer", "delivery": {"instruction": "Legacy direction"}}
     parts = build_render_parts(
-        "Hello", {"performance_enabled": True, "_performance": legacy},
-        source_speaker="c-one", controls=controls,
+        "Hello",
+        {"performance_enabled": True, "_performance": legacy},
+        source_speaker="c-one",
+        controls=controls,
     )
     assert parts[0]["settings"]["_performance"] == legacy
 
@@ -152,7 +195,8 @@ def test_two_voices_preserve_one_logical_text_and_precedence():
     assert parts[1]["speaker_ids"] == ["c-two"]
     assert [part["speaker_labels"] for part in parts] == [["One"], ["Two"]]
     _audio, manifest = execute_render_parts(
-        parts, synthesize=lambda *_: AudioSegment.silent(duration=20),
+        parts,
+        synthesize=lambda *_: AudioSegment.silent(duration=20),
         cancelled=lambda: False,
     )
     assert [part["speaker_labels"] for part in manifest] == [["One"], ["Two"]]
@@ -169,12 +213,20 @@ def test_read_only_controls_plan_the_same_parts_and_leave_the_controls_untouched
         '<speaker ref="c-two">B</speaker></dialogue> C</segment>'
     )
     settings = {"casting_enabled": True, "performance_enabled": True, "voice": "base"}
-    copied = build_render_parts("AB C", settings, speech_xml=markup, segment_id="s",
-        controls=controls)
+    copied = build_render_parts(
+        "AB C", settings, speech_xml=markup, segment_id="s", controls=controls
+    )
     validated: dict = {}
     for _attempt in range(2):
-        shared = build_render_parts("AB C", settings, speech_xml=markup, segment_id="s",
-            controls=controls, _read_only_controls=True, _validated_controls=validated)
+        shared = build_render_parts(
+            "AB C",
+            settings,
+            speech_xml=markup,
+            segment_id="s",
+            controls=controls,
+            _read_only_controls=True,
+            _validated_controls=validated,
+        )
         assert shared == copied
         assert controls == unchanged
         # The planned parts own their values: changing them leaves the controls alone.
@@ -206,14 +258,22 @@ def test_parsed_markup_memo_is_reused_only_for_the_same_parser_inputs(monkeypatc
         '<speaker ref="c-two">B</speaker></dialogue> C</segment>'
     )
     settings = {"casting_enabled": True, "performance_enabled": True, "voice": "base"}
-    expected = build_render_parts("AB C", settings, speech_xml=markup, segment_id="s",
-        controls=controls)
+    expected = build_render_parts(
+        "AB C", settings, speech_xml=markup, segment_id="s", controls=controls
+    )
     assert parses == ["s"]
     memo: dict = {}
 
     def plan(plan_controls, *, text="AB C", xml=markup, read_only=True):
-        return build_render_parts(text, settings, speech_xml=xml, segment_id="s",
-            controls=plan_controls, _read_only_controls=read_only, _parsed_markup=memo)
+        return build_render_parts(
+            text,
+            settings,
+            speech_xml=xml,
+            segment_id="s",
+            controls=plan_controls,
+            _read_only_controls=read_only,
+            _parsed_markup=memo,
+        )
 
     assert plan(controls) == expected and parses == ["s", "s"]
     [(_key, (_characters, parsed))] = memo.items()
@@ -282,7 +342,13 @@ def test_explicit_narrator_inside_dialogue_ignores_source_and_category_fallbacks
 
 def test_same_voice_coalesces_even_when_delivery_and_speaker_differ():
     markup = '<segment id="s"><dialogue><speaker ref="c-one"><emphasis>light</emphasis>A</speaker><speaker ref="c-two"><pace>brisk</pace>B</speaker></dialogue></segment>'
-    controls = {**CONTROLS, "cast": {**CONTROLS["cast"], "characters": {"c-one": {"voice": "same"}, "c-two": {"voice": "same"}}}}
+    controls = {
+        **CONTROLS,
+        "cast": {
+            **CONTROLS["cast"],
+            "characters": {"c-one": {"voice": "same"}, "c-two": {"voice": "same"}},
+        },
+    }
     parts = build_render_parts(
         "AB",
         {"casting_enabled": True, "performance_enabled": True},
@@ -296,7 +362,9 @@ def test_same_voice_coalesces_even_when_delivery_and_speaker_differ():
 
 
 def test_root_and_scoped_directions_project_inside_one_same_voice_part():
-    markup = '<segment id="s"><ins>root direction</ins>A<span><em>local emotion</em>B</span></segment>'
+    markup = (
+        '<segment id="s"><ins>root direction</ins>A<span><em>local emotion</em>B</span></segment>'
+    )
     controls = {**CONTROLS, "cast": {**CONTROLS["cast"], "narrator": {"voice": "one"}}}
     parts = build_render_parts(
         "AB",
@@ -343,7 +411,7 @@ def test_cast_parts_keep_root_scope_and_assign_boundary_events_without_timing_ch
         'affinity="previous"/></speaker>'
         '<event kind="sigh" affinity="following"/>'
         '<speaker ref="c-two"><ins>say this</ins>B</speaker>'
-        '</dialogue></segment>'
+        "</dialogue></segment>"
     )
     parts = build_render_parts(
         "AB",
@@ -360,24 +428,27 @@ def test_cast_parts_keep_root_scope_and_assign_boundary_events_without_timing_ch
     assert [part["text"] for part in parts] == ["A", "B"]
     assert [part["settings"]["voice"] for part in parts] == ["one", "two"]
     assert all(
-        part["settings"]["_performance_markup_scope"]["root_delivery"]["instruction"]
-        == "Whisper."
+        part["settings"]["_performance_markup_scope"]["root_delivery"]["instruction"] == "Whisper."
         for part in parts
     )
     first_events = parts[0]["settings"]["_performance"]["events"]
     second_events = parts[1]["settings"]["_performance"]["events"]
-    assert first_events == [{
-        "kind": "pause",
-        "anchor": None,
-        "position": "after",
-        "duration_ms": 300,
-    }]
-    assert second_events == [{
-        "kind": "sigh",
-        "anchor": None,
-        "position": "before",
-        "duration_ms": None,
-    }]
+    assert first_events == [
+        {
+            "kind": "pause",
+            "anchor": None,
+            "position": "after",
+            "duration_ms": 300,
+        }
+    ]
+    assert second_events == [
+        {
+            "kind": "sigh",
+            "anchor": None,
+            "position": "before",
+            "duration_ms": None,
+        }
+    ]
     endpoint = {
         "id": "gemini",
         "provider": "gemini",
@@ -385,8 +456,7 @@ def test_cast_parts_keep_root_scope_and_assign_boundary_events_without_timing_ch
         "models": ["gemini-3.8-flash-tts"],
     }
     compiled_parts = [
-        compile_performance(part["text"], part["settings"], endpoint)
-        for part in parts
+        compile_performance(part["text"], part["settings"], endpoint) for part in parts
     ]
     assert [compiled.transcript for compiled in compiled_parts] == ["A", "B"]
     assert compiled_parts[0].instructions == "Whisper."
@@ -442,7 +512,13 @@ def test_leading_orphan_punctuation_uses_following_speakable_voice():
 
 def test_punctuation_control_and_event_are_projected_once_when_folded():
     markup = '<segment id="s"><speaker ref="c-one"><emphasis>strong</emphasis>.<event kind="pause" duration_ms="100"/></speaker><speaker ref="c-two">word</speaker></segment>'
-    controls = {**CONTROLS, "cast": {**CONTROLS["cast"], "characters": {"c-one": {"voice": "same"}, "c-two": {"voice": "same"}}}}
+    controls = {
+        **CONTROLS,
+        "cast": {
+            **CONTROLS["cast"],
+            "characters": {"c-one": {"voice": "same"}, "c-two": {"voice": "same"}},
+        },
+    }
     parts = build_render_parts(
         ".word",
         {"casting_enabled": True, "performance_enabled": True},
@@ -507,10 +583,7 @@ def test_casting_and_directions_are_independent():
 
 
 def test_strict_single_voice_ignores_bindings_but_preserves_speaker_metadata():
-    markup = (
-        '<segment id="s"><dialogue><speaker ref="c-one">A</speaker> B'
-        "</dialogue></segment>"
-    )
+    markup = '<segment id="s"><dialogue><speaker ref="c-one">A</speaker> B</dialogue></segment>'
     settings = {
         "voice": "base",
         "casting_enabled": False,
@@ -635,7 +708,15 @@ def test_unknown_managed_voice_requires_callback():
         controls=controls,
         apply_binding=apply,
     )
-    assert seen == [{"voice": "", "voice_id": "managed", "service": None, "model": None, "voice_description": ""}]
+    assert seen == [
+        {
+            "voice": "",
+            "voice_id": "managed",
+            "service": None,
+            "model": None,
+            "voice_description": "",
+        }
+    ]
     assert parts[0]["settings"]["voice"] == "resolved:managed"
 
 
@@ -646,9 +727,7 @@ def test_context_preserved_and_other_voice_sibling_labeled():
         "tts_context_mode": "both",
         "_semantic_context": {"before": "external before", "after": "external after"},
     }
-    parts = build_render_parts(
-        "AB", settings, speech_xml=markup, segment_id="s", controls=CONTROLS
-    )
+    parts = build_render_parts("AB", settings, speech_xml=markup, segment_id="s", controls=CONTROLS)
     assert "external before" in parts[0]["settings"]["_semantic_context"]["before"]
     assert "[Other speaker: c-two] B" in parts[0]["settings"]["_semantic_context"]["after"]
     assert "[Other speaker: c-one] A" in parts[1]["settings"]["_semantic_context"]["before"]
@@ -657,8 +736,26 @@ def test_context_preserved_and_other_voice_sibling_labeled():
 
 def test_execution_is_contiguous_and_failure_or_cancel_returns_no_partial_result():
     parts = [
-        {"index": 0, "start": 0, "end": 1, "text": "A", "settings": {}, "voice_source": "base", "fallback": False, "speaker_ids": []},
-        {"index": 1, "start": 1, "end": 2, "text": "B", "settings": {}, "voice_source": "base", "fallback": False, "speaker_ids": []},
+        {
+            "index": 0,
+            "start": 0,
+            "end": 1,
+            "text": "A",
+            "settings": {},
+            "voice_source": "base",
+            "fallback": False,
+            "speaker_ids": [],
+        },
+        {
+            "index": 1,
+            "start": 1,
+            "end": 2,
+            "text": "B",
+            "settings": {},
+            "voice_source": "base",
+            "fallback": False,
+            "speaker_ids": [],
+        },
     ]
     combined, manifest = execute_render_parts(
         parts,
@@ -667,7 +764,20 @@ def test_execution_is_contiguous_and_failure_or_cancel_returns_no_partial_result
     )
     assert len(combined) == 30
     assert [item["duration_ms"] for item in manifest] == [10, 20]
-    assert set(manifest[0]) == {"index", "range", "voice", "source", "fallback", "speaker_ids", "duration_ms", "silence_before_ms", "silence_policy", "start_frame", "end_frame", "sample_rate_hz"}
+    assert set(manifest[0]) == {
+        "index",
+        "range",
+        "voice",
+        "source",
+        "fallback",
+        "speaker_ids",
+        "duration_ms",
+        "silence_before_ms",
+        "silence_policy",
+        "start_frame",
+        "end_frame",
+        "sample_rate_hz",
+    }
     assert manifest[0]["range"] == [0, 1]
 
     calls = 0
@@ -728,8 +838,12 @@ def test_the_planner_copies_nested_settings_like_deepcopy():
         "Hello world", settings, speech_xml=markup, segment_id="s", controls=CONTROLS
     )
     expected = build_render_parts(
-        "Hello world", settings, speech_xml=markup, segment_id="s",
-        controls=CONTROLS, _settings_copy=deepcopy,
+        "Hello world",
+        settings,
+        speech_xml=markup,
+        segment_id="s",
+        controls=CONTROLS,
+        _settings_copy=deepcopy,
     )
     assert planned == expected
     assert len(planned) == 2

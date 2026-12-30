@@ -39,7 +39,9 @@ def _current_upload_mode(database: Database) -> None:
     # Historical ownership fixtures use the current service after downgrade.
     # Restore only the default-preserving attachment mode its current ORM needs.
     with database.engine.begin() as connection:
-        columns = {row[1] for row in connection.exec_driver_sql("PRAGMA table_info(upload_sessions)")}
+        columns = {
+            row[1] for row in connection.exec_driver_sql("PRAGMA table_info(upload_sessions)")
+        }
         if "attach_to_session" not in columns:
             connection.exec_driver_sql(
                 "ALTER TABLE upload_sessions ADD COLUMN attach_to_session BOOLEAN NOT NULL DEFAULT 1"
@@ -49,7 +51,9 @@ def _current_upload_mode(database: Database) -> None:
 def _use_pre_constraint_schema(database: Database) -> None:
     """Exercise retained-owner defenses before storage forbids the corruption."""
     config = Config()
-    config.set_main_option("script_location", str(Path(__file__).parents[1] / "pandrator/web/migrations"))
+    config.set_main_option(
+        "script_location", str(Path(__file__).parents[1] / "pandrator/web/migrations")
+    )
     config.set_main_option("sqlalchemy.url", sqlite_url(database.path))
     command.downgrade(config, "0076_project_graph_consistency")
     _current_upload_mode(database)
@@ -204,7 +208,9 @@ def test_null_archived_and_mismatched_scope_are_rejected_without_repair(
 ):
     # Retained NULL ownership is a legacy state, rejected by current INSERT/UPDATE.
     config = Config()
-    config.set_main_option("script_location", str(Path(__file__).parents[1] / "pandrator/web/migrations"))
+    config.set_main_option(
+        "script_location", str(Path(__file__).parents[1] / "pandrator/web/migrations")
+    )
     config.set_main_option("sqlalchemy.url", sqlite_url(uploads.database.path))
     command.downgrade(config, "0074_actor_attribution")
     _current_upload_mode(uploads.database)

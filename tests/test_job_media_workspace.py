@@ -93,9 +93,7 @@ def media_jobs(tmp_path: Path) -> Iterator[MediaJobs]:
         # Typed media reads require current membership in the owning team.
         for workspace_id in team_ids:
             session.add(
-                WorkspaceMembership(
-                    workspace_id=workspace_id, user_id=owner.id, role="owner"
-                )
+                WorkspaceMembership(workspace_id=workspace_id, user_id=owner.id, role="owner")
             )
     sessions = {
         name: SessionService(database).create(name, workspace_id=owner)
@@ -298,7 +296,9 @@ def test_retained_job_checks_reject_inconsistent_roots_without_repair(
             "0074_actor_attribution" if corruption == "no_workspace" else "0075_mandatory_ownership"
         )
         config = Config()
-        config.set_main_option("script_location", str(Path(__file__).parents[1] / "pandrator/web/migrations"))
+        config.set_main_option(
+            "script_location", str(Path(__file__).parents[1] / "pandrator/web/migrations")
+        )
         config.set_main_option("sqlalchemy.url", sqlite_url(harness.database.path))
         command.downgrade(config, predecessor)
         # The downgrade targets the legacy ownership constraint shape only. The
@@ -309,7 +309,9 @@ def test_retained_job_checks_reject_inconsistent_roots_without_repair(
         # 0075 makes execution roots immutable for writes; this case exercises
         # the reader fence over a retained pre-0075 row instead.
         config = Config()
-        config.set_main_option("script_location", str(Path(__file__).parents[1] / "pandrator/web/migrations"))
+        config.set_main_option(
+            "script_location", str(Path(__file__).parents[1] / "pandrator/web/migrations")
+        )
         config.set_main_option("sqlalchemy.url", sqlite_url(harness.database.path))
         command.downgrade(config, "0074_actor_attribution")
         prepare_read_only_pinned_schema(harness.database.path, [Job])

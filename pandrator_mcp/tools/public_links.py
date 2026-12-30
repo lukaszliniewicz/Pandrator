@@ -30,9 +30,7 @@ def _register(
         values = _sparse_arguments(
             operation.model, arguments.model_dump(mode="json", exclude_unset=True)
         )
-        result = current.require_application().public_link_request(
-            operation.action, values
-        )
+        result = current.require_application().public_link_request(operation.action, values)
         return ToolOutcome(result=result)
 
     def invoke(**values: Any) -> Any:

@@ -14,10 +14,7 @@ from pandrator.logic.tts_provider_profiles import (
 )
 
 CATALOGUE_PATH = (
-    Path(__file__).resolve().parents[1]
-    / "pandrator"
-    / "logic"
-    / "azure_mai_voice_catalogue.json"
+    Path(__file__).resolve().parents[1] / "pandrator" / "logic" / "azure_mai_voice_catalogue.json"
 )
 
 
@@ -36,11 +33,7 @@ def test_source_catalogue_preserves_the_documented_voice_matrix() -> None:
     assert len(set(stems)) == 97
     assert all(row["supported_models"] == models for row in rows)
 
-    suffix_ids = [
-        f"{row['voice_id']}:{model}"
-        for row in rows
-        for model in row["supported_models"]
-    ]
+    suffix_ids = [f"{row['voice_id']}:{model}" for row in rows for model in row["supported_models"]]
     assert len(suffix_ids) == 194
     assert len(set(suffix_ids)) == 194
     assert all(row["gender"] in {"Female", "Male"} for row in rows)
@@ -110,9 +103,7 @@ def test_profile_projects_current_model_suffixes_and_source_metadata() -> None:
 
     source_rows = {row["voice_id"]: row for row in rows}
     projected_suffix_ids = {
-        voice_id
-        for voices in profile["voice_catalogues"].values()
-        for voice_id in voices
+        voice_id for voices in profile["voice_catalogues"].values() for voice_id in voices
     }
     assert set(profile["voice_catalogues"]) == set(catalogue["models"])
     assert len(projected_suffix_ids) == 194
@@ -142,7 +133,9 @@ def test_profile_projects_current_model_suffixes_and_source_metadata() -> None:
 
 def test_request_uses_current_suffix_and_validates_styles_for_each_voice() -> None:
     legacy = tts_handler._azure_speech_ssml(
-        "Hello & goodbye.", "MAI-Voice-2", "en-US-Ethan:MAI-Voice-2",
+        "Hello & goodbye.",
+        "MAI-Voice-2",
+        "en-US-Ethan:MAI-Voice-2",
         {"azure_speech_style": "whispering"},
     )
     assert 'name="en-US-Ethan:MAI-Voice-2.1"' in legacy
@@ -151,18 +144,25 @@ def test_request_uses_current_suffix_and_validates_styles_for_each_voice() -> No
 
     # Grant supports role styles, while Ethan supports a different emotion set.
     role = tts_handler._azure_speech_ssml(
-        "Hello.", "MAI-Voice-2.1-Flash", "en-US-Grant:MAI-Voice-2.1-Flash",
+        "Hello.",
+        "MAI-Voice-2.1-Flash",
+        "en-US-Grant:MAI-Voice-2.1-Flash",
         {"azure_speech_style": "educational"},
     )
     assert 'style="educational"' in role
     with pytest.raises(ValueError, match="style 'educational' is unavailable"):
         tts_handler._azure_speech_ssml(
-            "Hello.", "MAI-Voice-2.1", "en-US-Ethan:MAI-Voice-2.1",
+            "Hello.",
+            "MAI-Voice-2.1",
+            "en-US-Ethan:MAI-Voice-2.1",
             {"azure_speech_style": "educational"},
         )
     with pytest.raises(ValueError, match="published prebuilt voice"):
         tts_handler._azure_speech_ssml(
-            "Hello.", "MAI-Voice-2.1", "en-US-Ethan:MAI-Voice-2.1-Flash", {},
+            "Hello.",
+            "MAI-Voice-2.1",
+            "en-US-Ethan:MAI-Voice-2.1-Flash",
+            {},
         )
 
 
@@ -170,11 +170,16 @@ def test_saved_legacy_profile_exposes_current_catalogue_and_preserves_connection
     from pandrator.logic.tts_service_catalogue import get_provider_configs
 
     configured = {
-        "id": "azure-speech-mai-voice-2", "profile_id": "azure-speech-mai-voice-2",
-        "name": "My speech resource", "adapter": "azure_speech", "provider": "azure",
-        "api_base": "https://eastus.tts.speech.microsoft.com", "api_key_env": "TEST_SPEECH_KEY",
+        "id": "azure-speech-mai-voice-2",
+        "profile_id": "azure-speech-mai-voice-2",
+        "name": "My speech resource",
+        "adapter": "azure_speech",
+        "provider": "azure",
+        "api_base": "https://eastus.tts.speech.microsoft.com",
+        "api_key_env": "TEST_SPEECH_KEY",
         "models": ["MAI-Voice-2", "MAI-Voice-2-Flash"],
-        "default_model": "MAI-Voice-2-Flash", "default_voice": "en-US-Olivia:MAI-Voice-2-Flash",
+        "default_model": "MAI-Voice-2-Flash",
+        "default_voice": "en-US-Olivia:MAI-Voice-2-Flash",
         "default_voices": {"MAI-Voice-2": "en-US-Grant:MAI-Voice-2"},
         "voices": ["en-US-Olivia:MAI-Voice-2-Flash"],
     }

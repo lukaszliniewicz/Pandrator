@@ -111,8 +111,11 @@ def upload_activity(
     try:
         opened = os.fstat(descriptor)
         visible = path.lstat()
-        if (not stat.S_ISREG(opened.st_mode) or not stat.S_ISREG(visible.st_mode)
-                or (opened.st_dev, opened.st_ino) != (visible.st_dev, visible.st_ino)):
+        if (
+            not stat.S_ISREG(opened.st_mode)
+            or not stat.S_ISREG(visible.st_mode)
+            or (opened.st_dev, opened.st_ino) != (visible.st_dev, visible.st_ino)
+        ):
             raise ValueError("Upload activity lock path changed or is nonregular.")
         try:
             if sys.platform == "win32":
@@ -132,8 +135,10 @@ def upload_activity(
             raise
         acquired = True
         visible = path.lstat()
-        if (not stat.S_ISREG(visible.st_mode)
-                or (opened.st_dev, opened.st_ino) != (visible.st_dev, visible.st_ino)):
+        if not stat.S_ISREG(visible.st_mode) or (opened.st_dev, opened.st_ino) != (
+            visible.st_dev,
+            visible.st_ino,
+        ):
             raise ValueError("Upload activity lock path changed while acquiring it.")
         yield
     finally:

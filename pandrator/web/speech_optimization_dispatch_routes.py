@@ -234,9 +234,7 @@ def register_speech_optimization_dispatch_routes(
     @app.post("/api/v1/speech-optimization-dispatch-runs/<run_id>/claim")
     @require_scope("app.run")
     def claim_speech_optimization_dispatch_batch(run_id: str):
-        payload = DispatchBatchClaimRequest.model_validate(
-            request.get_json(silent=True) or {}
-        )
+        payload = DispatchBatchClaimRequest.model_validate(request.get_json(silent=True) or {})
         key, key_error = request_key(required=True)
         if key_error is not None:
             return key_error
@@ -260,9 +258,7 @@ def register_speech_optimization_dispatch_routes(
     @app.post("/api/v1/speech-optimization-dispatch-batches/<batch_id>/renew")
     @require_scope("app.run")
     def renew_speech_optimization_dispatch_batch(batch_id: str):
-        payload = DispatchBatchRenewRequest.model_validate(
-            request.get_json(silent=True) or {}
-        )
+        payload = DispatchBatchRenewRequest.model_validate(request.get_json(silent=True) or {})
         key, key_error = request_key(required=False)
         if key_error is not None:
             return key_error
@@ -288,9 +284,7 @@ def register_speech_optimization_dispatch_routes(
                     replay = replay_response(reservation)
                     if replay is not None:
                         return replay
-                result = dispatch.renew_in_session(
-                    db_session, batch_id=batch_id, **body
-                )
+                result = dispatch.renew_in_session(db_session, batch_id=batch_id, **body)
                 if reservation is not None:
                     services.idempotency.complete(
                         db_session,
@@ -307,9 +301,7 @@ def register_speech_optimization_dispatch_routes(
     @app.post("/api/v1/speech-optimization-dispatch-batches/<batch_id>/release")
     @require_scope("app.run")
     def release_speech_optimization_dispatch_batch(batch_id: str):
-        payload = DispatchBatchReleaseRequest.model_validate(
-            request.get_json(silent=True) or {}
-        )
+        payload = DispatchBatchReleaseRequest.model_validate(request.get_json(silent=True) or {})
         key, key_error = request_key(required=False)
         if key_error is not None:
             return key_error
@@ -335,9 +327,7 @@ def register_speech_optimization_dispatch_routes(
                     replay = replay_response(reservation)
                     if replay is not None:
                         return replay
-                result = dispatch.release_in_session(
-                    db_session, batch_id=batch_id, **body
-                )
+                result = dispatch.release_in_session(db_session, batch_id=batch_id, **body)
                 if reservation is not None:
                     services.idempotency.complete(
                         db_session,

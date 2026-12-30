@@ -226,9 +226,7 @@ def test_old_unretained_cast_take_is_preserved_by_partial_fresh_run(run_project,
         # One take for the block the run rendered, one list row for the block
         # whose old, unretained cast take it keeps.
         takes = list(
-            session.scalars(
-                select(m.AudioTake).where(m.AudioTake.generation_run_id == fresh["id"])
-            )
+            session.scalars(select(m.AudioTake).where(m.AudioTake.generation_run_id == fresh["id"]))
         )
         assert [ids[0]] == [take.generation_segment_id for take in takes]
         listed = list(
@@ -260,21 +258,27 @@ def test_a_stale_only_start_keeps_a_block_where_a_character_shares_the_narrators
     defaults(p, casting_enabled=True, performance_enabled=False)
     with p.r.f.case.database.immediate_session() as session:
         save_generation_controls(
-            session, p.source["id"], expected_revision=0,
+            session,
+            p.source["id"],
+            expected_revision=0,
             characters=[{"id": "b", "display_name": "B"}],
             cast={"characters": {"b": {"voice": "workshop-reference"}}},
         )
     plan = g.service.create_plan(
-        p.source["id"], source_revision_id=None, settings={},
+        p.source["id"],
+        source_revision_id=None,
+        settings={},
         segments=[{"text": "Beta speaks alone."}, {"text": "Beta replies. Narrator closes."}],
     )
     g.revision = plan["active_revision_id"]
     ids = segment_ids(g)
     with p.r.f.case.database.immediate_session() as session:
-        plan_blocks.block_by_id(session, ids[0]).speech_plan_json = {"speech_xml":
-            f'<segment id="{ids[0]}"><dialogue><speaker ref="b">Beta speaks alone.</speaker></dialogue></segment>'}
-        plan_blocks.block_by_id(session, ids[1]).speech_plan_json = {"speech_xml":
-            f'<segment id="{ids[1]}"><dialogue><speaker ref="b">Beta replies.</speaker></dialogue> Narrator closes.</segment>'}
+        plan_blocks.block_by_id(session, ids[0]).speech_plan_json = {
+            "speech_xml": f'<segment id="{ids[0]}"><dialogue><speaker ref="b">Beta speaks alone.</speaker></dialogue></segment>'
+        }
+        plan_blocks.block_by_id(session, ids[1]).speech_plan_json = {
+            "speech_xml": f'<segment id="{ids[1]}"><dialogue><speaker ref="b">Beta replies.</speaker></dialogue> Narrator closes.</segment>'
+        }
     first = publish(g, freeze(g))
     w, _calls = worker(g, monkeypatch)
     assert w.run_once()
@@ -282,9 +286,12 @@ def test_a_stale_only_start_keeps_a_block_where_a_character_shares_the_narrators
         assert session.get_one(m.GenerationRun, first["id"]).status == "completed"
     with p.r.f.case.database.immediate_session() as session:
         plan_blocks.block_by_id(session, ids[0]).status = "pending"
-        kept = session.scalar(select(m.AudioTake).where(
-            m.AudioTake.generation_segment_id == ids[1], m.AudioTake.is_active.is_(True),
-        ))
+        kept = session.scalar(
+            select(m.AudioTake).where(
+                m.AudioTake.generation_segment_id == ids[1],
+                m.AudioTake.is_active.is_(True),
+            )
+        )
         assert kept is not None
         kept_id = kept.id
     prepared = freeze(g, stale_only=True)
@@ -296,18 +303,29 @@ def test_a_stale_only_start_keeps_a_block_where_a_character_shares_the_narrators
     with p.r.f.case.database.snapshot_session() as session:
         run = session.get_one(m.GenerationRun, second["id"])
         assert run.status == "completed", run.status
-        takes = list(session.scalars(select(m.AudioTake).where(
-            m.AudioTake.generation_run_id == run.id,
-        )))
+        takes = list(
+            session.scalars(
+                select(m.AudioTake).where(
+                    m.AudioTake.generation_run_id == run.id,
+                )
+            )
+        )
         assert [ids[0]] == [take.generation_segment_id for take in takes]
-        listed = list(session.execute(select(
-            m.generation_run_takes_table.c.block_id,
-            m.generation_run_takes_table.c.take_id,
-        ).where(m.generation_run_takes_table.c.run_id == run.id)))
+        listed = list(
+            session.execute(
+                select(
+                    m.generation_run_takes_table.c.block_id,
+                    m.generation_run_takes_table.c.take_id,
+                ).where(m.generation_run_takes_table.c.run_id == run.id)
+            )
+        )
         assert listed == [(ids[1], kept_id)]
-        active = session.scalar(select(m.AudioTake.id).where(
-            m.AudioTake.generation_segment_id == ids[1], m.AudioTake.is_active.is_(True),
-        ))
+        active = session.scalar(
+            select(m.AudioTake.id).where(
+                m.AudioTake.generation_segment_id == ids[1],
+                m.AudioTake.is_active.is_(True),
+            )
+        )
         assert active == kept_id
         assert set(run.settings_snapshot_json["generation_audio_identities"]) == {ids[0]}
 
@@ -429,7 +447,9 @@ def test_targeted_capture_index_reads_only_actual_voice_and_checks_prepared_samp
     prepared = freeze(g)
     mismatched_sources = source_nodes(prepared["frozen_snapshot"])
     assert all("cast_reference_hashes" not in source for source in mismatched_sources)
-    assert {stable_hash(source["reference_identity"]) for source in mismatched_sources} == material_hashes
+    assert {
+        stable_hash(source["reference_identity"]) for source in mismatched_sources
+    } == material_hashes
     assert all(
         value.get("source_voice_reference_hash") and "legacy_voice_reference_hash" not in value
         for value in prepared["frozen_snapshot"]["generation_audio_identities"].values()
@@ -782,7 +802,7 @@ def cast_book(g: Any) -> list[str]:
         1: '<dialogue><speaker ref="a">Alpha speaks alone.</speaker></dialogue>',
         2: '<dialogue><speaker ref="b">Beta speaks alone.</speaker></dialogue>',
         3: '<dialogue><speaker ref="b">Beta speaks beside narration.</speaker></dialogue>'
-           ' Then the narrator continues.',
+        " Then the narrator continues.",
         5: '<dialogue><speaker ref="a">Alpha closes the chapter.</speaker></dialogue>',
     }
     plan = g.service.create_plan(
@@ -903,9 +923,7 @@ def narrator_run(g: Any, monkeypatch: pytest.MonkeyPatch) -> tuple[list[str], st
     return ids, run["id"]
 
 
-def test_a_stale_only_start_names_a_kept_blocks_take_of_a_partial_run(
-    run_project, monkeypatch
-):
+def test_a_stale_only_start_names_a_kept_blocks_take_of_a_partial_run(run_project, monkeypatch):
     """One block a run that rendered two blocks kept needs audio: only it is named.
 
     The run left the rest outside its scope. A stale-only preview and start
@@ -971,9 +989,7 @@ def test_the_list_and_a_stale_only_start_name_the_same_blocks_of_a_partial_run(
         )
     listing = g.service.list_segments(p.source["id"], generation_run_id=run_id)
     not_reusable = {
-        item["id"]
-        for item in listing["items"]
-        if item["audio_reuse_reason"] != "reusable"
+        item["id"] for item in listing["items"] if item["audio_reuse_reason"] != "reusable"
     }
     started = freeze(g, stale_only=True, settings_source_run_id=run_id)
     try:

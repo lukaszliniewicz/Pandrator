@@ -61,9 +61,7 @@ def test_registry_exposes_only_verified_allowlisted_generation_packages():
     assert all(model.files and model.revision for model in models)
     assert all(len(model.revision) == 40 for model in models)
     assert all(
-        len(item.sha256) == 64 and item.size_bytes > 0
-        for model in models
-        for item in model.files
+        len(item.sha256) == 64 and item.size_bytes > 0 for model in models for item in model.files
     )
     assert "stable_audio_3_small_music_q8_0" in registry.model_ids()
     assert "controlfoley_large_44k_q8_0" in registry.model_ids()
@@ -127,7 +125,9 @@ def test_verified_yue2_and_h3_manifests_are_complete_and_variant_exact():
         adapter = model.descriptor()["instrumental_adapter"]
         assert adapter["license"] == "CC-BY-NC-4.0"
         assert adapter["size_bytes"] == 139502088
-        assert adapter["sha256"] == "e408fd3148b75b1165f7ddbf63db575d83bb6402a0b5f876fcb767dbcb2c5414"
+        assert (
+            adapter["sha256"] == "e408fd3148b75b1165f7ddbf63db575d83bb6402a0b5f876fcb767dbcb2c5414"
+        )
 
     for model_id in ("yue2_rs_ftw_4_6b_v2_bf16", "yue2_rs_ftw_4_6b_v2_q8_0"):
         model = registry.get_model(model_id)

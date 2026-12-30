@@ -14,11 +14,19 @@ def upgrade() -> None:
     with op.batch_alter_table("usage_events") as batch:
         if "job_id" not in columns:
             batch.add_column(sa.Column("job_id", sa.String(length=36), nullable=True))
-            batch.create_foreign_key("fk_usage_events_job_id_jobs", "jobs", ["job_id"], ["id"], ondelete="SET NULL")
+            batch.create_foreign_key(
+                "fk_usage_events_job_id_jobs", "jobs", ["job_id"], ["id"], ondelete="SET NULL"
+            )
             batch.create_index("ix_usage_events_job_id", ["job_id"], unique=False)
         if "artifact_id" not in columns:
             batch.add_column(sa.Column("artifact_id", sa.String(length=36), nullable=True))
-            batch.create_foreign_key("fk_usage_events_artifact_id_artifacts", "artifacts", ["artifact_id"], ["id"], ondelete="SET NULL")
+            batch.create_foreign_key(
+                "fk_usage_events_artifact_id_artifacts",
+                "artifacts",
+                ["artifact_id"],
+                ["id"],
+                ondelete="SET NULL",
+            )
             batch.create_index("ix_usage_events_artifact_id", ["artifact_id"], unique=False)
         if "generation_run_id" not in columns:
             batch.add_column(sa.Column("generation_run_id", sa.String(length=36), nullable=True))
@@ -29,7 +37,9 @@ def upgrade() -> None:
                 ["id"],
                 ondelete="SET NULL",
             )
-            batch.create_index("ix_usage_events_generation_run_id", ["generation_run_id"], unique=False)
+            batch.create_index(
+                "ix_usage_events_generation_run_id", ["generation_run_id"], unique=False
+            )
 
 
 def downgrade() -> None:

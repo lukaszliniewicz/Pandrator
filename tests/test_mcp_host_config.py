@@ -22,9 +22,7 @@ from pandrator_mcp.targets import TargetProfile, TargetStore
 class HostConfigurationTests(unittest.TestCase):
     def test_all_host_templates_are_current_local_stdio_shapes(self):
         with tempfile.TemporaryDirectory() as directory:
-            configuration = (
-                Path(directory) / "targets.json"
-            ).resolve()
+            configuration = (Path(directory) / "targets.json").resolve()
             expected_command = [
                 "pandrator-mcp",
                 "stdio",
@@ -42,21 +40,15 @@ class HostConfigurationTests(unittest.TestCase):
             codex_payload = tomllib.loads(codex.content)
             self.assertEqual(
                 expected_command[0],
-                codex_payload["mcp_servers"][
-                    "pandrator-production"
-                ]["command"],
+                codex_payload["mcp_servers"]["pandrator-production"]["command"],
             )
             self.assertEqual(
                 expected_command[1:],
-                codex_payload["mcp_servers"][
-                    "pandrator-production"
-                ]["args"],
+                codex_payload["mcp_servers"]["pandrator-production"]["args"],
             )
             self.assertEqual(
                 "writes",
-                codex_payload["mcp_servers"][
-                    "pandrator-production"
-                ]["default_tools_approval_mode"],
+                codex_payload["mcp_servers"]["pandrator-production"]["default_tools_approval_mode"],
             )
 
             claude = json.loads(
@@ -66,9 +58,7 @@ class HostConfigurationTests(unittest.TestCase):
                     configuration_path=configuration,
                 ).content
             )
-            claude_server = claude["mcpServers"][
-                "pandrator-production"
-            ]
+            claude_server = claude["mcpServers"]["pandrator-production"]
             self.assertEqual("stdio", claude_server["type"])
             self.assertEqual(
                 expected_command,
@@ -85,9 +75,7 @@ class HostConfigurationTests(unittest.TestCase):
                     configuration_path=configuration,
                 ).content
             )
-            opencode_server = opencode["mcp"][
-                "pandrator-production"
-            ]
+            opencode_server = opencode["mcp"]["pandrator-production"]
             self.assertEqual("local", opencode_server["type"])
             self.assertEqual(
                 expected_command,
@@ -102,9 +90,7 @@ class HostConfigurationTests(unittest.TestCase):
                     configuration_path=configuration,
                 ).content
             )
-            antigravity_server = antigravity["mcpServers"][
-                "pandrator-production"
-            ]
+            antigravity_server = antigravity["mcpServers"]["pandrator-production"]
             self.assertEqual(
                 expected_command,
                 [
@@ -160,11 +146,7 @@ class HostConfigurationTests(unittest.TestCase):
                 )
             self.assertEqual(0, result, error.getvalue())
             public = json.loads(output.getvalue())
-            self.assertTrue(
-                public["targets"][0][
-                    "application_credential_configured"
-                ]
-            )
+            self.assertTrue(public["targets"][0]["application_credential_configured"])
             self.assertNotIn(
                 "PANDRATOR_PRIVATE_TOKEN",
                 output.getvalue(),
@@ -370,9 +352,9 @@ class HostConfigurationTests(unittest.TestCase):
                 self.assertEqual(0, result, error.getvalue())
                 self.assertIn(
                     "stdio",
-                    json.loads(output.getvalue())[
-                        "servers" if host == "vscode" else "mcpServers"
-                    ]["pandrator-production"]["args"],
+                    json.loads(output.getvalue())["servers" if host == "vscode" else "mcpServers"][
+                        "pandrator-production"
+                    ]["args"],
                 )
 
 

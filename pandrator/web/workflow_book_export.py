@@ -93,7 +93,10 @@ def _integer(value: Any, name: str, *, positive: bool = False) -> int:
 
 def _verified_path(context: OutputWorkflowContext, artifact: Artifact) -> Path:
     current, path = context._resolve_input(artifact.id)
-    if (current.content_hash, current.relative_path) != (artifact.content_hash, artifact.relative_path):
+    if (current.content_hash, current.relative_path) != (
+        artifact.content_hash,
+        artifact.relative_path,
+    ):
         raise ValueError("The selected book audio changed.")
     check_output_io(context)
     if not artifact.content_hash or sha256_file(path) != artifact.content_hash:
@@ -210,7 +213,13 @@ def _load(
         take_frames, take_rate = _pcm(path)
         insertions = frozen_silences(row)
         offsets = silence_frame_offsets(insertions, rate, round(take_frames * rate / take_rate))
-        if abs((base_end - base_start - sum(added for _, added in offsets)) * 1000 / rate - take_frames * 1000 / take_rate) > 1:
+        if (
+            abs(
+                (base_end - base_start - sum(added for _, added in offsets)) * 1000 / rate
+                - take_frames * 1000 / take_rate
+            )
+            > 1
+        ):
             raise ValueError("Book take PCM duration does not match its assembled frame bounds.")
         original = (artifact.metadata_json or {}).get("source_text")
         spoken = (artifact.metadata_json or {}).get("synthesized_text")
@@ -326,16 +335,30 @@ def _assembled_timing(take: _FrozenTake, aligned: AlignedBookText, rate: int) ->
     )
 
     def mapped(ms: int, *, after: bool) -> int:
-        added = sum(length for offset_ms, length in millisecond_offsets
-                    if offset_ms < ms or (after and offset_ms == ms))
+        added = sum(
+            length
+            for offset_ms, length in millisecond_offsets
+            if offset_ms < ms or (after and offset_ms == ms)
+        )
         return round(ms + added * 1000 / rate)
 
-    return replace(aligned, words=tuple(
-        BookWord(word.text, mapped(word.start_ms, after=True), mapped(word.end_ms, after=False),
-                 word.start_char, word.end_char)
-        for word in aligned.words
-    ), diagnostics={**aligned.diagnostics,
-                    "duration_ms": round((raw_frames + sum(length for _, length in offsets)) * 1000 / rate)})
+    return replace(
+        aligned,
+        words=tuple(
+            BookWord(
+                word.text,
+                mapped(word.start_ms, after=True),
+                mapped(word.end_ms, after=False),
+                word.start_char,
+                word.end_char,
+            )
+            for word in aligned.words
+        ),
+        diagnostics={
+            **aligned.diagnostics,
+            "duration_ms": round((raw_frames + sum(length for _, length in offsets)) * 1000 / rate),
+        },
+    )
 
 
 def _write_json(
@@ -355,7 +378,8 @@ def _write_json(
         check_output_io(context)
         path.write_text(json.dumps(value, ensure_ascii=False, allow_nan=False), encoding="utf-8")
         _cancel(cancel_event)
-        artifact = publish_output(context,
+        artifact = publish_output(
+            context,
             path,
             kind="json",
             role=role,
@@ -422,7 +446,14 @@ def _timed(
     else:
         check_output_io(context)
         aligned = _validated(
-            align_book_text(take.path, take.spoken, settings, work_dir, cancel_event, **output_io_options(context)).as_dict(),
+            align_book_text(
+                take.path,
+                take.spoken,
+                settings,
+                work_dir,
+                cancel_event,
+                **output_io_options(context),
+            ).as_dict(),
             take.spoken,
             take.duration_ms,
         )

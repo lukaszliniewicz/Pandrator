@@ -1,4 +1,5 @@
 """Markers describe real source windows, never guessed translation word times."""
+
 from copy import deepcopy
 from types import SimpleNamespace
 
@@ -13,16 +14,31 @@ def block(texts=None, speech=None, gap=160, **changes):
     cues = []
     d = s = 0
     for i, (display, spoken) in enumerate(zip(texts, speech, strict=True)):
-        cues.append({"reference": i + 1, "start_ms": i * (4000 + gap),
-                     "end_ms": i * (4000 + gap) + 4000,
-                     "display_text": display, "speech_text": spoken,
-                     "display_spans": [[d, d + len(display)]],
-                     "speech_spans": [[s, s + len(spoken)]]})
+        cues.append(
+            {
+                "reference": i + 1,
+                "start_ms": i * (4000 + gap),
+                "end_ms": i * (4000 + gap) + 4000,
+                "display_text": display,
+                "speech_text": spoken,
+                "display_spans": [[d, d + len(display)]],
+                "speech_spans": [[s, s + len(spoken)]],
+            }
+        )
         d += len(display) + 1
         s += len(spoken) + 1
-    return SimpleNamespace(**{"id": "test", "revision": 1, "removed": False,
-        "text": " ".join(texts), "optimized_text": " ".join(speech) if speech != texts else None,
-        "language": "en", "speech_block_provenance_json": {"source_cues": cues}, **changes})
+    return SimpleNamespace(
+        **{
+            "id": "test",
+            "revision": 1,
+            "removed": False,
+            "text": " ".join(texts),
+            "optimized_text": " ".join(speech) if speech != texts else None,
+            "language": "en",
+            "speech_block_provenance_json": {"source_cues": cues},
+            **changes,
+        }
+    )
 
 
 def layer(b, which="display"):
@@ -42,7 +58,11 @@ def test_exact_unicode_offsets_and_source_windows():
 
 
 def test_unfinished_grammar_warns_without_fabricating_word_timing():
-    b = block(["trug er dazu bei, eine lokale religiöse", "Kontroverse öffentlich zu machen."], gap=2160, language="de")
+    b = block(
+        ["trug er dazu bei, eine lokale religiöse", "Kontroverse öffentlich zu machen."],
+        gap=2160,
+        language="de",
+    )
     m = layer(b)["boundaries"][0]
     assert not m["natural"] and m["split_allowed"]
     assert "unfinished phrase" in m["warning"]
@@ -67,7 +87,9 @@ def test_verified_companion_offsets_not_proportional_guesses():
     b = block(speech=["The abbreviated clause,", "followed by a longer spoken continuation."])
     m = layer(b)["boundaries"][0]
     assert validate_passage_split(b, m["id"], "display", m["offset"]) == (
-        len("The first clause,"), len("The abbreviated clause,"))
+        len("The first clause,"),
+        len("The abbreviated clause,"),
+    )
     b.optimized_text = "A completely different speech override."
     m = layer(b)["boundaries"][0]
     assert not m["split_allowed"]

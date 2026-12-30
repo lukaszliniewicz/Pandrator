@@ -14,11 +14,8 @@ from pandrator.web.audio_verification import (
 class AudioVerificationTests(unittest.TestCase):
     @staticmethod
     def clean_take(gain_db: float = -18.0) -> AudioSegment:
-        return (
-            Sine(220)
-            .to_audio_segment(duration=950)
-            .apply_gain(gain_db)
-            + AudioSegment.silent(duration=50, frame_rate=44100)
+        return Sine(220).to_audio_segment(duration=950).apply_gain(gain_db) + AudioSegment.silent(
+            duration=50, frame_rate=44100
         )
 
     def test_verification_is_opt_in(self):

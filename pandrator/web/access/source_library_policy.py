@@ -207,5 +207,3 @@ def source_reference_visibility_clause() -> ColumnElement[bool]:
         .where(Project.id.in_(readable.correlate(None)))
     )
     return SessionSource.session_id.in_(sessions.correlate(None))
-
-

@@ -170,9 +170,7 @@ class WindowsAutostart:
             / "Programs"
             / "Startup"
         )
-        suffix = hashlib.sha256(
-            str(layout.workspace).encode("utf-8")
-        ).hexdigest()[:10]
+        suffix = hashlib.sha256(str(layout.workspace).encode("utf-8")).hexdigest()[:10]
         self.value_name = f"PandratorManager-{suffix}"
         self.path = windows_run_location(self.value_name)
         self.legacy_path = self.startup_directory / f"PandratorManager-{suffix}.cmd"
@@ -240,13 +238,9 @@ class LinuxSystemdAutostart:
     ) -> None:
         self.layout = layout
         self.unit_directory = unit_directory or (
-            Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
-            / "systemd"
-            / "user"
+            Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "systemd" / "user"
         )
-        suffix = hashlib.sha256(
-            str(layout.workspace).encode("utf-8")
-        ).hexdigest()[:10]
+        suffix = hashlib.sha256(str(layout.workspace).encode("utf-8")).hexdigest()[:10]
         self.unit_name = f"pandrator-manager-{suffix}.service"
         self.path = self.unit_directory / self.unit_name
         self.systemctl = systemctl or shutil.which("systemctl")
@@ -269,8 +263,7 @@ class LinuxSystemdAutostart:
                 "Type=oneshot",
                 "RemainAfterExit=yes",
                 "KillMode=process",
-                "ExecStart="
-                + " ".join(self._unit_quote(value) for value in command),
+                "ExecStart=" + " ".join(self._unit_quote(value) for value in command),
                 "",
                 "[Install]",
                 "WantedBy=default.target",

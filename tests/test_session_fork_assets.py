@@ -409,8 +409,13 @@ def _cut_shorter(session, session_id):
     """Another cut in this project: what was made from the earlier one goes out of date."""
     plan = session.scalar(select(MediaEditPlan).where(MediaEditPlan.session_id == session_id))
     former = session.get(MediaEditPlanRevision, plan.active_revision_id)
-    kept = ("source_media_artifact_id", "editorial_transcript_artifact_id", "duration_ms",
-            "cues_json", "content_hash")
+    kept = (
+        "source_media_artifact_id",
+        "editorial_transcript_artifact_id",
+        "duration_ms",
+        "cues_json",
+        "content_hash",
+    )
     shorter = MediaEditPlanRevision(
         plan_id=plan.id,
         revision_number=former.revision_number + 1,

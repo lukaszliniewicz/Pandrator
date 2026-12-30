@@ -133,9 +133,7 @@ class TailCommandTests(unittest.TestCase):
     def test_replace_command_is_never_shortest(self):
         command = build_replace_video_audio_command("v.mp4", "a.wav", "o.mp4")
         self.assertNotIn("-shortest", command)
-        padded = build_replace_video_audio_command(
-            "v.mp4", "a.wav", "o.mp4", duration_seconds=42.5
-        )
+        padded = build_replace_video_audio_command("v.mp4", "a.wav", "o.mp4", duration_seconds=42.5)
         self.assertNotIn("-shortest", padded)
         self.assertEqual("42.500000", padded[padded.index("-t") + 1])
 
@@ -192,9 +190,7 @@ class TailExportTests(unittest.TestCase):
         from pandrator.web.auth import BootstrapTokenStore
 
         bootstrap = BootstrapTokenStore()
-        self.app = create_app(
-            data_root=self.temp.name, testing=True, bootstrap_tokens=bootstrap
-        )
+        self.app = create_app(data_root=self.temp.name, testing=True, bootstrap_tokens=bootstrap)
         self.addCleanup(self.app.extensions["pandrator"]["database"].dispose)
         self.client = self.app.test_client()
         # Start the token lifetime after potentially slow app setup.
@@ -343,9 +339,7 @@ class TailExportTests(unittest.TestCase):
 
     def test_small_overrun_fallback_full_transcode_when_fast_rejected(self):
         self.register_speech("speech-fallback.wav", 3.4, 3.2)
-        with mock.patch(
-            "pandrator.web.export_video.try_fast_video_tail", return_value=False
-        ):
+        with mock.patch("pandrator.web.export_video.try_fast_video_tail", return_value=False):
             output, metadata = self.run_export(self.base_settings())
         self.assertEqual(metadata["tail_extension_ms"], 440)
         self.assertEqual(metadata["tail_extension_method"], "full_transcode")

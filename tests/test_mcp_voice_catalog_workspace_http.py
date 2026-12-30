@@ -126,7 +126,9 @@ def test_mcp_real_http_member_collection_annotation_and_revoked_retry(case, cata
     query = VoiceCatalogInput(workspace_id=members.workspace_id, kind="provider")
     choice = voice_catalog(runtime, query)["items"][0]
     create = CreateVoiceCollectionInput(
-        workspace_id=members.workspace_id, name="Team narrators", idempotency_key="team-narrators-mcp"
+        workspace_id=members.workspace_id,
+        name="Team narrators",
+        idempotency_key="team-narrators-mcp",
     )
     collection = create_voice_collection(runtime, create)
     assert collection["workspace_id"] == members.workspace_id and collection["can_edit"]
@@ -144,13 +146,15 @@ def test_mcp_real_http_member_collection_annotation_and_revoked_retry(case, cata
     assert updated["member_count"] == 1 and updated["workspace_id"] == members.workspace_id
     metadata = update_catalog_voice_metadata(
         runtime,
-        UpdateCatalogVoiceMetadataInput.model_validate({
-            "workspace_id": members.workspace_id,
-            "reference": choice["reference"],
-            "expected_revision": choice["revision"],
-            "changes": {"name": "Team lead narrator"},
-            "idempotency_key": "team-narrator-profile-mcp",
-        }),
+        UpdateCatalogVoiceMetadataInput.model_validate(
+            {
+                "workspace_id": members.workspace_id,
+                "reference": choice["reference"],
+                "expected_revision": choice["revision"],
+                "changes": {"name": "Team lead narrator"},
+                "idempotency_key": "team-narrator-profile-mcp",
+            }
+        ),
     )
     assert metadata["name"] == "Team lead narrator" and metadata["can_edit"]
     rows = voice_catalog(runtime, query)["items"]
@@ -178,12 +182,16 @@ def test_modern_library_openapi_scope_and_write_contracts():
     ):
         operation = paths[path][method]
         parameters = {row["name"]: row for row in operation["parameters"]}
-        for name in (("workspace_id", "session_id") if method == "get" else ("workspace_id",)):
+        for name in ("workspace_id", "session_id") if method == "get" else ("workspace_id",):
             schema = parameters[name]["schema"]
             if "anyOf" in schema:
-                schema = next(branch for branch in schema["anyOf"] if branch.get("type") == "string")
+                schema = next(
+                    branch for branch in schema["anyOf"] if branch.get("type") == "string"
+                )
             assert schema["minLength"] == 1 and schema["maxLength"] == 80
-        assert {"nativeOAuth": ["app.read"] if method == "get" else ["app.read", "app.write"]} in operation["security"]
+        assert {
+            "nativeOAuth": ["app.read"] if method == "get" else ["app.read", "app.write"]
+        } in operation["security"]
         if method != "get":
             assert "session_id" not in parameters and "Idempotency-Key" in parameters
         else:

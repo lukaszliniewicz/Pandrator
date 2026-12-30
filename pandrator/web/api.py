@@ -47,9 +47,7 @@ def create_app(
 ) -> Flask:
     """Compose the dependency graph, HTTP lifecycle, and domain routes."""
 
-    maintenance_enabled = (
-        not testing if background_maintenance is None else background_maintenance
-    )
+    maintenance_enabled = not testing if background_maintenance is None else background_maintenance
     services = ApplicationServices.build(
         data_root=data_root,
         bootstrap_tokens=bootstrap_tokens,

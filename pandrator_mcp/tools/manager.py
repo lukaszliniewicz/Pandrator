@@ -64,21 +64,14 @@ def _model_inventory_projection(payload: object) -> list[dict[str, Any]]:
                 if not isinstance(model, dict):
                     continue
                 model_id = model.get("id")
-                if (
-                    not isinstance(model_id, str)
-                    or _MODEL_ID.fullmatch(model_id) is None
-                ):
+                if not isinstance(model_id, str) or _MODEL_ID.fullmatch(model_id) is None:
                     continue
                 known_models.append(
                     {
                         "id": model_id,
                         "label": _text(model.get("label"), 300),
-                        "license_name": (
-                            _text(model.get("license_name"), 300) or None
-                        ),
-                        "license_url": _reference_url(
-                            model.get("license_url")
-                        ),
+                        "license_name": (_text(model.get("license_name"), 300) or None),
+                        "license_url": _reference_url(model.get("license_url")),
                         "usage_note": _text(model.get("usage_note"), 800),
                         "estimated_download_bytes": max(
                             0,
@@ -101,8 +94,11 @@ def _model_inventory_projection(payload: object) -> list[dict[str, Any]]:
                 "component_id": component_id,
                 "known_models": known_models,
                 "known_model_count": len(source_models) if isinstance(source_models, list) else 0,
-                "known_models_truncated": isinstance(source_models, list) and len(source_models) > len(known_models),
-                "catalogue_tool": "pandrator_get_audio_cpp_catalogue" if component_id == "audio_cpp" else None,
+                "known_models_truncated": isinstance(source_models, list)
+                and len(source_models) > len(known_models),
+                "catalogue_tool": "pandrator_get_audio_cpp_catalogue"
+                if component_id == "audio_cpp"
+                else None,
                 "installed_model_ids": installed,
                 "desired_model_ids": desired_ids,
             }
@@ -121,18 +117,12 @@ def _target_binding(runtime: McpRuntime) -> dict[str, Any]:
         "name": profile.name,
         "mode": profile.mode.value,
         "canonical_application_origin": (
-            profile.expected_identity.canonical_application_origin
-            or profile.application_origin
+            profile.expected_identity.canonical_application_origin or profile.application_origin
         ),
-        "application_instance_id": (
-            profile.expected_identity.application_instance_id
-        ),
-        "manager_instance_id": (
-            profile.expected_identity.manager_instance_id
-        ),
+        "application_instance_id": (profile.expected_identity.application_instance_id),
+        "manager_instance_id": (profile.expected_identity.manager_instance_id),
         "direct_recovery_enrolled": bool(
-            profile.manager_recovery_origin
-            and profile.manager_recovery_credential
+            profile.manager_recovery_origin and profile.manager_recovery_credential
         ),
     }
 
@@ -151,10 +141,7 @@ def manager_status_projection(
                     error.get("code") or "manager_unavailable",
                     160,
                 ),
-                "message": _text(
-                    error.get("message")
-                    or "Pandrator Manager is unavailable."
-                ),
+                "message": _text(error.get("message") or "Pandrator Manager is unavailable."),
             },
         }
     status = payload.get("status")
@@ -178,26 +165,19 @@ def manager_status_projection(
             or identity.get("manager_instance_id")
             or health.get("instance_id")
         ),
-        "configuration_revision": status.get(
-            "configuration_revision"
-        ),
+        "configuration_revision": status.get("configuration_revision"),
         "ready": bool(status.get("ready")),
         "capabilities": [
-            _text(value, 160)
-            for value in list(status.get("capabilities") or ())[:100]
+            _text(value, 160) for value in list(status.get("capabilities") or ())[:100]
         ],
-        "active_operation_id": (
-            _text(status.get("active_operation_id"), 160) or None
-        ),
+        "active_operation_id": (_text(status.get("active_operation_id"), 160) or None),
         "health": {
             "status": _text(
                 health.get("status") or health.get("state"),
                 80,
             )
             or None,
-            "protocol_version": (
-                _text(health.get("protocol_version"), 80) or None
-            ),
+            "protocol_version": (_text(health.get("protocol_version"), 80) or None),
         },
     }
 
@@ -218,10 +198,7 @@ def manager_doctor_projection(
                     "status": _text(item.get("status"), 40),
                     "message": _text(item.get("message")),
                     "repairable": bool(item.get("repairable")),
-                    "repair_target": (
-                        _text(item.get("repair_target"), 160)
-                        or None
-                    ),
+                    "repair_target": (_text(item.get("repair_target"), 160) or None),
                 }
             )
     summary = payload.get("summary")
@@ -230,8 +207,7 @@ def manager_doctor_projection(
         "schema_version": "1",
         "healthy": bool(payload.get("healthy")),
         "summary": {
-            key: max(0, int(summary.get(key) or 0))
-            for key in ("pass", "warning", "error")
+            key: max(0, int(summary.get(key) or 0)) for key in ("pass", "warning", "error")
         },
         "checks": checks,
         "generated_at": payload.get("generated_at"),
@@ -268,16 +244,12 @@ def manager_plan_projection(
                 "id": _text(item.get("id"), 160),
                 "kind": _text(item.get("kind"), 160),
                 "label": _text(item.get("label"), 500),
-                "component_id": (
-                    _text(item.get("component_id"), 160) or None
-                ),
+                "component_id": (_text(item.get("component_id"), 160) or None),
                 "dependencies": [
-                    _text(value, 160)
-                    for value in list(item.get("dependencies") or ())[:100]
+                    _text(value, 160) for value in list(item.get("dependencies") or ())[:100]
                 ],
                 "resource_locks": [
-                    _text(value, 160)
-                    for value in list(item.get("resource_locks") or ())[:100]
+                    _text(value, 160) for value in list(item.get("resource_locks") or ())[:100]
                 ],
                 "estimated_download_bytes": max(
                     0,
@@ -343,27 +315,24 @@ def manager_plan_projection(
                         state.get("compute") or "auto",
                         40,
                     ),
-                    "quantization": (
-                        _text(state.get("quantization"), 120) or None
-                    ),
+                    "quantization": (_text(state.get("quantization"), 120) or None),
                     "options": {
                         _text(key, 80): (
-                            _safe_model_ids(value)
-                            if key in {"models", "add_models"}
-                            else value
+                            _safe_model_ids(value) if key in {"models", "add_models"} else value
                         )
                         for key, value in list(options.items())[:40]
                         if (key in {"models", "add_models"} and isinstance(value, list))
-                        or (key not in {"models", "add_models"} and isinstance(value, (str, int, float, bool, type(None))))
+                        or (
+                            key not in {"models", "add_models"}
+                            and isinstance(value, (str, int, float, bool, type(None)))
+                        )
                     },
                 }
             )
     application_impacts: list[dict[str, Any]] = []
     application_payload = payload.get("application_impacts")
     if isinstance(application_payload, dict):
-        bindings = application_payload.get(
-            "managed_provider_bindings"
-        )
+        bindings = application_payload.get("managed_provider_bindings")
         if isinstance(bindings, list):
             for item in bindings[:100]:
                 if not isinstance(item, dict):
@@ -384,9 +353,7 @@ def manager_plan_projection(
                             160,
                         ),
                         "label": _text(item.get("label"), 300),
-                        "selected_default": bool(
-                            item.get("selected_default")
-                        ),
+                        "selected_default": bool(item.get("selected_default")),
                         "message": _text(item.get("message")),
                     }
                 )
@@ -402,10 +369,7 @@ def manager_plan_projection(
         "tasks": tasks,
         "preflight": preflight,
         "required_confirmations": confirmations,
-        "warnings": [
-            _text(value)
-            for value in list(payload.get("warnings") or ())[:100]
-        ],
+        "warnings": [_text(value) for value in list(payload.get("warnings") or ())[:100]],
         "application_impacts": {
             "managed_provider_bindings": application_impacts,
         },
@@ -438,9 +402,7 @@ def _runtime_projection(
     runtime_target: str,
 ) -> dict[str, Any]:
     source_services = (
-        payload.get("services")
-        if runtime_target == "application"
-        else payload.get("items")
+        payload.get("services") if runtime_target == "application" else payload.get("items")
     )
     services: list[dict[str, Any]] = []
     if isinstance(source_services, list):
@@ -456,9 +418,7 @@ def _runtime_projection(
                         item.get("component_id"),
                         160,
                     ),
-                    "desired_running": bool(
-                        item.get("desired_running")
-                    ),
+                    "desired_running": bool(item.get("desired_running")),
                     "running": bool(item.get("process")),
                     "health": {
                         "state": _text(
@@ -466,10 +426,7 @@ def _runtime_projection(
                             80,
                         )
                         or None,
-                        "message": _text(
-                            health.get("message")
-                        )
-                        or None,
+                        "message": _text(health.get("message")) or None,
                     },
                     "restart_count": max(
                         0,
@@ -487,9 +444,7 @@ def _runtime_projection(
         "application": (
             {
                 "installed": bool(payload.get("installed")),
-                "component_state": (
-                    _text(payload.get("component_state"), 80) or None
-                ),
+                "component_state": (_text(payload.get("component_state"), 80) or None),
                 "running": bool(payload.get("running")),
                 "healthy": bool(payload.get("healthy")),
             }
@@ -508,9 +463,7 @@ def manager_status(
     components = getattr(runtime.manager, "components", None)
     if callable(components) and status.get("available") is True:
         try:
-            status["model_inventory"] = _model_inventory_projection(
-                components()
-            )
+            status["model_inventory"] = _model_inventory_projection(components())
         except Exception:
             # Status remains useful when an older Manager lacks the optional
             # component inventory endpoint or it is temporarily unavailable.
@@ -527,11 +480,7 @@ def manager_status(
                 "desired_model_ids",
             )
             status["model_inventory"] = [
-                {
-                    field: item[field]
-                    for field in summary_fields
-                    if field in item
-                }
+                {field: item[field] for field in summary_fields if field in item}
                 for item in inventory
                 if isinstance(item, dict)
             ]
@@ -581,9 +530,7 @@ def plan_component_change(
                     "plan_id": plan["plan_id"],
                     "plan_digest": plan["plan_digest"],
                     "accepted_confirmations": [],
-                    "idempotency_key": (
-                        f"manager-plan:{plan['plan_id']}"
-                    ),
+                    "idempotency_key": (f"manager-plan:{plan['plan_id']}"),
                 },
                 reason=reason,
                 needs_your_users_consent=consent,
@@ -608,8 +555,11 @@ def execute_component_plan(
         result=operation,
         work=work,
         next_actions=[
-            follow_work(work.id, work_type="manager_operation", reason=("Observe the durable Manager operation by its "
-                    "returned handle."))
+            follow_work(
+                work.id,
+                work_type="manager_operation",
+                reason=("Observe the durable Manager operation by its returned handle."),
+            )
         ],
     )
 

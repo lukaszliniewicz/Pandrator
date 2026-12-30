@@ -34,9 +34,7 @@ def assert_structural_annotation(
             if span.end > result_span.start and span.start < result_span.end
         ]
         for source_span in overlaps or [None]:
-            expected_delivery = (
-                source_span.delivery if source_span is not None else empty_delivery
-            )
+            expected_delivery = source_span.delivery if source_span is not None else empty_delivery
             if result_span.delivery != expected_delivery:
                 raise ValueError(
                     "Structural speech annotation introduced or changed delivery "
@@ -54,9 +52,7 @@ def assert_structural_annotation(
                     )
 
             if mode == "dialogue" and result_span.speaker_id:
-                expected_speaker = (
-                    source_span.speaker_id if source_span is not None else None
-                )
+                expected_speaker = source_span.speaker_id if source_span is not None else None
                 if result_span.speaker_id != expected_speaker:
                     raise ValueError(
                         "Dialogue annotation introduced a speaker identity over "

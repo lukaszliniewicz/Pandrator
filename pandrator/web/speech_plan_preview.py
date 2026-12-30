@@ -107,9 +107,7 @@ def _plan_segment(
 ) -> tuple[m.GenerationPlan, m.GenerationPlanRevision, m.GenerationSegment]:
     if session.get(m.SessionRecord, session_id) is None:
         raise KeyError(session_id)
-    plan = session.scalar(
-        select(m.GenerationPlan).where(m.GenerationPlan.session_id == session_id)
-    )
+    plan = session.scalar(select(m.GenerationPlan).where(m.GenerationPlan.session_id == session_id))
     revision = session.get(m.GenerationPlanRevision, revision_id)
     if plan is None or revision is None or revision.plan_id != plan.id:
         raise KeyError(revision_id)
@@ -156,9 +154,7 @@ def _runtime_settings(values: Mapping[str, Any]) -> dict[str, Any]:
     if isinstance(selected, Mapping) and isinstance(selected.get("tts"), Mapping):
         from .generation_cast_runtime import filter_segment_tts_override
 
-        tts_values.update(
-            filter_segment_tts_override(tts_values, selected["tts"])
-        )
+        tts_values.update(filter_segment_tts_override(tts_values, selected["tts"]))
     tts = adapt_runtime_settings("tts", tts_values)
     return {**audio, **tts}
 
@@ -212,9 +208,7 @@ def _span_role(span: SpeechMarkupSpan) -> str:
     return "narrator"
 
 
-def _part_for_range(
-    parts: list[dict[str, Any]], start: int, end: int
-) -> dict[str, Any] | None:
+def _part_for_range(parts: list[dict[str, Any]], start: int, end: int) -> dict[str, Any] | None:
     candidates = [
         part
         for part in parts
@@ -224,8 +218,7 @@ def _part_for_range(
         return None
     return max(
         candidates,
-        key=lambda part: min(end, int(part.get("end", 0)))
-        - max(start, int(part.get("start", 0))),
+        key=lambda part: min(end, int(part.get("end", 0))) - max(start, int(part.get("start", 0))),
     )
 
 
@@ -364,9 +357,7 @@ def _current_parts(
     text = _segment_text(segment)
     xml = adopted_xml or (segment.speech_plan_json or {}).get("speech_xml")
     parsed = parse_speech_markup(
-        xml
-        if isinstance(xml, str)
-        else plain_speech_markup(segment.id, text),
+        xml if isinstance(xml, str) else plain_speech_markup(segment.id, text),
         expected_segment_id=segment.id,
         expected_text=text,
         characters=_character_dictionary(controls),
@@ -395,12 +386,14 @@ def _frozen_parts(
     generation = snapshot.get("generation_control_snapshot") or {}
     generation_entry = (generation.get("segments") or {}).get(segment.id) or {}
     if generation_entry.get("text_hash") and generation_entry["text_hash"] != content_hash(text):
-        raise ValueError(
-            "Spoken text changed after the cast was frozen. Review a new speech plan."
-        )
+        raise ValueError("Spoken text changed after the cast was frozen. Review a new speech plan.")
     performance = snapshot.get("performance_snapshot") or {}
     performance_entry = (performance.get("annotations") or {}).get(segment.id) or {}
-    if settings.get("performance_enabled") and performance_entry.get("text_hash") and performance_entry["text_hash"] != content_hash(text):
+    if (
+        settings.get("performance_enabled")
+        and performance_entry.get("text_hash")
+        and performance_entry["text_hash"] != content_hash(text)
+    ):
         raise ValueError(
             "Spoken text changed after performance adoption. Review the performance plan again."
         )
@@ -426,9 +419,7 @@ def _frozen_parts(
     if not isinstance(xml, str):
         xml = (segment.speech_plan_json or {}).get("speech_xml")
     parsed = parse_speech_markup(
-        xml
-        if isinstance(xml, str)
-        else plain_speech_markup(segment.id, text),
+        xml if isinstance(xml, str) else plain_speech_markup(segment.id, text),
         expected_segment_id=segment.id,
         expected_text=text,
         characters=_character_dictionary(None, snapshot),
@@ -450,8 +441,11 @@ def preview_speech_segment(
     database = _get_services_value(services, "database")
     with database.session() as session:
         return preview_speech_segment_in_session(
-            services, session, session_id,
-            revision_id=revision_id, segment_id=segment_id,
+            services,
+            session,
+            session_id,
+            revision_id=revision_id,
+            segment_id=segment_id,
             generation_run_id=generation_run_id,
             include_request=include_request,
         )
@@ -485,9 +479,7 @@ def preview_speech_segment_in_session(
             or _plan_reads.segment.plan_revision_id != revision_id
             or _plan_reads.segment.removed
         ):
-            raise ValueError(
-                "Pre-read plan data cannot be reused for a different inspection."
-            )
+            raise ValueError("Pre-read plan data cannot be reused for a different inspection.")
         _plan, _revision, segment = (
             _plan_reads.plan,
             _plan_reads.revision,
@@ -520,9 +512,7 @@ def preview_speech_segment_in_session(
         from_snapshot = scope is None or segment_id in scope
     if from_snapshot:
         settings = _runtime_settings(snapshot)
-        controls = (snapshot.get("generation_control_snapshot") or {}).get(
-            "controls"
-        ) or {}
+        controls = (snapshot.get("generation_control_snapshot") or {}).get("controls") or {}
         _segment_overrides(settings, segment)
         parsed, parts = _frozen_parts(segment, settings, snapshot)
         annotation = (
@@ -542,7 +532,9 @@ def preview_speech_segment_in_session(
         else:
             resolved = deepcopy(_resolved_settings)
         settings = _runtime_settings(resolved)
-        controls = _controls if _controls is not None else get_generation_controls(session, session_id)
+        controls = (
+            _controls if _controls is not None else get_generation_controls(session, session_id)
+        )
         adopted_xml = None
         annotation_record = None
         if settings.get("performance_enabled") or settings.get("casting_enabled"):
@@ -605,9 +597,7 @@ def preview_speech_segment_in_session(
             # compiler parts above still use the generation settings.
             from .speech_annotation_view import annotation_xml_by_segment
 
-            display_xml = annotation_xml_by_segment(
-                session, revision_id, [segment]
-            ).get(segment_id)
+            display_xml = annotation_xml_by_segment(session, revision_id, [segment]).get(segment_id)
             if display_xml:
                 parsed = parse_speech_markup(
                     display_xml,
@@ -626,9 +616,7 @@ def preview_speech_segment_in_session(
         "segment_id": segment_id,
         "source": source,
         "text": parsed.transcript,
-        "service": str(
-            settings.get("service") or settings.get("tts_service") or ""
-        ),
+        "service": str(settings.get("service") or settings.get("tts_service") or ""),
         "model": str(capabilities.get("model") or ""),
         "casting_enabled": bool(settings.get("casting_enabled")),
         "performance_enabled": bool(settings.get("performance_enabled")),
@@ -646,5 +634,6 @@ def preview_speech_segment_in_session(
     if generation_run_id is not None:
         result["generation_run_id"] = generation_run_id
     return result
+
 
 __all__ = ["preview_speech_segment", "preview_speech_segment_in_session"]

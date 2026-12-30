@@ -328,9 +328,13 @@ def test_roster_projections_and_bounded_literal_search(core: CoreCase) -> None:
     with core.database.snapshot_session() as session:
         rows = WorkspaceQueries.members(session, core.contexts["manager"], core.team)
         assert all(
-            set(row) == {"user_id", "display_name", "login_name", "role", "is_active"} for row in rows
+            set(row) == {"user_id", "display_name", "login_name", "role", "is_active"}
+            for row in rows
         )
-        assert next(row for row in rows if row["user_id"] == core.users["member"])["is_active"] is False
+        assert (
+            next(row for row in rows if row["user_id"] == core.users["member"])["is_active"]
+            is False
+        )
         assert (
             WorkspaceQueries.search_users(session, core.contexts["manager"], core.team, "x") == []
         )

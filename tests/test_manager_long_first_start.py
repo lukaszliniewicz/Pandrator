@@ -64,9 +64,7 @@ class _FixtureEngine(unittest.TestCase):
         )
         self.addCleanup(self.supervisor.shutdown, stop_children=True)
 
-    def _register(
-        self, script: str, *, limit: float = 60, temporary: Path | None = None
-    ) -> None:
+    def _register(self, script: str, *, limit: float = 60, temporary: Path | None = None) -> None:
         # Port 9 answers nobody, so the service never becomes ready.
         self.supervisor.register(
             ManagedProcessSpec(
@@ -109,9 +107,7 @@ class LongFirstStartTests(_FixtureEngine):
 
     def test_every_page_of_the_manager_answers_while_an_engine_installs(self) -> None:
         self._register("import time; time.sleep(120)")
-        client = create_api(
-            self.application, self.supervisor, client_secret=SECRET
-        ).test_client()
+        client = create_api(self.application, self.supervisor, client_secret=SECRET).test_client()
         self._start(CancellationToken())
 
         answers: dict[str, object] = {}
@@ -158,8 +154,9 @@ class LongFirstStartTests(_FixtureEngine):
     def test_a_start_that_does_nothing_ends_at_its_limit(self) -> None:
         self._register("import time; time.sleep(120)", limit=1)
         started = time.monotonic()
-        with _writing(0), self.assertRaisesRegex(
-            RuntimeError, "did not answer within 1 second of its start"
+        with (
+            _writing(0),
+            self.assertRaisesRegex(RuntimeError, "did not answer within 1 second of its start"),
         ):
             self.supervisor.start("tts.fixture")
         self.assertLess(time.monotonic() - started, 20)
@@ -177,7 +174,6 @@ class LongFirstStartTests(_FixtureEngine):
             phase, _, reached = line.partition(": ")
             self.assertEqual("Fixture engine is setting itself up at its first start", phase)
             self.assertGreaterEqual(int(reached.split(" MB")[0]), 20)
-
 
     def test_a_cancellation_during_the_last_question_still_counts(self) -> None:
         self._register("import time; time.sleep(120)")
@@ -255,9 +251,7 @@ class StartFailureTests(_FixtureEngine):
                 arguments=("-c", script) if executable is None else (),
                 cwd=str(self.folder),
                 readiness=(
-                    HealthProbeSpec(
-                        kind="tcp", host="127.0.0.1", port=9, timeout_seconds=0.2
-                    )
+                    HealthProbeSpec(kind="tcp", host="127.0.0.1", port=9, timeout_seconds=0.2)
                     if kind == "tcp"
                     else HealthProbeSpec(kind="none")
                 ),
@@ -292,9 +286,7 @@ class StartFailureTests(_FixtureEngine):
         assert explanation is not None
         self.assertEqual(expected, explanation.explanation)
 
-        client = create_api(
-            self.application, self.supervisor, client_secret=SECRET
-        ).test_client()
+        client = create_api(self.application, self.supervisor, client_secret=SECRET).test_client()
         listing = client.get(
             "/v1/services", headers={"Authorization": f"Bearer {SECRET}"}
         ).get_json()["items"]
@@ -328,9 +320,7 @@ class StartFailureTests(_FixtureEngine):
 
     @unittest.skipIf(os.name == "nt", "signals are not named on Windows")
     def test_a_program_that_ends_with_a_signal_names_the_signal(self) -> None:
-        self._register_script(
-            "import os, signal\nos.kill(os.getpid(), signal.SIGSEGV)\n"
-        )
+        self._register_script("import os, signal\nos.kill(os.getpid(), signal.SIGSEGV)\n")
         with self.assertRaises(RuntimeError) as raised:
             self.supervisor.start("tts.fixture")
         sentence = str(raised.exception)
@@ -375,15 +365,13 @@ class StartFailureTests(_FixtureEngine):
             thread.join(30)
         self.assertIn("Fixture engine is starting", said)
         self.assertIn(
-            "Fixture engine is still starting. "
-            "Loading a large model can take a few minutes.",
+            "Fixture engine is still starting. Loading a large model can take a few minutes.",
             said,
         )
         self.assertLess(
             said.index("Fixture engine is starting"),
             said.index(
-                "Fixture engine is still starting. "
-                "Loading a large model can take a few minutes."
+                "Fixture engine is still starting. Loading a large model can take a few minutes."
             ),
         )
         self.assertIsInstance(errors[0], CancellationRequested)
@@ -418,9 +406,7 @@ class StartFailureTests(_FixtureEngine):
             self.addCleanup(cancellation.request)
             thread.start()
             deadline = time.monotonic() + 10
-            while not any(
-                line == "Nothing has arrived for a minute." for line in said
-            ):
+            while not any(line == "Nothing has arrived for a minute." for line in said):
                 self.assertLess(time.monotonic(), deadline)
                 time.sleep(0.05)
             cancellation.request()
@@ -461,8 +447,7 @@ class StartFailureTests(_FixtureEngine):
         for code, words in cases.items():
             with self.subTest(code=f"0x{code:08X}"):
                 self.assertEqual(
-                    f"Fixture engine stopped during its start "
-                    f"(exit code 0x{code:08X}: {words}).",
+                    f"Fixture engine stopped during its start (exit code 0x{code:08X}: {words}).",
                     self.supervisor._stopped_sentence(
                         spec,
                         during_start=True,
@@ -647,9 +632,7 @@ class EndingAStartTests(_FixtureEngine):
         self.assertFalse(psutil.pid_exists(service.process.pid))
 
     def test_a_refused_request_ends_nothing(self) -> None:
-        self._post(
-            "stop", "/v1/runtime/stop", {"service_ids": ["tts.fixture", "no-such-engine"]}
-        )
+        self._post("stop", "/v1/runtime/stop", {"service_ids": ["tts.fixture", "no-such-engine"]})
         self._let_arrive("stop")
         self.assertTrue(self.starting.is_alive())
 
@@ -677,8 +660,7 @@ class EndingAStartTests(_FixtureEngine):
         self.starting.join(30)
         deadline = time.monotonic() + 10
         while not any(
-            s.process and s.process.pid not in first
-            for s in self.application.store.list_services()
+            s.process and s.process.pid not in first for s in self.application.store.list_services()
         ):
             self.assertLess(time.monotonic(), deadline)
             time.sleep(0.02)
@@ -715,8 +697,7 @@ class CachesInTheChosenFolderTests(unittest.TestCase):
 
     def _package_folder(self) -> str | None:
         (folder,) = {
-            spec.environment.get("PIXI_CACHE_DIR")
-            for spec in pandrator_runtime_specs(self.layout)
+            spec.environment.get("PIXI_CACHE_DIR") for spec in pandrator_runtime_specs(self.layout)
         }
         return folder
 
@@ -744,22 +725,16 @@ class CachesInTheChosenFolderTests(unittest.TestCase):
         for name in ("PIXI_CACHE_DIR", "RATTLER_CACHE_DIR"):
             with self.subTest(name=name), mock.patch.dict(os.environ, {name: "/somewhere"}):
                 self.assertIsNone(self._package_folder())
-                self.assertNotIn(
-                    "PIXI_CACHE_DIR", silero_runtime_spec(self.layout).environment
-                )
+                self.assertNotIn("PIXI_CACHE_DIR", silero_runtime_spec(self.layout).environment)
 
     def test_packages_and_models_stay_in_the_chosen_folder(self) -> None:
         folder, layout = self.layout.root, self.layout
         for spec in (*pandrator_runtime_specs(layout), silero_runtime_spec(layout)):
             with self.subTest(service=spec.service_id):
-                self.assertTrue(
-                    Path(spec.environment["PIXI_CACHE_DIR"]).is_relative_to(folder)
-                )
+                self.assertTrue(Path(spec.environment["PIXI_CACHE_DIR"]).is_relative_to(folder))
         for spec in pandrator_runtime_specs(layout):
             with self.subTest(service=spec.service_id):
-                self.assertTrue(
-                    Path(spec.environment["HF_HUB_CACHE"]).is_relative_to(folder)
-                )
+                self.assertTrue(Path(spec.environment["HF_HUB_CACHE"]).is_relative_to(folder))
                 # It would take the user's Hugging Face token out of reach.
                 self.assertNotIn("HF_HOME", spec.environment)
         with mock.patch.dict(os.environ, {"HF_HUB_CACHE": "/models"}):

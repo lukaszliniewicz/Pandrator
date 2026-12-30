@@ -448,8 +448,7 @@ def test_branch_payload_reports_selected_translation(summary_case):
                 plain_current_id = newer.id
     with services.database.session() as db:
         full = {
-            row["session_id"]: row
-            for row in get_project(db, project_id)["project"]["branches"]
+            row["session_id"]: row for row in get_project(db, project_id)["project"]["branches"]
         }
         compact = {
             row["session_id"]: row
@@ -518,9 +517,7 @@ def test_batched_translation_identity_matches_full_projection(summary_case):
                 document_id=document.id,
                 revision_number=index + 2,
                 content_hash=f"revision-content-{index}",
-                settings_hash=(
-                    f"revision-settings-{index}" if index % 2 == 0 else None
-                ),
+                settings_hash=(f"revision-settings-{index}" if index % 2 == 0 else None),
             )
             db.add(revision)
             db.flush()
@@ -555,10 +552,7 @@ def test_batched_translation_identity_matches_full_projection(summary_case):
         compact = get_compact_project(db, project_id)["project"]
         full = get_project(db, project_id)["project"]
     assert compact["branches"] == full["branches"]
-    by_branch = {
-        row["session_id"]: row["selected_translation"]
-        for row in compact["branches"]
-    }
+    by_branch = {row["session_id"]: row["selected_translation"] for row in compact["branches"]}
     assert by_branch[branches[0]["session_id"]] == {
         "artifact_id": artifact_ids[0],
         "revision_id": revision_ids[0],
@@ -619,14 +613,10 @@ def test_openapi_declares_branch_passage_response_shapes():
     paths = document["paths"]
     passages = paths["/api/v1/translation-branches/{branchId}/passages"]
     revisions = paths["/api/v1/translation-branches/{branchId}/revisions"]
-    assert _response_schema(passages["get"], "200") == _reference(
-        "BranchPassagesResponse"
-    )
+    assert _response_schema(passages["get"], "200") == _reference("BranchPassagesResponse")
     write = passages["post"]
     for status in ("200", "201"):
-        assert _response_schema(write, status) == _reference(
-            "BranchPassagesWriteResponse"
-        )
+        assert _response_schema(write, status) == _reference("BranchPassagesWriteResponse")
     assert _response_schema(write, "422") == {
         "anyOf": [
             _reference("BranchPassageInvalidError"),
@@ -640,27 +630,17 @@ def test_openapi_declares_branch_passage_response_shapes():
             _reference("BranchRevisionConflictError"),
         ]
     }
-    assert _response_schema(revisions["get"], "200") == _reference(
-        "BranchRevisionsResponse"
-    )
+    assert _response_schema(revisions["get"], "200") == _reference("BranchRevisionsResponse")
 
-    passage_parameters = {
-        item["name"]: item for item in passages["get"]["parameters"]
-    }
+    passage_parameters = {item["name"]: item for item in passages["get"]["parameters"]}
     assert "view" not in passage_parameters
     assert {"offset", "limit", "artifact_id"} <= set(passage_parameters)
     assert passage_parameters["artifact_id"]["in"] == "query"
     assert passage_parameters["artifact_id"]["required"] is False
     assert "head" in passage_parameters["artifact_id"]["description"]
-    revision_parameters = {
-        item["name"] for item in revisions["get"]["parameters"]
-    }
+    revision_parameters = {item["name"] for item in revisions["get"]["parameters"]}
     assert revision_parameters == {"offset", "limit", "branchId"}
-    scopes = {
-        tuple(entry["nativeOAuth"])
-        for entry in write["security"]
-        if "nativeOAuth" in entry
-    }
+    scopes = {tuple(entry["nativeOAuth"]) for entry in write["security"] if "nativeOAuth" in entry}
     assert scopes == {("app.read", "app.write")}
 
     schemas = document["components"]["schemas"]
@@ -705,9 +685,7 @@ def test_openapi_declares_branch_passage_response_shapes():
         "attribution",
     ]
     checked_in = json.loads(
-        (Path(__file__).resolve().parents[1] / "openapi.json").read_text(
-            encoding="utf-8"
-        )
+        (Path(__file__).resolve().parents[1] / "openapi.json").read_text(encoding="utf-8")
     )
     for path in (
         "/api/v1/translation-branches/{branchId}/passages",

@@ -78,10 +78,7 @@ def upgrade() -> None:
         return
 
     settings_rows = bind.execute(
-        sa.text(
-            "SELECT session_id, value_json FROM session_settings "
-            "WHERE section = :section"
-        ),
+        sa.text("SELECT session_id, value_json FROM session_settings WHERE section = :section"),
         {"section": "translation"},
     ).mappings()
     update_setting = sa.text(
@@ -106,8 +103,7 @@ def upgrade() -> None:
         "AND source_assets.artifact_id = :artifact_id LIMIT 1"
     )
     local_artifacts = sa.text(
-        "SELECT id, metadata_json FROM artifacts "
-        "WHERE session_id = :session_id ORDER BY id"
+        "SELECT id, metadata_json FROM artifacts WHERE session_id = :session_id ORDER BY id"
     )
 
     for row in settings_rows:
@@ -117,9 +113,7 @@ def upgrade() -> None:
         foreign_id = str(settings.get("source_artifact_id") or "")
         if not foreign_id:
             continue
-        source = (
-            bind.execute(find_artifact, {"artifact_id": foreign_id}).mappings().first()
-        )
+        source = bind.execute(find_artifact, {"artifact_id": foreign_id}).mappings().first()
         session_id = row["session_id"]
         source_session_id = source["session_id"] if source is not None else None
         if source is not None and (

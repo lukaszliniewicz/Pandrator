@@ -212,31 +212,23 @@ def performance_paths() -> dict:
                         }
                     },
                 },
-                "400": {
-                    "description": "A valid idempotency key is required for writes."
-                },
+                "400": {"description": "A valid idempotency key is required for writes."},
                 "401": {"description": "Authentication required."},
-                "403": {
-                    "description": "The authenticated actor lacks the required scope."
-                },
+                "403": {"description": "The authenticated actor lacks the required scope."},
                 "404": {
                     "description": "The requested session, performance plan or batch does not exist."
                 },
                 "409": {
                     "description": "Stale source/version, invalid lease, active work, or immutable adopted plan."
                 },
-                "422": {
-                    "description": "Invalid performance annotation, anchor or request."
-                },
+                "422": {"description": "Invalid performance annotation, anchor or request."},
             },
         }
         if schema:
             operation["requestBody"] = {
                 "required": True,
                 "content": {
-                    "application/json": {
-                        "schema": {"$ref": f"#/components/schemas/{schema}"}
-                    }
+                    "application/json": {"schema": {"$ref": f"#/components/schemas/{schema}"}}
                 },
             }
         result.setdefault(base + suffix, {})[method] = operation

@@ -72,9 +72,8 @@ def _prove_active_job_actor(
         ).one_or_none()
         if (
             job is None
-            or job.status not in (
-                {"running", "cancel_requested"} if allow_cancel_requested else {"running"}
-            )
+            or job.status
+            not in ({"running", "cancel_requested"} if allow_cancel_requested else {"running"})
             or job.lease_owner != owner_id
             or type(job.lease_generation) is not int
             or job.lease_generation != generation

@@ -49,15 +49,17 @@ from .voice_identity import voice_creation_workspace
 
 IDENTITY_KEY = "generation_audio_identity"
 IDENTITY_VERSION = 1
-_MATERIAL_PROVIDER_IDENTITY_FIELDS = frozenset({
-    "id",
-    "adapter",
-    "api_base",
-    "settings",
-    "request_defaults",
-    "extra_body",
-    "speech_path",
-})
+_MATERIAL_PROVIDER_IDENTITY_FIELDS = frozenset(
+    {
+        "id",
+        "adapter",
+        "api_base",
+        "settings",
+        "request_defaults",
+        "extra_body",
+        "speech_path",
+    }
+)
 _MATERIAL_PROVIDER_LOOKUP_FIELDS = _MATERIAL_PROVIDER_IDENTITY_FIELDS | {"default_model"}
 # Takes store a hash of these settings, so retired TTS defaults stay in the
 # material settings: the same recorded settings must keep the same hash.
@@ -78,7 +80,10 @@ if TYPE_CHECKING:
 
 
 def audio_cpp_reference_identity(
-    sample_id: str, artifact_id: str, audio_hash: str, transcript: object,
+    sample_id: str,
+    artifact_id: str,
+    audio_hash: str,
+    transcript: object,
     transcript_reviewed: bool,
 ) -> dict[str, str]:
     """The legacy live-reference vocabulary, shared with captured source facts."""
@@ -86,7 +91,9 @@ def audio_cpp_reference_identity(
         "sample_id": sample_id,
         "artifact_id": artifact_id,
         "content_hash": audio_hash,
-        "transcript_hash": stable_hash(str(transcript or "").strip() if transcript_reviewed else ""),
+        "transcript_hash": stable_hash(
+            str(transcript or "").strip() if transcript_reviewed else ""
+        ),
     }
 
 
@@ -94,7 +101,11 @@ def audio_cpp_reference_identity(
 # or an assistant with one project. It is the same whatever the library holds, and a
 # recording is not called out of date for it: nobody knows. Its name is in the settings.
 UNKNOWN_VOICE_REFERENCE = stable_hash("the voice library is closed to this reader")
-_VOICE_HASHES = ("voice_reference_hash", "source_voice_reference_hash", "legacy_voice_reference_hash")
+_VOICE_HASHES = (
+    "voice_reference_hash",
+    "source_voice_reference_hash",
+    "legacy_voice_reference_hash",
+)
 
 
 def same_voice_reference(
@@ -102,8 +113,11 @@ def same_voice_reference(
 ) -> bool:
     """Whether two identities speak with the same recording of a voice, as far as is known."""
     ours, theirs = (
-        {value for name in names
-         if type(value := identity.get(name)) is str and SHA256.fullmatch(value)}
+        {
+            value
+            for name in names
+            if type(value := identity.get(name)) is str and SHA256.fullmatch(value)
+        }
         for identity in (stored, expected)
     )
     return bool(ours & theirs) or UNKNOWN_VOICE_REFERENCE in ours | theirs
@@ -117,6 +131,7 @@ def voice_reference_hash(references: list[dict[str, Any]]) -> str:
 def source_reference_identity(settings: dict[str, Any]) -> dict[str, str] | None:
     """Validate v2 compatibility evidence against this exact retained choice."""
     from .generation_speech_inputs import retained_generation_input
+
     try:
         retained = retained_generation_input(settings)
     except (ValueError, TypeError):
@@ -124,7 +139,9 @@ def source_reference_identity(settings: dict[str, Any]) -> dict[str, str] | None
     if retained is None:
         return None
     return validate_speech_source_reference(
-        settings.get(PROJECT_SPEECH_SOURCE_KEY), retained.pin, retained.binding,
+        settings.get(PROJECT_SPEECH_SOURCE_KEY),
+        retained.pin,
+        retained.binding,
     )
 
 
@@ -145,9 +162,18 @@ def source_voice_reference_hash(settings: dict[str, Any]) -> str | None:
     from .project_speech_references import normalize_speech_reference_binding
 
     value = settings.get(PROJECT_SPEECH_SOURCE_KEY)
-    if type(value) is not dict or set(value) != {
-        "version", "pin", "binding", "source_voice_reference_hash",
-    } or type(value["version"]) is not int or value["version"] != 1:
+    if (
+        type(value) is not dict
+        or set(value)
+        != {
+            "version",
+            "pin",
+            "binding",
+            "source_voice_reference_hash",
+        }
+        or type(value["version"]) is not int
+        or value["version"] != 1
+    ):
         return None
     digest = value["source_voice_reference_hash"]
     if type(digest) is not str or SHA256.fullmatch(digest) is None:
@@ -158,8 +184,13 @@ def source_voice_reference_hash(settings: dict[str, Any]) -> str | None:
         retained = retained_generation_input(settings)
     except (ValueError, TypeError):
         return None
-    if (pin is None or retained is None or pin != retained.pin
-            or binding != value["binding"] or binding != retained.binding):
+    if (
+        pin is None
+        or retained is None
+        or pin != retained.pin
+        or binding != value["binding"]
+        or binding != retained.binding
+    ):
         return None
     return digest
 
@@ -247,9 +278,7 @@ def _material_settings(snapshot: dict[str, Any], _service_config_cache=None) -> 
         selected = str(values.get("openai_audio_endpoint") or selected)
     raw_model_settings = values.pop("audio_cpp_model_settings", None)
     selected_model_options: tuple[str, dict[str, Any]] | None = None
-    selected_model = str(
-        values.get("xtts_model") or values.get("model") or ""
-    ).strip()
+    selected_model = str(values.get("xtts_model") or values.get("model") or "").strip()
     provider = tts_handler.get_service_config(
         values,
         selected,
@@ -292,9 +321,7 @@ def _material_settings(snapshot: dict[str, Any], _service_config_cache=None) -> 
         key: value
         for key, value in _secret_free(values).items()
         if key not in unrelated
-        and not key.startswith(
-            ("_", "speech_block_", "speech_plan_", "llm_", "source_")
-        )
+        and not key.startswith(("_", "speech_block_", "speech_plan_", "llm_", "source_"))
     }
     if selected_model_options is not None:
         family, model_options = selected_model_options
@@ -308,14 +335,9 @@ def _material_settings(snapshot: dict[str, Any], _service_config_cache=None) -> 
             "audio_cpp_speed",
         }
         ignored_tuning_keys.update(
-            f"audio_cpp_{key}"
-            for key in request_parameters_for_family(family)
+            f"audio_cpp_{key}" for key in request_parameters_for_family(family)
         )
-        values = {
-            key: value
-            for key, value in values.items()
-            if key not in ignored_tuning_keys
-        }
+        values = {key: value for key, value in values.items() if key not in ignored_tuning_keys}
         values["audio_cpp_model_settings"] = {
             selected_model: model_options,
         }
@@ -332,9 +354,7 @@ def _material_settings(snapshot: dict[str, Any], _service_config_cache=None) -> 
     return values
 
 
-def settings_source_material_diff(
-    run_tts: Any, current_tts: Any
-) -> dict[str, dict[str, Any]]:
+def settings_source_material_diff(run_tts: Any, current_tts: Any) -> dict[str, dict[str, Any]]:
     """Material TTS differences a replayed run would impose on current settings.
 
     Compares both sections through :func:`_material_settings`, so the diff uses
@@ -349,8 +369,7 @@ def settings_source_material_diff(
     run_material = _material_settings({"tts": run_section})
     current_material = _material_settings({"tts": current_section})
     keys = (
-        (set(run_section) | set(current_section))
-        & (set(run_material) | set(current_material))
+        (set(run_section) | set(current_section)) & (set(run_material) | set(current_material))
     ) - set(_RETIRED_TTS_DEFAULTS)
     diff: dict[str, dict[str, Any]] = {}
     for key in sorted(keys):
@@ -369,7 +388,11 @@ class AudioIdentityContext:
     _library_closed = False
 
     def __init__(
-        self, session: Session, snapshot: dict[str, Any], *, _service_config_cache=None,
+        self,
+        session: Session,
+        snapshot: dict[str, Any],
+        *,
+        _service_config_cache=None,
         _segment_references: SegmentSpeechReferenceIndex | None = None,
         _pending_proof: PendingSpeechProof | None = None,
         _live_cast_material: bool = True,
@@ -386,21 +409,29 @@ class AudioIdentityContext:
         # the whole-revision freeze every other caller relies on. The scope
         # applies to every revision this context freezes, so pass it only for
         # a page of one revision, as the segment listing does.
-        self._cast_segment_ids = frozenset(_cast_segment_ids) if _cast_segment_ids is not None else None
+        self._cast_segment_ids = (
+            frozenset(_cast_segment_ids) if _cast_segment_ids is not None else None
+        )
         # The semantic context windows of a frozen snapshot a caller already
         # decoded. They depend only on that snapshot, which a run never
         # changes, so one set can serve every block of the job; voice
         # references and identities are still rebuilt for every context.
         self._semantic_contexts = _semantic_contexts
-        self._live_cast_material = _live_cast_material and "generation_audio_identities" not in snapshot
-        self._live_cast_references: dict[tuple[str, str, str, str], list[dict[str, Any]] | None] = {}
+        self._live_cast_material = (
+            _live_cast_material and "generation_audio_identities" not in snapshot
+        )
+        self._live_cast_references: dict[
+            tuple[str, str, str, str], list[dict[str, Any]] | None
+        ] = {}
         self.session = session
         self.snapshot = snapshot
         # Request-scoped memoization only: this context is built fresh for one
         # inspection call, so entries can never leak across requests. Every key
         # hashes the complete input settings, never a subset, so a settings,
         # voice, or casting change always misses and recomputes.
-        self._service_config_cache: dict = _service_config_cache if _service_config_cache is not None else {}
+        self._service_config_cache: dict = (
+            _service_config_cache if _service_config_cache is not None else {}
+        )
         # Retained cast pins already proven in this context; a failing proof is
         # never recorded, so it runs again and raises as before.
         self._retained_proofs: set[tuple[Any, ...]] = set()
@@ -411,9 +442,7 @@ class AudioIdentityContext:
         # caller that froze and then computes identities in one request shares
         # its memo: a record is a pure function of its key and the characters,
         # so sharing it keeps every identity fresh.
-        self._parsed_markup: ParsedMarkupMemo = (
-            _parsed_markup if _parsed_markup is not None else {}
-        )
+        self._parsed_markup: ParsedMarkupMemo = _parsed_markup if _parsed_markup is not None else {}
         self._voice_reference_cache: dict[str, Any] = {}
         # Stored speech layers of each session, and the model an XTTS service
         # filled in for a project that named none (``_as_held_before``).
@@ -428,7 +457,9 @@ class AudioIdentityContext:
         # The SQLite database and managed artifacts share the DataPaths root.
         self.paths = DataPaths(Path(str(session.get_bind().engine.url.database)).parent)
         self.settings = {
-            **adapt_runtime_settings("tts", snapshot.get("tts") or {}, _service_config_cache=self._service_config_cache),
+            **adapt_runtime_settings(
+                "tts", snapshot.get("tts") or {}, _service_config_cache=self._service_config_cache
+            ),
             **adapt_runtime_settings("audio", snapshot.get("audio") or {}),
         }
         # Whether saved per-block voices apply follows from ``self.settings``
@@ -465,7 +496,8 @@ class AudioIdentityContext:
         self._revision_plan_rows[segment.plan_revision_id] = (revision, plan)
         known_workspace = self._segment_workspaces.get(plan.session_id)
         workspace_id = (
-            known_workspace.id if known_workspace is not None
+            known_workspace.id
+            if known_workspace is not None
             else session_project(self.session, plan.session_id).workspace_id
         )
         # Retain the row within this unit so the identity map avoids repeated
@@ -509,9 +541,7 @@ class AudioIdentityContext:
                 held[name], held[send_flag] = stored[name], stored.get(send_flag, False)
         return held
 
-    def _stored_speech_values(
-        self, session_id: str, settings: Mapping[str, Any]
-    ) -> dict[str, Any]:
+    def _stored_speech_values(self, session_id: str, settings: Mapping[str, Any]) -> dict[str, Any]:
         """The stored speech layers, merged without any of today's conversions."""
         known = self._stored_speech.get(session_id)
         if known is not None:
@@ -527,9 +557,12 @@ class AudioIdentityContext:
         )
         from pandrator.logic import tts_handler
 
-        service = tts_handler.get_service_config(
-            dict(settings), "XTTS", _cache=self._service_config_cache
-        ) or {}
+        service = (
+            tts_handler.get_service_config(
+                dict(settings), "XTTS", _cache=self._service_config_cache
+            )
+            or {}
+        )
         saved = service.get("settings")
         defaults: Mapping[str, Any] = saved if isinstance(saved, Mapping) else {}
         project = self.session.get(SessionSetting, (session_id, "tts"))
@@ -539,9 +572,7 @@ class AudioIdentityContext:
             **defaults,
             **(project.value_json if project is not None else {}),
         }
-        values["service_model"] = (
-            defaults.get("model") or service.get("default_model") or ""
-        )
+        values["service_model"] = defaults.get("model") or service.get("default_model") or ""
         self._stored_speech[session_id] = values
         return values
 
@@ -559,14 +590,20 @@ class AudioIdentityContext:
             self._voice_references_loaded = True
 
     def _current_narrator_settings(
-        self, session_id: str, settings: dict[str, Any],
+        self,
+        session_id: str,
+        settings: dict[str, Any],
     ) -> tuple[dict[str, Any], str | None]:
         from .project_tts_settings import bind_project_tts_reference
         from .settings_policy import adapt_runtime_settings
         from .speech_inputs import speech_input_adapter
 
-        if (PROJECT_SPEECH_INPUT_KEY in settings or PROJECT_SPEECH_BINDING_KEY in settings
-                or "audio_cpp_voice_ref" in settings or speech_input_adapter(settings)[0] != "audio_cpp"):
+        if (
+            PROJECT_SPEECH_INPUT_KEY in settings
+            or PROJECT_SPEECH_BINDING_KEY in settings
+            or "audio_cpp_voice_ref" in settings
+            or speech_input_adapter(settings)[0] != "audio_cpp"
+        ):
             return settings, None
         if session_id not in self._root_narrators:
             snapshot = {"tts": {**(self.snapshot.get("tts") or {}), **self.selected_tts}}
@@ -574,15 +611,30 @@ class AudioIdentityContext:
             selected = settings
             try:
                 bind_project_tts_reference(
-                    self.session, session_id, snapshot, _resolve_missing_managed=True,
+                    self.session,
+                    session_id,
+                    snapshot,
+                    _resolve_missing_managed=True,
                 )
-                base = {key: value for key, value in settings.items() if key not in {
-                    PROJECT_SPEECH_INPUT_KEY, PROJECT_SPEECH_BINDING_KEY,
-                    PROJECT_SPEECH_SELECTOR_KEY, PROJECT_SPEECH_SOURCE_KEY,
-                }}
-                selected = {**base, **adapt_runtime_settings(
-                    "tts", snapshot["tts"], self._service_config_cache,
-                )}
+                base = {
+                    key: value
+                    for key, value in settings.items()
+                    if key
+                    not in {
+                        PROJECT_SPEECH_INPUT_KEY,
+                        PROJECT_SPEECH_BINDING_KEY,
+                        PROJECT_SPEECH_SELECTOR_KEY,
+                        PROJECT_SPEECH_SOURCE_KEY,
+                    }
+                }
+                selected = {
+                    **base,
+                    **adapt_runtime_settings(
+                        "tts",
+                        snapshot["tts"],
+                        self._service_config_cache,
+                    ),
+                }
             except (ValueError, AccessDenied, WorkspaceNotFound) as error:
                 error_message = str(error)
             self._root_narrators[session_id] = selected, error_message
@@ -605,19 +657,27 @@ class AudioIdentityContext:
         from .speech_inputs import speech_input_adapter
 
         tts = performance_runtime_settings(self.snapshot)
-        if (not tts.get("casting_enabled") or is_strict_single_voice(tts)
-                or speech_input_adapter(tts)[0] != "audio_cpp"):
+        if (
+            not tts.get("casting_enabled")
+            or is_strict_single_voice(tts)
+            or speech_input_adapter(tts)[0] != "audio_cpp"
+        ):
             return None
         session_id = self._session_ids_by_revision[segment.plan_revision_id]
         bound: dict[str, dict[str, Any]] = {}
 
-        def bind(session: Session, settings: dict[str, Any], _allow_capture: bool) -> dict[str, Any]:
+        def bind(
+            session: Session, settings: dict[str, Any], _allow_capture: bool
+        ) -> dict[str, Any]:
             key = stable_hash(settings)
             if key not in bound:
                 local = {"tts": settings}
                 try:
                     bind_project_tts_reference(
-                        session, session_id, local, _resolve_missing_managed=True,
+                        session,
+                        session_id,
+                        local,
+                        _resolve_missing_managed=True,
                     )
                 except (ValueError, AccessDenied, WorkspaceNotFound):
                     local = {"tts": settings}
@@ -640,16 +700,23 @@ class AudioIdentityContext:
             references.extend(self.voices.get(voice_key(managed_id), []))
         return references
 
-    def _live_cast_material_references(self, settings: dict[str, Any]) -> list[dict[str, Any]] | None:
+    def _live_cast_material_references(
+        self, settings: dict[str, Any]
+    ) -> list[dict[str, Any]] | None:
         """Current inspection only: guarded selected metadata, never source bytes."""
         from .speech_inputs import speech_input_adapter
         from .voice_library import resolve_audio_cpp_voice_reference
 
         if not self._live_cast_material or speech_input_adapter(settings)[0] != "audio_cpp":
             return None
-        service = str(settings.get("preview_service_id") or settings.get("service_id")
-                      or settings.get("openai_audio_endpoint") or settings.get("service")
-                      or settings.get("tts_service") or "")
+        service = str(
+            settings.get("preview_service_id")
+            or settings.get("service_id")
+            or settings.get("openai_audio_endpoint")
+            or settings.get("service")
+            or settings.get("tts_service")
+            or ""
+        )
         model = str(settings.get("xtts_model") or settings.get("model") or "")
         alias = str(settings.get("voice") or settings.get("speaker") or "").strip()
         managed_id = str(settings.get("_cast_voice_id") or settings.get("voice_id") or "").strip()
@@ -659,9 +726,14 @@ class AudioIdentityContext:
             require_current_voice_library_read(self.session, self.workspace_id)
             if key not in self._live_cast_references:
                 reference = resolve_audio_cpp_voice_reference(
-                    self.session, self.paths, settings, self._service_config_cache,
-                    workspace_id=self.workspace_id, voice_id=managed_id or None,
-                    strict_selection=True, _metadata_only=True,
+                    self.session,
+                    self.paths,
+                    settings,
+                    self._service_config_cache,
+                    workspace_id=self.workspace_id,
+                    voice_id=managed_id or None,
+                    strict_selection=True,
+                    _metadata_only=True,
                 )
                 if reference is None:
                     self._live_cast_references[key] = None
@@ -670,18 +742,25 @@ class AudioIdentityContext:
                 if reference is not None:
                     audio_hash, _path, artifact, sample = reference
                     if type(audio_hash) is not str or SHA256.fullmatch(audio_hash) is None:
-                        raise ValueError("The audio.cpp reference has an invalid published content hash.")
-                    material = [audio_cpp_reference_identity(sample.id, artifact.id, audio_hash,
-                        sample.transcript, sample.transcript_reviewed)]
+                        raise ValueError(
+                            "The audio.cpp reference has an invalid published content hash."
+                        )
+                    material = [
+                        audio_cpp_reference_identity(
+                            sample.id,
+                            artifact.id,
+                            audio_hash,
+                            sample.transcript,
+                            sample.transcript_reviewed,
+                        )
+                    ]
                 self._live_cast_references[key] = material
         except (ValueError, AccessDenied, WorkspaceNotFound):
             self._live_cast_references[key] = None
         value = self._live_cast_references[key]
         return deepcopy(value) if value is not None else None
 
-    def _memoized_material_settings(
-        self, settings: dict[str, Any]
-    ) -> dict[str, Any]:
+    def _memoized_material_settings(self, settings: dict[str, Any]) -> dict[str, Any]:
         key = stable_hash(settings)
         result = self._material_settings_cache.get(key)
         if result is None:
@@ -719,8 +798,14 @@ class AudioIdentityContext:
         compatible performance sidecar. Such audio is non-reusable; the actual
         generation boundary independently rejects the missing/stale snapshot.
         """
-        directed = settings.get("performance_enabled") or settings.get("casting_enabled") or str(settings.get("tts_context_mode") or "off") != "off"
-        general = str(settings.get("generation_prompt") or settings.get("openai_audio_instructions") or "").strip()
+        directed = (
+            settings.get("performance_enabled")
+            or settings.get("casting_enabled")
+            or str(settings.get("tts_context_mode") or "off") != "off"
+        )
+        general = str(
+            settings.get("generation_prompt") or settings.get("openai_audio_instructions") or ""
+        ).strip()
         if not directed and not general:
             return identity
         from pandrator.logic.speech_performance import compile_performance
@@ -735,14 +820,24 @@ class AudioIdentityContext:
         try:
             if revision_id not in self.performance_states:
                 pinned = self.snapshot
-                frozen_revision = (pinned.get("generation_control_snapshot") or pinned.get("performance_snapshot") or pinned.get("semantic_context_snapshot") or {}).get("plan_revision_id")
+                frozen_revision = (
+                    pinned.get("generation_control_snapshot")
+                    or pinned.get("performance_snapshot")
+                    or pinned.get("semantic_context_snapshot")
+                    or {}
+                ).get("plan_revision_id")
                 if not frozen_revision or frozen_revision != revision_id:
                     pinned = deepcopy(self.snapshot)
                     freeze_generation_performance_snapshot(
-                        self.session, revision_id, pinned, self._service_config_cache,
+                        self.session,
+                        revision_id,
+                        pinned,
+                        self._service_config_cache,
                         _root_binding=self._live_narrator_binding(segment),
                         _settings_copy=self._copy_inspection_settings,
-                        _voice_reference_index=self.voices if self._voice_references_loaded else None,
+                        _voice_reference_index=self.voices
+                        if self._voice_references_loaded
+                        else None,
                         _freeze_segment_ids=self._cast_segment_ids,
                         _parsed_markup=self._parsed_markup,
                     )
@@ -766,11 +861,18 @@ class AudioIdentityContext:
                 # rest of the revision keeps its frozen performance.
                 from .performance_validity import REVIEW_MESSAGE
 
-                return {**identity, "performance_request_hash": "unavailable",
-                        "performance_error": REVIEW_MESSAGE}
+                return {
+                    **identity,
+                    "performance_request_hash": "unavailable",
+                    "performance_error": REVIEW_MESSAGE,
+                }
             text = segment.optimized_text or segment.text
             prepared = segment_performance_settings(
-                settings, pinned, segment.id, text, contexts=contexts,
+                settings,
+                pinned,
+                segment.id,
+                text,
+                contexts=contexts,
                 _service_config_cache=self._service_config_cache,
             )
             if settings.get("casting_enabled"):
@@ -780,16 +882,28 @@ class AudioIdentityContext:
                 )
 
                 def validate_binding(binding, base, resolved):
-                    if PROJECT_SPEECH_INPUT_KEY in resolved or PROJECT_SPEECH_BINDING_KEY in resolved:
+                    if (
+                        PROJECT_SPEECH_INPUT_KEY in resolved
+                        or PROJECT_SPEECH_BINDING_KEY in resolved
+                    ):
                         validate_retained_cast_resolution(
-                            self.session, self._session_ids_by_revision[segment.plan_revision_id],
-                            binding, base, resolved, self._service_config_cache,
+                            self.session,
+                            self._session_ids_by_revision[segment.plan_revision_id],
+                            binding,
+                            base,
+                            resolved,
+                            self._service_config_cache,
                             _pending_proof=self._pending_proof,
                             _pending_revision_id=segment.plan_revision_id,
-                            _proofs=self._retained_proofs, _registry=self._registry,
+                            _proofs=self._retained_proofs,
+                            _registry=self._registry,
                         )
+
                 parts = segment_render_parts(
-                    prepared, pinned, segment.id, text,
+                    prepared,
+                    pinned,
+                    segment.id,
+                    text,
                     _settings_copy=self._copy_inspection_settings,
                     _validate_binding=validate_binding,
                     _service_config_cache=self._service_config_cache,
@@ -813,12 +927,18 @@ class AudioIdentityContext:
                     references = self._references_for_settings(part_settings)
                     source_reference = source_reference_identity(part_settings)
                     has_source_identity = has_source_identity or source_reference is not None
-                    alternate_references = [source_reference] if source_reference is not None else references
+                    alternate_references = (
+                        [source_reference] if source_reference is not None else references
+                    )
                     live_references = alternate_references
                     retained = retained_generation_input(part_settings)
                     if retained is None and self._library_closed:
                         unknown_voice = True
-                    if retained is None and self._live_cast_material and speech_input_adapter(part_settings)[0] == "audio_cpp":
+                    if (
+                        retained is None
+                        and self._live_cast_material
+                        and speech_input_adapter(part_settings)[0] == "audio_cpp"
+                    ):
                         live_material = self._live_cast_material_references(part_settings)
                         if live_material is None:
                             complete_live_material = False
@@ -835,16 +955,24 @@ class AudioIdentityContext:
                             legacy_items = legacy_source
                             has_legacy_source = True
                     material = self._memoized_material_settings(part_settings)
-                    requests.append({
-                        "range": [part["start"], part["end"]],
-                        "settings": material,
-                        "held_before": self._as_held_before(segment, part_settings, material),
-                        "references": primary_items,
-                        "source_references": sorted({stable_hash(item) for item in alternate_references}),
-                        "live_references": sorted({stable_hash(item) for item in live_references}),
-                        "legacy_references": legacy_items,
-                        "request": compile_performance(part["text"], part_settings, None, self._service_config_cache).fingerprint,
-                    })
+                    requests.append(
+                        {
+                            "range": [part["start"], part["end"]],
+                            "settings": material,
+                            "held_before": self._as_held_before(segment, part_settings, material),
+                            "references": primary_items,
+                            "source_references": sorted(
+                                {stable_hash(item) for item in alternate_references}
+                            ),
+                            "live_references": sorted(
+                                {stable_hash(item) for item in live_references}
+                            ),
+                            "legacy_references": legacy_items,
+                            "request": compile_performance(
+                                part["text"], part_settings, None, self._service_config_cache
+                            ).fingerprint,
+                        }
+                    )
                 # Base narrator settings/references are not audible when every
                 # part has a cast binding. Hash the actual resolved requests.
                 part_settings = [part["settings"] for part in requests]
@@ -852,24 +980,49 @@ class AudioIdentityContext:
                 rvc_material = self.conversion
                 identity = {
                     "schema_version": IDENTITY_VERSION,
-                    "settings_hash": stable_hash({
-                        "parts": part_settings,
-                        "rvc": rvc_material,
-                    }),
+                    "settings_hash": stable_hash(
+                        {
+                            "parts": part_settings,
+                            "rvc": rvc_material,
+                        }
+                    ),
                     "voice_reference_hash": (
-                        UNKNOWN_VOICE_REFERENCE if unknown_voice
+                        UNKNOWN_VOICE_REFERENCE
+                        if unknown_voice
                         else stable_hash([part["references"] for part in requests])
                     ),
-                    **({"source_voice_reference_hash": stable_hash([
-                        part["live_references"] if complete_live_material and has_live_material
-                        else part["source_references"] for part in requests
-                    ])} if has_source_identity or (complete_live_material and has_live_material) else {}),
-                    **({"legacy_voice_reference_hash": stable_hash([part["legacy_references"] for part in requests])}
-                       if complete_legacy_source and has_legacy_source else {}),
-                    "performance_request_hash": stable_hash({
-                        "render_silence_policy": "assembly-v1",
-                        "parts": [{"range": part["range"], "request": part["request"]} for part in requests],
-                    }),
+                    **(
+                        {
+                            "source_voice_reference_hash": stable_hash(
+                                [
+                                    part["live_references"]
+                                    if complete_live_material and has_live_material
+                                    else part["source_references"]
+                                    for part in requests
+                                ]
+                            )
+                        }
+                        if has_source_identity or (complete_live_material and has_live_material)
+                        else {}
+                    ),
+                    **(
+                        {
+                            "legacy_voice_reference_hash": stable_hash(
+                                [part["legacy_references"] for part in requests]
+                            )
+                        }
+                        if complete_legacy_source and has_legacy_source
+                        else {}
+                    ),
+                    "performance_request_hash": stable_hash(
+                        {
+                            "render_silence_policy": "assembly-v1",
+                            "parts": [
+                                {"range": part["range"], "request": part["request"]}
+                                for part in requests
+                            ],
+                        }
+                    ),
                 }
                 identity["legacy_settings_hashes"] = _legacy_hashes(
                     part_settings,
@@ -879,9 +1032,16 @@ class AudioIdentityContext:
                 return identity
             compiled = compile_performance(text, prepared, None, self._service_config_cache)
             baseline_settings = dict(settings)
-            for key in ("_performance", "_semantic_context", "generation_prompt", "openai_audio_instructions"):
+            for key in (
+                "_performance",
+                "_semantic_context",
+                "generation_prompt",
+                "openai_audio_instructions",
+            ):
                 baseline_settings.pop(key, None)
-            baseline = compile_performance(text, baseline_settings, None, self._service_config_cache)
+            baseline = compile_performance(
+                text, baseline_settings, None, self._service_config_cache
+            )
         except (ValueError, AccessDenied, WorkspaceNotFound) as error:
             # A failure after a clean freeze belongs to its block, as the job's
             # own per-block check (a fresh context per block) sees it; a failed
@@ -890,7 +1050,11 @@ class AudioIdentityContext:
             frozen_cleanly = state is not None and not state[0].get("_performance_error")
             if not frozen_cleanly:
                 self.performance_states[revision_id] = ({"_performance_error": str(error)}, {})
-            return {**identity, "performance_request_hash": "unavailable", "performance_error": str(error)}
+            return {
+                **identity,
+                "performance_request_hash": "unavailable",
+                "performance_error": str(error),
+            }
         if compiled.fingerprint == baseline.fingerprint:
             return identity
         return {**identity, "performance_request_hash": compiled.fingerprint}
@@ -927,8 +1091,11 @@ class AudioIdentityContext:
         strict_single_voice = is_strict_single_voice(self.settings)
         binding = None if strict_single_voice else segment_voice_binding(segment, self.snapshot)
         frozen = (
-            segment_cast_snapshot(self.snapshot.get("generation_control_snapshot") or {}, segment.id)
-            if not strict_single_voice else {}
+            segment_cast_snapshot(
+                self.snapshot.get("generation_control_snapshot") or {}, segment.id
+            )
+            if not strict_single_voice
+            else {}
         )
         entry = (frozen.get("segments") or {}).get(segment.id) or {}
         slot_key = _canonical_segment_slot(segment.id)
@@ -943,7 +1110,8 @@ class AudioIdentityContext:
                 if self._segment_references is None:
                     self._segment_references = SegmentSpeechReferenceIndex(self.session)
                 saved_references = self._segment_references.for_revision(
-                    self._session_ids_by_revision[segment.plan_revision_id], segment.plan_revision_id,
+                    self._session_ids_by_revision[segment.plan_revision_id],
+                    segment.plan_revision_id,
                 )
                 saved_segment = saved_references.get(slot_key) if slot_key is not None else None
                 if saved_segment is not None:
@@ -957,22 +1125,40 @@ class AudioIdentityContext:
         voice = str(segment.voice or "").strip()
         reference_key = recorded_resolution
         if reference_key is None and saved_segment is not None:
-            reference_key = {"selector": saved_segment.selector_hash,
-                "binding": saved_segment.binding, "pin": saved_segment.pin}
+            reference_key = {
+                "selector": saved_segment.selector_hash,
+                "binding": saved_segment.binding,
+                "pin": saved_segment.pin,
+            }
         session_id = self._session_ids_by_revision[segment.plan_revision_id]
-        key = (session_id, language, voice, segment.voice_id or "", stable_hash({
-            "reference": reference_key, "base": (entry.get("controls") or {}).get("_base_voice_settings"),
-        }))
+        key = (
+            session_id,
+            language,
+            voice,
+            segment.voice_id or "",
+            stable_hash(
+                {
+                    "reference": reference_key,
+                    "base": (entry.get("controls") or {}).get("_base_voice_settings"),
+                }
+            ),
+        )
         if key in self.cache:
-            return self._with_performance(segment, self.cache[key], self.effective_settings_cache[key])
+            return self._with_performance(
+                segment, self.cache[key], self.effective_settings_cache[key]
+            )
         root_settings = {**self.settings, **self.selected_tts}
         controls = entry.get("controls", frozen.get("controls") or {})
         apply_base_voice_settings(root_settings, controls)
         root_error = None
-        selected_voice_override = any(self.selected_tts.get(name) for name in ("voice", "speaker", "voice_id"))
+        selected_voice_override = any(
+            self.selected_tts.get(name) for name in ("voice", "speaker", "voice_id")
+        )
         if strict_single_voice or (
-            not binding and not selected_voice_override
-            and not root_settings.get("casting_enabled") and not root_settings.get("performance_enabled")
+            not binding
+            and not selected_voice_override
+            and not root_settings.get("casting_enabled")
+            and not root_settings.get("performance_enabled")
         ):
             root_settings, root_error = self._current_narrator_settings(session_id, root_settings)
         settings = deepcopy(root_settings)
@@ -984,11 +1170,11 @@ class AudioIdentityContext:
             # These overrides have precedence over persistent segment choices.
             from .settings_policy import adapt_runtime_settings
 
-            settings = adapt_runtime_settings("tts", {**settings, **self.selected_tts}, self._service_config_cache)
+            settings = adapt_runtime_settings(
+                "tts", {**settings, **self.selected_tts}, self._service_config_cache
+            )
             language = str(
-                self.selected_tts.get("language")
-                or self.selected_tts.get("target_language")
-                or ""
+                self.selected_tts.get("language") or self.selected_tts.get("target_language") or ""
             ).strip()
             voice = str(
                 self.selected_tts.get("voice") or self.selected_tts.get("speaker") or ""
@@ -1005,13 +1191,24 @@ class AudioIdentityContext:
                     resolutions = frozen.get("resolved_bindings") or {}
                     version = cast_snapshot_version(frozen)
                     if recorded_resolution is None:
-                        raise ValueError("The cast assignment is absent from this run snapshot. Start a new generation run.")
-                    if PROJECT_SPEECH_INPUT_KEY in recorded_resolution or PROJECT_SPEECH_BINDING_KEY in recorded_resolution:
+                        raise ValueError(
+                            "The cast assignment is absent from this run snapshot. Start a new generation run."
+                        )
+                    if (
+                        PROJECT_SPEECH_INPUT_KEY in recorded_resolution
+                        or PROJECT_SPEECH_BINDING_KEY in recorded_resolution
+                    ):
                         validate_retained_cast_resolution(
-                            self.session, session_id, binding, settings, recorded_resolution,
-                            self._service_config_cache, _pending_proof=self._pending_proof,
+                            self.session,
+                            session_id,
+                            binding,
+                            settings,
+                            recorded_resolution,
+                            self._service_config_cache,
+                            _pending_proof=self._pending_proof,
                             _pending_revision_id=segment.plan_revision_id,
-                            _proofs=self._retained_proofs, _registry=self._registry,
+                            _proofs=self._retained_proofs,
+                            _registry=self._registry,
                         )
                     elif binding.get("voice_id"):
                         # Legacy snapshots still depend on the current source;
@@ -1020,35 +1217,54 @@ class AudioIdentityContext:
 
                         assert self.workspace_id is not None
                         require_current_voice_library_read(self.session, self.workspace_id)
-                        if self.session.scalar(select(Voice.id).where(
-                            Voice.id == binding["voice_id"], Voice.workspace_id == self.workspace_id,
-                        )) is None:
+                        if (
+                            self.session.scalar(
+                                select(Voice.id).where(
+                                    Voice.id == binding["voice_id"],
+                                    Voice.workspace_id == self.workspace_id,
+                                )
+                            )
+                            is None
+                        ):
                             raise ValueError("Managed cast voice is unavailable.")
                 else:
                     version = 2
                     resolved = resolve_project_cast_binding(
-                        self.session, session_id, binding, settings, slot_key,
+                        self.session,
+                        session_id,
+                        binding,
+                        settings,
+                        slot_key,
                         self._service_config_cache,
-                        _proofs=self._retained_proofs, _registry=self._registry,
+                        _proofs=self._retained_proofs,
+                        _registry=self._registry,
                         _saved_references=saved_references,
                     )
                     if resolved is None:
                         resolved = resolve_binding(
-                            self.session, binding, settings, self._service_config_cache,
-                            self._registry, workspace_id=self.workspace_id,
+                            self.session,
+                            binding,
+                            settings,
+                            self._service_config_cache,
+                            self._registry,
+                            workspace_id=self.workspace_id,
                         )
-                    resolutions = {cast_resolution_key(binding, slot_key, schema_version=version): resolved}
+                    resolutions = {
+                        cast_resolution_key(binding, slot_key, schema_version=version): resolved
+                    }
                 settings = apply_resolved_binding(
-                    binding, settings, resolutions, slot_key=slot_key, schema_version=version,
+                    binding,
+                    settings,
+                    resolutions,
+                    slot_key=slot_key,
+                    schema_version=version,
                     _service_config_cache=self._service_config_cache,
                 )
             except (ValueError, AccessDenied, WorkspaceNotFound) as error:
                 # Keep history inspectable when a managed voice is unavailable.
                 # The generation boundary independently rejects the binding.
                 binding_error = str(error)
-        selected_voice = str(
-            settings.get("voice") or settings.get("speaker") or ""
-        ).strip()
+        selected_voice = str(settings.get("voice") or settings.get("speaker") or "").strip()
         from .voice_library import resolve_audio_cpp_voice_reference
 
         settings_hash_key = stable_hash(settings)
@@ -1063,7 +1279,9 @@ class AudioIdentityContext:
         if root_error is not None:
             references = [{"unavailable": True}]
         elif retained is not None:
-            references = [{"retained_content_hash": retained.pin["content_hash"]}] if retained.pin else []
+            references = (
+                [{"retained_content_hash": retained.pin["content_hash"]}] if retained.pin else []
+            )
         elif service_id != "audio_cpp":
             self._ensure_voice_references()
             references = self.voices.get(voice_key(selected_voice), [])
@@ -1072,7 +1290,11 @@ class AudioIdentityContext:
             if self._library_closed:
                 references = None
         if service_id == "audio_cpp" and root_error is None:
-            if retained is None and "audio_cpp_voice_ref" not in settings and not settings.get("casting_enabled"):
+            if (
+                retained is None
+                and "audio_cpp_voice_ref" not in settings
+                and not settings.get("casting_enabled")
+            ):
                 # Request-scoped: same session/settings snapshot within one
                 # inspection, keyed on the complete effective settings.
                 cached = self._voice_reference_cache.get(settings_hash_key, ...)
@@ -1081,7 +1303,9 @@ class AudioIdentityContext:
                         assert self.workspace_id is not None
                         require_current_voice_library_read(self.session, self.workspace_id)
                         reference = resolve_audio_cpp_voice_reference(
-                            self.session, self.paths, settings,
+                            self.session,
+                            self.paths,
+                            settings,
                             self._service_config_cache,
                             workspace_id=self.workspace_id,
                         )
@@ -1093,10 +1317,15 @@ class AudioIdentityContext:
                         cached = []
                         if reference is not None:
                             content_hash, _path, artifact, sample = reference
-                            cached = [audio_cpp_reference_identity(
-                                sample.id, artifact.id, content_hash,
-                                sample.transcript, sample.transcript_reviewed,
-                            )]
+                            cached = [
+                                audio_cpp_reference_identity(
+                                    sample.id,
+                                    artifact.id,
+                                    content_hash,
+                                    sample.transcript,
+                                    sample.transcript_reviewed,
+                                )
+                            ]
                     self._voice_reference_cache[settings_hash_key] = cached
                 references = cached
         if references is None:
@@ -1140,7 +1369,11 @@ def take_reuse_reason(
     if take is None or artifact is None:
         return "audio_unavailable"
     reason = stored_take_reuse_reason(
-        segment.status, take.status, artifact.state, artifact.metadata_json, expected,
+        segment.status,
+        take.status,
+        artifact.state,
+        artifact.metadata_json,
+        expected,
     )
     if (
         reason == "reusable"
@@ -1169,9 +1402,7 @@ def reuse_identity_basis(
     return dict(current_snapshot or {}), "current_settings"
 
 
-def frozen_by_run(
-    snapshot: Mapping[str, Any], scope: frozenset[str] | None, segment
-) -> bool:
+def frozen_by_run(snapshot: Mapping[str, Any], scope: frozenset[str] | None, segment) -> bool:
     """Whether the selected run's snapshot speaks for this block.
 
     False only for a block of the revision that snapshot froze which its
@@ -1234,7 +1465,8 @@ def identity_matches(stored: Any, expected: dict[str, Any]) -> bool:
         return False
     ignored = {"settings_hash", "legacy_settings_hashes"}
     if UNKNOWN_VOICE_REFERENCE in (
-        stored.get("voice_reference_hash"), expected.get("voice_reference_hash")
+        stored.get("voice_reference_hash"),
+        expected.get("voice_reference_hash"),
     ):
         ignored.update(_VOICE_HASHES)
     return {key: value for key, value in stored.items() if key not in ignored} == {
@@ -1244,10 +1476,7 @@ def identity_matches(stored: Any, expected: dict[str, Any]) -> bool:
 
 def identity_for_storage(identity: dict[str, Any]) -> dict[str, Any]:
     """Strip the comparison-only legacy hashes before an identity is persisted."""
-    return {
-        key: value for key, value in identity.items()
-        if key != "legacy_settings_hashes"
-    }
+    return {key: value for key, value in identity.items() if key != "legacy_settings_hashes"}
 
 
 def stored_take_reuse_reason(
@@ -1277,7 +1506,11 @@ def stored_take_reuse_reason(
 
 
 def plan_audio_identities(
-    session: Session, revision_id: str, snapshot: dict[str, Any], *, segment_ids: Collection[str] | None = None,
+    session: Session,
+    revision_id: str,
+    snapshot: dict[str, Any],
+    *,
+    segment_ids: Collection[str] | None = None,
     _pending_proof: PendingSpeechProof | None = None,
     _semantic_contexts: dict[str, dict[str, str]] | None = None,
     _parsed_markup: ParsedMarkupMemo | None = None,
@@ -1298,10 +1531,11 @@ def plan_audio_identities(
         query = query.where(GenerationSegment.id.in_(segment_ids))
     query = query.order_by(GenerationSegment.ordinal)
     context = AudioIdentityContext(
-        session, snapshot, _pending_proof=_pending_proof, _live_cast_material=False,
-        _semantic_contexts=_semantic_contexts, _parsed_markup=_parsed_markup,
+        session,
+        snapshot,
+        _pending_proof=_pending_proof,
+        _live_cast_material=False,
+        _semantic_contexts=_semantic_contexts,
+        _parsed_markup=_parsed_markup,
     )
-    return {
-        segment.id: context.for_segment(segment)
-        for segment in session.scalars(query)
-    }
+    return {segment.id: context.for_segment(segment) for segment in session.scalars(query)}

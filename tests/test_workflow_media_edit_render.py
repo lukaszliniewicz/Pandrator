@@ -280,10 +280,12 @@ def _run(
         assert "v:0" in command
         return MediaProcessResult(
             0,
-            json.dumps({
-                "streams": [{"duration": "5.0", "avg_frame_rate": "30/1", "disposition": {}}],
-                "format": {"duration": "5.0"},
-            }),
+            json.dumps(
+                {
+                    "streams": [{"duration": "5.0", "avg_frame_rate": "30/1", "disposition": {}}],
+                    "format": {"duration": "5.0"},
+                }
+            ),
         )
 
     def process(command, **kwargs):

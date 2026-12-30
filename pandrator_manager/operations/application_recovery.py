@@ -18,7 +18,9 @@ from ..runtime_specs import (
 from ..supervisor import ProcessSupervisor
 from .contracts import OperationTaskContext
 
-_INVALID_JOURNAL = "The application startup journal is invalid or does not match this operation task."
+_INVALID_JOURNAL = (
+    "The application startup journal is invalid or does not match this operation task."
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -79,24 +81,29 @@ def _parse_application_start_journal(
         ):
             raise ValueError
         raw_database_revision = payload.get("database_revision")
-        if raw_database_revision is not None and not isinstance(
-            raw_database_revision, str
-        ):
+        if raw_database_revision is not None and not isinstance(raw_database_revision, str):
             raise ValueError
         raw_previous = payload["previous"]
         raw_target = payload["target"]
         allowed = set(PANDRATOR_SERVICE_START_ORDER)
         legacy = allowed - {PANDRATOR_WORKER_SERVICES[1]}
-        if set(raw_previous) not in (
-            legacy,
-            set(PANDRATOR_SERVICE_START_ORDER),
-        ) or not PANDRATOR_CORE_SERVICES.issubset(raw_target) or not set(raw_target).issubset(allowed):
+        if (
+            set(raw_previous)
+            not in (
+                legacy,
+                set(PANDRATOR_SERVICE_START_ORDER),
+            )
+            or not PANDRATOR_CORE_SERVICES.issubset(raw_target)
+            or not set(raw_target).issubset(allowed)
+        ):
             raise ValueError
         if set(raw_previous) == legacy:
             raw_previous = {
                 **raw_previous,
                 PANDRATOR_WORKER_SERVICES[1]: {
-                    "spec": None, "was_running": False, "desired_running": False,
+                    "spec": None,
+                    "was_running": False,
+                    "desired_running": False,
                 },
             }
         previous: dict[str, _ApplicationServiceState] = {}
@@ -139,7 +146,8 @@ def _parse_application_start_journal(
                 raise ValueError
             layout = execution.context.layout
             container = layout.require_within(
-                component_container(layout, "pandrator"), roots=(layout.root,),
+                component_container(layout, "pandrator"),
+                roots=(layout.root,),
             )
             versions = layout.require_within(container / "versions", roots=(container,))
             previous_active_path = layout.require_within(Path(raw_path), roots=(versions,))
@@ -197,7 +205,9 @@ def save_application_start_journal(
     normalized = _parse_application_start_journal(execution, task, payload)
     # Publish the normalized representation used by the first forward attempt.
     payload["previous_active_path"] = (
-        str(normalized.previous_active_path) if normalized.previous_active_path is not None else None
+        str(normalized.previous_active_path)
+        if normalized.previous_active_path is not None
+        else None
     )
     _atomic_json(path, payload)
     return normalized

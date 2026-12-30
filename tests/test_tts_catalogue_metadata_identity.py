@@ -218,7 +218,9 @@ def test_native_model_detail_preserves_persisted_metadata(tmp_path, voice):
         assert detail.get_json()["service"]["voice_metadata"] == metadata
         assert detail.get_json()["service"]["voice_catalogues"] == {model: [voice, "shared:voice"]}
         for phantom in ("custom", "shared"):
-            response = client.get("/api/v1/services/tts/native-custom", query_string={"model": phantom})
+            response = client.get(
+                "/api/v1/services/tts/native-custom", query_string={"model": phantom}
+            )
             assert response.status_code == 404
             assert response.get_json()["error"]["code"] == "tts_model_not_found"
     finally:
@@ -415,9 +417,7 @@ def test_model_lifecycle_returns_fresh_nested_data_and_requires_exact_identity()
         ("elevenlabs", "eleven_turbo_v2_5"),
     ],
 )
-def test_lifecycle_is_consistent_across_full_compact_and_detail_projections(
-    provider_id, model_id
-):
+def test_lifecycle_is_consistent_across_full_compact_and_detail_projections(provider_id, model_id):
     current_model = "current-model"
     service = {
         "id": provider_id,
@@ -474,9 +474,7 @@ def test_lifecycle_is_consistent_across_full_compact_and_detail_projections(
     compact_rows = {row["id"]: row for row in _slim_model_catalog(service)}
     assert compact_rows[model_id]["model_lifecycle"] == expected
     assert "model_lifecycle" not in compact_rows[current_model]
-    assert {"api_base", "api_key", "credential_reference"}.isdisjoint(
-        compact_rows[model_id]
-    )
+    assert {"api_base", "api_key", "credential_reference"}.isdisjoint(compact_rows[model_id])
     assert "configured-secret" not in repr(compact_rows[model_id])
     assert "configured.example" not in repr(compact_rows[model_id])
     compact_lifecycle = compact_rows[model_id]["model_lifecycle"]
@@ -493,9 +491,7 @@ def test_lifecycle_is_consistent_across_full_compact_and_detail_projections(
     assert compact_lifecycle["source_url"] == expected["source_url"]
     assert "configured.example" not in compact_lifecycle["source_url"]
 
-    detail = _filter_service_models(
-        deepcopy(service), [model_id], service_id=provider_id
-    )
+    detail = _filter_service_models(deepcopy(service), [model_id], service_id=provider_id)
     assert [row["id"] for row in detail["model_catalog"]] == [model_id]
     assert detail["model_catalog"][0]["model_lifecycle"] == expected
     assert detail["models"] == original_context["models"]

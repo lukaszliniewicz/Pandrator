@@ -134,13 +134,21 @@ _FIELDS = {
         "keep_ranges_json cues_json evidence_json operation_json reviewed content_hash"
     ),
 }
-_FIELDS.update({"generation_plans": " ".join(sorted(SPEECH_PLAN_FIELDS)),
-                "generation_plan_revisions": " ".join(sorted(SPEECH_REVISION_FIELDS)),
-                "generation_segments": " ".join(sorted(SPEECH_SEGMENT_FIELDS)),
-                "speech_plan_reviews": " ".join(sorted(SPEECH_REVIEW_FIELDS))})
-_FIELDS.update({"project_sound_plans": " ".join(sorted(SOUND_PLAN_FIELDS)),
-                "project_sound_cues": " ".join(sorted(SOUND_CUE_FIELDS)),
-                "sound_variants": " ".join(sorted(SOUND_VARIANT_FIELDS))})
+_FIELDS.update(
+    {
+        "generation_plans": " ".join(sorted(SPEECH_PLAN_FIELDS)),
+        "generation_plan_revisions": " ".join(sorted(SPEECH_REVISION_FIELDS)),
+        "generation_segments": " ".join(sorted(SPEECH_SEGMENT_FIELDS)),
+        "speech_plan_reviews": " ".join(sorted(SPEECH_REVIEW_FIELDS)),
+    }
+)
+_FIELDS.update(
+    {
+        "project_sound_plans": " ".join(sorted(SOUND_PLAN_FIELDS)),
+        "project_sound_cues": " ".join(sorted(SOUND_CUE_FIELDS)),
+        "sound_variants": " ".join(sorted(SOUND_VARIANT_FIELDS)),
+    }
+)
 _FIELDS["performance_plans"] = " ".join(sorted(PERFORMANCE_PLAN_FIELDS))
 _FIELDS["pronunciation_entries"] = " ".join(PRONUNCIATION_FIELDS)
 
@@ -269,9 +277,7 @@ def _row_types(table: str, row: dict[str, Any]) -> None:
         # The plan's content is entries now, not columns: the state still
         # carries it, and publication writes it through performance_entries.
         units_json = row.get("units_json")
-        if type(units_json) is not list or any(
-            type(item) is not dict for item in units_json
-        ):
+        if type(units_json) is not list or any(type(item) is not dict for item in units_json):
             raise _invalid()
         if type(row.get("manual_annotations_json")) is not dict:
             raise _invalid()
@@ -392,8 +398,15 @@ def _decode(snapshot: ProjectCopySnapshot):
     return rows, by_id, all_ids
 
 
-def _references(rows, by_id, snapshot, *, allow_null_inputs=False, allow_segment_references=False,
-                allow_saved_selections=False):
+def _references(
+    rows,
+    by_id,
+    snapshot,
+    *,
+    allow_null_inputs=False,
+    allow_segment_references=False,
+    allow_saved_selections=False,
+):
     roots = rows["projects"]
     if len(roots) != 1 or roots[0]["id"] != snapshot.source_project_id:
         raise _invalid()
@@ -594,8 +607,11 @@ def _references(rows, by_id, snapshot, *, allow_null_inputs=False, allow_segment
     except (TypeError, ValueError) as error:
         raise _invalid() from error
     try:
-        validate_speech_copy_graph(rows, allow_null_inputs=allow_null_inputs,
-                                   allow_segment_references=allow_segment_references)
+        validate_speech_copy_graph(
+            rows,
+            allow_null_inputs=allow_null_inputs,
+            allow_segment_references=allow_segment_references,
+        )
         validate_speech_plan_graph(rows, allow_segment_references=allow_segment_references)
         validate_audio_copy_graph(rows, allow_saved_selections=allow_saved_selections)
     except (TypeError, ValueError, KeyError) as error:
@@ -762,8 +778,12 @@ def validate_project_copy_snapshot(snapshot: ProjectCopySnapshot) -> None:
     """Prove the frozen row graph before the worker starts staging any files."""
     rows, by_id, _all_ids = _decode(snapshot)
     _references(
-        rows, by_id, snapshot, allow_null_inputs=True,
-        allow_segment_references=True, allow_saved_selections=True,
+        rows,
+        by_id,
+        snapshot,
+        allow_null_inputs=True,
+        allow_segment_references=True,
+        allow_saved_selections=True,
     )
 
 
@@ -777,8 +797,12 @@ def _prepare(rows, identities, proofs, snapshot, source_id, created_by, copy_id)
     sound_artifact_ids = {row["artifact_id"] for row in rows["sound_variants"]}
     for table, values in rows.items():
         for original in values:
-            if (table in SPEECH_FAMILIES or table in SOUND_FAMILIES
-                    or table in PERFORMANCE_FAMILIES or table == "audio_takes"):
+            if (
+                table in SPEECH_FAMILIES
+                or table in SOUND_FAMILIES
+                or table in PERFORMANCE_FAMILIES
+                or table == "audio_takes"
+            ):
                 continue
             if table == "project_speech_references":
                 try:
@@ -797,9 +821,15 @@ def _prepare(rows, identities, proofs, snapshot, source_id, created_by, copy_id)
                     payload = freeze_generation_controls(original)
                 except (TypeError, ValueError, KeyError) as error:
                     raise _invalid() from error
-                mapped[table].append({**original, "id": identities[original["id"]],
-                                      "session_id": identities[original["session_id"]],
-                                      "payload_json": payload, "revision": 1})
+                mapped[table].append(
+                    {
+                        **original,
+                        "id": identities[original["id"]],
+                        "session_id": identities[original["session_id"]],
+                        "payload_json": payload,
+                        "revision": 1,
+                    }
+                )
                 continue
             if table == "subtitle_evidence":
                 mapped[table].append(
@@ -819,7 +849,11 @@ def _prepare(rows, identities, proofs, snapshot, source_id, created_by, copy_id)
                 continue
             row = dict(original)
             for field, item in original.items():
-                if table == "artifacts" and field == "metadata_json" and original["id"] in audio_metadata:
+                if (
+                    table == "artifacts"
+                    and field == "metadata_json"
+                    and original["id"] in audio_metadata
+                ):
                     row[field] = audio_metadata[original["id"]]
                 elif field.endswith("_json"):
                     row[field] = _remap_json(item, identities, proofs)
@@ -905,9 +939,11 @@ def _prepare(rows, identities, proofs, snapshot, source_id, created_by, copy_id)
     try:
         mapped["audio_takes"] = remap_audio_rows(rows, identities)
         mapped.update(remap_speech_plan_rows(rows, identities, allow_segment_references=True))
-        mapped.update(remap_sound_copy_rows(
-            rows, identities, destination_workspace_id=snapshot.destination_workspace_id
-        ))
+        mapped.update(
+            remap_sound_copy_rows(
+                rows, identities, destination_workspace_id=snapshot.destination_workspace_id
+            )
+        )
         mapped.update(remap_performance_plan_rows(rows, identities, mapped_rows=mapped))
     except (TypeError, ValueError, KeyError) as error:
         raise _invalid() from error
@@ -929,8 +965,7 @@ def _prepare(rows, identities, proofs, snapshot, source_id, created_by, copy_id)
     except (TypeError, ValueError, KeyError) as error:
         raise _invalid() from error
     try:
-        validate_speech_copy_graph(mapped, allow_null_inputs=True,
-                                   allow_segment_references=True)
+        validate_speech_copy_graph(mapped, allow_null_inputs=True, allow_segment_references=True)
         validate_speech_plan_graph(mapped, allow_segment_references=True)
         validate_audio_copy_graph(mapped, allow_saved_selections=True)
         validate_output_copy_graph(mapped, allow_sound_mix=True)
@@ -964,8 +999,12 @@ def publish_project_copy_rows(
         rows, by_id, all_ids = _decode(snapshot)
         state = json.loads(snapshot.state_json)
         _root, source_id = _references(
-            rows, by_id, snapshot, allow_null_inputs=True,
-            allow_segment_references=True, allow_saved_selections=True,
+            rows,
+            by_id,
+            snapshot,
+            allow_null_inputs=True,
+            allow_segment_references=True,
+            allow_saved_selections=True,
         )
         bindings = state["destination_connections"]
         validate_current_connections(session, snapshot.destination_workspace_id, bindings)
@@ -1106,17 +1145,23 @@ def publish_project_copy_rows(
             )
             for chunk in _chunks(active_plans):
                 session.execute(statement, chunk)
-        _insert(session, "generation_plans", [
-            {**row, "active_revision_id": None} for row in prepared["generation_plans"]
-        ])
+        _insert(
+            session,
+            "generation_plans",
+            [{**row, "active_revision_id": None} for row in prepared["generation_plans"]],
+        )
         _insert(session, "generation_plan_revisions", prepared["generation_plan_revisions"])
         _insert(session, "generation_segments", prepared["generation_segments"])
-        speech_active = [{"_copy_plan_id": row["id"], "_copy_active_id": row["active_revision_id"]}
-                         for row in prepared["generation_plans"]]
+        speech_active = [
+            {"_copy_plan_id": row["id"], "_copy_active_id": row["active_revision_id"]}
+            for row in prepared["generation_plans"]
+        ]
         if speech_active:
-            statement = (update(_TABLES["generation_plans"])
-                         .where(m.GenerationPlan.id == bindparam("_copy_plan_id"))
-                         .values(active_revision_id=bindparam("_copy_active_id")))
+            statement = (
+                update(_TABLES["generation_plans"])
+                .where(m.GenerationPlan.id == bindparam("_copy_plan_id"))
+                .values(active_revision_id=bindparam("_copy_active_id"))
+            )
             for chunk in _chunks(speech_active):
                 session.execute(statement, chunk)
         _insert(session, "speech_plan_reviews", prepared["speech_plan_reviews"])
@@ -1126,11 +1171,7 @@ def publish_project_copy_rows(
             session,
             "performance_plans",
             [
-                {
-                    key: value
-                    for key, value in row.items()
-                    if key not in _PERFORMANCE_CONTENT
-                }
+                {key: value for key, value in row.items() if key not in _PERFORMANCE_CONTENT}
                 for row in performance_rows
             ],
         )

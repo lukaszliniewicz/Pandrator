@@ -30,7 +30,10 @@ def register_quick_transcription_routes(app, context: RouteContext):
 
     def snapshot(identifier, *, wait: float = 0, action=PrivateWorkAction.READ):
         result = service.get(
-            identifier, access_context(), format=request.args.get("format"), wait_seconds=wait,
+            identifier,
+            access_context(),
+            format=request.args.get("format"),
+            wait_seconds=wait,
             action=action,
         )
         return jsonify(result), 200 if result["status"] in TERMINAL else 202
@@ -58,9 +61,7 @@ def register_quick_transcription_routes(app, context: RouteContext):
                 {"wait_seconds": request.args.get("wait_seconds", 0)}
             )
             if request.args.get("response", "json") not in {"json", "raw"}:
-                raise TranscriptionError(
-                    "invalid_response", "Choose json or raw response mode."
-                )
+                raise TranscriptionError("invalid_response", "Choose json or raw response mode.")
             if request.args.get("format") and request.args["format"] not in MIME_TYPES:
                 raise TranscriptionError("invalid_format", "Choose txt, srt, or json.")
             if request.mimetype == "multipart/form-data":
@@ -71,9 +72,7 @@ def register_quick_transcription_routes(app, context: RouteContext):
                     )
                 options = json.loads(request.form.get("options", "{}"))
                 if not isinstance(options, dict):
-                    raise TranscriptionError(
-                        "validation_error", "Options must be a JSON object."
-                    )
+                    raise TranscriptionError("validation_error", "Options must be a JSON object.")
                 forbidden = {"filename", "size_bytes", "sha256"} & options.keys()
                 if forbidden:
                     raise TranscriptionError(
@@ -109,19 +108,19 @@ def register_quick_transcription_routes(app, context: RouteContext):
                     service.start(result["id"], access_context())
                 if request.args.get("response") == "raw":
                     result = service.get(
-                        result["id"], access_context(), wait_seconds=wait.wait_seconds,
+                        result["id"],
+                        access_context(),
+                        wait_seconds=wait.wait_seconds,
                         action=PrivateWorkAction.RUN,
                     )
                     if result["status"] == "succeeded":
-                        return raw_result(result["id"], payload.format, action=PrivateWorkAction.RUN)
-                    return jsonify(result), 202 if result[
-                        "status"
-                    ] not in TERMINAL else 200
+                        return raw_result(
+                            result["id"], payload.format, action=PrivateWorkAction.RUN
+                        )
+                    return jsonify(result), 202 if result["status"] not in TERMINAL else 200
                 return snapshot(result["id"], wait=wait.wait_seconds, action=PrivateWorkAction.RUN)
             request.max_content_length = 65536
-            payload = TranscriptionCreate.model_validate(
-                request.get_json(silent=True) or {}
-            )
+            payload = TranscriptionCreate.model_validate(request.get_json(silent=True) or {})
             return jsonify(service.create(principal, payload, key)), 201
         except (TranscriptionError, IdempotencyError, ValueError) as error:
             return problem(error)
@@ -132,9 +131,7 @@ def register_quick_transcription_routes(app, context: RouteContext):
         request.max_content_length = CHUNK_SIZE
         try:
             return jsonify(
-                service.upload_chunk(
-                    transcription_id, access_context(), index, request.get_data()
-                )
+                service.upload_chunk(transcription_id, access_context(), index, request.get_data())
             )
         except TranscriptionError as error:
             return problem(error)
@@ -162,12 +159,8 @@ def register_quick_transcription_routes(app, context: RouteContext):
 
     def raw_result(identifier, format, *, action=PrivateWorkAction.READ):
         content = service.result(identifier, access_context(), format, action=action)
-        response = Response(
-            content, content_type=f"{MIME_TYPES[format]}; charset=utf-8"
-        )
-        response.headers["Content-Disposition"] = (
-            f'attachment; filename="transcript.{format}"'
-        )
+        response = Response(content, content_type=f"{MIME_TYPES[format]}; charset=utf-8")
+        response.headers["Content-Disposition"] = f'attachment; filename="transcript.{format}"'
         response.headers["Cache-Control"] = "no-store"
         return response
 

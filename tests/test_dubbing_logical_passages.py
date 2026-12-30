@@ -11,8 +11,17 @@ def _timed_fixture(parts, gaps=None, speaker="A"):
     for ordinal, text in enumerate(parts):
         start = now
         for token in text.split():
-            words.append(_word(f"w{len(words)}", len(words), token, now, now + 100,
-                               segment_id=f"c{ordinal}", speaker=speaker))
+            words.append(
+                _word(
+                    f"w{len(words)}",
+                    len(words),
+                    token,
+                    now,
+                    now + 100,
+                    segment_id=f"c{ordinal}",
+                    speaker=speaker,
+                )
+            )
             now += 150
         cues.append(_cue(f"c{ordinal}", ordinal, text, start, now - 50, speaker))
         now += (gaps[ordinal] if gaps and ordinal < len(gaps) else 200) - 50
@@ -20,11 +29,14 @@ def _timed_fixture(parts, gaps=None, speaker="A"):
 
 
 def test_word_evidence_rejoins_zoom_adjective_noun_seam():
-    cues, words = _timed_fixture([
-        "Blum helped transform a local religious",
-        "controversy into a public national issue.",
-        "A new complete sentence."
-    ], gaps=[2160, 200])
+    cues, words = _timed_fixture(
+        [
+            "Blum helped transform a local religious",
+            "controversy into a public national issue.",
+            "A new complete sentence.",
+        ],
+        gaps=[2160, 200],
+    )
     result = build_source_passages(cues, words)
     assert len(result) == 2
     assert result[0]["text"] == cues[0]["text"] + " " + cues[1]["text"]
@@ -39,7 +51,9 @@ def test_word_evidence_rejoins_zoom_adjective_noun_seam():
 
 
 def test_midphrase_word_pause_and_soft_capacity_do_not_force_cut():
-    cues, words = _timed_fixture(["We discussed an important local religious controversy together."])
+    cues, words = _timed_fixture(
+        ["We discussed an important local religious controversy together."]
+    )
     for word in words[6:]:
         word["start_ms"] += 2160
         word["end_ms"] += 2160
@@ -49,7 +63,9 @@ def test_midphrase_word_pause_and_soft_capacity_do_not_force_cut():
     assert result[0]["source_word_ids"] == [w["id"] for w in words]
 
 
-@pytest.mark.parametrize("issue", ["speaker", "partly_unlabelled", "missing", "confidence", "overlap", "long_pause"])
+@pytest.mark.parametrize(
+    "issue", ["speaker", "partly_unlabelled", "missing", "confidence", "overlap", "long_pause"]
+)
 def test_source_seam_requires_reliable_complete_nonoverlapping_evidence(issue):
     cues, words = _timed_fixture(["A local religious", "controversy became public."], gaps=[2160])
     if issue == "speaker":
@@ -62,7 +78,7 @@ def test_source_seam_requires_reliable_complete_nonoverlapping_evidence(issue):
     elif issue == "missing":
         words.pop(1)
     elif issue == "confidence":
-        words[1]["confidence"] = .1
+        words[1]["confidence"] = 0.1
     elif issue == "overlap":
         cues[0]["end_ms"] = cues[1]["start_ms"] + 50
     elif issue == "long_pause":
@@ -88,7 +104,9 @@ def test_document_without_any_speaker_labels_joins_unfinished_passages():
 
 
 def test_source_seam_does_not_chain_moderate_hesitations():
-    cues, words = _timed_fixture(["The most important", "local religious", "controversy continued."], gaps=[1700, 1700])
+    cues, words = _timed_fixture(
+        ["The most important", "local religious", "controversy continued."], gaps=[1700, 1700]
+    )
     result = build_source_passages(cues, words)
     assert len(result) == 2
     assert result[0]["source_cue_ids"] == ["c0", "c1"]
@@ -97,10 +115,12 @@ def test_source_seam_does_not_chain_moderate_hesitations():
 
 
 def test_shared_punctuation_rules_handle_quote_and_abbreviation():
-    cues, words = _timed_fixture(['Professor Dr. Smith said “Hello world.” Another sentence.'])
+    cues, words = _timed_fixture(["Professor Dr. Smith said “Hello world.” Another sentence."])
     result = build_source_passages(cues, words, max_chars=20)
-    assert [r["text"] for r in result] == ['Professor Dr. Smith said “Hello world.”', 'Another sentence.']
-
+    assert [r["text"] for r in result] == [
+        "Professor Dr. Smith said “Hello world.”",
+        "Another sentence.",
+    ]
 
 
 def _cue(
@@ -235,9 +255,7 @@ def test_empty_words_keep_the_complete_cue_window() -> None:
     assert passages[0]["timing_basis"] == "cue_window"
 
 
-def test_zero_width_and_out_of_cue_word_endpoints_do_not_split_or_escape_bounds() -> (
-    None
-):
+def test_zero_width_and_out_of_cue_word_endpoints_do_not_split_or_escape_bounds() -> None:
     cue = _cue(text="Alpha beta", start_ms=100, end_ms=500)
     words = [
         _word("w0", 0, "Alpha", 0, 0),
@@ -253,9 +271,7 @@ def test_zero_width_and_out_of_cue_word_endpoints_do_not_split_or_escape_bounds(
     assert passages[0]["timing_basis"] == "cue_window"
 
 
-def test_overlapping_candidate_windows_fall_back_to_one_nonoverlapping_cue_window() -> (
-    None
-):
+def test_overlapping_candidate_windows_fall_back_to_one_nonoverlapping_cue_window() -> None:
     cue = _cue(text="Intro Alpha. Beta tail", start_ms=100, end_ms=1000)
     words = [
         _word("w0", 0, "Alpha.", 200, 600),

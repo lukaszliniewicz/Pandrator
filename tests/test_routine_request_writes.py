@@ -268,9 +268,7 @@ def test_an_earlier_clock_arriving_later_neither_touches_nor_moves_the_time_back
     assert _last_used(case, token.id)[0] == later
     service = AuthService(case.database) if separate_processes else case.auth
     with patch(_AUTH_CLOCK, return_value=_BASE), _capture_sql(case) as statements:
-        principal = service.resolve_api_token(
-            raw, network_zone="loopback", target_instance_id=None
-        )
+        principal = service.resolve_api_token(raw, network_zone="loopback", target_instance_id=None)
     assert principal is not None
     assert _begin_immediates(statements) == 0
     assert _last_used(case, token.id)[0] == later
@@ -320,9 +318,7 @@ def test_a_newer_time_stored_before_the_touch_takes_the_writer_is_kept(
         patch(_AUTH_CLOCK, side_effect=clock),
         patch.object(case.database, "immediate_session", other_request_first),
     ):
-        principal = service.resolve_api_token(
-            raw, network_zone="loopback", target_instance_id=None
-        )
+        principal = service.resolve_api_token(raw, network_zone="loopback", target_instance_id=None)
     assert principal is not None
     assert other_request_wrote == [True]
     assert _last_used(case, token.id)[0] == newer
@@ -342,12 +338,8 @@ def test_a_request_stalled_past_the_interval_keeps_a_newer_time(
     assert _last_used(case, token.id)[0] == stored
     readings = iter([_BASE])
     service = AuthService(case.database) if separate_processes else case.auth
-    with patch(
-        _AUTH_CLOCK, side_effect=lambda: next(readings, stored + timedelta(seconds=1))
-    ):
-        principal = service.resolve_api_token(
-            raw, network_zone="loopback", target_instance_id=None
-        )
+    with patch(_AUTH_CLOCK, side_effect=lambda: next(readings, stored + timedelta(seconds=1))):
+        principal = service.resolve_api_token(raw, network_zone="loopback", target_instance_id=None)
     assert principal is not None
     assert _last_used(case, token.id)[0] == stored
 
@@ -550,9 +542,7 @@ def test_concurrent_records_share_write_transactions_and_keep_their_actors(
     assert not _spooled(case)
     with case.database.snapshot_session() as session:
         events = list(
-            session.scalars(
-                select(AuditEvent).where(AuditEvent.request_id.like("group-%"))
-            ).all()
+            session.scalars(select(AuditEvent).where(AuditEvent.request_id.like("group-%"))).all()
         )
         assert sorted(item.request_id for item in events) == sorted(
             f"group-{index}" for index in range(count)
@@ -744,15 +734,11 @@ def test_a_batch_prunes_when_any_of_its_ids_is_a_multiple_of_100(case: ActorCase
         # 100 is neither its first nor its last id.
         floor = ((highest + 2) // 100 + 1) * 100 - 2
         session.add(
-            AuditEvent(
-                id=floor, **{field: getattr(seed, field) for field in _EVENT_FIELDS}
-            )
+            AuditEvent(id=floor, **{field: getattr(seed, field) for field in _EVENT_FIELDS})
         )
     count = 4
     batches = _batch_together(case.audit, count)
-    with patch.object(
-        case.audit, "_prune_in_session", wraps=case.audit._prune_in_session
-    ) as prune:
+    with patch.object(case.audit, "_prune_in_session", wraps=case.audit._prune_in_session) as prune:
         _run_threads(count, lambda index: _record(case, principal, f"prune-{index}"))
     assert [len(batch) for batch in batches] == [count]
     assert prune.call_count == 1

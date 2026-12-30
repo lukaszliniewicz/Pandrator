@@ -97,7 +97,9 @@ def _bounded_text(value: Any, limit: int) -> str | None:
 def _safe_backends(value: Any) -> list[str]:
     if not isinstance(value, list):
         return []
-    return list(dict.fromkeys(item for item in value if isinstance(item, str) and item in _BACKENDS))[:3]
+    return list(
+        dict.fromkeys(item for item in value if isinstance(item, str) and item in _BACKENDS)
+    )[:3]
 
 
 def _bounded_number(value: Any, *, minimum: float, maximum: float) -> int | float | None:
@@ -302,12 +304,17 @@ def _safe_provenance(value: Any) -> dict[str, Any] | None:
             parameters = _safe_parameters(item)
             if parameters is not None:
                 result[key] = parameters
-        elif (key == "duration_seconds" and _bounded_number(item, minimum=1, maximum=600) is not None) or (
-            key == "guidance_scale" and _bounded_number(item, minimum=0, maximum=10**12) is not None
-        ) or (
-            key in {"threads", "num_inference_steps"} and type(item) is int
-        ) or (
-            key == "seed" and (item is None or type(item) is int)
+        elif (
+            (
+                key == "duration_seconds"
+                and _bounded_number(item, minimum=1, maximum=600) is not None
+            )
+            or (
+                key == "guidance_scale"
+                and _bounded_number(item, minimum=0, maximum=10**12) is not None
+            )
+            or (key in {"threads", "num_inference_steps"} and type(item) is int)
+            or (key == "seed" and (item is None or type(item) is int))
         ):
             if key in {"duration_seconds", "guidance_scale"}:
                 result[key] = _bounded_number(
@@ -375,7 +382,8 @@ def _safe_sound_detail(value: Any, *, include_detail: bool) -> dict[str, Any]:
     result["variants"] = {
         "items": [
             _safe_candidate(item, include_detail=include_detail)
-            for item in variants.get("items") or [] if isinstance(item, dict)
+            for item in variants.get("items") or []
+            if isinstance(item, dict)
         ],
         "next_cursor": variants.get("next_cursor"),
     }
@@ -475,11 +483,7 @@ def _safe_model_parameters(value: Any) -> dict[str, dict[str, Any]] | None:
         return None
     result: dict[str, dict[str, Any]] = {}
     for key in sorted(key for key in value if isinstance(key, str)):
-        if (
-            not isinstance(key, str)
-            or len(key) > 64
-            or _sensitive_parameter_key(key)
-        ):
+        if not isinstance(key, str) or len(key) > 64 or _sensitive_parameter_key(key):
             continue
         descriptor = _safe_parameter_descriptor(value[key])
         if descriptor is not None:
@@ -603,9 +607,7 @@ def _safe_catalogue(value: Any) -> dict[str, Any]:
             item = defaults.get(key)
             if type(item) is int and item >= 1:
                 safe_defaults[key] = item
-        guidance_scale = _bounded_number(
-            defaults.get("guidance_scale"), minimum=0, maximum=10**12
-        )
+        guidance_scale = _bounded_number(defaults.get("guidance_scale"), minimum=0, maximum=10**12)
         if guidance_scale is not None:
             safe_defaults["guidance_scale"] = guidance_scale
         result["defaults"] = safe_defaults
@@ -652,9 +654,7 @@ def _safe_generation_result(value: Any) -> tuple[dict[str, Any], ToolOutcome | N
     steps = settings.get("num_inference_steps")
     if type(steps) is int and steps >= 1:
         safe_settings["num_inference_steps"] = steps
-    guidance_scale = _bounded_number(
-        settings.get("guidance_scale"), minimum=0, maximum=10**12
-    )
+    guidance_scale = _bounded_number(settings.get("guidance_scale"), minimum=0, maximum=10**12)
     if guidance_scale is not None:
         safe_settings["guidance_scale"] = guidance_scale
     result["resolved_settings"] = safe_settings
@@ -715,7 +715,10 @@ def _safe_generation_result(value: Any) -> tuple[dict[str, Any], ToolOutcome | N
             result=result,
             work=work,
             next_actions=[
-                follow_work(child["job_id"], reason="Inspect this sound-generation job until its candidate is ready.")
+                follow_work(
+                    child["job_id"],
+                    reason="Inspect this sound-generation job until its candidate is ready.",
+                )
                 for child in pending
             ],
         )
@@ -728,7 +731,9 @@ def _safe_generation_result(value: Any) -> tuple[dict[str, Any], ToolOutcome | N
         result=result,
         work=work,
         next_actions=[
-            follow_work(job_id, reason="Inspect the sound-generation job until its candidate is ready.")
+            follow_work(
+                job_id, reason="Inspect the sound-generation job until its candidate is ready."
+            )
         ],
     )
 

@@ -94,8 +94,12 @@ class PdfEditorTests(unittest.TestCase):
         document.close()
 
     def test_left_right_membership_is_stable_by_original_page(self):
-        self.assertEqual([page_side(index, "right") for index in range(4)], ["right", "left", "right", "left"])
-        self.assertEqual([page_side(index, "left") for index in range(4)], ["left", "right", "left", "right"])
+        self.assertEqual(
+            [page_side(index, "right") for index in range(4)], ["right", "left", "right", "left"]
+        )
+        self.assertEqual(
+            [page_side(index, "left") for index in range(4)], ["left", "right", "left", "right"]
+        )
 
     def test_inspection_preserves_mixed_geometry_and_rotation(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -148,12 +152,19 @@ class PdfEditorTests(unittest.TestCase):
             self.assertEqual(stored["version"], 1)
             self.assertEqual(stored["parent_artifact_id"], "parent-id")
             self.assertEqual([item["original_page"] for item in stored["page_map"]], [0, 1, 3])
-            self.assertEqual([item["side"] for item in stored["page_map"]], ["right", "left", "left"])
+            self.assertEqual(
+                [item["side"] for item in stored["page_map"]], ["right", "left", "left"]
+            )
             self.assertEqual(stored["operation_order"], ["whiteout", "crop", "delete"])
             self.assertEqual(provenance["output"]["page_count"], 3)
 
     def header_footer_pdf(
-        self, path: Path, *, crop: bool = False, rotation: int = 0, media_box_below_zero: bool = False
+        self,
+        path: Path,
+        *,
+        crop: bool = False,
+        rotation: int = 0,
+        media_box_below_zero: bool = False,
     ) -> None:
         document = fitz.open()
         page = document.new_page(width=600, height=800)
@@ -187,7 +198,9 @@ class PdfEditorTests(unittest.TestCase):
                 plan = PdfEditPlan.from_value(
                     {"whiteouts": [{"original_page": 0, "rect": top_strip}]}
                 )
-                _destination, manifest, _provenance = apply_pdf_edit_plan(source, whiteout_file, plan)
+                _destination, manifest, _provenance = apply_pdf_edit_plan(
+                    source, whiteout_file, plan
+                )
                 with fitz.open(whiteout_file) as document:
                     self.assertEqual(["FOOT"], document[0].get_text().split())
                 stored = json.loads(manifest.read_text(encoding="utf-8"))
@@ -236,7 +249,9 @@ class PdfEditorTests(unittest.TestCase):
                     ]
                 }
             )
-            destination, manifest, _provenance = apply_pdf_edit_plan(source, root / "clipped.pdf", plan)
+            destination, manifest, _provenance = apply_pdf_edit_plan(
+                source, root / "clipped.pdf", plan
+            )
             with fitz.open(destination) as document:
                 self.assertEqual(["FOOT"], document[0].get_text().split())
             stored = json.loads(manifest.read_text(encoding="utf-8"))
@@ -336,7 +351,8 @@ class PdfWorkerPublicationTests(unittest.TestCase):
                     },
                     "parents": sorted(
                         (edge.parent_artifact_id, edge.relation)
-                        for edge in edges if edge.child_artifact_id == artifact.id
+                        for edge in edges
+                        if edge.child_artifact_id == artifact.id
                     ),
                 }
                 for artifact in artifacts
@@ -351,7 +367,8 @@ class PdfWorkerPublicationTests(unittest.TestCase):
 
     def _managed_files(self) -> set[Path]:
         return {
-            path for path in self.paths.root.rglob("*")
+            path
+            for path in self.paths.root.rglob("*")
             if path.is_file() and not str(path).startswith(str(self.paths.database))
         }
 
@@ -365,7 +382,9 @@ class PdfWorkerPublicationTests(unittest.TestCase):
         self.assertEqual(self.source_bytes, self.source_path.read_bytes())
         self.assertEqual(self.source_hash, self._sha(self.source_path))
         with fitz.open(self.source_path) as document:
-            self.assertEqual(["page0", "page1", "page2"], [self._page_text(page) for page in document])
+            self.assertEqual(
+                ["page0", "page1", "page2"], [self._page_text(page) for page in document]
+            )
 
     def _assert_files_and_attempts_clean(self, expected_outputs: set[Path]) -> None:
         self.assertEqual(self.initial_files | expected_outputs, self._managed_files())
@@ -411,7 +430,9 @@ class PdfWorkerPublicationTests(unittest.TestCase):
             self.assertEqual(len(expected_pages), document.page_count)
             self.assertEqual(expected_pages, [self._page_text(page) for page in document])
         records = self._artifact_records()
-        self.assertEqual([(self.source_artifact.id, "derived_from")], records[pdf_artifact.id]["parents"])
+        self.assertEqual(
+            [(self.source_artifact.id, "derived_from")], records[pdf_artifact.id]["parents"]
+        )
         self.assertEqual(
             sorted([(self.source_artifact.id, "derived_from"), (pdf_artifact.id, "derived_from")]),
             records[manifest_artifact.id]["parents"],
@@ -444,7 +465,11 @@ class PdfWorkerPublicationTests(unittest.TestCase):
         real_apply = pdf_editor.apply_pdf_edit_plan
 
         def observed_apply(
-            source: Path, destination: Path, plan: PdfEditPlan, *, parent_artifact_id: str | None = None
+            source: Path,
+            destination: Path,
+            plan: PdfEditPlan,
+            *,
+            parent_artifact_id: str | None = None,
         ) -> tuple[Path, Path, dict[str, Any]]:
             self.helper_destinations.append(destination)
             return real_apply(source, destination, plan, parent_artifact_id=parent_artifact_id)
@@ -464,7 +489,11 @@ class PdfWorkerPublicationTests(unittest.TestCase):
         real_apply = pdf_editor.apply_pdf_edit_plan
 
         def scheduled_apply(
-            source: Path, destination: Path, plan: PdfEditPlan, *, parent_artifact_id: str | None = None
+            source: Path,
+            destination: Path,
+            plan: PdfEditPlan,
+            *,
+            parent_artifact_id: str | None = None,
         ) -> tuple[Path, Path, dict[str, Any]]:
             nonlocal invocation
             with call_lock:
@@ -505,12 +534,19 @@ class PdfWorkerPublicationTests(unittest.TestCase):
             self.assertTrue(self.workers[1].run_once())
         first_output = self._output_snapshot(first.id, ["page0", "page2"])
         second_output = self._output_snapshot(second.id, ["page0", "page1", "page2"])
-        self.assertNotEqual(first_output["result"]["artifact_id"], second_output["result"]["artifact_id"])
-        self.assertNotEqual(first_output["result"]["manifest_artifact_id"], second_output["result"]["manifest_artifact_id"])
+        self.assertNotEqual(
+            first_output["result"]["artifact_id"], second_output["result"]["artifact_id"]
+        )
+        self.assertNotEqual(
+            first_output["result"]["manifest_artifact_id"],
+            second_output["result"]["manifest_artifact_id"],
+        )
         self.assertEqual("source_edited.pdf", first_output["pdf_path"].name)
         self.assertEqual("source_edited_2.pdf", second_output["pdf_path"].name)
         self.assertEqual(4, len(self._derived_records()))
-        self._assert_files_and_attempts_clean(self._output_paths(first_output) | self._output_paths(second_output))
+        self._assert_files_and_attempts_clean(
+            self._output_paths(first_output) | self._output_paths(second_output)
+        )
 
     def test_the_next_job_waits_for_a_canceled_one_and_is_the_only_one_published(self) -> None:
         first = self._enqueue([1])
@@ -541,11 +577,15 @@ class PdfWorkerPublicationTests(unittest.TestCase):
         first_output = self._output_snapshot(first.id, ["page0", "page2"])
         self.assertEqual(before, self._output_snapshot(second.id, ["page0", "page1", "page2"]))
         self.assertNotEqual(first_output["result"]["artifact_id"], before["result"]["artifact_id"])
-        self.assertNotEqual(first_output["result"]["manifest_artifact_id"], before["result"]["manifest_artifact_id"])
+        self.assertNotEqual(
+            first_output["result"]["manifest_artifact_id"], before["result"]["manifest_artifact_id"]
+        )
         self.assertNotEqual(first_output["pdf_path"], before["pdf_path"])
         self.assertNotEqual(first_output["manifest_path"], before["manifest_path"])
         self.assertEqual(4, len(self._derived_records()))
-        self._assert_files_and_attempts_clean(self._output_paths(first_output) | self._output_paths(before))
+        self._assert_files_and_attempts_clean(
+            self._output_paths(first_output) | self._output_paths(before)
+        )
 
     def test_missing_historical_files_do_not_reuse_registered_paths_or_rows(self) -> None:
         first = self._enqueue([1])
@@ -562,7 +602,9 @@ class PdfWorkerPublicationTests(unittest.TestCase):
         records = self._derived_records()
         self.assertEqual(original["result"], self.queue.get(first.id).result_json)
         self.assertNotEqual(original["result"]["artifact_id"], new["result"]["artifact_id"])
-        self.assertNotEqual(original["result"]["manifest_artifact_id"], new["result"]["manifest_artifact_id"])
+        self.assertNotEqual(
+            original["result"]["manifest_artifact_id"], new["result"]["manifest_artifact_id"]
+        )
         self.assertEqual("source_edited.pdf", original["pdf_path"].name)
         self.assertEqual("source_edited_2.pdf", new["pdf_path"].name)
         self.assertNotEqual(original["manifest_path"], new["manifest_path"])

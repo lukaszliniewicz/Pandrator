@@ -35,19 +35,57 @@ from pandrator.logic.source_cleaning.validators import (
 
 # English, Polish, German, French, Spanish, Russian, Chinese and Japanese.
 HEADINGS = [
-    "Chapter One", "Chapter 1", "CHAPTER IV", "Part Two", "Book III", "Section 3",
-    "1. The Beginning", "IV. The Return",
-    "Rozdział pierwszy", "Rozdział II", "Część trzecia", "Księga I", "2. Początek",
-    "Erstes Kapitel", "Kapitel 2", "Zweiter Teil", "Band III", "3. Der Anfang",
-    "Chapitre premier", "Chapitre 2", "Partie deux", "Tome III", "4. Le Début",
-    "Capítulo uno", "Capítulo 2", "Parte segunda", "Libro III", "5. El Comienzo",
-    "Глава первая", "Глава 2", "Часть вторая", "Книга III", "6. Начало",
-    "第一章", "第二章", "一、", "二、", "第3回", "第三章 起程",
-    "第一章", "第二章", "一、", "二、", "第3回",
+    "Chapter One",
+    "Chapter 1",
+    "CHAPTER IV",
+    "Part Two",
+    "Book III",
+    "Section 3",
+    "1. The Beginning",
+    "IV. The Return",
+    "Rozdział pierwszy",
+    "Rozdział II",
+    "Część trzecia",
+    "Księga I",
+    "2. Początek",
+    "Erstes Kapitel",
+    "Kapitel 2",
+    "Zweiter Teil",
+    "Band III",
+    "3. Der Anfang",
+    "Chapitre premier",
+    "Chapitre 2",
+    "Partie deux",
+    "Tome III",
+    "4. Le Début",
+    "Capítulo uno",
+    "Capítulo 2",
+    "Parte segunda",
+    "Libro III",
+    "5. El Comienzo",
+    "Глава первая",
+    "Глава 2",
+    "Часть вторая",
+    "Книга III",
+    "6. Начало",
+    "第一章",
+    "第二章",
+    "一、",
+    "二、",
+    "第3回",
+    "第三章 起程",
+    "第一章",
+    "第二章",
+    "一、",
+    "二、",
+    "第3回",
 ]
 
 SENTENCES = [
-    "I woke early.", "Did she guess?", "Mix it.", "I said nothing.",
+    "I woke early.",
+    "Did she guess?",
+    "Mix it.",
+    "I said nothing.",
     "He walked home in the rain.",
     "Part one of the plan was never carried out.",
     "The year 1914 changed everything for the town.",
@@ -180,8 +218,13 @@ def test_correction_prose_is_not_mistaken_for_a_heading(text):
 @pytest.mark.parametrize(
     "text",
     [
-        "Chapter One", "Rozdział pierwszy", "Erstes Kapitel", "Chapitre premier",
-        "Capítulo uno", "Глава первая", "第一章",
+        "Chapter One",
+        "Rozdział pierwszy",
+        "Erstes Kapitel",
+        "Chapitre premier",
+        "Capítulo uno",
+        "Глава первая",
+        "第一章",
     ],
 )
 def test_explicit_chapter_labels_are_also_recognised_by_the_epub_rules(text):
@@ -192,12 +235,27 @@ def test_explicit_chapter_labels_are_also_recognised_by_the_epub_rules(text):
     "text",
     [
         # Compound numbers are read whole, not as their first word.
-        "Chapter twenty one", "Chapter twenty-first", "Rozdział dwadzieścia jeden",
-        "Chapitre vingt-deux", "Chapitre dix-sept", "Chapitre dix-septième",
+        "Chapter twenty one",
+        "Chapter twenty-first",
+        "Rozdział dwadzieścia jeden",
+        "Chapitre vingt-deux",
+        "Chapitre dix-sept",
+        "Chapitre dix-septième",
         # Words the lists had before they were joined.
-        "Cap primo", "том I", "т II", "Tomo 2", "T 3", "Sectie 2", "Secção 2",
-        "Sekcja 2", "Épilogue 2", "Prologus 1", "Epilogus 1", "Introdução 2",
-        "第3节", "第一巻",
+        "Cap primo",
+        "том I",
+        "т II",
+        "Tomo 2",
+        "T 3",
+        "Sectie 2",
+        "Secção 2",
+        "Sekcja 2",
+        "Épilogue 2",
+        "Prologus 1",
+        "Epilogus 1",
+        "Introdução 2",
+        "第3节",
+        "第一巻",
     ],
 )
 def test_compound_numbers_and_older_words_make_a_chapter_line(text):
@@ -208,7 +266,8 @@ def test_compound_numbers_and_older_words_make_a_chapter_line(text):
 @pytest.mark.parametrize(
     "text",
     [
-        "Chapter twenty-one was missing.", "Chapter twenty one was missing.",
+        "Chapter twenty-one was missing.",
+        "Chapter twenty one was missing.",
         "Chapitre dix-sept est court.",
     ],
 )
@@ -219,7 +278,13 @@ def test_a_sentence_about_a_compound_numbered_chapter_is_no_heading(text):
 @pytest.mark.parametrize(
     "text",
     [
-        "プロローグ", "エピローグ", "序章", "終章", "あとがき", "后记", "Erstes Kapitel",
+        "プロローグ",
+        "エピローグ",
+        "序章",
+        "終章",
+        "あとがき",
+        "后记",
+        "Erstes Kapitel",
         "Zweiter Teil",
     ],
 )
@@ -320,14 +385,19 @@ def test_epub3_navigation_outside_the_spine_gives_one_chapter():
     fill = "<p>This ordinary paragraph is long enough to be read aloud by the narrator.</p>"
     documents = [(f"p{index}.xhtml", fill * 3) for index in range(6)]
     documents.append(
-        ("c.xhtml", "<h1>The First Day</h1><p>MARK Text.</p><h3>a letter</h3><p>Body of letter.</p><h4>Postscript note</h4><p>More.</p>")
+        (
+            "c.xhtml",
+            "<h1>The First Day</h1><p>MARK Text.</p><h3>a letter</h3><p>Body of letter.</p><h4>Postscript note</h4><p>More.</p>",
+        )
     )
     documents.extend((f"q{index}.xhtml", fill * 3) for index in range(6))
     manifest = "".join(
         f'<item id="d{index}" href="{name}" media-type="application/xhtml+xml"/>'
         for index, (name, _) in enumerate(documents)
     )
-    manifest += '<item id="nav" href="nav.xhtml" properties="nav" media-type="application/xhtml+xml"/>'
+    manifest += (
+        '<item id="nav" href="nav.xhtml" properties="nav" media-type="application/xhtml+xml"/>'
+    )
     spine = "".join(f'<itemref idref="d{index}"/>' for index in range(len(documents)))
     with tempfile.TemporaryDirectory() as directory:
         path = Path(directory) / "nav-outside.epub"
@@ -342,7 +412,7 @@ def test_epub3_navigation_outside_the_spine_gives_one_chapter():
                 "content.opf",
                 f'<package xmlns="http://www.idpf.org/2007/opf">'
                 f'<metadata xmlns:dc="http://purl.org/dc/elements/1.1/">'
-                f'<dc:title>A Book</dc:title><dc:language>en</dc:language></metadata>'
+                f"<dc:title>A Book</dc:title><dc:language>en</dc:language></metadata>"
                 f"<manifest>{manifest}</manifest><spine>{spine}</spine></package>",
             )
             for name, body in documents:

@@ -89,11 +89,7 @@ class ManagerModelSelectionTests(unittest.TestCase):
                 ),
             ):
                 normalized = planner._normalize_audio_cpp_model_options(
-                    {
-                        "audio_cpp": DesiredComponentState(
-                            options={"add_models": added}
-                        )
-                    }
+                    {"audio_cpp": DesiredComponentState(options={"add_models": added})}
                 )
             self.assertEqual(
                 [*installed, *added],
@@ -101,9 +97,7 @@ class ManagerModelSelectionTests(unittest.TestCase):
             )
 
             installed_over_limit = supported[:33]
-            persisted = DesiredComponentState(
-                options={"models": supported[30:65]}
-            )
+            persisted = DesiredComponentState(options={"models": supported[30:65]})
             with patch.object(
                 planner,
                 "inspect",
@@ -114,11 +108,7 @@ class ManagerModelSelectionTests(unittest.TestCase):
                 ),
             ):
                 normalized = planner._normalize_audio_cpp_model_options(
-                    {
-                        "audio_cpp": DesiredComponentState(
-                            options={"add_models": supported[64:67]}
-                        )
-                    },
+                    {"audio_cpp": DesiredComponentState(options={"add_models": supported[64:67]})},
                     persisted_desired={"audio_cpp": persisted},
                 )
             self.assertEqual(
@@ -135,9 +125,7 @@ class ManagerModelSelectionTests(unittest.TestCase):
             ["unsupported-model"],
         )
         for selection in invalid_selections:
-            with self.subTest(selection=selection), self.assertRaises(
-                PlannerValidationError
-            ):
+            with self.subTest(selection=selection), self.assertRaises(PlannerValidationError):
                 Planner._validated_model_ids(
                     selection,
                     option="models",
@@ -180,19 +168,11 @@ class ManagerModelSelectionTests(unittest.TestCase):
             target={},
         )
         projected_component = next(
-            item
-            for item in projection["components"]
-            if item["component_id"] == "audio_cpp"
+            item for item in projection["components"] if item["component_id"] == "audio_cpp"
         )
-        self.assertEqual(
-            state.options["models"], projected_component["options"]["models"]
-        )
-        projected_stage = next(
-            item for item in projection["tasks"] if item["id"] == stage.id
-        )
-        self.assertEqual(
-            stage.inputs["model_changes"], projected_stage["model_changes"]
-        )
+        self.assertEqual(state.options["models"], projected_component["options"]["models"])
+        projected_stage = next(item for item in projection["tasks"] if item["id"] == stage.id)
+        self.assertEqual(stage.inputs["model_changes"], projected_stage["model_changes"])
         self.assertEqual(
             stage.estimated_download_bytes,
             projected_stage["estimated_download_bytes"],
@@ -306,9 +286,7 @@ class ManagerModelSelectionTests(unittest.TestCase):
                     )
                 },
             )
-            exact_stage = next(
-                task for task in exact_plan.tasks if task.kind == "stage_audio_cpp"
-            )
+            exact_stage = next(task for task in exact_plan.tasks if task.kind == "stage_audio_cpp")
             self.assertEqual(
                 ["breeze_tts_2_q8_0"],
                 exact_plan.desired["audio_cpp"].options["models"],
@@ -326,12 +304,8 @@ class ManagerModelSelectionTests(unittest.TestCase):
                 expected_revision=0,
                 actual_revision=0,
             )
-            fresh_stage = next(
-                task for task in fresh_plan.tasks if task.kind == "stage_audio_cpp"
-            )
-            self.assertNotIn(
-                "kokoro_japanese", fresh_plan.desired["audio_cpp"].options
-            )
+            fresh_stage = next(task for task in fresh_plan.tasks if task.kind == "stage_audio_cpp")
+            self.assertNotIn("kokoro_japanese", fresh_plan.desired["audio_cpp"].options)
             self.assertFalse(fresh_stage.inputs["kokoro_japanese"])
 
     def test_retry_payload_and_exact_replacement_remain_distinct(self):
@@ -348,9 +322,9 @@ class ManagerModelSelectionTests(unittest.TestCase):
         )
         self.assertEqual(
             arguments.model_dump(mode="json"),
-            PlanComponentChangeInput.model_validate(
-                arguments.model_dump(mode="json")
-            ).model_dump(mode="json"),
+            PlanComponentChangeInput.model_validate(arguments.model_dump(mode="json")).model_dump(
+                mode="json"
+            ),
         )
 
         exact = ManagerDesiredComponentInput(
@@ -367,13 +341,16 @@ class ManagerModelSelectionTests(unittest.TestCase):
                 state=ComponentState.ABSENT,
                 installed_model_ids=("unknown-model",),
             )
-            with patch.object(
-                application.planner,
-                "inspect",
-                return_value=inspection,
-            ), self.assertRaisesRegex(
-                ValueError,
-                "installed.*unsupported",
+            with (
+                patch.object(
+                    application.planner,
+                    "inspect",
+                    return_value=inspection,
+                ),
+                self.assertRaisesRegex(
+                    ValueError,
+                    "installed.*unsupported",
+                ),
             ):
                 application.planner.create_plan(
                     kind=OperationKind.INSTALL,
@@ -412,9 +389,7 @@ class ManagerModelSelectionTests(unittest.TestCase):
                 for task in tasks({"add_models": ["breeze_tts_2_q8_0"]})
                 if task.kind == "stage_audio_cpp"
             )
-            self.assertEqual(
-                {"voxcpm2_q8_0", "breeze_tts_2_q8_0"}, set(stage.inputs["models"])
-            )
+            self.assertEqual({"voxcpm2_q8_0", "breeze_tts_2_q8_0"}, set(stage.inputs["models"]))
 
     def test_additive_planning_retains_verified_installed_models(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -476,20 +451,22 @@ class ManagerModelSelectionTests(unittest.TestCase):
 
             @staticmethod
             def components():
-                return {"items": [
-                    {
-                        "definition": {
-                            "id": "audio_cpp",
-                            "models": models,
-                        },
-                        "inspection": {
-                            "installed_model_ids": model_ids,
-                        },
-                        "desired": {
-                            "options": {"models": model_ids},
-                        },
-                    }
-                ]}
+                return {
+                    "items": [
+                        {
+                            "definition": {
+                                "id": "audio_cpp",
+                                "models": models,
+                            },
+                            "inspection": {
+                                "installed_model_ids": model_ids,
+                            },
+                            "desired": {
+                                "options": {"models": model_ids},
+                            },
+                        }
+                    ]
+                }
 
         status = manager_status(type("Runtime", (), {"manager": Manager()})())
         inventory = status["model_inventory"]
@@ -507,13 +484,22 @@ class ManagerModelSelectionTests(unittest.TestCase):
     def test_application_plan_preserves_persisted_desired_models(self):
         with tempfile.TemporaryDirectory() as directory:
             application = create_application(directory)
-            desired = DesiredComponentState(compute=ComputeVariant.CPU, options={"models": ["voxcpm2_q8_0"]})
+            desired = DesiredComponentState(
+                compute=ComputeVariant.CPU, options={"models": ["voxcpm2_q8_0"]}
+            )
             inspection = application.planner.inspect("audio_cpp", desired)
             application.store.save_component(inspection, desired=desired)
-            plan = application.plan(kind=OperationKind.INSTALL, desired={
-                "audio_cpp": DesiredComponentState(compute=ComputeVariant.CPU, options={"add_models": ["breeze_tts_2_q8_0"]}),
-            })
-            self.assertEqual(["voxcpm2_q8_0", "breeze_tts_2_q8_0"], plan.desired["audio_cpp"].options["models"])
+            plan = application.plan(
+                kind=OperationKind.INSTALL,
+                desired={
+                    "audio_cpp": DesiredComponentState(
+                        compute=ComputeVariant.CPU, options={"add_models": ["breeze_tts_2_q8_0"]}
+                    ),
+                },
+            )
+            self.assertEqual(
+                ["voxcpm2_q8_0", "breeze_tts_2_q8_0"], plan.desired["audio_cpp"].options["models"]
+            )
             saved = application.store.get_plan(plan.id)
             self.assertEqual(plan.digest, saved.digest)
             self.assertNotIn("add_models", saved.desired["audio_cpp"].options)

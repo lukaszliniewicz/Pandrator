@@ -22,7 +22,8 @@ def register_subtitle_source_routes(app, services, require_scope, error_response
                 session_id, sections=["stt", "subtitles"]
             )
             settings = {
-                **resolved.get("subtitles", {}), **resolved.get("stt", {}),
+                **resolved.get("subtitles", {}),
+                **resolved.get("stt", {}),
                 "caption_alignment_method": payload.method,
             }
             with services.database.immediate_session() as session:
@@ -32,29 +33,44 @@ def register_subtitle_source_routes(app, services, require_scope, error_response
                 if record.revision != payload.expected_revision:
                     raise RevisionConflict("The source or media changed; refresh before aligning.")
                 status = subtitle_source_status_in_session(session, session_id)
-                if record.workflow_kind not in {"subtitles", "voiceover"} or not status["can_align"]:
-                    raise ValueError("Attach an original audio/video recording to an SRT/VTT subtitle source before aligning.")
+                if (
+                    record.workflow_kind not in {"subtitles", "voiceover"}
+                    or not status["can_align"]
+                ):
+                    raise ValueError(
+                        "Attach an original audio/video recording to an SRT/VTT subtitle source before aligning."
+                    )
                 imported = adopt_subtitle_source_in_session(
                     session, services.artifacts, session_id, status["source_artifact_id"]
                 )
                 media = session.get(Artifact, status["media_artifact_id"])
                 caption = session.get(Artifact, imported["artifact_id"])
                 settings["original_language"] = record.source_language or "auto"
-                job = services.jobs.enqueue_in_session(session, "dubbing.transcribe", {
-                    "session_id": session_id,
-                    "source_artifact_id": media.id,
-                    "caption_artifact_id": caption.id,
-                    "source_content_hash": media.content_hash,
-                    "caption_content_hash": caption.content_hash,
-                    "settings": settings,
-                }, session_id=session_id, resource_keys=resource_keys(session_id, "transcribe", settings))
+                job = services.jobs.enqueue_in_session(
+                    session,
+                    "dubbing.transcribe",
+                    {
+                        "session_id": session_id,
+                        "source_artifact_id": media.id,
+                        "caption_artifact_id": caption.id,
+                        "source_content_hash": media.content_hash,
+                        "caption_content_hash": caption.content_hash,
+                        "settings": settings,
+                    },
+                    session_id=session_id,
+                    resource_keys=resource_keys(session_id, "transcribe", settings),
+                )
                 # A retry with the old revision must not enqueue a duplicate job.
                 record.revision += 1
                 session.flush()
                 result = {
-                    "id": job.id, "job_id": job.id, "status": job.status,
-                    "session_id": session_id, "session_revision": record.revision,
-                    "source_artifact_id": media.id, "caption_artifact_id": caption.id,
+                    "id": job.id,
+                    "job_id": job.id,
+                    "status": job.status,
+                    "session_id": session_id,
+                    "session_revision": record.revision,
+                    "source_artifact_id": media.id,
+                    "caption_artifact_id": caption.id,
                 }
             return jsonify(result), 202
         except KeyError:

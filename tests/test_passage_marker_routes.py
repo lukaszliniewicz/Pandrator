@@ -1,4 +1,5 @@
 """Integration checks for passage-derived split anchors and immutable takes."""
+
 from copy import deepcopy
 
 import pytest
@@ -12,6 +13,7 @@ from tests.test_passage_markers import block
 @pytest.fixture
 def case():
     from tests.test_web_generation_topology import GenerationTopologyTests
+
     value = GenerationTopologyTests()
     value.setUp()
     original = block(["😀 A first clause,", "followed by detail."])
@@ -35,10 +37,20 @@ def payload(case):
 def split(case, page, marker, **changes):
     return case.client.post(
         f"/api/v1/sessions/{case.session_id}/generation-plan/topology",
-        headers={**case.headers, "If-Match": f'"{page["plan_revision_id"]}"', "Idempotency-Key": "passage-boundary-route-test"},
-        json={"expected_revision_id": page["plan_revision_id"], "action": "split",
-              "segment_id": page["items"][0]["id"], "cursor": marker["offset"],
-              "text_layer": "display", "passage_boundary_id": marker["id"], **changes},
+        headers={
+            **case.headers,
+            "If-Match": f'"{page["plan_revision_id"]}"',
+            "Idempotency-Key": "passage-boundary-route-test",
+        },
+        json={
+            "expected_revision_id": page["plan_revision_id"],
+            "action": "split",
+            "segment_id": page["items"][0]["id"],
+            "cursor": marker["offset"],
+            "text_layer": "display",
+            "passage_boundary_id": marker["id"],
+            **changes,
+        },
     )
 
 
@@ -72,7 +84,9 @@ def test_stale_or_unsafe_marker_never_creates_a_revision(case, alter):
             provenance = deepcopy(segment.speech_block_provenance_json)
             provenance["source_cues"][1]["start_ms"] = 100
             segment.speech_block_provenance_json = provenance
-    response = split(case, page, marker, **({"cursor": marker["offset"] - 1} if alter == "cursor" else {}))
+    response = split(
+        case, page, marker, **({"cursor": marker["offset"] - 1} if alter == "cursor" else {})
+    )
     assert response.status_code in {409, 422}, response.get_json()
     with case.database.session() as session:
         assert session.scalar(select(func.count()).select_from(GenerationPlanRevision)) == count

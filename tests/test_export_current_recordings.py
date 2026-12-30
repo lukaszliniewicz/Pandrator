@@ -38,7 +38,9 @@ class ExportCurrentRecordingsTests(unittest.TestCase):
             "tts": {"service": "XTTS", "voice": "fixture"},
             "text": {"llm_tts_optimization": False},
             "audio": {
-                "tts_service": "XTTS", "sentence_silence_ms": 0, "paragraph_silence_ms": 0,
+                "tts_service": "XTTS",
+                "sentence_silence_ms": 0,
+                "paragraph_silence_ms": 0,
                 "trim_silence": False,
             },
             "output": {"format": "wav"},
@@ -46,25 +48,31 @@ class ExportCurrentRecordingsTests(unittest.TestCase):
             path = f"/api/v1/sessions/{self.session_id}/settings/{section}"
             revision = self.client.get(path).get_json().get("revision", 0)
             saved = self.client.patch(
-                path, json={"value": value},
+                path,
+                json={"value": value},
                 headers={**self.headers, "If-Match": f'"{revision}"'},
             )
             self.assertEqual(200, saved.status_code, saved.get_json())
         self._post(
             f"sessions/{self.session_id}/generation-plan",
-            {"segments": [
-                {"text": "First passage.", "language": "en"},
-                {"text": "Second passage.", "language": "en"},
-            ]},
+            {
+                "segments": [
+                    {"text": "First passage.", "language": "en"},
+                    {"text": "Second passage.", "language": "en"},
+                ]
+            },
             201,
         )
 
     def _post(self, path: str, payload: dict, expected: int, **headers: str) -> dict:
         self.counter += 1
         response = self.client.post(
-            f"/api/v1/{path}", json=payload,
+            f"/api/v1/{path}",
+            json=payload,
             headers={
-                **self.headers, **headers, "Idempotency-Key": f"chosen-key-{self.counter:04d}"
+                **self.headers,
+                **headers,
+                "Idempotency-Key": f"chosen-key-{self.counter:04d}",
             },
         )
         self.assertEqual(expected, response.status_code, response.get_json())
@@ -74,7 +82,8 @@ class ExportCurrentRecordingsTests(unittest.TestCase):
         handlers = self.services["workflow_handlers"]
         worker = Worker(self.services["jobs"], "chosen-worker", handlers.handlers())
         with patch.object(
-            handlers.tts_providers, "synthesize",
+            handlers.tts_providers,
+            "synthesize",
             side_effect=lambda *_a, **_k: AudioSegment.silent(duration=duration_ms),
         ):
             while worker.run_once():
@@ -121,9 +130,9 @@ class ExportCurrentRecordingsTests(unittest.TestCase):
         return [round(len(AudioSegment.from_wav(path)), -1) for path in paths]
 
     def _state(self) -> dict:
-        return self.client.get(
-            f"/api/v1/sessions/{self.session_id}/export-audio"
-        ).get_json()["current_recordings"]
+        return self.client.get(f"/api/v1/sessions/{self.session_id}/export-audio").get_json()[
+            "current_recordings"
+        ]
 
     def test_the_file_holds_the_recordings_that_were_chosen(self):
         self.assertEqual({"passages": 2, "without_recording": 2}, self._state())
@@ -142,9 +151,10 @@ class ExportCurrentRecordingsTests(unittest.TestCase):
         self.assertEqual([1000, 1000], self._exports())
         with self.database.session() as session:
             assemblies = session.scalars(select(m.OutputAssembly)).all()
-            self.assertEqual([(None, "completed")], [
-                (item.generation_run_id, item.status) for item in assemblies
-            ])
+            self.assertEqual(
+                [(None, "completed")],
+                [(item.generation_run_id, item.status) for item in assemblies],
+            )
 
         # A run is still exported as it was recorded.
         with self.database.session() as session:
@@ -189,9 +199,7 @@ class ExportCurrentRecordingsTests(unittest.TestCase):
                 {
                     "target_stage": "export",
                     "continuation": False,
-                    "overrides": {
-                        "output": {"current_recordings": True, "export_mode": "media"}
-                    },
+                    "overrides": {"output": {"current_recordings": True, "export_mode": "media"}},
                 },
                 201,
             )
@@ -223,14 +231,17 @@ class ExportCurrentRecordingsTests(unittest.TestCase):
             "tts": {"service": "XTTS", "voice": "fixture"},
             "text": {"llm_tts_optimization": False},
             "audio": {
-                "tts_service": "XTTS", "sentence_silence_ms": 0, "paragraph_silence_ms": 0,
+                "tts_service": "XTTS",
+                "sentence_silence_ms": 0,
+                "paragraph_silence_ms": 0,
                 "trim_silence": False,
             },
         }.items():
             path = f"/api/v1/sessions/{self.session_id}/settings/{section}"
             revision = self.client.get(path).get_json().get("revision", 0)
             saved = self.client.patch(
-                path, json={"value": value},
+                path,
+                json={"value": value},
                 headers={**self.headers, "If-Match": f'"{revision}"'},
             )
             self.assertEqual(200, saved.status_code, saved.get_json())
@@ -242,8 +253,12 @@ class ExportCurrentRecordingsTests(unittest.TestCase):
             else:
                 path.write_text("1\n00:00:00,000 --> 00:00:01,000\nCut.\n", encoding="utf-8")
             return ArtifactService(self.database, services["paths"]).register(
-                path, kind=kind, role=role, session_id=self.session_id,
-                parent_ids=parents, metadata=metadata or {"original_filename": name},
+                path,
+                kind=kind,
+                role=role,
+                session_id=self.session_id,
+                parent_ids=parents,
+                metadata=metadata or {"original_filename": name},
             )
 
         upload = register("recording.wav", "upload", "wav")
@@ -257,29 +272,39 @@ class ExportCurrentRecordingsTests(unittest.TestCase):
             session.add(plan)
             session.flush()
             revision = m.MediaEditPlanRevision(
-                plan_id=plan.id, revision_number=1, source_media_artifact_id=upload.id,
-                editorial_transcript_artifact_id=captions.id, duration_ms=2000,
+                plan_id=plan.id,
+                revision_number=1,
+                source_media_artifact_id=upload.id,
+                editorial_transcript_artifact_id=captions.id,
+                duration_ms=2000,
                 content_hash="cut-hash",
             )
             session.add(revision)
             session.flush()
             plan.active_revision_id = revision.id
             made = {
-                "revision_id": revision.id, "media_edit_revision_id": revision.id,
-                "content_hash": "cut-hash", "media_edit_plan_id": plan.id,
+                "revision_id": revision.id,
+                "media_edit_revision_id": revision.id,
+                "content_hash": "cut-hash",
+                "media_edit_plan_id": plan.id,
                 "revision_number": 1,
             }
         register("cut.wav", "media_edit_media", "wav", [upload.id], made)
         register(
-            "cut.srt", "media_edit_subtitles", "srt", [captions.id],
+            "cut.srt",
+            "media_edit_subtitles",
+            "srt",
+            [captions.id],
             {key: value for key, value in made.items() if key != "revision_id"},
         )
         self._post(
             f"sessions/{self.session_id}/generation-plan",
-            {"segments": [
-                {"text": "First passage.", "language": "en"},
-                {"text": "Second passage.", "language": "en"},
-            ]},
+            {
+                "segments": [
+                    {"text": "First passage.", "language": "en"},
+                    {"text": "Second passage.", "language": "en"},
+                ]
+            },
             201,
         )
 
@@ -288,10 +313,14 @@ class ExportCurrentRecordingsTests(unittest.TestCase):
         self._speak(300)
         for mode in ("dubbing_only", "mixed"):
             with self.subTest(mode):
-                self._export({
-                    "current_recordings": True, "export_mode": "audio", "audio_mode": mode,
-                    "format": "wav",
-                })
+                self._export(
+                    {
+                        "current_recordings": True,
+                        "export_mode": "audio",
+                        "audio_mode": mode,
+                        "format": "wav",
+                    }
+                )
                 self._work()
         self.assertEqual(2, len(self._exports()))
         with self.database.session() as session:

@@ -224,7 +224,6 @@ __all__ = [
     "revise_speech_block_plan_batch",
     "generate_speech_plan",
     "adopt_subtitle_source",
-
     "revise_speech_block_plan",
     "list_dispatch_runs",
     "list_source_cleaning_dispatch_runs",

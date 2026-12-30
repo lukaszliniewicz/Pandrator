@@ -32,7 +32,7 @@ def app(tmp_path):
 
 def _script(app) -> str:
     page = app.test_client().get("/").get_data(as_text=True)
-    return re.search(r'/_app/immutable/entry/app\.[\w-]+\.js', page)[0]
+    return re.search(r"/_app/immutable/entry/app\.[\w-]+\.js", page)[0]
 
 
 def test_a_long_answer_is_compressed_over_a_network_and_says_the_same(app):

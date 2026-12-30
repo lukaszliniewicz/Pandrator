@@ -31,17 +31,25 @@ def require_current_voice_library_read(session: Session, workspace_id: str) -> N
             raise AccessDenied()
         try:
             require_execution_actor_in_session(
-                session, actor, required_scopes=("app.read",), allow_host=type(actor) is HostActor,
+                session,
+                actor,
+                required_scopes=("app.read",),
+                allow_host=type(actor) is HostActor,
             )
         except PermissionError:
             raise AccessDenied() from None
-        if type(actor) is UserActor and session.scalar(
-            select(Workspace.id).where(
-                Workspace.id == workspace_id, Workspace.state == "active",
-                workspace_authority(actor.user_id, action=ProjectAction.READ),
-                credential_workspace_clause(actor),
+        if (
+            type(actor) is UserActor
+            and session.scalar(
+                select(Workspace.id).where(
+                    Workspace.id == workspace_id,
+                    Workspace.state == "active",
+                    workspace_authority(actor.user_id, action=ProjectAction.READ),
+                    credential_workspace_clause(actor),
+                )
             )
-        ) is None:
+            is None
+        ):
             raise WorkspaceNotFound()
 
 

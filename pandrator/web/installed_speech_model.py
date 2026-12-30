@@ -64,8 +64,7 @@ class SpeechVoiceNotChosen(ValueError):
 
     def __init__(self, session_id: str | None, installed: Sequence[str]) -> None:
         super().__init__(
-            "Choose a voice first. Open Voice and audio, pick a speech model and a "
-            "voice, and save."
+            "Choose a voice first. Open Voice and audio, pick a speech model and a voice, and save."
             if installed
             else "Choose a voice first. No speech model is installed for audio.cpp yet. "
             "Install one in Pandrator Manager, or choose another speech service in "
@@ -119,9 +118,7 @@ def _base_language(value: object) -> str:
     return str(value or "").strip().lower().replace("_", "-").split("-", 1)[0]
 
 
-def _voice_for(
-    used: UsedModel, tts: Mapping[str, Any], service: Mapping[str, Any]
-) -> str:
+def _voice_for(used: UsedModel, tts: Mapping[str, Any], service: Mapping[str, Any]) -> str:
     """The voice to speak with: the one last used, or the model's own for the language.
 
     Empty where the service's record decides, as it does for a chosen model.
@@ -170,9 +167,11 @@ def installed_speech_models(manager: ManagerInventory) -> list[str] | None:
     for item in inventory.get("components") or []:
         if binding and (item.get("definition") or {}).get("id") == binding.component_id:
             models = (item.get("inspection") or {}).get("installed_model_ids")
-            return [str(model) for model in models if _speaks(str(model))] if (
-                isinstance(models, list)
-            ) else None
+            return (
+                [str(model) for model in models if _speaks(str(model))]
+                if (isinstance(models, list))
+                else None
+            )
     return None
 
 
@@ -229,9 +228,7 @@ def last_used_models(
         )
     run_ids: list[str] = []
     if session_id:
-        run_ids.extend(
-            session.scalars(in_workspace.where(GenerationRun.session_id == session_id))
-        )
+        run_ids.extend(session.scalars(in_workspace.where(GenerationRun.session_id == session_id)))
     run_ids.extend(session.scalars(in_workspace))
     used: list[UsedModel] = []
     tts = GenerationRun.settings_snapshot_json["tts"]

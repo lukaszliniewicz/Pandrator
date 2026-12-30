@@ -33,9 +33,7 @@ def _required(model, **kwargs):
         ):
             continue
         kwargs[column.name] = (
-            {} if "JSON" in str(column.type)
-            else 0 if "INT" in str(column.type)
-            else "x"
+            {} if "JSON" in str(column.type) else 0 if "INT" in str(column.type) else "x"
         )
     return model(**kwargs)
 
@@ -183,9 +181,7 @@ def test_held_replacement_does_not_poison_the_queue(held_replacement):
     # while the hold is live; no inline release rolls the cancellation back.
     canceled = queue.request_cancel(case["queued_replacement"])
     assert canceled.status == "canceled"
-    worker = Worker(
-        queue, "w", {"noop": lambda *_: {"ran": True}, "generation.run": lambda *_: {}}
-    )
+    worker = Worker(queue, "w", {"noop": lambda *_: {"ran": True}, "generation.run": lambda *_: {}})
     for _ in range(3):
         worker.run_once()
     with database.session() as session:
@@ -261,9 +257,7 @@ def test_every_way_a_replacement_can_end_releases_the_parent(tmp_path, ending):
             session.add(child)
             session.flush()
             parent_id, child_id = parent.id, child.id
-        job = queue.enqueue(
-            "generation.run", {"generation_run_id": child_id}, session_id=record.id
-        )
+        job = queue.enqueue("generation.run", {"generation_run_id": child_id}, session_id=record.id)
         with database.session() as session:
             session.get(GenerationRun, child_id).job_id = job.id
 
@@ -295,9 +289,7 @@ def test_every_way_a_replacement_can_end_releases_the_parent(tmp_path, ending):
             with database.immediate_session() as session:
                 stored = session.get(Job, job.id)
                 stored.lease_owner = "dead-worker"
-                stored.lease_expires_at = utcnow() + timedelta(
-                    seconds=WORKER_LEASE_SECONDS - 40
-                )
+                stored.lease_expires_at = utcnow() + timedelta(seconds=WORKER_LEASE_SECONDS - 40)
             queue.reconcile()
         elif ending == "cancel_from_page":
             claimed = queue.claim("w")
@@ -335,20 +327,29 @@ def test_requeued_job_shows_its_new_progress(tmp_path):
         claimed = queue.claim("worker")
         assert claimed is not None
         assert queue.heartbeat(
-            job.id, "worker", lease_generation=claimed.lease_generation,
-            progress=0.6, detail="sixty percent",
+            job.id,
+            "worker",
+            lease_generation=claimed.lease_generation,
+            progress=0.6,
+            detail="sixty percent",
         )
         assert queue.defer_for_storage(
-            job.id, "worker", lease_generation=claimed.lease_generation,
-            detail="waiting for space", retry_delay_seconds=1.0,
+            job.id,
+            "worker",
+            lease_generation=claimed.lease_generation,
+            detail="waiting for space",
+            retry_delay_seconds=1.0,
         )
         with database.immediate_session() as session:
             session.get(Job, job.id).available_at = None
         next_claim = queue.claim("worker")
         assert next_claim is not None and next_claim.lease_generation == 2
         assert queue.heartbeat(
-            job.id, "worker", lease_generation=next_claim.lease_generation,
-            progress=0.05, detail="five percent",
+            job.id,
+            "worker",
+            lease_generation=next_claim.lease_generation,
+            progress=0.05,
+            detail="five percent",
         )
         stored = queue.get(job.id)
         assert stored.progress == pytest.approx(0.05)

@@ -64,11 +64,7 @@ def _tail(path: Path, maximum_bytes: int) -> str:
 
 def _bounded_json(path: Path) -> dict[str, Any] | None:
     try:
-        if (
-            not path.is_file()
-            or path.is_symlink()
-            or path.stat().st_size > _MAX_JSON_FILE_BYTES
-        ):
+        if not path.is_file() or path.is_symlink() or path.stat().st_size > _MAX_JSON_FILE_BYTES:
             return None
         payload = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, TypeError, ValueError, json.JSONDecodeError):
@@ -94,9 +90,7 @@ def _operation_payload(application: ManagerApplication) -> list[dict[str, Any]]:
                 "created_at": operation.created_at.isoformat(),
                 "updated_at": operation.updated_at.isoformat(),
                 "finished_at": (
-                    operation.finished_at.isoformat()
-                    if operation.finished_at
-                    else None
+                    operation.finished_at.isoformat() if operation.finished_at else None
                 ),
                 "tasks": [
                     {
@@ -107,16 +101,8 @@ def _operation_payload(application: ManagerApplication) -> list[dict[str, Any]]:
                         "state": task.state.value,
                         "attempt": task.attempt,
                         "error": task.error,
-                        "started_at": (
-                            task.started_at.isoformat()
-                            if task.started_at
-                            else None
-                        ),
-                        "finished_at": (
-                            task.finished_at.isoformat()
-                            if task.finished_at
-                            else None
-                        ),
+                        "started_at": (task.started_at.isoformat() if task.started_at else None),
+                        "finished_at": (task.finished_at.isoformat() if task.finished_at else None),
                     }
                     for task in tasks
                 ],
@@ -133,11 +119,7 @@ def _component_payload(application: ManagerApplication) -> list[dict[str, Any]]:
         result.append(
             {
                 "id": component_id,
-                "desired": (
-                    desired.model_dump(mode="json")
-                    if desired is not None
-                    else None
-                ),
+                "desired": (desired.model_dump(mode="json") if desired is not None else None),
                 "inspection": inspection.model_dump(mode="json"),
             }
         )
@@ -152,12 +134,8 @@ def _release_payload(application: ManagerApplication) -> dict[str, Any]:
             for product in ("pandrator", "pandrator-manager")
         },
         "active_pointers": {
-            "pandrator": _bounded_json(
-                layout.root / "app" / "current.json"
-            ),
-            "pandrator-manager": _bounded_json(
-                layout.root / "manager" / "current.json"
-            ),
+            "pandrator": _bounded_json(layout.root / "app" / "current.json"),
+            "pandrator-manager": _bounded_json(layout.root / "manager" / "current.json"),
         },
         "launcher": _bounded_json(launcher_metadata_path(layout)),
     }
@@ -220,9 +198,7 @@ def _log_files(layout) -> list[tuple[str, Path, int, str]]:
         "tray.log.2",
         "tray.log.3",
     ):
-        selected.append(
-            (f"logs/{name}", layout.logs / name, _MAX_MANAGER_LOG_BYTES, "tray")
-        )
+        selected.append((f"logs/{name}", layout.logs / name, _MAX_MANAGER_LOG_BYTES, "tray"))
     return selected
 
 
@@ -250,8 +226,7 @@ def _read_only_job_data(
                 10_000,
             )
             columns = {
-                str(row[1])
-                for row in connection.execute("PRAGMA table_info(jobs)").fetchall()
+                str(row[1]) for row in connection.execute("PRAGMA table_info(jobs)").fetchall()
             }
             if not columns:
                 return {
@@ -273,11 +248,7 @@ def _read_only_job_data(
                 )
                 if field in columns
             ]
-            order = (
-                "finished_at DESC"
-                if "finished_at" in fields
-                else "created_at DESC"
-            )
+            order = "finished_at DESC" if "finished_at" in fields else "created_at DESC"
             rows = connection.execute(
                 "SELECT "
                 + ", ".join(fields)
@@ -329,9 +300,7 @@ def _database_revision(path: Path) -> dict[str, Any]:
                 lambda: 1 if time.monotonic() >= deadline else 0,
                 10_000,
             )
-            row = connection.execute(
-                "SELECT version_num FROM alembic_version LIMIT 1"
-            ).fetchone()
+            row = connection.execute("SELECT version_num FROM alembic_version LIMIT 1").fetchone()
     except (OSError, sqlite3.Error) as error:
         return {
             "available": False,
@@ -357,8 +326,7 @@ def _ffmpeg_version(layout) -> dict[str, Any]:
         if python.is_file():
             candidates.append(
                 (
-                    python.parent
-                    / ("ffmpeg.exe" if os.name == "nt" else "ffmpeg"),
+                    python.parent / ("ffmpeg.exe" if os.name == "nt" else "ffmpeg"),
                     "pandrator",
                 )
             )
@@ -427,10 +395,7 @@ def build_diagnostic_bundle(
             except Exception as error:
                 outcome.append(
                     {
-                        "error": (
-                            "This section could not be read: "
-                            f"{type(error).__name__}"
-                        ),
+                        "error": (f"This section could not be read: {type(error).__name__}"),
                     }
                 )
             finally:
@@ -473,9 +438,7 @@ def build_diagnostic_bundle(
         ),
         (
             "tls",
-            lambda: select_ca_bundle(
-                application.context.environment
-            ).diagnostic_payload(),
+            lambda: select_ca_bundle(application.context.environment).diagnostic_payload(),
         ),
         (
             "network",
@@ -483,9 +446,7 @@ def build_diagnostic_bundle(
         ),
         (
             "doctor",
-            lambda: application.doctor(
-                supervisor=supervisor, stop=stop
-            ).model_dump(mode="json"),
+            lambda: application.doctor(supervisor=supervisor, stop=stop).model_dump(mode="json"),
         ),
         ("library_check", lambda: application.library_check_status()),
         ("components", lambda: _component_payload(application)),
@@ -493,18 +454,14 @@ def build_diagnostic_bundle(
             "services",
             lambda: [
                 service.model_dump(mode="json")
-                for service in supervisor.snapshot(
-                    wait_seconds=READ_WAIT_SECONDS
-                )
+                for service in supervisor.snapshot(wait_seconds=READ_WAIT_SECONDS)
             ],
         ),
         ("operations", lambda: _operation_payload(application)),
         ("releases", lambda: _release_payload(application)),
         (
             "jobs",
-            lambda: _read_only_job_data(
-                layout.data / "pandrator.sqlite3", redactor.text
-            ),
+            lambda: _read_only_job_data(layout.data / "pandrator.sqlite3", redactor.text),
         ),
         (
             "database_revision",
@@ -566,8 +523,5 @@ def build_diagnostic_bundle(
             spent = min(limit, len(encoded))
             budgets[group] -= spent
             archive.writestr(archive_name, encoded)
-    filename = (
-        "pandrator-diagnostics-"
-        f"{generated_at.strftime('%Y%m%dT%H%M%SZ')}.zip"
-    )
+    filename = f"pandrator-diagnostics-{generated_at.strftime('%Y%m%dT%H%M%SZ')}.zip"
     return DiagnosticBundle(filename=filename, payload=output.getvalue())

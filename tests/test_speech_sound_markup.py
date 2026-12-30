@@ -22,12 +22,18 @@ def marker(placement="after", **attributes):
     return "<sound " + " ".join(f'{key}="{value}"' for key, value in values.items()) + "/>"
 
 
-@pytest.mark.parametrize("bad", [
-    "<sound/>", marker(extra="x"), marker(cue="AAAAAAAA-1111-4111-8111-111111111111"),
-    marker(placement="middle"), marker().replace("/>", "></sound>"),
-    marker().replace("/>", ">text</sound>"),
-    "<sound cue='x' variant='y' placement='after'><event kind='pause'/></sound>",
-])
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "<sound/>",
+        marker(extra="x"),
+        marker(cue="AAAAAAAA-1111-4111-8111-111111111111"),
+        marker(placement="middle"),
+        marker().replace("/>", "></sound>"),
+        marker().replace("/>", ">text</sound>"),
+        "<sound cue='x' variant='y' placement='after'><event kind='pause'/></sound>",
+    ],
+)
 def test_rejects_invalid_marker_contract(bad):
     with pytest.raises(ValueError):
         split_sound_markup(f'<segment id="s">Hi{bad}</segment>')
@@ -47,19 +53,25 @@ def test_roundtrip_preserves_unicode_tails_controls_and_events():
         '<segment id="s"><ins>calm</ins><speaker ref="a">'
         'Cafe\u0301 👋</speaker><event kind="pause"/> again</segment>'
     )
-    derived = insert_sound_markers(speech, [
-        SoundMarker(CUE, VARIANT, "after", 5),
-        SoundMarker(str(uuid.uuid4()), VARIANT, "next_pause", len("Cafe\u0301 👋")),
-    ])
+    derived = insert_sound_markers(
+        speech,
+        [
+            SoundMarker(CUE, VARIANT, "after", 5),
+            SoundMarker(str(uuid.uuid4()), VARIANT, "next_pause", len("Cafe\u0301 👋")),
+        ],
+    )
     stripped, found = split_sound_markup(derived)
     assert stripped == speech
     assert [item.offset for item in found] == [5, len("Cafe\u0301 👋")]
-    assert "<event kind=\"pause\"/>" in derived
+    assert '<event kind="pause"/>' in derived
 
 
 def test_repeated_token_occurrence_and_same_offset_markers():
     assert preceding_lexical_anchor("hi hi", 5) == {
-        "quote": "hi", "occurrence": 2, "start": 3, "end": 5,
+        "quote": "hi",
+        "occurrence": 2,
+        "start": 3,
+        "end": 5,
     }
     speech = '<segment id="s">hi hi</segment>'
     two = [SoundMarker(str(uuid.uuid4()), VARIANT, "after", 2) for _ in range(2)]
@@ -70,7 +82,10 @@ def test_repeated_token_occurrence_and_same_offset_markers():
 
 def test_unicode_word_boundaries_preserve_complete_lexical_tokens():
     assert preceding_lexical_anchor("你好世界", 1) == {
-        "quote": "你", "occurrence": 1, "start": 0, "end": 1,
+        "quote": "你",
+        "occurrence": 1,
+        "start": 0,
+        "end": 1,
     }
     assert preceding_lexical_anchor("안녕하세요 세계", 5)["quote"] == "안녕하세요"
     assert preceding_lexical_anchor("e\u0301cole", 6)["quote"] == "e\u0301cole"

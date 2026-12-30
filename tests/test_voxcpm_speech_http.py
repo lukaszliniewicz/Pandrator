@@ -358,7 +358,11 @@ def test_hifi_post_uses_late_root_bindings_and_captured_key(
     assert calls == [
         (
             URLS[0],
-            {"headers": {"Authorization": "Bearer explicit-key"}, "json": payload(), "timeout": 300},
+            {
+                "headers": {"Authorization": "Bearer explicit-key"},
+                "json": payload(),
+                "timeout": 300,
+            },
         ),
         (
             URLS[0],

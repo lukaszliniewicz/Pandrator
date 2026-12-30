@@ -22,9 +22,12 @@ def package(tmp_path):
     active = tmp_path / "active"
     payloads = (b"first model", b"second model")
     package = AudioCppModelPackage(
-        id="fixture", family="fixture", target_directory="Fixture",
+        id="fixture",
+        family="fixture",
+        target_directory="Fixture",
         files=("first.gguf", "embeddings/second.bin"),
-        sha256=tuple(hashlib.sha256(value).hexdigest() for value in payloads), task="tts",
+        sha256=tuple(hashlib.sha256(value).hexdigest() for value in payloads),
+        task="tts",
     )
     for path, value in zip(package.required_paths(active / "models"), payloads, strict=True):
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -40,8 +43,9 @@ def test_verified_payloads_share_storage_but_not_mutable_metadata(package):
     active, target, definition = package
     definition.marker_path(active / "models").write_text('{"old": true}')
     assert reuse(active, target, definition) == "hardlink"
-    for source, linked in zip(definition.required_paths(active / "models"),
-                              definition.required_paths(target), strict=True):
+    for source, linked in zip(
+        definition.required_paths(active / "models"), definition.required_paths(target), strict=True
+    ):
         assert os.path.samefile(source, linked)
         linked.unlink()
         assert source.is_file()
@@ -82,38 +86,48 @@ def test_symlink_cannot_reuse_files_outside_managed_slot(package, tmp_path):
 
 def test_cross_device_fallback_is_a_private_copy(package):
     active, target, definition = package
-    with mock.patch("pandrator_manager.components.audiocpp_reuse.os.link",
-                    side_effect=OSError(errno.EXDEV, "cross device")):
+    with mock.patch(
+        "pandrator_manager.components.audiocpp_reuse.os.link",
+        side_effect=OSError(errno.EXDEV, "cross device"),
+    ):
         assert reuse(active, target, definition) == "copy"
-    for source, copied in zip(definition.required_paths(active / "models"),
-                             definition.required_paths(target), strict=True):
+    for source, copied in zip(
+        definition.required_paths(active / "models"), definition.required_paths(target), strict=True
+    ):
         assert not os.path.samefile(source, copied)
         assert digest(source) == digest(copied)
 
 
 def test_a_disposable_source_is_moved_where_links_are_refused(package):
     kept, target, definition = package
-    with mock.patch("pandrator_manager.components.audiocpp_reuse.os.link",
-                    side_effect=OSError(errno.EPERM, "no links here")):
-        assert reuse_verified_package(
-            kept, target, definition, digest, lambda: None, disposable=True
-        ) == "move"
+    with mock.patch(
+        "pandrator_manager.components.audiocpp_reuse.os.link",
+        side_effect=OSError(errno.EPERM, "no links here"),
+    ):
+        assert (
+            reuse_verified_package(kept, target, definition, digest, lambda: None, disposable=True)
+            == "move"
+        )
     assert all(path.is_file() for path in definition.required_paths(target))
     assert not any(path.exists() for path in definition.required_paths(kept / "models"))
 
 
 def test_unexpected_link_failure_is_not_silently_ignored(package):
     active, target, definition = package
-    with mock.patch("pandrator_manager.components.audiocpp_reuse.os.link",
-                    side_effect=OSError(errno.ENOSPC, "no space")):
+    with mock.patch(
+        "pandrator_manager.components.audiocpp_reuse.os.link",
+        side_effect=OSError(errno.ENOSPC, "no space"),
+    ):
         with pytest.raises(OSError):
             reuse(active, target, definition)
 
 
 def test_cancelled_reuse_makes_no_changes(package):
     active, target, definition = package
+
     def cancel():
         raise RuntimeError("cancelled")
+
     with pytest.raises(RuntimeError, match="cancelled"):
         reuse_verified_package(active, target, definition, digest, cancel)
     assert not target.exists()
@@ -152,8 +166,6 @@ def test_an_interrupted_move_leaves_the_kept_download_whole(package):
         mock.patch.object(os, "link", side_effect=OSError(errno.EPERM, "no links here")),
         pytest.raises(InterruptedError),
     ):
-        reuse_verified_package(
-            active, target, definition, digest, check_cancelled, disposable=True
-        )
+        reuse_verified_package(active, target, definition, digest, check_cancelled, disposable=True)
     assert all(path.is_file() for path in definition.required_paths(active / "models"))
     assert not any(path.exists() for path in definition.required_paths(target))

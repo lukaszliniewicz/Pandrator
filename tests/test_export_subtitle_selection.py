@@ -92,7 +92,8 @@ class ExportSubtitleSelectionTests(unittest.TestCase):
         revision_id = self._revision("Historical reviewed wording")
         run_id = self._run(revision_id)
         self._artifact(
-            "different-master.srt", fixtures.SOURCE_SRT.replace("First cue", "Different master"),
+            "different-master.srt",
+            fixtures.SOURCE_SRT.replace("First cue", "Different master"),
             "correction",
         )
         payload = self._queue(
@@ -105,9 +106,14 @@ class ExportSubtitleSelectionTests(unittest.TestCase):
             self._export(payload)
         self.assertEqual(counts, self._speech_counts())
         with self.database.session() as session:
-            self.assertEqual(0, session.scalar(
-                select(func.count()).select_from(Artifact).where(Artifact.role.startswith("export"))
-            ))
+            self.assertEqual(
+                0,
+                session.scalar(
+                    select(func.count())
+                    .select_from(Artifact)
+                    .where(Artifact.role.startswith("export"))
+                ),
+            )
 
     def test_bounded_fallback_matches_explicit_stale_none_and_current_siblings(self):
         stale = self._artifact("selected-stale.srt", fixtures.SOURCE_SRT, "correction")

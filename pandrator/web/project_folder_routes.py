@@ -198,9 +198,7 @@ def register_project_folder_routes(app, context) -> None:
 
     def failure(error: Exception):
         if isinstance(error, KeyError):
-            return not_found_response(
-                error, "Folder or project not found.", guards.error_response
-            )
+            return not_found_response(error, "Folder or project not found.", guards.error_response)
         if isinstance(error, RevisionConflict):
             return guards.error_response("revision_conflict", str(error), 409)
         if isinstance(error, FolderPromotionConflict):
@@ -233,9 +231,7 @@ def register_project_folder_routes(app, context) -> None:
         except ValidationError as error:
             return failure(error)
         try:
-            key = services.idempotency.validate_key(
-                request.headers.get("Idempotency-Key")
-            )
+            key = services.idempotency.validate_key(request.headers.get("Idempotency-Key"))
         except ValueError as error:
             return guards.error_response("idempotency_key_required", str(error), 400)
         try:
@@ -244,7 +240,10 @@ def register_project_folder_routes(app, context) -> None:
                     session, guards.access_context(), requested_workspace, write=True
                 )
                 require_folder_inputs(
-                    session, scope.id, folder_ids=folder_ids, session_ids=session_ids,
+                    session,
+                    scope.id,
+                    folder_ids=folder_ids,
+                    session_ids=session_ids,
                     existing_folder_ids=existing_folder_ids,
                     allow_missing=True,
                 )
@@ -297,7 +296,9 @@ def register_project_folder_routes(app, context) -> None:
         try:
             requested_workspace = _WORKSPACE_QUERY.validate_python(request.args.get("workspace_id"))
             with services.database.snapshot_session() as session:
-                scope = require_folder_workspace(session, guards.access_context(), requested_workspace)
+                scope = require_folder_workspace(
+                    session, guards.access_context(), requested_workspace
+                )
                 return jsonify(project_folder_snapshot(session, workspace_id=scope.id))
         except (KeyError, ValidationError) as error:
             return failure(error)

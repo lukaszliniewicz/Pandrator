@@ -185,9 +185,7 @@ def _validate_word(value: Any) -> None:
     if value["end_ms"] <= value["start_ms"]:
         raise _invalid()
     confidence = value["confidence"]
-    if confidence is not None and (
-        not _number(confidence) or not 0 <= confidence <= 1
-    ):
+    if confidence is not None and (not _number(confidence) or not 0 <= confidence <= 1):
         raise _invalid()
 
 
@@ -203,9 +201,7 @@ def _validate_cue(value: Any) -> int:
     if value["speaker"] is not None and type(value["speaker"]) is not str:
         raise _invalid()
     confidence = value["timing_confidence"]
-    if confidence is not None and (
-        not _number(confidence) or not 0 <= confidence <= 1
-    ):
+    if confidence is not None and (not _number(confidence) or not 0 <= confidence <= 1):
         raise _invalid()
     if type(value["timing_source"]) is not str or not value["timing_source"]:
         raise _invalid()
@@ -348,10 +344,7 @@ def _remap_json(
             raise _invalid()
         return value
     if type(value) is list:
-        return [
-            _remap_json(item, identities, key=key, local_scope=local_scope)
-            for item in value
-        ]
+        return [_remap_json(item, identities, key=key, local_scope=local_scope) for item in value]
     if type(value) is dict:
         result = {}
         for child_key, item in value.items():
@@ -398,7 +391,9 @@ def remap_revision(
         else:
             result["parent_revision_id"] = identities[parent_id]
     result["evidence_json"] = _remap_json(result["evidence_json"], identities, key="evidence_json")
-    result["operation_json"] = _remap_json(result["operation_json"], identities, key="operation_json")
+    result["operation_json"] = _remap_json(
+        result["operation_json"], identities, key="operation_json"
+    )
     if _secret_free(result["evidence_json"]) != result["evidence_json"]:
         raise _invalid()
     if _secret_free(result["operation_json"]) != result["operation_json"]:
@@ -493,7 +488,9 @@ def validate_media_graph(
     if dict(branch_source_sessions) != branch_sources:
         raise _invalid()
 
-    def resolve_pin(artifact: Mapping[str, Any], metadata: Mapping[str, Any]) -> dict[str, Any] | None:
+    def resolve_pin(
+        artifact: Mapping[str, Any], metadata: Mapping[str, Any]
+    ) -> dict[str, Any] | None:
         artifact_session = artifact.get("session_id")
         role = artifact.get("role")
         media_role = type(role) is str and role.startswith("media_edit_")
@@ -509,7 +506,11 @@ def validate_media_graph(
                 raise _invalid()
             if generic_id in revision_by_id:
                 candidates.append(revision_by_id[generic_id])
-            elif dedicated_id is not None and document_revision_ids is not None and generic_id not in document_revision_ids:
+            elif (
+                dedicated_id is not None
+                and document_revision_ids is not None
+                and generic_id not in document_revision_ids
+            ):
                 raise _invalid()
         plan_id = metadata.get("plan_id")
         revision_number = metadata.get("revision", metadata.get("revision_number"))
@@ -608,9 +609,7 @@ def rebind_capture_metadata(rows: Mapping[str, list[dict[str, Any]]]) -> None:
 
     revisions = {row["id"]: row for row in rows["media_edit_plan_revisions"]}
     plans = {row["id"]: row for row in rows["media_edit_plans"]}
-    numbers = {
-        (row["plan_id"], row["revision_number"]): row for row in revisions.values()
-    }
+    numbers = {(row["plan_id"], row["revision_number"]): row for row in revisions.values()}
     for artifact in rows["artifacts"]:
         metadata = artifact.get("metadata_json")
         if type(metadata) is not dict:
@@ -640,12 +639,8 @@ def rebind_published_metadata(
     """Rebind only paired media hashes after destination IDs and scrub fields change."""
 
     revisions = {row["id"]: row for row in prepared_rows["media_edit_plan_revisions"]}
-    source_revision_ids = {
-        row["id"]: row for row in source_rows["media_edit_plan_revisions"]
-    }
-    old_to_new_revision = {
-        old_id: revisions[identities[old_id]] for old_id in source_revision_ids
-    }
+    source_revision_ids = {row["id"]: row for row in source_rows["media_edit_plan_revisions"]}
+    old_to_new_revision = {old_id: revisions[identities[old_id]] for old_id in source_revision_ids}
     source_artifacts = {row["id"]: row for row in source_rows["artifacts"]}
     prepared_artifacts = {row["id"]: row for row in prepared_rows["artifacts"]}
     for old_artifact_id, artifact in source_artifacts.items():
@@ -679,6 +674,4 @@ def rebind_published_metadata(
         prepared = prepared_translations[identities[source["id"]]]
         pin_id = source.get("source_media_edit_revision_id")
         if pin_id in old_to_new_revision:
-            prepared["source_media_edit_content_hash"] = old_to_new_revision[pin_id][
-                "content_hash"
-            ]
+            prepared["source_media_edit_content_hash"] = old_to_new_revision[pin_id]["content_hash"]

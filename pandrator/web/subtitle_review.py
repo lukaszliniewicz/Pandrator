@@ -77,7 +77,9 @@ def cleanup_review_publications(paths: Sequence[Path]) -> None:
             path.unlink(missing_ok=True)
         except OSError:
             logger.warning(
-                "Could not remove subtitle publication %s", path, exc_info=True,
+                "Could not remove subtitle publication %s",
+                path,
+                exc_info=True,
             )
 
 
@@ -164,9 +166,7 @@ def _stat_witness(path: Path) -> tuple[int, ...]:
     return (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns)
 
 
-def _require_head_or_selected_revision(
-    session, document, previous, expected_revision: int
-) -> None:
+def _require_head_or_selected_revision(session, document, previous, expected_revision: int) -> None:
     """Refuse a save whose base is neither the head nor the selected revision.
 
     The selected older revision stays editable because selecting it is the
@@ -189,20 +189,35 @@ def _require_head_or_selected_revision(
         else None
     )
     actual = head.revision_number if head is not None else 0
-    raise RuntimeError(
-        f"Subtitle revision changed from {expected_revision} to {actual}."
-    )
+    raise RuntimeError(f"Subtitle revision changed from {expected_revision} to {actual}.")
 
 
 _SOURCE_FIELDS = (
-    "id", "session_id", "project_id", "workspace_id", "kind", "role", "state",
-    "relative_path", "content_hash", "size_bytes", "settings_hash", "metadata_json",
+    "id",
+    "session_id",
+    "project_id",
+    "workspace_id",
+    "kind",
+    "role",
+    "state",
+    "relative_path",
+    "content_hash",
+    "size_bytes",
+    "settings_hash",
+    "metadata_json",
 )
 _REVISION_FIELDS = (
-    "id", "document_id", "parent_revision_id", "revision_number", "content_hash",
-    "reviewed", "settings_hash", "attribution_json",
+    "id",
+    "document_id",
+    "parent_revision_id",
+    "revision_number",
+    "content_hash",
+    "reviewed",
+    "settings_hash",
+    "attribution_json",
 )
 _EVIDENCE_FIELDS = ("id", "session_id", "status", "start_ms", "end_ms")
+
 
 class ReviewedSubtitleSegment(TypedDict):
     id: str | None
@@ -239,9 +254,7 @@ def _segments_hash(segments: Sequence[Mapping[str, Any]]) -> str:
             "review_state": item.get("review_state") or "clear",
             "review_note": item.get("review_note") or "",
             "evidence_ids": list(item.get("evidence_ids") or []),
-            "uncertain_source_cue_ids": list(
-                item.get("uncertain_source_cue_ids") or []
-            ),
+            "uncertain_source_cue_ids": list(item.get("uncertain_source_cue_ids") or []),
             "turn_id": item.get("turn_id"),
             "source_passage_ids": list(item.get("source_passage_ids") or []),
             "starts_new_turn": bool(item.get("starts_new_turn")),
@@ -334,22 +347,16 @@ def _canonical_display_cue(
         "text": text,
         "speaker": str(rows[0].get("speaker") or ""),
         "review_state": (
-            "uncertain"
-            if any(row.get("review_state") == "uncertain" for row in rows)
-            else "clear"
+            "uncertain" if any(row.get("review_state") == "uncertain" for row in rows) else "clear"
         ),
         "review_note": " ".join(notes)[:4_000],
         # Capped like submitted cues, so every saved id is also validated.
         "evidence_ids": list(
-            dict.fromkeys(
-                value for row in rows for value in row.get("evidence_ids") or []
-            )
+            dict.fromkeys(value for row in rows for value in row.get("evidence_ids") or [])
         )[:20],
         "uncertain_source_cue_ids": list(
             dict.fromkeys(
-                value
-                for row in rows
-                for value in row.get("uncertain_source_cue_ids") or []
+                value for row in rows for value in row.get("uncertain_source_cue_ids") or []
             )
         )[:20],
     }
@@ -386,12 +393,11 @@ def _combined_review_additions(
     note = normalized(cue.get("review_note"))
     baseline_note = normalized(baseline["review_note"])
     if baseline_note and note.startswith(baseline_note):
-        note = note[len(baseline_note):].strip()
+        note = note[len(baseline_note) :].strip()
     return {
         "review_state": (
             "uncertain"
-            if cue.get("review_state") == "uncertain"
-            and baseline["review_state"] != "uncertain"
+            if cue.get("review_state") == "uncertain" and baseline["review_state"] != "uncertain"
             else "clear"
         ),
         "review_note": note,
@@ -441,9 +447,7 @@ def _extend_recomposed_cues(
             / config.max_chars_per_second
             * 1000
         )
-        minimum = min(
-            int(config.max_duration_ms), max(int(config.min_duration_ms), reading_ms)
-        )
+        minimum = min(int(config.max_duration_ms), max(int(config.min_duration_ms), reading_ms))
         if (
             index in recomposed
             and cue["end_ms"] - cue["start_ms"] < minimum
@@ -454,16 +458,10 @@ def _extend_recomposed_cues(
                 if position + 1 < len(order)
                 else cue["start_ms"] + minimum
             )
-            cue["end_ms"] = max(
-                cue["end_ms"], min(cue["start_ms"] + minimum, end_limit)
-            )
+            cue["end_ms"] = max(cue["end_ms"], min(cue["start_ms"] + minimum, end_limit))
             start_limit = previous_end + gap if previous_end is not None else 0
-            cue["start_ms"] = min(
-                cue["start_ms"], max(cue["end_ms"] - minimum, start_limit)
-            )
-        previous_end = (
-            cue["end_ms"] if previous_end is None else max(previous_end, cue["end_ms"])
-        )
+            cue["start_ms"] = min(cue["start_ms"], max(cue["end_ms"] - minimum, start_limit))
+        previous_end = cue["end_ms"] if previous_end is None else max(previous_end, cue["end_ms"])
 
 
 def _fits_kept_cue(
@@ -588,17 +586,13 @@ def _compose_canonical_display(
         changes = set().union(
             *(_passage_changes(row, source_by_id[str(row["id"])]) for row in rows)
         )
-        carried = [
-            (segment, ids, _speaker_and_text(segment)[1])
-            for segment, ids in segments
-        ]
+        carried = [(segment, ids, _speaker_and_text(segment)[1]) for segment, ids in segments]
         keepable = bool(carried) and all(
             segment.start_ms is not None
             and segment.end_ms is not None
             and segment.end_ms > segment.start_ms
             and text.strip()
-            and len({str(prepared_by_id[row_id]["speaker"]).casefold() for row_id in ids})
-            == 1
+            and len({str(prepared_by_id[row_id]["speaker"]).casefold() for row_id in ids}) == 1
             for segment, ids, text in carried
         )
         if keepable and not changes:
@@ -615,16 +609,9 @@ def _compose_canonical_display(
                 for segment, ids, text in carried
             )
             continue
-        if (
-            keepable
-            and changes == {"text"}
-            and len(carried) == 1
-            and carried[0][1] == passage_ids
-        ):
+        if keepable and changes == {"text"} and len(carried) == 1 and carried[0][1] == passage_ids:
             segment, _ids, previous_text = carried[0]
-            text = wrap_subtitle_text(
-                join_fragments(row["text"] for row in rows), config
-            )
+            text = wrap_subtitle_text(join_fragments(row["text"] for row in rows), config)
             if _fits_kept_cue(
                 text,
                 previous_text,
@@ -665,9 +652,7 @@ def _compose_canonical_display(
                 start = max(row["start_ms"], int(cue.start_ms))
                 end = min(row["end_ms"], int(cue.end_ms))
                 if end <= start:
-                    raise ValueError(
-                        f"Passage {passage_id} produced invalid display timing."
-                    )
+                    raise ValueError(f"Passage {passage_id} produced invalid display timing.")
                 recomposed.add(len(cues))
                 cues.append(
                     _canonical_display_cue([row], start_ms=start, end_ms=end, text=cue.text)
@@ -720,8 +705,7 @@ def _review_passage_rows(
         cue.get("starts_new_turn") for cue in reviewed
     )
     active_turn = (
-        "turn-" + hashlib.sha256(source_hash.encode()).hexdigest()[:24]
-        if track_turns else ""
+        "turn-" + hashlib.sha256(source_hash.encode()).hexdigest()[:24] if track_turns else ""
     )
     previous_source_turn = ""
     for ordinal, cue in enumerate(reviewed):
@@ -732,16 +716,22 @@ def _review_passage_rows(
         if segment is not None and (
             segment.start_ms is None
             or segment.end_ms is None
-            or not _overlaps(cue["start_ms"], cue["end_ms"], {
-                "start_ms": segment.start_ms, "end_ms": segment.end_ms,
-            })
+            or not _overlaps(
+                cue["start_ms"],
+                cue["end_ms"],
+                {
+                    "start_ms": segment.start_ms,
+                    "end_ms": segment.end_ms,
+                },
+            )
         ):
             raise ValueError("Reviewed segment identity does not overlap its selected source.")
         if segment is None:
             exact = exact_segments.get((cue["start_ms"], cue["end_ms"]), [])
             if len(exact) > 1 and cue["speaker"]:
                 exact = [
-                    item for item in exact
+                    item
+                    for item in exact
                     if _speaker_and_text(item)[0].casefold() == cue["speaker"].casefold()
                 ]
             if len(exact) == 1:
@@ -753,15 +743,17 @@ def _review_passage_rows(
             owned = [row for row in candidates if segment.id in row.get("source_cue_ids", [])]
         if not owned and segment is not None:
             owned = [
-                row for row in candidates
-                if row["start_ms"] == segment.start_ms
-                and row["end_ms"] == segment.end_ms
+                row
+                for row in candidates
+                if row["start_ms"] == segment.start_ms and row["end_ms"] == segment.end_ms
             ]
         if not owned:
             owned = candidates
         supplied = cue.get("source_passage_ids") or []
         if supplied:
-            if len(set(supplied)) != len(supplied) or any(value not in by_passage for value in supplied):
+            if len(set(supplied)) != len(supplied) or any(
+                value not in by_passage for value in supplied
+            ):
                 raise ValueError("Logical source references do not belong to the selected source.")
             selected = [by_passage[value] for value in supplied]
             if {row["id"] for row in selected} != {row["id"] for row in owned}:
@@ -789,11 +781,17 @@ def _review_passage_rows(
         )
         if display_reflow and segment is not None:
             if cue.get("starts_new_turn"):
-                raise ValueError("A display reflow cannot start a turn without a separate logical passage.")
+                raise ValueError(
+                    "A display reflow cannot start a turn without a separate logical passage."
+                )
             if cue.get("origin_segment_id") or cue.get("split_boundary_id"):
-                raise ValueError("A display reflow cannot be split without one logical source passage.")
+                raise ValueError(
+                    "A display reflow cannot be split without one logical source passage."
+                )
             if cue.get("id") != segment.id or supplied != [row["id"] for row in owned]:
-                raise ValueError("Display fragment requires its exact source segment and logical references.")
+                raise ValueError(
+                    "Display fragment requires its exact source segment and logical references."
+                )
             if len(owned) > 1:
                 _require_unchanged_combined_speaker(segment, cue, owned)
                 if _speaker_and_text(segment)[1] != cue["text"]:
@@ -819,7 +817,8 @@ def _review_passage_rows(
                     row_review = {
                         **review,
                         "evidence_ids": [
-                            evidence_id for evidence_id in review["evidence_ids"]
+                            evidence_id
+                            for evidence_id in review["evidence_ids"]
                             if evidence_id not in evidence_spans
                             or _overlaps(*evidence_spans[evidence_id], row)
                         ],
@@ -841,13 +840,18 @@ def _review_passage_rows(
             active_turn = inherited_turn
         previous_source_turn = inherited_turn
         if cue.get("starts_new_turn"):
-            active_turn = "turn-" + hashlib.sha256(
-                json.dumps([source_hash, [row["id"] for row in owned], ordinal]).encode()
-            ).hexdigest()[:24]
+            active_turn = (
+                "turn-"
+                + hashlib.sha256(
+                    json.dumps([source_hash, [row["id"] for row in owned], ordinal]).encode()
+                ).hexdigest()[:24]
+            )
         turn_id = active_turn
         for row in owned:
             if row["id"] in used and not cue.get("origin_segment_id"):
-                raise ValueError("One logical source passage is assigned to multiple reviewed cues.")
+                raise ValueError(
+                    "One logical source passage is assigned to multiple reviewed cues."
+                )
         if len(owned) > 1 and cue.get("origin_segment_id"):
             raise ValueError("A split must originate from one logical source passage.")
         if len(owned) > 1 and len(turns) > 1:
@@ -863,20 +867,22 @@ def _review_passage_rows(
                     "Display cue contains multiple logical passages; edit their source passages separately."
                 )
         source_ids = [row["id"] for row in owned]
-        source_words = list(dict.fromkeys(
-            word_id for row in owned for word_id in row.get("source_word_ids") or []
-        ))
-        evidence_ids = list(dict.fromkeys(
-            value for row in owned for value in row.get("evidence_ids") or []
-        ))
+        source_words = list(
+            dict.fromkeys(word_id for row in owned for word_id in row.get("source_word_ids") or [])
+        )
+        evidence_ids = list(
+            dict.fromkeys(value for row in owned for value in row.get("evidence_ids") or [])
+        )
         evidence_ids = list(dict.fromkeys([*evidence_ids, *cue["evidence_ids"]]))
-        uncertain_ids = list(dict.fromkeys(
-            value for row in owned for value in row.get("uncertain_source_cue_ids") or []
-        ))
+        uncertain_ids = list(
+            dict.fromkeys(
+                value for row in owned for value in row.get("uncertain_source_cue_ids") or []
+            )
+        )
         uncertain_ids = list(dict.fromkeys([*uncertain_ids, *cue["uncertain_source_cue_ids"]]))
-        source_cue_ids = list(dict.fromkeys(
-            value for row in owned for value in row.get("source_cue_ids") or []
-        ))
+        source_cue_ids = list(
+            dict.fromkeys(value for row in owned for value in row.get("source_cue_ids") or [])
+        )
         mapped = {
             "id": f"p{len(output) + 1:06d}",
             "text": cue["text"],
@@ -886,7 +892,9 @@ def _review_passage_rows(
             **({"turn_id": turn_id} if turn_id else {}),
             "source_passage_ids": source_ids,
             "source_cue_ids": source_cue_ids,
-            "timing_basis": "source_word_split" if cue.get("split_boundary_id") else "source_passage_window",
+            "timing_basis": "source_word_split"
+            if cue.get("split_boundary_id")
+            else "source_passage_window",
             "review_state": cue["review_state"],
             "review_note": cue["review_note"],
             "evidence_ids": evidence_ids,
@@ -897,6 +905,7 @@ def _review_passage_rows(
         used.update(source_ids)
         if canonical_owned:
             canonical_rows[ordinal] = [mapped]
+
     def passages_owned_by(segment: Segment) -> int:
         metadata = segment.metadata_json or {}
         if metadata.get("canonical_passage_review"):
@@ -913,9 +922,11 @@ def _review_passage_rows(
         # A published canonical cue names its passages; its passages' cue ids
         # may still name the segments it replaced.
         direct = [
-            segment for segment in source_segments
+            segment
+            for segment in source_segments
             if (segment.metadata_json or {}).get("canonical_passage_review")
-            and row_id in [
+            and row_id
+            in [
                 str(value)
                 for value in (segment.metadata_json or {}).get("source_passage_ids") or []
             ]
@@ -923,7 +934,8 @@ def _review_passage_rows(
         if not direct:
             direct_ids = set(source.get("source_cue_ids", []))
             direct = [
-                segment for segment_id in direct_ids
+                segment
+                for segment_id in direct_ids
                 for segment in source_owners.get(segment_id, [])
             ]
         # A cue that also owns another passage validates as a combined cue
@@ -943,29 +955,31 @@ def _review_passage_rows(
                     "Display fragment review must include every inherited source segment exactly once."
                 )
             continue
-        expected = [
-            segment for segment in direct if passages_owned_by(segment) <= 1
-        ] if direct else [
-            source_segments[index]
-            for index in source_segment_indexes[source_indexes_by_id[row_id]]
-        ]
+        expected = (
+            [segment for segment in direct if passages_owned_by(segment) <= 1]
+            if direct
+            else [
+                source_segments[index]
+                for index in source_segment_indexes[source_indexes_by_id[row_id]]
+            ]
+        )
         actual = fragments[row_id]
-        if (
-            len(actual) != len(expected)
-            or {segment.id for segment, _cue in actual} != {segment.id for segment in expected}
-        ):
-            raise ValueError("Display fragment review must include every inherited source segment exactly once.")
-        ordered = sorted(actual, key=lambda pair: (pair[0].start_ms, pair[0].end_ms, pair[0].ordinal))
+        if len(actual) != len(expected) or {segment.id for segment, _cue in actual} != {
+            segment.id for segment in expected
+        }:
+            raise ValueError(
+                "Display fragment review must include every inherited source segment exactly once."
+            )
+        ordered = sorted(
+            actual, key=lambda pair: (pair[0].start_ms, pair[0].end_ms, pair[0].ordinal)
+        )
         if any(_speaker_and_text(segment)[1] != cue["text"] for segment, cue in ordered):
             if combined:
                 raise ValueError(
                     "Display cue contains multiple logical passages; edit their source passages separately."
                 )
             stored["text"] = " ".join(cue["text"] for _segment, cue in ordered)
-        fragment_speakers = [
-            str(cue.get("speaker") or "").strip()
-            for _segment, cue in ordered
-        ]
+        fragment_speakers = [str(cue.get("speaker") or "").strip() for _segment, cue in ordered]
         original_fragment_speakers = [
             _speaker_and_text(segment)[0].strip() for segment, _cue in ordered
         ]
@@ -1057,9 +1071,7 @@ def _caption_limits(
 
 
 class SubtitleReviewService:
-    def __init__(
-        self, database: Database, artifacts: ArtifactService, session_dir_resolver
-    ):
+    def __init__(self, database: Database, artifacts: ArtifactService, session_dir_resolver):
         self.database = database
         self.artifacts = artifacts
         self.session_dir_resolver = session_dir_resolver
@@ -1117,7 +1129,8 @@ class SubtitleReviewService:
             owned = [row for row in rows if segment.id in row.get("source_cue_ids", [])]
             if not owned:
                 owned = [
-                    row for row in rows
+                    row
+                    for row in rows
                     if segment.start_ms is not None
                     and segment.end_ms is not None
                     and row["start_ms"] == segment.start_ms
@@ -1137,7 +1150,9 @@ class SubtitleReviewService:
             )
             result.update(
                 status="available" if boundaries else "unavailable",
-                reason=None if boundaries else "Complete matching source-word timing is unavailable; no split timings are guessed.",
+                reason=None
+                if boundaries
+                else "Complete matching source-word timing is unavailable; no split timings are guessed.",
                 total=len(boundaries),
                 boundaries=boundaries[offset : offset + limit],
                 next_offset=offset + limit if offset + limit < len(boundaries) else None,
@@ -1177,18 +1192,17 @@ class SubtitleReviewService:
             "review_state": str(metadata.get("review_state") or "clear"),
             "review_note": str(metadata.get("review_note") or ""),
             "evidence_ids": [
-                str(value)
-                for value in metadata.get("evidence_ids") or []
-                if str(value).strip()
+                str(value) for value in metadata.get("evidence_ids") or [] if str(value).strip()
             ][:20],
-            "uncertain_source_cue_ids": list(
-                metadata.get("uncertain_source_cue_ids") or []
-            )[:20],
+            "uncertain_source_cue_ids": list(metadata.get("uncertain_source_cue_ids") or [])[:20],
         }
 
     @classmethod
     def _payload_with_passages(
-        cls, segment: Segment, passages: list[dict[str, Any]], *,
+        cls,
+        segment: Segment,
+        passages: list[dict[str, Any]],
+        *,
         passage_by_id: dict[str, dict[str, Any]] | None = None,
         cue_owners: dict[str, list[dict[str, Any]]] | None = None,
         fallback: list[dict[str, Any]] | None = None,
@@ -1203,15 +1217,22 @@ class SubtitleReviewService:
             if segment_metadata.get("canonical_passage_review")
             and canonical_ids
             and all(str(row_id) in passage_by_id for row_id in canonical_ids)
-            else cue_owners.get(segment.id, []) if cue_owners is not None
+            else cue_owners.get(segment.id, [])
+            if cue_owners is not None
             else [row for row in passages if segment.id in row.get("source_cue_ids", [])]
         )
         if not owned:
-            owned = fallback if fallback is not None else [
-                row for row in passages
-                if segment.start_ms is not None and segment.end_ms is not None
-                and _overlaps(segment.start_ms, segment.end_ms, row)
-            ]
+            owned = (
+                fallback
+                if fallback is not None
+                else [
+                    row
+                    for row in passages
+                    if segment.start_ms is not None
+                    and segment.end_ms is not None
+                    and _overlaps(segment.start_ms, segment.end_ms, row)
+                ]
+            )
         payload["source_passage_ids"] = [row["id"] for row in owned]
         turns = {str(row.get("turn_id") or "") for row in owned}
         payload["turn_id"] = next(iter(turns)) if len(turns) == 1 else None
@@ -1238,8 +1259,7 @@ class SubtitleReviewService:
             "merge": False,
             "delete": False,
             "reason": (
-                "Capabilities are unknown because this display cue has no verified "
-                "source passage."
+                "Capabilities are unknown because this display cue has no verified source passage."
             ),
         }
         if len(owned) > 1:
@@ -1253,10 +1273,7 @@ class SubtitleReviewService:
             )
         elif len(owned) == 1:
             row = owned[0]
-            if (
-                segment.start_ms == row["start_ms"]
-                and segment.end_ms == row["end_ms"]
-            ):
+            if segment.start_ms == row["start_ms"] and segment.end_ms == row["end_ms"]:
                 capabilities.update(
                     ownership="exact",
                     text=True,
@@ -1283,7 +1300,9 @@ class SubtitleReviewService:
 
     @classmethod
     def _payloads_with_passages(
-        cls, segments: list[Segment], passages: list[dict[str, Any]],
+        cls,
+        segments: list[Segment],
+        passages: list[dict[str, Any]],
     ) -> list[dict[str, Any]]:
         passage_by_id = {str(row["id"]): row for row in passages}
         cue_owners: dict[str, list[dict[str, Any]]] = {}
@@ -1296,24 +1315,37 @@ class SubtitleReviewService:
             metadata = item.metadata_json or {}
             canonical_ids = metadata.get("source_passage_ids") or []
             has_canonical_ownership = (
-                metadata.get("canonical_passage_review") and canonical_ids
+                metadata.get("canonical_passage_review")
+                and canonical_ids
                 and all(str(row_id) in passage_by_id for row_id in canonical_ids)
             )
             if not has_canonical_ownership and not cue_owners.get(item.id):
                 fallback_ordinals.append(ordinal)
-        fallback_indexes = overlap_indexes(
-            [(row["start_ms"], row["end_ms"]) for row in passages],
-            [(segments[index].start_ms or 0, segments[index].end_ms or 0)
-             for index in fallback_ordinals],
-        ) if fallback_ordinals else []
+        fallback_indexes = (
+            overlap_indexes(
+                [(row["start_ms"], row["end_ms"]) for row in passages],
+                [
+                    (segments[index].start_ms or 0, segments[index].end_ms or 0)
+                    for index in fallback_ordinals
+                ],
+            )
+            if fallback_ordinals
+            else []
+        )
         fallbacks = {
             ordinal: [passages[index] for index in matches]
             for ordinal, matches in zip(fallback_ordinals, fallback_indexes, strict=True)
         }
-        payloads = [cls._payload_with_passages(
-            item, passages, passage_by_id=passage_by_id, cue_owners=cue_owners,
-            fallback=fallbacks.get(ordinal, []),
-        ) for ordinal, item in enumerate(segments)]
+        payloads = [
+            cls._payload_with_passages(
+                item,
+                passages,
+                passage_by_id=passage_by_id,
+                cue_owners=cue_owners,
+                fallback=fallbacks.get(ordinal, []),
+            )
+            for ordinal, item in enumerate(segments)
+        ]
         # A fragment of a passage that a combined cue also holds cannot be
         # edited apart from that cue; a save would reject it.
         combined_passages = {
@@ -1363,19 +1395,19 @@ class SubtitleReviewService:
             )
             by_stage: dict[str, Document] = {}
             for stored_document in documents:
-                if (
-                    stored_document.stage in STAGE_ORDER
-                    and stored_document.stage not in by_stage
-                ):
+                if stored_document.stage in STAGE_ORDER and stored_document.stage not in by_stage:
                     by_stage[stored_document.stage] = stored_document
             stages: dict[str, Any] = {}
             revisions: dict[str, DocumentRevision] = {}
             segment_sets: dict[str, list[Segment]] = {}
             available = [
-                name for name in STAGE_ORDER
+                name
+                for name in STAGE_ORDER
                 if name in by_stage and by_stage[name].active_revision_id
             ]
-            for name in available if stage is None else [item for item in available if item == stage]:
+            for name in (
+                available if stage is None else [item for item in available if item == stage]
+            ):
                 document = by_stage[name]
                 revision = session.get(DocumentRevision, document.active_revision_id)
                 if revision is None:
@@ -1457,9 +1489,7 @@ class SubtitleReviewService:
             items: list[dict[str, Any]] = []
             for artifact in artifacts:
                 role_versions[artifact.role] = role_versions.get(artifact.role, 0) + 1
-                revision_id = str(
-                    (artifact.metadata_json or {}).get("revision_id") or ""
-                )
+                revision_id = str((artifact.metadata_json or {}).get("revision_id") or "")
                 revision_record = revision_by_id.get(revision_id)
                 if revision_record is None:
                     # An SRT without a materialized document cannot be aligned
@@ -1495,9 +1525,7 @@ class SubtitleReviewService:
         """Load one to four exact immutable artifact revisions for comparison."""
 
         ordered_ids = list(
-            dict.fromkeys(
-                str(item).strip() for item in artifact_ids if str(item).strip()
-            )
+            dict.fromkeys(str(item).strip() for item in artifact_ids if str(item).strip())
         )
         if not ordered_ids:
             raise ValueError("Choose at least one subtitle artifact to review.")
@@ -1529,10 +1557,7 @@ class SubtitleReviewService:
 
             revision_id_by_artifact = {
                 artifact_id: str(
-                    (artifacts_by_id[artifact_id].metadata_json or {}).get(
-                        "revision_id"
-                    )
-                    or ""
+                    (artifacts_by_id[artifact_id].metadata_json or {}).get("revision_id") or ""
                 )
                 for artifact_id in ordered_ids
             }
@@ -1552,13 +1577,10 @@ class SubtitleReviewService:
                 ).all()
             )
             revision_by_id = {
-                revision.id: (revision, document)
-                for revision, document in revision_rows
+                revision.id: (revision, document) for revision, document in revision_rows
             }
             if any(revision_id not in revision_by_id for revision_id in revision_ids):
-                raise ValueError(
-                    "One of the selected subtitle revisions is no longer available."
-                )
+                raise ValueError("One of the selected subtitle revisions is no longer available.")
 
             segment_rows = list(
                 session.scalars(
@@ -1595,7 +1617,9 @@ class SubtitleReviewService:
                 source_media_kind: str | None = None
                 try:
                     media_artifact = resolve_subtitle_media(
-                        session, session_id, artifact,
+                        session,
+                        session_id,
+                        artifact,
                         fallback_cache=fallback_cache,
                     )
                     source_media_artifact_id = media_artifact.id
@@ -1618,9 +1642,7 @@ class SubtitleReviewService:
                         "language": document.language,
                         "composition_hash": composition_hash,
                         "composition_settings": deepcopy(composition_settings),
-                        "limits": _caption_limits(
-                            composition_settings, document.language, records
-                        ),
+                        "limits": _caption_limits(composition_settings, document.language, records),
                         "source_media_artifact_id": source_media_artifact_id,
                         "source_media_mime_type": source_media_mime_type,
                         "source_media_kind": source_media_kind,
@@ -1652,11 +1674,7 @@ class SubtitleReviewService:
         stage_segments: dict[str, list[Segment]],
         present: list[str],
     ) -> list[dict[str, Any]]:
-        nodes = [
-            (stage, item.id)
-            for stage, records in stage_segments.items()
-            for item in records
-        ]
+        nodes = [(stage, item.id) for stage, records in stage_segments.items() for item in records]
         parent = {node: node for node in nodes}
 
         def find(node):
@@ -1673,13 +1691,9 @@ class SubtitleReviewService:
                 parent[right_root] = left_root
 
         segment_stage = {
-            item.id: stage
-            for stage, records in stage_segments.items()
-            for item in records
+            item.id: stage for stage, records in stage_segments.items() for item in records
         }
-        segment_by_id = {
-            item.id: item for records in stage_segments.values() for item in records
-        }
+        segment_by_id = {item.id: item for records in stage_segments.values() for item in records}
         ids = list(segment_by_id)
         lineage = (
             list(
@@ -1707,10 +1721,16 @@ class SubtitleReviewService:
             if (left_stage, right_stage) in lineage_pairs:
                 continue
             # A full interval join handles nested/unsorted legacy windows.
-            left_records = [item for item in stage_segments[left_stage]
-                            if item.start_ms is not None and item.end_ms is not None]
-            right_records = [item for item in stage_segments[right_stage]
-                             if item.start_ms is not None and item.end_ms is not None]
+            left_records = [
+                item
+                for item in stage_segments[left_stage]
+                if item.start_ms is not None and item.end_ms is not None
+            ]
+            right_records = [
+                item
+                for item in stage_segments[right_stage]
+                if item.start_ms is not None and item.end_ms is not None
+            ]
             indexes = overlap_indexes(
                 [(item.start_ms or 0, item.end_ms or 0) for item in left_records],
                 [(item.start_ms or 0, item.end_ms or 0) for item in right_records],
@@ -1763,21 +1783,23 @@ class SubtitleReviewService:
         _prepared_composition_settings: dict[str, Any] | None = None,
         _prepared_composition_hash: str | None = None,
     ) -> PreparedSubtitleReview | dict[str, Any]:
-        stored_attribution = (
-            validate_attribution(attribution) if attribution is not None else None
-        )
+        stored_attribution = validate_attribution(attribution) if attribution is not None else None
         revision_reviewed = (
-            reviewed_override
-            if reviewed_override is not None
-            else reviewed_for(stored_attribution)
+            reviewed_override if reviewed_override is not None else reviewed_for(stored_attribution)
         )
         if db_session is None:
             with self.database.snapshot_session() as session:
                 return self.prepare_review(
-                    session_id, stage, expected_revision, values,
-                    dry_run=dry_run, source_artifact_id=source_artifact_id,
-                    expected_source_hash=expected_source_hash, db_session=session,
-                    attribution=stored_attribution, reviewed_override=revision_reviewed,
+                    session_id,
+                    stage,
+                    expected_revision,
+                    values,
+                    dry_run=dry_run,
+                    source_artifact_id=source_artifact_id,
+                    expected_source_hash=expected_source_hash,
+                    db_session=session,
+                    attribution=stored_attribution,
+                    reviewed_override=revision_reviewed,
                     replace_document=replace_document,
                     _prepared_canonical=_prepared_canonical,
                     _prepared_composition_settings=_prepared_composition_settings,
@@ -1798,44 +1820,38 @@ class SubtitleReviewService:
             if start_ms < 0 or end_ms <= start_ms:
                 raise ValueError(f"Segment {index + 1} has invalid timing.")
             normalized_segment: ReviewedSubtitleSegment = {
-                    "id": str(item.get("id") or "").strip() or None,
-                    "turn_id": str(item.get("turn_id") or "").strip() or None,
-                    "source_passage_ids": list(item.get("source_passage_ids") or []),
-                    "starts_new_turn": bool(item.get("starts_new_turn")),
-                    "origin_segment_id": str(item.get("origin_segment_id") or "").strip() or None,
-                    "split_boundary_id": str(item.get("split_boundary_id") or "").strip() or None,
-                    "start_ms": start_ms,
-                    "end_ms": end_ms,
-                    "text": text,
-                    "speaker": str(item.get("speaker") or legacy_speaker or "").strip()
-                    or None,
-                    "review_state": (
-                        "uncertain"
-                        if str(item.get("review_state") or "").strip().lower()
-                        == "uncertain"
-                        else "clear"
-                    ),
-                    "review_note": " ".join(
-                        str(item.get("review_note") or "").split()
-                    ).strip()[:4_000],
-                    "evidence_ids": list(
-                        dict.fromkeys(
-                            str(value).strip()
-                            for value in item.get("evidence_ids") or []
-                            if str(value).strip()
-                        )
-                    )[:20],
-                    "uncertain_source_cue_ids": list(
-                        dict.fromkeys(
-                            int(value)
-                            for value in item.get("uncertain_source_cue_ids") or []
-                        )
-                    )[:20],
-                }
+                "id": str(item.get("id") or "").strip() or None,
+                "turn_id": str(item.get("turn_id") or "").strip() or None,
+                "source_passage_ids": list(item.get("source_passage_ids") or []),
+                "starts_new_turn": bool(item.get("starts_new_turn")),
+                "origin_segment_id": str(item.get("origin_segment_id") or "").strip() or None,
+                "split_boundary_id": str(item.get("split_boundary_id") or "").strip() or None,
+                "start_ms": start_ms,
+                "end_ms": end_ms,
+                "text": text,
+                "speaker": str(item.get("speaker") or legacy_speaker or "").strip() or None,
+                "review_state": (
+                    "uncertain"
+                    if str(item.get("review_state") or "").strip().lower() == "uncertain"
+                    else "clear"
+                ),
+                "review_note": " ".join(str(item.get("review_note") or "").split()).strip()[:4_000],
+                "evidence_ids": list(
+                    dict.fromkeys(
+                        str(value).strip()
+                        for value in item.get("evidence_ids") or []
+                        if str(value).strip()
+                    )
+                )[:20],
+                "uncertain_source_cue_ids": list(
+                    dict.fromkeys(
+                        int(value) for value in item.get("uncertain_source_cue_ids") or []
+                    )
+                )[:20],
+            }
             if _prepared_canonical is not None:
                 normalized_segment["_canonical_passage_ids"] = [
-                    str(value).strip()
-                    for value in item.get("_canonical_passage_ids") or []
+                    str(value).strip() for value in item.get("_canonical_passage_ids") or []
                 ]
                 normalized_segment["_timing_kept"] = item.get("_timing_kept") is True
             normalized.append(normalized_segment)
@@ -1843,9 +1859,7 @@ class SubtitleReviewService:
             raise ValueError("A reviewed subtitle document cannot be empty.")
 
         with (
-            self.database.session()
-            if db_session is None
-            else _SessionContext(db_session)
+            self.database.session() if db_session is None else _SessionContext(db_session)
         ) as session:
             composition_settings: dict[str, Any] = {}
             composition_hash: str | None = None
@@ -1853,42 +1867,28 @@ class SubtitleReviewService:
                 resolved_settings, composition_hash = WorkspaceSettingsService(
                     self.database
                 ).resolve_in_session(session, session_id, sections=["subtitles"])
-                composition_settings = deepcopy(
-                    resolved_settings.get("subtitles") or {}
-                )
+                composition_settings = deepcopy(resolved_settings.get("subtitles") or {})
                 if (
                     not _prepared_composition_hash
                     or composition_hash != _prepared_composition_hash
-                    or composition_settings
-                    != (_prepared_composition_settings or {})
+                    or composition_settings != (_prepared_composition_settings or {})
                 ):
-                    raise RuntimeError(
-                        "Subtitle composition settings changed; refresh the review."
-                    )
+                    raise RuntimeError("Subtitle composition settings changed; refresh the review.")
             evidence_ids = {
-                evidence_id
-                for item in normalized
-                for evidence_id in item["evidence_ids"]
+                evidence_id for item in normalized for evidence_id in item["evidence_ids"]
             }
             evidence_by_id = {
                 item.id: item
                 for item in session.scalars(
-                    select(SubtitleEvidence).where(
-                        SubtitleEvidence.id.in_(evidence_ids)
-                    )
+                    select(SubtitleEvidence).where(SubtitleEvidence.id.in_(evidence_ids))
                 ).all()
             }
-            prepared_by_id = {
-                str(row.get("id") or ""): row
-                for row in (_prepared_canonical or [])
-            }
+            prepared_by_id = {str(row.get("id") or ""): row for row in (_prepared_canonical or [])}
             for item in normalized:
                 for evidence_id in item["evidence_ids"]:
                     evidence = evidence_by_id.get(evidence_id)
                     if evidence is None or evidence.session_id != session_id:
-                        raise ValueError(
-                            "Subtitle evidence must belong to this session."
-                        )
+                        raise ValueError("Subtitle evidence must belong to this session.")
                     if evidence.status in {"queued", "running"}:
                         raise ValueError(
                             "Subtitle evidence cannot be attached while it is running."
@@ -1924,9 +1924,7 @@ class SubtitleReviewService:
                             )
 
             source_artifact = (
-                session.get(Artifact, source_artifact_id)
-                if source_artifact_id
-                else None
+                session.get(Artifact, source_artifact_id) if source_artifact_id else None
             )
             if source_artifact_id and (
                 source_artifact is None
@@ -1936,21 +1934,19 @@ class SubtitleReviewService:
             ):
                 raise KeyError(source_artifact_id)
             source_stat = (
-                self._source_file_witness(source_artifact)
-                if source_artifact is not None else None
+                self._source_file_witness(source_artifact) if source_artifact is not None else None
             )
             if source_artifact is not None and (
-                (expected_source_hash is not None and source_artifact.content_hash != expected_source_hash)
+                (
+                    expected_source_hash is not None
+                    and source_artifact.content_hash != expected_source_hash
+                )
                 or source_stat is None
             ):
                 raise RuntimeError("Subtitle source content hash changed.")
-            source_metadata = (
-                source_artifact.metadata_json or {} if source_artifact else {}
-            )
+            source_metadata = source_artifact.metadata_json or {} if source_artifact else {}
             if source_artifact:
-                document = session.get(
-                    Document, str(source_metadata.get("document_id") or "")
-                )
+                document = session.get(Document, str(source_metadata.get("document_id") or ""))
                 previous = session.get(
                     DocumentRevision, str(source_metadata.get("revision_id") or "")
                 )
@@ -1969,9 +1965,7 @@ class SubtitleReviewService:
                 if source_artifact is not None:
                     raise KeyError(stage)
                 if expected_revision != 0:
-                    raise RuntimeError(
-                        f"Subtitle revision changed from {expected_revision} to 0."
-                    )
+                    raise RuntimeError(f"Subtitle revision changed from {expected_revision} to 0.")
                 record = session.get(SessionRecord, session_id)
                 if record is None:
                     raise KeyError(session_id)
@@ -1991,11 +1985,7 @@ class SubtitleReviewService:
                 previous_segments: list[Segment] = []
                 next_revision_number = 1
             else:
-                if (
-                    document.session_id != session_id
-                    or document.stage != stage
-                    or previous is None
-                ):
+                if document.session_id != session_id or document.stage != stage or previous is None:
                     raise KeyError(stage)
                 if (
                     previous.document_id != document.id
@@ -2020,73 +2010,130 @@ class SubtitleReviewService:
                     select(Artifact)
                     .where(
                         Artifact.session_id == session_id,
-                        Artifact.role == ("tts_optimized" if stage == "tts_optimization" else stage),
+                        Artifact.role
+                        == ("tts_optimized" if stage == "tts_optimization" else stage),
                         Artifact.state != "deleted",
                     )
                     .order_by(Artifact.created_at.desc())
                 )
                 if source_artifact is not None:
                     source_stat = self._source_file_witness(source_artifact)
-                    if (
-                        (source_artifact.metadata_json or {}).get("revision_id") != previous.id
-                        or source_stat is None
-                    ):
+                    if (source_artifact.metadata_json or {}).get(
+                        "revision_id"
+                    ) != previous.id or source_stat is None:
                         source_artifact = None
                         source_stat = None
             if expected_source_hash is not None and (
-                source_artifact is None
-                or source_artifact.content_hash != expected_source_hash
+                source_artifact is None or source_artifact.content_hash != expected_source_hash
             ):
                 raise RuntimeError("Subtitle source content hash changed.")
             if source_artifact is not None:
                 source_rows = source_passages(session, source_artifact, segments=previous_segments)
                 if not source_rows:
                     raise ValueError("The selected source has no valid logical passages.")
-                if (source_artifact.metadata_json or {}).get("revision_id") != (previous.id if previous else None):
+                if (source_artifact.metadata_json or {}).get("revision_id") != (
+                    previous.id if previous else None
+                ):
                     raise RuntimeError("Subtitle source revision changed.")
-                for origin_id in {item["origin_segment_id"] for item in normalized if item["origin_segment_id"]}:
-                    split_children = [item for item in normalized if item["origin_segment_id"] == origin_id]
-                    if len(split_children) != 2 or not split_children[0]["split_boundary_id"] or split_children[0]["split_boundary_id"] != split_children[1]["split_boundary_id"]:
-                        raise ValueError("A review split requires two split_children with one shared verified boundary.")
-                    if any(item["id"] is not None and item["id"] != origin_id for item in split_children):
-                        raise ValueError("Split child id must be absent or match origin_segment_id.")
+                for origin_id in {
+                    item["origin_segment_id"] for item in normalized if item["origin_segment_id"]
+                }:
+                    split_children = [
+                        item for item in normalized if item["origin_segment_id"] == origin_id
+                    ]
+                    if (
+                        len(split_children) != 2
+                        or not split_children[0]["split_boundary_id"]
+                        or split_children[0]["split_boundary_id"]
+                        != split_children[1]["split_boundary_id"]
+                    ):
+                        raise ValueError(
+                            "A review split requires two split_children with one shared verified boundary."
+                        )
+                    if any(
+                        item["id"] is not None and item["id"] != origin_id
+                        for item in split_children
+                    ):
+                        raise ValueError(
+                            "Split child id must be absent or match origin_segment_id."
+                        )
                     inspection = self.inspect_review_split_boundaries(
-                        session_id, source_artifact.id, origin_id, expected_revision,
-                        offset=0, limit=100,
+                        session_id,
+                        source_artifact.id,
+                        origin_id,
+                        expected_revision,
+                        offset=0,
+                        limit=100,
                     )
-                    boundary = next((row for row in inspection["boundaries"] if row["id"] == split_children[0]["split_boundary_id"]), None)
+                    boundary = next(
+                        (
+                            row
+                            for row in inspection["boundaries"]
+                            if row["id"] == split_children[0]["split_boundary_id"]
+                        ),
+                        None,
+                    )
                     while boundary is None and inspection["next_offset"] is not None:
                         inspection = self.inspect_review_split_boundaries(
-                            session_id, source_artifact.id, origin_id,
-                            expected_revision, offset=inspection["next_offset"], limit=100,
+                            session_id,
+                            source_artifact.id,
+                            origin_id,
+                            expected_revision,
+                            offset=inspection["next_offset"],
+                            limit=100,
                         )
-                        boundary = next((row for row in inspection["boundaries"] if row["id"] == split_children[0]["split_boundary_id"]), None)
+                        boundary = next(
+                            (
+                                row
+                                for row in inspection["boundaries"]
+                                if row["id"] == split_children[0]["split_boundary_id"]
+                            ),
+                            None,
+                        )
                     if boundary is None:
-                        raise ValueError("Split boundary is unavailable or stale; inspect source anchors.")
+                        raise ValueError(
+                            "Split boundary is unavailable or stale; inspect source anchors."
+                        )
                     origin = next(item for item in previous_segments if item.id == origin_id)
-                    if (split_children[0]["start_ms"], split_children[0]["end_ms"]) != (origin.start_ms, boundary["left_end_ms"]) or (split_children[1]["start_ms"], split_children[1]["end_ms"]) != (boundary["right_start_ms"], origin.end_ms):
-                        raise ValueError("Review split timing must match verified source-word windows.")
-                    source_row = next(row for row in source_rows if row["id"] == inspection["source_passage_id"])
+                    if (split_children[0]["start_ms"], split_children[0]["end_ms"]) != (
+                        origin.start_ms,
+                        boundary["left_end_ms"],
+                    ) or (split_children[1]["start_ms"], split_children[1]["end_ms"]) != (
+                        boundary["right_start_ms"],
+                        origin.end_ms,
+                    ):
+                        raise ValueError(
+                            "Review split timing must match verified source-word windows."
+                        )
+                    source_row = next(
+                        row for row in source_rows if row["id"] == inspection["source_passage_id"]
+                    )
                     if any(
                         item["source_passage_ids"]
                         and item["source_passage_ids"] != [source_row["id"]]
                         for item in split_children
                     ):
-                        raise ValueError("Split child logical source references must match the verified origin passage.")
+                        raise ValueError(
+                            "Split child logical source references must match the verified origin passage."
+                        )
                     split_at = boundary["after_word"]
-                    split_children[0]["_source_word_ids"] = list(source_row.get("source_word_ids") or [])[:split_at]
-                    split_children[1]["_source_word_ids"] = list(source_row.get("source_word_ids") or [])[split_at:]
-                if any(item["split_boundary_id"] and not item["origin_segment_id"] for item in normalized):
+                    split_children[0]["_source_word_ids"] = list(
+                        source_row.get("source_word_ids") or []
+                    )[:split_at]
+                    split_children[1]["_source_word_ids"] = list(
+                        source_row.get("source_word_ids") or []
+                    )[split_at:]
+                if any(
+                    item["split_boundary_id"] and not item["origin_segment_id"]
+                    for item in normalized
+                ):
                     raise ValueError("Split boundary requires origin_segment_id.")
                 if _prepared_canonical is not None:
-                    logical_rows = _merge_prepared_canonical_rows(
-                        source_rows, _prepared_canonical
-                    )
+                    logical_rows = _merge_prepared_canonical_rows(source_rows, _prepared_canonical)
                     canonical_ids = {str(row["id"]) for row in logical_rows}
                     if any(
                         not item.get("_canonical_passage_ids")
-                        or not set(item.get("_canonical_passage_ids") or [])
-                        <= canonical_ids
+                        or not set(item.get("_canonical_passage_ids") or []) <= canonical_ids
                         for item in normalized
                     ):
                         raise ValueError(
@@ -2094,7 +2141,9 @@ class SubtitleReviewService:
                         )
                 else:
                     logical_rows, canonical_rows = _review_passage_rows(
-                        source_rows, previous_segments, normalized,
+                        source_rows,
+                        previous_segments,
+                        normalized,
                         source_hash=source_artifact.content_hash or "",
                         evidence_spans=evidence_spans,
                     )
@@ -2106,7 +2155,8 @@ class SubtitleReviewService:
                         if "_source_word_ids" not in item:
                             continue
                         matching = [
-                            row for row in logical_rows
+                            row
+                            for row in logical_rows
                             if row["start_ms"] == item["start_ms"]
                             and row["end_ms"] == item["end_ms"]
                         ]
@@ -2114,27 +2164,41 @@ class SubtitleReviewService:
                             raise ValueError("Split child has ambiguous logical passage timing.")
                         matching[0]["source_word_ids"] = item["_source_word_ids"]
             else:
-                if any(item["id"] or item["turn_id"] or item["source_passage_ids"] or item["origin_segment_id"] or item["split_boundary_id"] for item in normalized):
-                    raise ValueError("Reviewed identity requires an exact selected source artifact.")
+                if any(
+                    item["id"]
+                    or item["turn_id"]
+                    or item["source_passage_ids"]
+                    or item["origin_segment_id"]
+                    or item["split_boundary_id"]
+                    for item in normalized
+                ):
+                    raise ValueError(
+                        "Reviewed identity requires an exact selected source artifact."
+                    )
                 logical_rows = []
                 active_turn = ""
                 for index, item in enumerate(normalized, start=1):
                     if item["starts_new_turn"]:
-                        active_turn = "turn-" + hashlib.sha256(
-                            json.dumps([session_id, stage, index, item["start_ms"]]).encode()
-                        ).hexdigest()[:24]
-                    logical_rows.append({
-                        "id": f"p{index:06d}",
-                        "text": item["text"],
-                        "start_ms": item["start_ms"],
-                        "end_ms": item["end_ms"],
-                        "speaker": item["speaker"] or "",
-                        **({"turn_id": active_turn} if active_turn else {}),
-                        "review_state": item["review_state"],
-                        "review_note": item["review_note"],
-                        "evidence_ids": item["evidence_ids"],
-                        "uncertain_source_cue_ids": item["uncertain_source_cue_ids"],
-                    })
+                        active_turn = (
+                            "turn-"
+                            + hashlib.sha256(
+                                json.dumps([session_id, stage, index, item["start_ms"]]).encode()
+                            ).hexdigest()[:24]
+                        )
+                    logical_rows.append(
+                        {
+                            "id": f"p{index:06d}",
+                            "text": item["text"],
+                            "start_ms": item["start_ms"],
+                            "end_ms": item["end_ms"],
+                            "speaker": item["speaker"] or "",
+                            **({"turn_id": active_turn} if active_turn else {}),
+                            "review_state": item["review_state"],
+                            "review_note": item["review_note"],
+                            "evidence_ids": item["evidence_ids"],
+                            "uncertain_source_cue_ids": item["uncertain_source_cue_ids"],
+                        }
+                    )
             require_evidence_windows(
                 {
                     row_id: (row.get("_source_start_ms"), row.get("_source_end_ms"))
@@ -2204,9 +2268,7 @@ class SubtitleReviewService:
                         source_artifact.id if source_artifact is not None else None
                     ),
                     "source_content_hash": (
-                        source_artifact.content_hash
-                        if source_artifact is not None
-                        else None
+                        source_artifact.content_hash if source_artifact is not None else None
                     ),
                     **(
                         {"composition_hash": composition_hash}
@@ -2234,9 +2296,7 @@ class SubtitleReviewService:
             )
             revision_id = str(uuid4())
             children: list[dict[str, Any]] = []
-            logical_rows_by_id = {
-                str(row["id"]): row for row in logical_rows
-            }
+            logical_rows_by_id = {str(row["id"]): row for row in logical_rows}
             linked_indexes = overlap_indexes(
                 [(row["start_ms"], row["end_ms"]) for row in logical_rows],
                 [(row["start_ms"], row["end_ms"]) for row in normalized],
@@ -2280,18 +2340,20 @@ class SubtitleReviewService:
                         "source_passage_ids": (
                             list(canonical_passage_ids)
                             if canonical_passage_ids
-                            else list(dict.fromkeys(
-                                source_id
-                                for row in linked
-                                for source_id in row.get("source_passage_ids") or [row["id"]]
-                            ))
+                            else list(
+                                dict.fromkeys(
+                                    source_id
+                                    for row in linked
+                                    for source_id in row.get("source_passage_ids") or [row["id"]]
+                                )
+                            )
                         ),
+                        **({"canonical_passage_review": True} if canonical_passage_ids else {}),
                         **(
-                            {"canonical_passage_review": True}
-                            if canonical_passage_ids
+                            {"turn_id": next(iter(linked_turns))}
+                            if len(linked_turns) == 1 and next(iter(linked_turns))
                             else {}
                         ),
-                        **({"turn_id": next(iter(linked_turns))} if len(linked_turns) == 1 and next(iter(linked_turns)) else {}),
                     },
                 )
                 child["parent_ids"] = [
@@ -2299,29 +2361,34 @@ class SubtitleReviewService:
                 ]
                 children.append(child)
             document_values = {
-                "id": document.id, "session_id": session_id, "stage": stage,
+                "id": document.id,
+                "session_id": session_id,
+                "stage": stage,
                 "language": document.language,
                 "active_revision_id": document.active_revision_id,
                 "exists": previous is not None,
             }
             source_values = (
                 _record_values(source_artifact, _SOURCE_FIELDS)
-                if source_artifact is not None else None
+                if source_artifact is not None
+                else None
             )
             parent_artifact = source_artifact or session.scalar(
-                select(Artifact).where(
+                select(Artifact)
+                .where(
                     Artifact.session_id == session_id,
                     Artifact.role == ("tts_optimized" if stage == "tts_optimization" else stage),
                     Artifact.state == "current",
-                ).order_by(Artifact.created_at.desc())
+                )
+                .order_by(Artifact.created_at.desc())
             )
             parent_values = (
                 _record_values(parent_artifact, _SOURCE_FIELDS)
-                if parent_artifact is not None else None
+                if parent_artifact is not None
+                else None
             )
             previous_values = (
-                _record_values(previous, _REVISION_FIELDS)
-                if previous is not None else None
+                _record_values(previous, _REVISION_FIELDS) if previous is not None else None
             )
             evidence_values = {
                 key: _record_values(value, _EVIDENCE_FIELDS)
@@ -2334,42 +2401,62 @@ class SubtitleReviewService:
             if _prepared_canonical is not None and settings_hash != composition_hash:
                 raise RuntimeError("Subtitle composition settings changed; refresh the review.")
 
-        content = compose_srt([
-            SubtitleSegment(
-                index=index, start_ms=item["start_ms"], end_ms=item["end_ms"],
-                text=item["text"], speaker=str(item.get("speaker") or ""),
-            )
-            for index, item in enumerate(normalized, start=1)
-        ])
+        content = compose_srt(
+            [
+                SubtitleSegment(
+                    index=index,
+                    start_ms=item["start_ms"],
+                    end_ms=item["end_ms"],
+                    text=item["text"],
+                    speaker=str(item.get("speaker") or ""),
+                )
+                for index, item in enumerate(normalized, start=1)
+            ]
+        )
         speakers = {
             str(item.get("speaker") or "").strip().casefold()
-            for item in normalized if str(item.get("speaker") or "").strip()
+            for item in normalized
+            if str(item.get("speaker") or "").strip()
         }
         settings = {
-            "reviewed": revision_reviewed, "revision": next_revision_number,
-            **({"composition_hash": composition_hash,
-                "composition_settings": composition_settings}
-               if _prepared_canonical is not None else {}),
+            "reviewed": revision_reviewed,
+            "revision": next_revision_number,
+            **(
+                {"composition_hash": composition_hash, "composition_settings": composition_settings}
+                if _prepared_canonical is not None
+                else {}
+            ),
         }
         metadata = {
-            "document_id": document.id, "revision_id": revision_id, "stage": stage,
+            "document_id": document.id,
+            "revision_id": revision_id,
+            "stage": stage,
             "language": document.language,
             "subtitle_diagnostics": subtitle_export_diagnostics(
-                passage_srt(logical_rows), content,
-                adapt_runtime_settings("subtitles", diagnostic_settings), None,
-                language=document.language or "", language_origin="reviewed_document",
+                passage_srt(logical_rows),
+                content,
+                adapt_runtime_settings("subtitles", diagnostic_settings),
+                None,
+                language=document.language or "",
+                language_origin="reviewed_document",
             ),
             # Deliberate work for continuation reuse, independent of whether
             # a person stands behind it as reviewed (see reviewed_for).
-            "reviewed": revision_reviewed, "saved_review": True,
+            "reviewed": revision_reviewed,
+            "saved_review": True,
             "has_speaker_metadata": bool(speakers),
             "speaker_count": len(speakers),
             "uncertain_segment_count": sum(
                 item["review_state"] == "uncertain" for item in normalized
             ),
-            **({"composition_hash": composition_hash,
-                "composition_settings": deepcopy(composition_settings)}
-               if _prepared_canonical is not None else {}),
+            **(
+                {
+                    "composition_hash": composition_hash,
+                    "composition_settings": deepcopy(composition_settings),
+                }
+                if _prepared_canonical is not None
+                else {}
+            ),
         }
         if stage == "transcription":
             # The recording these captions describe. A later plan compares it
@@ -2382,15 +2469,16 @@ class SubtitleReviewService:
         # validation/hashes. Only self-source identity needs filling at publish.
         output_hash = hashlib.sha256(content.encode("utf-8")).hexdigest()
         detached = Artifact(content_hash=output_hash, metadata_json=metadata)
-        detached_source = (
-            Artifact(**source_values) if source_values is not None else detached
-        )
+        detached_source = Artifact(**source_values) if source_values is not None else detached
         source_packet = (
             ((source_values["metadata_json"] or {}).get("logical_passages") or {})
-            if source_values is not None else {}
+            if source_values is not None
+            else {}
         )
         attach_passages(
-            detached, logical_rows, source=detached_source,
+            detached,
+            logical_rows,
+            source=detached_source,
             source_passage_settings=source_packet.get("source_passage_settings"),
             source_passage_settings_revision=source_packet.get("source_passage_settings_revision"),
             policy_version=source_packet.get("policy_version"),
@@ -2407,23 +2495,37 @@ class SubtitleReviewService:
                 mime_type=mimetypes.guess_type(destination.name)[0],
             )
             return PreparedSubtitleReview(
-                session_id=session_id, stage=stage, document=document_values,
-                previous=previous_values, next_revision_number=next_revision_number,
-                source=source_values, parent=parent_values, source_stat=source_stat, evidence=evidence_values,
-                settings_hash=settings_hash, composition_hash=composition_hash,
-                revision_id=revision_id, content_hash=_segments_hash(normalized),
-                children=children, metadata=deepcopy(detached.metadata_json),
-                settings=settings, staged_path=staged, destination=destination,
+                session_id=session_id,
+                stage=stage,
+                document=document_values,
+                previous=previous_values,
+                next_revision_number=next_revision_number,
+                source=source_values,
+                parent=parent_values,
+                source_stat=source_stat,
+                evidence=evidence_values,
+                settings_hash=settings_hash,
+                composition_hash=composition_hash,
+                revision_id=revision_id,
+                content_hash=_segments_hash(normalized),
+                children=children,
+                metadata=deepcopy(detached.metadata_json),
+                settings=settings,
+                staged_path=staged,
+                destination=destination,
                 registration=registration,
-                attribution=deepcopy(stored_attribution), reviewed=revision_reviewed,
+                attribution=deepcopy(stored_attribution),
+                reviewed=revision_reviewed,
             )
         except BaseException:
             cleanup_review_publications([staged])
             raise
 
-
     def publish_prepared_review_in_session(
-        self, session, prepared: PreparedSubtitleReview, published_paths: list[Path],
+        self,
+        session,
+        prepared: PreparedSubtitleReview,
+        published_paths: list[Path],
     ) -> dict[str, Any]:
         """Guard detached witnesses, then publish in the caller's short writer."""
         require_current_session_access(session, prepared.session_id, ProjectAction.EDIT)
@@ -2437,28 +2539,48 @@ class SubtitleReviewService:
                 for field in ("session_id", "stage", "language", "active_revision_id")
             ):
                 raise RuntimeError("Subtitle document head changed; refresh the review.")
-            previous = session.get(DocumentRevision, prepared.previous["id"], populate_existing=True)
+            previous = session.get(
+                DocumentRevision, prepared.previous["id"], populate_existing=True
+            )
             if previous is None or _record_values(previous, _REVISION_FIELDS) != prepared.previous:
                 raise RuntimeError("Subtitle source revision changed.")
             _require_head_or_selected_revision(
                 session, document, previous, prepared.previous["revision_number"]
             )
-            maximum = int(session.scalar(select(func.max(DocumentRevision.revision_number)).where(
-                DocumentRevision.document_id == document.id
-            )) or 0)
+            maximum = int(
+                session.scalar(
+                    select(func.max(DocumentRevision.revision_number)).where(
+                        DocumentRevision.document_id == document.id
+                    )
+                )
+                or 0
+            )
             if maximum + 1 != prepared.next_revision_number:
                 raise RuntimeError("Subtitle revision changed; refresh the review.")
         else:
-            existing = session.scalar(select(Document.id).where(
-                Document.session_id == prepared.session_id, Document.stage == prepared.stage,
-            ).limit(1))
+            existing = session.scalar(
+                select(Document.id)
+                .where(
+                    Document.session_id == prepared.session_id,
+                    Document.stage == prepared.stage,
+                )
+                .limit(1)
+            )
             record = session.get(SessionRecord, prepared.session_id, populate_existing=True)
             language = (
-                record.target_language if prepared.stage in {"translation", "tts_optimization"}
-                else record.source_language
-            ) if record is not None else None
-            if (existing is not None or record is None
-                    or (None if language == "auto" else language) != document_values["language"]):
+                (
+                    record.target_language
+                    if prepared.stage in {"translation", "tts_optimization"}
+                    else record.source_language
+                )
+                if record is not None
+                else None
+            )
+            if (
+                existing is not None
+                or record is None
+                or (None if language == "auto" else language) != document_values["language"]
+            ):
                 raise RuntimeError("Subtitle document head changed; refresh the review.")
         source = None
         if prepared.source is not None:
@@ -2473,14 +2595,23 @@ class SubtitleReviewService:
                 raise RuntimeError("Subtitle source content hash changed.")
         if prepared.source is None and prepared.parent is not None:
             parent_artifact = session.get(Artifact, prepared.parent["id"], populate_existing=True)
-            if parent_artifact is None or _record_values(parent_artifact, _SOURCE_FIELDS) != prepared.parent:
+            if (
+                parent_artifact is None
+                or _record_values(parent_artifact, _SOURCE_FIELDS) != prepared.parent
+            ):
                 raise RuntimeError("Subtitle parent artifact changed; refresh the review.")
-        evidence = {
-            item.id: _record_values(item, _EVIDENCE_FIELDS)
-            for item in session.scalars(select(SubtitleEvidence).where(
-                SubtitleEvidence.id.in_(prepared.evidence)
-            ).execution_options(populate_existing=True)).all()
-        } if prepared.evidence else {}
+        evidence = (
+            {
+                item.id: _record_values(item, _EVIDENCE_FIELDS)
+                for item in session.scalars(
+                    select(SubtitleEvidence)
+                    .where(SubtitleEvidence.id.in_(prepared.evidence))
+                    .execution_options(populate_existing=True)
+                ).all()
+            }
+            if prepared.evidence
+            else {}
+        )
         if evidence != prepared.evidence:
             raise RuntimeError("Subtitle evidence changed; refresh the review.")
         _, settings_hash = WorkspaceSettingsService(self.database).resolve_in_session(
@@ -2488,62 +2619,94 @@ class SubtitleReviewService:
         )
         if settings_hash != prepared.settings_hash:
             raise RuntimeError("Subtitle composition settings changed; refresh the review.")
-        if prepared.destination.exists() or session.scalar(select(Artifact.id).where(
-            Artifact.relative_path == prepared.registration.relative_path
-        ).limit(1)) is not None:
+        if (
+            prepared.destination.exists()
+            or session.scalar(
+                select(Artifact.id)
+                .where(Artifact.relative_path == prepared.registration.relative_path)
+                .limit(1)
+            )
+            is not None
+        ):
             raise RuntimeError("Subtitle publication path already exists.")
         if document is None:
-            document = Document(**{key: value for key, value in document_values.items() if key != "exists"})
+            document = Document(
+                **{key: value for key, value in document_values.items() if key != "exists"}
+            )
             session.add(document)
             session.flush()
         revision = DocumentRevision(
-            id=prepared.revision_id, document_id=document.id,
+            id=prepared.revision_id,
+            document_id=document.id,
             parent_revision_id=prepared.previous["id"] if prepared.previous else None,
-            revision_number=prepared.next_revision_number, content_hash=prepared.content_hash,
-            reviewed=prepared.reviewed, settings_hash=prepared.composition_hash,
+            revision_number=prepared.next_revision_number,
+            content_hash=prepared.content_hash,
+            reviewed=prepared.reviewed,
+            settings_hash=prepared.composition_hash,
             attribution_json=deepcopy(prepared.attribution),
         )
         session.add(revision)
         session.flush()
-        children = [Segment(
-            revision_id=revision.id,
-            **{key: value for key, value in row.items() if key != "parent_ids"},
-        ) for row in prepared.children]
+        children = [
+            Segment(
+                revision_id=revision.id,
+                **{key: value for key, value in row.items() if key != "parent_ids"},
+            )
+            for row in prepared.children
+        ]
         session.add_all(children)
         session.flush()
-        session.add_all([
-            SegmentLineage(parent_segment_id=parent_id, child_segment_id=child.id,
-                           relation="reviewed", sequence=sequence)
-            for child, row in zip(children, prepared.children, strict=True)
-            for sequence, parent_id in enumerate(row["parent_ids"])
-        ])
+        session.add_all(
+            [
+                SegmentLineage(
+                    parent_segment_id=parent_id,
+                    child_segment_id=child.id,
+                    relation="reviewed",
+                    sequence=sequence,
+                )
+                for child, row in zip(children, prepared.children, strict=True)
+                for sequence, parent_id in enumerate(row["parent_ids"])
+            ]
+        )
         document.active_revision_id = revision.id
         # This UUID destination belongs only to this attempt; the explicit
         # existence guard above prevents replacing an existing publication.
         publish_staged_subtitle(prepared.staged_path, prepared.destination)
         published_paths.append(prepared.destination)
         artifact = self.artifacts.register_in_session(
-            session, prepared.destination, kind="srt",
+            session,
+            prepared.destination,
+            kind="srt",
             role="tts_optimized" if prepared.stage == "tts_optimization" else prepared.stage,
             session_id=prepared.session_id,
             parent_ids=[prepared.parent["id"]] if prepared.parent else [],
-            settings=prepared.settings, metadata=deepcopy(prepared.metadata),
+            settings=prepared.settings,
+            metadata=deepcopy(prepared.metadata),
             _prepared=prepared.registration,
         )
         if source is None:
             metadata = deepcopy(artifact.metadata_json)
             metadata["logical_passages"]["source_artifact_id"] = artifact.id
             artifact.metadata_json = metadata
-        return {"artifact_id": artifact.id, "document_id": document.id,
-                "revision_id": revision.id, "revision": revision.revision_number,
-                "reviewed": revision.reviewed,
-                "attribution": deepcopy(revision.attribution_json)}
-
+        return {
+            "artifact_id": artifact.id,
+            "document_id": document.id,
+            "revision_id": revision.id,
+            "revision": revision.revision_number,
+            "reviewed": revision.reviewed,
+            "attribution": deepcopy(revision.attribution_json),
+        }
 
     def prepare_passage_review(
-        self, session_id: str, stage: str, expected_revision: int,
-        values: list[dict[str, Any]], *, source_artifact_id: str,
-        expected_source_hash: str, expected_composition_hash: str,
+        self,
+        session_id: str,
+        stage: str,
+        expected_revision: int,
+        values: list[dict[str, Any]],
+        *,
+        source_artifact_id: str,
+        expected_source_hash: str,
+        expected_composition_hash: str,
         dry_run: bool = False,
         attribution: dict[str, Any] | None = None,
         reviewed_override: bool | None = None,
@@ -2551,20 +2714,30 @@ class SubtitleReviewService:
         with self.database.snapshot_session() as session:
             require_current_session_access(session, session_id, ProjectAction.EDIT)
             rows, display_values, settings = self._prepare_passage_review(
-                session, session_id, stage, expected_revision, values,
+                session,
+                session_id,
+                stage,
+                expected_revision,
+                values,
                 source_artifact_id=source_artifact_id,
                 expected_source_hash=expected_source_hash,
                 expected_composition_hash=expected_composition_hash,
             )
             return self.prepare_review(
-                session_id, stage, expected_revision, display_values,
-                dry_run=dry_run, source_artifact_id=source_artifact_id,
-                expected_source_hash=expected_source_hash, db_session=session,
-                attribution=attribution, reviewed_override=reviewed_override,
-                _prepared_canonical=rows, _prepared_composition_settings=settings,
+                session_id,
+                stage,
+                expected_revision,
+                display_values,
+                dry_run=dry_run,
+                source_artifact_id=source_artifact_id,
+                expected_source_hash=expected_source_hash,
+                db_session=session,
+                attribution=attribution,
+                reviewed_override=reviewed_override,
+                _prepared_canonical=rows,
+                _prepared_composition_settings=settings,
                 _prepared_composition_hash=expected_composition_hash,
             )
-
 
     def _prepare_passage_review(
         self,
@@ -2596,12 +2769,8 @@ class SubtitleReviewService:
         ):
             raise RuntimeError("Subtitle source content hash changed.")
         source_metadata = source.metadata_json or {}
-        document = session.get(
-            Document, str(source_metadata.get("document_id") or "")
-        )
-        previous = session.get(
-            DocumentRevision, str(source_metadata.get("revision_id") or "")
-        )
+        document = session.get(Document, str(source_metadata.get("document_id") or ""))
+        previous = session.get(DocumentRevision, str(source_metadata.get("revision_id") or ""))
         if (
             document is None
             or previous is None
@@ -2612,15 +2781,12 @@ class SubtitleReviewService:
             raise KeyError(source_artifact_id)
         if previous.revision_number != expected_revision:
             raise RuntimeError(
-                f"Subtitle revision changed from {expected_revision} to "
-                f"{previous.revision_number}."
+                f"Subtitle revision changed from {expected_revision} to {previous.revision_number}."
             )
         _require_head_or_selected_revision(session, document, previous, expected_revision)
         source_segments = list(
             session.scalars(
-                select(Segment)
-                .where(Segment.revision_id == previous.id)
-                .order_by(Segment.ordinal)
+                select(Segment).where(Segment.revision_id == previous.id).order_by(Segment.ordinal)
             ).all()
         )
         source_rows = source_passages(session, source, segments=source_segments)
@@ -2629,13 +2795,11 @@ class SubtitleReviewService:
         if source_metadata.get("revision_id") != previous.id:
             raise RuntimeError("Subtitle source revision changed.")
 
-        resolved, composition_hash = WorkspaceSettingsService(
-            self.database
-        ).resolve_in_session(session, session_id, sections=["subtitles"])
+        resolved, composition_hash = WorkspaceSettingsService(self.database).resolve_in_session(
+            session, session_id, sections=["subtitles"]
+        )
         if not expected_composition_hash or composition_hash != expected_composition_hash:
-            raise RuntimeError(
-                "Subtitle composition settings changed; refresh the review."
-            )
+            raise RuntimeError("Subtitle composition settings changed; refresh the review.")
         composition_settings = deepcopy(resolved.get("subtitles") or {})
 
         source_by_id = {str(row["id"]): row for row in source_rows}
@@ -2649,9 +2813,7 @@ class SubtitleReviewService:
             if row_id in submitted_by_id:
                 raise ValueError(f"Duplicate source passage id: {row_id}.")
             submitted_by_id[row_id] = raw
-        if len(submitted_ids) != len(source_by_id) or set(submitted_ids) != set(
-            source_by_id
-        ):
+        if len(submitted_ids) != len(source_by_id) or set(submitted_ids) != set(source_by_id):
             missing = sorted(set(source_by_id) - set(submitted_ids))
             foreign = sorted(set(submitted_ids) - set(source_by_id))
             detail = []
@@ -2684,9 +2846,7 @@ class SubtitleReviewService:
             if type(raw.get("deleted", False)) is not bool:
                 raise ValueError(f"Passage {row_id} has an invalid deleted flag.")
             if type(raw.get("starts_new_turn", False)) is not bool:
-                raise ValueError(
-                    f"Passage {row_id} has an invalid starts_new_turn flag."
-                )
+                raise ValueError(f"Passage {row_id} has an invalid starts_new_turn flag.")
             review_state = str(raw.get("review_state") or "clear").strip().lower()
             if review_state not in {"clear", "uncertain"}:
                 raise ValueError(f"Passage {row_id} has an invalid review state.")
@@ -2698,9 +2858,7 @@ class SubtitleReviewService:
                 start_ms=start_ms,
                 end_ms=end_ms,
                 review_state=review_state,
-                review_note=" ".join(
-                    str(raw.get("review_note") or "").split()
-                ).strip()[:4_000],
+                review_note=" ".join(str(raw.get("review_note") or "").split()).strip()[:4_000],
                 _deleted=raw.get("deleted", False),
                 _starts_new_turn=raw.get("starts_new_turn", False),
                 _source_start_ms=source_row["start_ms"],
@@ -2739,12 +2897,8 @@ class SubtitleReviewService:
                     or other["start_ms"] != source_other["start_ms"]
                     or other["end_ms"] != source_other["end_ms"]
                 )
-                source_speaker = str(
-                    source_row.get("speaker") or ""
-                ).strip().casefold()
-                source_other_speaker = str(
-                    source_other.get("speaker") or ""
-                ).strip().casefold()
+                source_speaker = str(source_row.get("speaker") or "").strip().casefold()
+                source_other_speaker = str(source_other.get("speaker") or "").strip().casefold()
                 inherited_crosstalk = (
                     _overlaps(source_row["start_ms"], source_row["end_ms"], source_other)
                     and source_speaker
@@ -2767,27 +2921,28 @@ class SubtitleReviewService:
                 active_turn = source_turn
             previous_source_turn = source_turn
             if not row["_deleted"] and row["_starts_new_turn"]:
-                active_turn = "turn-" + hashlib.sha256(
-                    json.dumps(
-                        [
-                            "canonical-passage-review",
-                            source.id,
-                            source.content_hash,
-                            row["id"],
-                            ordinal,
-                        ],
-                        sort_keys=True,
-                    ).encode("utf-8")
-                ).hexdigest()[:24]
+                active_turn = (
+                    "turn-"
+                    + hashlib.sha256(
+                        json.dumps(
+                            [
+                                "canonical-passage-review",
+                                source.id,
+                                source.content_hash,
+                                row["id"],
+                                ordinal,
+                            ],
+                            sort_keys=True,
+                        ).encode("utf-8")
+                    ).hexdigest()[:24]
+                )
             if active_turn:
                 row["turn_id"] = active_turn
             else:
                 row.pop("turn_id", None)
             prepared.append(row)
 
-        runtime_settings = adapt_runtime_settings(
-            "subtitles", composition_settings
-        )
+        runtime_settings = adapt_runtime_settings("subtitles", composition_settings)
         full_text = " ".join(str(row["text"]) for row in retained)
         finalization = SubtitleFinalizationConfig.from_settings(
             runtime_settings,
@@ -2800,10 +2955,7 @@ class SubtitleReviewService:
             [
                 (
                     segment,
-                    [
-                        str(row_id)
-                        for row_id in payload["source_passage_ids"]
-                    ],
+                    [str(row_id) for row_id in payload["source_passage_ids"]],
                 )
                 for segment, payload in zip(
                     source_segments,
@@ -2814,8 +2966,6 @@ class SubtitleReviewService:
             finalization,
         )
         return prepared, display_values, composition_settings
-
-
 
 
 class _SessionContext:

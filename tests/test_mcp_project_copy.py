@@ -290,7 +290,11 @@ def test_inputs_are_strict_bounded_and_registered() -> None:
     assert GetProjectCopyInput.model_validate({"copy_id": "copy-one"})
 
     fields_by_model = {
-        PreviewProjectCopyInput: {"project_id", "destination_workspace_id", "destination_connections"},
+        PreviewProjectCopyInput: {
+            "project_id",
+            "destination_workspace_id",
+            "destination_connections",
+        },
         CopyCurrentProjectInput: {
             "project_id",
             "destination_workspace_id",
@@ -385,16 +389,22 @@ def test_preview_and_copy_forward_the_same_strict_destination_choices() -> None:
     assert copy["body"]["destination_connections"] == [DESTINATION_CHOICE]
     assert set(preview["body"]) == {"destination_workspace_id", "destination_connections"}
     assert set(copy["body"]) == {
-        "destination_workspace_id", "expected_fingerprint", "name", "destination_connections",
+        "destination_workspace_id",
+        "expected_fingerprint",
+        "name",
+        "destination_connections",
     }
 
 
-@pytest.mark.parametrize(("field", "value"), [
-    ("provider_id", "https://private.invalid"),
-    ("requirement_id", "not-a-requirement"),
-    ("provider_model_id", "../model"),
-    ("secret_ref", "private"),
-])
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("provider_id", "https://private.invalid"),
+        ("requirement_id", "not-a-requirement"),
+        ("provider_model_id", "../model"),
+        ("secret_ref", "private"),
+    ],
+)
 def test_destination_choice_schema_matches_http_and_rejects_before_transport(field, value) -> None:
     from pandrator.web.project_copy_schemas import ProjectCopyPreviewRequest
 
@@ -407,9 +417,9 @@ def test_destination_choice_schema_matches_http_and_rejects_before_transport(fie
     with pytest.raises(ValidationError):
         client.project_copy_request("preview_project_copy", arguments)
     with pytest.raises(ValidationError):
-        ProjectCopyPreviewRequest.model_validate({
-            key: value for key, value in arguments.items() if key != "project_id"
-        })
+        ProjectCopyPreviewRequest.model_validate(
+            {key: value for key, value in arguments.items() if key != "project_id"}
+        )
     assert client.calls == []
 
 
@@ -418,8 +428,11 @@ def test_destination_choices_have_a_bounded_count_before_transport() -> None:
     with pytest.raises(ValidationError):
         client.project_copy_request(
             "preview_project_copy",
-            {"project_id": "project-one", "destination_workspace_id": "workspace-one",
-             "destination_connections": [DESTINATION_CHOICE] * 513},
+            {
+                "project_id": "project-one",
+                "destination_workspace_id": "workspace-one",
+                "destination_connections": [DESTINATION_CHOICE] * 513,
+            },
         )
     assert client.calls == []
 

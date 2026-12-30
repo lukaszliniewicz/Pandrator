@@ -68,23 +68,30 @@ class ApplicationSessionMethods(ApplicationRequests):
     ) -> dict[str, Any]:
         return self._request_json(
             f"/api/v1/sessions/{quote(session_id, safe='')}/purge-inspections",
-            method="POST", body={}, idempotency_key=idempotency_key,
+            method="POST",
+            body={},
+            idempotency_key=idempotency_key,
         )
 
     def get_session_purge_inspection(self, job_id: str) -> dict[str, Any]:
-        return self._request_json(
-            f"/api/v1/purge-inspections/{quote(job_id, safe='')}"
-        )
+        return self._request_json(f"/api/v1/purge-inspections/{quote(job_id, safe='')}")
 
     def admit_session_purge(
-        self, session_id: str, *, expected_revision: int,
-        impact_token: str, idempotency_key: str,
+        self,
+        session_id: str,
+        *,
+        expected_revision: int,
+        impact_token: str,
+        idempotency_key: str,
     ) -> dict[str, Any]:
         return self._request_json(
             f"/api/v1/sessions/{quote(session_id, safe='')}/purge-admissions",
             method="POST",
-            body={"expected_revision": expected_revision,
-                  "impact_token": impact_token, "confirm": True},
+            body={
+                "expected_revision": expected_revision,
+                "impact_token": impact_token,
+                "confirm": True,
+            },
             idempotency_key=idempotency_key,
         )
 
@@ -141,7 +148,9 @@ class ApplicationSessionMethods(ApplicationRequests):
         )
 
     def get_subtitle_catalog(self, session_id: str) -> dict[str, Any]:
-        return self._request_json(f"/api/v1/sessions/{quote(session_id, safe='')}/subtitles/catalog")
+        return self._request_json(
+            f"/api/v1/sessions/{quote(session_id, safe='')}/subtitles/catalog"
+        )
 
     def fork_session(
         self,
@@ -220,10 +229,17 @@ class ApplicationSessionMethods(ApplicationRequests):
         )
 
     def save_subtitle_passage_review(
-        self, session_id: str, stage: str, *, source_artifact_id: str,
-        expected_source_hash: str, expected_revision: int,
-        expected_composition_hash: str, passages: list[dict[str, Any]],
-        idempotency_key: str, dry_run: bool = False,
+        self,
+        session_id: str,
+        stage: str,
+        *,
+        source_artifact_id: str,
+        expected_source_hash: str,
+        expected_revision: int,
+        expected_composition_hash: str,
+        passages: list[dict[str, Any]],
+        idempotency_key: str,
+        dry_run: bool = False,
     ) -> dict[str, Any]:
         return self._request_json(
             f"/api/v1/sessions/{quote(session_id, safe='')}/subtitles/{quote(stage, safe='')}/passage-review",

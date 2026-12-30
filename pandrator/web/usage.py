@@ -70,7 +70,5 @@ def usage_summary(events: Iterable[UsageEvent]) -> dict:
         "output_tokens": output_tokens,
         "total_tokens": input_tokens + output_tokens,
         "model_ids": sorted(model_ids),
-        "stages": [
-            {"stage": stage, **values} for stage, values in sorted(stages.items())
-        ],
+        "stages": [{"stage": stage, **values} for stage, values in sorted(stages.items())],
     }

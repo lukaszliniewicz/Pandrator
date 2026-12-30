@@ -209,8 +209,7 @@ PRESENTATIONS: dict[str, ComponentPresentation] = {
                 license_name="NVIDIA Open Model License",
                 license_url="https://huggingface.co/nvidia/magpie_tts_multilingual_357m",
                 usage_note=(
-                    "Review NVIDIA's model terms and the model card before "
-                    "commercial distribution."
+                    "Review NVIDIA's model terms and the model card before commercial distribution."
                 ),
                 capabilities=("prebuilt_voices", "multilingual"),
                 estimated_download_bytes=1_562_142_912,
@@ -312,17 +311,13 @@ PRESENTATIONS: dict[str, ComponentPresentation] = {
         estimated_download_bytes=1 * GiB,
         estimated_installed_bytes=1 * GiB,
         size_note=(
-            "The program that runs the models, without any model. Every model "
-            "states its own size."
+            "The program that runs the models, without any model. Every model states its own size."
         ),
     ),
     "kokoro": ComponentPresentation(
         section=ComponentSection.TEXT_TO_SPEECH,
         order=10,
-        summary=(
-            "Fast, lightweight local speech with a generous built-in voice "
-            "catalogue."
-        ),
+        summary=("Fast, lightweight local speech with a generous built-in voice catalogue."),
         guidance=(
             "For a new installation, choose the Kokoro package of audio.cpp "
             "instead: the same voices in a much smaller download, on more "
@@ -369,8 +364,7 @@ PRESENTATIONS: dict[str, ComponentPresentation] = {
         section=ComponentSection.TEXT_TO_SPEECH,
         order=20,
         summary=(
-            "Flexible local speech with both reference-audio cloning and "
-            "named built-in speakers."
+            "Flexible local speech with both reference-audio cloning and named built-in speakers."
         ),
         guidance=(
             "Choose which family is prepared when the service starts. The "
@@ -470,10 +464,7 @@ PRESENTATIONS: dict[str, ComponentPresentation] = {
     "xtts": ComponentPresentation(
         section=ComponentSection.TEXT_TO_SPEECH,
         order=30,
-        summary=(
-            "Mature multilingual speech generation from short reference "
-            "recordings."
-        ),
+        summary=("Mature multilingual speech generation from short reference recordings."),
         guidance=(
             "Choose XTTS when cross-language voice cloning is the priority. "
             "CUDA is considerably faster; CPU mode remains available."
@@ -518,10 +509,7 @@ PRESENTATIONS: dict[str, ComponentPresentation] = {
     "voxcpm": ComponentPresentation(
         section=ComponentSection.TEXT_TO_SPEECH,
         order=40,
-        summary=(
-            "High-fidelity multilingual speech conditioned by an uploaded "
-            "reference voice."
-        ),
+        summary=("High-fidelity multilingual speech conditioned by an uploaded reference voice."),
         guidance=(
             "A comparatively large model. CUDA is strongly recommended for "
             "normal use; CPU mode is available for compatibility and testing "
@@ -676,10 +664,7 @@ PRESENTATIONS: dict[str, ComponentPresentation] = {
     "silero": ComponentPresentation(
         section=ComponentSection.TEXT_TO_SPEECH,
         order=70,
-        summary=(
-            "Fast, CPU-friendly speech with modern East European and regional "
-            "voices."
-        ),
+        summary=("Fast, CPU-friendly speech with modern East European and regional voices."),
         guidance=(
             "A strong lightweight choice for CPU systems. Pandrator exposes "
             "verified official voice packs; some packs have non-commercial terms."
@@ -721,13 +706,9 @@ PRESENTATIONS: dict[str, ComponentPresentation] = {
     "chatterbox": ComponentPresentation(
         section=ComponentSection.TEXT_TO_SPEECH,
         order=80,
-        summary=(
-            "Expressive, cross-language speech generated from a reference "
-            "recording."
-        ),
+        summary=("Expressive, cross-language speech generated from a reference recording."),
         guidance=(
-            "CUDA is recommended for interactive generation. CPU works but is "
-            "substantially slower."
+            "CUDA is recommended for interactive generation. CPU works but is substantially slower."
         ),
         languages=(
             "Arabic",
@@ -993,9 +974,7 @@ def _audio_cpp_models() -> tuple[ComponentModel, ...]:
     data = inventory()
     packages = {item["id"]: item for item in data["packages"]}
     existing = {item.id: item for item in PRESENTATIONS["audio_cpp"].models}
-    metadata_path = (
-        Path(__file__).resolve().parents[1] / "audio_cpp_model_metadata.json"
-    )
+    metadata_path = Path(__file__).resolve().parents[1] / "audio_cpp_model_metadata.json"
     projection = json.loads(metadata_path.read_text(encoding="utf-8"))
     if projection.get("schema_version") != 1:
         raise RuntimeError("Unsupported generated audio.cpp metadata schema.")
@@ -1012,22 +991,16 @@ def _audio_cpp_models() -> tuple[ComponentModel, ...]:
             continue
         info = projected_models.get(model_id)
         if not isinstance(info, dict) or info.get("id") != model_id:
-            raise RuntimeError(
-                f"Generated audio.cpp metadata is missing model {model_id!r}."
-            )
+            raise RuntimeError(f"Generated audio.cpp metadata is missing model {model_id!r}.")
         raw = packages.get(model_id)
         if raw is None:
-            raise RuntimeError(
-                f"Manager inventory is missing installable model {model_id!r}."
-            )
-        size = sum(
-            item.get("size") or 0
-            for item in raw.get("weight_manifest", {}).get("files", [])
-        ) or None
+            raise RuntimeError(f"Manager inventory is missing installable model {model_id!r}.")
+        size = (
+            sum(item.get("size") or 0 for item in raw.get("weight_manifest", {}).get("files", []))
+            or None
+        )
         if info.get("estimated_download_bytes") != size:
-            raise RuntimeError(
-                f"Generated audio.cpp metadata has a stale size for {model_id!r}."
-            )
+            raise RuntimeError(f"Generated audio.cpp metadata has a stale size for {model_id!r}.")
         old = existing.get(model_id)
         label = info.get("label") or (old.label if old else package.label or model_id)
         description = info.get("description", "")
@@ -1048,9 +1021,7 @@ def _audio_cpp_models() -> tuple[ComponentModel, ...]:
                 ),
                 model_info=info,
                 estimated_download_bytes=size,
-                size_provenance=(
-                    SizeProvenance.PUBLISHED if size else SizeProvenance.UNKNOWN
-                ),
+                size_provenance=(SizeProvenance.PUBLISHED if size else SizeProvenance.UNKNOWN),
                 capabilities=tuple(info.get("capabilities", [])),
             )
         )

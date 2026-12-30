@@ -80,9 +80,7 @@ _DISPLAY_FIELDS = frozenset(
         "compute_backend",
     }
 )
-_TRANSPORT_FIELDS = frozenset(
-    {"input_contract", "provider_wire_mapping", "audio_consumption"}
-)
+_TRANSPORT_FIELDS = frozenset({"input_contract", "provider_wire_mapping", "audio_consumption"})
 _RESOLUTION_FIELDS = frozenset({"action", "candidate_id", "text", "note"})
 _SEGMENT_FIELDS = frozenset({"id", "start_ms", "end_ms", "text", "speaker", "words"})
 _WORD_FIELDS = frozenset({"text", "start_ms", "end_ms", "speaker", "confidence"})
@@ -274,9 +272,7 @@ def _project_candidate(value: Any, *, strict: bool) -> dict[str, Any]:
             if type(candidate[key]) is not list:
                 raise _invalid()
             if key == "segments":
-                candidate[key] = [
-                    _project_segment(item, strict=strict) for item in candidate[key]
-                ]
+                candidate[key] = [_project_segment(item, strict=strict) for item in candidate[key]]
             else:
                 candidate[key] = [_project_word(item, strict=strict) for item in candidate[key]]
     if "transport" in candidate:
@@ -310,7 +306,9 @@ def _project_resolution(value: Any, *, strict: bool) -> dict[str, Any]:
     return result
 
 
-def _validate_resolution(status: str, resolution: Mapping[str, Any], candidates: list[dict[str, Any]]) -> None:
+def _validate_resolution(
+    status: str, resolution: Mapping[str, Any], candidates: list[dict[str, Any]]
+) -> None:
     if not resolution:
         if status not in {"completed", "failed"}:
             raise _invalid()
@@ -364,11 +362,18 @@ def sanitize_evidence(row: Mapping[str, Any]) -> dict[str, Any]:
         if type(result[key]) is not int:
             raise _invalid()
     if not (
-        0 <= result["clip_start_ms"] <= result["start_ms"] < result["end_ms"]
+        0
+        <= result["clip_start_ms"]
+        <= result["start_ms"]
+        < result["end_ms"]
         <= result["clip_end_ms"]
     ):
         raise _invalid()
-    if type(result["reason"]) is not str or not result["reason"].strip() or len(result["reason"]) > 4000:
+    if (
+        type(result["reason"]) is not str
+        or not result["reason"].strip()
+        or len(result["reason"]) > 4000
+    ):
         raise _invalid()
     routes = result["routes_json"]
     if (
@@ -473,9 +478,7 @@ def validate_evidence_graph(rows: Mapping[str, list[dict[str, Any]]]) -> None:
         if row.get("is_current") is True:
             asset = assets.get(row["source_asset_id"])
             if asset is not None:
-                attached_artifacts.setdefault(row["session_id"], set()).add(
-                    asset["artifact_id"]
-                )
+                attached_artifacts.setdefault(row["session_id"], set()).add(asset["artifact_id"])
 
     def accessible(artifact: Mapping[str, Any], session_id: str) -> bool:
         if artifact.get("state") == "deleted":
@@ -516,11 +519,14 @@ def validate_evidence_graph(rows: Mapping[str, list[dict[str, Any]]]) -> None:
             if item is None or item["session_id"] != artifact.get("session_id"):
                 raise _invalid()
             if artifact["role"] == "subtitle_evidence_audio":
-                if any(
-                    item[key] == artifact["id"]
-                    for item in evidence_by_id.values()
-                    for key in ("clip_artifact_id",)
-                ) is False:
+                if (
+                    any(
+                        item[key] == artifact["id"]
+                        for item in evidence_by_id.values()
+                        for key in ("clip_artifact_id",)
+                    )
+                    is False
+                ):
                     raise _invalid()
             if artifact["role"] == "subtitle_evidence_transcript":
                 if not any(
@@ -544,8 +550,7 @@ def validate_evidence_graph(rows: Mapping[str, list[dict[str, Any]]]) -> None:
             or document["session_id"] != item["session_id"]
             or source is None
             or not accessible(source, item["session_id"])
-            or (source.get("metadata_json") or {}).get("revision_id")
-            != item["source_revision_id"]
+            or (source.get("metadata_json") or {}).get("revision_id") != item["source_revision_id"]
         ):
             raise _invalid()
         if item["source_segment_id"] is not None:
@@ -563,8 +568,7 @@ def validate_evidence_graph(rows: Mapping[str, list[dict[str, Any]]]) -> None:
                 clip is None
                 or clip.get("role") != "subtitle_evidence_audio"
                 or clip.get("session_id") != item["session_id"]
-                or (clip.get("metadata_json") or {}).get("evidence_id")
-                not in (None, item["id"])
+                or (clip.get("metadata_json") or {}).get("evidence_id") not in (None, item["id"])
             ):
                 raise _invalid()
         for candidate in item["candidates_json"]:

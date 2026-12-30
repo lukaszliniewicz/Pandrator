@@ -36,9 +36,9 @@ class WebSessionForkTests(unittest.TestCase):
             bootstrap_tokens=bootstrap,
         )
         self.client = self.app.test_client()
-        csrf = self.client.post(
-            "/api/v1/auth/bootstrap", json={"token": token}
-        ).get_json()["csrf_token"]
+        csrf = self.client.post("/api/v1/auth/bootstrap", json={"token": token}).get_json()[
+            "csrf_token"
+        ]
         self.headers = {"X-CSRF-Token": csrf}
         response = self.client.post(
             "/api/v1/sessions",
@@ -123,9 +123,7 @@ class WebSessionForkTests(unittest.TestCase):
                 session_id=self.record["id"],
                 status="succeeded",
             )
-            ownership = job_creation_ownership(
-                session, session_id=self.record["id"]
-            )
+            ownership = job_creation_ownership(session, session_id=self.record["id"])
             job.workspace_id = ownership.workspace_id
             job.project_id = ownership.project_id
             session.add(job)
@@ -165,9 +163,7 @@ class WebSessionForkTests(unittest.TestCase):
         return artifact
 
     def test_translation_fork_copies_the_checkpoint_path_but_not_later_work(self):
-        current = self.client.get(
-            f"/api/v1/sessions/{self.record['id']}"
-        ).get_json()
+        current = self.client.get(f"/api/v1/sessions/{self.record['id']}").get_json()
         mode_update = self.client.patch(
             f"/api/v1/sessions/{self.record['id']}",
             json={"interface_mode": "advanced"},
@@ -222,9 +218,7 @@ class WebSessionForkTests(unittest.TestCase):
                 cloned_translation.metadata_json["forked_from_artifact_id"],
             )
 
-            self.assertTrue(
-                self.paths.managed_path(cloned_translation.relative_path).is_file()
-            )
+            self.assertTrue(self.paths.managed_path(cloned_translation.relative_path).is_file())
             documents = list(
                 session.scalars(
                     select(Document)
@@ -242,9 +236,7 @@ class WebSessionForkTests(unittest.TestCase):
             )
             self.assertEqual(
                 "translation",
-                session.get(OutcomePlan, forked["id"]).value_json["inputs"][
-                    "generation"
-                ],
+                session.get(OutcomePlan, forked["id"]).value_json["inputs"]["generation"],
             )
             original_source = session.scalar(
                 select(SessionSource).where(
@@ -256,16 +248,10 @@ class WebSessionForkTests(unittest.TestCase):
                 select(SessionSource).where(SessionSource.session_id == forked["id"])
             )
             self.assertNotEqual(original_source.id, fork_source.id)
-            self.assertEqual(
-                original_source.source_asset_id, fork_source.source_asset_id
-            )
-            self.assertIsNone(
-                session.scalar(select(Job).where(Job.session_id == forked["id"]))
-            )
+            self.assertEqual(original_source.source_asset_id, fork_source.source_asset_id)
+            self.assertIsNone(session.scalar(select(Job).where(Job.session_id == forked["id"])))
 
-        workflow = self.client.get(
-            f"/api/v1/sessions/{forked['id']}/workflow"
-        ).get_json()
+        workflow = self.client.get(f"/api/v1/sessions/{forked['id']}/workflow").get_json()
         stages = {item["key"]: item for item in workflow["stages"]}
         self.assertEqual(
             forked["checkpoint_artifact_id"],
@@ -343,9 +329,7 @@ class WebSessionForkTests(unittest.TestCase):
                 session.get(ArtifactEdge, (child_correction.id, child_translation.id))
             )
 
-        workflow = self.client.get(
-            f"/api/v1/sessions/{forked['id']}/workflow"
-        ).get_json()
+        workflow = self.client.get(f"/api/v1/sessions/{forked['id']}/workflow").get_json()
         stages = {item["key"]: item for item in workflow["stages"]}
         self.assertEqual("completed", stages["translate"]["status"])
         self.assertEqual("ready", stages["generate_audio"]["status"])
@@ -389,7 +373,6 @@ class WebSessionForkTests(unittest.TestCase):
         self.assertEqual(422, response.status_code, response.get_json())
         self.assertEqual("validation_error", response.get_json()["error"]["code"])
 
-
     def test_fork_copies_attribution_only_from_the_revision_it_reads(self):
         with self.database.session() as session:
             translation_artifact = session.get(Artifact, self.translation.id)
@@ -421,12 +404,8 @@ class WebSessionForkTests(unittest.TestCase):
         )
         self.assertEqual(201, response.status_code, response.get_json())
         with self.database.session() as session:
-            copied = session.get(
-                Artifact, response.get_json()["checkpoint_artifact_id"]
-            )
-            copied_revision = session.get(
-                DocumentRevision, copied.metadata_json["revision_id"]
-            )
+            copied = session.get(Artifact, response.get_json()["checkpoint_artifact_id"])
+            copied_revision = session.get(DocumentRevision, copied.metadata_json["revision_id"])
             self.assertIsNone(copied_revision.attribution_json)
 
 

@@ -26,9 +26,9 @@ _CONTROL = {"ins", "em", "pace", "cadence", "emphasis", "event"}
 
 def _lexical_tokens(text: str) -> list[tuple[str, int, int]]:
     """Use Unicode word boundaries while excluding punctuation-only spans."""
-    boundaries = [match.start() for match in regex.finditer(
-        r"\b", text, flags=regex.WORD | regex.VERSION1
-    )]
+    boundaries = [
+        match.start() for match in regex.finditer(r"\b", text, flags=regex.WORD | regex.VERSION1)
+    ]
     return [
         (text[start:end], start, end)
         for start, end in zip(boundaries, boundaries[1:], strict=False)
@@ -91,8 +91,12 @@ def split_sound_markup(xml: str) -> tuple[str, tuple[SoundMarker, ...]]:
             child = element[index]
             if child.tag == "sound":
                 if set(child.attrib) != _ATTRIBUTES or len(child) or child.text:
-                    raise ValueError("A sound marker requires only cue, variant and placement attributes.")
-                cue, variant, placement = (child.attrib[key] for key in ("cue", "variant", "placement"))
+                    raise ValueError(
+                        "A sound marker requires only cue, variant and placement attributes."
+                    )
+                cue, variant, placement = (
+                    child.attrib[key] for key in ("cue", "variant", "placement")
+                )
                 if not _uuid(cue) or not _uuid(variant) or placement not in _PLACEMENTS:
                     raise ValueError("Sound marker has an invalid UUID or placement.")
                 if cue in seen:
@@ -120,6 +124,7 @@ def split_sound_markup(xml: str) -> tuple[str, tuple[SoundMarker, ...]]:
     if root.tag != "segment":
         raise ValueError("Sound markup requires a segment root.")
     transcript_length = walk(root, 0, 1)
+
     def spoken(element: ET.Element) -> str:
         if element.tag in _CONTROL:
             return ""
@@ -170,9 +175,14 @@ def insert_sound_markers(speech_xml: str, markers: list[SoundMarker]) -> str:
         raise ValueError("A segment supports at most 32 sound markers.")
     # Reverse insertion keeps offsets tied to the original speech document.
     for marker in sorted(markers, key=lambda item: (item.offset, item.cue), reverse=True):
-        element = ET.Element("sound", {
-            "cue": marker.cue, "variant": marker.variant, "placement": marker.placement,
-        })
+        element = ET.Element(
+            "sound",
+            {
+                "cue": marker.cue,
+                "variant": marker.variant,
+                "placement": marker.placement,
+            },
+        )
         if marker.placement == "before" and marker.offset == 0:
             element.tail = root.text
             root.text = None
@@ -183,8 +193,11 @@ def insert_sound_markers(speech_xml: str, markers: list[SoundMarker]) -> str:
             continue
         slots = _text_slots(root)
         slot = next(
-            ((owner, field, start, end) for owner, field, start, end in slots
-             if start < marker.offset <= end),
+            (
+                (owner, field, start, end)
+                for owner, field, start, end in slots
+                if start < marker.offset <= end
+            ),
             None,
         )
         if slot is None:

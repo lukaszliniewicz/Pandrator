@@ -159,8 +159,7 @@ class ComponentActivationTasks(ComponentSourceTasks):
             )
             if (
                 current_slot is not None
-                and getattr(execution.operation, "kind", None)
-                != OperationKind.REPAIR
+                and getattr(execution.operation, "kind", None) != OperationKind.REPAIR
             ):
                 destination = current_slot
             elif needs_own_slot:
@@ -279,7 +278,8 @@ class ComponentActivationTasks(ComponentSourceTasks):
                 roots=(execution.context.layout.root,),
             )
             execution.context.layout.require_within(
-                container / "versions", roots=(container,),
+                container / "versions",
+                roots=(container,),
             )
             pointer = component_pointer(execution.context.layout, definition.id)
             previous = result.get("previous_pointer")
@@ -299,7 +299,5 @@ class ComponentActivationTasks(ComponentSourceTasks):
                     )
                     if definition.id == "audio_cpp":
                         # A later step failed; the models it downloaded are good.
-                        keep_packages(
-                            execution.context.layout, active, digest=_sha256_file
-                        )
+                        keep_packages(execution.context.layout, active, digest=_sha256_file)
                     shutil.rmtree(active)

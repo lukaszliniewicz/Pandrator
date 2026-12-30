@@ -18,10 +18,17 @@ class SpeechSelectionDeliveryInput(ToolInput):
 
     model_config = ConfigDict(extra="forbid", strict=True)
 
-    instruction: str | None = Field(default=None, max_length=1200, json_schema_extra=_hide_signature_default)
-    emotion: str | None = Field(default=None, max_length=80, json_schema_extra=_hide_signature_default)
+    instruction: str | None = Field(
+        default=None, max_length=1200, json_schema_extra=_hide_signature_default
+    )
+    emotion: str | None = Field(
+        default=None, max_length=80, json_schema_extra=_hide_signature_default
+    )
     emotion_intensity: float | None = Field(
-        default=None, ge=0, le=2, allow_inf_nan=False,
+        default=None,
+        ge=0,
+        le=2,
+        allow_inf_nan=False,
         json_schema_extra=_hide_signature_default,
     )
     pace: Literal["", "natural", "slower", "brisk"] | None = Field(
@@ -39,8 +46,15 @@ class SpeechSelectionVocalEventInput(ToolInput):
     model_config = ConfigDict(extra="forbid", strict=True)
 
     kind: Literal[
-        "pause", "laugh", "chuckle", "sigh", "inhale", "exhale",
-        "cough", "gasp", "clear_throat",
+        "pause",
+        "laugh",
+        "chuckle",
+        "sigh",
+        "inhale",
+        "exhale",
+        "cough",
+        "gasp",
+        "clear_throat",
     ]
     position: Literal["before", "after"] = Field(
         default="before", json_schema_extra=_hide_signature_default
@@ -70,7 +84,9 @@ class SpeechSelectionChangeInput(ToolInput):
         default="unchanged", json_schema_extra=_hide_signature_default
     )
     character_id: str | None = Field(
-        default=None, min_length=1, max_length=128,
+        default=None,
+        min_length=1,
+        max_length=128,
         json_schema_extra=_hide_signature_default,
     )
     voice_category: Literal["male", "female", "androgynous", "unspecified"] | None = Field(
@@ -104,9 +120,17 @@ class SpeechSelectionChangeInput(ToolInput):
         if self.end == self.start:
             if self.vocal_event is None:
                 raise ValueError("An empty speech selection requires a vocal_event.")
-            if self.speaker != "unchanged" or {
-                "voice", "character_id", "voice_category", "delivery", "speech_xml",
-            } & self.model_fields_set:
+            if (
+                self.speaker != "unchanged"
+                or {
+                    "voice",
+                    "character_id",
+                    "voice_category",
+                    "delivery",
+                    "speech_xml",
+                }
+                & self.model_fields_set
+            ):
                 raise ValueError(
                     "A cursor selection only supports a vocal_event without speech edits."
                 )

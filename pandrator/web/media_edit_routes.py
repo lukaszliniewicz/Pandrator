@@ -277,9 +277,7 @@ def register_media_edit_routes(app: DomainBlueprints, context: RouteContext) -> 
                 message,
                 status,
             )
-        return error_response(
-            "media_edit_error", "The media-edit operation failed.", 500
-        )
+        return error_response("media_edit_error", "The media-edit operation failed.", 500)
 
     @app.get("/api/v1/sessions/<session_id>/media-edit")
     @require_scope("app.read")
@@ -297,9 +295,7 @@ def register_media_edit_routes(app: DomainBlueprints, context: RouteContext) -> 
     @app.get("/api/v1/sessions/<session_id>/media-edit/cuts")
     @require_scope("app.read")
     def media_edit_cuts(session_id: str):
-        def _query_int(
-            name: str, *, minimum: int | None = None, maximum: int | None = None
-        ):
+        def _query_int(name: str, *, minimum: int | None = None, maximum: int | None = None):
             raw = request.args.get(name)
             if raw is None or raw == "":
                 return None
@@ -366,9 +362,7 @@ def register_media_edit_routes(app: DomainBlueprints, context: RouteContext) -> 
             )
         reservation_id = None
         try:
-            payload = MediaEditBoundaryRequest.model_validate(
-                request.get_json(silent=True) or {}
-            )
+            payload = MediaEditBoundaryRequest.model_validate(request.get_json(silent=True) or {})
             reservation_id, replay, key_error = _begin_detached_reservation(
                 "refineMediaEditBoundary",
                 {
@@ -395,9 +389,7 @@ def register_media_edit_routes(app: DomainBlueprints, context: RouteContext) -> 
                 result,
                 status_code,
                 resource_kind="media_edit_revision",
-                resource_id=str(
-                    (result.get("current_revision") or {}).get("revision_id") or ""
-                )
+                resource_id=str((result.get("current_revision") or {}).get("revision_id") or "")
                 or None,
             )
             response = jsonify(result)
@@ -427,9 +419,7 @@ def register_media_edit_routes(app: DomainBlueprints, context: RouteContext) -> 
     def media_edit_prepare(session_id: str):
         reservation_id = None
         try:
-            payload = MediaEditPrepareRequest.model_validate(
-                request.get_json(silent=True) or {}
-            )
+            payload = MediaEditPrepareRequest.model_validate(request.get_json(silent=True) or {})
             reservation_id, replay, key_error = _begin_detached_reservation(
                 "prepareMediaEdit",
                 {
@@ -455,8 +445,7 @@ def register_media_edit_routes(app: DomainBlueprints, context: RouteContext) -> 
                 result,
                 status_code,
                 resource_kind="media_edit_plan",
-                resource_id=str((result.get("plan") or {}).get("plan_id") or "")
-                or None,
+                resource_id=str((result.get("plan") or {}).get("plan_id") or "") or None,
             )
             response = jsonify(result)
             response.status_code = status_code
@@ -502,9 +491,7 @@ def register_media_edit_routes(app: DomainBlueprints, context: RouteContext) -> 
             )
         reservation_id = None
         try:
-            payload = MediaEditUpdateRequest.model_validate(
-                request.get_json(silent=True) or {}
-            )
+            payload = MediaEditUpdateRequest.model_validate(request.get_json(silent=True) or {})
             reservation_id, replay, key_error = _begin_detached_reservation(
                 "updateMediaEdit",
                 {
@@ -527,8 +514,7 @@ def register_media_edit_routes(app: DomainBlueprints, context: RouteContext) -> 
                 result,
                 200,
                 resource_kind="media_edit_revision",
-                resource_id=str((result.get("plan") or {}).get("revision_id") or "")
-                or None,
+                resource_id=str((result.get("plan") or {}).get("revision_id") or "") or None,
             )
             response = jsonify(result)
             response.headers["ETag"] = f'"{result["plan"]["revision"]}"'
@@ -556,9 +542,7 @@ def register_media_edit_routes(app: DomainBlueprints, context: RouteContext) -> 
     @require_scope("app.run")
     def media_edit_propose(session_id: str):
         try:
-            payload = MediaEditProposeRequest.model_validate(
-                request.get_json(silent=True) or {}
-            )
+            payload = MediaEditProposeRequest.model_validate(request.get_json(silent=True) or {})
             key, key_error = _mutation_key()
             if key_error is not None:
                 return key_error
@@ -635,9 +619,7 @@ def register_media_edit_routes(app: DomainBlueprints, context: RouteContext) -> 
     @require_scope("app.run")
     def media_edit_render(session_id: str):
         try:
-            payload = MediaEditRenderRequest.model_validate(
-                request.get_json(silent=True) or {}
-            )
+            payload = MediaEditRenderRequest.model_validate(request.get_json(silent=True) or {})
             key, key_error = _mutation_key()
             if key_error is not None:
                 return key_error
@@ -657,9 +639,7 @@ def register_media_edit_routes(app: DomainBlueprints, context: RouteContext) -> 
                         return replay
                 plan = _active_revision(session_id, payload.revision)
                 if not bool(plan.get("reviewed")):
-                    raise ValueError(
-                        "The media-edit revision must be reviewed before rendering."
-                    )
+                    raise ValueError("The media-edit revision must be reviewed before rendering.")
                 media_edit.validate_render_word_coverage(plan)
                 settings, settings_hash = _settings_snapshot(session_id, "output")
                 subtitle_settings, _ = _settings_snapshot(session_id, "subtitles")
@@ -683,9 +663,8 @@ def register_media_edit_routes(app: DomainBlueprints, context: RouteContext) -> 
                     "media_edit.render",
                     job_payload,
                     session_id=session_id,
-                    resource_keys=[f"session:{session_id}"] + (
-                        [] if payload.subtitles_only else ["service:ffmpeg"]
-                    ),
+                    resource_keys=[f"session:{session_id}"]
+                    + ([] if payload.subtitles_only else ["service:ffmpeg"]),
                 )
                 result = _safe_job_payload(job)
                 if reservation is not None:

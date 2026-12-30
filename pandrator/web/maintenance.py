@@ -57,10 +57,42 @@ def apply_retention(database: Database, paths: DataPaths, days: int) -> dict[str
     days = max(RETENTION_DAYS.start, min(RETENTION_DAYS.stop - 1, int(days)))
     cutoff = utcnow() - timedelta(days=days)
     with database.session() as session:
-        events = cast(CursorResult[Any], session.execute(delete(JobEvent).where(JobEvent.created_at < cutoff))).rowcount or 0
-        app_history = cast(CursorResult[Any], session.execute(delete(AppSettingHistory).where(AppSettingHistory.created_at < cutoff))).rowcount or 0
-        workspace_history = cast(CursorResult[Any], session.execute(delete(WorkspaceSettingHistory).where(WorkspaceSettingHistory.created_at < cutoff))).rowcount or 0
-        session_history = cast(CursorResult[Any], session.execute(delete(SessionSettingHistory).where(SessionSettingHistory.created_at < cutoff))).rowcount or 0
+        events = (
+            cast(
+                CursorResult[Any],
+                session.execute(delete(JobEvent).where(JobEvent.created_at < cutoff)),
+            ).rowcount
+            or 0
+        )
+        app_history = (
+            cast(
+                CursorResult[Any],
+                session.execute(
+                    delete(AppSettingHistory).where(AppSettingHistory.created_at < cutoff)
+                ),
+            ).rowcount
+            or 0
+        )
+        workspace_history = (
+            cast(
+                CursorResult[Any],
+                session.execute(
+                    delete(WorkspaceSettingHistory).where(
+                        WorkspaceSettingHistory.created_at < cutoff
+                    )
+                ),
+            ).rowcount
+            or 0
+        )
+        session_history = (
+            cast(
+                CursorResult[Any],
+                session.execute(
+                    delete(SessionSettingHistory).where(SessionSettingHistory.created_at < cutoff)
+                ),
+            ).rowcount
+            or 0
+        )
     files = 0
     cutoff_timestamp = cutoff.timestamp()
     for root in (paths.temporary, paths.logs):
@@ -68,13 +100,23 @@ def apply_retention(database: Database, paths: DataPaths, days: int) -> dict[str
         for candidate in root.rglob("*") if root.is_dir() else ():
             try:
                 resolved = candidate.resolve()
-                if not resolved.is_relative_to(resolved_root) or not candidate.is_file() or candidate.stat().st_mtime >= cutoff_timestamp:
+                if (
+                    not resolved.is_relative_to(resolved_root)
+                    or not candidate.is_file()
+                    or candidate.stat().st_mtime >= cutoff_timestamp
+                ):
                     continue
                 candidate.unlink()
                 files += 1
             except OSError:
                 continue
-    return {"job_events": events, "app_setting_history": app_history, "workspace_setting_history": workspace_history, "session_setting_history": session_history, "files": files}
+    return {
+        "job_events": events,
+        "app_setting_history": app_history,
+        "workspace_setting_history": workspace_history,
+        "session_setting_history": session_history,
+        "files": files,
+    }
 
 
 def forget_deleted_text(database: Database, paths: DataPaths, days: int) -> dict[str, int]:

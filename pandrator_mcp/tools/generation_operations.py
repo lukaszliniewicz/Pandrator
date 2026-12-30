@@ -176,9 +176,7 @@ def _operation_summary(value: object, requested_id: str) -> dict[str, Any]:
         "synthesis_work_id": _bounded_text(payload.get("synthesis_work_id"), 120),
         "generation_run_id": _bounded_text(payload.get("generation_run_id"), 80),
         # Null until the operation ends; an older application never sends it.
-        "result_generation_run_id": _bounded_text(
-            payload.get("result_generation_run_id"), 80
-        ),
+        "result_generation_run_id": _bounded_text(payload.get("result_generation_run_id"), 80),
         "timing_repair": _timing_repair_summary(payload.get("timing_repair")),
         "work": current_work,
         "preparation_error": _error_summary(payload.get("preparation_error")),
@@ -279,9 +277,7 @@ def get_generation_operation(
         # timeout, even with no wait. A hung later poll must not outlive the
         # wait this call promised, so it is bounded by the budget that is still
         # left (at least 1 second, the smallest timeout the client accepts).
-        remaining_seconds = (
-            None if summary is None else max(1.0, deadline - time.monotonic())
-        )
+        remaining_seconds = None if summary is None else max(1.0, deadline - time.monotonic())
         try:
             payload = application.get_generation_operation(
                 arguments.resolved_operation_id,

@@ -20,9 +20,7 @@ def api(tmp_path):
     token = bootstrap.issue()
     app = create_app(data_root=str(tmp_path), testing=True, bootstrap_tokens=bootstrap)
     client = app.test_client()
-    csrf = client.post("/api/v1/auth/bootstrap", json={"token": token}).get_json()[
-        "csrf_token"
-    ]
+    csrf = client.post("/api/v1/auth/bootstrap", json={"token": token}).get_json()["csrf_token"]
 
     def call(method, path, body=None, revision=None):
         headers = {"X-CSRF-Token": csrf}
@@ -37,9 +35,7 @@ def api(tmp_path):
 
 
 def project(api, kind="audiobook"):
-    status, created = api(
-        "POST", "/api/v1/sessions", {"name": str(uuid4()), "workflow_kind": kind}
-    )
+    status, created = api("POST", "/api/v1/sessions", {"name": str(uuid4()), "workflow_kind": kind})
     assert status == 201, created
     return created["id"]
 

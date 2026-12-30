@@ -56,9 +56,7 @@ def test_audit_failure_has_same_request_correlation(error_app, caplog):
         "record",
         side_effect=RuntimeError("Injected audit failure"),
     ):
-        response = client.get(
-            "/api/v1/health", headers={"X-Request-ID": "audit-correlation-001"}
-        )
+        response = client.get("/api/v1/health", headers={"X-Request-ID": "audit-correlation-001"})
     assert response.status_code == 200
     assert "Audit projection failed" in caplog.text
     assert "request_id=audit-correlation-001 method=GET route=/api/v1/health" in caplog.text

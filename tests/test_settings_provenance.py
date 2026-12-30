@@ -65,9 +65,7 @@ def test_run_override_wins_and_reaches_the_effective_value():
         effective={"audio_mode": "mixed"},
     )
 
-    fields = settings_provenance(
-        snapshot, ["audio_mode"], {"audio_mode": "dubbing_only"}
-    )
+    fields = settings_provenance(snapshot, ["audio_mode"], {"audio_mode": "dubbing_only"})
 
     assert fields["audio_mode"] == {
         "effective": "dubbing_only",
@@ -160,9 +158,7 @@ def test_service_and_provider_layers_sit_between_global_and_the_session():
     snapshot["service"] = {"service": "vertex_ai"}
     snapshot["provider"] = {"voice": "Algenib"}
 
-    assert settings_provenance(snapshot, ["service"])["service"]["origin"] == (
-        "session_override"
-    )
+    assert settings_provenance(snapshot, ["service"])["service"]["origin"] == ("session_override")
     without_override = {
         **snapshot,
         "override": {},

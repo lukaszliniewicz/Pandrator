@@ -92,7 +92,10 @@ ITEM_RULES: dict[str, tuple[str, frozenset[str]]] = {
     ),
     "/source-cleaning-dispatch-runs/<run_id>": ("source_dispatch_run", frozenset({"GET"})),
     "/source-cleaning-dispatch-runs/<run_id>/claim": ("source_dispatch_run", frozenset({"POST"})),
-    "/source-cleaning-dispatch-runs/<run_id>/terminate": ("source_dispatch_run", frozenset({"POST"})),
+    "/source-cleaning-dispatch-runs/<run_id>/terminate": (
+        "source_dispatch_run",
+        frozenset({"POST"}),
+    ),
     "/source-cleaning-dispatch-batches/<batch_id>/renew": (
         "source_dispatch_batch",
         frozenset({"POST"}),

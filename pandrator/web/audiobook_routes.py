@@ -69,9 +69,7 @@ def register_audiobook_routes(app, context) -> None:
 
     def failure(error):
         if isinstance(error, KeyError):
-            return not_found_response(
-                error, "Audiobook project not found.", guards.error_response
-            )
+            return not_found_response(error, "Audiobook project not found.", guards.error_response)
         if isinstance(error, RevisionConflict):
             return guards.error_response("revision_conflict", str(error), 409)
         if isinstance(error, (IdempotencyConflict, IdempotencyInProgress)):

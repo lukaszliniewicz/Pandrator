@@ -28,9 +28,7 @@ def parse_source_url(raw_url: str) -> ParseResult:
     try:
         _port = parsed.port
     except ValueError as error:
-        raise ValueError(
-            "Source URL must use a numeric port between 1 and 65535."
-        ) from error
+        raise ValueError("Source URL must use a numeric port between 1 and 65535.") from error
     return parsed
 
 

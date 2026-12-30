@@ -78,9 +78,9 @@ class SourceCleaningDispatchWebTests(unittest.TestCase):
         )
         self.client = self.app.test_client()
         token = bootstrap.issue()
-        self.csrf = self.client.post(
-            "/api/v1/auth/bootstrap", json={"token": token}
-        ).get_json()["csrf_token"]
+        self.csrf = self.client.post("/api/v1/auth/bootstrap", json={"token": token}).get_json()[
+            "csrf_token"
+        ]
         self.extension = self.app.extensions["pandrator"]
 
     def tearDown(self):
@@ -270,12 +270,8 @@ class SourceCleaningDispatchWebTests(unittest.TestCase):
             self.extension["source_cleaning_dispatch"].prepare_run(
                 inherited["run_id"], lambda *_args: None, Event()
             )
-        self.assertEqual(
-            "rows", extract.call_args.kwargs["epub_table_mode"]
-        )
-        self.assertEqual(
-            "descriptions", extract.call_args.kwargs["epub_image_mode"]
-        )
+        self.assertEqual("rows", extract.call_args.kwargs["epub_table_mode"])
+        self.assertEqual("descriptions", extract.call_args.kwargs["epub_image_mode"])
 
     def test_legacy_epub_dispatch_run_defaults_to_rows_and_skip(self):
         session_id, source_id = self._source()
@@ -477,9 +473,7 @@ class SourceCleaningDispatchWebTests(unittest.TestCase):
                 headers=self._headers(f"source-cleaning-claim-{ordinal}"),
             )
             self.assertEqual(200, replayed_claim.status_code)
-            self.assertEqual(
-                claimed["lease_token"], replayed_claim.get_json()["lease_token"]
-            )
+            self.assertEqual(claimed["lease_token"], replayed_claim.get_json()["lease_token"])
             self.assertEqual("completed", replayed_claim.get_json()["batch_status"])
 
         assert final is not None
@@ -490,9 +484,9 @@ class SourceCleaningDispatchWebTests(unittest.TestCase):
             artifact = session.get(Artifact, final["result_artifact_id"])
             self.assertIsNotNone(artifact)
             assert artifact is not None
-            output = Path(
-                self.extension["paths"].managed_path(artifact.relative_path)
-            ).read_text(encoding="utf-8")
+            output = Path(self.extension["paths"].managed_path(artifact.relative_path)).read_text(
+                encoding="utf-8"
+            )
         self.assertIn("[[Chapter]]Chapter One", output)
         self.assertIn("The narrative begins here.", output)
         self.assertNotIn("Table of Contents", output)
@@ -504,13 +498,17 @@ class SourceCleaningDispatchWebTests(unittest.TestCase):
         chapters = [
             f"<h1>Chapter {number}</h1><p>Morning {number} came slowly over the old harbour.</p>"
             f"{middle}<p>Evening {number} found the same people on the same quay.</p>"
-            for number, middle in enumerate((f"<p>{legal}</p>", f"<p>{advert}</p>", f"<p>{legal}</p>"), 1)
+            for number, middle in enumerate(
+                (f"<p>{legal}</p>", f"<p>{advert}</p>", f"<p>{legal}</p>"), 1
+            )
         ]
         session_id, source_id = self._source(
             [(f"c{number}.xhtml", body) for number, body in enumerate(chapters)]
         )
         with self.extension["database"].session() as session:
-            path = self.extension["paths"].managed_path(session.get(Artifact, source_id).relative_path)
+            path = self.extension["paths"].managed_path(
+                session.get(Artifact, source_id).relative_path
+            )
         extraction = extract_epub_with_diagnostics(str(path))
         self.assertEqual([legal, legal], [entry.text for entry in extraction.left_out])
         source = insert_passages(extraction.text, list(extraction.left_out))[0]
@@ -527,7 +525,11 @@ class SourceCleaningDispatchWebTests(unittest.TestCase):
                 headers=self._headers(f"left-out-claim-{ordinal}"),
             ).get_json()
             operations = [
-                {"op": "delete_blocks", "block_ids": [block["block_id"]], "reason": "An advertisement."}
+                {
+                    "op": "delete_blocks",
+                    "block_ids": [block["block_id"]],
+                    "reason": "An advertisement.",
+                }
                 for block in claimed["batch"]["evidence"]["candidate_blocks"]
                 if claimed["task"]["phase"] == "text_repair" and advert in block["text"]
             ]
@@ -687,9 +689,7 @@ class SourceCleaningDispatchWebTests(unittest.TestCase):
         self.assertEqual(200, response.status_code, response.get_json())
         inspected = response.get_json()
         self.assertEqual(["distant-defect"], inspected["promoted_block_ids"])
-        self.assertEqual(
-            "distant-defect", inspected["observation"][0]["block_id"]
-        )
+        self.assertEqual("distant-defect", inspected["observation"][0]["block_id"])
         replay = self.client.post(
             f"/api/v1/source-cleaning-dispatch-batches/{claim['batch_id']}/inspect",
             json={
@@ -728,9 +728,7 @@ class SourceCleaningDispatchWebTests(unittest.TestCase):
                 )
             ],
         )
-        document.attributes["epub_source_inspection_document"] = (
-            source_document.to_dict()
-        )
+        document.attributes["epub_source_inspection_document"] = source_document.to_dict()
         with (
             patch(
                 "pandrator.web.source_cleaning_dispatch.extract_epub_with_diagnostics",
@@ -757,9 +755,7 @@ class SourceCleaningDispatchWebTests(unittest.TestCase):
             headers=self._headers("source-cleaning-raw-inspect-claim"),
         ).get_json()
         self.assertIn("source", claim["task"]["inspection"]["views"])
-        self.assertTrue(
-            claim["batch"]["capabilities"]["raw_source_inspection_available"]
-        )
+        self.assertTrue(claim["batch"]["capabilities"]["raw_source_inspection_available"])
 
         response = self.client.post(
             f"/api/v1/source-cleaning-dispatch-batches/{claim['batch_id']}/inspect",
@@ -995,8 +991,13 @@ class SourceCleaningDispatchWebTests(unittest.TestCase):
             filename="book.epub",
             blocks=[
                 SourceBlock(
-                    block_id=f"b{number}", text=text, line_start=number, line_end=number,
-                    source_index=number, href="text.xhtml", tag="p",
+                    block_id=f"b{number}",
+                    text=text,
+                    line_start=number,
+                    line_end=number,
+                    source_index=number,
+                    href="text.xhtml",
+                    tag="p",
                 )
                 for number, text in enumerate(["The bell rang again."] * 10 + ["Silence."], start=1)
             ],
@@ -1050,7 +1051,8 @@ class SourceCleaningDispatchWebTests(unittest.TestCase):
         for number in range(5):
             batch = claim(f"source-cleaning-candidate-claim-{number}")
             candidates = [
-                item for item in batch["batch"]["proposals"]
+                item
+                for item in batch["batch"]["proposals"]
                 if item["operation"]["op"] == "delete_blocks"
             ]
             if candidates:
@@ -1100,9 +1102,7 @@ class SourceCleaningDispatchWebTests(unittest.TestCase):
             instructions="Preserve the author's voice.",
             evidence_limit=500,
         )
-        chapter_packet = next(
-            packet for packet in packets if packet["phase"] == "chapter_marking"
-        )
+        chapter_packet = next(packet for packet in packets if packet["phase"] == "chapter_marking")
 
         self.assertEqual([], chapter_packet["proposals"])
         self.assertIn("title", chapter_packet["valid_block_ids"])
@@ -1157,9 +1157,7 @@ class SourceCleaningDispatchWebTests(unittest.TestCase):
             instructions="Preserve the author's voice.",
             evidence_limit=500,
         )
-        chapter_packet = next(
-            packet for packet in packets if packet["phase"] == "chapter_marking"
-        )
+        chapter_packet = next(packet for packet in packets if packet["phase"] == "chapter_marking")
 
         self.assertEqual(
             ["chapter"],
@@ -1167,10 +1165,7 @@ class SourceCleaningDispatchWebTests(unittest.TestCase):
         )
         self.assertEqual(
             {"decorative-title-fragment", "chapter"},
-            {
-                item["block_id"]
-                for item in chapter_packet["evidence"]["heading_candidates"]
-            },
+            {item["block_id"] for item in chapter_packet["evidence"]["heading_candidates"]},
         )
         self.assertIn("decorative-title-fragment", chapter_packet["valid_block_ids"])
 
@@ -1195,9 +1190,7 @@ class SourceCleaningDispatchWebTests(unittest.TestCase):
             headers=self._headers("source-cleaning-detached-create"),
         )
         self.assertEqual(409, response.status_code)
-        self.assertEqual(
-            "source_session_mismatch", response.get_json()["error"]["code"]
-        )
+        self.assertEqual("source_session_mismatch", response.get_json()["error"]["code"])
 
     def test_terminate_cancels_an_open_run_and_refuses_late_submission(self):
         from pandrator.web.session_purge import SessionPurgeService

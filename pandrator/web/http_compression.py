@@ -48,9 +48,7 @@ def compress_file(response: Response, path: Path) -> Response:
     if stat.st_size < SMALLEST_WORTH_IT:
         return response
     tag, _weak = response.get_etag()
-    compressed = Response(
-        _compressed_file(str(path), stat.st_mtime_ns), headers=response.headers
-    )
+    compressed = Response(_compressed_file(str(path), stat.st_mtime_ns), headers=response.headers)
     response.close()
     compressed.headers["Content-Encoding"] = "gzip"
     compressed.content_length = len(compressed.get_data())

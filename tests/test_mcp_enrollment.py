@@ -71,9 +71,7 @@ class McpEnrollmentTests(unittest.TestCase):
                 trusted_hosts=["127.0.0.1"],
                 public_origin="https://127.0.0.1:1",
             )
-            app.extensions["pandrator"]["auth"].initialize_owner(
-                "correct horse battery staple"
-            )
+            app.extensions["pandrator"]["auth"].initialize_owner("correct horse battery staple")
             server = make_server(
                 "127.0.0.1",
                 0,
@@ -208,9 +206,7 @@ class McpEnrollmentTests(unittest.TestCase):
 
 def test_signing_in_again_keeps_the_place_of_the_secret():
     client_id = str(uuid.uuid4())
-    stored = CredentialReference(
-        backend="keyring", reference="my-own-name", audience="application"
-    )
+    stored = CredentialReference(backend="keyring", reference="my-own-name", audience="application")
     profile = TargetProfile(
         name="team",
         mode=TargetMode.EXTERNAL_HTTPS,
@@ -249,9 +245,7 @@ def _start_local_application(
             trusted_hosts=["127.0.0.1"],
             public_origin="https://127.0.0.1:1",
         )
-    app.extensions["pandrator"]["auth"].initialize_owner(
-        "correct horse battery staple"
-    )
+    app.extensions["pandrator"]["auth"].initialize_owner("correct horse battery staple")
     server = make_server(
         "127.0.0.1",
         0,
@@ -396,9 +390,7 @@ def test_documented_remote_setup_runs_in_order_against_a_local_application(tmp_p
                 return_value=resolver,
             ),
         ):
-            code, output, error = _cli(
-                ["doctor", "--target", "team", "--config", str(config)]
-            )
+            code, output, error = _cli(["doctor", "--target", "team", "--config", str(config)])
         assert code == 0, output + error
         assert json.loads(output)["healthy"] is True
 
@@ -430,22 +422,14 @@ def test_documented_remote_setup_runs_in_order_against_a_local_application(tmp_p
             ]
         )
         assert code == 0, error
-        code, _out, error = _cli(
-            [*base, "output-root-set", "team", str(tmp_path / "outputs")]
-        )
+        code, _out, error = _cli([*base, "output-root-set", "team", str(tmp_path / "outputs")])
         assert code == 0, error
         before_replace = TargetStore(config).load(missing_ok=False)[0]
         code, _out, error = _cli([*base, "add", "team", *target, "--replace"])
         assert code == 0, error
         after_replace = TargetStore(config).load(missing_ok=False)[0]
-        assert (
-            after_replace.automation_client_id
-            == before_replace.automation_client_id
-        )
-        assert (
-            after_replace.local_source_roots
-            == before_replace.local_source_roots
-        )
+        assert after_replace.automation_client_id == before_replace.automation_client_id
+        assert after_replace.local_source_roots == before_replace.local_source_roots
         assert after_replace.local_output_root == before_replace.local_output_root
 
         code, output, error, browser_open = run_login()
@@ -468,10 +452,7 @@ def test_documented_remote_setup_runs_in_order_against_a_local_application(tmp_p
         assert "target logout" in error
         assert "--replace" in error
         unchanged = TargetStore(config).load(missing_ok=False)[0]
-        assert (
-            unchanged.expected_identity.application_instance_id
-            == "an-earlier-instance"
-        )
+        assert unchanged.expected_identity.application_instance_id == "an-earlier-instance"
     finally:
         server.shutdown()
         server.server_close()

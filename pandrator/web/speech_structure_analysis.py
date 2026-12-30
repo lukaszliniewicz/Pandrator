@@ -95,8 +95,7 @@ def _batch_units(
         # A single oversized unit must still be sent once; the bound applies to
         # normal request batches and splitting its text would change a unit.
         if current and (
-            len(current) >= batch_limit
-            or current_chars + len(text_value) > MAX_BATCH_TEXT_CHARS
+            len(current) >= batch_limit or current_chars + len(text_value) > MAX_BATCH_TEXT_CHARS
         ):
             batches.append(current)
             current = []
@@ -161,9 +160,7 @@ def _parse_response(
         try:
             unit_id = int(str(row.get("unit_id")))
         except (TypeError, ValueError) as error:
-            raise ValueError(
-                "every speech annotation item needs a numeric unit_id"
-            ) from error
+            raise ValueError("every speech annotation item needs a numeric unit_id") from error
         if unit_id in by_id:
             raise ValueError(f"duplicate speech annotation unit_id {unit_id}")
         by_id[unit_id] = row
@@ -186,15 +183,11 @@ def _parse_response(
         row = by_id[unit_id]
         supplied_text = row.get("text")
         if supplied_text is not None and supplied_text != text:
-            raise ValueError(
-                f"unit {unit_id} changed text; speech annotation cannot rewrite text"
-            )
+            raise ValueError(f"unit {unit_id} changed text; speech annotation cannot rewrite text")
         xml = row.get("speech_xml")
         if not isinstance(xml, str) or not xml.strip():
             if mode != "off":
-                raise ValueError(
-                    f"annotation mode {mode!r} requires speech_xml for unit {unit_id}"
-                )
+                raise ValueError(f"annotation mode {mode!r} requires speech_xml for unit {unit_id}")
             xmls.append("")
             continue
         # XML is deliberately parsed only after proposals are merged in the
@@ -342,9 +335,7 @@ def annotate_speech_units(
 
         unit_guard = guarded_data_access
     source_markup = {
-        str(key): value
-        for key, value in (source_markup or {}).items()
-        if isinstance(value, str)
+        str(key): value for key, value in (source_markup or {}).items() if isinstance(value, str)
     }
     if unit_guard is None:
         source_markup = _normalize_source_markup(
@@ -378,9 +369,7 @@ def annotate_speech_units(
     if isinstance(llm_settings, Mapping):
         configured_batch_size = llm_settings.get("llm_tts_document_batch_size")
     else:
-        configured_batch_size = getattr(
-            llm_settings, "llm_tts_document_batch_size", None
-        )
+        configured_batch_size = getattr(llm_settings, "llm_tts_document_batch_size", None)
     results = [""] * len(normalized_texts)
     for batch in _batch_units(normalized_texts, max_units=configured_batch_size):
         if _cancelled(cancel_event):
@@ -421,8 +410,7 @@ def annotate_speech_units(
                         "text": text,
                         **(
                             {"source_speech_xml": source_xml}
-                            if (source_xml := _source_for(source_markup, unit_id))
-                            is not None
+                            if (source_xml := _source_for(source_markup, unit_id)) is not None
                             else {}
                         ),
                     }
@@ -444,9 +432,7 @@ def annotate_speech_units(
                     "with aliases when a new identity is supported."
                 )
             if last_error:
-                system_prompt += (
-                    f"\nCorrect the previous validation error: {last_error}"
-                )
+                system_prompt += f"\nCorrect the previous validation error: {last_error}"
             messages = [
                 {"role": "system", "content": system_prompt},
                 {

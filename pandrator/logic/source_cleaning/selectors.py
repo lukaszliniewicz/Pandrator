@@ -34,7 +34,9 @@ def selector_supported_keys() -> list[str]:
 
 # Keys that narrow a selector. The exclude_* keys only remove blocks that
 # another key selected, so they never count on their own.
-_NARROWING_KEYS = frozenset(key for key in SUPPORTED_SELECTOR_KEYS if not key.startswith("exclude_"))
+_NARROWING_KEYS = frozenset(
+    key for key in SUPPORTED_SELECTOR_KEYS if not key.startswith("exclude_")
+)
 
 
 def selector_refusal(selector: Any) -> str:
@@ -56,15 +58,13 @@ def selector_refusal(selector: Any) -> str:
     return ""
 
 
-def blocks_matching_selector(blocks: list[SourceBlock], selector: dict[str, Any]) -> list[SourceBlock]:
+def blocks_matching_selector(
+    blocks: list[SourceBlock], selector: dict[str, Any]
+) -> list[SourceBlock]:
     if selector_refusal(selector):
         return []
 
-    return [
-        block
-        for block in blocks
-        if block_matches_selector(block, selector)
-    ]
+    return [block for block in blocks if block_matches_selector(block, selector)]
 
 
 def block_matches_selector(block: SourceBlock, selector: dict[str, Any]) -> bool:
@@ -141,7 +141,9 @@ def block_matches_selector(block: SourceBlock, selector: dict[str, Any]) -> bool
         return False
 
     source_method = selector.get("source_method")
-    if source_method is not None and str(block.attributes.get("source_method") or "") != str(source_method):
+    if source_method is not None and str(block.attributes.get("source_method") or "") != str(
+        source_method
+    ):
         return False
 
     min_role_score = selector.get("min_role_score")

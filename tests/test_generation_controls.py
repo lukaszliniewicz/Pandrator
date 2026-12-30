@@ -71,16 +71,28 @@ class GenerationControlsTests(unittest.TestCase):
     def test_character_delivery_saves_normalized_and_old_rows_default_empty(self):
         with self.database.session() as session:
             delivery = save_generation_controls(
-                session, self.record.id, expected_revision=0,
-                characters=[{"id": "alice", "display_name": "Alice",
-                             "delivery": {"instruction": "  Read softly  ", "pace": "slower"}},
-                            {"id": "bob", "display_name": "Bob"}],
+                session,
+                self.record.id,
+                expected_revision=0,
+                characters=[
+                    {
+                        "id": "alice",
+                        "display_name": "Alice",
+                        "delivery": {"instruction": "  Read softly  ", "pace": "slower"},
+                    },
+                    {"id": "bob", "display_name": "Bob"},
+                ],
             )
             self.assertEqual("Read softly", delivery["characters"][0]["delivery"]["instruction"])
             self.assertEqual("slower", delivery["characters"][0]["delivery"]["pace"])
             self.assertEqual("", delivery["characters"][1]["delivery"]["instruction"])
         with self.database.session() as session:
-            self.assertEqual("Read softly", get_generation_controls(session, self.record.id)["characters"][0]["delivery"]["instruction"])
+            self.assertEqual(
+                "Read softly",
+                get_generation_controls(session, self.record.id)["characters"][0]["delivery"][
+                    "instruction"
+                ],
+            )
 
     def test_rename_retains_id_and_locked_updates_need_unlock(self):
         with self.database.session() as session:
@@ -101,9 +113,7 @@ class GenerationControlsTests(unittest.TestCase):
                 session,
                 self.record.id,
                 expected_revision=renamed["revision"],
-                characters=[
-                    {"id": "c-alice", "display_name": "Alicia", "locked": True}
-                ],
+                characters=[{"id": "c-alice", "display_name": "Alicia", "locked": True}],
             )
             with self.assertRaises(RevisionConflict):
                 save_generation_controls(
@@ -149,25 +159,19 @@ class GenerationControlsTests(unittest.TestCase):
         self.assertEqual("span", resolve_cast_voice(controls, span_voice="span")["source"])
         self.assertEqual(
             "alice",
-            resolve_cast_voice(controls, speaker_id="c-alice", dialogue=True)[
-                "binding"
-            ]["voice"],
+            resolve_cast_voice(controls, speaker_id="c-alice", dialogue=True)["binding"]["voice"],
         )
         self.assertEqual(
             "source",
-            resolve_cast_voice(controls, source_speaker="S1", dialogue=True)[
-                "binding"
-            ]["voice"],
+            resolve_cast_voice(controls, source_speaker="S1", dialogue=True)["binding"]["voice"],
         )
         self.assertEqual(
             "female",
-            resolve_cast_voice(controls, dialogue=True, voice_category="female")[
-                "binding"
-            ]["voice"],
+            resolve_cast_voice(controls, dialogue=True, voice_category="female")["binding"][
+                "voice"
+            ],
         )
-        self.assertEqual(
-            "narrator", resolve_cast_voice(controls)["binding"]["voice"]
-        )
+        self.assertEqual("narrator", resolve_cast_voice(controls)["binding"]["voice"])
         self.assertEqual(
             "inherited",
             resolve_cast_voice(

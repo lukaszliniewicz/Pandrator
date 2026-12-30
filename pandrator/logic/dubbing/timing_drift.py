@@ -90,20 +90,14 @@ def block_lag_metrics(details: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
     worst_block = None
     if worst_lag > 0:
         worst_block = blocks[lags.index(worst_lag)].get("block")
-    cue_counts_known = bool(blocks) and all(
-        "late_cue_count" in item for item in blocks
-    )
+    cue_counts_known = bool(blocks) and all("late_cue_count" in item for item in blocks)
     return {
         "worst_block_lag_ms": int(worst_lag),
         "worst_block": None if worst_block is None else str(worst_block),
         "blocks_late_over_1s": sum(1 for lag in lags if lag > 1_000),
         "blocks_late_over_3s": sum(1 for lag in lags if lag > 3_000),
-        "blocks_late_over_10s": sum(
-            1 for lag in lags if lag > DRIFT_WARN_ANY_BLOCK_LATE_MS
-        ),
-        "final_drift_ms": (
-            int(_milliseconds(blocks[-1].get("drift_after_ms"))) if blocks else 0
-        ),
+        "blocks_late_over_10s": sum(1 for lag in lags if lag > DRIFT_WARN_ANY_BLOCK_LATE_MS),
+        "final_drift_ms": (int(_milliseconds(blocks[-1].get("drift_after_ms"))) if blocks else 0),
         "blocks": len(blocks),
         "late_cues": (
             sum(int(_milliseconds(item.get("late_cue_count"))) for item in blocks)
@@ -131,9 +125,7 @@ def drift_warnings(metrics: Mapping[str, Any], *, speed: object) -> list[str]:
     block_count = int(_milliseconds(metrics.get("blocks")))
     late_blocks = int(_milliseconds(metrics.get("blocks_late_over_3s")))
     late_share = late_blocks / block_count if block_count else 0.0
-    if worst_lag > DRIFT_WARN_ANY_BLOCK_LATE_MS or (
-        late_share >= DRIFT_WARN_LATE_BLOCK_SHARE
-    ):
+    if worst_lag > DRIFT_WARN_ANY_BLOCK_LATE_MS or (late_share >= DRIFT_WARN_LATE_BLOCK_SHARE):
         warnings.append(
             "Speech drifts behind the subtitles: the worst block starts "
             f"{worst_lag / 1000:.1f} s late, and {late_blocks} of {block_count} blocks "

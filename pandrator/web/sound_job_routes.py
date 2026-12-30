@@ -24,9 +24,9 @@ def register_sound_job_routes(app: DomainBlueprints, context: RouteContext) -> N
     @require_session_action(context, ProjectAction.READ)
     def get_project_sound_mix(session_id: str):
         try:
-            return jsonify(services.sound_mixes.get_status(
-                session_id, request.args.get("base_artifact_id")
-            ))
+            return jsonify(
+                services.sound_mixes.get_status(session_id, request.args.get("base_artifact_id"))
+            )
         except (ValueError, KeyError) as error:
             return mutations.failure(error)
 
@@ -38,29 +38,44 @@ def register_sound_job_routes(app: DomainBlueprints, context: RouteContext) -> N
 
         try:
             schema = SoundMixRequest if action == "render" else SoundResolveRequest
-            body = schema.model_validate(request.get_json(silent=True) or {}).model_dump(mode="json")
+            body = schema.model_validate(request.get_json(silent=True) or {}).model_dump(
+                mode="json"
+            )
             accepted = {"session_id": session_id, **body}
             key = request.headers.get("Idempotency-Key", "").strip()
             if not key:
-                return guards.error_response("idempotency_key_required", "Idempotency-Key is required.", 400)
+                return guards.error_response(
+                    "idempotency_key_required", "Idempotency-Key is required.", 400
+                )
             replay = mutations.retry.inspect(operation, key, accepted, authorize=authorize)
             if replay is not None:
                 return replay
             if action == "render":
                 prepared = services.sound_mixes.prepare(
-                    session_id, body["base_artifact_id"],
+                    session_id,
+                    body["base_artifact_id"],
                     timeline_artifact_id=body.get("timeline_artifact_id"),
                     expected_revision=body["expected_revision"],
                 )
-                return mutations.mutate(operation, accepted,
+                return mutations.mutate(
+                    operation,
+                    accepted,
                     lambda session: services.sound_mixes.admit_in_session(session, prepared),
-                    202, authorize=authorize)
+                    202,
+                    authorize=authorize,
+                )
             resolution = services.sound_resolution.prepare(
-                session_id, expected_revision=body["expected_revision"], cue_ids=body.get("cue_ids"),
+                session_id,
+                expected_revision=body["expected_revision"],
+                cue_ids=body.get("cue_ids"),
             )
-            return mutations.mutate(operation, accepted,
+            return mutations.mutate(
+                operation,
+                accepted,
                 lambda session: services.sound_resolution.admit_in_session(session, resolution),
-                202, authorize=authorize)
+                202,
+                authorize=authorize,
+            )
         except (ValueError, KeyError, RevisionConflict) as error:
             return mutations.failure(error)
 

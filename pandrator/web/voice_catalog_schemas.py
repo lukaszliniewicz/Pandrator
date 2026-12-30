@@ -172,13 +172,9 @@ class VoiceProfile(_StrictModel):
             if isinstance(key, str):
                 key = key.strip()
             if not isinstance(key, str) or not key:
-                raise ValueError(
-                    "Voice profile evidence keys must be nonblank strings."
-                )
+                raise ValueError("Voice profile evidence keys must be nonblank strings.")
             if len(key) > 120:
-                raise ValueError(
-                    "Voice profile evidence keys must be at most 120 characters."
-                )
+                raise ValueError("Voice profile evidence keys must be at most 120 characters.")
             normalized[key] = item
         return normalized
 
@@ -190,27 +186,23 @@ class VoiceReference(_StrictModel):
     model: str | None = Field(default=None, min_length=1, max_length=200)
     voice: str | None = Field(default=None, min_length=1, max_length=255)
 
-    _trim_text = field_validator(
-        "voice_id", "service_id", "model", "voice", mode="before"
-    )(_optional_text)
+    _trim_text = field_validator("voice_id", "service_id", "model", "voice", mode="before")(
+        _optional_text
+    )
 
     @model_validator(mode="after")
     def validate_shape(self) -> VoiceReference:
         if self.kind == "managed":
             if self.voice_id is None:
                 raise ValueError("Managed voice references require voice_id.")
-            if any(
-                value is not None for value in (self.service_id, self.model, self.voice)
-            ):
+            if any(value is not None for value in (self.service_id, self.model, self.voice)):
                 raise ValueError("Managed voice references may contain voice_id only.")
             return self
 
         if self.voice_id is not None:
             raise ValueError("Provider voice references may not contain voice_id.")
         if any(value is None for value in (self.service_id, self.model, self.voice)):
-            raise ValueError(
-                "Provider voice references require service_id, model, and voice."
-            )
+            raise ValueError("Provider voice references require service_id, model, and voice.")
         return self
 
 
@@ -249,9 +241,7 @@ class VoiceCompatibility(_StrictModel):
 def canonical_voice_key(ref: VoiceReference) -> str:
     """Return the stable storage key for a managed or provider voice reference."""
 
-    reference = (
-        ref if isinstance(ref, VoiceReference) else VoiceReference.model_validate(ref)
-    )
+    reference = ref if isinstance(ref, VoiceReference) else VoiceReference.model_validate(ref)
     if reference.kind == "managed":
         assert reference.voice_id is not None
         return f"managed:{reference.voice_id}"
@@ -321,9 +311,7 @@ class VoiceCollectionUpdate(_StrictModel):
         removals = {canonical_voice_key(ref) for ref in self.remove_members}
         overlap = additions & removals
         if overlap:
-            raise ValueError(
-                "A voice reference cannot be added and removed in the same update."
-            )
+            raise ValueError("A voice reference cannot be added and removed in the same update.")
         return self
 
 

@@ -34,15 +34,11 @@ def validate_cleaning_result(
             report.blocking_warnings.append(message)
 
     original_blocks = len(document.plain_lines())
-    cleaned_blocks = len(
-        [line for line in result.cleaned_text.splitlines() if line.strip()]
-    )
+    cleaned_blocks = len([line for line in result.cleaned_text.splitlines() if line.strip()])
     deleted_blocks = len(result.deleted_block_ids)
     chapter_count = result.report.get("chapter_count", 0)
     nav_title_count = len(document.nav_titles)
-    chapter_structure = SourceCleaningTools(document).analyze_chapter_structure(
-        max_candidates=1
-    )
+    chapter_structure = SourceCleaningTools(document).analyze_chapter_structure(max_candidates=1)
     likely_chapter_count = int(chapter_structure.get("likely_chapter_count") or 0)
     numbered_heading_count = int(chapter_structure.get("numbered_heading_count") or 0)
     section_heading_count = int(chapter_structure.get("section_heading_count") or 0)
@@ -55,9 +51,7 @@ def validate_cleaning_result(
         scope={"block_ids": retained_ids},
     )
     remaining_toc_blocks = int(cleanup_structure.get("toc_block_count") or 0)
-    remaining_boilerplate_blocks = int(
-        cleanup_structure.get("likely_boilerplate_block_count") or 0
-    )
+    remaining_boilerplate_blocks = int(cleanup_structure.get("likely_boilerplate_block_count") or 0)
     title_heading_blocks = _narrative_title_heading_blocks(document)
     retained_title_heading_count = sum(
         block.block_id not in deleted_ids for block in title_heading_blocks
@@ -105,14 +99,10 @@ def validate_cleaning_result(
     if document.source_type == "pdf_structured":
         page_blocks = Counter(block.page for block in document.blocks if block.page)
         deleted_page_blocks = Counter(
-            block.page
-            for block in document.blocks
-            if block.block_id in deleted_ids and block.page
+            block.page for block in document.blocks if block.block_id in deleted_ids and block.page
         )
         fully_deleted_pages = sorted(
-            page
-            for page, count in page_blocks.items()
-            if deleted_page_blocks.get(page, 0) >= count
+            page for page, count in page_blocks.items() if deleted_page_blocks.get(page, 0) >= count
         )
         expected_fully_deleted_pages = [
             page
@@ -152,12 +142,8 @@ def validate_cleaning_result(
         ]
         report.stats["fully_deleted_pdf_pages"] = fully_deleted_pages
         report.stats["expected_fully_deleted_pdf_pages"] = expected_fully_deleted_pages
-        report.stats["relocated_fully_deleted_pdf_pages"] = (
-            relocated_fully_deleted_pages
-        )
-        report.stats["substantive_fully_deleted_pdf_pages"] = (
-            substantive_fully_deleted_pages
-        )
+        report.stats["relocated_fully_deleted_pdf_pages"] = relocated_fully_deleted_pages
+        report.stats["substantive_fully_deleted_pdf_pages"] = substantive_fully_deleted_pages
         report.stats["low_confidence_ocr_pages"] = low_confidence_ocr_pages
         if substantive_fully_deleted_pages:
             add_warning(
@@ -232,14 +218,10 @@ def validate_cleaning_result(
         )
 
     if title_heading_blocks and not retained_title_heading_count:
-        add_warning(
-            "The book title heading appears to have been removed.", blocking=True
-        )
+        add_warning("The book title heading appears to have been removed.", blocking=True)
 
     if closing_marker_blocks and not retained_closing_marker_count:
-        add_warning(
-            "The narrative closing marker appears to have been removed.", blocking=True
-        )
+        add_warning("The narrative closing marker appears to have been removed.", blocking=True)
 
     if remove_footnotes and _contains_footnote_like_lines(result.cleaned_text):
         add_warning(

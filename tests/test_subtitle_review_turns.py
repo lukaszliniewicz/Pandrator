@@ -129,10 +129,7 @@ def test_review_payload_rebuilds_missing_passages_through_guarded_source_reader(
     column = review_case.service.review(review_case.session.id, [source_id])["columns"][0]
     assert [row["id"] for row in column["logical_passages"]] != ["stale-passage"]
     assert [row["text"] for row in column["logical_passages"]] == ["First.", "Second."]
-    assert all(
-        cue["edit_capabilities"]["ownership"] == "exact"
-        for cue in column["segments"]
-    )
+    assert all(cue["edit_capabilities"]["ownership"] == "exact" for cue in column["segments"])
 
 
 def test_review_payload_without_owned_passages_is_unverified(review_case):
@@ -161,9 +158,9 @@ def test_tts_optimized_review_can_save_and_reopen_unchanged(review_case):
         0,
         [{"start_ms": 0, "end_ms": 1000, "text": "Optimized line."}],
     )
-    selected = review_case.service.review(
-        review_case.session.id, [first["artifact_id"]]
-    )["columns"][0]
+    selected = review_case.service.review(review_case.session.id, [first["artifact_id"]])[
+        "columns"
+    ][0]
     assert selected["role"] == "tts_optimized"
     values = [
         {
@@ -188,16 +185,14 @@ def test_tts_optimized_review_can_save_and_reopen_unchanged(review_case):
         source_artifact_id=first["artifact_id"],
         expected_source_hash=selected["source_content_hash"],
     )
-    reopened = review_case.service.review(
-        review_case.session.id, [saved["artifact_id"]]
-    )["columns"][0]
+    reopened = review_case.service.review(review_case.session.id, [saved["artifact_id"]])[
+        "columns"
+    ][0]
     assert reopened["role"] == "tts_optimized"
     assert [item["text"] for item in reopened["segments"]] == ["Optimized line."]
     with review_case.database.session() as session:
         artifact = session.get(Artifact, saved["artifact_id"])
-        assert [row["text"] for row in source_passages(session, artifact)] == [
-            "Optimized line."
-        ]
+        assert [row["text"] for row in source_passages(session, artifact)] == ["Optimized line."]
 
 
 def test_tts_optimized_source_passages_keep_ownership_revision_and_delete_guards(
@@ -209,9 +204,7 @@ def test_tts_optimized_source_passages_keep_ownership_revision_and_delete_guards
         0,
         [{"start_ms": 0, "end_ms": 1000, "text": "Optimized line."}],
     )
-    other_session = review_case.sessions.create(
-        "Other source owner", workflow_kind="subtitles"
-    )
+    other_session = review_case.sessions.create("Other source owner", workflow_kind="subtitles")
     with review_case.database.session() as session:
         artifact = session.get(Artifact, created["artifact_id"])
         metadata = dict(artifact.metadata_json)
@@ -754,9 +747,10 @@ def test_display_fragments_reconstruct_one_logical_utterance_and_review_metadata
             )
         )
     selected = review_case.service.review(review_case.session.id, [source_id])["columns"][0]
-    assert [
-        item["edit_capabilities"]["ownership"] for item in selected["segments"]
-    ] == ["fragment", "fragment"]
+    assert [item["edit_capabilities"]["ownership"] for item in selected["segments"]] == [
+        "fragment",
+        "fragment",
+    ]
     for item in selected["segments"]:
         assert item["edit_capabilities"] == {
             "ownership": "fragment",
@@ -819,9 +813,7 @@ def test_display_fragments_reconstruct_one_logical_utterance_and_review_metadata
 def test_display_fragment_speaker_edit_updates_canonical_and_materialized_speech(
     review_case,
 ):
-    source_id, source_hash, _first_id, _second_id = _source(
-        review_case, same_turn=True
-    )
+    source_id, source_hash, _first_id, _second_id = _source(review_case, same_turn=True)
     with review_case.database.session() as session:
         source = session.get(Artifact, source_id)
         segments = list(
@@ -893,9 +885,7 @@ def test_display_fragment_speaker_edit_updates_canonical_and_materialized_speech
 def test_unchanged_fragments_preserve_canonical_speaker_when_display_is_blank(
     review_case,
 ):
-    source_id, source_hash, _first_id, _second_id = _source(
-        review_case, same_turn=True
-    )
+    source_id, source_hash, _first_id, _second_id = _source(review_case, same_turn=True)
     with review_case.database.session() as session:
         source = session.get(Artifact, source_id)
         segments = list(
@@ -968,9 +958,7 @@ def test_unchanged_fragments_preserve_canonical_speaker_when_display_is_blank(
 
 
 def test_conflicting_display_fragment_speakers_reject_save_atomically(review_case):
-    source_id, source_hash, _first_id, _second_id = _source(
-        review_case, same_turn=True
-    )
+    source_id, source_hash, _first_id, _second_id = _source(review_case, same_turn=True)
     with review_case.database.session() as session:
         source = session.get(Artifact, source_id)
         segments = list(
@@ -1017,7 +1005,9 @@ def test_conflicting_display_fragment_speakers_reject_save_atomically(review_cas
     values[0]["speaker"] = "NARRATOR"
     values[1]["speaker"] = "CHARACTER"
     destination = review_case.session_dir / "reviewed_correction_r2.srt"
-    with pytest.raises(ValueError, match="one-utterance.*align speakers or use a passage edit") as error:
+    with pytest.raises(
+        ValueError, match="one-utterance.*align speakers or use a passage edit"
+    ) as error:
         review_case.service.save_review(
             review_case.session.id,
             "correction",
@@ -1032,9 +1022,7 @@ def test_conflicting_display_fragment_speakers_reject_save_atomically(review_cas
         document = session.get(Document, document_id)
         revisions = list(
             session.scalars(
-                select(DocumentRevision).where(
-                    DocumentRevision.document_id == document_id
-                )
+                select(DocumentRevision).where(DocumentRevision.document_id == document_id)
             )
         )
         assert document.active_revision_id == source_revision_id
@@ -1109,9 +1097,7 @@ def test_deleted_intro_before_display_reflow_has_unique_ids_and_direct_ancestry(
             source=source,
         )
         source_hash = source.content_hash
-    selected = review_case.service.review(
-        review_case.session.id, [artifact.id]
-    )["columns"][0]
+    selected = review_case.service.review(review_case.session.id, [artifact.id])["columns"][0]
     values = [
         {
             key: item[key]
@@ -1161,9 +1147,7 @@ def _combined_passage_display_source(review_case):
     with review_case.database.session() as session:
         source = session.get(Artifact, artifact.id)
         segment = session.scalar(
-            select(Segment).where(
-                Segment.revision_id == source.metadata_json["revision_id"]
-            )
+            select(Segment).where(Segment.revision_id == source.metadata_json["revision_id"])
         )
         attach_passages(
             source,
@@ -1260,7 +1244,9 @@ def test_combined_display_cue_rejects_speaker_reassignment(review_case):
         for item in selected["segments"]
     ]
     values[0]["speaker"] = "CHARLIE"
-    with pytest.raises(ValueError, match="p000001, p000002.*align speakers or edit each passage separately"):
+    with pytest.raises(
+        ValueError, match="p000001, p000002.*align speakers or edit each passage separately"
+    ):
         review_case.service.save_review(
             review_case.session.id,
             "correction",

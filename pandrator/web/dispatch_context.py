@@ -16,9 +16,7 @@ _LIST_FIELDS = ("style_rules", "decisions", "notes")
 
 
 def _json_size(value: Mapping[str, Any]) -> int:
-    return len(
-        json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-    )
+    return len(json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
 
 
 def validate_context_size(
@@ -53,9 +51,7 @@ def _blank(value: object) -> bool:
 def _context_map(raw: object) -> dict[str, Any]:
     if not isinstance(raw, Mapping):
         return {}
-    return {
-        str(key): str(item) for key, item in raw.items() if not _blank(item)
-    }
+    return {str(key): str(item) for key, item in raw.items() if not _blank(item)}
 
 
 def _context_list(raw: object) -> list[str]:

@@ -269,10 +269,7 @@ def test_fresh_and_0054_to_head_migrations_pass_sqlite_foreign_key_check(case, t
     )
     config.set_main_option("sqlalchemy.url", sqlite_url(database_path))
     with sqlite3.connect(services["paths"].database) as fresh:
-        assert (
-            fresh.execute("SELECT version_num FROM alembic_version").fetchone()[0]
-            == SCHEMA_HEAD
-        )
+        assert fresh.execute("SELECT version_num FROM alembic_version").fetchone()[0] == SCHEMA_HEAD
         assert fresh.execute("PRAGMA foreign_key_check").fetchall() == []
 
     # Downgrading a populated attribution store is deliberately refused so
@@ -299,8 +296,7 @@ def test_fresh_and_0054_to_head_migrations_pass_sqlite_foreign_key_check(case, t
     command.upgrade(config, "head")
     with sqlite3.connect(database_path) as upgraded:
         assert (
-            upgraded.execute("SELECT version_num FROM alembic_version").fetchone()[0]
-            == SCHEMA_HEAD
+            upgraded.execute("SELECT version_num FROM alembic_version").fetchone()[0] == SCHEMA_HEAD
         )
         assert upgraded.execute("PRAGMA foreign_key_check").fetchall() == []
         tables = {

@@ -122,21 +122,23 @@ def test_default_and_explicit_retry_policy_limits_are_preserved():
     assert DEFAULT_TTS_RETRY_TIMEOUT_SECONDS == 900
     assert default_policy.max_attempts == 10
     assert default_policy.maximum_elapsed_seconds == 900
-    assert TtsRetryPolicy.from_settings(
-        {"max_attempts": 1, "retry_timeout_seconds": 1}
-    ).max_attempts == 1
-    assert TtsRetryPolicy.from_settings(
-        {"max_attempts": 20, "retry_timeout_seconds": 3600}
-    ).max_attempts == 20
-    assert TtsRetryPolicy.from_settings(
-        {"max_attempts": 20, "retry_timeout_seconds": 3600}
-    ).maximum_elapsed_seconds == 3600
     assert (
-        inspect.signature(tts_handler.text_to_audio)
-        .parameters["max_attempts"]
-        .default
-        == 10
+        TtsRetryPolicy.from_settings({"max_attempts": 1, "retry_timeout_seconds": 1}).max_attempts
+        == 1
     )
+    assert (
+        TtsRetryPolicy.from_settings(
+            {"max_attempts": 20, "retry_timeout_seconds": 3600}
+        ).max_attempts
+        == 20
+    )
+    assert (
+        TtsRetryPolicy.from_settings(
+            {"max_attempts": 20, "retry_timeout_seconds": 3600}
+        ).maximum_elapsed_seconds
+        == 3600
+    )
+    assert inspect.signature(tts_handler.text_to_audio).parameters["max_attempts"].default == 10
 
 
 def test_request_timeout_uses_remaining_monotonic_budget():
@@ -206,7 +208,7 @@ def test_retry_after_that_cannot_fit_budget_is_not_announced_or_retried(caplog):
     clock = FakeClock()
     gate = TtsRetryGate(
         clock=clock,
-        waiter=lambda delay, _event: (clock.advance(delay) or True),
+        waiter=lambda delay, _event: clock.advance(delay) or True,
     )
     limited = audio_response(429, retry_after="300")
     post = Mock(return_value=limited)
@@ -251,7 +253,7 @@ def test_qwen_recovery_observes_remaining_retry_after(
     clock = FakeClock()
     gate = TtsRetryGate(
         clock=clock,
-        waiter=lambda delay, _event: (clock.advance(delay) or True),
+        waiter=lambda delay, _event: clock.advance(delay) or True,
     )
     limited = audio_response(503, retry_after="60")
     succeeded = audio_response()
@@ -277,16 +279,10 @@ def test_qwen_recovery_observes_remaining_retry_after(
 
     with (
         patch.object(tts_handler, "_TTS_RETRY_GATE", gate),
-        patch.object(
-            tts_handler, "_request_kobold_qwen_audio", side_effect=request_audio
-        ),
-        patch.object(
-            tts_handler, "_wait_for_kobold_qwen_recovery", side_effect=recover
-        ),
+        patch.object(tts_handler, "_request_kobold_qwen_audio", side_effect=request_audio),
+        patch.object(tts_handler, "_wait_for_kobold_qwen_recovery", side_effect=recover),
         patch.object(tts_handler, "wait_for_retry", side_effect=wait),
-        patch.object(
-            retry_utils.random, "uniform", side_effect=lambda _low, _high: 0.0
-        ),
+        patch.object(retry_utils.random, "uniform", side_effect=lambda _low, _high: 0.0),
         patch.object(tts_handler, "_decode_audio_response", return_value=object()),
         retry_budget_scope(120, clock=clock),
     ):
@@ -372,7 +368,7 @@ def test_readiness_budget_expiry_is_wrapped_with_last_provider_failure():
     clock = FakeClock()
     gate = TtsRetryGate(
         clock=clock,
-        waiter=lambda delay, _event: (clock.advance(delay) or True),
+        waiter=lambda delay, _event: clock.advance(delay) or True,
     )
     limited = audio_response(503)
     readiness_calls: list[tuple[str, float]] = []
@@ -604,7 +600,7 @@ def test_final_429_is_published_for_the_next_logical_caller():
     clock = FakeClock()
     gate = TtsRetryGate(
         clock=clock,
-        waiter=lambda delay, _event: (clock.advance(delay) or True),
+        waiter=lambda delay, _event: clock.advance(delay) or True,
     )
     limited = audio_response(429, retry_after="5")
     succeeded = audio_response()
@@ -643,7 +639,7 @@ def test_final_429_without_header_shares_local_backoff_only_with_same_scope():
     clock = FakeClock()
     gate = TtsRetryGate(
         clock=clock,
-        waiter=lambda delay, _event: (clock.advance(delay) or True),
+        waiter=lambda delay, _event: clock.advance(delay) or True,
     )
     limited = audio_response(429)
     succeeded = audio_response()
@@ -864,9 +860,7 @@ def test_rate_limit_reset_in_milliseconds_is_read_as_seconds():
 def test_rate_limit_reset_in_seconds_remains_epoch_seconds():
     now = datetime(2026, 12, 28, 12, 0, tzinfo=timezone.utc)
     error = provider_error({"X-RateLimit-Reset": str(int(now.timestamp() + 30))})
-    assert retry_utils.retry_after_seconds(error, now=now) == pytest.approx(
-        30.0, abs=0.01
-    )
+    assert retry_utils.retry_after_seconds(error, now=now) == pytest.approx(30.0, abs=0.01)
 
 
 def test_shared_gate_caps_a_huge_published_cooldown():
@@ -889,9 +883,10 @@ def test_shared_gate_caps_a_huge_published_cooldown():
 
 
 def test_retry_delay_caps_provider_guidance_by_default():
-    assert retry_utils.retry_delay_seconds(
-        1, retry_after=10**6, maximum_delay=90.0, jitter_ratio=0.0
-    ) == 300.0
+    assert (
+        retry_utils.retry_delay_seconds(1, retry_after=10**6, maximum_delay=90.0, jitter_ratio=0.0)
+        == 300.0
+    )
 
 
 def test_a_pause_ends_the_wait_for_qwen_to_recover():

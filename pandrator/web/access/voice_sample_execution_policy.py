@@ -20,7 +20,16 @@ from ..voice_execution_identity import voice_execution_workspace
 from .contracts import AccessDenied, ProjectAction
 from .project_visibility import workspace_authority
 
-_KINDS = frozenset({"voice.normalize_recording", "voice.transcribe", "voice.publish", "voice.unpublish", "voice.google_design", "tts.preview"})
+_KINDS = frozenset(
+    {
+        "voice.normalize_recording",
+        "voice.transcribe",
+        "voice.publish",
+        "voice.unpublish",
+        "voice.google_design",
+        "tts.preview",
+    }
+)
 _INJECTED = frozenset({"_job_id", "_lease_generation"})
 
 
@@ -37,7 +46,14 @@ def _json_value(value: Any) -> bool:
 def require_voice_sample_execution_workspace(
     session: Session,
     payload: dict[str, Any],
-    kind: Literal["voice.normalize_recording", "voice.transcribe", "voice.publish", "voice.unpublish", "voice.google_design", "tts.preview"],
+    kind: Literal[
+        "voice.normalize_recording",
+        "voice.transcribe",
+        "voice.publish",
+        "voice.unpublish",
+        "voice.google_design",
+        "tts.preview",
+    ],
     *,
     voice_id: str | None = None,
     sample_ids: Iterable[str] = (),
@@ -105,7 +121,8 @@ def require_voice_sample_execution_workspace(
             or header.project_id is not None
             or header.session_id is not None
             or header.workflow_run_id is not None
-            or header.status not in ({"running", "cancel_requested"} if allow_cancel_requested else {"running"})
+            or header.status
+            not in ({"running", "cancel_requested"} if allow_cancel_requested else {"running"})
             or header.lease_owner != lease["owner_id"]
             or type(header.lease_generation) is not int
             or header.lease_generation != lease["lease_generation"]

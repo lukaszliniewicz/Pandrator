@@ -112,9 +112,7 @@ def _attempts(paths: DataPaths, copy_id: str) -> list[Path]:
     return sorted(directory.glob("attempt-*")) if directory.is_dir() else []
 
 
-def _assert_error(
-    operation: Callable[[], object], code: str
-) -> ProjectCopyError:
+def _assert_error(operation: Callable[[], object], code: str) -> ProjectCopyError:
     with pytest.raises(ProjectCopyError) as failure:
         operation()
     assert failure.value.code == code
@@ -162,12 +160,19 @@ def test_stage_copies_exact_bytes_with_target_names_hashes_and_private_paths(
     assert progress[0] == (0, sum(len(value) for value in before.values()))
     assert progress[-1] == (sum(len(value) for value in before.values()), progress[0][1])
 
-    suffixes = {sources[0].artifact_id: ".pdf", sources[1].artifact_id: ".gz", sources[2].artifact_id: ".bin"}
+    suffixes = {
+        sources[0].artifact_id: ".pdf",
+        sources[1].artifact_id: ".gz",
+        sources[2].artifact_id: ".bin",
+    }
     for copied in staged.files:
         assert copied.source_artifact_id in before
         assert copied.artifact_id == target_ids[copied.source_artifact_id]
         assert Path(copied.relative_path).parent == Path(staged.directory_relative_path)
-        assert Path(copied.relative_path).name == copied.artifact_id + suffixes[copied.source_artifact_id]
+        assert (
+            Path(copied.relative_path).name
+            == copied.artifact_id + suffixes[copied.source_artifact_id]
+        )
         output = paths.managed_path(copied.relative_path)
         content = output.read_bytes()
         assert content == before[copied.source_artifact_id]
@@ -353,24 +358,46 @@ def test_identity_map_readiness_and_canonical_fingerprint_validate_before_writes
     first_id, second_id = (source.artifact_id for source in sources)
     copy_id = _id()
     cases: tuple[tuple[str, ProjectCopySnapshot, str, dict[str, str]], ...] = (
-        ("unready", replace(snapshot, blockers=(("unsupported_state", "domain"),)), copy_id, targets),
+        (
+            "unready",
+            replace(snapshot, blockers=(("unsupported_state", "domain"),)),
+            copy_id,
+            targets,
+        ),
         ("fingerprint", replace(snapshot, fingerprint="0" * 64), copy_id, targets),
         ("missing key", snapshot, copy_id, {first_id: targets[first_id]}),
         ("extra key", snapshot, copy_id, {**targets, _id(): _id()}),
-        ("duplicate target", snapshot, copy_id, {first_id: targets[first_id], second_id: targets[first_id]}),
-        ("source identity reused", snapshot, copy_id, {first_id: first_id, second_id: targets[second_id]}),
+        (
+            "duplicate target",
+            snapshot,
+            copy_id,
+            {first_id: targets[first_id], second_id: targets[first_id]},
+        ),
+        (
+            "source identity reused",
+            snapshot,
+            copy_id,
+            {first_id: first_id, second_id: targets[second_id]},
+        ),
         ("bad copy id", snapshot, "not-a-uuid", targets),
-        ("bad target id", snapshot, copy_id, {first_id: targets[first_id].upper(), second_id: targets[second_id]}),
+        (
+            "bad target id",
+            snapshot,
+            copy_id,
+            {first_id: targets[first_id].upper(), second_id: targets[second_id]},
+        ),
     )
 
     for _case_name, candidate, candidate_copy_id, candidate_targets in cases:
         _assert_error(
-            lambda candidate=candidate, candidate_copy_id=candidate_copy_id, candidate_targets=candidate_targets: stage_project_files(
-                paths,
-                candidate,
-                copy_id=candidate_copy_id,
-                artifact_ids=candidate_targets,
-                check=lambda: None,
+            lambda candidate=candidate, candidate_copy_id=candidate_copy_id, candidate_targets=candidate_targets: (
+                stage_project_files(
+                    paths,
+                    candidate,
+                    copy_id=candidate_copy_id,
+                    artifact_ids=candidate_targets,
+                    check=lambda: None,
+                )
             ),
             "copy_graph_invalid",
         )

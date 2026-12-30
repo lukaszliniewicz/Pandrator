@@ -56,14 +56,12 @@ def audio_cpp_reference_too_long(path: Path) -> bool:
 def audio_cpp_reference_too_long_message(duration_seconds: float | None) -> str:
     limit = int(AUDIO_CPP_MAX_REFERENCE_SECONDS)
     if duration_seconds is None:
-        return (
-            f"The voice sample is too long for audio.cpp. "
-            f"Use a sample of up to {limit} s."
-        )
+        return f"The voice sample is too long for audio.cpp. Use a sample of up to {limit} s."
     return (
         f"The voice sample is {round(duration_seconds)} s long. "
         f"audio.cpp takes samples of up to {limit} s. Crop it and try again."
     )
+
 
 BUNDLED_VOICE_KEY = "pandrator-sample-male-v1"
 BUNDLED_VOICE_NAME = "Pandrator sample voice"
@@ -105,10 +103,7 @@ def resolve_voice_sample_transcription_settings(
 
 
 def is_bundled_voice(voice: Voice) -> bool:
-    return bool(
-        voice.id == BUNDLED_VOICE_KEY
-        or (voice.metadata_json or {}).get("bundled_voice")
-    )
+    return bool(voice.id == BUNDLED_VOICE_KEY or (voice.metadata_json or {}).get("bundled_voice"))
 
 
 def mark_provider_registrations_stale(
@@ -139,9 +134,7 @@ def mark_provider_registrations_stale(
         if reference_text_only:
             reference_text_mode = registration.get("reference_text_mode")
             if reference_text_mode is None:
-                reference_text_mode = (
-                    "required" if service_id == "fishs2" else "ignored"
-                )
+                reference_text_mode = "required" if service_id == "fishs2" else "ignored"
             if reference_text_mode == "ignored":
                 continue
         if registration.get("status") != "stale":
@@ -196,8 +189,11 @@ def voice_sample_payload(
 
 
 def validate_profile_evidence(
-    session: Session, paths: DataPaths, profile: dict[str, Any] | None,
-    *, workspace_id: str | None = None,
+    session: Session,
+    paths: DataPaths,
+    profile: dict[str, Any] | None,
+    *,
+    workspace_id: str | None = None,
 ) -> None:
     if not profile:
         return
@@ -211,9 +207,7 @@ def validate_profile_evidence(
             continue
         artifact = session.get(Artifact, item["artifact_id"])
         if artifact is None or artifact.state == "deleted" or artifact.kind != "audio":
-            raise ValueError(
-                "Voice trait evidence must reference an available audio artifact."
-            )
+            raise ValueError("Voice trait evidence must reference an available audio artifact.")
         owner = resolve_artifact_ownership(session, artifact=artifact)
         if owner.workspace_id != workspace.id:
             raise ValueError("Voice trait evidence belongs to another workspace.")
@@ -249,9 +243,7 @@ def voice_payload(
             raise ValueError("A voice sample belongs to another voice.")
         voice_sample_workspace(session, sample, workspace_id=workspace.id)
     available_ids = {
-        sample.id
-        for sample in samples
-        if sample_file_status(session, paths, sample)[0] == "ready"
+        sample.id for sample in samples if sample_file_status(session, paths, sample)[0] == "ready"
     }
     newest_available_sample = next(
         (sample for sample in samples if sample.id in available_ids),
@@ -260,9 +252,7 @@ def voice_payload(
     newest_available = newest_available_sample.id if newest_available_sample else None
     sample_duration_seconds = None
     if newest_available_sample is not None:
-        status, sample_path = sample_file_status(
-            session, paths, newest_available_sample
-        )
+        status, sample_path = sample_file_status(session, paths, newest_available_sample)
         if status == "ready" and sample_path is not None:
             sample_duration_seconds = voice_sample_duration_seconds(sample_path)
     metadata = deepcopy(voice.metadata_json or {})
@@ -297,14 +287,13 @@ def voice_payload(
         None,
     )
     source = session.get(Artifact, preferred_artifact) if preferred_artifact else None
-    provenance = (
-        (source.metadata_json or {}).get("sample_provenance", {}) if source else {}
-    )
+    provenance = (source.metadata_json or {}).get("sample_provenance", {}) if source else {}
     origin = (
         "builtin"
         if is_bundled_voice(voice)
         else "designed"
-        if provenance.get("source_kind") == "generated_voice_design" or metadata.get("google_voice_design")
+        if provenance.get("source_kind") == "generated_voice_design"
+        or metadata.get("google_voice_design")
         else "imported"
         if samples
         else "unknown"
@@ -326,17 +315,14 @@ def voice_payload(
         "preferred_sample_duration_seconds": sample_duration_seconds,
         # The longest sample a service takes: the page says so before a passage is spoken.
         "sample_seconds_limits": {"audio_cpp": AUDIO_CPP_MAX_REFERENCE_SECONDS},
-        "preview_artifact_id": preferred_artifact or (metadata.get("google_voice_design") or {}).get("preview_artifact_id"),
+        "preview_artifact_id": preferred_artifact
+        or (metadata.get("google_voice_design") or {}).get("preview_artifact_id"),
         "created_at": voice.created_at.isoformat(),
         "updated_at": voice.updated_at.isoformat(),
         "preferred_sample_transcript_reviewed": bool(
             newest_available
             and next(
-                (
-                    sample.transcript_reviewed
-                    for sample in samples
-                    if sample.id == newest_available
-                ),
+                (sample.transcript_reviewed for sample in samples if sample.id == newest_available),
                 False,
             )
         ),
@@ -347,7 +333,8 @@ def voice_payloads(
     session: Session,
     paths: DataPaths,
     voices: Iterable[Voice],
-    *, workspace_id: str | None = None,
+    *,
+    workspace_id: str | None = None,
 ) -> list[dict[str, Any]]:
     """Serialize a voice collection with one sample query instead of N+1."""
 
@@ -436,7 +423,9 @@ def _materialize_bundled_sample(source: Path, target: Path) -> None:
         return
     staged: Path | None = None
     try:
-        with tempfile.NamedTemporaryFile(dir=target.parent, prefix=".bundled-", delete=False) as output:
+        with tempfile.NamedTemporaryFile(
+            dir=target.parent, prefix=".bundled-", delete=False
+        ) as output:
             staged = Path(output.name)
             with source.open("rb") as incoming:
                 shutil.copyfileobj(incoming, output)
@@ -463,11 +452,20 @@ def ensure_bundled_voice(
     with database.snapshot_session() as session:
         workspace = voice_creation_workspace(session, workspace_id=workspace_id)
         owner_id = session.scalar(select(User.id).where(User.legacy_subject == "owner"))
-        legacy_workspace = workspace.kind == "personal" and workspace.personal_owner_user_id == owner_id
+        legacy_workspace = (
+            workspace.kind == "personal" and workspace.personal_owner_user_id == owner_id
+        )
         workspace_id = workspace.id
-        bundled_id = BUNDLED_VOICE_KEY if legacy_workspace else str(uuid5(
-            NAMESPACE_URL, f"pandrator:workspace:{workspace_id}:bundled-voice:{BUNDLED_VOICE_KEY}"
-        ))
+        bundled_id = (
+            BUNDLED_VOICE_KEY
+            if legacy_workspace
+            else str(
+                uuid5(
+                    NAMESPACE_URL,
+                    f"pandrator:workspace:{workspace_id}:bundled-voice:{BUNDLED_VOICE_KEY}",
+                )
+            )
+        )
         existing = session.get(Voice, bundled_id)
         if existing is not None:
             voice_workspace(session, existing, workspace_id=workspace_id)
@@ -484,12 +482,13 @@ def ensure_bundled_voice(
             voice_workspace(session, voice, workspace_id=workspace.id)
         if voice is None:
             name_owner = session.scalar(
-                select(Voice).where(Voice.name == BUNDLED_VOICE_NAME, Voice.workspace_id == workspace.id)
+                select(Voice).where(
+                    Voice.name == BUNDLED_VOICE_NAME, Voice.workspace_id == workspace.id
+                )
             )
             if (
                 name_owner is not None
-                and (name_owner.metadata_json or {}).get("bundled_voice")
-                == BUNDLED_VOICE_KEY
+                and (name_owner.metadata_json or {}).get("bundled_voice") == BUNDLED_VOICE_KEY
             ):
                 voice = name_owner
         if voice is not None:
@@ -514,8 +513,7 @@ def ensure_bundled_voice(
                         or artifact.kind != "audio"
                         or artifact.role != "voice_sample"
                         or artifact.content_hash != target_hash
-                        or (artifact.metadata_json or {}).get("bundled_voice")
-                        != BUNDLED_VOICE_KEY
+                        or (artifact.metadata_json or {}).get("bundled_voice") != BUNDLED_VOICE_KEY
                     ):
                         continue
                     status, artifact_path = sample_file_status(session, paths, sample)
@@ -534,20 +532,25 @@ def ensure_bundled_voice(
     with database.immediate_session() as session:
         workspace = voice_creation_workspace(session, workspace_id=workspace_id)
         artifact = artifacts.register_in_session(
-            session, target, kind="audio", role="voice_sample",
+            session,
+            target,
+            kind="audio",
+            role="voice_sample",
             workspace_id=workspace.id,
-            metadata={"bundled_voice": BUNDLED_VOICE_KEY}, _prepared=prepared,
+            metadata={"bundled_voice": BUNDLED_VOICE_KEY},
+            _prepared=prepared,
         )
         voice = session.get(Voice, bundled_id)
         if voice is not None:
             voice_workspace(session, voice, workspace_id=workspace.id)
         if voice is None:
             display_name = BUNDLED_VOICE_NAME
-            name_owner = session.scalar(select(Voice).where(Voice.name == display_name, Voice.workspace_id == workspace.id))
+            name_owner = session.scalar(
+                select(Voice).where(Voice.name == display_name, Voice.workspace_id == workspace.id)
+            )
             if (
                 name_owner is not None
-                and (name_owner.metadata_json or {}).get("bundled_voice")
-                == BUNDLED_VOICE_KEY
+                and (name_owner.metadata_json or {}).get("bundled_voice") == BUNDLED_VOICE_KEY
             ):
                 voice = name_owner
             elif name_owner is not None:
@@ -593,10 +596,14 @@ def _reference_registration_id(value: object) -> str:
 
 
 def resolve_audio_cpp_voice_reference(
-    session: Session, paths: DataPaths, settings: dict[str, Any],
+    session: Session,
+    paths: DataPaths,
+    settings: dict[str, Any],
     _service_config_cache=None,
-    *, workspace_id: str | None = None,
-    voice_id: str | None = None, strict_selection: bool = False,
+    *,
+    workspace_id: str | None = None,
+    voice_id: str | None = None,
+    strict_selection: bool = False,
     _metadata_only: bool = False,
 ) -> tuple[str, Path, Artifact, VoiceSample] | None:
     """Select exactly the linked reference that audio.cpp synthesis will use."""
@@ -605,8 +612,7 @@ def resolve_audio_cpp_voice_reference(
     registration_ids = {"audio_cpp"}
     endpoint, _error = tts_handler.resolve_openai_audio_endpoint(settings, _service_config_cache)
     if endpoint is not None and (
-        str(endpoint.get("adapter") or "").strip().casefold().replace("-", "_")
-        == "audio_cpp"
+        str(endpoint.get("adapter") or "").strip().casefold().replace("-", "_") == "audio_cpp"
     ):
         registration_ids.add(_reference_registration_id(endpoint.get("name")))
 
@@ -659,32 +665,20 @@ def resolve_audio_cpp_voice_reference(
             ).all()
         )
         sample = next(
-            (
-                item
-                for item in samples
-                if sample_file_status(session, paths, item)[0] == "ready"
-            ),
+            (item for item in samples if sample_file_status(session, paths, item)[0] == "ready"),
             None,
         )
         if sample is None:
-            raise ValueError(
-                f"Linked audio.cpp voice '{voice.name}' has no readable sample."
-            )
+            raise ValueError(f"Linked audio.cpp voice '{voice.name}' has no readable sample.")
         artifact = session.get(Artifact, sample.artifact_id)
         status, path = sample_file_status(session, paths, sample)
         if artifact is None or status != "ready" or path is None:
-            raise ValueError(
-                f"Linked audio.cpp voice '{voice.name}' has no readable sample."
-            )
+            raise ValueError(f"Linked audio.cpp voice '{voice.name}' has no readable sample.")
         if path.suffix.lower() != ".wav":
-            raise ValueError(
-                "audio.cpp linked voice references require a normalized WAV sample."
-            )
+            raise ValueError("audio.cpp linked voice references require a normalized WAV sample.")
         if audio_cpp_reference_too_long(path):
             raise ValueError(
-                audio_cpp_reference_too_long_message(
-                    voice_sample_duration_seconds(path)
-                )
+                audio_cpp_reference_too_long_message(voice_sample_duration_seconds(path))
             )
         content_hash = str(artifact.content_hash or "").strip()
         if not content_hash:

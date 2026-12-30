@@ -104,9 +104,7 @@ def _rocm_capability(
             "ROCm is installed, but no compatible AMD GPU agent was reported.",
         )
     supported = tuple(
-        architecture
-        for architecture in architectures
-        if _supported_rocm_architecture(architecture)
+        architecture for architecture in architectures if _supported_rocm_architecture(architecture)
     )
     if not supported:
         return (
@@ -124,11 +122,7 @@ def _graphics_descriptions(system: str, system_root: str) -> tuple[str, ...]:
 
     if system == "windows":
         powershell = (
-            Path(system_root)
-            / "System32"
-            / "WindowsPowerShell"
-            / "v1.0"
-            / "powershell.exe"
+            Path(system_root) / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
         )
         if not powershell.is_file():
             return ()
@@ -140,7 +134,7 @@ def _graphics_descriptions(system: str, system_root: str) -> tuple[str, ...]:
             (
                 "$ErrorActionPreference='Stop';"
                 "Get-CimInstance Win32_VideoController | "
-                "ForEach-Object { \"{0} {1}\" -f $_.Name,$_.PNPDeviceID }"
+                'ForEach-Object { "{0} {1}" -f $_.Name,$_.PNPDeviceID }'
             ),
         )
     elif system == "linux":
@@ -164,11 +158,7 @@ def _graphics_descriptions(system: str, system_root: str) -> tuple[str, ...]:
         return ()
     if result.returncode:
         return ()
-    return tuple(
-        line.strip()
-        for line in result.stdout.splitlines()
-        if line.strip()
-    )
+    return tuple(line.strip() for line in result.stdout.splitlines() if line.strip())
 
 
 def _legacy_amd_only(descriptions: tuple[str, ...]) -> bool:
@@ -178,19 +168,13 @@ def _legacy_amd_only(descriptions: tuple[str, ...]) -> bool:
     display_descriptions = tuple(
         description
         for description in descriptions
-        if any(
-            device_class in description.casefold()
-            for device_class in _LINUX_DISPLAY_CLASSES
-        )
+        if any(device_class in description.casefold() for device_class in _LINUX_DISPLAY_CLASSES)
     )
     candidates = display_descriptions or descriptions
     amd = tuple(
         description
         for description in candidates
-        if any(
-            token in description.casefold()
-            for token in ("amd", "ati", "radeon", "ven_1002")
-        )
+        if any(token in description.casefold() for token in ("amd", "ati", "radeon", "ven_1002"))
     )
     if not amd:
         return False
@@ -224,10 +208,7 @@ def vulkan_requires_quantized_models(context: ManagerContext) -> bool:
     display_descriptions = tuple(
         description
         for description in descriptions
-        if any(
-            device_class in description.casefold()
-            for device_class in _LINUX_DISPLAY_CLASSES
-        )
+        if any(device_class in description.casefold() for device_class in _LINUX_DISPLAY_CLASSES)
     )
     candidates = display_descriptions or descriptions
     if not candidates:
@@ -235,10 +216,7 @@ def vulkan_requires_quantized_models(context: ManagerContext) -> bool:
     affected = tuple(
         description
         for description in candidates
-        if any(
-            pattern.search(description)
-            for pattern in _AMD_WITHOUT_NATIVE_FP16_PATTERNS
-        )
+        if any(pattern.search(description) for pattern in _AMD_WITHOUT_NATIVE_FP16_PATTERNS)
     )
     if not affected:
         return False
@@ -309,25 +287,18 @@ def detect_compute(
     architecture = normalized_architecture(context.architecture)
     environment = context.environment
     system_root = str(environment.get("SystemRoot") or r"C:\Windows")
-    legacy_amd = _legacy_amd_only(
-        _graphics_descriptions(system, system_root)
-    )
+    legacy_amd = _legacy_amd_only(_graphics_descriptions(system, system_root))
 
     cuda_found = bool(
-        shutil.which("nvidia-smi")
-        or environment.get("CUDA_PATH")
-        or environment.get("CUDA_HOME")
+        shutil.which("nvidia-smi") or environment.get("CUDA_PATH") or environment.get("CUDA_HOME")
     )
     if system == "windows":
         system_root_path = Path(system_root)
         vulkan_found = bool(
-            shutil.which("vulkaninfo")
-            or (system_root_path / "System32" / "vulkan-1.dll").is_file()
+            shutil.which("vulkaninfo") or (system_root_path / "System32" / "vulkan-1.dll").is_file()
         )
     else:
-        vulkan_found = bool(
-            shutil.which("vulkaninfo") or ctypes.util.find_library("vulkan")
-        )
+        vulkan_found = bool(shutil.which("vulkaninfo") or ctypes.util.find_library("vulkan"))
     rocm_found, rocm_reason = _rocm_capability(
         system=system,
         environment=environment,
@@ -337,24 +308,19 @@ def detect_compute(
     # The service still performs its authoritative adapter check at startup.
     if legacy_amd and not cuda_found:
         vulkan_found = False
-    wgpu_found = (
-        system == "windows" or vulkan_found or cuda_found or rocm_found
-    ) and not (legacy_amd and not cuda_found)
+    wgpu_found = (system == "windows" or vulkan_found or cuda_found or rocm_found) and not (
+        legacy_amd and not cuda_found
+    )
 
     return {
         ComputeVariant.CPU: (True, "Available on every supported host."),
         ComputeVariant.CUDA: (
             cuda_found,
-            "NVIDIA runtime detected."
-            if cuda_found
-            else "No NVIDIA runtime was detected.",
+            "NVIDIA runtime detected." if cuda_found else "No NVIDIA runtime was detected.",
         ),
         ComputeVariant.VULKAN: (
             vulkan_found,
-            (
-                "A legacy AMD adapter was detected; automatic GPU modes are "
-                "disabled in this release."
-            )
+            ("A legacy AMD adapter was detected; automatic GPU modes are disabled in this release.")
             if legacy_amd and not cuda_found
             else "Vulkan loader detected."
             if vulkan_found
@@ -372,10 +338,7 @@ def detect_compute(
         ),
         ComputeVariant.WGPU: (
             wgpu_found,
-            (
-                "A legacy AMD adapter was detected; automatic GPU modes are "
-                "disabled in this release."
-            )
+            ("A legacy AMD adapter was detected; automatic GPU modes are disabled in this release.")
             if legacy_amd and not cuda_found
             else "A compatible graphics API is available; the adapter is verified on launch."
             if wgpu_found
@@ -436,10 +399,7 @@ def resolve_auto_compute(
         ComputeVariant.WGPU,
         ComputeVariant.CPU,
     ):
-        if (
-            candidate in definition.compute_variants
-            and selected_detection[candidate][0]
-        ):
+        if candidate in definition.compute_variants and selected_detection[candidate][0]:
             return candidate
     # The component will fail preflight with a useful unavailable-variant
     # message; keeping resolution deterministic avoids indexing an empty tuple.
@@ -454,9 +414,7 @@ def require_compute_available(
     detected: dict[ComputeVariant, tuple[bool, str]] | None = None,
 ) -> None:
     if variant not in definition.compute_variants:
-        raise ValueError(
-            f"{definition.label} does not support compute variant {variant.value}."
-        )
+        raise ValueError(f"{definition.label} does not support compute variant {variant.value}.")
     available, reason = (detected or detect_compute(context))[variant]
     if not available:
         raise ValueError(f"{definition.label} cannot use {variant.value.upper()}: {reason}")

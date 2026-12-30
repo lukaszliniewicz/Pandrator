@@ -45,7 +45,9 @@ from tests.web_test_support import prepare_web_test_data_root
 def _use_pre_constraint_schema(database: Database) -> None:
     """Keep corrupt-link service defenses covered on their genuine predecessor."""
     config = Config()
-    config.set_main_option("script_location", str(Path(__file__).parents[1] / "pandrator/web/migrations"))
+    config.set_main_option(
+        "script_location", str(Path(__file__).parents[1] / "pandrator/web/migrations")
+    )
     config.set_main_option("sqlalchemy.url", sqlite_url(database.path))
     command.downgrade(config, "0076_project_graph_consistency")
 
@@ -67,7 +69,11 @@ class Sources:
         )
 
     def artifact(
-        self, name: str, *, record: SessionRecord | None = None, role: str = "upload",
+        self,
+        name: str,
+        *,
+        record: SessionRecord | None = None,
+        role: str = "upload",
         workspace_id: str | None = None,
     ) -> Artifact:
         path = self.paths.uploads / name

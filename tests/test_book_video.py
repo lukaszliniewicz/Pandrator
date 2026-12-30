@@ -137,8 +137,13 @@ def test_render_in_a_folder_with_an_apostrophe_uses_real_ffmpeg(tmp_path, layout
     assert destination.is_file() and destination.stat().st_size > 0
     probe = subprocess.run(
         [
-            shutil.which("ffprobe"), "-v", "error", "-show_streams",
-            "-of", "json", str(destination),
+            shutil.which("ffprobe"),
+            "-v",
+            "error",
+            "-show_streams",
+            "-of",
+            "json",
+            str(destination),
         ],
         check=True,
         capture_output=True,
@@ -232,9 +237,7 @@ def test_a_cancelled_export_does_not_wait_for_the_fonts():
         ("ko", "오늘 날씨 좋다", "ko"),
     ],
 )
-def test_cjk_languages_use_the_matching_fontconfig_face(
-    language, text, fontconfig_language
-):
+def test_cjk_languages_use_the_matching_fontconfig_face(language, text, fontconfig_language):
     import shutil
     import subprocess
 

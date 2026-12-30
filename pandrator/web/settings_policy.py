@@ -408,7 +408,9 @@ RUNTIME_SETTING_ALIASES: dict[str, dict[str, str]] = {
 
 
 def normalize_subtitle_limit_override(
-    values: dict[str, Any], *, runtime: bool = False,
+    values: dict[str, Any],
+    *,
+    runtime: bool = False,
 ) -> dict[str, Any]:
     """Explicit per-run limits beat inherited presets, unless auto is requested.
 
@@ -419,8 +421,7 @@ def normalize_subtitle_limit_override(
     prefix = "subtitle_" if runtime else ""
     flag = prefix + "language_defaults"
     if flag not in result and any(
-        result.get(prefix + key) not in (None, "")
-        for key in ("max_chars_per_line", "max_cps")
+        result.get(prefix + key) not in (None, "") for key in ("max_chars_per_line", "max_cps")
     ):
         result[flag] = False
     return result
@@ -449,7 +450,9 @@ def flat_speech_override(values: Mapping[str, Any]) -> dict[str, Any]:
     return result
 
 
-def adapt_runtime_settings(section: str, values: dict[str, Any], _service_config_cache=None) -> dict[str, Any]:
+def adapt_runtime_settings(
+    section: str, values: dict[str, Any], _service_config_cache=None
+) -> dict[str, Any]:
     """Adapt runtime aliases; a selected UI voice overrides a stale speaker."""
     result = deepcopy(values or {})
     for web_key, runtime_key in RUNTIME_SETTING_ALIASES.get(section, {}).items():
@@ -470,9 +473,7 @@ def adapt_runtime_settings(section: str, values: dict[str, Any], _service_config
         # Adapt both current and already-frozen run snapshots at that boundary.
         from pandrator.logic import tts_handler
 
-        selected_value = str(
-            result.get("service") or result.get("tts_service") or ""
-        ).strip()
+        selected_value = str(result.get("service") or result.get("tts_service") or "").strip()
         selected = (
             tts_handler.get_service_config(
                 result,
@@ -556,9 +557,7 @@ def _stt_catalogue_setting_keys() -> frozenset[str]:
         key
         for profile in list_stt_provider_profiles()
         for key in (
-            profile.get("settings", {})
-            if isinstance(profile.get("settings"), dict)
-            else {}
+            profile.get("settings", {}) if isinstance(profile.get("settings"), dict) else {}
         )
     )
 
@@ -567,9 +566,7 @@ def _stt_catalogue_setting_keys() -> frozenset[str]:
 # compatibility fields that the STT runtime still consumes. Inline credentials
 # and provider_configs belong to the separate services.stt catalogue.
 STT_SETTING_KEYS = (
-    frozenset(BUILTIN_DEFAULTS["stt"])
-    | _STT_RUNTIME_SETTING_KEYS
-    | _stt_catalogue_setting_keys()
+    frozenset(BUILTIN_DEFAULTS["stt"]) | _STT_RUNTIME_SETTING_KEYS | _stt_catalogue_setting_keys()
 )
 
 
@@ -608,7 +605,9 @@ def normalize_stt_engine_aliases(
         None,
     )
     if selected_key is None:
-        selected_key = next((key for key in ("stt_engine", "stt_backend", "engine") if key in normalized), None)
+        selected_key = next(
+            (key for key in ("stt_engine", "stt_backend", "engine") if key in normalized), None
+        )
     if selected_key is not None:
         selected = normalized[selected_key]
         normalized["stt_engine"] = selected.strip() if isinstance(selected, str) else selected
@@ -629,15 +628,20 @@ def split_legacy_stt_settings(
         canonical = normalized["stt_language"]
         if not isinstance(canonical, str) or not isinstance(legacy_language, str):
             raise ValueError("stt_language and original_language must be language codes.")
-        if canonical.strip().lower().replace("_", "-") != legacy_language.strip().lower().replace("_", "-"):
-            raise ValueError("Conflicting source languages: stt_language and original_language must agree.")
+        if canonical.strip().lower().replace("_", "-") != legacy_language.strip().lower().replace(
+            "_", "-"
+        ):
+            raise ValueError(
+                "Conflicting source languages: stt_language and original_language must agree."
+            )
     subtitles = {
         key: normalized.pop(alias)
         for key, alias in RUNTIME_SETTING_ALIASES["subtitles"].items()
         if alias in normalized
     }
     if "language_defaults" not in subtitles and any(
-        key in subtitles and subtitles[key] is not None
+        key in subtitles
+        and subtitles[key] is not None
         and subtitles[key] != BUILTIN_DEFAULTS["subtitles"][key]
         for key in ("max_chars_per_line", "max_cps")
     ):
@@ -647,10 +651,13 @@ def split_legacy_stt_settings(
 
 def validate_stt_replacement(value: dict[str, Any], existing: dict[str, Any]) -> None:
     """Keep unchanged legacy data while rejecting newly introduced unknown keys."""
-    validate_stt_settings({
-        key: item for key, item in value.items()
-        if key in STT_SETTING_KEYS or key not in existing or existing[key] != item
-    })
+    validate_stt_settings(
+        {
+            key: item
+            for key, item in value.items()
+            if key in STT_SETTING_KEYS or key not in existing or existing[key] != item
+        }
+    )
 
 
 SECRET_KEYS = {
@@ -684,9 +691,7 @@ def legacy_xtts_vocabulary(values: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
-def without_cleared_switches(
-    below: Mapping[str, Any], above: Mapping[str, Any]
-) -> dict[str, Any]:
+def without_cleared_switches(below: Mapping[str, Any], above: Mapping[str, Any]) -> dict[str, Any]:
     """``below`` without the send switches of the XTTS values ``above`` clears.
 
     A switch saved up to 0.22.2 would otherwise send the built-in number for a
@@ -709,9 +714,7 @@ def merge_over(snapshot: dict[str, Any], override: dict[str, Any]) -> dict[str, 
     return _merge(snapshot, override)
 
 
-def without_stale_switches(
-    value: Mapping[str, Any], stored: Mapping[str, Any]
-) -> dict[str, Any]:
+def without_stale_switches(value: Mapping[str, Any], stored: Mapping[str, Any]) -> dict[str, Any]:
     """A layer about to be saved, without the old switches of values it changes.
 
     Pages send a whole layer back, switches included. One that arrives as it was
@@ -722,10 +725,9 @@ def without_stale_switches(
     result = dict(value)
     unset = object()
     for _sent, name, send_flag, _coercer, _built_in in XTTS_OVERRIDE_SPECS:
-        if (
-            value.get(name, unset) != stored.get(name, unset)
-            and value.get(send_flag, unset) == stored.get(send_flag, unset)
-        ):
+        if value.get(name, unset) != stored.get(name, unset) and value.get(
+            send_flag, unset
+        ) == stored.get(send_flag, unset):
             result.pop(send_flag, None)
     return result
 
@@ -801,9 +803,7 @@ def validate_stt_settings(value: dict[str, Any]) -> None:
                 if isinstance(key, str)
                 else []
             )
-            descriptions.append(
-                f"{rendered} (did you mean {match[0]}?)" if match else rendered
-            )
+            descriptions.append(f"{rendered} (did you mean {match[0]}?)" if match else rendered)
         message = (
             "Unknown STT settings key(s): "
             + ", ".join(descriptions)
@@ -821,20 +821,15 @@ def validate_stt_settings(value: dict[str, Any]) -> None:
 
     model = value.get("qwen_asr_model")
     if model is not None and model not in QWEN3_ASR_MODELS:
-        raise ValueError(
-            f"qwen_asr_model must be one of {', '.join(QWEN3_ASR_MODELS)}."
-        )
+        raise ValueError(f"qwen_asr_model must be one of {', '.join(QWEN3_ASR_MODELS)}.")
     isolation = value.get("transcription_vocal_isolation")
     if isolation is not None and isolation not in VOCAL_ISOLATION_CHOICES:
         raise ValueError(
-            "transcription_vocal_isolation must be one of "
-            f"{', '.join(VOCAL_ISOLATION_CHOICES)}."
+            f"transcription_vocal_isolation must be one of {', '.join(VOCAL_ISOLATION_CHOICES)}."
         )
     chunk_mode = value.get("qwen_asr_chunk_mode")
     if chunk_mode is not None and chunk_mode not in QWEN3_CHUNK_MODES:
-        raise ValueError(
-            f"qwen_asr_chunk_mode must be one of {', '.join(QWEN3_CHUNK_MODES)}."
-        )
+        raise ValueError(f"qwen_asr_chunk_mode must be one of {', '.join(QWEN3_CHUNK_MODES)}.")
     chunk_seconds = value.get("qwen_asr_chunk_seconds")
     if chunk_seconds is not None:
         if (
@@ -906,31 +901,40 @@ def repair_thresholds(settings: Any, *, clamp: bool = True) -> dict[str, int]:
 
 def validate_voiceover_repair_settings(value: dict[str, Any]) -> None:
     if "voice_mode_version" in value and (
-        type(value["voice_mode_version"]) is not int
-        or value["voice_mode_version"] not in (0, 1)
+        type(value["voice_mode_version"]) is not int or value["voice_mode_version"] not in (0, 1)
     ):
         raise ValueError("voice_mode_version must be 0 or 1.")
     if "speech_analysis_preferences" in value:
         preferences = value["speech_analysis_preferences"]
-        if not isinstance(preferences, dict) or set(preferences) - {"speakers", "delivery", "combined"}:
+        if not isinstance(preferences, dict) or set(preferences) - {
+            "speakers",
+            "delivery",
+            "combined",
+        }:
             raise ValueError("Invalid speech analysis preferences.")
         from .performance_schemas import PerformancePlanCreateRequest
 
         for purpose, config in preferences.items():
             if not isinstance(config, dict):
                 raise ValueError("Each analysis preference must be an object.")
-            PerformancePlanCreateRequest.model_validate({
-                **config,
-                "expected_plan_revision_id": "preferences",
-                "annotation_format": "xml",
-                "purpose": purpose,
-            })
+            PerformancePlanCreateRequest.model_validate(
+                {
+                    **config,
+                    "expected_plan_revision_id": "preferences",
+                    "annotation_format": "xml",
+                    "purpose": purpose,
+                }
+            )
     for suffix, minimum, maximum in EARLY_REPAIR_THRESHOLD_BOUNDS:
         key = f"speech_block_early_repair_{suffix}"
         if key not in value:
             continue
         number = value[key]
-        if isinstance(number, bool) or not isinstance(number, int) or not minimum <= number <= maximum:
+        if (
+            isinstance(number, bool)
+            or not isinstance(number, int)
+            or not minimum <= number <= maximum
+        ):
             raise ValueError(f"{key} must be an integer from {minimum} to {maximum}.")
     # Passage-first planning (default) plus the optional second-pass regroup
     # share this TTS-section validator. Bounds live next to the pure
@@ -942,8 +946,14 @@ def validate_voiceover_repair_settings(value: dict[str, Any]) -> None:
 
 
 def validate_subtitle_text_source(value: object) -> str:
-    if not isinstance(value, str) or value not in ("current", "generation_run", "selected_artifact"):
-        raise ValueError("subtitle_text_source must be current, generation_run, or selected_artifact.")
+    if not isinstance(value, str) or value not in (
+        "current",
+        "generation_run",
+        "selected_artifact",
+    ):
+        raise ValueError(
+            "subtitle_text_source must be current, generation_run, or selected_artifact."
+        )
     return value
 
 
@@ -977,9 +987,7 @@ def without_empty_format(value: dict[str, Any]) -> dict[str, Any]:
 
 
 def without_single_work_details(value: dict[str, Any]) -> dict[str, Any]:
-    return {
-        key: item for key, item in value.items() if key not in SINGLE_WORK_OUTPUT_KEYS
-    }
+    return {key: item for key, item in value.items() if key not in SINGLE_WORK_OUTPUT_KEYS}
 
 
 def validate_output_defaults(value: dict[str, Any]) -> None:
@@ -1045,7 +1053,10 @@ def validate_output_settings(value: dict[str, Any]) -> None:
 
 
 def validate_dialogue_flow_setting(value: dict[str, Any]) -> None:
-    if "audiobook_dialogue_flow" in value and value["audiobook_dialogue_flow"] not in ("auto", "off"):
+    if "audiobook_dialogue_flow" in value and value["audiobook_dialogue_flow"] not in (
+        "auto",
+        "off",
+    ):
         raise ValueError("audiobook_dialogue_flow must be auto or off.")
 
 
@@ -1085,11 +1096,7 @@ def without_zero_chapter_pauses(audio: dict[str, Any]) -> dict[str, Any]:
 
     0 adds no pause, so it reads the same as audio saved before the settings existed.
     """
-    return {
-        key: item
-        for key, item in audio.items()
-        if key not in CHAPTER_PAUSE_KEYS or item != 0
-    }
+    return {key: item for key, item in audio.items() if key not in CHAPTER_PAUSE_KEYS or item != 0}
 
 
 def validate_audio_pause_settings(value: dict[str, Any]) -> None:
@@ -1097,8 +1104,13 @@ def validate_audio_pause_settings(value: dict[str, Any]) -> None:
     if not isinstance(value, dict):
         raise ValueError("Audio defaults must be an object.")
     for key in (
-        "sentence_silence_ms", "paragraph_silence_ms", "clause_silence_ms", "voice_change_silence_ms",
-        "in_segment_voice_change_silence_ms", "chapter_silence_ms", "chapter_title_silence_ms",
+        "sentence_silence_ms",
+        "paragraph_silence_ms",
+        "clause_silence_ms",
+        "voice_change_silence_ms",
+        "in_segment_voice_change_silence_ms",
+        "chapter_silence_ms",
+        "chapter_title_silence_ms",
     ):
         if key in value and (type(value[key]) is not int or not 0 <= value[key] <= 10000):
             raise ValueError(f"{key} must be an integer from 0 to 10000.")

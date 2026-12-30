@@ -68,9 +68,9 @@ class GenerationSettingsSourceTests(unittest.TestCase):
             segments=[{"text": "A short sentence."}],
         )
         self.revision_id = plan["active_revision_id"]
-        self.segment_id = self.services["generation"].list_segments(self.session_id)[
-            "items"
-        ][0]["id"]
+        self.segment_id = self.services["generation"].list_segments(self.session_id)["items"][0][
+            "id"
+        ]
 
     def make_source_run(
         self,
@@ -272,7 +272,9 @@ class GenerationSettingsSourceTests(unittest.TestCase):
         self.assertEqual(receipt["settings_source_run_id"], settings_source_id)
         self.assertEqual(receipt["generation_run_id"], audio_origin_id)
         self.assertEqual(receipt["source_generation_run_id"], audio_origin_id)
-        self.assertEqual(receipt["settings_source_settings_hash"], self.get_run(settings_source_id).settings_hash)
+        self.assertEqual(
+            receipt["settings_source_settings_hash"], self.get_run(settings_source_id).settings_hash
+        )
 
     def test_matching_run_missing_only_uses_frozen_settings_and_missing_source_fails(self):
         source_id = self.make_source_run(
@@ -292,17 +294,13 @@ class GenerationSettingsSourceTests(unittest.TestCase):
         )
         self.assertEqual(prepared["requested_segment_ids"], [self.segment_id])
         with self.database.immediate_session() as session:
-            result = generation.start_in_session(
-                session, self.session_id, prepared=prepared
-            )
+            result = generation.start_in_session(session, self.session_id, prepared=prepared)
         run = self.get_run(str(result["id"]))
         tts = run.settings_snapshot_json["tts"]
         self.assertEqual(tts["generation_prompt"], "Frozen selection settings.")
         self.assertFalse(tts["performance_enabled"])
         self.assertEqual(tts["tts_context_mode"], "off")
-        self.assertEqual(
-            result["settings_source_receipt"]["settings_source_run_id"], source_id
-        )
+        self.assertEqual(result["settings_source_receipt"]["settings_source_run_id"], source_id)
         self.assertTrue(run.settings_snapshot_json["missing_only"])
 
         fresh = self.client.post(
@@ -364,9 +362,7 @@ class GenerationSettingsSourceTests(unittest.TestCase):
         with self.database.session() as session:
             count = int(
                 session.scalar(
-                    select(func.count()).select_from(Job).where(
-                        Job.kind == "generation.admit"
-                    )
+                    select(func.count()).select_from(Job).where(Job.kind == "generation.admit")
                 )
                 or 0
             )
@@ -446,17 +442,13 @@ class GenerationSettingsSourceTests(unittest.TestCase):
             settings_source_run_id=source_id,
         )
         with self.database.immediate_session() as session:
-            started = generation.start_in_session(
-                session, self.session_id, prepared=prepared
-            )
+            started = generation.start_in_session(session, self.session_id, prepared=prepared)
         run = self.get_run(str(started["id"]))
         self.assertEqual(
             "Old plain delivery.", run.settings_snapshot_json["tts"]["generation_prompt"]
         )
         self.assertEqual(diff, started["settings_source_diff"])
-        self.assertEqual(
-            source_id, started["settings_source_receipt"]["settings_source_run_id"]
-        )
+        self.assertEqual(source_id, started["settings_source_receipt"]["settings_source_run_id"])
 
     def test_run_override_makes_a_voice_change_equal_on_both_sides(self):
         source_id = self.make_source_run(
@@ -550,9 +542,7 @@ class GenerationSettingsSourceTests(unittest.TestCase):
             session.get(GenerationRun, source_id).plan_revision_id = other_plan[
                 "active_revision_id"
             ]
-        with self.assertRaisesRegex(
-            ValueError, "does not match this session's speech plan"
-        ):
+        with self.assertRaisesRegex(ValueError, "does not match this session's speech plan"):
             self.services["generation"].prepare_start(
                 self.session_id,
                 settings_source="run",
@@ -569,9 +559,7 @@ class GenerationSettingsSourceTests(unittest.TestCase):
                 session.add(
                     GenerationPlanRevision(
                         id=revision_id,
-                        plan_id=session.get(
-                            GenerationPlanRevision, self.revision_id
-                        ).plan_id,
+                        plan_id=session.get(GenerationPlanRevision, self.revision_id).plan_id,
                         parent_revision_id=ids[-1],
                         revision_number=index + 2,
                         settings_json={},
@@ -580,20 +568,14 @@ class GenerationSettingsSourceTests(unittest.TestCase):
                     )
                 )
                 ids.append(revision_id)
-            self.assertEqual(
-                set(ids), _settings_source_revision_ids(session, ids[-1])
-            )
+            self.assertEqual(set(ids), _settings_source_revision_ids(session, ids[-1]))
         with self.database.immediate_session() as session:
             session.get(GenerationPlanRevision, ids[-10]).parent_revision_id = ids[-1]
         with self.database.session() as session:
-            self.assertEqual(
-                set(ids[-10:]), _settings_source_revision_ids(session, ids[-1])
-            )
+            self.assertEqual(set(ids[-10:]), _settings_source_revision_ids(session, ids[-1]))
 
     def test_mcp_results_carry_the_settings_source_diff(self):
-        diff = {
-            "generation_prompt": {"run": "Old line.", "current": "New line."}
-        }
+        diff = {"generation_prompt": {"run": "Old line.", "current": "New line."}}
 
         class _DiffApplication:
             def start_generation_run(self, session_id: str, **kwargs):
@@ -661,9 +643,7 @@ class GenerationSettingsSourceTests(unittest.TestCase):
         assert fake_application.call is not None
         self.assertTrue(fake_application.call["missing_only"])
         self.assertEqual(fake_application.call["settings_source"], "run")
-        self.assertEqual(
-            fake_application.call["settings_source_run_id"], "source-run-1"
-        )
+        self.assertEqual(fake_application.call["settings_source_run_id"], "source-run-1")
 
 
 if __name__ == "__main__":

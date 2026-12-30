@@ -183,9 +183,7 @@ def test_a_converted_recording_says_what_its_words_were_made_for(case, services)
         return session.scalar(
             select(Artifact)
             .join(AudioTake, AudioTake.artifact_id == Artifact.id)
-            .where(
-                AudioTake.kind == kind, AudioTake.generation_segment_id == case.segment_ids[0]
-            )
+            .where(AudioTake.kind == kind, AudioTake.generation_segment_id == case.segment_ids[0])
         )
 
     with case.database.session() as session:
@@ -276,7 +274,10 @@ def test_a_busy_service_is_there_and_lists_the_models_it_had():
 @pytest.mark.parametrize(
     ("answer", "sentence"),
     [
-        (Mock(ok=False, json=lambda: {"error": {"message": "RVC model 'x' was not found."}}), "was not found"),
+        (
+            Mock(ok=False, json=lambda: {"error": {"message": "RVC model 'x' was not found."}}),
+            "was not found",
+        ),
         (Mock(ok=True, content=b"no recording"), "no readable recording"),
     ],
 )
@@ -288,9 +289,7 @@ def test_a_conversion_that_fails_never_returns_the_recording(answer, sentence):
         rvc_handler.process_with_rvc(AudioSegment.silent(duration=50), {"rvc_model": "x"})
 
 
-def test_a_model_the_service_no_longer_has_stops_the_run_before_anything_is_spoken(
-    case, services
-):
+def test_a_model_the_service_no_longer_has_stops_the_run_before_anything_is_spoken(case, services):
     run(case)
     services.spoken.clear()
     gone = {"rvc": {"enabled": True, "model": "gone", "rvc_model": "gone"}}
@@ -320,9 +319,7 @@ def test_a_recording_already_in_the_chosen_voice_is_not_converted_again(case, se
         assert (record.status, job.status) == ("completed", "succeeded")
 
 
-def test_the_voice_a_recording_was_made_with_is_chosen_again_without_converting(
-    case, services
-):
+def test_the_voice_a_recording_was_made_with_is_chosen_again_without_converting(case, services):
     run(case)
     run(case, run_override=CONVERT)
     other = {"rvc": {"enabled": True, "model": "other", "rvc_model": "other"}}
@@ -380,7 +377,9 @@ def test_a_conversion_whose_rights_ended_chooses_nothing_more(case, services):
     other = {"rvc": {"enabled": True, "model": "other", "rvc_model": "other"}}
     run(case, operation="rvc", run_override=other)
     keep, allow, kept = (
-        execution._keep_converted_take, execution.require_generation_execution, [],
+        execution._keep_converted_take,
+        execution.require_generation_execution,
+        [],
     )
 
     def keep_one(*arguments):

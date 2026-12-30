@@ -14,7 +14,11 @@ def upgrade() -> None:
     columns = {column["name"] for column in inspector.get_columns("sessions")}
     with op.batch_alter_table("sessions") as batch:
         if "source_language" not in columns:
-            batch.add_column(sa.Column("source_language", sa.String(length=40), nullable=False, server_default="auto"))
+            batch.add_column(
+                sa.Column(
+                    "source_language", sa.String(length=40), nullable=False, server_default="auto"
+                )
+            )
         if "target_language" not in columns:
             batch.add_column(sa.Column("target_language", sa.String(length=40), nullable=True))
 

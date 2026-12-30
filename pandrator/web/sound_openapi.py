@@ -197,15 +197,33 @@ def sound_paths() -> dict:
             )
         },
         "/api/v1/sessions/{sessionId}/sound-plan/mix": {
-            "get": _operation("getProjectSoundMix", parameters=[
-                *project, _parameter("base_artifact_id", "query", required=False),
-            ]),
+            "get": _operation(
+                "getProjectSoundMix",
+                parameters=[
+                    *project,
+                    _parameter("base_artifact_id", "query", required=False),
+                ],
+            ),
         },
         "/api/v1/sessions/{sessionId}/sound-plan/render": {
-            "post": _operation("renderProjectSounds", scope="app.run", schema="SoundMixRequest", parameters=project, status="202", write=True),
+            "post": _operation(
+                "renderProjectSounds",
+                scope="app.run",
+                schema="SoundMixRequest",
+                parameters=project,
+                status="202",
+                write=True,
+            ),
         },
         "/api/v1/sessions/{sessionId}/sound-plan/resolve": {
-            "post": _operation("resolveProjectSounds", scope="app.run", schema="SoundResolveRequest", parameters=project, status="202", write=True),
+            "post": _operation(
+                "resolveProjectSounds",
+                scope="app.run",
+                schema="SoundResolveRequest",
+                parameters=project,
+                status="202",
+                write=True,
+            ),
         },
     }
     for path, operation_id in (
@@ -229,12 +247,20 @@ def sound_paths() -> dict:
             },
         }
         if operation_id == "importVoiceReferenceAudio":
-            operation["parameters"].append({
-                "name": "workspace_id", "in": "query", "required": False,
-                "description": "Targets an editable workspace, or the caller's personal workspace when omitted.",
-                "schema": {"type": "string", "minLength": 1, "maxLength": 80},
-            })
-            operation["security"] = [{"cookieAuth": []}, {"bearerToken": []}, {"nativeOAuth": ["app.read", "app.write"]}]
+            operation["parameters"].append(
+                {
+                    "name": "workspace_id",
+                    "in": "query",
+                    "required": False,
+                    "description": "Targets an editable workspace, or the caller's personal workspace when omitted.",
+                    "schema": {"type": "string", "minLength": 1, "maxLength": 80},
+                }
+            )
+            operation["security"] = [
+                {"cookieAuth": []},
+                {"bearerToken": []},
+                {"nativeOAuth": ["app.read", "app.write"]},
+            ]
             operation["x-required-scopes"] = ["app.read", "app.write"]
         paths[path] = {"put": operation}
     multipart = _operation("importSoundMultipart", scope="app.write", status="201", write=True)
@@ -265,18 +291,26 @@ def sound_paths() -> dict:
     )
     for path, method in library_operations:
         operation = paths[path][method]
-        operation["parameters"].append({
-            **_parameter("workspace_id", "query", required=False,
-                schema={"type": "string", "minLength": 1, "maxLength": 80}),
-            "description": "Select a member workspace, or use the caller's personal library when omitted.",
-        })
-        scopes = ["app.read"] if method == "get" else [
-            "app.read", "app.run" if path.endswith("/generate") else "app.write"
-        ]
-        operation["security"] = [
-            {"cookieAuth": []}, {"bearerToken": []}, {"nativeOAuth": scopes}
-        ]
+        operation["parameters"].append(
+            {
+                **_parameter(
+                    "workspace_id",
+                    "query",
+                    required=False,
+                    schema={"type": "string", "minLength": 1, "maxLength": 80},
+                ),
+                "description": "Select a member workspace, or use the caller's personal library when omitted.",
+            }
+        )
+        scopes = (
+            ["app.read"]
+            if method == "get"
+            else ["app.read", "app.run" if path.endswith("/generate") else "app.write"]
+        )
+        operation["security"] = [{"cookieAuth": []}, {"bearerToken": []}, {"nativeOAuth": scopes}]
         operation["x-required-scopes"] = scopes
         operation["x-workspace-scope"] = "caller-personal-or-member"
-        operation["responses"]["403"]["description"] = "Caller lacks the required scopes or content authority."
+        operation["responses"]["403"]["description"] = (
+            "Caller lacks the required scopes or content authority."
+        )
     return paths

@@ -49,11 +49,7 @@ def generation_language_for_source(
         parent_id = str(metadata.get("source_artifact_id") or "")
         parent = session.get(Artifact, parent_id) if parent_id else None
         if parent is not None:
-            parent_metadata = (
-                parent.metadata_json
-                if isinstance(parent.metadata_json, dict)
-                else {}
-            )
+            parent_metadata = parent.metadata_json if isinstance(parent.metadata_json, dict) else {}
             language = usable(parent_metadata.get("language"))
             role = str(parent.role or role)
 
@@ -88,23 +84,19 @@ def validate_generation_language_payload(
 ) -> None:
     """Preflight the exact selected language/model before a workflow enqueue.
 
-        A pinned speech revision is checked through the same freezer used by the
-        synthesis worker, but all settings are copied and the caller only reads
-        database state. Unpinned multi-voice requests must first be prepared and
-        reviewed because an assignment can select a different provider/model.
-        """
+    A pinned speech revision is checked through the same freezer used by the
+    synthesis worker, but all settings are copied and the caller only reads
+    database state. Unpinned multi-voice requests must first be prepared and
+    reviewed because an assignment can select a different provider/model.
+    """
     if str(payload.get("target_stage") or "") != "generate_audio":
         return
 
     settings = deepcopy(payload.get("settings") or {})
     if not isinstance(settings, dict):
         settings = {}
-    top_level_revision_id = str(
-        payload.get("speech_plan_revision_id") or ""
-    ).strip()
-    settings_revision_id = str(
-        settings.get("speech_plan_revision_id") or ""
-    ).strip()
+    top_level_revision_id = str(payload.get("speech_plan_revision_id") or "").strip()
+    settings_revision_id = str(settings.get("speech_plan_revision_id") or "").strip()
     if (
         top_level_revision_id
         and settings_revision_id
@@ -129,9 +121,7 @@ def validate_generation_language_payload(
             "Select or prepare the narration input before validating audio generation."
         )
     session_id = str(payload.get("session_id") or "")
-    language = context.generation_language_for_source(
-        session, session_id, source, settings
-    )
+    language = context.generation_language_for_source(session, session_id, source, settings)
     settings.update(language=language, target_language=language)
 
     resolved = payload.get("resolved_settings_snapshot")
@@ -154,25 +144,15 @@ def validate_generation_language_payload(
     snapshot["text"] = {
         **dict(snapshot.get("text") or {}),
         "llm_tts_optimization": bool(settings.get("llm_tts_optimization")),
-        "apply_reviewed_pronunciations": settings.get(
-            "apply_reviewed_pronunciations", True
-        ),
+        "apply_reviewed_pronunciations": settings.get("apply_reviewed_pronunciations", True),
         "use_existing_speech_plans": source.role == "tts_optimized",
     }
     snapshot["source_artifact_id"] = source.id
 
     if revision_id:
-        plan = session.scalar(
-            select(GenerationPlan).where(
-                GenerationPlan.session_id == session_id
-            )
-        )
+        plan = session.scalar(select(GenerationPlan).where(GenerationPlan.session_id == session_id))
         revision = session.get(GenerationPlanRevision, revision_id)
-        if (
-            plan is None
-            or revision is None
-            or revision.plan_id != plan.id
-        ):
+        if plan is None or revision is None or revision.plan_id != plan.id:
             raise context.preflight_error_type()(
                 "The requested speech plan revision is not available in this session."
             )
@@ -181,13 +161,9 @@ def validate_generation_language_payload(
                 "The requested speech plan revision is no longer current. Refresh and select the current revision."
             )
         revision_settings = (
-            revision.settings_json
-            if isinstance(revision.settings_json, dict)
-            else {}
+            revision.settings_json if isinstance(revision.settings_json, dict) else {}
         )
-        planned_source_id = str(
-            revision_settings.get("_source_artifact_id") or ""
-        )
+        planned_source_id = str(revision_settings.get("_source_artifact_id") or "")
         if (
             planned_source_id
             and planned_source_id != source.id

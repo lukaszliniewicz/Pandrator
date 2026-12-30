@@ -172,8 +172,7 @@ class ToolFailure(BaseModel):
 # A server answers 503 with this code while it prepares its library.
 APPLICATION_STARTING_CODE = "starting"
 APPLICATION_STARTING_MESSAGE = (
-    "Pandrator is getting ready: its library is being prepared or upgraded. "
-    "Try again in a minute."
+    "Pandrator is getting ready: its library is being prepared or upgraded. Try again in a minute."
 )
 
 

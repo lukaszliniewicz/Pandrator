@@ -71,8 +71,13 @@ def detect_tail(pcm: bytes, rate: int, channels: int) -> tuple[int, int] | None:
 
 
 def apply_tail(
-    pcm: bytes, rate: int, channels: int, bounds: tuple[int, int], offset: int = 0,
-    *, ends_at_eof: bool = False,
+    pcm: bytes,
+    rate: int,
+    channels: int,
+    bounds: tuple[int, int],
+    offset: int = 0,
+    *,
+    ends_at_eof: bool = False,
 ) -> bytes:
     """Mute a detected event with 10 ms cosine ramps in suffix frame coordinates."""
     start, end = bounds

@@ -95,9 +95,9 @@ def flow(tmp_path, request):
     services = app.extensions["pandrator"]["services"]
     request.addfinalizer(services.close)
     client = app.test_client()
-    csrf = client.post(
-        "/api/v1/auth/bootstrap", json={"token": bootstrap.issue()}
-    ).get_json()["csrf_token"]
+    csrf = client.post("/api/v1/auth/bootstrap", json={"token": bootstrap.issue()}).get_json()[
+        "csrf_token"
+    ]
     record = services.sessions.create(
         "Talk",
         workflow_kind="voiceover",
@@ -110,7 +110,10 @@ def flow(tmp_path, request):
     path = directory / "corrected.srt"
     path.write_text(SOURCE, encoding="utf-8")
     correction = services.artifacts.register(
-        path, kind="srt", role="correction", session_id=record.id,
+        path,
+        kind="srt",
+        role="correction",
+        session_id=record.id,
         metadata={"language": "en"},
     )
     services.workflow_handlers._store_srt_document(
@@ -125,8 +128,13 @@ def flow(tmp_path, request):
         ),
     )
     return SimpleNamespace(
-        services=services, client=client, headers={"X-CSRF-Token": csrf},
-        sid=record.id, correction_id=correction.id, files=files, runtime=runtime,
+        services=services,
+        client=client,
+        headers={"X-CSRF-Token": csrf},
+        sid=record.id,
+        correction_id=correction.id,
+        files=files,
+        runtime=runtime,
     )
 
 
@@ -135,8 +143,12 @@ def _import(flow, content, name="approved.srt", revision=0, **arguments):
     return import_subtitles(
         flow.runtime,
         ImportSubtitlesInput(
-            session_id=flow.sid, stage="translation", expected_revision=revision,
-            filename=name, idempotency_key=uuid.uuid4().hex, **arguments,
+            session_id=flow.sid,
+            stage="translation",
+            expected_revision=revision,
+            filename=name,
+            idempotency_key=uuid.uuid4().hex,
+            **arguments,
         ),
     ).result
 
@@ -151,7 +163,8 @@ def _captions(content):
 def _export(flow):
     queue = JobQueue(flow.services.database)
     job = WorkflowService(flow.services.database, queue).run_stage(
-        flow.sid, "export",
+        flow.sid,
+        "export",
         {"export_mode": "subtitles", "subtitle_selection": "translation"},
     )
     result = flow.services.workflow_handlers.export(
@@ -252,9 +265,7 @@ def test_a_file_that_cannot_be_kept_exactly_is_refused(flow, content, message):
     with pytest.raises(PandratorMcpError, match=message):
         _import(flow, content)
     with flow.services.database.session() as session:
-        assert not session.scalar(
-            select(m.Artifact.id).where(m.Artifact.role == "translation")
-        )
+        assert not session.scalar(select(m.Artifact.id).where(m.Artifact.role == "translation"))
 
 
 def test_oversized_and_outside_files_are_refused(flow, tmp_path):
@@ -267,8 +278,11 @@ def test_oversized_and_outside_files_are_refused(flow, tmp_path):
         import_subtitles(
             flow.runtime,
             ImportSubtitlesInput(
-                session_id=flow.sid, stage="translation", expected_revision=0,
-                filename="link.srt", idempotency_key="outside:1",
+                session_id=flow.sid,
+                stage="translation",
+                expected_revision=0,
+                filename="link.srt",
+                idempotency_key="outside:1",
             ),
         )
 
@@ -284,16 +298,18 @@ def test_an_empty_line_inside_an_approved_caption_is_closed_up():
     from pandrator.logic.dubbing.srt_utils import compose_exact_srt, parse_exact_srt
     from pandrator.web.subtitle_translation_import import _exact_captions
 
-    captions = _exact_captions([
-        {"start_ms": 0, "end_ms": 2000, "text": "First line.\n\nSecond line."},
-    ])
+    captions = _exact_captions(
+        [
+            {"start_ms": 0, "end_ms": 2000, "text": "First line.\n\nSecond line."},
+        ]
+    )
     assert captions[0]["text"] == "First line.\nSecond line."
-    content = compose_exact_srt([
-        SubtitleSegment(1, 0, 2000, captions[0]["text"]),
-    ])
-    assert [item.text for item in parse_exact_srt(content)] == [
-        "First line.\nSecond line."
-    ]
+    content = compose_exact_srt(
+        [
+            SubtitleSegment(1, 0, 2000, captions[0]["text"]),
+        ]
+    )
+    assert [item.text for item in parse_exact_srt(content)] == ["First line.\nSecond line."]
 
 
 def _artifact_path(flow, artifact_id):
@@ -347,7 +363,9 @@ def _prepare_plan(flow, artifact_id):
 
 def test_a_reworded_caption_is_laid_out_and_the_others_stay(flow):
     flow.services.workspace_settings.patch(
-        flow.sid, "subtitles", 0,
+        flow.sid,
+        "subtitles",
+        0,
         {"max_chars_per_line": 30, "language_defaults": False},
     )
     result = _import(flow, APPROVED)
@@ -379,7 +397,10 @@ def test_an_import_made_meanwhile_is_a_revision_conflict(flow, language):
 
     def prepare():
         return prepare_translation_import(
-            review, flow.sid, deepcopy(values), expected_revision=0,
+            review,
+            flow.sid,
+            deepcopy(values),
+            expected_revision=0,
             source_artifact_id=flow.correction_id,
         )
 
@@ -399,30 +420,41 @@ def test_an_import_made_meanwhile_is_a_revision_conflict(flow, language):
         # Another target language still gets its own document.
         with flow.services.database.immediate_session() as session:
             session.get(m.SessionRecord, flow.sid).target_language = "de"
-        publish(prepare_translation_import(
-            review, flow.sid, deepcopy(values), expected_revision=1,
-            source_artifact_id=flow.correction_id,
-        ))
+        publish(
+            prepare_translation_import(
+                review,
+                flow.sid,
+                deepcopy(values),
+                expected_revision=1,
+                source_artifact_id=flow.correction_id,
+            )
+        )
 
 
 def test_a_revision_number_taken_meanwhile_is_a_revision_conflict(flow):
     _import(flow, APPROVED)
     review = flow.services.subtitle_review
     prepared = prepare_translation_import(
-        review, flow.sid, [{"start_ms": 0, "end_ms": 3000, "text": "Raz."}],
-        expected_revision=1, source_artifact_id=flow.correction_id,
+        review,
+        flow.sid,
+        [{"start_ms": 0, "end_ms": 3000, "text": "Raz."}],
+        expected_revision=1,
+        source_artifact_id=flow.correction_id,
     )
     with flow.services.database.immediate_session() as session:
         # What speech preparation does: a revision that does not become active.
-        document = session.scalar(
-            select(m.Document).where(m.Document.stage == "translation")
+        document = session.scalar(select(m.Document).where(m.Document.stage == "translation"))
+        session.add(
+            m.DocumentRevision(
+                document_id=document.id,
+                revision_number=2,
+                content_hash="x",
+            )
         )
-        session.add(m.DocumentRevision(
-            document_id=document.id, revision_number=2, content_hash="x",
-        ))
-    with pytest.raises(RuntimeError, match="revision changed"), (
-        flow.services.database.immediate_session()
-    ) as session:
+    with (
+        pytest.raises(RuntimeError, match="revision changed"),
+        flow.services.database.immediate_session() as session,
+    ):
         publish_translation_import(review, session, prepared, [])
 
 

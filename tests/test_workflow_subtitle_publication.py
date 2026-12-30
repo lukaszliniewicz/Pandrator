@@ -324,7 +324,8 @@ def _run(case, *, event=None, progress=None, engine=None, research=False, resear
         )
         stack.enter_context(
             patch(
-                "pandrator.web.workflow_handlers.resolve_auxiliary_credential", return_value=credential
+                "pandrator.web.workflow_handlers.resolve_auxiliary_credential",
+                return_value=credential,
             )
         )
         stack.enter_context(
@@ -1054,9 +1055,7 @@ def test_old_run_without_the_prior_ledger_researches_instead_of_failing(case):
             )
         with case.database.immediate_session() as session:
             session.execute(
-                AgentStep.__table__.delete().where(
-                    AgentStep.unit_key == "research:prior_ledger"
-                )
+                AgentStep.__table__.delete().where(AgentStep.unit_key == "research:prior_ledger")
             )
         current_event["value"] = threading.Event()
         result = case.handlers.translate(
@@ -1087,9 +1086,7 @@ def test_zero_search_and_extraction_limits_reach_the_research_config(case):
     base = _research_runner(case)
 
     def runner(source_text, **kwargs):
-        seen.append(
-            (kwargs["config"].max_searches, kwargs["config"].max_extractions)
-        )
+        seen.append((kwargs["config"].max_searches, kwargs["config"].max_extractions))
         return base(source_text, **kwargs)
 
     _run(case, research=True, research_runner=runner)
@@ -1114,7 +1111,9 @@ def test_the_newest_earlier_findings_go_into_a_request_and_all_stay_in_the_proje
 
     _run(case, research=True)
 
-    sent = [item["term"] for item in case.research_runner.call_args.kwargs["initial_ledger"].evidence]
+    sent = [
+        item["term"] for item in case.research_runner.call_args.kwargs["initial_ledger"].evidence
+    ]
     assert sent == [f"Term {number}" for number in range(60, 100)]
     kept = case.knowledge.get(case.session.id, "research", **languages)["payload"]["evidence"]
     assert len(kept) == 102 and kept[-1]["term"] == "Nautilus"

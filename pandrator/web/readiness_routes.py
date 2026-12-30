@@ -38,9 +38,7 @@ def register_readiness_routes(app: DomainBlueprints, context: RouteContext) -> N
                     request.args.get("workspace_id"),
                 )
                 workspace_id = access.workspace.id
-                settings = tts_catalogue._settings(
-                    db_session=db_session, workspace_id=workspace_id
-                )
+                settings = tts_catalogue._settings(db_session=db_session, workspace_id=workspace_id)
                 allow_host_adc = credential_namespace(
                     db_session, workspace_id=workspace_id
                 ).host_credentials_allowed
@@ -56,7 +54,14 @@ def register_readiness_routes(app: DomainBlueprints, context: RouteContext) -> N
                     )
                 )
                 providers = [
-                    (row.id, row.label, row.provider_key, row.secret_ref, row.options_json, row.base_url)
+                    (
+                        row.id,
+                        row.label,
+                        row.provider_key,
+                        row.secret_ref,
+                        row.options_json,
+                        row.base_url,
+                    )
                     for row in db_session.scalars(
                         select(Provider).where(
                             Provider.workspace_id == workspace_id, Provider.enabled.is_(True)

@@ -182,7 +182,9 @@ def test_registered_null_selection_copy_remains_owned_after_creator_departure(
                 row.selector_json == original["selector_json"]
                 and row.binding_json == original["binding_json"]
             )
-        settings = f.services.workspace_settings.get_in_session(session, copied_sid, "tts")["effective"]
+        settings = f.services.workspace_settings.get_in_session(session, copied_sid, "tts")[
+            "effective"
+        ]
         frozen = {"tts": deepcopy(settings)}
         bind_project_tts_reference(session, copied_sid, frozen)
         assert (
@@ -242,4 +244,3 @@ def test_a_copy_queued_by_0_16_is_refused_and_leaves_nothing(design, monkeypatch
     assert "Refresh the copy preview" in json.dumps(result)
     with f.case.database.snapshot_session() as session:
         assert session.scalar(select(func.count()).select_from(m.Project)) == before
-

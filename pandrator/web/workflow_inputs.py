@@ -33,7 +33,9 @@ from .source_management import assert_session_idle
 from .source_resolution import resolve_primary_source
 from .subtitle_media import artifact_accessible_in_session
 
-WORKFLOW_INPUT_ROLES = frozenset({"source", "correction", "translation", "prepared_text", "tts_optimized"})
+WORKFLOW_INPUT_ROLES = frozenset(
+    {"source", "correction", "translation", "prepared_text", "tts_optimized"}
+)
 _SUBTITLE_SUFFIXES = frozenset({".srt", ".vtt"})
 
 
@@ -197,9 +199,7 @@ def _resolve_consumer_input(
         if artifact is None:
             primary = resolve_primary_source(session, record.id)
             artifact = (
-                primary.artifact
-                if primary.artifact and primary.artifact.role == "upload"
-                else None
+                primary.artifact if primary.artifact and primary.artifact.role == "upload" else None
             )
     elif stage_key is not None:
         artifact = selected_artifacts(session, record.id).get(stage_key)
@@ -281,9 +281,7 @@ def _workflow_inputs_manifest_in_session(
     inputs = resolve_workflow_inputs(record, value)
     configured_transformations = value.get("transformations")
     configured_transformations = (
-        configured_transformations
-        if isinstance(configured_transformations, dict)
-        else {}
+        configured_transformations if isinstance(configured_transformations, dict) else {}
     )
     if record.workflow_kind == "audiobook":
         inputs["generation"] = (
@@ -304,7 +302,11 @@ def _workflow_inputs_manifest_in_session(
         enabled = (
             bool(configured_transformations.get("translate"))
             if consumer == "translation"
-            else bool(configured_transformations.get("generate_audio") or deliverables.get("audiobook") or deliverables.get("voiceover"))
+            else bool(
+                configured_transformations.get("generate_audio")
+                or deliverables.get("audiobook")
+                or deliverables.get("voiceover")
+            )
         )
         if applicable:
             result, reasons = _resolve_consumer_input(
@@ -313,8 +315,10 @@ def _workflow_inputs_manifest_in_session(
         else:
             reasons = []
             result = {
-                "consumer": consumer, "producer_stage": None,
-                "producer_selection_revision": 0, "artifact": None,
+                "consumer": consumer,
+                "producer_stage": None,
+                "producer_selection_revision": 0,
+                "artifact": None,
                 "blocking_reasons": [],
             }
         result["applicable"] = applicable
@@ -351,9 +355,14 @@ def get_workflow_inputs(services: Any, session_id: str) -> dict[str, Any]:
 
 
 def configure_speech_optimization(
-    services: Any, session_id: str, *, mode: str,
-    expected_outcome_revision: int, expected_text_settings_revision: int,
-    annotation_mode: str = "off", annotation_only: bool = False,
+    services: Any,
+    session_id: str,
+    *,
+    mode: str,
+    expected_outcome_revision: int,
+    expected_text_settings_revision: int,
+    annotation_mode: str = "off",
+    annotation_only: bool = False,
     db_session: Session | None = None,
 ) -> dict[str, Any]:
     """Synchronize speech controls inside one revision-fenced transaction."""
@@ -371,10 +380,13 @@ def configure_speech_optimization(
     if db_session is None:
         with _service(services, "database").immediate_session() as session:
             return configure_speech_optimization(
-                services, session_id, mode=mode,
+                services,
+                session_id,
+                mode=mode,
                 expected_outcome_revision=expected_outcome_revision,
                 expected_text_settings_revision=expected_text_settings_revision,
-                annotation_mode=annotation_mode, annotation_only=annotation_only,
+                annotation_mode=annotation_mode,
+                annotation_only=annotation_only,
                 db_session=session,
             )
     session = db_session
@@ -395,14 +407,20 @@ def configure_speech_optimization(
     }
     transformations = outcome_value.get("transformations")
     transformations = transformations if isinstance(transformations, dict) else {}
-    if outcome_revision == 0 or any(transformations.get(key) != value for key, value in flags.items()):
+    if outcome_revision == 0 or any(
+        transformations.get(key) != value for key, value in flags.items()
+    ):
         outcome_value["transformations"] = {**transformations, **flags}
         _service(services, "outcome_plans").update_in_session(
-            session, session_id, outcome_revision, outcome_value,
+            session,
+            session_id,
+            outcome_revision,
+            outcome_value,
             preserve_input_selections=True,
         )
     changes = {
-        **flags, "llm_tts_annotation_mode": annotation_mode,
+        **flags,
+        "llm_tts_annotation_mode": annotation_mode,
         "llm_tts_annotation_only": annotation_only,
     }
     stored = dict(text.value_json or {}) if text is not None else {}
@@ -453,6 +471,7 @@ def select_workflow_input(
             expected_translation_settings_revision=expected_translation_settings_revision,
             expected_text_settings_revision=expected_text_settings_revision,
         )
+
 
 def select_workflow_input_in_session(
     services: Any,
@@ -509,7 +528,11 @@ def select_workflow_input_in_session(
     if audiobook_generation:
         if role not in {"prepared_text", "tts_optimized"}:
             raise ValueError("Audiobook generation requires prepared_text or tts_optimized.")
-        if isinstance(expected_text_settings_revision, bool) or not isinstance(expected_text_settings_revision, int) or expected_text_settings_revision < 0:
+        if (
+            isinstance(expected_text_settings_revision, bool)
+            or not isinstance(expected_text_settings_revision, int)
+            or expected_text_settings_revision < 0
+        ):
             raise ValueError("Audiobook input selection requires its text settings revision.")
     elif role in {"prepared_text", "tts_optimized"} or expected_text_settings_revision is not None:
         raise ValueError("Text input roles and revision are only valid for audiobook generation.")
@@ -581,7 +604,9 @@ def select_workflow_input_in_session(
         transformations = transformations if isinstance(transformations, dict) else {}
         flags = {
             "llm_tts_document_optimization": role == "tts_optimized",
-            "llm_tts_optimization": False if role == "tts_optimized" else bool(transformations.get("llm_tts_optimization")),
+            "llm_tts_optimization": False
+            if role == "tts_optimized"
+            else bool(transformations.get("llm_tts_optimization")),
         }
         outcome_value["transformations"] = {**transformations, **flags}
         stored = dict(text_settings.value_json or {}) if text_settings is not None else {}
@@ -613,7 +638,10 @@ def select_workflow_input_in_session(
 
 
 def workflow_transformations(
-    session: Session, session_id: str, outcome: OutcomePlan | None, database: Database,
+    session: Session,
+    session_id: str,
+    outcome: OutcomePlan | None,
+    database: Database,
 ) -> dict[str, Any]:
     # A saved outcome is an explicit workflow choice, including disabled steps.
     if outcome is not None:

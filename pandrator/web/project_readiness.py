@@ -153,7 +153,11 @@ def _source_status(db, services, project: dict, artifacts: list[Artifact], revis
     source_id = project["source_session_id"]
     pinned = next((a for a in artifacts if a.id == project["checkpoint_artifact_id"]), None)
     correction = _selected_checkpoint(db, source_id, "correction")
-    current = correction if correction is not None else _selected_checkpoint(db, source_id, "transcription")
+    current = (
+        correction
+        if correction is not None
+        else _selected_checkpoint(db, source_id, "transcription")
+    )
     pinned_revision = (
         revisions.get((pinned.metadata_json or {}).get("revision_id")) if pinned else None
     )
@@ -162,8 +166,12 @@ def _source_status(db, services, project: dict, artifacts: list[Artifact], revis
     )
     document = db.get(Document, pinned_revision.document_id) if pinned_revision else None
     current_document = db.get(Document, current_revision.document_id) if current_revision else None
-    correction_revision = revisions.get((correction.metadata_json or {}).get("revision_id")) if correction else None
-    correction_document = db.get(Document, correction_revision.document_id) if correction_revision else None
+    correction_revision = (
+        revisions.get((correction.metadata_json or {}).get("revision_id")) if correction else None
+    )
+    correction_document = (
+        db.get(Document, correction_revision.document_id) if correction_revision else None
+    )
     role = pinned.role if pinned else project.get("checkpoint_role") or "source"
     plan = db.scalar(select(MediaEditPlan).where(MediaEditPlan.session_id == source_id))
     edit = (
@@ -206,10 +214,17 @@ def _source_status(db, services, project: dict, artifacts: list[Artifact], revis
             "role": pinned.role if pinned else None,
             "content_hash": project["source_content_hash"],
         },
-        "current_checkpoint": {**_identity(current, current_revision), "role": current.role if current else None},
-        "current_checkpoint_revision_id": current_document.active_revision_id if current_document else None,
+        "current_checkpoint": {
+            **_identity(current, current_revision),
+            "role": current.role if current else None,
+        },
+        "current_checkpoint_revision_id": current_document.active_revision_id
+        if current_document
+        else None,
         "current_correction": _identity(correction, correction_revision),
-        "current_correction_revision_id": correction_document.active_revision_id if correction_document else None,
+        "current_correction_revision_id": correction_document.active_revision_id
+        if correction_document
+        else None,
         "pinned_media_edit": {
             "revision_id": project["source_media_edit_revision_id"],
             "content_hash": project["source_media_edit_content_hash"],
@@ -280,7 +295,11 @@ def _export_state(
         result["source_artifact_id"] = captured.source_artifact_id
         result.update(
             status="completed" if matching else "stale" if selected else "ready",
-            reasons=["Existing exports use different inputs or output settings. Export again to create the current selection."] if selected and not matching else [],
+            reasons=[
+                "Existing exports use different inputs or output settings. Export again to create the current selection."
+            ]
+            if selected and not matching
+            else [],
         )
     except (ValueError, KeyError) as error:
         result.update(status="stale" if selected else "blocked", reasons=[str(error)])
@@ -316,7 +335,10 @@ def _export_state(
 
 
 def enrich_project_payload(
-    services: Any, payload: dict[str, Any], *, session: Session | None = None,
+    services: Any,
+    payload: dict[str, Any],
+    *,
+    session: Session | None = None,
 ) -> dict[str, Any]:
     """Add current readiness without mutating the payload or any stored records."""
     result = deepcopy(payload)
@@ -329,7 +351,7 @@ def enrich_project_payload(
     ids = [project["source_session_id"], *(b["session_id"] for b in branches)]
     database = services.database
     settings_service = services.workspace_settings
-    with (nullcontext(session) if session is not None else database.snapshot_session()) as db:
+    with nullcontext(session) if session is not None else database.snapshot_session() as db:
         artifacts = list(
             db.scalars(
                 select(Artifact)
@@ -543,9 +565,7 @@ def enrich_project_payload(
                 )
                 from .speech_plan_source import revision_source_compatibility
 
-                compatibility = revision_source_compatibility(
-                    db, plan_source or {}, current_input
-                )
+                compatibility = revision_source_compatibility(db, plan_source or {}, current_input)
                 # A timing-only change keeps every take; only the fit is stale.
                 stale_plan = bool(selected and compatibility == "incompatible")
                 # A warning is advice where the plan can still be spoken.
@@ -591,9 +611,7 @@ def enrich_project_payload(
                         # The stored tag cannot be classified, so report the
                         # support record without claiming a decision for it.
                         try:
-                            decision = language_decision(
-                                support, resolved["tts"].get("language")
-                            )
+                            decision = language_decision(support, resolved["tts"].get("language"))
                         except ValueError:
                             decision = "unverified"
                         voice["language_support"] = {
@@ -611,8 +629,7 @@ def enrich_project_payload(
 
                 try:
                     route_language = canonical_language_tag(
-                        resolved["tts"].get("language")
-                        or resolved["tts"].get("target_language"),
+                        resolved["tts"].get("language") or resolved["tts"].get("target_language"),
                         allow_auto=True,
                     )
                 except ValueError:
@@ -622,9 +639,7 @@ def enrich_project_payload(
                     route_decision = "unverified"
                 else:
                     route_decision = (
-                        language_decision(support, route_language)
-                        if support
-                        else "unverified"
+                        language_decision(support, route_language) if support else "unverified"
                     )
                 route_fields = settings_provenance(
                     snapshots["tts"],
@@ -633,30 +648,25 @@ def enrich_project_payload(
                 )
                 tts_route = {
                     **{key: resolved["tts"].get(key) for key in TTS_ROUTE_KEYS},
-                    "origin": {
-                        key: field["origin"] for key, field in route_fields.items()
-                    },
+                    "origin": {key: field["origin"] for key, field in route_fields.items()},
                     "language_support": route_decision,
                     "language_support_language": route_language,
                 }
                 route_warning = inherited_tts_route_warning(
                     {key: resolved["tts"].get(key) for key in TTS_ROUTE_KEYS},
-                    {
-                        key: field["origin"]
-                        for key, field in route_fields.items()
-                    },
+                    {key: field["origin"] for key, field in route_fields.items()},
                     language_support=route_decision,
                     language=route_language or "",
                 )
                 # The page asks about such a voice: choose one, or keep this one.
                 tts_route["to_confirm"] = bool(route_warning)
-                model_warning = lifecycle_warning(
-                    selected_tts_model_lifecycle(resolved["tts"], {})
-                )
+                model_warning = lifecycle_warning(selected_tts_model_lifecycle(resolved["tts"], {}))
                 generation = _stage_state(stages.get("generate_audio"))
                 from .generation_summary import _changed_after_recording
 
-                with (nullcontext(session) if session is not None else database.snapshot_session()) as readiness_db:
+                with (
+                    nullcontext(session) if session is not None else database.snapshot_session()
+                ) as readiness_db:
                     generation["changed_after_recording"] = _changed_after_recording(
                         readiness_db,
                         readiness_db.scalar(

@@ -433,9 +433,7 @@ def test_registered_owner_rvc_jobs_survive_browser_logout(tools, monkeypatch):
     with t.f.case.database.snapshot_session() as session:
         outputs = list(
             session.scalars(
-                select(m.Artifact).where(
-                    m.Artifact.role.in_(["rvc_model", "rvc_audio"])
-                )
+                select(m.Artifact).where(m.Artifact.role.in_(["rvc_model", "rvc_audio"]))
             )
         )
         assert len(outputs) == 2 and all(row.workspace_id == t.workspace for row in outputs)
@@ -701,7 +699,9 @@ def test_rvc_upload_job_names_the_model_from_the_original_filename(tools, monkey
     first_result = t.f.services.jobs.get(first.id)
     assert first_result.status == "succeeded", first_result.error_message
     assert first_result.result_json["model_name"] == "Алиса"
-    assert (t.f.services.paths.models / "rvc" / "Алиса" / "Алиса.pth").read_bytes() == b"synthetic weights"
+    assert (
+        t.f.services.paths.models / "rvc" / "Алиса" / "Алиса.pth"
+    ).read_bytes() == b"synthetic weights"
     assert not any("Алиса" in message and "Replacing" in message for message in messages if message)
     messages.clear()
     second = enqueue_rvc(t, "rvc.model.upload", t.owner)

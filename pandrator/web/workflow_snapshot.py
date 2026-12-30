@@ -126,9 +126,7 @@ def generation_resolved_input(
         ),
         None,
     )
-    is_current_attachment = prerequisite.id in {
-        item.id for item in attached_sources
-    }
+    is_current_attachment = prerequisite.id in {item.id for item in attached_sources}
     source_origin = (
         "attached"
         if prerequisite.id in attached_source_ids
@@ -143,11 +141,7 @@ def generation_resolved_input(
         "tts_optimized": "Speech-optimized subtitles",
     }.get(prerequisite.role, "Current source")
     if source_origin == "attached":
-        label = (
-            "Current attached source"
-            if is_current_attachment
-            else "Attached source"
-        )
+        label = "Current attached source" if is_current_attachment else "Attached source"
     return {
         "artifact_id": prerequisite.id,
         "role": prerequisite.role,
@@ -157,9 +151,7 @@ def generation_resolved_input(
         "origin": source_origin,
         "selection_stage": input_stage,
         "selected_artifact_id": (
-            input_history.get("selected_artifact_id")
-            if input_history
-            else prerequisite.id
+            input_history.get("selected_artifact_id") if input_history else prerequisite.id
         ),
     }
 
@@ -186,8 +178,7 @@ def _current_inputs(
     attached_sources = [primary_source.artifact] if primary_source.artifact else []
     attached_source_ids = (
         frozenset({primary_source.artifact.id})
-        if primary_source.resolution == "attached"
-        and primary_source.artifact is not None
+        if primary_source.resolution == "attached" and primary_source.artifact is not None
         else frozenset()
     )
     provisional_definitions = definitions(record, attached_sources)
@@ -207,8 +198,7 @@ def _current_inputs(
     )
     artifacts = list(
         {
-            artifact.id: artifact
-            for artifact in [*attached_sources, *latest_current_artifacts]
+            artifact.id: artifact for artifact in [*attached_sources, *latest_current_artifacts]
         }.values()
     )
     return _CurrentInputs(
@@ -231,23 +221,17 @@ def _artifacts_by_role(
 
     roles: dict[str, Artifact] = {}
     for artifact in selections.values():
-        if matches_active_media_edit_revision(
-            artifact, active_media_edit_revision
-        ):
+        if matches_active_media_edit_revision(artifact, active_media_edit_revision):
             roles.setdefault(artifact.role, artifact)
     for artifact in current.attached_sources:
         roles.setdefault("upload", artifact)
     for artifact in current.latest_current_artifacts:
-        if matches_active_media_edit_revision(
-            artifact, active_media_edit_revision
-        ):
+        if matches_active_media_edit_revision(artifact, active_media_edit_revision):
             roles.setdefault(artifact.role, artifact)
     return roles
 
 
-def resolve_generation_input(
-    database: Database, session_id: str
-) -> dict[str, Any] | None:
+def resolve_generation_input(database: Database, session_id: str) -> dict[str, Any] | None:
     """Read the generate_audio stage's resolved input alone, with the same
     rules as `build_workflow_snapshot`."""
 
@@ -291,13 +275,9 @@ def resolve_generation_input(
             outcome,
             database,
         )
-        document_optimization_enabled = bool(
-            transformations.get("llm_tts_document_optimization")
-        )
+        document_optimization_enabled = bool(transformations.get("llm_tts_document_optimization"))
         history_stage_keys = tuple(
-            item.key
-            for item in current.definitions
-            if item.key in STAGE_OUTPUT_ROLES
+            item.key for item in current.definitions if item.key in STAGE_OUTPUT_ROLES
         )
         histories, selections = stage_histories(
             session,
@@ -305,9 +285,7 @@ def resolve_generation_input(
             history_stage_keys,
             limit=WORKFLOW_HISTORY_PREVIEW_LIMIT,
         )
-        roles = _artifacts_by_role(
-            current, selections, active_media_edit_revision
-        )
+        roles = _artifacts_by_role(current, selections, active_media_edit_revision)
         prerequisite_roles = stage_prerequisite_roles(
             definition,
             definition,
@@ -403,9 +381,14 @@ def _current_job(continued: Job | None, own: Job | None) -> Job | None:
 
 
 def build_workflow_snapshot(
-    database: Database, session_id: str, *, access_context: AccessContext | None = None,
+    database: Database,
+    session_id: str,
+    *,
+    access_context: AccessContext | None = None,
 ) -> dict[str, Any]:
-    with (database.snapshot_session() if access_context is not None else database.session()) as session:
+    with (
+        database.snapshot_session() if access_context is not None else database.session()
+    ) as session:
         if access_context is not None:
             require_session_access(session, access_context, session_id)
         record_row = session.execute(
@@ -465,9 +448,7 @@ def build_workflow_snapshot(
         known_artifacts = {artifact.id: artifact for artifact in artifacts}
         definitions = current_inputs.definitions
         history_stage_keys = tuple(
-            definition.key
-            for definition in definitions
-            if definition.key in STAGE_OUTPUT_ROLES
+            definition.key for definition in definitions if definition.key in STAGE_OUTPUT_ROLES
         )
         histories, selections = stage_histories(
             session,
@@ -496,9 +477,7 @@ def build_workflow_snapshot(
                 .where(
                     Job.session_id == session_id,
                     Job.kind.in_(("generation.run", "generation.repair-existing")),
-                    Job.status.in_(
-                        ("running", "queued", "pausing", "cancel_requested")
-                    ),
+                    Job.status.in_(("running", "queued", "pausing", "cancel_requested")),
                 )
                 .order_by(Job.created_at.asc(), Job.id.asc())
             ).all()
@@ -506,52 +485,32 @@ def build_workflow_snapshot(
         generation_job_runs: dict[str, GenerationRun] = {}
         generation_jobs: list[Job] = []
         for candidate in generation_job_rows:
-            payload = (
-                candidate.payload_json
-                if isinstance(candidate.payload_json, dict)
-                else {}
-            )
+            payload = candidate.payload_json if isinstance(candidate.payload_json, dict) else {}
             candidate_run_id = str(payload.get("generation_run_id") or "")
             candidate_run = (
-                session.get(GenerationRun, candidate_run_id)
-                if candidate_run_id
-                else None
+                session.get(GenerationRun, candidate_run_id) if candidate_run_id else None
             )
             if candidate_run is None or candidate_run.session_id != session_id:
                 continue
             generation_jobs.append(candidate)
             generation_job_runs[candidate.id] = candidate_run
         running_generation_jobs = [
-            job
-            for job in generation_jobs
-            if job.status in {"running", "pausing"}
+            job for job in generation_jobs if job.status in {"running", "pausing"}
         ]
-        queued_generation_jobs = [
-            job for job in generation_jobs if job.status == "queued"
-        ]
+        queued_generation_jobs = [job for job in generation_jobs if job.status == "queued"]
         generation_job = (
-            max(
-                running_generation_jobs, key=lambda item: (item.created_at, item.id)
-            )
+            max(running_generation_jobs, key=lambda item: (item.created_at, item.id))
             if running_generation_jobs
-            else min(
-                queued_generation_jobs, key=lambda item: (item.created_at, item.id)
-            )
+            else min(queued_generation_jobs, key=lambda item: (item.created_at, item.id))
             if queued_generation_jobs
             else next(
-                (
-                    job
-                    for job in generation_jobs
-                    if job.status == "cancel_requested"
-                ),
+                (job for job in generation_jobs if job.status == "cancel_requested"),
                 None,
             )
         )
         if generation_job is not None:
             generation_run = generation_job_runs[generation_job.id]
-        job_kinds = {
-            definition.job_kind for definition in definitions if definition.job_kind
-        }
+        job_kinds = {definition.job_kind for definition in definitions if definition.job_kind}
         job_kinds.add("workflow.continue")
         latest_jobs = _latest_jobs_by_kind(
             session,
@@ -568,8 +527,7 @@ def build_workflow_snapshot(
         agentic_job_kinds = {
             definition.job_kind
             for definition in definitions
-            if definition.key in {"correct", "translate", "optimize_tts"}
-            and definition.job_kind
+            if definition.key in {"correct", "translate", "optimize_tts"} and definition.job_kind
         }
         # Completed artifacts carry their AgentRun ID in immutable
         # metadata.  Loading every historical run on every snapshot added
@@ -587,9 +545,7 @@ def build_workflow_snapshot(
             }
             for job in latest_jobs
         )
-        roles = _artifacts_by_role(
-            current_inputs, selections, active_media_edit_revision
-        )
+        roles = _artifacts_by_role(current_inputs, selections, active_media_edit_revision)
         artifact: Artifact | None
         completed_generation_run = (
             generation_run
@@ -613,9 +569,7 @@ def build_workflow_snapshot(
         )
         transformations = workflow_transformations(session, session_id, outcome, database)
         optimization_enabled = bool(transformations.get("llm_tts_optimization"))
-        document_optimization_enabled = bool(
-            transformations.get("llm_tts_document_optimization")
-        )
+        document_optimization_enabled = bool(transformations.get("llm_tts_document_optimization"))
         input_choices = resolve_workflow_inputs(
             record,
             outcome.value_json
@@ -625,9 +579,7 @@ def build_workflow_snapshot(
         latest_roles = {
             artifact.role: artifact
             for artifact in latest_current_artifacts
-            if matches_active_media_edit_revision(
-                artifact, active_media_edit_revision
-            )
+            if matches_active_media_edit_revision(artifact, active_media_edit_revision)
         }
         job_by_kind: dict[str, Job] = {}
         for job in latest_jobs:
@@ -690,9 +642,7 @@ def build_workflow_snapshot(
             generation_total = int(total or 0)
             generation_completed = int(completed or 0)
         generation_progress = (
-            min(1.0, max(0.0, generation_completed / generation_total))
-            if generation_total
-            else 0.0
+            min(1.0, max(0.0, generation_completed / generation_total)) if generation_total else 0.0
         )
         generation_progress_detail = (
             f"Generated {generation_completed} of {generation_total} segments"
@@ -712,8 +662,7 @@ def build_workflow_snapshot(
             # its card is a toggle with no job or result of its own.
             effective_definition = (
                 replace(definition, executable=False, output_role=None, job_kind=None)
-                if definition.key == "optimize_tts"
-                and not document_optimization_enabled
+                if definition.key == "optimize_tts" and not document_optimization_enabled
                 else definition
             )
             history = histories.get(definition.key)
@@ -722,11 +671,8 @@ def build_workflow_snapshot(
                 if history is not None
                 else latest_roles.get(effective_definition.output_role or "")
             )
-            if (
-                artifact is not None
-                and not matches_active_media_edit_revision(
-                    artifact, active_media_edit_revision
-                )
+            if artifact is not None and not matches_active_media_edit_revision(
+                artifact, active_media_edit_revision
             ):
                 artifact = None
             active = (
@@ -767,9 +713,7 @@ def build_workflow_snapshot(
             active = stage_read.active
             agent_run = agent_runs.get(index)
             artifact_agent_run_id = str(
-                (
-                    (artifact.metadata_json or {}) if artifact is not None else {}
-                ).get("agent_run_id")
+                ((artifact.metadata_json or {}) if artifact is not None else {}).get("agent_run_id")
                 or ""
             )
             known_agent_run_id = (
@@ -785,16 +729,11 @@ def build_workflow_snapshot(
             explicit_prerequisite = None
             if definition.key == "translate":
                 recorded_source_id = (
-                    str(
-                        (artifact.metadata_json or {}).get("source_artifact_id")
-                        or ""
-                    )
+                    str((artifact.metadata_json or {}).get("source_artifact_id") or "")
                     if artifact is not None
                     else ""
                 )
-                explicit_source_id = (
-                    configured_translation_source_id or recorded_source_id
-                )
+                explicit_source_id = configured_translation_source_id or recorded_source_id
                 candidate = (
                     known_artifacts.get(explicit_source_id)
                     or session.get(Artifact, explicit_source_id)
@@ -806,9 +745,7 @@ def build_workflow_snapshot(
                     and candidate.session_id != session_id
                     and candidate.id not in attached_source_ids
                 ):
-                    attached_source_ids.update(
-                        _attached_source_artifact_ids(session, session_id)
-                    )
+                    attached_source_ids.update(_attached_source_artifact_ids(session, session_id))
                 if valid_translation_source(
                     effective_definition,
                     candidate,
@@ -833,14 +770,10 @@ def build_workflow_snapshot(
             artifact_matches_prerequisite = True
             if artifact is not None and prerequisite is not None:
                 metadata = (
-                    artifact.metadata_json
-                    if isinstance(artifact.metadata_json, dict)
-                    else {}
+                    artifact.metadata_json if isinstance(artifact.metadata_json, dict) else {}
                 )
                 recorded_source_id = str(metadata.get("source_artifact_id") or "")
-                recorded_source_hash = str(
-                    metadata.get("source_content_hash") or ""
-                )
+                recorded_source_hash = str(metadata.get("source_content_hash") or "")
                 if definition.key == "correct":
                     # A correction is fresh only on the currently selected
                     # source branch. Identical bytes do not make a sibling
@@ -900,15 +833,13 @@ def build_workflow_snapshot(
             else:
                 status = "ready"
             if definition.key == "generate_audio" and not (
-                active
-                and active.status in {"queued", "running", "cancel_requested"}
+                active and active.status in {"queued", "running", "cancel_requested"}
             ):
                 if generation_run is None:
                     status = "ready" if prerequisite is not None else "unavailable"
                 elif (
                     generation_plan is not None
-                    and generation_run.plan_revision_id
-                    != generation_plan.active_revision_id
+                    and generation_run.plan_revision_id != generation_plan.active_revision_id
                 ):
                     status = "stale"
                     stale_reason = "generation_plan_superseded"
@@ -916,9 +847,7 @@ def build_workflow_snapshot(
                     status = "running"
                 elif generation_run.status == "completed":
                     run_source_id = str(
-                        (generation_run.settings_snapshot_json or {}).get(
-                            "source_artifact_id"
-                        )
+                        (generation_run.settings_snapshot_json or {}).get("source_artifact_id")
                         or ""
                     )
                     if (
@@ -993,15 +922,10 @@ def build_workflow_snapshot(
                 # artifact/job links were introduced.
                 usage_scope["usage_stage"] = "tts_optimization"
             stage_usage_scopes[definition.key] = usage_scope
-            run_metrics = (
-                _job_run_metrics(metric_job) if metric_job is not None else None
-            )
+            run_metrics = _job_run_metrics(metric_job) if metric_job is not None else None
             if active and status == "failed":
                 stage_detail = active.error_message
-            elif (
-                definition.key == "generate_audio"
-                and generation_job_progress is not None
-            ):
+            elif definition.key == "generate_audio" and generation_job_progress is not None:
                 # Progress exists only when active is the selected generation job.
                 stage_detail = cast(Job, active).progress_detail or (
                     "Waiting for an available worker"
@@ -1010,9 +934,7 @@ def build_workflow_snapshot(
                 )
             elif active and status == "running":
                 stage_detail = active.progress_detail or (
-                    "Waiting for an available worker"
-                    if active.status == "queued"
-                    else None
+                    "Waiting for an available worker" if active.status == "queued" else None
                 )
             elif definition.key == "generate_audio":
                 stage_detail = generation_progress_detail
@@ -1068,15 +990,9 @@ def build_workflow_snapshot(
                 if history
                 else (artifact.id if artifact else None),
                 "selection_revision": history["revision"] if history else 0,
-                "artifact_history_total": history["total"]
-                if history
-                else (1 if artifact else 0),
-                "artifact_history_has_more": history["has_more"]
-                if history
-                else False,
-                "artifact_history_next_before_version": history[
-                    "next_before_version"
-                ]
+                "artifact_history_total": history["total"] if history else (1 if artifact else 0),
+                "artifact_history_has_more": history["has_more"] if history else False,
+                "artifact_history_next_before_version": history["next_before_version"]
                 if history
                 else None,
                 "job_id": active.id if active else None,
@@ -1088,8 +1004,7 @@ def build_workflow_snapshot(
                 ),
                 "progress": (
                     generation_job_progress
-                    if definition.key == "generate_audio"
-                    and generation_job_progress is not None
+                    if definition.key == "generate_audio" and generation_job_progress is not None
                     else generation_progress
                     if definition.key == "generate_audio"
                     else active.progress
@@ -1103,9 +1018,7 @@ def build_workflow_snapshot(
             }
             if definition.key == "generate_audio":
                 stage["progress_basis"] = (
-                    "job"
-                    if generation_job_progress is not None
-                    else "segments"
+                    "job" if generation_job_progress is not None else "segments"
                 )
                 stage["resolved_input"] = resolved_generation_input
             stages.append(stage)
@@ -1143,25 +1056,19 @@ def build_workflow_snapshot(
             job_by_id.update(
                 {
                     job.id: job
-                    for job in session.scalars(
-                        select(Job).where(Job.id.in_(missing_job_ids))
-                    ).all()
+                    for job in session.scalars(select(Job).where(Job.id.in_(missing_job_ids))).all()
                 }
             )
         for stage in stages:
             scope = stage_usage_scopes.get(str(stage["key"]), {})
-            linked_job_id = artifact_job_links.get(
-                str(scope.get("artifact_id") or "")
-            )
+            linked_job_id = artifact_job_links.get(str(scope.get("artifact_id") or ""))
             if linked_job_id and not scope.get("job_id"):
                 scope["job_id"] = linked_job_id
                 metric_job = job_by_id.get(linked_job_id)
                 if metric_job is not None:
                     stage["run_metrics"] = _job_run_metrics(metric_job)
         metric_job_ids = {
-            scope["job_id"]
-            for scope in stage_usage_scopes.values()
-            if scope.get("job_id")
+            scope["job_id"] for scope in stage_usage_scopes.values() if scope.get("job_id")
         }
         generation_run_ids = {
             scope["generation_run_id"]
@@ -1184,9 +1091,7 @@ def build_workflow_snapshot(
         if metric_job_ids:
             usage_filters.append(UsageEvent.job_id.in_(metric_job_ids))
         if generation_run_ids:
-            usage_filters.append(
-                UsageEvent.generation_run_id.in_(generation_run_ids)
-            )
+            usage_filters.append(UsageEvent.generation_run_id.in_(generation_run_ids))
         if agent_run_ids:
             usage_filters.append(UsageEvent.agent_run_id.in_(agent_run_ids))
         if usage_stages:
@@ -1203,15 +1108,31 @@ def build_workflow_snapshot(
                         UsageEvent.stage,
                         UsageEvent.model_id,
                         func.sum(UsageEvent.input_tokens).label("input_tokens"),
-                        func.sum(UsageEvent.cached_input_tokens).label(
-                            "cached_input_tokens"
-                        ),
+                        func.sum(UsageEvent.cached_input_tokens).label("cached_input_tokens"),
                         func.sum(UsageEvent.output_tokens).label("output_tokens"),
                         func.sum(UsageEvent.cost_usd).label("cost_usd"),
                         func.count(UsageEvent.cost_usd).label("priced_event_count"),
                         func.count(UsageEvent.id).label("event_count"),
-                        func.max(case((UsageEvent.raw_usage_json["estimated"].as_boolean().is_(True), 1), else_=0)).label("estimated"),
-                        func.max(case((and_(UsageEvent.raw_usage_json["commercial"].as_boolean().is_(True), UsageEvent.cost_usd.is_(None)), 1), else_=0)).label("has_unpriced_usage"),
+                        func.max(
+                            case(
+                                (UsageEvent.raw_usage_json["estimated"].as_boolean().is_(True), 1),
+                                else_=0,
+                            )
+                        ).label("estimated"),
+                        func.max(
+                            case(
+                                (
+                                    and_(
+                                        UsageEvent.raw_usage_json["commercial"]
+                                        .as_boolean()
+                                        .is_(True),
+                                        UsageEvent.cost_usd.is_(None),
+                                    ),
+                                    1,
+                                ),
+                                else_=0,
+                            )
+                        ).label("has_unpriced_usage"),
                         func.max(UsageEvent.created_at).label("created_at"),
                     )
                     .where(
@@ -1242,18 +1163,12 @@ def build_workflow_snapshot(
                     )
                 )
                 matched = bool(
-                    (
-                        scope.get("artifact_id")
-                        and row.artifact_id == scope["artifact_id"]
-                    )
+                    (scope.get("artifact_id") and row.artifact_id == scope["artifact_id"])
                     or (
                         scope.get("generation_run_id")
                         and row.generation_run_id == scope["generation_run_id"]
                     )
-                    or (
-                        scope.get("agent_run_id")
-                        and row.agent_run_id == scope["agent_run_id"]
-                    )
+                    or (scope.get("agent_run_id") and row.agent_run_id == scope["agent_run_id"])
                     or (scope.get("job_id") and row.job_id == scope["job_id"])
                     or (not linked_scope and scope.get("usage_stage"))
                 )
@@ -1264,19 +1179,11 @@ def build_workflow_snapshot(
             if not matching:
                 continue
             input_tokens = sum(int(row.input_tokens or 0) for row in matching)
-            cached_input_tokens = sum(
-                int(row.cached_input_tokens or 0) for row in matching
-            )
+            cached_input_tokens = sum(int(row.cached_input_tokens or 0) for row in matching)
             output_tokens = sum(int(row.output_tokens or 0) for row in matching)
-            priced_event_count = sum(
-                int(row.priced_event_count or 0) for row in matching
-            )
+            priced_event_count = sum(int(row.priced_event_count or 0) for row in matching)
             models = sorted(
-                {
-                    str(row.model_id)
-                    for row in matching
-                    if str(row.model_id or "").strip()
-                }
+                {str(row.model_id) for row in matching if str(row.model_id or "").strip()}
             )
             created_at = max(
                 (row.created_at for row in matching if row.created_at),
@@ -1310,7 +1217,9 @@ def build_workflow_snapshot(
                     and stage["status"] == "ready"
                 ):
                     stage["status"] = "unavailable"
-                    stage["stale_reason"] = "Register the existing subtitle source to create a timed revision first."
+                    stage["stale_reason"] = (
+                        "Register the existing subtitle source to create a timed revision first."
+                    )
         return {
             "session_id": record.id,
             "workflow_kind": record.workflow_kind,
@@ -1329,10 +1238,6 @@ def build_workflow_snapshot(
                     "role": artifact.role,
                 }
                 for artifact in attached_sources
-                or [
-                    item
-                    for item in artifacts
-                    if item.role == "upload" and item.state == "current"
-                ]
+                or [item for item in artifacts if item.role == "upload" and item.state == "current"]
             ],
         }

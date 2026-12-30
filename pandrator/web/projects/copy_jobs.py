@@ -389,10 +389,16 @@ def _file_headers(
                     raise project_copy_error("copy_input_invalid") from error
             selected = missing & sound_ids
             if selected:
-                visible.update(session.scalars(select(m.Artifact.id).where(
-                    m.Artifact.id.in_(selected),
-                    current_sound_dependency_clause(actor, project_id=snapshot.source_project_id),
-                )))
+                visible.update(
+                    session.scalars(
+                        select(m.Artifact.id).where(
+                            m.Artifact.id.in_(selected),
+                            current_sound_dependency_clause(
+                                actor, project_id=snapshot.source_project_id
+                            ),
+                        )
+                    )
+                )
         if visible != set(chunk):
             raise AccessDenied()
         rows = session.execute(

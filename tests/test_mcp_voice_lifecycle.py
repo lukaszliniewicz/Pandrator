@@ -26,9 +26,12 @@ def test_voice_reference_requires_exact_managed_or_provider_shape():
     assert VoiceReferenceInput(kind="managed", voice_id="voice-1").model_dump(
         exclude_none=True
     ) == {"kind": "managed", "voice_id": "voice-1"}
-    assert VoiceReferenceInput(
-        kind="provider", service_id="s", model="m", voice="v"
-    ).model_dump(exclude_none=True)["voice"] == "v"
+    assert (
+        VoiceReferenceInput(kind="provider", service_id="s", model="m", voice="v").model_dump(
+            exclude_none=True
+        )["voice"]
+        == "v"
+    )
     with pytest.raises(ValueError):
         VoiceReferenceInput(kind="managed", voice_id="voice-1", model="m")
     with pytest.raises(ValueError):
@@ -134,9 +137,7 @@ def test_capabilities_and_catalog_preserve_schema_and_collection_summaries():
     application.voice_catalog.return_value = {
         "schema_version": "1",
         "items": [],
-        "collections": [
-            {"id": "c-1", "name": "Favorites", "revision": 2, "member_count": 3}
-        ],
+        "collections": [{"id": "c-1", "name": "Favorites", "revision": 2, "member_count": 3}],
     }
     runtime = SimpleNamespace(require_application=lambda: application)
     capabilities = voice_catalog_capabilities(

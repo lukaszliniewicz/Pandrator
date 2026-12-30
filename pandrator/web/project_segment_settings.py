@@ -193,7 +193,9 @@ def _reference_state(values: Mapping[str, StoredProjectSpeechReference]) -> str:
 
 
 def _project_saved_selections(
-    session: Session, session_id: str, results: list[dict[str, Any]],
+    session: Session,
+    session_id: str,
+    results: list[dict[str, Any]],
 ) -> None:
     """Read public fields after the same writer's content and segment proof."""
     from .project_segment_speech import retained_voice_metadata_projection
@@ -202,17 +204,20 @@ def _project_saved_selections(
     slots = list(by_slot)
     with session.no_autoflush:
         for start in range(0, len(slots), 500):
-            rows = session.execute(select(
-                ProjectSpeechReference.slot_key,
-                ProjectSpeechReference.selector_json,
-                ProjectSpeechReference.binding_json,
-            ).where(
-                ProjectSpeechReference.session_id == session_id,
-                ProjectSpeechReference.slot_key.in_(slots[start:start + 500]),
-            ))
+            rows = session.execute(
+                select(
+                    ProjectSpeechReference.slot_key,
+                    ProjectSpeechReference.selector_json,
+                    ProjectSpeechReference.binding_json,
+                ).where(
+                    ProjectSpeechReference.session_id == session_id,
+                    ProjectSpeechReference.slot_key.in_(slots[start : start + 500]),
+                )
+            )
             for row in rows:
                 by_slot[row.slot_key]["retained_voice"] = retained_voice_metadata_projection(
-                    row.selector_json, row.binding_json,
+                    row.selector_json,
+                    row.binding_json,
                 )
 
 
@@ -651,7 +656,9 @@ def _write(
     adopted = False
 
     def finish(
-        session: Session, proved_session: str, plan: PreparedSegmentSpeechWrite | None,
+        session: Session,
+        proved_session: str,
+        plan: PreparedSegmentSpeechWrite | None,
         mutations: list[dict[str, Any]],
     ) -> ProjectSegmentSettingsWrite:
         # Both callers prove current access and replay inside this writer first.
@@ -688,7 +695,9 @@ def _write(
                 _speech_write=plan,
             )
         if plan is None:
-            _project_saved_selections(session, proved_session, [value] if single else value["items"])
+            _project_saved_selections(
+                session, proved_session, [value] if single else value["items"]
+            )
         if reservation is not None:
             assert idempotency is not None
             idempotency.complete(
@@ -712,8 +721,10 @@ def _write(
             requires_selection = any(
                 {"voice", "voice_id"}.intersection(changes)
                 and not (
-                    "voice" in changes and changes["voice"] is None
-                    and "voice_id" in changes and changes["voice_id"] is None
+                    "voice" in changes
+                    and changes["voice"] is None
+                    and "voice_id" in changes
+                    and changes["voice_id"] is None
                 )
                 for changes in selection_changes
             )
@@ -800,11 +811,7 @@ def write_project_segment_settings(
             "changes": changes,
             # Only a request that names its revision hashes differently, so a
             # retry without one keeps the identity it already had.
-            **(
-                {"plan_revision_id": viewed_revision_id}
-                if viewed_revision_id is not None
-                else {}
-            ),
+            **({"plan_revision_id": viewed_revision_id} if viewed_revision_id is not None else {}),
         },
         idempotency=idempotency,
         principal=principal,
@@ -837,11 +844,7 @@ def write_project_segments_settings(
         payload={
             "session_id": session_id,
             "updates": updates,
-            **(
-                {"plan_revision_id": viewed_revision_id}
-                if viewed_revision_id is not None
-                else {}
-            ),
+            **({"plan_revision_id": viewed_revision_id} if viewed_revision_id is not None else {}),
         },
         idempotency=idempotency,
         principal=principal,

@@ -19,19 +19,11 @@ depends_on = None
 
 def upgrade() -> None:
     connection = op.get_bind()
-    if (
-        "workflow_execution_plans"
-        not in sa.inspect(connection).get_table_names()
-    ):
-        Base.metadata.tables["workflow_execution_plans"].create(
-            bind=connection
-        )
+    if "workflow_execution_plans" not in sa.inspect(connection).get_table_names():
+        Base.metadata.tables["workflow_execution_plans"].create(bind=connection)
 
 
 def downgrade() -> None:
     connection = op.get_bind()
-    if (
-        "workflow_execution_plans"
-        in sa.inspect(connection).get_table_names()
-    ):
+    if "workflow_execution_plans" in sa.inspect(connection).get_table_names():
         op.drop_table("workflow_execution_plans")

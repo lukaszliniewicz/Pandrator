@@ -117,6 +117,7 @@ def test_native_transcription_options_forwarded(
     captured = capsys.readouterr()
     assert SENTINEL in captured.out
 
+
 @pytest.mark.parametrize(
     ("field", "invalid"),
     [("qwen_asr_model", "qwen3_asr_9_9b"), ("transcription_vocal_isolation", "demucs")],

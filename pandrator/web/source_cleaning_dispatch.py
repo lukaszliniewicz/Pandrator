@@ -140,10 +140,7 @@ def _operation_phase(operation: dict[str, Any]) -> str:
         return "chapter_marking"
     if "toc" in reason or "table of contents" in reason or "navigation" in reason:
         return "navigation"
-    if any(
-        token in reason
-        for token in ("repeat", "margin", "header", "footer", "page number")
-    ):
+    if any(token in reason for token in ("repeat", "margin", "header", "footer", "page number")):
         return "repeated_elements"
     return "boilerplate"
 
@@ -160,9 +157,7 @@ def _inspection_block_ids(value: Any) -> set[str]:
             if key == "block_id" and isinstance(item, str) and item:
                 identifiers.add(item)
             elif key == "block_ids" and isinstance(item, list):
-                identifiers.update(
-                    str(block_id) for block_id in item if str(block_id).strip()
-                )
+                identifiers.update(str(block_id) for block_id in item if str(block_id).strip())
             else:
                 identifiers.update(_inspection_block_ids(item))
     elif isinstance(value, list):
@@ -190,9 +185,7 @@ def _validated_inspection_command(
                 422,
             )
         for item in commands:
-            nested_action = (
-                str(item.get("action") or "").strip() if isinstance(item, dict) else ""
-            )
+            nested_action = str(item.get("action") or "").strip() if isinstance(item, dict) else ""
             if nested_action not in _INSPECTION_ACTIONS:
                 raise DispatchError(
                     "invalid_inspection",
@@ -238,9 +231,7 @@ def _applicable_operation(document, operation: dict[str, Any]) -> dict[str, Any]
     current_ids = {block.block_id for block in document.blocks}
     if "block_ids" in narrowed:
         block_ids = [
-            str(item)
-            for item in narrowed.get("block_ids") or []
-            if str(item) in current_ids
+            str(item) for item in narrowed.get("block_ids") or [] if str(item) in current_ids
         ]
         if not block_ids:
             return None
@@ -306,8 +297,7 @@ def _proposal_block_ids(document, proposals: list[dict[str, Any]]) -> set[str]:
         selector = operation.get("selector")
         if isinstance(selector, dict) and selector:
             identifiers.update(
-                block.block_id
-                for block in blocks_matching_selector(document.blocks, selector)
+                block.block_id for block in blocks_matching_selector(document.blocks, selector)
             )
     return identifiers
 
@@ -378,9 +368,7 @@ def _build_phase_packets(
             }
             rows = proposals_by_phase[phase]
             if not any(item.get("operation") == operation for item in rows):
-                rows.append(
-                    _proposal(phase, operation, len(rows) + 1, origin="candidate")
-                )
+                rows.append(_proposal(phase, operation, len(rows) + 1, origin="candidate"))
 
     for item in repeated:
         block_ids = [str(value) for value in item.get("block_ids") or []]
@@ -442,9 +430,7 @@ def _build_phase_packets(
         if set(block.role_candidates)
         & {"copyright", "boilerplate", "footnote", "footnote_candidate"}
     }
-    repeated_ids = {
-        str(block_id) for item in repeated for block_id in item.get("block_ids") or []
-    }
+    repeated_ids = {str(block_id) for item in repeated for block_id in item.get("block_ids") or []}
     chapter_ids = {
         str(item.get("block_id") or "")
         for item in [
@@ -460,9 +446,7 @@ def _build_phase_packets(
         & {"heading", "heading_candidate", "chapter_heading", "deterministic_chapter"}
     )
     footnote_ids = {
-        str(item.get("block_id") or "")
-        for item in footnotes
-        if str(item.get("block_id") or "")
+        str(item.get("block_id") or "") for item in footnotes if str(item.get("block_id") or "")
     }
     evidence_ids = {
         "metadata": first_ids,
@@ -517,13 +501,10 @@ def _build_phase_packets(
                 "allowed_operation_types": list(_PHASE_ALLOWED_OPERATIONS[phase]),
                 "capabilities": {
                     "source_type": document.source_type,
-                    "source_format": "pdf"
-                    if document.source_type == "pdf_structured"
-                    else "epub",
+                    "source_format": "pdf" if document.source_type == "pdf_structured" else "epub",
                     "raw_markup_available": raw_source_available,
                     "raw_source_inspection_available": raw_source_available,
-                    "server_owned_selector_proposals": document.source_type
-                    == "pdf_structured",
+                    "server_owned_selector_proposals": document.source_type == "pdf_structured",
                 },
                 "document_summary": structure,
                 "evidence": {
@@ -532,9 +513,7 @@ def _build_phase_packets(
                 },
                 "proposals": proposals,
                 "valid_block_ids": sorted(valid_ids),
-                "valid_metadata_keys": sorted(ALLOWED_METADATA_KEYS)
-                if phase == "metadata"
-                else [],
+                "valid_metadata_keys": sorted(ALLOWED_METADATA_KEYS) if phase == "metadata" else [],
             }
         )
     return packets
@@ -556,9 +535,7 @@ class SourceCleaningDispatchRunService:
         self.artifacts = artifacts
         self.session_dir_resolver = session_dir_resolver
         self.jobs = jobs
-        self.workspace_settings = workspace_settings or WorkspaceSettingsService(
-            database
-        )
+        self.workspace_settings = workspace_settings or WorkspaceSettingsService(database)
 
     @staticmethod
     def _selection_snapshot(
@@ -614,9 +591,7 @@ class SourceCleaningDispatchRunService:
             "total_batches": run.batch_count,
             "completed_batch_count": run.completed_batch_count,
             "accepted_batch_count": run.completed_batch_count,
-            "remaining_batch_count": max(
-                0, run.batch_count - run.completed_batch_count
-            ),
+            "remaining_batch_count": max(0, run.batch_count - run.completed_batch_count),
             "accepted_operation_count": run.accepted_operation_count,
             "rejected_proposal_count": run.rejected_proposal_count,
             "baseline_artifact_id": run.baseline_artifact_id,
@@ -683,9 +658,7 @@ class SourceCleaningDispatchRunService:
             require_source_dispatch_access(db_session, "run", run_id)
             run = db_session.get(SourceCleaningDispatchRun, run_id)
             if run is None:
-                raise DispatchError(
-                    "not_found", "Source-cleaning dispatch run not found.", 404
-                )
+                raise DispatchError("not_found", "Source-cleaning dispatch run not found.", 404)
             batches = list(
                 db_session.scalars(
                     select(SourceCleaningDispatchBatch)
@@ -742,9 +715,7 @@ class SourceCleaningDispatchRunService:
         attached = self._artifact_attached(session, session_id, source.id)
         has_source_asset = (
             session.scalar(
-                select(SourceAsset.id)
-                .where(SourceAsset.artifact_id == source.id)
-                .limit(1)
+                select(SourceAsset.id).where(SourceAsset.artifact_id == source.id).limit(1)
             )
             is not None
         )
@@ -755,9 +726,7 @@ class SourceCleaningDispatchRunService:
                 409,
             )
         if source.state == "deleted":
-            raise DispatchError(
-                "source_deleted", "The source artifact was deleted.", 409
-            )
+            raise DispatchError("source_deleted", "The source artifact was deleted.", 409)
         source_format = Path(_source_name(source)).suffix.lower().lstrip(".")
         if source_format not in {"pdf", "epub"}:
             raise DispatchError(
@@ -808,18 +777,16 @@ class SourceCleaningDispatchRunService:
         require_source_dispatch_access(session, "session", session_id, ProjectAction.RUN)
         require_no_live_review_holds(session, session_id)
         if self.jobs is None:
-            raise RuntimeError(
-                "Source-cleaning dispatch creation requires a job queue."
-            )
+            raise RuntimeError("Source-cleaning dispatch creation requires a job queue.")
         source, _path, source_format = self._load_source(
             session,
             session_id=session_id,
             source_artifact_id=source_artifact_id,
         )
         effective = dict(
-            self.workspace_settings.get_in_session(
-                session, session_id, "source_cleaning"
-            )["effective"]
+            self.workspace_settings.get_in_session(session, session_id, "source_cleaning")[
+                "effective"
+            ]
         )
         overrides = {
             "remove_footnotes": remove_footnotes,
@@ -832,9 +799,7 @@ class SourceCleaningDispatchRunService:
             "epub_table_mode": epub_table_mode,
             "epub_image_mode": epub_image_mode,
         }
-        effective.update(
-            {key: value for key, value in overrides.items() if value is not None}
-        )
+        effective.update({key: value for key, value in overrides.items() if value is not None})
         validate_source_narration_settings(effective)
         settings = {
             "mode": "passive",
@@ -911,13 +876,8 @@ class SourceCleaningDispatchRunService:
         _require_source_input_access(session, run.session_id, run.source_artifact_id)
         source = session.get(Artifact, run.source_artifact_id)
         if source is None or source.state == "deleted":
-            raise DispatchError(
-                "source_changed", "The pinned source is no longer available.", 409
-            )
-        if (
-            source.state != run.source_state
-            or source.content_hash != run.source_content_hash
-        ):
+            raise DispatchError("source_changed", "The pinned source is no longer available.", 409)
+        if source.state != run.source_state or source.content_hash != run.source_content_hash:
             raise DispatchError(
                 "source_changed",
                 "The pinned source state or hash changed while this run was active.",
@@ -926,9 +886,7 @@ class SourceCleaningDispatchRunService:
         try:
             path = self.artifacts.paths.managed_path(source.relative_path)
             if sha256_file(path) != run.source_content_hash:
-                raise DispatchError(
-                    "source_changed", "The pinned source content changed.", 409
-                )
+                raise DispatchError("source_changed", "The pinned source content changed.", 409)
         except (OSError, ValueError) as error:
             raise DispatchError(
                 "source_changed",
@@ -960,9 +918,7 @@ class SourceCleaningDispatchRunService:
                 require_source_preparation_access(session, run_id)
                 run = session.get(SourceCleaningDispatchRun, run_id)
                 if run is None:
-                    raise DispatchError(
-                        "not_found", "Source-cleaning dispatch run not found.", 404
-                    )
+                    raise DispatchError("not_found", "Source-cleaning dispatch run not found.", 404)
                 if run.status == "ready":
                     return self._run_payload(run)
                 if run.status not in {"preparing", "retrying"}:
@@ -981,9 +937,7 @@ class SourceCleaningDispatchRunService:
                 return {"run_id": run_id, "status": "cancelled"}
             self._check_preparation_access(run_id)
             dispatch_dir = (
-                self.session_dir_resolver(session_id)
-                / "source-cleaning-dispatch"
-                / run_id
+                self.session_dir_resolver(session_id) / "source-cleaning-dispatch" / run_id
             )
             dispatch_dir.mkdir(parents=True, exist_ok=True)
             checked_progress(0.05, "Preparing deterministic source extraction")
@@ -1000,15 +954,13 @@ class SourceCleaningDispatchRunService:
                     progress_callback=lambda message: checked_progress(0.25, str(message)),
                 )
                 baseline_text = document.plain_text()
-                deterministic_operations = (
-                    source_cleaning.propose_deterministic_operations(
-                        document,
-                        remove_footnotes=bool(settings.get("remove_footnotes", False)),
-                        remove_toc=bool(settings.get("pdf_remove_toc", True)),
-                        remove_repeated_marginals=bool(
-                            settings.get("pdf_remove_repeated_marginals", True)
-                        ),
-                    )
+                deterministic_operations = source_cleaning.propose_deterministic_operations(
+                    document,
+                    remove_footnotes=bool(settings.get("remove_footnotes", False)),
+                    remove_toc=bool(settings.get("pdf_remove_toc", True)),
+                    remove_repeated_marginals=bool(
+                        settings.get("pdf_remove_repeated_marginals", True)
+                    ),
                 )
             else:
                 self._check_preparation_access(run_id)
@@ -1034,8 +986,8 @@ class SourceCleaningDispatchRunService:
                     baseline_text,
                     include_source_inspection=True,
                 )
-                deterministic_operations = (
-                    source_cleaning.propose_embedded_chapter_operations(document)
+                deterministic_operations = source_cleaning.propose_embedded_chapter_operations(
+                    document
                 )
                 document.left_out = before_blocks(
                     list(extraction_result.left_out), baseline_text, document.blocks
@@ -1070,9 +1022,7 @@ class SourceCleaningDispatchRunService:
                 require_source_preparation_access(session, run_id)
                 run = session.get(SourceCleaningDispatchRun, run_id)
                 if run is None:
-                    raise DispatchError(
-                        "not_found", "Source-cleaning dispatch run not found.", 404
-                    )
+                    raise DispatchError("not_found", "Source-cleaning dispatch run not found.", 404)
                 # It may have been ended while the text was read.
                 require_active_editing_run(run, "source-cleaning")
                 source, _source_path = self._verify_pinned_source(session, run)
@@ -1229,9 +1179,7 @@ class SourceCleaningDispatchRunService:
                 "phase_description": packet.get("phase_description"),
                 "phase_help": packet.get("phase_help"),
                 "instructions": packet.get("instructions") or "",
-                "allowed_operation_types": list(
-                    packet.get("allowed_operation_types") or []
-                ),
+                "allowed_operation_types": list(packet.get("allowed_operation_types") or []),
                 "result_contract": {
                     "kind": "source_cleaning",
                     "phase": batch.phase,
@@ -1292,9 +1240,7 @@ class SourceCleaningDispatchRunService:
         require_source_dispatch_access(session, "run", run_id, ProjectAction.RUN)
         run = session.get(SourceCleaningDispatchRun, run_id)
         if run is None:
-            raise DispatchError(
-                "not_found", "Source-cleaning dispatch run not found.", 404
-            )
+            raise DispatchError("not_found", "Source-cleaning dispatch run not found.", 404)
         if run.status == "preparing":
             raise DispatchError(
                 "run_preparing",
@@ -1314,10 +1260,7 @@ class SourceCleaningDispatchRunService:
         replayed = next((item for item in batches if item.claim_key == claim_key), None)
         if replayed is not None and (
             replayed.status == "completed"
-            or (
-                replayed.status == "leased"
-                and _active_lease(replayed.lease_expires_at, now)
-            )
+            or (replayed.status == "leased" and _active_lease(replayed.lease_expires_at, now))
         ):
             return self._claim_response(run, replayed)
         if run.status in _TERMINAL_STATUSES:
@@ -1417,18 +1360,14 @@ class SourceCleaningDispatchRunService:
         require_source_dispatch_access(session, "batch", batch_id, ProjectAction.RUN)
         batch = session.get(SourceCleaningDispatchBatch, batch_id)
         if batch is None:
-            raise DispatchError(
-                "not_found", "Source-cleaning dispatch batch not found.", 404
-            )
+            raise DispatchError("not_found", "Source-cleaning dispatch batch not found.", 404)
         require_active_editing_run(
             session.get(SourceCleaningDispatchRun, batch.dispatch_run_id),
             "source-cleaning",
         )
         now = utcnow()
         if batch.status != "leased" or batch.lease_token != lease_token:
-            raise DispatchError(
-                "lease_conflict", "The lease token is not current.", 409
-            )
+            raise DispatchError("lease_conflict", "The lease token is not current.", 409)
         if not _active_lease(batch.lease_expires_at, now):
             raise DispatchError(
                 "lease_expired", "The dispatch lease has expired.", 409, retryable=True
@@ -1452,21 +1391,15 @@ class SourceCleaningDispatchRunService:
         require_source_dispatch_access(session, "batch", batch_id, ProjectAction.RUN)
         batch = session.get(SourceCleaningDispatchBatch, batch_id)
         if batch is None:
-            raise DispatchError(
-                "not_found", "Source-cleaning dispatch batch not found.", 404
-            )
+            raise DispatchError("not_found", "Source-cleaning dispatch batch not found.", 404)
         require_active_editing_run(
             session.get(SourceCleaningDispatchRun, batch.dispatch_run_id),
             "source-cleaning",
         )
         if batch.lease_token != lease_token:
-            raise DispatchError(
-                "lease_conflict", "The lease token is not current.", 409
-            )
+            raise DispatchError("lease_conflict", "The lease token is not current.", 409)
         if batch.status == "completed":
-            raise DispatchError(
-                "batch_completed", "The dispatch batch is already completed.", 409
-            )
+            raise DispatchError("batch_completed", "The dispatch batch is already completed.", 409)
         batch.status = "ready"
         batch.lease_token = None
         batch.claim_key = None
@@ -1488,19 +1421,13 @@ class SourceCleaningDispatchRunService:
         require_source_dispatch_access(session, "batch", batch_id, ProjectAction.RUN)
         batch = session.get(SourceCleaningDispatchBatch, batch_id)
         if batch is None:
-            raise DispatchError(
-                "not_found", "Source-cleaning dispatch batch not found.", 404
-            )
+            raise DispatchError("not_found", "Source-cleaning dispatch batch not found.", 404)
         run = session.get(SourceCleaningDispatchRun, batch.dispatch_run_id)
         if run is None:
-            raise DispatchError(
-                "not_found", "Source-cleaning dispatch run not found.", 404
-            )
+            raise DispatchError("not_found", "Source-cleaning dispatch run not found.", 404)
         now = utcnow()
         if batch.status != "leased" or batch.lease_token != lease_token:
-            raise DispatchError(
-                "lease_conflict", "The lease token is not current.", 409
-            )
+            raise DispatchError("lease_conflict", "The lease token is not current.", 409)
         if not _active_lease(batch.lease_expires_at, now):
             raise DispatchError(
                 "lease_expired", "The dispatch lease has expired.", 409, retryable=True
@@ -1521,22 +1448,16 @@ class SourceCleaningDispatchRunService:
         else:
             working_document = baseline_document
         if view == "source":
-            source_payload = baseline_document.attributes.get(
-                "epub_source_inspection_document"
-            )
+            source_payload = baseline_document.attributes.get("epub_source_inspection_document")
             if not isinstance(source_payload, dict):
                 raise DispatchError(
                     "source_inspection_unavailable",
                     "Raw source inspection is unavailable for this run.",
                     409,
                 )
-            inspected_document = source_cleaning.SourceDocument.from_dict(
-                source_payload
-            )
+            inspected_document = source_cleaning.SourceDocument.from_dict(source_payload)
         else:
-            inspected_document = (
-                baseline_document if view == "baseline" else working_document
-            )
+            inspected_document = baseline_document if view == "baseline" else working_document
         observation = execute_tool_action(
             source_cleaning.SourceCleaningTools(inspected_document),
             command,
@@ -1544,24 +1465,16 @@ class SourceCleaningDispatchRunService:
         )
         returned_ids = _inspection_block_ids(observation)
         working_ids = {block.block_id for block in working_document.blocks}
-        promoted_ids = (
-            set() if view == "source" else returned_ids & working_ids
-        )
-        baseline_only_ids = (
-            returned_ids - working_ids if view == "baseline" else set()
-        )
+        promoted_ids = set() if view == "source" else returned_ids & working_ids
+        baseline_only_ids = returned_ids - working_ids if view == "baseline" else set()
         source_only_ids = returned_ids if view == "source" else set()
 
         packet = dict(batch.input_json or {})
-        valid_ids = {
-            str(item) for item in packet.get("valid_block_ids") or [] if str(item)
-        }
+        valid_ids = {str(item) for item in packet.get("valid_block_ids") or [] if str(item)}
         valid_ids.update(promoted_ids)
         packet["valid_block_ids"] = sorted(valid_ids)
         inspection_log = list(packet.get("inspection_log") or [])
-        inspection_id = (
-            f"inspection:{len(inspection_log) + 1}:{_canonical_hash(command)[:16]}"
-        )
+        inspection_id = f"inspection:{len(inspection_log) + 1}:{_canonical_hash(command)[:16]}"
         inspection_log.append(
             {
                 "inspection_id": inspection_id,
@@ -1639,9 +1552,7 @@ class SourceCleaningDispatchRunService:
             }
         if op == "delete_blocks":
             block_ids = list(
-                dict.fromkeys(
-                    str(item).strip() for item in operation.get("block_ids") or []
-                )
+                dict.fromkeys(str(item).strip() for item in operation.get("block_ids") or [])
             )
             invalid = [item for item in block_ids if item not in valid_block_ids]
             if not block_ids or invalid:
@@ -1725,9 +1636,7 @@ class SourceCleaningDispatchRunService:
                 if isinstance(item, dict)
             )
             operations.extend(
-                dict(item)
-                for item in output.get("operations") or []
-                if isinstance(item, dict)
+                dict(item) for item in output.get("operations") or [] if isinstance(item, dict)
             )
             rejected += len(output.get("rejected_proposal_ids") or [])
         return operations, rejected
@@ -1795,18 +1704,14 @@ class SourceCleaningDispatchRunService:
             if verdict == "accept"
         }
         accepted_proposals = list(accepted_by_id.values())
-        prior_operations, _rejected = self._completed_operations(
-            session, batch.dispatch_run_id
-        )
+        prior_operations, _rejected = self._completed_operations(session, batch.dispatch_run_id)
         marked_ids = {
             str(item.get("block_id") or "")
             for item in [*prior_operations, *accepted_proposals]
             if item.get("op") == "mark_chapter"
         }
         valid_block_ids = {str(item) for item in packet.get("valid_block_ids") or []}
-        valid_metadata_keys = {
-            str(item) for item in packet.get("valid_metadata_keys") or []
-        }
+        valid_metadata_keys = {str(item) for item in packet.get("valid_metadata_keys") or []}
         operations = [
             self._normalize_custom_operation(
                 batch,
@@ -1819,9 +1724,7 @@ class SourceCleaningDispatchRunService:
             if isinstance(item, dict)
         ]
         if len(operations) != len(result.get("operations") or []):
-            raise DispatchError(
-                "invalid_model_response", "Each operation must be an object.", 422
-            )
+            raise DispatchError("invalid_model_response", "Each operation must be an object.", 422)
         # Pandrator's own rules are trusted; a candidate is only a guess, and
         # accepting one does not make it smaller.
         own_rules = [
@@ -1841,14 +1744,10 @@ class SourceCleaningDispatchRunService:
             "kind": "source_cleaning",
             "phase": batch.phase,
             "accepted_proposal_ids": [
-                operation_id
-                for operation_id, verdict in decisions.items()
-                if verdict == "accept"
+                operation_id for operation_id, verdict in decisions.items() if verdict == "accept"
             ],
             "rejected_proposal_ids": [
-                operation_id
-                for operation_id, verdict in decisions.items()
-                if verdict == "reject"
+                operation_id for operation_id, verdict in decisions.items() if verdict == "reject"
             ],
             "accepted_proposal_operations": accepted_proposals,
             "operations": operations,
@@ -1913,9 +1812,7 @@ class SourceCleaningDispatchRunService:
                 (run.validation_json or {}).get("warnings")
                 or (run.validation_json or {}).get("blocking_warnings")
             ),
-            "validation": dict(run.validation_json or {})
-            if run.status == "completed"
-            else {},
+            "validation": dict(run.validation_json or {}) if run.status == "completed" else {},
             "error_code": run.error_code,
             "error_message": run.error_message,
         }
@@ -1932,14 +1829,10 @@ class SourceCleaningDispatchRunService:
         require_source_dispatch_access(session, "batch", batch_id, ProjectAction.RUN)
         batch = session.get(SourceCleaningDispatchBatch, batch_id)
         if batch is None:
-            raise DispatchError(
-                "not_found", "Source-cleaning dispatch batch not found.", 404
-            )
+            raise DispatchError("not_found", "Source-cleaning dispatch batch not found.", 404)
         run = session.get(SourceCleaningDispatchRun, batch.dispatch_run_id)
         if run is None:
-            raise DispatchError(
-                "not_found", "Source-cleaning dispatch run not found.", 404
-            )
+            raise DispatchError("not_found", "Source-cleaning dispatch run not found.", 404)
         require_no_live_review_holds(session, run.session_id)
         require_active_editing_run(run, "source-cleaning")
         raw_hash = _canonical_hash(result)
@@ -1947,9 +1840,7 @@ class SourceCleaningDispatchRunService:
             if batch.submission_key == submission_key and batch.output_hash == raw_hash:
                 if run.status == "finalizing":
                     self._retry_finalize(session, run)
-                return self._submit_payload(run, batch), (
-                    200 if run.status == "completed" else 202
-                )
+                return self._submit_payload(run, batch), (200 if run.status == "completed" else 202)
             raise DispatchError(
                 "batch_completed",
                 "The dispatch batch already has a different accepted submission.",
@@ -1957,9 +1848,7 @@ class SourceCleaningDispatchRunService:
             )
         now = utcnow()
         if batch.status != "leased" or batch.lease_token != lease_token:
-            raise DispatchError(
-                "lease_conflict", "The lease token is not current.", 409
-            )
+            raise DispatchError("lease_conflict", "The lease token is not current.", 409)
         if not _active_lease(batch.lease_expires_at, now):
             raise DispatchError(
                 "lease_expired", "The dispatch lease has expired.", 409, retryable=True
@@ -2061,18 +1950,14 @@ class SourceCleaningDispatchRunService:
                 max_replacement_chars=50_000,
                 trusted_operations=len(prior_operations),
             )
-            working_document = document.excluding_blocks(
-                set(prior_result.deleted_block_ids)
-            )
+            working_document = document.excluding_blocks(set(prior_result.deleted_block_ids))
         else:
             working_document = document
         packets = _build_phase_packets(
             working_document,
             deterministic_operations,
             instructions=str(dict(run.settings_json or {}).get("instructions") or ""),
-            evidence_limit=int(
-                dict(run.settings_json or {}).get("evidence_limit") or 500
-            ),
+            evidence_limit=int(dict(run.settings_json or {}).get("evidence_limit") or 500),
         )
         packet = next(
             (item for item in packets if item.get("phase") == batch.phase),
@@ -2126,9 +2011,7 @@ class SourceCleaningDispatchRunService:
         require_source_dispatch_access(session, "run", run_id, ProjectAction.RUN)
         run = session.get(SourceCleaningDispatchRun, run_id)
         if run is None:
-            raise DispatchError(
-                "not_found", "Source-cleaning dispatch run not found.", 404
-            )
+            raise DispatchError("not_found", "Source-cleaning dispatch run not found.", 404)
         require_no_live_review_holds(session, run.session_id)
         if run.status == "finalizing":
             self._retry_finalize(session, run)
@@ -2138,12 +2021,8 @@ class SourceCleaningDispatchRunService:
             .order_by(SourceCleaningDispatchBatch.ordinal.desc())
         )
         if batch is None:
-            raise DispatchError(
-                "not_found", "Source-cleaning dispatch batch not found.", 404
-            )
-        return self._submit_payload(run, batch), (
-            200 if run.status == "completed" else 202
-        )
+            raise DispatchError("not_found", "Source-cleaning dispatch batch not found.", 404)
+        return self._submit_payload(run, batch), (200 if run.status == "completed" else 202)
 
     def _materialize(self, session: Session, run: SourceCleaningDispatchRun) -> None:
         require_no_live_review_holds(session, run.session_id)
@@ -2204,9 +2083,7 @@ class SourceCleaningDispatchRunService:
         validation = source_cleaning.validate_cleaning_result(
             document,
             result,
-            remove_footnotes=bool(
-                dict(run.settings_json or {}).get("remove_footnotes", False)
-            ),
+            remove_footnotes=bool(dict(run.settings_json or {}).get("remove_footnotes", False)),
         )
         if validation.errors:
             raise DispatchError(

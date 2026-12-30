@@ -22,9 +22,7 @@ def upgrade() -> None:
         sa.Column("revision", sa.Integer(), nullable=False),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
-        sa.CheckConstraint(
-            "revision >= 1", name="ck_project_speech_references_revision"
-        ),
+        sa.CheckConstraint("revision >= 1", name="ck_project_speech_references_revision"),
         sa.CheckConstraint(
             "(input_artifact_id IS NULL AND input_content_hash IS NULL) "
             "OR (input_artifact_id IS NOT NULL AND input_content_hash IS NOT NULL)",
@@ -39,9 +37,7 @@ def upgrade() -> None:
             name="ck_project_speech_references_input_hash_length",
         ),
         sa.ForeignKeyConstraint(["session_id"], ["sessions.id"], ondelete="CASCADE"),
-        sa.ForeignKeyConstraint(
-            ["input_artifact_id"], ["artifacts.id"], ondelete="RESTRICT"
-        ),
+        sa.ForeignKeyConstraint(["input_artifact_id"], ["artifacts.id"], ondelete="RESTRICT"),
         sa.PrimaryKeyConstraint("session_id", "slot_key"),
     )
     op.create_index(
@@ -54,9 +50,7 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     bind = op.get_bind()
-    if bind.execute(
-        sa.text("SELECT 1 FROM project_speech_references LIMIT 1")
-    ).first():
+    if bind.execute(sa.text("SELECT 1 FROM project_speech_references LIMIT 1")).first():
         raise RuntimeError("Cannot discard saved project speech references.")
     op.drop_index(
         "ix_project_speech_references_input_artifact_id",

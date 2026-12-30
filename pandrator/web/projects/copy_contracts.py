@@ -15,8 +15,18 @@ COPY_STATE_VERSION = 17
 RECORDING_TIMING_REVIEW = "_recording_timing_review"
 COPYABLE_WORKFLOWS = frozenset({"subtitles", "media_edit", "voiceover"})
 PRONUNCIATION_FIELDS = (
-    "id", "session_id", "scope", "source_form", "normalized_form", "language",
-    "phonetic", "alphabet", "backend", "status", "source", "notes",
+    "id",
+    "session_id",
+    "scope",
+    "source_form",
+    "normalized_form",
+    "language",
+    "phonetic",
+    "alphabet",
+    "backend",
+    "status",
+    "source",
+    "notes",
 )
 
 _MESSAGES = {
@@ -102,14 +112,21 @@ class ProjectCopySnapshot:
             for item in state.get("destination_connections", [])
         ]
         counts = {key: len(value) for key, value in state["rows"].items()}
-        controls = sum(row["kind"] == "generation_controls" for row in state["rows"].get("knowledge_ledgers", []))
+        controls = sum(
+            row["kind"] == "generation_controls"
+            for row in state["rows"].get("knowledge_ledgers", [])
+        )
         if controls:
             counts["generation_controls"] = controls
-        saved_outputs = sum(row["role"] == SAVED_SPEECH_ROLE for row in state["rows"].get("artifacts", []))
+        saved_outputs = sum(
+            row["role"] == SAVED_SPEECH_ROLE for row in state["rows"].get("artifacts", [])
+        )
         if saved_outputs:
             counts["saved_speech_outputs"] = saved_outputs
-        placement = sum(row["placement_status"] == "needs_placement"
-            for row in state["rows"].get("project_sound_cues", []))
+        placement = sum(
+            row["placement_status"] == "needs_placement"
+            for row in state["rows"].get("project_sound_cues", [])
+        )
         if placement:
             counts["sound_needs_placement"] = placement
         if self.suggestions_left:

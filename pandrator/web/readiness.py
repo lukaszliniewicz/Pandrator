@@ -103,9 +103,7 @@ def _connected_stt_services(records: Iterable[Mapping[str, Any]]) -> list[dict[s
 
 def _usable_engines(capabilities: Mapping[str, Any]) -> list[str]:
     models = (capabilities.get("stt") or {}).get("models") or {}
-    return [
-        engine for engine in _LOCAL_ENGINES if (models.get(engine) or {}).get("available")
-    ]
+    return [engine for engine in _LOCAL_ENGINES if (models.get(engine) or {}).get("available")]
 
 
 def transcription_readiness(

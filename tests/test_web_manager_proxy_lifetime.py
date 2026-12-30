@@ -207,9 +207,7 @@ def test_close_during_a_call_lets_it_finish_and_refuses_new_calls(
     native_request = requests.Session.request
     native_session_close = session.close
 
-    def request(
-        request_session: requests.Session, *args: Any, **kwargs: Any
-    ) -> requests.Response:
+    def request(request_session: requests.Session, *args: Any, **kwargs: Any) -> requests.Response:
         entered.set()
         response = native_request(request_session, *args, **kwargs)
         responses.append(response)
@@ -268,9 +266,7 @@ def test_invalid_native_json_preserves_error_and_closes_response(local_http: Loc
     calls: list[int] = []
     native_request = requests.Session.request
 
-    def request(
-        request_session: requests.Session, *args: Any, **kwargs: Any
-    ) -> requests.Response:
+    def request(request_session: requests.Session, *args: Any, **kwargs: Any) -> requests.Response:
         response = native_request(request_session, *args, **kwargs)
         responses.append(response)
         native_close = response.close
@@ -317,9 +313,7 @@ def test_native_response_close_failure_propagates_without_remapping(
     responses: list[requests.Response] = []
     native_closes: list[Callable[[], None]] = []
 
-    def request(
-        request_session: requests.Session, *args: Any, **kwargs: Any
-    ) -> requests.Response:
+    def request(request_session: requests.Session, *args: Any, **kwargs: Any) -> requests.Response:
         response = native_request(request_session, *args, **kwargs)
         responses.append(response)
         native_closes.append(response.close)

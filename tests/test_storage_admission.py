@@ -49,20 +49,36 @@ def _job(database: Database, job_id: str, *, seconds: float = 60) -> StorageJobL
     # columns later migrations add to jobs, and the model would name them all.
     jobs = Table("jobs", MetaData(), autoload_with=database.engine)
     with database.session() as unit:
-        unit.execute(insert(jobs).values(
-            id=job_id, kind="synthetic", workspace_id="workspace", status="running",
-            payload_json={}, resource_keys_json=[], progress=0.0, attempts=0, max_attempts=1,
-            lease_owner=lease.owner_id, lease_generation=lease.generation,
-            lease_expires_at=now + timedelta(seconds=seconds), created_at=now, updated_at=now,
-        ))
+        unit.execute(
+            insert(jobs).values(
+                id=job_id,
+                kind="synthetic",
+                workspace_id="workspace",
+                status="running",
+                payload_json={},
+                resource_keys_json=[],
+                progress=0.0,
+                attempts=0,
+                max_attempts=1,
+                lease_owner=lease.owner_id,
+                lease_generation=lease.generation,
+                lease_expires_at=now + timedelta(seconds=seconds),
+                created_at=now,
+                updated_at=now,
+            )
+        )
     return lease
 
 
 def _fake_device(monkeypatch: pytest.MonkeyPatch, *, free: int = 100 * MIB) -> None:
     monkeypatch.setattr(core, "os", SimpleNamespace(stat=lambda _path: SimpleNamespace(st_dev=7)))
-    monkeypatch.setattr(core, "shutil", SimpleNamespace(
-        disk_usage=lambda _path: SimpleNamespace(free=free),
-    ))
+    monkeypatch.setattr(
+        core,
+        "shutil",
+        SimpleNamespace(
+            disk_usage=lambda _path: SimpleNamespace(free=free),
+        ),
+    )
 
 
 def _rows(database: Database) -> list[tuple[str, str, int, int]]:
@@ -88,7 +104,10 @@ def test_independent_engines_compete_for_one_device(database, monkeypatch, tmp_p
 
     try:
         with ThreadPoolExecutor(max_workers=2) as workers:
-            tasks = [workers.submit(acquire, database, first), workers.submit(acquire, other, second)]
+            tasks = [
+                workers.submit(acquire, database, first),
+                workers.submit(acquire, other, second),
+            ]
             results = [task.result(timeout=10) for task in tasks]
         assert sum(isinstance(result, StoragePressure) for result in results) == 1
         assert sum(isinstance(result, list) for result in results) == 1
@@ -101,7 +120,9 @@ def test_independent_engines_compete_for_one_device(database, monkeypatch, tmp_p
 
 
 def test_same_job_adjustment_replaces_estimate_and_excludes_its_old_reservation(
-    database, monkeypatch, tmp_path,
+    database,
+    monkeypatch,
+    tmp_path,
 ):
     _fake_device(monkeypatch)
     lease = _job(database, "job")
@@ -118,7 +139,10 @@ def test_same_job_adjustment_replaces_estimate_and_excludes_its_old_reservation(
 
 @pytest.mark.parametrize("requested", [30, 60, 75])
 def test_preserve_existing_retains_same_lease_grouped_floor(
-    database, monkeypatch, tmp_path, requested,
+    database,
+    monkeypatch,
+    tmp_path,
+    requested,
 ):
     _fake_device(monkeypatch)
     lease = _job(database, "job")
@@ -126,10 +150,14 @@ def test_preserve_existing_retains_same_lease_grouped_floor(
     admission.reserve(lease, [StorageRequirement(tmp_path, 60 * MIB)])
     # Only the newly requested bytes must fit: parent work may already exist.
     _fake_device(monkeypatch, free=(requested + 16) * MIB)
-    facts = admission.reserve(lease, [
-        StorageRequirement(tmp_path, (requested - 10) * MIB),
-        StorageRequirement(tmp_path / "nested", 10 * MIB),
-    ], preserve_existing=True)
+    facts = admission.reserve(
+        lease,
+        [
+            StorageRequirement(tmp_path, (requested - 10) * MIB),
+            StorageRequirement(tmp_path / "nested", 10 * MIB),
+        ],
+        preserve_existing=True,
+    )
     assert facts[0]["estimated_bytes"] == requested * MIB
     assert facts[0]["reserved_bytes"] == 0
     assert _rows(database) == [(lease.job_id, lease.owner_id, 1, max(60, requested) * MIB)]
@@ -137,14 +165,18 @@ def test_preserve_existing_retains_same_lease_grouped_floor(
 
 @pytest.mark.parametrize("changed", ["owner", "generation", "both"])
 def test_preserve_existing_does_not_inherit_obsolete_lease_floor(
-    database, monkeypatch, tmp_path, changed,
+    database,
+    monkeypatch,
+    tmp_path,
+    changed,
 ):
     _fake_device(monkeypatch)
     old = _job(database, "job")
     admission = StorageAdmission(database)
     admission.reserve(old, [StorageRequirement(tmp_path, 60 * MIB)])
     successor = StorageJobLease(
-        old.job_id, "successor" if changed != "generation" else old.owner_id,
+        old.job_id,
+        "successor" if changed != "generation" else old.owner_id,
         2 if changed != "owner" else old.generation,
     )
     with database.session() as unit:
@@ -152,9 +184,14 @@ def test_preserve_existing_does_not_inherit_obsolete_lease_floor(
         assert job is not None
         job.lease_owner, job.lease_generation = successor.owner_id, successor.generation
     admission.reserve(successor, [StorageRequirement(tmp_path, 20 * MIB)], preserve_existing=True)
-    assert _rows(database) == [(
-        old.job_id, successor.owner_id, successor.generation, 20 * MIB,
-    )]
+    assert _rows(database) == [
+        (
+            old.job_id,
+            successor.owner_id,
+            successor.generation,
+            20 * MIB,
+        )
+    ]
 
 
 def test_preserve_existing_failed_growth_keeps_old_reservation(database, monkeypatch, tmp_path):
@@ -169,7 +206,10 @@ def test_preserve_existing_failed_growth_keeps_old_reservation(database, monkeyp
 
 @pytest.mark.parametrize("revocation", ["owner", "generation", "finished"])
 def test_preserve_existing_cannot_bypass_lease_fences(
-    database, monkeypatch, tmp_path, revocation,
+    database,
+    monkeypatch,
+    tmp_path,
+    revocation,
 ):
     _fake_device(monkeypatch)
     lease = _job(database, "job")
@@ -262,7 +302,9 @@ def test_stale_release_cannot_remove_successors_reservation(database, monkeypatc
         admission.reserve(old, [StorageRequirement(tmp_path, 10 * MIB)])
 
 
-def test_stopping_job_keeps_reserved_space_until_its_effect_cleanup(database, monkeypatch, tmp_path):
+def test_stopping_job_keeps_reserved_space_until_its_effect_cleanup(
+    database, monkeypatch, tmp_path
+):
     _fake_device(monkeypatch)
     stopping, next_job = _job(database, "stopping"), _job(database, "next")
     admission = StorageAdmission(database)
@@ -294,7 +336,9 @@ def test_takeover_while_waiting_for_writer_is_rejected(database, monkeypatch, tm
     try:
         with ThreadPoolExecutor(max_workers=1) as workers:
             task = workers.submit(
-                StorageAdmission(database).reserve, lease, [StorageRequirement(tmp_path, MIB)],
+                StorageAdmission(database).reserve,
+                lease,
+                [StorageRequirement(tmp_path, MIB)],
             )
             assert attempted.wait(30)
             assert not threading.Event().wait(0.25)
@@ -316,38 +360,67 @@ def test_takeover_while_waiting_for_writer_is_rejected(database, monkeypatch, tm
 def test_same_device_estimates_sum_and_use_first_positive_label(database, monkeypatch, tmp_path):
     _fake_device(monkeypatch)
     lease = _job(database, "job")
-    facts = StorageAdmission(database).reserve(lease, [
-        StorageRequirement(tmp_path, 0, "zero"),
-        StorageRequirement(tmp_path / "one", 30 * MIB, "first"),
-        StorageRequirement(tmp_path / "two", 40 * MIB, "second"),
-    ])
-    assert facts == [{
-        "filesystem_key": "dev:7", "label": "first", "estimated_bytes": 70 * MIB,
-        "free_bytes": 100 * MIB, "reserved_bytes": 0, "headroom_bytes": 16 * MIB,
-    }]
+    facts = StorageAdmission(database).reserve(
+        lease,
+        [
+            StorageRequirement(tmp_path, 0, "zero"),
+            StorageRequirement(tmp_path / "one", 30 * MIB, "first"),
+            StorageRequirement(tmp_path / "two", 40 * MIB, "second"),
+        ],
+    )
+    assert facts == [
+        {
+            "filesystem_key": "dev:7",
+            "label": "first",
+            "estimated_bytes": 70 * MIB,
+            "free_bytes": 100 * MIB,
+            "reserved_bytes": 0,
+            "headroom_bytes": 16 * MIB,
+        }
+    ]
     with pytest.raises(StoragePressure) as failure:
-        StorageAdmission(database).reserve(lease, [
-            StorageRequirement(tmp_path, 45 * MIB), StorageRequirement(tmp_path, 45 * MIB),
-        ])
+        StorageAdmission(database).reserve(
+            lease,
+            [
+                StorageRequirement(tmp_path, 45 * MIB),
+                StorageRequirement(tmp_path, 45 * MIB),
+            ],
+        )
     assert failure.value.estimated_bytes == 90 * MIB
     assert _rows(database)[0][3] == 70 * MIB
 
 
 def test_distinct_device_failure_rolls_back_every_update(database, monkeypatch, tmp_path):
     first_path, second_path = tmp_path / "first", tmp_path / "second"
-    monkeypatch.setattr(core, "os", SimpleNamespace(stat=lambda path: SimpleNamespace(
-        st_dev=1 if path == first_path else 2,
-    )))
-    monkeypatch.setattr(core, "shutil", SimpleNamespace(disk_usage=lambda path: SimpleNamespace(
-        free=100 * MIB if path == first_path else 10 * MIB,
-    )))
+    monkeypatch.setattr(
+        core,
+        "os",
+        SimpleNamespace(
+            stat=lambda path: SimpleNamespace(
+                st_dev=1 if path == first_path else 2,
+            )
+        ),
+    )
+    monkeypatch.setattr(
+        core,
+        "shutil",
+        SimpleNamespace(
+            disk_usage=lambda path: SimpleNamespace(
+                free=100 * MIB if path == first_path else 10 * MIB,
+            )
+        ),
+    )
     lease = _job(database, "job")
     admission = StorageAdmission(database)
     admission.reserve(lease, [StorageRequirement(first_path, 20 * MIB)])
     with pytest.raises(StoragePressure):
-        admission.reserve(lease, [
-            StorageRequirement(first_path, 30 * MIB), StorageRequirement(second_path, MIB),
-        ])
+        admission.reserve(
+            lease,
+            [
+                StorageRequirement(first_path, 30 * MIB),
+                StorageRequirement(second_path, MIB),
+            ],
+        )
     assert _rows(database) == [(lease.job_id, lease.owner_id, 1, 20 * MIB)]
 
 
@@ -382,7 +455,9 @@ def test_filesystem_probes_resolve_ancestor_and_precede_writer(database, monkeyp
     event.listen(database.engine, "commit", finished)
     event.listen(database.engine, "rollback", finished)
     try:
-        StorageAdmission(database).reserve(lease, [StorageRequirement(tmp_path / "missing" / "out", MIB)])
+        StorageAdmission(database).reserve(
+            lease, [StorageRequirement(tmp_path / "missing" / "out", MIB)]
+        )
     finally:
         event.remove(database.engine, "before_cursor_execute", started)
         event.remove(database.engine, "commit", finished)
@@ -394,22 +469,38 @@ def test_filesystem_probes_resolve_ancestor_and_precede_writer(database, monkeyp
 @pytest.mark.parametrize("requirements", [[], [StorageRequirement(Path("unused"), 0)]])
 def test_zero_budget_has_no_filesystem_or_sql_operations(database, monkeypatch, requirements):
     monkeypatch.setattr(core, "os", SimpleNamespace(stat=lambda _path: pytest.fail("stat")))
-    monkeypatch.setattr(core, "shutil", SimpleNamespace(disk_usage=lambda _path: pytest.fail("free")))
+    monkeypatch.setattr(
+        core, "shutil", SimpleNamespace(disk_usage=lambda _path: pytest.fail("free"))
+    )
     monkeypatch.setattr(database, "run_immediate", lambda _callback: pytest.fail("writer"))
-    assert StorageAdmission(database).reserve(StorageJobLease("unused", "unused", 0), requirements) == []
+    assert (
+        StorageAdmission(database).reserve(StorageJobLease("unused", "unused", 0), requirements)
+        == []
+    )
     assert StorageAdmission(database).reserve(None, requirements) == []
 
 
-@pytest.mark.parametrize("invalid,expected", [
-    (-1, ValueError), (True, TypeError), (False, TypeError), (1.5, TypeError), ("1", TypeError),
-])
+@pytest.mark.parametrize(
+    "invalid,expected",
+    [
+        (-1, ValueError),
+        (True, TypeError),
+        (False, TypeError),
+        (1.5, TypeError),
+        ("1", TypeError),
+    ],
+)
 def test_invalid_bytes_rejected_before_any_io(database, monkeypatch, invalid, expected):
     monkeypatch.setattr(core, "os", SimpleNamespace(stat=lambda _path: pytest.fail("stat")))
     monkeypatch.setattr(database, "run_immediate", lambda _callback: pytest.fail("writer"))
     with pytest.raises(expected):
-        StorageAdmission(database).reserve(None, [
-            StorageRequirement(Path("first"), MIB), StorageRequirement(Path("invalid"), invalid),
-        ])
+        StorageAdmission(database).reserve(
+            None,
+            [
+                StorageRequirement(Path("first"), MIB),
+                StorageRequirement(Path("invalid"), invalid),
+            ],
+        )
 
 
 def test_legacy_check_uses_integer_margin_without_sql(database, monkeypatch, tmp_path):
@@ -456,7 +547,8 @@ def test_fresh_upgrade_creates_reservations_at_new_head(tmp_path):
             assert unit.scalar(text("SELECT count(*) FROM storage_reservations")) == 0
         inspector = inspect(database.engine)
         assert inspector.get_pk_constraint("storage_reservations")["constrained_columns"] == [
-            "job_id", "filesystem_key",
+            "job_id",
+            "filesystem_key",
         ]
         foreign_key = inspector.get_foreign_keys("storage_reservations")[0]
         assert foreign_key["referred_table"] == "jobs"
@@ -467,7 +559,9 @@ def test_fresh_upgrade_creates_reservations_at_new_head(tmp_path):
 
 @pytest.mark.parametrize("live_status", ["running", "cancel_requested"])
 def test_upgrade_from_0085_preserves_jobs_and_downgrade_protects_live_rows(
-    tmp_path, monkeypatch, live_status,
+    tmp_path,
+    monkeypatch,
+    live_status,
 ):
     path = tmp_path / "predecessor.sqlite3"
     config = _migration_config(path)

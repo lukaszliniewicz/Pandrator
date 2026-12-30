@@ -95,9 +95,9 @@ def register_performance_routes(app, context) -> None:
     def settings(session, session_id):
         if session.get(m.SessionRecord, session_id) is None:
             raise KeyError(session_id)
-        effective = services.workspace_settings.get_in_session(
-            session, session_id, "tts"
-        )["effective"]
+        effective = services.workspace_settings.get_in_session(session, session_id, "tts")[
+            "effective"
+        ]
         return adapt_runtime_settings("tts", dict(effective))
 
     def saved_analysis_model(session, session_id, purpose):
@@ -121,9 +121,7 @@ def register_performance_routes(app, context) -> None:
             try:
                 services.idempotency.validate_key(key)
             except ValueError as error:
-                return guards.error_response(
-                    "idempotency_key_required", str(error), 400
-                )
+                return guards.error_response("idempotency_key_required", str(error), 400)
             with services.database.immediate_session() as session:
                 if session.get(m.SessionRecord, session_id) is None:
                     raise KeyError(session_id)
@@ -172,7 +170,9 @@ def register_performance_routes(app, context) -> None:
         units = plans._unit_map(session, plan, blocks)
         records = performance_entries.annotations(session, plan, blocks)
         require_guest_markup(
-            services.database, session, plan.session_id,
+            services.database,
+            session,
+            plan.session_id,
             *(
                 (
                     item.get("speech_xml"),
@@ -217,9 +217,7 @@ def register_performance_routes(app, context) -> None:
                 if revision:
                     if len(revision) > 80:
                         raise ValueError("Invalid plan revision identifier.")
-                    statement = statement.where(
-                        m.PerformancePlan.plan_revision_id == revision
-                    )
+                    statement = statement.where(m.PerformancePlan.plan_revision_id == revision)
                 rows = list(
                     session.scalars(
                         statement.order_by(
@@ -256,9 +254,9 @@ def register_performance_routes(app, context) -> None:
                         ),
                         "performance_enabled": bool(runtime.get("performance_enabled")),
                         "tts_context_mode": runtime.get("tts_context_mode", "off"),
+                        # The plan an earlier revision adopted, when this
+                        # one has none: copy_from_id can bring it over.
                         **(
-                            # The plan an earlier revision adopted, when this
-                            # one has none: copy_from_id can bring it over.
                             {
                                 "ancestor_adopted_plan": plans.ancestor_adopted_plan(
                                     session, revision, session_id=session_id
@@ -291,9 +289,7 @@ def register_performance_routes(app, context) -> None:
                     session_id,
                     {"text": {"tts_optimization_model": payload.model_name}},
                 )
-            plan = plans.create_plan(
-                session, session_id, payload, settings(session, session_id)
-            )
+            plan = plans.create_plan(session, session_id, payload, settings(session, session_id))
             if payload.mode == "llm":
                 enqueue(session, plan)
             return plans.describe_plan(
@@ -303,9 +299,7 @@ def register_performance_routes(app, context) -> None:
                 view=view,
             ), 201
 
-        return write(
-            session_id, "createPerformancePlan", PerformancePlanCreateRequest, operation
-        )
+        return write(session_id, "createPerformancePlan", PerformancePlanCreateRequest, operation)
 
     @app.get(base + "/<plan_id>", endpoint="get_performance_plan")
     @guards.require_scope("app.read")
@@ -354,9 +348,7 @@ def register_performance_routes(app, context) -> None:
             enable = body.pop("enable")
             result = plans.adopt_plan(session, plan, **body)
             if enable and plan.settings_json.get("purpose", "delivery") != "speakers":
-                current = services.workspace_settings.get_in_session(
-                    session, session_id, "tts"
-                )
+                current = services.workspace_settings.get_in_session(session, session_id, "tts")
                 services.workspace_settings.update_in_session(
                     session,
                     session_id,
@@ -364,7 +356,9 @@ def register_performance_routes(app, context) -> None:
                     current["revision"],
                     {**current["override"], "performance_enabled": True},
                 )
-            result["enabled"] = bool(enable and plan.settings_json.get("purpose", "delivery") != "speakers")
+            result["enabled"] = bool(
+                enable and plan.settings_json.get("purpose", "delivery") != "speakers"
+            )
             return result, 200
 
         return write(
@@ -393,9 +387,7 @@ def register_performance_routes(app, context) -> None:
     @guards.require_scope("app.read")
     def preview(session_id, plan_id):
         try:
-            payload = PerformancePreviewRequest.model_validate(
-                request.get_json(silent=True) or {}
-            )
+            payload = PerformancePreviewRequest.model_validate(request.get_json(silent=True) or {})
             choices = {"service": payload.service, "model": payload.model}
             require_guest_run_choices(
                 services.database,
@@ -421,9 +413,7 @@ def register_performance_routes(app, context) -> None:
 
                     switched = adapt_runtime_settings(
                         "tts",
-                        prepare_tts_provider_switch(
-                            runtime, {"service": payload.service}
-                        ),
+                        prepare_tts_provider_switch(runtime, {"service": payload.service}),
                     )
                     runtime = {**runtime, **switched}
                 if payload.model is not None:
@@ -440,33 +430,34 @@ def register_performance_routes(app, context) -> None:
                 ):
                     if value is not None:
                         runtime[name] = value
-                unit = plans._unit_map(session, plan, [payload.segment_id]).get(
-                    payload.segment_id
-                )
+                unit = plans._unit_map(session, plan, [payload.segment_id]).get(payload.segment_id)
                 if unit is None:
                     raise KeyError(payload.segment_id)
                 if unit.get("language"):
                     runtime.update(language=unit["language"])
                 result = plans.preview_segment(
-                        session,
-                        plan,
-                        payload.segment_id,
-                        runtime,
-                        annotation=payload.annotation.model_dump(
-                            mode="json", by_alias=True
-                        )
-                        if payload.annotation is not None
-                        else None,
-                        speech_xml=payload.speech_xml,
-                    )
+                    session,
+                    plan,
+                    payload.segment_id,
+                    runtime,
+                    annotation=payload.annotation.model_dump(mode="json", by_alias=True)
+                    if payload.annotation is not None
+                    else None,
+                    speech_xml=payload.speech_xml,
+                )
                 result["generation_source"] = {
                     "plan_revision_id": plan.plan_revision_id,
-                    "source_artifact_id": (session.get(m.GenerationPlanRevision, plan.plan_revision_id).settings_json or {}).get("_source_artifact_id"),
+                    "source_artifact_id": (
+                        session.get(m.GenerationPlanRevision, plan.plan_revision_id).settings_json
+                        or {}
+                    ).get("_source_artifact_id"),
                 }
                 from .speech_boundaries import preview_block_pause
 
                 # ``preview_segment`` above already resolved this block.
-                row = cast(m.GenerationSegment, plan_blocks.block_by_id(session, payload.segment_id))
+                row = cast(
+                    m.GenerationSegment, plan_blocks.block_by_id(session, payload.segment_id)
+                )
                 boundary = (result.get("speech_structure") or {}).get("boundary_after")
                 # The sections the playlist resolves, connections and provider defaults included.
                 resolved, _ = services.workspace_settings.resolve_in_session(
@@ -502,8 +493,12 @@ def register_performance_routes(app, context) -> None:
                 approved_only=True,
                 allow_host_adc=False,
             )
-            service = next((item for item in catalogue.get("services", []) if item.get("id") == backend), None)
-            ready = bool(service and service.get("available") and model in (service.get("models") or []))
+            service = next(
+                (item for item in catalogue.get("services", []) if item.get("id") == backend), None
+            )
+            ready = bool(
+                service and service.get("available") and model in (service.get("models") or [])
+            )
             result["readiness"] = {
                 "model_available": ready,
                 "status": "ready" if ready else "unavailable_or_unverified",
@@ -534,7 +529,11 @@ def register_performance_routes(app, context) -> None:
         def operation(session, plan, body):
             require_kept_voices(session, plan, body["items"])
             return plans.submit_batch(
-                session, plan, batch_id, body["lease_token"], body["items"],
+                session,
+                plan,
+                batch_id,
+                body["lease_token"],
+                body["items"],
                 character_proposals=body["character_proposals"],
             ), 200
 
@@ -547,9 +546,7 @@ def register_performance_routes(app, context) -> None:
             batch_id=batch_id,
         )
 
-    @app.post(
-        base + "/<plan_id>/batches/<batch_id>/renew", endpoint="renew_performance_batch"
-    )
+    @app.post(base + "/<plan_id>/batches/<batch_id>/renew", endpoint="renew_performance_batch")
     @guards.require_scope("app.run")
     def renew(session_id, plan_id, batch_id):
         return write(
@@ -581,9 +578,7 @@ def register_performance_routes(app, context) -> None:
             "releasePerformanceBatch",
             PerformanceRenewRequest,
             lambda session, plan, body: (
-                plans.renew_batch(
-                    session, plan, batch_id, body["lease_token"], release=True
-                ),
+                plans.renew_batch(session, plan, batch_id, body["lease_token"], release=True),
                 200,
             ),
             plan_id=plan_id,

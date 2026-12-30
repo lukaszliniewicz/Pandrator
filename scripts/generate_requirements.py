@@ -41,8 +41,7 @@ def _dependencies(source: Path, extras: tuple[str, ...]) -> list[str]:
         if previous is not None:
             if previous != dependency:
                 raise ValueError(
-                    f"Conflicting declarations for {normalized!r}: "
-                    f"{previous!r} and {dependency!r}"
+                    f"Conflicting declarations for {normalized!r}: {previous!r} and {dependency!r}"
                 )
             continue
         seen[normalized] = dependency
@@ -53,11 +52,7 @@ def _dependencies(source: Path, extras: tuple[str, ...]) -> list[str]:
 def _render(source: Path, extras: tuple[str, ...]) -> str:
     relative_source = source.relative_to(ROOT).as_posix()
     dependencies = _dependencies(source, extras)
-    return (
-        GENERATED_HEADER.format(source=relative_source)
-        + "\n".join(dependencies)
-        + "\n"
-    )
+    return GENERATED_HEADER.format(source=relative_source) + "\n".join(dependencies) + "\n"
 
 
 TARGETS = (

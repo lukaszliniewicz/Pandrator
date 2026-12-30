@@ -95,9 +95,7 @@ class BookAssemblyTimelineTests(unittest.TestCase):
             )
             destination = root / "streaming.wav"
             result = assemble_audio_plan(plan, destination)
-            self.assertEqual(
-                tuple(7 * index for index in range(count)), result.part_start_frames
-            )
+            self.assertEqual(tuple(7 * index for index in range(count)), result.part_start_frames)
             self.assertEqual(
                 tuple(7 * (index + 1) for index in range(count)), result.part_end_frames
             )

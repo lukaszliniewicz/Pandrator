@@ -48,15 +48,13 @@ def resolved_transformations(
     and after they change. ``False`` and ``True`` are choices.
     """
     value = dict(stored)
-    undecided = [
-        key for key in SPEECH_OPTIMIZATION_KEYS if key in value and value[key] is None
-    ]
+    undecided = [key for key in SPEECH_OPTIMIZATION_KEYS if key in value and value[key] is None]
     if undecided:
         from .workspace_settings import WorkspaceSettingsService
 
-        effective = WorkspaceSettingsService(database).get_in_session(
-            session, session_id, "text"
-        )["effective"]
+        effective = WorkspaceSettingsService(database).get_in_session(session, session_id, "text")[
+            "effective"
+        ]
         value.update({key: bool(effective.get(key)) for key in undecided})
     return value
 
@@ -100,9 +98,7 @@ def derive_legacy_outcome(record: SessionRecord) -> dict[str, Any]:
     }
 
 
-def remember_completed_translation_for_generation(
-    session: Session, session_id: str
-) -> bool:
+def remember_completed_translation_for_generation(session: Session, session_id: str) -> bool:
     """Use a finished translation for speech when no input was chosen yet.
 
     A stored outcome plan is an explicit choice, even when it holds the old
@@ -119,9 +115,7 @@ def remember_completed_translation_for_generation(
     inputs["generation"] = "translation"
     value["inputs"] = inputs
     value["transformations"].update(dict.fromkeys(SPEECH_OPTIMIZATION_KEYS))
-    OutcomePlanService.update_in_session(
-        session, session_id, 0, value, sync_session=False
-    )
+    OutcomePlanService.update_in_session(session, session_id, 0, value, sync_session=False)
     return True
 
 
@@ -135,9 +129,7 @@ def resolve_workflow_inputs(
     inputs: dict[str, str] = {}
     for consumer in sorted(WORKFLOW_INPUT_CONSUMERS):
         role = (
-            str(stored_inputs.get(consumer) or defaults.get(consumer) or "source")
-            .strip()
-            .lower()
+            str(stored_inputs.get(consumer) or defaults.get(consumer) or "source").strip().lower()
         )
         if role not in {"source", "correction", "translation"} and not (
             record.workflow_kind == "media_edit" and role == "media_edit"
@@ -226,9 +218,7 @@ class OutcomePlanService:
     ) -> dict[str, Any]:
         with self.database.immediate_session() as session:
             require_current_session_access(session, session_id, ProjectAction.EDIT)
-            result = self.update_in_session(
-                session, session_id, expected_revision, value
-            )
+            result = self.update_in_session(session, session_id, expected_revision, value)
             revision = result["revision"]
         return {
             "value": result["value"],
@@ -258,19 +248,17 @@ class OutcomePlanService:
         plan = session.get(OutcomePlan, session_id)
         # First save compares with the same effective input defaults as get().
         # An absent stored plan is not an implicit correction-source choice.
-        previous_value = deepcopy(plan.value_json) if plan is not None else derive_legacy_outcome(record)
+        previous_value = (
+            deepcopy(plan.value_json) if plan is not None else derive_legacy_outcome(record)
+        )
         if plan is None:
             if expected_revision != 0:
-                raise RevisionConflict(
-                    "The workflow plan was created in another client."
-                )
+                raise RevisionConflict("The workflow plan was created in another client.")
             plan = OutcomePlan(session_id=session_id, value_json=value, revision=1)
             session.add(plan)
         else:
             if expected_revision != plan.revision:
-                raise RevisionConflict(
-                    "The workflow plan changed in another client."
-                )
+                raise RevisionConflict("The workflow plan changed in another client.")
             session.add(
                 OutcomePlanHistory(
                     session_id=session_id,
@@ -287,9 +275,9 @@ class OutcomePlanService:
         next_inputs = value.get("inputs")
         if not isinstance(next_inputs, dict):
             next_inputs = {}
-        if not preserve_input_selections and str(previous_inputs.get("translation") or "correction") != str(
-            next_inputs.get("translation") or "correction"
-        ):
+        if not preserve_input_selections and str(
+            previous_inputs.get("translation") or "correction"
+        ) != str(next_inputs.get("translation") or "correction"):
             # The chosen translation and speech-optimized descendants may
             # belong to the other source branch. Preserve their immutable
             # history, but do not continue presenting that branch as the
@@ -298,9 +286,7 @@ class OutcomePlanService:
 
             clear_selection(session, session_id, "translate")
         if sync_session:
-            record.workflow_kind = str(
-                value.get("workflow_kind") or record.workflow_kind
-            )
+            record.workflow_kind = str(value.get("workflow_kind") or record.workflow_kind)
             record.workflow_preset = "custom"
             pipeline_keys = {item["key"] for item in resolve_pipeline(value)}
             record.included_stages_json = [

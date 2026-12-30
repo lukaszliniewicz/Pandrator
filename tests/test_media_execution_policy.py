@@ -747,11 +747,7 @@ def test_legacy_lease_shape_generation_and_owner_are_strict(case: Any, lease_cha
         lease["lease_generation"] = True
     else:
         with case.database.immediate_session() as session:
-            session.execute(
-                update(Job)
-                .where(Job.id == claimed.id)
-                .values(lease_owner="successor")
-            )
+            session.execute(update(Job).where(Job.id == claimed.id).values(lease_owner="successor"))
             session.execute(
                 text("UPDATE jobs SET payload_json = :payload WHERE id = :job_id"),
                 {"payload": "{invalid-json", "job_id": claimed.id},

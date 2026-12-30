@@ -55,8 +55,11 @@ class TailMathTests(unittest.TestCase):
 
     def test_invalid_policy_is_rejected_even_when_timeline_fits(self):
         for bad in (None, "", "askk", 0, [], True):
-            with self.subTest(value=bad), self.assertRaisesRegex(
-                ValueError, r"video_tail_extension_policy must be ask or extend\."
+            with (
+                self.subTest(value=bad),
+                self.assertRaisesRegex(
+                    ValueError, r"video_tail_extension_policy must be ask or extend\."
+                ),
             ):
                 resolve_video_tail_extension_ms(
                     reference_duration=3.0,
@@ -112,9 +115,7 @@ class TailCommandTests(unittest.TestCase):
         command = build_replace_video_audio_command("v.mp4", "a.wav", "o.mp4")
         self.assertNotIn("-shortest", command)
         self.assertNotIn("-t", command)
-        padded = build_replace_video_audio_command(
-            "v.mp4", "a.wav", "o.mp4", duration_seconds=42.5
-        )
+        padded = build_replace_video_audio_command("v.mp4", "a.wav", "o.mp4", duration_seconds=42.5)
         self.assertNotIn("-shortest", padded)
         self.assertIn("apad", padded[padded.index("-af") + 1])
         self.assertEqual("42.500000", padded[padded.index("-t") + 1])
@@ -133,9 +134,7 @@ class ExportChainingAndTailIntegrationTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         bootstrap = BootstrapTokenStore()
-        self.app = create_app(
-            data_root=self.temp.name, testing=True, bootstrap_tokens=bootstrap
-        )
+        self.app = create_app(data_root=self.temp.name, testing=True, bootstrap_tokens=bootstrap)
         self.addCleanup(self.app.extensions["pandrator"]["database"].dispose)
         self.client = self.app.test_client()
         # Start the token lifetime after potentially slow app setup.
@@ -158,12 +157,8 @@ class ExportChainingAndTailIntegrationTests(unittest.TestCase):
         return sid
 
     def _attach_upload(self, sid, path, role="upload", display="recording.mp4"):
-        artifact = self.services.artifacts.register(
-            path, kind="mp4", role=role, session_id=sid
-        )
-        asset = self.services.source_library.ensure_for_artifact(
-            artifact.id, display_name=display
-        )
+        artifact = self.services.artifacts.register(path, kind="mp4", role=role, session_id=sid)
+        asset = self.services.source_library.ensure_for_artifact(artifact.id, display_name=display)
         self.services.source_library.attach(
             sid, asset["id"] if isinstance(asset, dict) else asset.id
         )
@@ -172,15 +167,24 @@ class ExportChainingAndTailIntegrationTests(unittest.TestCase):
     @staticmethod
     def _make_video(path, duration, with_audio=True):
         command = [
-            "ffmpeg", "-v", "error", "-y",
-            "-f", "lavfi", "-i",
+            "ffmpeg",
+            "-v",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
             f"color=black:s=64x64:r=25:d={duration}",
         ]
         if with_audio:
             command += ["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo"]
         command += [
-            "-t", str(duration),
-            "-c:v", "libx264", "-pix_fmt", "yuv420p",
+            "-t",
+            str(duration),
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
         ]
         if with_audio:
             command += ["-c:a", "aac"]
@@ -284,9 +288,7 @@ class ExportChainingAndTailIntegrationTests(unittest.TestCase):
                     },
                 )
                 self.assertEqual(routed.job_kind, expected_kind)
-                self.assertEqual(
-                    routed.payload["settings"]["generation_run_id"], run_id
-                )
+                self.assertEqual(routed.payload["settings"]["generation_run_id"], run_id)
         direct = self.workflows.resolve_stage(
             sid, "export", {"export_mode": "media", "audio_mode": "mixed"}
         )
@@ -347,9 +349,7 @@ class ExportChainingAndTailIntegrationTests(unittest.TestCase):
             settings={"video_tail_extension_policy": "extend"},
         )
         self.assertGreater(expected_tail, 0)
-        with mock.patch(
-            "pandrator.web.export_video.try_fast_video_tail", return_value=False
-        ):
+        with mock.patch("pandrator.web.export_video.try_fast_video_tail", return_value=False):
             metadata, relative = self._export_result(
                 sid,
                 {
@@ -418,17 +418,13 @@ class ExportChainingAndTailIntegrationTests(unittest.TestCase):
                 )
                 self.assertEqual(metadata["tail_extension_ms"], 0)
                 self.assertFalse(metadata["video_transcoded"])
-                info = probe_soundtrack_media(
-                    self.services.paths.managed_path(relative)
-                )
+                info = probe_soundtrack_media(self.services.paths.managed_path(relative))
                 # probe "duration" tracks the VIDEO stream when one exists, so a
                 # sub-tolerance mux (frozen-length video + full speech audio)
                 # reports the video length there. Speech survival is proven by
                 # the AUDIO stream duration: the -shortest trim gives ~2.99s
                 # here and must keep failing this bound.
-                self.assertGreaterEqual(
-                    info["audio_duration"], generated["duration"] - 0.01
-                )
+                self.assertGreaterEqual(info["audio_duration"], generated["duration"] - 0.01)
                 if audio_mode == "mixed":
                     # Content guard: the mixed master must carry real speech
                     # past the reference length, not apad silence backfill
@@ -453,9 +449,7 @@ class ExportChainingAndTailIntegrationTests(unittest.TestCase):
                             .order_by(Artifact.created_at.desc())
                         ).first()
                         assert master is not None
-                        master_path = self.services.paths.managed_path(
-                            master.relative_path
-                        )
+                        master_path = self.services.paths.managed_path(master.relative_path)
                     tail_info = probe_soundtrack_media(master_path)
                     tail_start = max(0.0, tail_info["duration"] - 0.1)
                     raw = subprocess.run(
@@ -482,10 +476,7 @@ class ExportChainingAndTailIntegrationTests(unittest.TestCase):
                         capture_output=True,
                     ).stdout
                     samples = struct.unpack("<" + "f" * (len(raw) // 4), raw)
-                    rms = (
-                        sum(sample * sample for sample in samples)
-                        / max(1, len(samples))
-                    ) ** 0.5
+                    rms = (sum(sample * sample for sample in samples) / max(1, len(samples))) ** 0.5
                     self.assertGreater(rms, 0.01)
 
     def test_no_overrun_keeps_stream_copy_fast_path(self):

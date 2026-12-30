@@ -21,12 +21,7 @@ def test_a_corrected_passage_marks_its_take_until_a_new_one_is_made(case):
     execute(case, started)
     sid = case.session_id
     items = page(case)["items"]
-    assert all(
-        take["is_current"]
-        for item in items
-        for take in item["takes"]
-        if take["is_active"]
-    )
+    assert all(take["is_current"] for item in items for take in item["takes"] if take["is_active"])
     assert get_generation_summary(case.database, sid)["changed_after_recording"] == 0
 
     edited = edit(case, 0, "Corrected words")

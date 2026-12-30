@@ -1359,9 +1359,7 @@ def _assert_refused_at_run_time(response, field):
     assert "Clear" in error["message"] and field in error["message"]
 
 
-def test_plan_status_checks_the_speech_section_alone_and_preparation_checks_all(
-    case, monkeypatch
-):
+def test_plan_status_checks_the_speech_section_alone_and_preparation_checks_all(case, monkeypatch):
     """The status uses speech settings only, so only their host fields stop it."""
     from pandrator.web.speech_plan_workspace import planning_settings
 
@@ -1515,7 +1513,9 @@ def test_resubmitting_the_inherited_endpoint_does_not_store_it_for_a_member(case
     resolved = body(_resolve(members.alice, members.ah, shared.session))["value"]["stt"]
     assert resolved["stt_api_base"] == "https://changed.invalid"
     body(
-        _team_write(shared, members.owner, members.oh, "stt", {"stt_api_base": "https://changed.invalid"})
+        _team_write(
+            shared, members.owner, members.oh, "stt", {"stt_api_base": "https://changed.invalid"}
+        )
     )
     override = shared.services.workspace_settings.get(shared.session, "stt")["override"]
     assert override["stt_api_base"] == "https://changed.invalid"
@@ -1588,9 +1588,7 @@ def test_a_list_changed_by_type_or_under_a_dotted_key_stays_the_members(case, mo
         assert same_value(stored["options"], edited["options"]), stored
 
 
-def test_stripping_an_inherited_field_keeps_a_setting_with_the_same_display_path(
-    case, monkeypatch
-):
+def test_stripping_an_inherited_field_keeps_a_setting_with_the_same_display_path(case, monkeypatch):
     shared = _shared(case, monkeypatch)
     members = shared.members
     inherited = {"options": {"x": {"y": "env:TEAM_KEY"}, "refs": ["plain", "env:TEAM_KEY"]}}

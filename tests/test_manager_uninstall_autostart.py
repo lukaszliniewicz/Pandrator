@@ -204,7 +204,6 @@ class ManagerUninstallAutostartTests(unittest.TestCase):
         self.assertFalse(matching_file.exists())
         self.assertEqual(unrelated_file.read_text(encoding="utf-8"), "leave me")
 
-
     def test_linux_unit_is_oneshot_and_rewritten_when_it_differs(self):
         unit_directory = Path(self.temporary.name) / "units"
         adapter = LinuxSystemdAutostart(
@@ -397,33 +396,17 @@ class ManagerUninstallAutostartTests(unittest.TestCase):
         with mock.patch.object(tray_autostart_module.sys, "platform", "linux"):
             entry = configure_tray_autostart(self.layout, enabled=True)
             self.assertTrue(Path(entry).is_file())
-            self.assertIsNone(
-                apply_login_start_preference(
-                    self.layout, first_installation=False
-                )
-            )
+            self.assertIsNone(apply_login_start_preference(self.layout, first_installation=False))
             self.assertTrue(Path(entry).is_file())
-            self.assertFalse(
-                apply_login_start_preference(
-                    self.layout, first_installation=True
-                )
-            )
+            self.assertFalse(apply_login_start_preference(self.layout, first_installation=True))
             self.assertFalse(Path(entry).exists())
 
             store = ManagerStore(self.layout.database)
             store.save_setting(START_AT_LOGIN_SETTING, True)
-            self.assertTrue(
-                apply_login_start_preference(
-                    self.layout, first_installation=False
-                )
-            )
+            self.assertTrue(apply_login_start_preference(self.layout, first_installation=False))
             self.assertTrue(Path(entry).is_file())
             store.save_setting(START_AT_LOGIN_SETTING, False)
-            self.assertFalse(
-                apply_login_start_preference(
-                    self.layout, first_installation=False
-                )
-            )
+            self.assertFalse(apply_login_start_preference(self.layout, first_installation=False))
             self.assertFalse(Path(entry).exists())
 
     @unittest.skipIf(os.name == "nt", "the login entry of Linux")
@@ -435,9 +418,7 @@ class ManagerUninstallAutostartTests(unittest.TestCase):
         old_source.write_bytes(b"old launcher")
         new_source = Path(self.temporary.name) / "launcher-new"
         new_source.write_bytes(b"new launcher")
-        with mock.patch(
-            "pandrator_manager.launcher_runtime.__version__", "0.9.41"
-        ):
+        with mock.patch("pandrator_manager.launcher_runtime.__version__", "0.9.41"):
             install_stable_launcher(layout, source=old_source)
         store = ManagerStore(layout.database)
         store.save_setting(START_AT_LOGIN_SETTING, False)
@@ -448,9 +429,7 @@ class ManagerUninstallAutostartTests(unittest.TestCase):
         client.recovery_url.return_value = "http://127.0.0.1:8098/recovery"
         with (
             mock.patch.object(launcher_module, "__version__", "0.9.42"),
-            mock.patch(
-                "pandrator_manager.launcher_runtime.__version__", "0.9.42"
-            ),
+            mock.patch("pandrator_manager.launcher_runtime.__version__", "0.9.42"),
             mock.patch.object(sys, "frozen", True, create=True),
             mock.patch.object(sys, "executable", str(new_source)),
             mock.patch(
@@ -458,12 +437,8 @@ class ManagerUninstallAutostartTests(unittest.TestCase):
                 return_value=False,
             ),
             mock.patch.object(ManagerClient, "stop_older", return_value=None),
-            mock.patch.object(
-                ManagerClient, "ensure_running", return_value=client
-            ),
-            mock.patch(
-                "pandrator_manager.launcher.open_desktop_url", return_value=False
-            ),
+            mock.patch.object(ManagerClient, "ensure_running", return_value=client),
+            mock.patch("pandrator_manager.launcher.open_desktop_url", return_value=False),
             mock.patch("builtins.print"),
         ):
             code = launcher_main(
@@ -537,9 +512,7 @@ class ManagerUninstallAutostartTests(unittest.TestCase):
                 json={"only_when_idle": True},
             ).status_code
 
-        with mock.patch.object(
-            application.store, "list_operations", return_value=[mock.Mock()]
-        ):
+        with mock.patch.object(application.store, "list_operations", return_value=[mock.Mock()]):
             self.assertEqual(409, ask("busy"))
         closed.assert_not_called()
         self.assertEqual(200, ask("idle"))
@@ -567,9 +540,7 @@ class ManagerUninstallAutostartTests(unittest.TestCase):
             application,
             supervisor,
             client_secret=secret,
-            recovery_sessions=RecoverySessionManager(
-                store=application.store
-            ),
+            recovery_sessions=RecoverySessionManager(store=application.store),
         )
         client = api.test_client()
         auth = {"Authorization": f"Bearer {secret}"}
@@ -583,9 +554,7 @@ class ManagerUninstallAutostartTests(unittest.TestCase):
                     "installed": False,
                     "supported": True,
                     "path": str(
-                        tray_autostart_module._tray_autostart_path(
-                            application.context.layout
-                        )
+                        tray_autostart_module._tray_autostart_path(application.context.layout)
                     ),
                 },
                 first.get_json(),
@@ -628,47 +597,36 @@ class ManagerUninstallAutostartTests(unittest.TestCase):
             read_start_at_login_preference(application.context.layout),
         )
 
-
     @unittest.skipIf(os.name == "nt", "the login entry of Linux")
     def test_doctor_accepts_start_at_login_off_and_warns_when_enabled_but_missing(self):
         application = create_application(self.workspace)
         report = application.doctor()
-        check = next(
-            item for item in report.checks if item.id == "integration.autostart"
-        )
+        check = next(item for item in report.checks if item.id == "integration.autostart")
         self.assertEqual("pass", check.status)
         self.assertIn("does not start", check.message)
         self.assertIs(False, check.details["start_at_login"])
 
         application.store.save_setting(START_AT_LOGIN_SETTING, True)
         report = application.doctor()
-        check = next(
-            item for item in report.checks if item.id == "integration.autostart"
-        )
+        check = next(item for item in report.checks if item.id == "integration.autostart")
         self.assertEqual("warning", check.status)
         self.assertTrue(check.repairable)
 
         # A systemd unit that is there but not enabled starts nothing either.
-        unit = autostart.AutostartStatus(
-            supported=True, installed=True, path="unit", enabled=False
-        )
+        unit = autostart.AutostartStatus(supported=True, installed=True, path="unit", enabled=False)
         with mock.patch(
             "pandrator_manager.doctor.autostart_adapter",
             return_value=mock.Mock(status=mock.Mock(return_value=unit)),
         ):
             check = next(
-                item
-                for item in application.doctor().checks
-                if item.id == "integration.autostart"
+                item for item in application.doctor().checks if item.id == "integration.autostart"
             )
         self.assertEqual("warning", check.status)
 
         with mock.patch.object(tray_autostart_module.sys, "platform", "linux"):
             configure_tray_autostart(application.context.layout, enabled=True)
         report = application.doctor()
-        check = next(
-            item for item in report.checks if item.id == "integration.autostart"
-        )
+        check = next(item for item in report.checks if item.id == "integration.autostart")
         self.assertEqual("pass", check.status)
         self.assertIn("starts when you log in", check.message)
 

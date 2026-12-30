@@ -119,18 +119,13 @@ class UninstallHandoffEnvelope(StrictModel):
 
 
 def uninstall_control_root(layout: WorkspaceLayout) -> Path:
-    suffix = hashlib.sha256(
-        str(layout.workspace).encode("utf-8")
-    ).hexdigest()[:12]
+    suffix = hashlib.sha256(str(layout.workspace).encode("utf-8")).hexdigest()[:12]
     return layout.workspace / f".pandrator-manager-uninstall-{suffix}"
 
 
 def _validated_operation_id(operation_id: str) -> str:
     selected = str(operation_id)
-    if (
-        not _CONTROL_ID.fullmatch(selected)
-        or selected in {".", ".."}
-    ):
+    if not _CONTROL_ID.fullmatch(selected) or selected in {".", ".."}:
         raise ManagerError(
             "invalid_uninstall_handoff",
             "The uninstall operation identifier is not filesystem-safe.",
@@ -261,17 +256,13 @@ def _read_authenticated(
         payload = raw["payload"]
         authentication = str(raw["authentication"])
     except Exception as error:
-        raise RuntimeError(
-            f"Authenticated control record is invalid: {path}"
-        ) from error
+        raise RuntimeError(f"Authenticated control record is invalid: {path}") from error
     if not isinstance(payload, dict) or not verify_authentication(
         payload,
         authentication,
         secret,
     ):
-        raise RuntimeError(
-            f"Authenticated control record failed verification: {path}"
-        )
+        raise RuntimeError(f"Authenticated control record failed verification: {path}")
     return payload
 
 
@@ -357,12 +348,8 @@ def read_uninstall_handoff(
                 {"operation_id": operation_id, "path": str(selected)},
                 500,
             )
-        if (
-            not payload.purge_data
-            and (
-                selected == layout.data.resolve(strict=False)
-                or layout.contains(layout.data, selected)
-            )
+        if not payload.purge_data and (
+            selected == layout.data.resolve(strict=False) or layout.contains(layout.data, selected)
         ):
             raise ManagerError(
                 "invalid_uninstall_handoff",
@@ -371,11 +358,10 @@ def read_uninstall_handoff(
                 500,
             )
     control = _safe_control_root(layout).resolve(strict=False)
-    if (
-        Path(payload.status_path).resolve(strict=False)
-        != uninstall_status_path(layout, operation_id).resolve(strict=False)
-        or Path(payload.quarantine_path).resolve(strict=False)
-        != (control / f"{operation_id}.quarantine")
+    if Path(payload.status_path).resolve(strict=False) != uninstall_status_path(
+        layout, operation_id
+    ).resolve(strict=False) or Path(payload.quarantine_path).resolve(strict=False) != (
+        control / f"{operation_id}.quarantine"
     ):
         raise ManagerError(
             "invalid_uninstall_handoff",
@@ -467,9 +453,7 @@ def _safe_targets(
                 {"path": str(owned_path)},
                 409,
             )
-        if not purge_data and (
-            owned_path == data or layout.contains(data, owned_path)
-        ):
+        if not purge_data and (owned_path == data or layout.contains(data, owned_path)):
             continue
         candidates.append(owned_path)
     for candidate in candidates:
@@ -494,10 +478,7 @@ def _safe_targets(
     )
     selected: list[Path] = []
     for candidate in unique:
-        if any(
-            candidate == parent or layout.contains(parent, candidate)
-            for parent in selected
-        ):
+        if any(candidate == parent or layout.contains(parent, candidate) for parent in selected):
             continue
         selected.append(candidate)
     # Move state last so the authoritative journal remains available until
@@ -595,9 +576,7 @@ def prepare_uninstall_handoff(
             prior_services=serialized_services,
             old_python=str(current_runtime_executable()),
             old_runtime_mode=(
-                "native_launcher"
-                if bool(getattr(sys, "frozen", False))
-                else "python"
+                "native_launcher" if bool(getattr(sys, "frozen", False)) else "python"
             ),
             old_cwd=str(Path.cwd().resolve(strict=False)),
             old_pid=current.pid,
@@ -661,9 +640,7 @@ class UninstallHandoffCoordinator:
         self.shutdown_callback = shutdown_callback
 
     def __call__(self, _execution, result: dict[str, Any]) -> None:
-        operation_id = Path(str(result["handoff_descriptor"])).name.removesuffix(
-            ".pending.json"
-        )
+        operation_id = Path(str(result["handoff_descriptor"])).name.removesuffix(".pending.json")
         envelope, _ = read_uninstall_handoff(self.layout, operation_id)
         payload = envelope.payload
         control = _safe_control_root(self.layout)
@@ -723,11 +700,9 @@ def _wait_for_old_manager(
     while time.monotonic() < deadline:
         try:
             process = psutil.Process(payload.old_pid)
-            if (
-                abs(process.create_time() - payload.old_create_time) > 0.01
-                or Path(process.exe()).resolve(strict=False)
-                != Path(payload.old_python).resolve(strict=False)
-            ):
+            if abs(process.create_time() - payload.old_create_time) > 0.01 or Path(
+                process.exe()
+            ).resolve(strict=False) != Path(payload.old_python).resolve(strict=False):
                 return
         except psutil.NoSuchProcess:
             return
@@ -771,16 +746,13 @@ def _assert_services_stopped(store: ManagerStore) -> None:
     if live or unverifiable:
         raise RuntimeError(
             "Uninstall refuses to remove files while managed service "
-            "identities remain live or unverifiable: "
-            + ", ".join(sorted((*live, *unverifiable)))
+            "identities remain live or unverifiable: " + ", ".join(sorted((*live, *unverifiable)))
         )
 
 
 def _relative_target(layout: WorkspaceLayout, target: Path) -> Path:
     try:
-        return target.resolve(strict=False).relative_to(
-            layout.root.resolve(strict=False)
-        )
+        return target.resolve(strict=False).relative_to(layout.root.resolve(strict=False))
     except ValueError as error:
         raise RuntimeError(f"Unsafe uninstall target: {target}") from error
 
@@ -806,9 +778,7 @@ def _move_to_quarantine(
             moved.append((source, destination))
             continue
         if destination.exists() and source.exists():
-            raise RuntimeError(
-                f"Both uninstall source and quarantine target exist: {source}"
-            )
+            raise RuntimeError(f"Both uninstall source and quarantine target exist: {source}")
         if not source.exists() and not source.is_symlink():
             continue
         destination.parent.mkdir(parents=True, exist_ok=True)
@@ -830,8 +800,7 @@ def _restore_quarantine(moved: list[tuple[Path, Path]]) -> None:
             failures.append(f"{source}: {error}")
     if failures:
         raise RuntimeError(
-            "Uninstall quarantine could not be fully restored: "
-            + "; ".join(failures)
+            "Uninstall quarantine could not be fully restored: " + "; ".join(failures)
         )
 
 
@@ -1013,10 +982,7 @@ def _retire_cleanup_runtime(
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             shell=False,
-            creationflags=(
-                subprocess.CREATE_NEW_PROCESS_GROUP
-                | subprocess.CREATE_NO_WINDOW
-            ),
+            creationflags=(subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW),
         )
         return None
     except Exception as error:
@@ -1055,7 +1021,6 @@ def run_uninstall_handoff(
         # already. The last of the two finds the folder empty.
         with contextlib.suppress(OSError):
             uninstall_control_root(layout).rmdir()
-
 
 
 def _remove_integrations(layout: WorkspaceLayout) -> str | None:
@@ -1137,13 +1102,10 @@ def _run_uninstall_handoff(
         if commit_path.is_file():
             secret = _read_secret(layout, operation_id)
             commit = _read_authenticated(commit_path, secret)
-            if (
-                commit.get("operation_id") != operation_id
-                or commit.get("targets") != list(payload.targets)
+            if commit.get("operation_id") != operation_id or commit.get("targets") != list(
+                payload.targets
             ):
-                raise RuntimeError(
-                    "The uninstall commit marker does not match the handoff."
-                )
+                raise RuntimeError("The uninstall commit marker does not match the handoff.")
             _write_status(
                 status_path,
                 _finish_uninstall(layout, payload, operation_id, quarantine),
@@ -1152,15 +1114,11 @@ def _run_uninstall_handoff(
             return 0
         database = _database_for_resume(layout, payload)
         if database is None:
-            raise RuntimeError(
-                "The manager state database is unavailable for uninstall recovery."
-            )
+            raise RuntimeError("The manager state database is unavailable for uninstall recovery.")
         store = ManagerStore(database)
         operation = store.get_operation(operation_id)
         if operation.state != OperationState.HANDOFF_PENDING:
-            raise RuntimeError(
-                f"Uninstall operation has unexpected state {operation.state}."
-            )
+            raise RuntimeError(f"Uninstall operation has unexpected state {operation.state}.")
         _assert_services_stopped(store)
         integration = autostart_adapter(layout)
         if integration.status().installed:
@@ -1226,9 +1184,7 @@ def _run_uninstall_handoff(
                 _restore_service_desires(restored, payload)
                 _mark_failed(restored, payload, error, note=note)
             if autostart_removed and payload.autostart_installed:
-                autostart_adapter(layout).restore(
-                    enabled=payload.autostart_enabled
-                )
+                autostart_adapter(layout).restore(enabled=payload.autostart_enabled)
             _write_status(
                 status_path,
                 {
@@ -1340,10 +1296,7 @@ def recover_uninstall_cleanup(
     integrations_left = bool(status.get("integrations_left"))
     if integrations_left:
         # The entries of a newer installation in the same place are its own.
-        if (
-            not layout.database.is_file()
-            and _remove_integrations(layout) is not None
-        ):
+        if not layout.database.is_file() and _remove_integrations(layout) is not None:
             return status
         status = {**status, "integrations_left": False}
     raw_residue = status.get("cleanup_residue")
@@ -1353,9 +1306,7 @@ def recover_uninstall_cleanup(
         return _record_recovered(layout, operation_id, status)
     residue = Path(raw_residue).resolve(strict=False)
     control = _safe_control_root(layout).resolve(strict=False)
-    quarantine = (control / f"{operation_id}.quarantine").resolve(
-        strict=False
-    )
+    quarantine = (control / f"{operation_id}.quarantine").resolve(strict=False)
     cleanup_launcher = _cleanup_launcher_path(
         layout,
         operation_id,
@@ -1411,10 +1362,7 @@ def clear_uninstall_status(
     operation_id: str,
 ) -> dict[str, Any] | None:
     status = recover_uninstall_cleanup(layout, operation_id)
-    if (
-        status is not None
-        and status.get("status") == "succeeded_with_cleanup_residue"
-    ):
+    if status is not None and status.get("status") == "succeeded_with_cleanup_residue":
         # Preserve the journal until the exact recorded residue can be
         # removed.  This makes a later CLI/launcher invocation recoverable.
         return status

@@ -171,9 +171,7 @@ def test_drift_warning_names_the_worst_block_and_the_speed():
 def _blocks_around(first_lag: int) -> list[dict]:
     """One late block among twenty-one, so the late-block share stays under 5%."""
 
-    return [_detail("0001", first_lag)] + [
-        _detail(f"{index:04d}", 0) for index in range(2, 22)
-    ]
+    return [_detail("0001", first_lag)] + [_detail(f"{index:04d}", 0) for index in range(2, 22)]
 
 
 def test_drift_warning_is_silent_at_the_ten_second_edge():
@@ -186,15 +184,13 @@ def test_drift_warning_is_silent_at_the_ten_second_edge():
 
 def test_drift_warning_is_silent_just_under_the_late_block_share():
     under = block_lag_metrics(
-        [_detail("0001", 3_500)]
-        + [_detail(f"{index:04d}", 0) for index in range(2, 22)]
+        [_detail("0001", 3_500)] + [_detail(f"{index:04d}", 0) for index in range(2, 22)]
     )
     assert under["blocks_late_over_3s"] == 1
     assert drift_warnings(under, speed=1.15) == []
     # 1 of 20 blocks is exactly the 5% share, which warns.
     at_share = block_lag_metrics(
-        [_detail("0001", 3_500)]
-        + [_detail(f"{index:04d}", 0) for index in range(2, 21)]
+        [_detail("0001", 3_500)] + [_detail(f"{index:04d}", 0) for index in range(2, 21)]
     )
     assert len(drift_warnings(at_share, speed=1.15)) == 1
 

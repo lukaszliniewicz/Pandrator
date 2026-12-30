@@ -40,9 +40,7 @@ class _Transfer:
         self.result: dict[str, Any] | None = None
         self.error: Exception | None = None
         context = contextvars.copy_context()
-        self.thread = threading.Thread(
-            target=context.run, args=(self._run, run), daemon=True
-        )
+        self.thread = threading.Thread(target=context.run, args=(self._run, run), daemon=True)
 
     def _run(self, run: Callable[[], dict[str, Any]]) -> None:
         try:

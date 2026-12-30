@@ -202,9 +202,7 @@ def test_an_added_block_has_no_source_and_a_removed_one_none_left(case):
         ids[1]: [ids[1]],
         ids[2]: [ids[2]],
     }
-    dropped_revision, dropped_ids = _rebuild(
-        case, [SENTENCES[0], SENTENCES[2]], force_new=True
-    )
+    dropped_revision, dropped_ids = _rebuild(case, [SENTENCES[0], SENTENCES[2]], force_new=True)
     assert dropped_ids == [ids[0], ids[2]]
     lineage = _lineage(case, dropped_revision)
     assert lineage[ids[0]] == [ids[0]]
@@ -387,14 +385,11 @@ def test_a_removed_block_split_differently_is_narrated_again(case):
     assert len(new_ids) == 4
     with case["services"]["database"].session() as session:
         listed = [
-            plan_blocks.block_in_revision(session, new_revision, block_id)
-            for block_id in new_ids
+            plan_blocks.block_in_revision(session, new_revision, block_id) for block_id in new_ids
         ]
     assert all(block is not None and block.removed is False for block in listed)
     assert _lineage(case, new_revision)[ids[2]] == new_ids[2:]
-    assert _revision(case, new_revision).operation_json["not_carried"] == {
-        "removed_blocks": 1
-    }
+    assert _revision(case, new_revision).operation_json["not_carried"] == {"removed_blocks": 1}
     shown = {
         item["id"]: item.get("not_carried")
         for item in revision_history(case["services"]["database"], case["session_id"])["items"]
@@ -424,9 +419,7 @@ def test_a_hand_marked_chapter_survives_preparing_again(case):
     edited = _edit(case, ids[0], node_kind="chapter_marker")
     ids = [edited, *ids[1:]]
     for settings in ({}, {"max_sentence_length": 50}):
-        new_revision, new_ids = _rebuild(
-            case, SENTENCES, force_new=True, settings=settings
-        )
+        new_revision, new_ids = _rebuild(case, SENTENCES, force_new=True, settings=settings)
         assert new_ids == ids
         with case["services"]["database"].session() as session:
             block = plan_blocks.block_in_revision(session, new_revision, ids[0])
@@ -487,14 +480,11 @@ def test_preparing_again_keeps_removed_chapter_and_corrected_text_in_the_m4b(cas
         _voice_block(case, block_id, 5000 if block_id == ids[2] else 100)
 
     for settings in ({}, {"max_sentence_length": 50}):
-        new_revision, new_ids = _rebuild(
-            case, sentences, force_new=True, settings=settings
-        )
+        new_revision, new_ids = _rebuild(case, sentences, force_new=True, settings=settings)
         assert new_ids == ids
     with case["services"]["database"].session() as session:
         active = [
-            plan_blocks.block_in_revision(session, new_revision, block_id)
-            for block_id in new_ids
+            plan_blocks.block_in_revision(session, new_revision, block_id) for block_id in new_ids
         ]
     assert [block.node_kind for block in active] == [
         "chapter_marker",
@@ -518,9 +508,7 @@ def test_preparing_again_keeps_removed_chapter_and_corrected_text_in_the_m4b(cas
         {"output_assembly_id": queued["id"]}, lambda *_args: None, threading.Event()
     )
     artifact, output_path = case["services"]["artifacts"].resolve(result["artifact_id"])
-    assert artifact.metadata_json["chapters"] == [
-        {"start_ms": 0, "title": "CHAPTER ONE."}
-    ]
+    assert artifact.metadata_json["chapters"] == [{"start_ms": 0, "title": "CHAPTER ONE."}]
     assert output_path.is_file()
     # The removed block's five-second take was not narrated.
     assert result["duration_ms"] < 4000
@@ -664,9 +652,7 @@ def test_markup_the_source_changed_is_followed_where_the_plan_followed_it(case):
         ("<em>cross</em>", True),
     ],
 )
-def test_markup_the_source_changed_needs_review_where_the_plan_said_otherwise(
-    case, entry, locked
-):
+def test_markup_the_source_changed_needs_review_where_the_plan_said_otherwise(case, entry, locked):
     revision, ids = _rebuild(case, _first_with("<em>cross</em>"))
     case["revision_id"], case["segment_ids"] = revision, ids
     _adopt_xml_plan(case, {0: entry}, locked=locked)
@@ -678,9 +664,7 @@ def test_markup_the_source_changed_needs_review_where_the_plan_said_otherwise(
     assert new_ids[0] not in {item["id"] for item in payload["items"]}
 
 
-@pytest.mark.parametrize(
-    ("before", "after"), [(None, "<em>calm</em>"), ("<em>cross</em>", None)]
-)
+@pytest.mark.parametrize(("before", "after"), [(None, "<em>calm</em>"), ("<em>cross</em>", None)])
 def test_markup_the_source_added_or_dropped_needs_review(case, before, after):
     revision, ids = _rebuild(case, _first_with(before))
     case["revision_id"], case["segment_ids"] = revision, ids
@@ -1313,9 +1297,7 @@ def test_a_record_with_its_own_pause_or_spoken_form_wins(case):
 
 
 def test_a_pause_set_by_hand_over_a_supplied_one_is_kept_once_the_source_has_none(case):
-    _, ids = _rebuild(
-        case, [{"text": SENTENCES[0], "silence_after_ms": 500}, *SENTENCES[1:]]
-    )
+    _, ids = _rebuild(case, [{"text": SENTENCES[0], "silence_after_ms": 500}, *SENTENCES[1:]])
     edited = _manual_pause(case, ids, 1200)
     assert _block(case, edited).speech_plan_json[PAUSE_BEFORE_OVERRIDE_KEY] == 500
     _, new_ids = _rebuild(case, SENTENCES, force_new=True)
@@ -1330,9 +1312,7 @@ def test_manual_pause_keeps_unchanged_block_and_updates_baseline_on_reinsert(cas
 
     # Prepared pause setting changes 250 -> 700 ms: unchanged block stays kept
     # using its old baseline for comparison.
-    _, kept_ids = _rebuild(
-        case, SENTENCES, settings={"sentence_silence_ms": 700}, force_new=True
-    )
+    _, kept_ids = _rebuild(case, SENTENCES, settings={"sentence_silence_ms": 700}, force_new=True)
     assert kept_ids[0] == edited
     kept = _block(case, edited)
     assert kept.silence_after_ms == 2000

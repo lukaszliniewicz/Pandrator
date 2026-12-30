@@ -39,7 +39,9 @@ ARCHIVED = "collection-workspace-archived"
 
 def _use_legacy_schema(database: Database, revision: str) -> None:
     config = Config()
-    config.set_main_option("script_location", str(Path(__file__).parents[1] / "pandrator/web/migrations"))
+    config.set_main_option(
+        "script_location", str(Path(__file__).parents[1] / "pandrator/web/migrations")
+    )
     config.set_main_option("sqlalchemy.url", sqlite_url(database.path))
     command.downgrade(config, revision)
 

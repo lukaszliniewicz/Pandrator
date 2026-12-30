@@ -10,9 +10,9 @@ from pandrator.version import PANDRATOR_VERSION, resolve_application_version
 class ApplicationVersionTests(unittest.TestCase):
     def test_runtime_version_matches_the_checkout_metadata(self):
         root = Path(__file__).resolve().parents[1]
-        expected = tomllib.loads(
-            (root / "pyproject.toml").read_text(encoding="utf-8")
-        )["project"]["version"]
+        expected = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))["project"][
+            "version"
+        ]
 
         self.assertEqual(expected, PANDRATOR_VERSION)
 
@@ -29,9 +29,7 @@ class ApplicationVersionTests(unittest.TestCase):
 
     @patch("pandrator.version.package_version", side_effect=PackageNotFoundError)
     @patch("pandrator.version._source_tree_version", return_value=None)
-    def test_missing_metadata_has_an_explicit_unknown_version(
-        self, _source, _distribution
-    ):
+    def test_missing_metadata_has_an_explicit_unknown_version(self, _source, _distribution):
         self.assertEqual("0+unknown", resolve_application_version())
 
 

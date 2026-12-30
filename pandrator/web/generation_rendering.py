@@ -195,8 +195,7 @@ def _binding_result(
     span: SpeechMarkupSpan,
     source_speaker: str | None,
     xml_present: bool,
-    apply_binding: Callable[[dict[str, Any] | None, dict[str, Any]], dict[str, Any]]
-    | None,
+    apply_binding: Callable[[dict[str, Any] | None, dict[str, Any]], dict[str, Any]] | None,
     apply_binding_at_slot: Callable[
         [dict[str, Any] | None, dict[str, Any], str | None], dict[str, Any]
     ]
@@ -233,9 +232,7 @@ def _binding_result(
     if binding is not None and not isinstance(binding, dict):
         raise ValueError("Cast resolver returned an invalid binding.")
     if apply_binding_at_slot is not None:
-        result = apply_binding_at_slot(
-            deepcopy(binding), settings, resolution.get("slot_key")
-        )
+        result = apply_binding_at_slot(deepcopy(binding), settings, resolution.get("slot_key"))
         if not isinstance(result, dict):
             raise TypeError("apply_binding_at_slot must return a settings dictionary")
         prepared = result
@@ -329,11 +326,7 @@ def _speaker_ids(
     result: list[str] = []
     for item in items:
         speaker = item.span.speaker_id
-        if (
-            speaker is None
-            and source_speaker
-            and (not xml_present or item.span.dialogue)
-        ):
+        if speaker is None and source_speaker and (not xml_present or item.span.dialogue):
             speaker = source_speaker
         if speaker and speaker not in result:
             result.append(speaker)
@@ -499,8 +492,7 @@ def build_render_parts(
     controls: dict[str, Any] | None = None,
     source_speaker: str | None = None,
     voice_binding: dict[str, Any] | None = None,
-    apply_binding: Callable[[dict[str, Any] | None, dict[str, Any]], dict[str, Any]]
-    | None = None,
+    apply_binding: Callable[[dict[str, Any] | None, dict[str, Any]], dict[str, Any]] | None = None,
     apply_binding_at_slot: Callable[
         [dict[str, Any] | None, dict[str, Any], str | None], dict[str, Any]
     ]
@@ -539,9 +531,7 @@ def build_render_parts(
         raise TypeError("apply_binding must be callable")
     if apply_binding_at_slot is not None and not callable(apply_binding_at_slot):
         raise TypeError("apply_binding_at_slot must be callable")
-    control_values = _control_values(
-        settings, controls, read_only=_read_only_controls
-    )
+    control_values = _control_values(settings, controls, read_only=_read_only_controls)
     character_labels = {
         item["id"]: item.get("display_name") or item["id"]
         for item in control_values.get("characters") or []
@@ -553,9 +543,7 @@ def build_render_parts(
         memo = _parsed_markup if _read_only_controls else None
         key = (speech_xml, segment_id, text)
         remembered = memo.get(key) if memo is not None else None
-        if remembered is not None and (
-            remembered[0] is characters or remembered[0] == characters
-        ):
+        if remembered is not None and (remembered[0] is characters or remembered[0] == characters):
             parsed = remembered[1]
         else:
             parsed = parse_speech_markup(
@@ -567,9 +555,7 @@ def build_render_parts(
             if memo is not None:
                 memo[key] = (characters, parsed)
     else:
-        parsed = _synthetic_markup(
-            text, source_speaker=source_speaker, settings=settings
-        )
+        parsed = _synthetic_markup(text, source_speaker=source_speaker, settings=settings)
     if not any(_is_speakable_text(span.text) for span in parsed.spans):
         if parsed.events:
             raise ValueError(
@@ -582,9 +568,7 @@ def build_render_parts(
         )
     performance_enabled = bool(settings.get("performance_enabled", True))
     if performance_enabled and xml_present:
-        parsed = _with_character_delivery(
-            parsed, control_values.get("characters") or []
-        )
+        parsed = _with_character_delivery(parsed, control_values.get("characters") or [])
     casting_enabled = bool(settings.get("casting_enabled", False))
     strict_single_voice = is_strict_single_voice(settings)
     # Equal to ``deepcopy``, without a call for each of the hundred or so flat
@@ -610,9 +594,7 @@ def build_render_parts(
                     deepcopy(binding), prepared, _canonical_segment_slot(segment_id)
                 )
                 if not isinstance(callback_settings, dict):
-                    raise TypeError(
-                        "apply_binding_at_slot must return a settings dictionary"
-                    )
+                    raise TypeError("apply_binding_at_slot must return a settings dictionary")
                 prepared = callback_settings
             else:
                 prepared = (apply_binding or _default_apply_binding)(binding, prepared)
@@ -686,13 +668,18 @@ def build_render_parts(
                 "index": index,
                 "voice_key": group.voice_key,
                 "silence_before_ms": (
-                    max(0, int(
-                        settings.get(
-                            "in_segment_voice_change_silence_ms",
-                            settings.get("voice_change_silence_ms", 0),
-                        ) or 0
-                    ))
-                    if index and not settings.get("_subtitle_timed") else 0
+                    max(
+                        0,
+                        int(
+                            settings.get(
+                                "in_segment_voice_change_silence_ms",
+                                settings.get("voice_change_silence_ms", 0),
+                            )
+                            or 0
+                        ),
+                    )
+                    if index and not settings.get("_subtitle_timed")
+                    else 0
                 ),
             }
         )
@@ -730,7 +717,9 @@ def execute_render_parts(
         if duration_ms <= 0:
             raise RuntimeError(f"Speech part {index} produced no audio.")
         silence_before_ms = max(0, int(part.get("silence_before_ms") or 0)) if index else 0
-        target_rate = max(combined.frame_rate, audio.frame_rate) if combined is not None else audio.frame_rate
+        target_rate = (
+            max(combined.frame_rate, audio.frame_rate) if combined is not None else audio.frame_rate
+        )
         start_frame = int(combined.frame_count()) if combined is not None else 0
         if combined is not None and combined.frame_rate != target_rate:
             old_rate = combined.frame_rate
@@ -753,7 +742,11 @@ def execute_render_parts(
                 "source": part.get("voice_source", "base"),
                 "fallback": bool(part.get("fallback")),
                 "speaker_ids": list(part.get("speaker_ids") or []),
-                **({"speaker_labels": list(part["speaker_labels"])} if part.get("speaker_labels") else {}),
+                **(
+                    {"speaker_labels": list(part["speaker_labels"])}
+                    if part.get("speaker_labels")
+                    else {}
+                ),
                 "duration_ms": duration_ms,
                 "silence_before_ms": silence_before_ms,
                 "silence_policy": "assembly-v1",

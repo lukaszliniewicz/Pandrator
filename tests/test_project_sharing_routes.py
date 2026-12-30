@@ -22,7 +22,8 @@ from tests.test_collaboration_authentication import PASSWORD, enable, new_accoun
 def login(case, name):
     client = case.app.test_client()
     response = client.post(
-        "/api/v1/auth/login", json={"login_name": name, "password": PASSWORD},
+        "/api/v1/auth/login",
+        json={"login_name": name, "password": PASSWORD},
     )
     assert response.status_code == 200, response.get_json()
     return client, {"X-CSRF-Token": response.get_json()["csrf_token"]}
@@ -31,7 +32,9 @@ def login(case, name):
 def project(case):
     services = case.app.extensions["pandrator"]["services"]
     record = services.sessions.create(
-        "Private viewing lesson", workflow_kind="subtitles", source_language="en",
+        "Private viewing lesson",
+        workflow_kind="subtitles",
+        source_language="en",
     )
     with case.database.snapshot_session() as session:
         root = session.get_one(Project, record.project_id)
@@ -57,27 +60,46 @@ def test_named_viewing_discovery_download_revocation_and_current_revision(case, 
     for client in (reader, outsider):
         assert client.get(path).status_code == 404
         assert client.get(f"/api/v1/sessions/{source.id}").status_code == 404
-    assert SharedProjectsResponse.model_validate(reader.get("/api/v1/projects/shared-with-me").get_json()).items == []
+    assert (
+        SharedProjectsResponse.model_validate(
+            reader.get("/api/v1/projects/shared-with-me").get_json()
+        ).items
+        == []
+    )
     initial = owner.get(path)
     assert initial.status_code == 200, initial.get_json()
     access = ProjectViewersResponse.model_validate(initial.get_json())
     assert not access.items
     candidates = owner.get(f"{path}/users?query=ali")
     assert candidates.status_code == 200
-    assert ProjectViewingCandidatesResponse.model_validate(candidates.get_json()).items[0].user_id == alice.user_id
+    assert (
+        ProjectViewingCandidatesResponse.model_validate(candidates.get_json()).items[0].user_id
+        == alice.user_id
+    )
     assert owner.put(recipient, json={"expected_revision": access.revision}).status_code == 403
-    granted = owner.put(recipient, json={"expected_revision": access.revision}, headers=owner_headers)
+    granted = owner.put(
+        recipient, json={"expected_revision": access.revision}, headers=owner_headers
+    )
     assert granted.status_code == 200, granted.get_json()
     access = ProjectViewersResponse.model_validate(granted.get_json())
     assert [(item.user_id, item.access) for item in access.items] == [(alice.user_id, "view")]
-    assert owner.put(recipient, json={"expected_revision": access.revision - 1}, headers=owner_headers).status_code == 409
-    repeated = owner.put(recipient, json={"expected_revision": access.revision}, headers=owner_headers)
+    assert (
+        owner.put(
+            recipient, json={"expected_revision": access.revision - 1}, headers=owner_headers
+        ).status_code
+        == 409
+    )
+    repeated = owner.put(
+        recipient, json={"expected_revision": access.revision}, headers=owner_headers
+    )
     assert repeated.status_code == 200 and repeated.get_json()["revision"] == access.revision
 
     shared_response = reader.get("/api/v1/projects/shared-with-me?query=lesson&limit=1")
     assert shared_response.status_code == 200
     shared = SharedProjectsResponse.model_validate(shared_response.get_json())
-    assert [(item.project_id, item.source_session_id) for item in shared.items] == [(root_id, source.id)]
+    assert [(item.project_id, item.source_session_id) for item in shared.items] == [
+        (root_id, source.id)
+    ]
     assert "workspace_id" not in shared_response.get_json()["items"][0]
     assert "workspace_name" not in shared_response.get_json()["items"][0]
     detail = reader.get(f"/api/v1/sessions/{source.id}")
@@ -88,9 +110,15 @@ def test_named_viewing_discovery_download_revocation_and_current_revision(case, 
     assert download.status_code == 200 and b"A saved lesson." in download.data
     for endpoint in (path, f"{path}/users?query=ow"):
         assert reader.get(endpoint).status_code == 403
-    assert reader.put(recipient, json={"expected_revision": access.revision}, headers=reader_headers).status_code == 403
+    assert (
+        reader.put(
+            recipient, json={"expected_revision": access.revision}, headers=reader_headers
+        ).status_code
+        == 403
+    )
     edit = reader.patch(
-        f"/api/v1/sessions/{source.id}", json={"name": "Reader cannot edit"},
+        f"/api/v1/sessions/{source.id}",
+        json={"name": "Reader cannot edit"},
         headers={**reader_headers, "If-Match": f'"{source.revision}"'},
     )
     assert edit.status_code == 403, edit.get_json()
@@ -114,15 +142,31 @@ def test_named_viewing_discovery_download_revocation_and_current_revision(case, 
     with case.database.immediate_session() as session:
         session.get_one(SessionRecord, source.id).trashed_at = None
     assert reader.get(f"/api/v1/artifacts/{artifact.id}/content").status_code == 200
-    revoked = owner.post(f"{recipient}/revoke", json={"expected_revision": access.revision}, headers=owner_headers)
+    revoked = owner.post(
+        f"{recipient}/revoke", json={"expected_revision": access.revision}, headers=owner_headers
+    )
     assert revoked.status_code == 200, revoked.get_json()
     assert not ProjectViewersResponse.model_validate(revoked.get_json()).items
     assert reader.get(f"/api/v1/sessions/{source.id}").status_code == 404
     assert reader.get(f"/api/v1/artifacts/{artifact.id}/content").status_code == 404
     assert not reader.get("/api/v1/projects/shared-with-me").get_json()["items"]
     with case.database.snapshot_session() as session:
-        assert session.scalar(select(func.count()).select_from(AuditEvent).where(AuditEvent.action == "project.view.grant")) == 1
-        assert session.scalar(select(func.count()).select_from(AuditEvent).where(AuditEvent.action == "project.view.revoke")) == 1
+        assert (
+            session.scalar(
+                select(func.count())
+                .select_from(AuditEvent)
+                .where(AuditEvent.action == "project.view.grant")
+            )
+            == 1
+        )
+        assert (
+            session.scalar(
+                select(func.count())
+                .select_from(AuditEvent)
+                .where(AuditEvent.action == "project.view.revoke")
+            )
+            == 1
+        )
         assert session.get_one(SessionRecord, source.id).name == source.name
 
 
@@ -137,10 +181,19 @@ def test_viewing_routes_remain_closed_in_solo_and_validate_bounded_inputs(case, 
     for suffix in ("?limit=0", "?limit=101", "?offset=-1", "?query=" + "x" * 256):
         assert client.get("/api/v1/projects/shared-with-me" + suffix).status_code == 422
     user_id = client.get(f"{path}/users?query=ali").get_json()["items"][0]["user_id"]
-    for body in ({"expected_revision": True}, {"expected_revision": 0}, {"expected_revision": 1, "role": "editor"}):
+    for body in (
+        {"expected_revision": True},
+        {"expected_revision": 0},
+        {"expected_revision": 1, "role": "editor"},
+    ):
         response = client.put(f"{path}/{user_id}", json=body, headers=headers)
         assert response.status_code == 422, response.get_json()
-    assert client.put(f"{path}/{user_id}", data=" " * 9000, content_type="application/json", headers=headers).status_code == 413
+    assert (
+        client.put(
+            f"{path}/{user_id}", data=" " * 9000, content_type="application/json", headers=headers
+        ).status_code
+        == 413
+    )
 
 
 def test_named_consent_selects_project_only_and_revocation_clears_old_approval(case, monkeypatch):
@@ -155,13 +208,19 @@ def test_named_consent_selects_project_only_and_revocation_clears_old_approval(c
     revision = granted.get_json()["revision"]
     verifier, client_id = "s" * 64, str(uuid4())
     redirect_uri = "http://127.0.0.1:43123/callback"
-    consent = reader.get("/api/v1/auth/automation/authorize", query_string={
-        "response_type": "code", "client_id": client_id,
-        "client_name": "Disposable project reader", "redirect_uri": redirect_uri,
-        "scope": "app.read", "state": "project-consent-test",
-        "code_challenge": create_s256_code_challenge(verifier),
-        "code_challenge_method": "S256",
-    })
+    consent = reader.get(
+        "/api/v1/auth/automation/authorize",
+        query_string={
+            "response_type": "code",
+            "client_id": client_id,
+            "client_name": "Disposable project reader",
+            "redirect_uri": redirect_uri,
+            "scope": "app.read",
+            "state": "project-consent-test",
+            "code_challenge": create_s256_code_challenge(verifier),
+            "code_challenge_method": "S256",
+        },
+    )
     assert consent.status_code == 200, consent.get_data(as_text=True)
     html = consent.get_data(as_text=True)
     assert "Approve access to individual shared projects" in html
@@ -169,26 +228,41 @@ def test_named_consent_selects_project_only_and_revocation_clears_old_approval(c
     assert project_checkbox is not None and "checked" not in project_checkbox.group(0)
     nonce = re.search(r'name="authorization_nonce" value="([^"]+)"', html)
     assert nonce is not None
-    approval = reader.post("/api/v1/auth/automation/authorize", data={
-        "authorization_nonce": nonce.group(1), "decision": "approve", "project_id": root_id,
-    })
+    approval = reader.post(
+        "/api/v1/auth/automation/authorize",
+        data={
+            "authorization_nonce": nonce.group(1),
+            "decision": "approve",
+            "project_id": root_id,
+        },
+    )
     assert approval.status_code == 302, approval.get_data(as_text=True)
     code = parse_qs(urlsplit(approval.headers["Location"]).query)["code"][0]
     api = case.app.test_client()
-    token = api.post("/api/v1/auth/automation/token", data={
-        "grant_type": "authorization_code", "code": code, "client_id": client_id,
-        "redirect_uri": redirect_uri, "code_verifier": verifier,
-    })
+    token = api.post(
+        "/api/v1/auth/automation/token",
+        data={
+            "grant_type": "authorization_code",
+            "code": code,
+            "client_id": client_id,
+            "redirect_uri": redirect_uri,
+            "code_verifier": verifier,
+        },
+    )
     assert token.status_code == 200, token.get_json()
-    bearer = {"Authorization": f'Bearer {token.get_json()["access_token"]}'}
+    bearer = {"Authorization": f"Bearer {token.get_json()['access_token']}"}
     assert api.get("/api/v1/workspaces", headers=bearer).get_json()["items"] == []
     shared = api.get("/api/v1/projects/shared-with-me", headers=bearer)
     assert [item["project_id"] for item in shared.get_json()["items"]] == [root_id]
     assert api.get(f"/api/v1/artifacts/{artifact.id}/content", headers=bearer).status_code == 200
-    revoked = owner.post(f"{path}/revoke", json={"expected_revision": revision}, headers=owner_headers)
+    revoked = owner.post(
+        f"{path}/revoke", json={"expected_revision": revision}, headers=owner_headers
+    )
     assert revoked.status_code == 200, revoked.get_json()
     assert api.get(f"/api/v1/sessions/{source.id}", headers=bearer).status_code == 404
-    regranted = owner.put(path, json={"expected_revision": revoked.get_json()["revision"]}, headers=owner_headers)
+    regranted = owner.put(
+        path, json={"expected_revision": revoked.get_json()["revision"]}, headers=owner_headers
+    )
     assert regranted.status_code == 200, regranted.get_json()
     assert reader.get(f"/api/v1/sessions/{source.id}").status_code == 200
     assert api.get(f"/api/v1/sessions/{source.id}", headers=bearer).status_code == 404
@@ -209,7 +283,15 @@ def test_a_guest_of_one_project_does_not_learn_the_connected_services(case, monk
     monkeypatch.setattr(
         "pandrator.web.transcription_readiness_routes.stt_catalogue_snapshot",
         lambda *_args, **_kwargs: (
-            {"services": [{"id": "azure_mai_transcribe_2_5", "label": "Private name", "credential_configured": True}]},
+            {
+                "services": [
+                    {
+                        "id": "azure_mai_transcribe_2_5",
+                        "label": "Private name",
+                        "credential_configured": True,
+                    }
+                ]
+            },
             1,
         ),
     )
@@ -221,7 +303,9 @@ def test_a_guest_of_one_project_does_not_learn_the_connected_services(case, monk
 
     def offered(client, headers):
         response = client.post(
-            f"/api/v1/sessions/{source.id}/transcription-readiness", json={"settings": {}}, headers=headers
+            f"/api/v1/sessions/{source.id}/transcription-readiness",
+            json={"settings": {}},
+            headers=headers,
         )
         assert response.status_code == 200, response.get_json()
         answer = response.get_json()["answer"]

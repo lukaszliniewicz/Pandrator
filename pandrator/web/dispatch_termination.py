@@ -135,9 +135,7 @@ def terminate_editing_dispatch_run_in_session(
 
     now = utcnow()
     batches = list(
-        session.scalars(
-            select(batch_model).where(batch_model.dispatch_run_id == run.id)
-        ).all()
+        session.scalars(select(batch_model).where(batch_model.dispatch_run_id == run.id)).all()
     )
     if release_batches:
         for batch in batches:

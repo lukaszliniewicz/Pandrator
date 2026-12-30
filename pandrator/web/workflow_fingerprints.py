@@ -10,13 +10,15 @@ from pandrator.logic.dubbing.srt_utils import timing_context_mode_from_settings
 from .settings_policy import BUILTIN_DEFAULTS, RUNTIME_SETTING_ALIASES
 
 # The hardware and the time limits do not change what a stage makes.
-_WITHOUT_EFFECT = frozenset({
-    "stt_compute_backend",
-    "stt_compute_device",
-    "stt_threads",
-    "qwen_asr_timeout_seconds",
-    "request_timeout_seconds",
-})
+_WITHOUT_EFFECT = frozenset(
+    {
+        "stt_compute_backend",
+        "stt_compute_device",
+        "stt_threads",
+        "qwen_asr_timeout_seconds",
+        "request_timeout_seconds",
+    }
+)
 # Options of one recogniser say nothing about a transcript of another.
 _RECOGNISER_OPTIONS = {
     "moss_": "moss",

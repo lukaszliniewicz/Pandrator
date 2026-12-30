@@ -23,9 +23,7 @@ TABLE = "usage_events"
 NOW = "2026-10-23 13:20:00"
 WORKSPACE_INDEX = "ix_usage_events_workspace_id"
 PROJECT_INDEX = "ix_usage_events_project_id"
-_USAGE_OWNERSHIP_MIGRATION = import_module(
-    "pandrator.web.migrations.versions.0068_usage_ownership"
-)
+_USAGE_OWNERSHIP_MIGRATION = import_module("pandrator.web.migrations.versions.0068_usage_ownership")
 OLD_COLUMNS = (
     "id",
     "session_id",
@@ -100,15 +98,12 @@ def schema_at_0067(tmp_path_factory: pytest.TempPathFactory) -> Path:
     connection = sqlite3.connect(path)
     try:
         future_table = connection.execute(
-            "SELECT 1 FROM sqlite_master WHERE type = 'table' "
-            "AND name = 'project_link_sessions'"
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'project_link_sessions'"
         ).fetchone()
         if future_table is not None:
             # Revision 0087 adds this table with a browser_auth_sessions FK
             # from revision 0073, which is absent in the historical 0067 schema.
-            row_count = connection.execute(
-                "SELECT COUNT(*) FROM project_link_sessions"
-            ).fetchone()
+            row_count = connection.execute("SELECT COUNT(*) FROM project_link_sessions").fetchone()
             assert row_count is not None and row_count[0] == 0
             connection.execute("DROP TABLE project_link_sessions")
     finally:
@@ -1125,9 +1120,7 @@ def test_adoption_plan_memoizes_reused_project_and_workspace_roots(
         event.remove(engine, "before_cursor_execute", count_owner_lookups)
         engine.dispose()
 
-    assert plan == {
-        f"event-cache-{index:03d}": (workspace_id, project_id) for index in range(256)
-    }
+    assert plan == {f"event-cache-{index:03d}": (workspace_id, project_id) for index in range(256)}
     assert counts == {"projects": 1, "workspaces": 1}
 
 
@@ -1154,24 +1147,32 @@ def test_adoption_plan_does_not_reuse_lookups_after_workspace_and_project_mutati
     try:
         with engine.connect() as bind:
             expected = {"event-cache-mutation": (workspace_id, project_id)}
-            assert _USAGE_OWNERSHIP_MIGRATION._load_adoption_plan(
-                bind,
-                fallback_workspace_id=fallback_workspace_id,
-            ) == expected
+            assert (
+                _USAGE_OWNERSHIP_MIGRATION._load_adoption_plan(
+                    bind,
+                    fallback_workspace_id=fallback_workspace_id,
+                )
+                == expected
+            )
             bind.execute(
                 sa.text("UPDATE workspaces SET state = 'archived' WHERE id = :workspace_id"),
                 {"workspace_id": workspace_id},
             )
             assert _USAGE_OWNERSHIP_MIGRATION._workspace_state(bind, workspace_id) == "archived"
-            assert _USAGE_OWNERSHIP_MIGRATION._load_adoption_plan(
-                bind,
-                fallback_workspace_id=fallback_workspace_id,
-            ) == expected
+            assert (
+                _USAGE_OWNERSHIP_MIGRATION._load_adoption_plan(
+                    bind,
+                    fallback_workspace_id=fallback_workspace_id,
+                )
+                == expected
+            )
             bind.execute(
                 sa.text("UPDATE projects SET source_session_id = NULL WHERE id = :project_id"),
                 {"project_id": project_id},
             )
-            with pytest.raises(RuntimeError, match="retained project.*sessions but no source session"):
+            with pytest.raises(
+                RuntimeError, match="retained project.*sessions but no source session"
+            ):
                 _USAGE_OWNERSHIP_MIGRATION._load_adoption_plan(
                     bind,
                     fallback_workspace_id=fallback_workspace_id,
@@ -1230,13 +1231,9 @@ def test_failed_adoption_plan_clears_cache_before_same_connection_retry(
                     bind,
                     fallback_workspace_id=fallback_workspace_id,
                 )
+            bind.execute(sa.text("UPDATE usage_events SET job_id = NULL WHERE id = 'z-conflict'"))
             bind.execute(
-                sa.text("UPDATE usage_events SET job_id = NULL WHERE id = 'z-conflict'")
-            )
-            bind.execute(
-                sa.text(
-                    "UPDATE projects SET workspace_id = :workspace_id WHERE id = :project_id"
-                ),
+                sa.text("UPDATE projects SET workspace_id = :workspace_id WHERE id = :project_id"),
                 {"workspace_id": workspace_b, "project_id": project_a},
             )
 
@@ -1244,9 +1241,12 @@ def test_failed_adoption_plan_clears_cache_before_same_connection_retry(
                 "a-valid": (workspace_b, project_a),
                 "z-conflict": (workspace_b, project_a),
             }
-            assert _USAGE_OWNERSHIP_MIGRATION._load_adoption_plan(
-                bind,
-                fallback_workspace_id=fallback_workspace_id,
-            ) == expected
+            assert (
+                _USAGE_OWNERSHIP_MIGRATION._load_adoption_plan(
+                    bind,
+                    fallback_workspace_id=fallback_workspace_id,
+                )
+                == expected
+            )
     finally:
         engine.dispose()

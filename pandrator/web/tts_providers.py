@@ -106,8 +106,6 @@ def _item_options(
     return {**options, "retry_callback": report}
 
 
-
-
 class LegacyTtsAdapter:
     """Adapter for the stable function-based provider implementation."""
 
@@ -256,14 +254,16 @@ class GoogleTtsAdapter(LegacyTtsAdapter):
         )
 
     def enrich_catalog(
-        self, service: dict[str, Any], *, api_key: str = "",
+        self,
+        service: dict[str, Any],
+        *,
+        api_key: str = "",
         before_io: Callable[[], None] | None = None,
     ) -> dict[str, Any]:
         if not self._native_endpoint(service):
             return {}
         structured_models = [
-            str(model) for model in service.get("models", [])
-            if is_structured_tts_model(str(model))
+            str(model) for model in service.get("models", []) if is_structured_tts_model(str(model))
         ]
         if not structured_models:
             return {}
@@ -309,9 +309,14 @@ class GoogleTtsAdapter(LegacyTtsAdapter):
         live_ids = [str(voice["id"]) for voice in voices]
         for model in service.get("models", []):
             existing = catalogues.get(model, base_voices)
-            catalogues[model] = list(dict.fromkeys([
-                *existing, *(live_ids if model in structured_models else []),
-            ]))
+            catalogues[model] = list(
+                dict.fromkeys(
+                    [
+                        *existing,
+                        *(live_ids if model in structured_models else []),
+                    ]
+                )
+            )
             if model in structured_models:
                 for voice in voices:
                     identifier = str(voice["id"])
@@ -369,9 +374,7 @@ class XttsAdapter(LegacyTtsAdapter):
             )
             for model in models
         }
-        default_model = str(
-            service.get("default_model") or tts_handler.XTTS_DEFAULT_MODEL
-        )
+        default_model = str(service.get("default_model") or tts_handler.XTTS_DEFAULT_MODEL)
         if default_model not in models:
             default_model = (
                 tts_handler.XTTS_DEFAULT_MODEL
@@ -417,9 +420,7 @@ class AudioCppAdapter(LegacyTtsAdapter):
         return self._session_for_base_url(str(endpoint.get("base_url") or ""))
 
     @staticmethod
-    def _endpoint_settings(
-        settings: dict[str, Any], options: dict[str, Any]
-    ) -> dict[str, Any]:
+    def _endpoint_settings(settings: dict[str, Any], options: dict[str, Any]) -> dict[str, Any]:
         service = str(settings.get("service") or "").strip().lower()
         override = str(options.get("audio_cpp_base_url") or "").strip()
         if (
@@ -436,11 +437,11 @@ class AudioCppAdapter(LegacyTtsAdapter):
         settings: dict[str, Any],
         **options: Any,
     ) -> AudioSegment | None:
-        with (
-            nullcontext() if "request_session" in options else self._session_pool.operation()
-        ):
+        with nullcontext() if "request_session" in options else self._session_pool.operation():
             if "request_session" not in options:
-                options["request_session"] = self._session_for(self._endpoint_settings(settings, options))
+                options["request_session"] = self._session_for(
+                    self._endpoint_settings(settings, options)
+                )
             return super().synthesize(text, settings, **options)
 
     def capabilities(
@@ -546,30 +547,22 @@ class AudioCppAdapter(LegacyTtsAdapter):
                     tts_handler.get_audio_cpp_voice_catalog(
                         base_url,
                         model,
-                        voices_path=str(
-                            service.get("voices_path") or "/v1/audio/voices"
-                        ),
+                        voices_path=str(service.get("voices_path") or "/v1/audio/voices"),
                         headers=headers,
                         request_session=request_session,
                     )
                 )
-            model_default_voice = str(
-                configured_default_voices.get(model) or ""
-            ).strip()
+            model_default_voice = str(configured_default_voices.get(model) or "").strip()
             if model_default_voice:
                 values.insert(0, model_default_voice)
             voice_catalogues[model] = _dedupe_catalogue_values(values)
         configured_default = str(service.get("default_model") or "").strip()
         default_model = (
-            configured_default
-            if configured_default in models
-            else (models[0] if models else "")
+            configured_default if configured_default in models else (models[0] if models else "")
         )
         configured_voice = str(service.get("default_voice") or "").strip()
         default_model_catalogue = voice_catalogues.get(default_model, [])
-        model_default_voice = str(
-            configured_default_voices.get(default_model) or ""
-        ).strip()
+        model_default_voice = str(configured_default_voices.get(default_model) or "").strip()
         if model_default_voice and model_default_voice in default_model_catalogue:
             selected_default_voice = model_default_voice
         elif configured_voice and configured_voice in default_model_catalogue:
@@ -587,9 +580,7 @@ class AudioCppAdapter(LegacyTtsAdapter):
             mode = str(catalog_item.get("voice_mode") or "").strip().lower()
             if not mode:
                 mode = str(
-                    tts_handler._audio_cpp_model_metadata(model, service).get(
-                        "voice_mode"
-                    )
+                    tts_handler._audio_cpp_model_metadata(model, service).get("voice_mode")
                     or "cloning"
                 )
             model_voice_modes[model] = mode
@@ -626,9 +617,7 @@ class KoboldQwenAdapter(LegacyTtsAdapter):
             base_url,
             api_key=str(service.get("api_key") or ""),
         )
-        supported = bool(
-            advertised.get("supported") and advertised.get("protocol") == "ndjson-v1"
-        )
+        supported = bool(advertised.get("supported") and advertised.get("protocol") == "ndjson-v1")
         return TtsCapabilities(
             dynamic_catalog=True,
             batch_synthesis=supported,
@@ -648,22 +637,16 @@ class KoboldQwenAdapter(LegacyTtsAdapter):
             api_key=api_key,
         )
         preset_voices = [
-            str(item["id"])
-            for item in entries
-            if str(item.get("type") or "").lower() == "preset"
+            str(item["id"]) for item in entries if str(item.get("type") or "").lower() == "preset"
         ]
         cloned_voices = [
-            str(item["id"])
-            for item in entries
-            if str(item.get("type") or "").lower() != "preset"
+            str(item["id"]) for item in entries if str(item.get("type") or "").lower() != "preset"
         ]
         catalogues = {
             tts_handler.KOBOLD_QWEN_DEFAULT_MODEL: preset_voices,
             "Voice Cloning": cloned_voices,
         }
-        active_model = str(
-            service.get("default_model") or tts_handler.KOBOLD_QWEN_DEFAULT_MODEL
-        )
+        active_model = str(service.get("default_model") or tts_handler.KOBOLD_QWEN_DEFAULT_MODEL)
         advertised = tts_handler.get_kobold_qwen_batch_capabilities(
             base_url,
             api_key=api_key,
@@ -703,9 +686,7 @@ class KoboldQwenAdapter(LegacyTtsAdapter):
     ) -> Iterator[TtsBatchResult]:
         if not items:
             return
-        base_url = str(
-            options.get("kobold_qwen_base_url") or tts_handler.KOBOLD_QWEN_API_BASE_URL
-        )
+        base_url = str(options.get("kobold_qwen_base_url") or tts_handler.KOBOLD_QWEN_API_BASE_URL)
         size = max(1, min(32, int(batch_size or 1)))
         for start in range(0, len(items), size):
             chunk = items[start : start + size]
@@ -729,10 +710,7 @@ class KoboldQwenAdapter(LegacyTtsAdapter):
                         continue
                     error_payload = event.get("error")
                     if isinstance(error_payload, dict):
-                        detail = str(
-                            error_payload.get("detail")
-                            or "Qwen batch synthesis failed."
-                        )
+                        detail = str(error_payload.get("detail") or "Qwen batch synthesis failed.")
                         yield TtsBatchResult(
                             id=item_id,
                             error=TtsProviderError(
@@ -886,8 +864,7 @@ class ElevenLabsAdapter(LegacyTtsAdapter):
             models = [tts_handler.ELEVENLABS_TTS_DEFAULT_MODEL]
         configured_voices = _dedupe_catalogue_values(service.get("voices") or [])
         voices = _dedupe_catalogue_values(
-            configured_voices
-            + [str(item.get("voice_id") or "") for item in voice_entries]
+            configured_voices + [str(item.get("voice_id") or "") for item in voice_entries]
         )
         default_model = str(service.get("default_model") or "").strip()
         if default_model not in models:
@@ -1029,13 +1006,9 @@ class TtsProviderRegistry:
         )
         if explicit in service_ids:
             return explicit
-        service_name = normalize_service_id(
-            settings.get("service") or settings.get("tts_service")
-        )
+        service_name = normalize_service_id(settings.get("service") or settings.get("tts_service"))
         if service_name in {"custom", "openai_compatible"}:
-            adapter_id = normalize_service_id(
-                tts_handler.resolve_custom_tts_adapter_id(settings)
-            )
+            adapter_id = normalize_service_id(tts_handler.resolve_custom_tts_adapter_id(settings))
             if adapter_id in service_ids:
                 return adapter_id
         if explicit:
@@ -1090,7 +1063,10 @@ class TtsProviderRegistry:
             ) from error
 
     def synthesize_with_timing(
-        self, text: str, settings: dict[str, Any], **options: Any,
+        self,
+        text: str,
+        settings: dict[str, Any],
+        **options: Any,
     ) -> TtsSynthesisResult:
         """Capture optional native alignment across the legacy adapter boundary."""
         adapter = self.get(self.service_id_for_settings(settings))
@@ -1109,13 +1085,10 @@ class TtsProviderRegistry:
         api_base = ""
         if service_id == "kobold_qwen":
             api_base = str(
-                options.get("kobold_qwen_base_url")
-                or tts_handler.KOBOLD_QWEN_API_BASE_URL
+                options.get("kobold_qwen_base_url") or tts_handler.KOBOLD_QWEN_API_BASE_URL
             )
         elif service_id == "audio_cpp":
-            api_base = str(
-                options.get("audio_cpp_base_url") or tts_handler.AUDIO_CPP_API_BASE_URL
-            )
+            api_base = str(options.get("audio_cpp_base_url") or tts_handler.AUDIO_CPP_API_BASE_URL)
         capabilities = self.get(service_id).capabilities(
             {
                 "id": service_id,
@@ -1154,9 +1127,7 @@ class TtsProviderRegistry:
         # Retry accounting is a caller-side observation, never a provider option.
         retry_tracker = options.pop("retry_tracker", None)
         service_id = self.service_id_for_settings(items[0].settings)
-        if any(
-            self.service_id_for_settings(item.settings) != service_id for item in items
-        ):
+        if any(self.service_id_for_settings(item.settings) != service_id for item in items):
             raise TtsProviderConfigurationError(
                 service_id,
                 "synthesize_batch",
@@ -1171,9 +1142,7 @@ class TtsProviderRegistry:
             pass
         if (
             requested_batch_size > 1
-            and self.synthesis_capabilities(
-                items[0].settings, **options
-            ).parallel_synthesis
+            and self.synthesis_capabilities(items[0].settings, **options).parallel_synthesis
         ):
             return self._synthesize_parallel_batch(
                 items,
@@ -1353,10 +1322,12 @@ class TtsProviderRegistry:
 
             effective = {**service, **changes}
             decorate_service_capabilities(effective)
-            changes.update({
-                "expressive_capabilities": effective["expressive_capabilities"],
-                "generation_prompt_models": effective["generation_prompt_models"],
-            })
+            changes.update(
+                {
+                    "expressive_capabilities": effective["expressive_capabilities"],
+                    "generation_prompt_models": effective["generation_prompt_models"],
+                }
+            )
             return changes
         except (AccessDenied, ActorAuthorizationDenied, CatalogueChanged):
             raise

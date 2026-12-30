@@ -47,18 +47,31 @@ def _entries() -> list[Any]:
         *next_steps.transcription("transcription-1", "running"),
         *next_steps.transcription("transcription-1", "succeeded"),
         next_steps.plan_stage("session-1", "generate_audio"),
-        *(next_steps.plan_project_export("session-1", kind)
-          for kind in ("audiobook", "voiceover", "subtitles", "media_edit")),
+        *(
+            next_steps.plan_project_export("session-1", kind)
+            for kind in ("audiobook", "voiceover", "subtitles", "media_edit")
+        ),
         *(
             action
             for kind, summary, state in (
                 ("generation.run", {"generation_run_id": "run-1"}, "succeeded"),
-                ("workflow.continue", {"target_stage": "generate_audio", "artifacts": [
-                    {"stage": "generate_audio", "generation_run_id": "run-1"}]}, "succeeded"),
-                ("workflow.continue", {"target_stage": "export", "artifacts": [
-                    {"stage": "export", "artifact_ids": ["artifact-1"]}]}, "succeeded"),
-                ("workflow.continue", {"target_stage": "translate", "artifacts": []},
-                 "succeeded"),
+                (
+                    "workflow.continue",
+                    {
+                        "target_stage": "generate_audio",
+                        "artifacts": [{"stage": "generate_audio", "generation_run_id": "run-1"}],
+                    },
+                    "succeeded",
+                ),
+                (
+                    "workflow.continue",
+                    {
+                        "target_stage": "export",
+                        "artifacts": [{"stage": "export", "artifact_ids": ["artifact-1"]}],
+                    },
+                    "succeeded",
+                ),
+                ("workflow.continue", {"target_stage": "translate", "artifacts": []}, "succeeded"),
                 ("export.create", {"artifact_ids": ["artifact-1"]}, "succeeded"),
                 ("generation.assemble", {"artifact_id": "artifact-1"}, "succeeded"),
                 ("maintenance.session_purge_preview", {}, "succeeded"),
@@ -69,8 +82,7 @@ def _entries() -> list[Any]:
                 ("export.create", {}, "failed"),
             )
             for action in next_steps.after_work(
-                {"id": "job-1", "kind": kind, "session_id": "session-1",
-                 "result_summary": summary},
+                {"id": "job-1", "kind": kind, "session_id": "session-1", "result_summary": summary},
                 state,
             )
         ),
@@ -109,7 +121,9 @@ def test_a_published_voice_is_read_in_the_workspace_it_went_to() -> None:
         return next_steps.after_work(work, "succeeded")[0].arguments
 
     assert after(voice_id="voice-1", workspace_id="shared-1") == {
-        "query": "voice-1", "kind": "managed", "workspace_id": "shared-1",
+        "query": "voice-1",
+        "kind": "managed",
+        "workspace_id": "shared-1",
     }
     # An older program does not name it.
     assert after(voice_id="voice-1") == {"query": "voice-1", "kind": "managed"}
@@ -124,19 +138,25 @@ def test_the_open_step_comes_from_the_project_not_the_goal() -> None:
     assert next_steps.open_stage(book, "audiobook") == "generate_audio"
     book["stages"][0]["status"] = "completed"
     assert next_steps.open_stage(book, "audiobook") == "export"
-    subtitles = {"sources": [{}], "stages": [
-        stage("transcribe", "completed"),
-        stage("correct", "ready", included=False),
-        stage("translate", "ready"),
-    ]}
+    subtitles = {
+        "sources": [{}],
+        "stages": [
+            stage("transcribe", "completed"),
+            stage("correct", "ready", included=False),
+            stage("translate", "ready"),
+        ],
+    }
     assert next_steps.open_stage(subtitles, "subtitles") == "translate"
 
 
 def test_a_refused_export_says_what_is_missing() -> None:
     class Application:
         def get_workflow(self, _session_id):
-            return {"workflow_kind": "audiobook", "sources": [{}],
-                    "stages": [{"key": "generate_audio", "status": "ready"}]}
+            return {
+                "workflow_kind": "audiobook",
+                "sources": [{}],
+                "stages": [{"key": "generate_audio", "status": "ready"}],
+            }
 
     refused = PandratorMcpError(
         "workflow_conflict", "Stage 'export' is missing a required input artifact."
@@ -196,10 +216,13 @@ class _Walk:
         if action["tool"] == "pandrator_submit_dispatch_batch":
             claim = answer["result"]
             columns = claim["batch"]["cue_columns"]
-            arguments["result"] = {"kind": "translation", "items": [
-                {"cue_id": row[columns.index("cue_id")], "text": "Willkommen."}
-                for row in claim["batch"]["cue_rows"]
-            ]}
+            arguments["result"] = {
+                "kind": "translation",
+                "items": [
+                    {"cue_id": row[columns.index("cue_id")], "text": "Willkommen."}
+                    for row in claim["batch"]["cue_rows"]
+                ],
+            }
             arguments.setdefault("batch_id", claim["batch_id"])
             arguments.setdefault("lease_token", claim["lease_token"])
             arguments.setdefault("idempotency_key", "walk:submit:0001")
@@ -245,8 +268,13 @@ def _approve_output(dub_app, root: Path, monkeypatch) -> None:
 async def _project(walk: _Walk, kind: str, **more: Any) -> str:
     created = await walk.call(
         "pandrator_create_session",
-        {"name": f"Walk {kind}", "workflow_kind": kind, "source_language": "en",
-         "idempotency_key": f"walk:{kind}:create", **more},
+        {
+            "name": f"Walk {kind}",
+            "workflow_kind": kind,
+            "source_language": "en",
+            "idempotency_key": f"walk:{kind}:create",
+            **more,
+        },
     )
     return created["result"]["id"]
 
@@ -257,10 +285,15 @@ async def _voice(walk: _Walk, session_id: str, language: str) -> None:
     )
     await walk.call(
         "pandrator_configure_tts",
-        {"session_id": session_id, "service_id": "fixture_tts", "model": "fixture-model",
-         "voice": "Fixture Voice", "language": language,
-         "expected_revision": settings["result"]["revision"],
-         "idempotency_key": "walk:voice:0001"},
+        {
+            "session_id": session_id,
+            "service_id": "fixture_tts",
+            "model": "fixture-model",
+            "voice": "Fixture Voice",
+            "language": language,
+            "expected_revision": settings["result"]["revision"],
+            "idempotency_key": "walk:voice:0001",
+        },
     )
 
 
@@ -280,10 +313,13 @@ def test_a_journey_reaches_a_downloaded_file(
                 session_id = await _project(walk, "audiobook")
                 await walk.call(
                     "pandrator_create_text_source",
-                    {"session_id": session_id, "filename": "walk.txt",
-                     "text": "The tide comes in. The tide goes out.",
-                     "expected_session_revision": 1,
-                     "idempotency_key": "walk:text:0001"},
+                    {
+                        "session_id": session_id,
+                        "filename": "walk.txt",
+                        "text": "The tide comes in. The tide goes out.",
+                        "expected_session_revision": 1,
+                        "idempotency_key": "walk:text:0001",
+                    },
                 )
                 await _voice(walk, session_id, "en")
                 goal = "Make the audiobook"
@@ -292,9 +328,13 @@ def test_a_journey_reaches_a_downloaded_file(
                 session_id = await _project(walk, kind, target_language="de")
                 await walk.call(
                     "pandrator_import_subtitles",
-                    {"session_id": session_id, "stage": "transcription",
-                     "expected_revision": 0, "srt_content": SOURCE,
-                     "idempotency_key": "walk:import:0001"},
+                    {
+                        "session_id": session_id,
+                        "stage": "transcription",
+                        "expected_revision": 0,
+                        "srt_content": SOURCE,
+                        "idempotency_key": "walk:import:0001",
+                    },
                 )
                 if journey == "dub":
                     await _voice(walk, session_id, "de")

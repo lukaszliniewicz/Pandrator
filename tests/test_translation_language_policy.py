@@ -67,9 +67,9 @@ def client(tmp_path):
         public_origin="https://pandrator.example",
     )
     test_client = app.test_client()
-    csrf = test_client.post(
-        "/api/v1/auth/bootstrap", json={"token": token}
-    ).get_json()["csrf_token"]
+    csrf = test_client.post("/api/v1/auth/bootstrap", json={"token": token}).get_json()[
+        "csrf_token"
+    ]
     services = app.extensions["pandrator"]["services"]
     try:
         yield SimpleNamespace(
@@ -127,9 +127,7 @@ def test_workflow_plan_refuses_the_same_target_language_before_a_job(client):
     assert "Choose a different target language" in body["message"]
     with client.database.session() as db:
         assert db.scalar(select(func.count()).select_from(Job)) == 0
-        assert (
-            db.scalar(select(func.count()).select_from(WorkflowExecutionPlan)) == 0
-        )
+        assert db.scalar(select(func.count()).select_from(WorkflowExecutionPlan)) == 0
 
 
 def test_a_plan_judges_the_target_language_of_this_run(client):
@@ -174,9 +172,7 @@ def _upload_captions(client, session_id, language):
         directory = client.paths.sessions / record.storage_key
     directory.mkdir(parents=True, exist_ok=True)
     source_path = directory / "source.srt"
-    source_path.write_text(
-        "1\n00:00:00,000 --> 00:00:01,000\nOlá.\n", encoding="utf-8"
-    )
+    source_path.write_text("1\n00:00:00,000 --> 00:00:01,000\nOlá.\n", encoding="utf-8")
     client.services.artifacts.register(
         source_path,
         kind="srt",

@@ -66,11 +66,7 @@ def _iter_audio_token_values(value: Any) -> Sequence[Real]:
     found: list[Real] = []
     if isinstance(value, Mapping):
         for key, item in value.items():
-            if (
-                key == "audio_tokens"
-                and isinstance(item, Real)
-                and not isinstance(item, bool)
-            ):
+            if key == "audio_tokens" and isinstance(item, Real) and not isinstance(item, bool):
                 found.append(item)
             found.extend(_iter_audio_token_values(item))
     elif isinstance(value, Sequence) and not isinstance(value, (str, bytes, bytearray)):
@@ -84,11 +80,7 @@ def _audio_consumption(usage: Any) -> AudioConsumption:
     if not values:
         return "unreported"
 
-    finite = [
-        value
-        for value in values
-        if not isinstance(value, float) or math.isfinite(value)
-    ]
+    finite = [value for value in values if not isinstance(value, float) or math.isfinite(value)]
     if not finite:
         return "unreported"
     if any(cast(float, value) > 0 for value in finite):
@@ -163,9 +155,7 @@ def transcribe_audio_evidence(
         partial = llm_handler.completion_result_summary(
             model=completion.model,
             cost=float(completion.cost or 0.0),
-            response_count=int(
-                (completion.usage or {}).get("provider_response_count") or 1
-            ),
+            response_count=int((completion.usage or {}).get("provider_response_count") or 1),
             cost_sources=(completion.cost_source,),
             usage=completion.usage,
         )

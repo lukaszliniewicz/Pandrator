@@ -13,8 +13,15 @@ from ..schemas.subtitle_passages import (
 )
 
 _EDIT_FIELDS = (
-    "id", "text", "speaker", "start_ms", "end_ms", "review_state", "review_note",
+    "id",
+    "text",
+    "speaker",
+    "start_ms",
+    "end_ms",
+    "review_state",
+    "review_note",
 )
+
 
 def _column(application: Any, session_id: str, artifact_id: str) -> dict[str, Any]:
     data = application.review_subtitles(session_id, artifact_ids=[artifact_id])
@@ -28,17 +35,19 @@ def _column(application: Any, session_id: str, artifact_id: str) -> dict[str, An
 
 
 def preview_subtitle_passages(
-    runtime: McpRuntime, arguments: PreviewSubtitlePassagesInput,
+    runtime: McpRuntime,
+    arguments: PreviewSubtitlePassagesInput,
 ) -> dict[str, Any]:
     column = _column(runtime.require_application(), arguments.session_id, arguments.artifact_id)
     source = column.get("logical_passages") or []
     query = (arguments.query or "").strip().casefold()
     matched = [
-        row for row in source
-        if not query or any(query in str(row.get(key) or "").casefold()
-                            for key in ("id", "text", "speaker"))
+        row
+        for row in source
+        if not query
+        or any(query in str(row.get(key) or "").casefold() for key in ("id", "text", "speaker"))
     ]
-    rows = matched[arguments.offset:arguments.offset + arguments.limit]
+    rows = matched[arguments.offset : arguments.offset + arguments.limit]
     return {
         "schema_version": "1",
         "session_id": arguments.session_id,
@@ -54,16 +63,17 @@ def preview_subtitle_passages(
         "matched_passages": len(matched),
         "offset": arguments.offset,
         "next_offset": arguments.offset + len(rows)
-        if arguments.offset + len(rows) < len(matched) else None,
+        if arguments.offset + len(rows) < len(matched)
+        else None,
         "passages": [
-            {key: row.get(key) for key in (*_EDIT_FIELDS, "turn_id") if key in row}
-            for row in rows
+            {key: row.get(key) for key in (*_EDIT_FIELDS, "turn_id") if key in row} for row in rows
         ],
     }
 
 
 def patch_subtitle_passages(
-    runtime: McpRuntime, arguments: PatchSubtitlePassagesInput,
+    runtime: McpRuntime,
+    arguments: PatchSubtitlePassagesInput,
 ) -> ToolOutcome:
     application = runtime.require_application()
     column = _column(application, arguments.session_id, arguments.source_artifact_id)
@@ -73,12 +83,16 @@ def patch_subtitle_passages(
         ("composition_hash", arguments.expected_composition_hash),
     ):
         if column.get(key) != expected:
-            raise PandratorMcpError("revision_conflict", f"Subtitle {key} changed; refresh the preview.")
+            raise PandratorMcpError(
+                "revision_conflict", f"Subtitle {key} changed; refresh the preview."
+            )
     source = column.get("logical_passages") or []
     patches = {row.id: row for row in arguments.passages}
     unknown = set(patches) - {str(row["id"]) for row in source}
     if unknown:
-        raise PandratorMcpError("validation_error", "Unknown source passage IDs: " + ", ".join(sorted(unknown)))
+        raise PandratorMcpError(
+            "validation_error", "Unknown source passage IDs: " + ", ".join(sorted(unknown))
+        )
     values = []
     changes = []
     for row in source:
@@ -96,12 +110,14 @@ def patch_subtitle_passages(
     # same-key retry can recover its committed result instead of failing here.
     try:
         result = application.save_subtitle_passage_review(
-            arguments.session_id, str(column["stage"]),
+            arguments.session_id,
+            str(column["stage"]),
             source_artifact_id=arguments.source_artifact_id,
             expected_source_hash=arguments.expected_source_hash,
             expected_revision=arguments.expected_revision,
             expected_composition_hash=arguments.expected_composition_hash,
-            passages=values, dry_run=arguments.dry_run,
+            passages=values,
+            dry_run=arguments.dry_run,
             idempotency_key=arguments.idempotency_key,
         )
     except PandratorMcpError:
@@ -109,12 +125,21 @@ def patch_subtitle_passages(
     except RuntimeError as error:
         raise PandratorMcpError("revision_conflict", str(error)) from error
     return ToolOutcome(
-        result={**result, "schema_version": "1", "dry_run": arguments.dry_run,
-                "patched_count": len(changes), "changes": changes},
-        next_actions=[NextAction(
-            tool="pandrator_preview_subtitle_passages",
-            arguments={"session_id": arguments.session_id,
-                       "artifact_id": result.get("artifact_id") or arguments.source_artifact_id},
-            reason="Inspect the reviewed passage text and turn metadata.",
-        )],
+        result={
+            **result,
+            "schema_version": "1",
+            "dry_run": arguments.dry_run,
+            "patched_count": len(changes),
+            "changes": changes,
+        },
+        next_actions=[
+            NextAction(
+                tool="pandrator_preview_subtitle_passages",
+                arguments={
+                    "session_id": arguments.session_id,
+                    "artifact_id": result.get("artifact_id") or arguments.source_artifact_id,
+                },
+                reason="Inspect the reviewed passage text and turn metadata.",
+            )
+        ],
     )

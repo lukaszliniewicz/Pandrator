@@ -95,7 +95,8 @@ def register_sound_routes(app: DomainBlueprints, context: RouteContext) -> None:
         try:
             return jsonify(
                 sound.list_candidates(
-                    cursor=request.args.get("cursor"), limit=int(request.args.get("limit", "20")),
+                    cursor=request.args.get("cursor"),
+                    limit=int(request.args.get("limit", "20")),
                     workspace_id=library_scope(),
                 )
             )
@@ -180,10 +181,13 @@ def register_sound_routes(app: DomainBlueprints, context: RouteContext) -> None:
             payload = SoundSave.model_validate(request.get_json(silent=True) or {})
             body = payload.model_dump(mode="json", exclude_unset=True)
             return library_mutation(
-                "saveSound", body,
+                "saveSound",
+                body,
                 lambda session: sound.save_in_session(session, body, workspace_id=workspace_id),
-                requested=requested, workspace_id=workspace_id,
-                item_id=payload.item_id, candidate_id=payload.candidate_id,
+                requested=requested,
+                workspace_id=workspace_id,
+                item_id=payload.item_id,
+                candidate_id=payload.candidate_id,
             )
         except (ValidationError, ValueError, KeyError) as error:
             return failure(error)
@@ -201,8 +205,10 @@ def register_sound_routes(app: DomainBlueprints, context: RouteContext) -> None:
                 lambda session: sound.update_in_session(
                     session, item_id, body, workspace_id=workspace_id
                 ),
-                requested=requested, workspace_id=workspace_id,
-                item_id=item_id, candidate_id=payload.preferred_variant_id,
+                requested=requested,
+                workspace_id=workspace_id,
+                item_id=item_id,
+                candidate_id=payload.preferred_variant_id,
             )
         except (ValidationError, ValueError, KeyError) as error:
             return failure(error)
@@ -218,7 +224,9 @@ def register_sound_routes(app: DomainBlueprints, context: RouteContext) -> None:
                 lambda session: sound.discard_in_session(
                     session, candidate_id, workspace_id=workspace_id
                 ),
-                requested=requested, workspace_id=workspace_id, candidate_id=candidate_id,
+                requested=requested,
+                workspace_id=workspace_id,
+                candidate_id=candidate_id,
             )
         except (ValueError, KeyError) as error:
             return failure(error)

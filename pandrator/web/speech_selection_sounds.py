@@ -27,20 +27,21 @@ def _values(request: Mapping[str, Any] | Any) -> dict[str, Any]:
 
 
 def _source(session, session_id: str, values: dict[str, Any]):
-    model = SpeechSelectionRequest.model_validate({
-        key: value for key, value in values.items() if key != "expected_preview_revision"
-    })
+    model = SpeechSelectionRequest.model_validate(
+        {key: value for key, value in values.items() if key != "expected_preview_revision"}
+    )
     plan, revision, segment = core._active_segment(
-        session, session_id, model.revision_id, model.segment_id,
+        session,
+        session_id,
+        model.revision_id,
+        model.segment_id,
         model.expected_segment_revision,
     )
     text = str(segment.optimized_text or segment.text or "")
     return model, plan, revision, segment, text
 
 
-def split_sound_markers(
-    speech_xml: Any, expected_sound_plan_revision: Any
-) -> tuple[Any, Any]:
+def split_sound_markers(speech_xml: Any, expected_sound_plan_revision: Any) -> tuple[Any, Any]:
     """One rule for speech XML with no sound cues, used by single and batch edits."""
     if speech_xml is None:
         return None, None
@@ -56,27 +57,32 @@ def _prepare(session, session_id: str, values: dict[str, Any]):
     core_values.pop("expected_sound_plan_revision", None)
     core_values.pop("expected_preview_revision", None)
     # Named without a text it would read as an edit of the markup itself.
-    speech_xml, markers = split_sound_markers(
-        model.speech_xml, model.expected_sound_plan_revision
-    )
+    speech_xml, markers = split_sound_markers(model.speech_xml, model.expected_sound_plan_revision)
     if speech_xml is not None:
         core_values["speech_xml"] = speech_xml
     proposal = propose(
-        session, session_id, segment.id, revision.id, text, markers,
+        session,
+        session_id,
+        segment.id,
+        revision.id,
+        text,
+        markers,
         values.get("expected_sound_plan_revision"),
     )
     return core_values, proposal, segment.id, text
 
 
 def _guard(core_guard: str, proposal: SoundProposal) -> str:
-    return stable_hash({
-        "core_guard": core_guard,
-        "sound_plan_revision": proposal.revision,
-        "sound_plan_id": proposal.plan.id if proposal.plan is not None else None,
-        "speech_revision_id": proposal.active_revision_id,
-        "current_sound_cues": proposal.current,
-        "candidate_sound_cues": proposal.candidate,
-    })
+    return stable_hash(
+        {
+            "core_guard": core_guard,
+            "sound_plan_revision": proposal.revision,
+            "sound_plan_id": proposal.plan.id if proposal.plan is not None else None,
+            "speech_revision_id": proposal.active_revision_id,
+            "current_sound_cues": proposal.current,
+            "candidate_sound_cues": proposal.candidate,
+        }
+    )
 
 
 def _changes(session, proposal: SoundProposal) -> dict[str, list[str]]:
@@ -86,9 +92,7 @@ def _changes(session, proposal: SoundProposal) -> dict[str, list[str]]:
 
 
 def _derived(speech_xml: str, proposal: SoundProposal, segment_id: str, text: str) -> str:
-    return insert_sound_markers(
-        speech_xml, visible_markers(proposal.candidate, segment_id, text)
-    )
+    return insert_sound_markers(speech_xml, visible_markers(proposal.candidate, segment_id, text))
 
 
 def _concise(
@@ -100,16 +104,22 @@ def _concise(
         key=lambda cue: cue["logical_id"],
     )
     public_anchor_fields = SoundAnchor.model_fields.keys()
-    concise = [{
-        "cue": cue["logical_id"], "variant": cue["variant_id"],
-        "anchor": {
-            key: deepcopy(value) for key, value in cue["anchor_json"].items()
-            if key in public_anchor_fields
-        },
-        "playback": deepcopy(cue["playback_json"]),
-        "included": cue["included"], "placement_status": cue["placement_status"],
-        "represented_in_xml": cue["logical_id"] in represented,
-    } for cue in cues[:40]]
+    concise = [
+        {
+            "cue": cue["logical_id"],
+            "variant": cue["variant_id"],
+            "anchor": {
+                key: deepcopy(value)
+                for key, value in cue["anchor_json"].items()
+                if key in public_anchor_fields
+            },
+            "playback": deepcopy(cue["playback_json"]),
+            "included": cue["included"],
+            "placement_status": cue["placement_status"],
+            "represented_in_xml": cue["logical_id"] in represented,
+        }
+        for cue in cues[:40]
+    ]
     return concise, len(cues), sum(cue["logical_id"] not in represented for cue in cues)
 
 
@@ -125,9 +135,7 @@ def get_speech_selection_context(
         plan_blocks.block_in_revision(session, result["revision_id"], segment_id),
     )
     text = str(segment.optimized_text or segment.text or "")
-    proposal = propose(
-        session, session_id, segment_id, result["revision_id"], text, None, None
-    )
+    proposal = propose(session, session_id, segment_id, result["revision_id"], text, None, None)
     if result["speech_xml"] is not None:
         result["speech_xml"] = _derived(result["speech_xml"], proposal, segment_id, text)
     reference = deepcopy(result["markup_reference"])
@@ -194,7 +202,9 @@ def apply_speech_selection(
     )
     if speech_changed:
         result = core.apply_speech_selection(
-            services, session, session_id,
+            services,
+            session,
+            session_id,
             {**core_values, "expected_preview_revision": state.guard},
             state=state,
         )
@@ -204,10 +214,14 @@ def apply_speech_selection(
         assert_session_idle(session, session_id)
         result = {
             "adopted": (
-                {"id": state.adopted.id, "version": state.adopted.version,
-                 "plan_revision_id": state.adopted.plan_revision_id,
-                 "status": state.adopted.status}
-                if state.adopted else None
+                {
+                    "id": state.adopted.id,
+                    "version": state.adopted.version,
+                    "plan_revision_id": state.adopted.plan_revision_id,
+                    "status": state.adopted.status,
+                }
+                if state.adopted
+                else None
             ),
             "selection": core._selection_response(state),
             "speech_xml": state.source_xml,
@@ -215,10 +229,14 @@ def apply_speech_selection(
             "current_plan_revision": state.revision.id,
             "current_plan_revision_id": state.revision.id,
             "performance_plan": (
-                {"id": state.adopted.id, "version": state.adopted.version,
-                 "plan_revision_id": state.adopted.plan_revision_id,
-                 "status": state.adopted.status}
-                if state.adopted else None
+                {
+                    "id": state.adopted.id,
+                    "version": state.adopted.version,
+                    "plan_revision_id": state.adopted.plan_revision_id,
+                    "status": state.adopted.status,
+                }
+                if state.adopted
+                else None
             ),
             "current_flags": {
                 "casting_enabled": bool(state.tts.get("casting_enabled")),
@@ -229,7 +247,10 @@ def apply_speech_selection(
     revision = proposal.revision
     if proposal.changed:
         plan = write_version(
-            session, session_id, proposal.plan, proposal.active_revision_id,
+            session,
+            session_id,
+            proposal.plan,
+            proposal.active_revision_id,
             proposal.candidate,
         )
         revision = plan.revision

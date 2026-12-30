@@ -54,7 +54,9 @@ def _retain_previous_ranges(
     previous_ranges = normalize_keep_ranges(
         [
             KeepRange(
-                str(item["id"]), int(item["start_ms"]), int(item["end_ms"]),
+                str(item["id"]),
+                int(item["start_ms"]),
+                int(item["end_ms"]),
                 item.get("label"),
             )
             for item in previous
@@ -63,8 +65,10 @@ def _retain_previous_ranges(
     )
     retained = [
         KeepRange(
-            "pending", max(prior.start_ms, new.start_ms),
-            min(prior.end_ms, new.end_ms), prior.label,
+            "pending",
+            max(prior.start_ms, new.start_ms),
+            min(prior.end_ms, new.end_ms),
+            prior.label,
         )
         for prior in previous_ranges
         for new in proposed
@@ -123,10 +127,7 @@ def prepare_media_edit_proposal(
             confidence=0.0,
             method="caption_boundary",
             warnings=(
-                (
-                    "caption boundary preserved because no reliable ASR word "
-                    "alignment was available"
-                ),
+                ("caption boundary preserved because no reliable ASR word alignment was available"),
             ),
         )
 
@@ -143,9 +144,7 @@ def prepare_media_edit_proposal(
                 "Exactly one of start_cue_id or start_at_media_start=true is required."
             )
         if (end_value is not None) == end_at_media_end:
-            raise ValueError(
-                "Exactly one of end_cue_id or end_at_media_end=true is required."
-            )
+            raise ValueError("Exactly one of end_cue_id or end_at_media_end=true is required.")
         start_id = str(start_value or "")
         end_id = str(end_value or "")
         reason_value = item.get("reason")
@@ -156,12 +155,8 @@ def prepare_media_edit_proposal(
             raise ValueError("Proposal cut references an unknown cue ID.")
         if not end_at_media_end and end_id not in cue_by_id:
             raise ValueError("Proposal cut references an unknown cue ID.")
-        start_index, start_cue = (
-            cue_by_id[start_id] if not start_at_media_start else (-1, None)
-        )
-        end_index, end_cue = (
-            cue_by_id[end_id] if not end_at_media_end else (len(cues), None)
-        )
+        start_index, start_cue = cue_by_id[start_id] if not start_at_media_start else (-1, None)
+        end_index, end_cue = cue_by_id[end_id] if not end_at_media_end else (len(cues), None)
         if end_index < start_index:
             raise ValueError("Proposal cut cue IDs are out of order.")
         if not reason:
@@ -183,16 +178,12 @@ def prepare_media_edit_proposal(
             else refine_cue_boundary(start_cue, start_cue.start_ms, side="start")
         )
         end_evidence = (
-            BoundaryEvidence(
-                duration_ms, duration_ms, 1.0, "media_end"
-            )
+            BoundaryEvidence(duration_ms, duration_ms, 1.0, "media_end")
             if end_cue is None
             else refine_cue_boundary(end_cue, end_cue.end_ms, side="end")
         )
         if end_evidence.refined_ms <= start_evidence.refined_ms:
-            raise ValueError(
-                "Proposal cut boundaries do not form a positive interval."
-            )
+            raise ValueError("Proposal cut boundaries do not form a positive interval.")
         normalized_cuts.append(
             (
                 start_evidence.refined_ms,
@@ -218,9 +209,7 @@ def prepare_media_edit_proposal(
         normalized_ranges = list(previous_keep_ranges)
 
     next_instructions = (
-        previous_instructions
-        if proposal_instructions is None
-        else proposal_instructions.strip()
+        previous_instructions if proposal_instructions is None else proposal_instructions.strip()
     )
     if proposal_instructions is not None and not next_instructions:
         raise ValueError("Proposal instructions must not be empty.")

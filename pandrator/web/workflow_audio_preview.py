@@ -63,7 +63,8 @@ def generate_audio_preview(
                 raise FileNotFoundError("The source audio file is missing.")
         destination_dir = (
             context.session_dir(source.session_id)
-            if source.session_id else context.paths.artifacts / "audio-previews"
+            if source.session_id
+            else context.paths.artifacts / "audio-previews"
         )
         destination_dir.mkdir(parents=True, exist_ok=True)
     except AccessDenied:
@@ -76,18 +77,45 @@ def generate_audio_preview(
     temporary_created = False
     destination_created = False
     committed = False
-    settings = {"preview_version": "v1", "timeline": 2, "codec": "mp3", "bitrate_kbps": 64,
-                "channels": 1, "sample_rate_hz": 48000}
+    settings = {
+        "preview_version": "v1",
+        "timeline": 2,
+        "codec": "mp3",
+        "bitrate_kbps": 64,
+        "channels": 1,
+        "sample_rate_hz": 48000,
+    }
     try:
         progress(0.05, "Preparing source audio preview")
         if cancel_event.is_set():
             return {}
         command = [
-            resolve_ffmpeg_executable(), "-hide_banner", "-loglevel", "error", "-y",
-            *LOCAL_MEDIA_INPUT_OPTIONS, "-i", str(source_path), "-map", "0:a:0", "-vn", "-sn", "-dn",
-            "-af", timeline_audio_filter(),
-            "-map_metadata", "-1", "-ac", "1", "-ar", "48000",
-            "-c:a", "libmp3lame", "-b:a", "64k", str(temporary),
+            resolve_ffmpeg_executable(),
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            *LOCAL_MEDIA_INPUT_OPTIONS,
+            "-i",
+            str(source_path),
+            "-map",
+            "0:a:0",
+            "-vn",
+            "-sn",
+            "-dn",
+            "-af",
+            timeline_audio_filter(),
+            "-map_metadata",
+            "-1",
+            "-ac",
+            "1",
+            "-ar",
+            "48000",
+            "-c:a",
+            "libmp3lame",
+            "-b:a",
+            "64k",
+            str(temporary),
             *timeline_video_null_output(source_path),
         ]
         with temporary.open("xb"):
@@ -110,7 +138,10 @@ def generate_audio_preview(
             return {}
         with database.immediate_session() as session:
             current = require_media_execution_artifact(
-                session, payload, "audio.preview", expected_source=snapshot,
+                session,
+                payload,
+                "audio.preview",
+                expected_source=snapshot,
             )
             if cancel_event.is_set():
                 return {}
@@ -118,14 +149,22 @@ def generate_audio_preview(
                 destination_created = True
             os.replace(temporary, destination)
             artifact = context.artifacts.register_in_session(
-                session, destination, kind="audio", role="source_audio_preview",
-                session_id=current.session_id, workspace_id=current.workspace_id,
-                project_id=current.project_id, parent_ids=[current.id],
+                session,
+                destination,
+                kind="audio",
+                role="source_audio_preview",
+                session_id=current.session_id,
+                workspace_id=current.workspace_id,
+                project_id=current.project_id,
+                parent_ids=[current.id],
                 settings=settings,
-                metadata={"source_artifact_id": current.id,
-                          "source_content_hash": current.content_hash,
-                          "source_artifact_hash": current.content_hash,
-                          "preview_version": "v1", "timeline": 2},
+                metadata={
+                    "source_artifact_id": current.id,
+                    "source_content_hash": current.content_hash,
+                    "source_artifact_hash": current.content_hash,
+                    "preview_version": "v1",
+                    "timeline": 2,
+                },
                 _prepared=prepared,
             )
         committed = True
@@ -267,9 +306,7 @@ def preview_output_mix(
         if captured is None:
             raise AccessDenied()
         dubbing_metadata = (
-            unit.scalar(
-                select(Artifact.metadata_json).where(Artifact.id == captured.dubbing.id)
-            )
+            unit.scalar(select(Artifact.metadata_json).where(Artifact.id == captured.dubbing.id))
             if payload.get("start_seconds") is None
             else None
         )
@@ -375,9 +412,7 @@ def preview_output_mix(
             relative_path=context.paths.relative_managed_path(destination),
         )
         with context.artifacts.database.immediate_session() as unit:
-            require_output_mix_access(
-                unit, session_id, source_id, dubbing_id, expected=captured
-            )
+            require_output_mix_access(unit, session_id, source_id, dubbing_id, expected=captured)
             if cancel_event.is_set():
                 return {}
             if (

@@ -182,7 +182,9 @@ def benchmark_generation_assembly(
     settings.update(record.id, "output", output["revision"], {"format": "wav"})
 
     template_audio = session_directory / "phase0-template.wav"
-    exported = AudioSegment.silent(duration=20, frame_rate=16000).export(template_audio, format="wav")
+    exported = AudioSegment.silent(duration=20, frame_rate=16000).export(
+        template_audio, format="wav"
+    )
     exported.close()
     artifacts = ArtifactService(database, paths)
     with database.session() as session:

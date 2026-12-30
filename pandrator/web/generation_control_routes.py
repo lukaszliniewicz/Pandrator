@@ -23,7 +23,9 @@ def _retained_cast_projection(session, session_id, controls):
         return {}
     reference = ProjectSpeechReference
     statement = (
-        select(reference.slot_key, reference.selector_hash, reference.binding_json["model"].as_string())
+        select(
+            reference.slot_key, reference.selector_hash, reference.binding_json["model"].as_string()
+        )
         .join(Artifact, Artifact.id == reference.input_artifact_id)
         .join(SessionRecord, SessionRecord.id == reference.session_id)
         .join(Project, Project.id == SessionRecord.project_id)
@@ -49,7 +51,8 @@ def _retained_cast_projection(session, session_id, controls):
         for slot, selector_hash, model in rows
         if slot in bindings
         and selector_hash == speech_reference_selector_hash(bindings[slot].model_dump(mode="json"))
-        and type(model) is str and 0 < len(model) <= 255
+        and type(model) is str
+        and 0 < len(model) <= 255
     }
 
 
@@ -59,9 +62,7 @@ def register_generation_control_routes(app, context):
 
     def failure(error):
         if isinstance(error, KeyError):
-            return not_found_response(
-                error, "Project or voice not found.", guards.error_response
-            )
+            return not_found_response(error, "Project or voice not found.", guards.error_response)
         if isinstance(error, RevisionConflict):
             return guards.error_response("revision_conflict", str(error), 409)
         if isinstance(error, (IdempotencyConflict, IdempotencyInProgress)):
@@ -77,7 +78,9 @@ def register_generation_control_routes(app, context):
             if include_retained not in {"true", "false"}:
                 raise ValueError("include_retained must be true or false.")
             with services.database.session() as session:
-                require_generation_resource_access(session, "session", session_id, ProjectAction.READ)
+                require_generation_resource_access(
+                    session, "session", session_id, ProjectAction.READ
+                )
                 value = get_generation_controls(session, session_id)
                 if include_retained == "true":
                     value["retained_cast"] = _retained_cast_projection(session, session_id, value)
@@ -100,13 +103,16 @@ def register_generation_control_routes(app, context):
             try:
                 services.idempotency.validate_key(key)
             except ValueError as error:
-                return guards.error_response(
-                    "idempotency_key_required", str(error), 400
-                )
+                return guards.error_response("idempotency_key_required", str(error), 400)
             result = write_project_cast_settings(
-                services.database, services.paths, services.workspace_settings,
-                session_id=session_id, **body, idempotency=services.idempotency,
-                principal=guards.principal(), idempotency_key=key,
+                services.database,
+                services.paths,
+                services.workspace_settings,
+                session_id=session_id,
+                **body,
+                idempotency=services.idempotency,
+                principal=guards.principal(),
+                idempotency_key=key,
             )
             response = jsonify(result.value)
             response.status_code = result.status_code

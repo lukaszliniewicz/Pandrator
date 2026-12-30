@@ -68,11 +68,7 @@ class StartupMaintenance:
         try:
             with self.database.session() as session:
                 record = session.get(AppSetting, "web.preferences")
-                value = (
-                    record.value_json
-                    if record and isinstance(record.value_json, dict)
-                    else {}
-                )
+                value = record.value_json if record and isinstance(record.value_json, dict) else {}
         except Exception:
             self.logger.exception("Background maintenance could not read preferences")
         try:
@@ -136,9 +132,7 @@ class StartupMaintenance:
                                 select(Artifact.session_id)
                                 .where(
                                     Artifact.state == "deleted",
-                                    Artifact.metadata_json[
-                                        "source_reset_cleanup_pending"
-                                    ]
+                                    Artifact.metadata_json["source_reset_cleanup_pending"]
                                     .as_boolean()
                                     .is_(True),
                                 )
@@ -147,8 +141,7 @@ class StartupMaintenance:
                             if session_id
                         ]
                     result["source_reset_cleanup"] = {
-                        session_id: cleanup_reset_files(self, session_id)
-                        for session_id in pending
+                        session_id: cleanup_reset_files(self, session_id) for session_id in pending
                     }
                 except Exception:
                     self.logger.exception("Background source reset cleanup failed")

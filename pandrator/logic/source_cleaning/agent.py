@@ -147,10 +147,13 @@ def run_source_cleaning_agent(
     inspection_actions: set[str] = set()
 
     base_messages: list[dict[str, Any]] = [
-        {"role": "system", "content": build_system_prompt(
-            resolved_config.remove_footnotes,
-            phase_name=resolved_config.phase_name,
-        )},
+        {
+            "role": "system",
+            "content": build_system_prompt(
+                resolved_config.remove_footnotes,
+                phase_name=resolved_config.phase_name,
+            ),
+        },
         {
             "role": "user",
             "content": build_initial_user_prompt(
@@ -170,7 +173,10 @@ def run_source_cleaning_agent(
             result.warnings.append("Stopped by user request.")
             break
         phase_label = resolved_config.phase_name.replace("_", " ").title()
-        _emit(progress_callback, f"{phase_label}: LLM turn {iteration}/{resolved_config.max_iterations}...")
+        _emit(
+            progress_callback,
+            f"{phase_label}: LLM turn {iteration}/{resolved_config.max_iterations}...",
+        )
         request_messages = _build_completion_messages(
             base_messages,
             conversation_turns,
@@ -205,7 +211,9 @@ def run_source_cleaning_agent(
             result,
             iteration,
             call_metadata,
-            request_context_chars=sum(len(str(message.get("content") or "")) for message in request_messages),
+            request_context_chars=sum(
+                len(str(message.get("content") or "")) for message in request_messages
+            ),
         )
         if not response:
             if stop_event is not None and stop_event.is_set():
@@ -247,15 +255,17 @@ def run_source_cleaning_agent(
             # Filter to ops allowed for this phase
             if resolved_config.allowed_op_types is not None:
                 proposed_operations = [
-                    op for op in proposed_operations
+                    op
+                    for op in proposed_operations
                     if str(op.get("op") or "").strip() in resolved_config.allowed_op_types
                 ]
 
             workflow_gaps: list[str] = []
-            proposed_deletions = (
-                bool(proposed_operations)
-                and resolved_config.phase_name in {"navigation", "boilerplate", "repeated_elements"}
-            )
+            proposed_deletions = bool(proposed_operations) and resolved_config.phase_name in {
+                "navigation",
+                "boilerplate",
+                "repeated_elements",
+            }
             chapter_inspection_required = (
                 resolved_config.require_verified_finish_for_long_sources
                 and len(document.blocks) >= 40
@@ -304,8 +314,10 @@ def run_source_cleaning_agent(
             # A deletion that takes too much is skipped later; say so once, while the
             # model can still propose something smaller.
             refusals = [
-                {"operation": skipped["index"] - len(resolved_config.baseline_operations),
-                 "reason": skipped["reason"]}
+                {
+                    "operation": skipped["index"] - len(resolved_config.baseline_operations),
+                    "reason": skipped["reason"],
+                }
                 for skipped in oversized_deletions(
                     apply_cleaning_operations(
                         document,
@@ -368,7 +380,9 @@ def run_source_cleaning_agent(
                     )
                     feedback = (
                         "Finish review rejected the proposal because cleanup or chapter marking appears incomplete.\n"
-                        + _json_dumps_truncated(finish_review, resolved_config.max_tool_result_chars)
+                        + _json_dumps_truncated(
+                            finish_review, resolved_config.max_tool_result_chars
+                        )
                         + "\n\nInspect the remaining cleanup groups and any repeated chapter selector, then submit "
                         "a corrected finish command. Remove complete confirmed sections, not only their headings."
                     )
@@ -404,7 +418,9 @@ def run_source_cleaning_agent(
                     )
                     feedback = (
                         "Boilerplate finish review detected likely remaining boilerplate.\n"
-                        + _json_dumps_truncated(boilerplate_review, resolved_config.max_tool_result_chars)
+                        + _json_dumps_truncated(
+                            boilerplate_review, resolved_config.max_tool_result_chars
+                        )
                         + "\n\nCheck BOTH the first 2–3 documents (front-matter preamble, copyright notice, "
                         "licensing statements) AND the last 2–3 documents (end-matter, publisher notes, "
                         "digitization credits). Preview any flagged candidate groups, then submit a corrected "
@@ -434,7 +450,6 @@ def run_source_cleaning_agent(
                 result.warnings.extend(str(item) for item in blocking_warnings)
             _emit(progress_callback, "Source cleaning LLM proposed operations.")
             return result
-
 
         if action == "evaluate_operations":
             evaluation_arguments = command.get("arguments")
@@ -466,7 +481,9 @@ def run_source_cleaning_agent(
         trace_item = {
             "iteration": iteration,
             "action": action,
-            "arguments": command.get("arguments") if isinstance(command.get("arguments"), dict) else {},
+            "arguments": command.get("arguments")
+            if isinstance(command.get("arguments"), dict)
+            else {},
             "observation": observation,
         }
         result.tool_trace.append(trace_item)
@@ -508,16 +525,13 @@ def parse_json_command(response: str) -> tuple[dict[str, Any], str]:
         return {}, "Empty LLM response."
 
     candidates, error = _extract_json_command_candidates(raw)
-    
+
     # 1. Prioritize finish/operations commands first to avoid getting stuck in loops
     for candidate in candidates:
         action = str(candidate.get("action") or "").strip()
         if action == "finish":
             return candidate, ""
-        if (
-            isinstance(candidate.get("operations"), list)
-            and "confidence" in candidate
-        ):
+        if isinstance(candidate.get("operations"), list) and "confidence" in candidate:
             inferred = dict(candidate)
             inferred["action"] = "finish"
             return inferred, ""
@@ -663,9 +677,15 @@ def execute_tool_action(
                 max_matches_per_entry=int(arguments.get("max_matches_per_entry") or 5),
             )
         if action == "search":
-            return tools.search(**_filter_kwargs(arguments, {"query", "mode", "case_sensitive", "scope", "max_hits"}))
+            return tools.search(
+                **_filter_kwargs(
+                    arguments, {"query", "mode", "case_sensitive", "scope", "max_hits"}
+                )
+            )
         if action == "regex_search":
-            return tools.regex_search(**_filter_kwargs(arguments, {"pattern", "flags", "scope", "max_hits"}))
+            return tools.regex_search(
+                **_filter_kwargs(arguments, {"pattern", "flags", "scope", "max_hits"})
+            )
         if action == "preview":
             return tools.preview(
                 **_filter_kwargs(
@@ -705,11 +725,17 @@ def execute_tool_action(
                 max_length=int(arguments.get("max_length") or 120),
             )
         if action == "find_heading_candidates":
-            return tools.find_heading_candidates(max_candidates=int(arguments.get("max_candidates") or 100))
+            return tools.find_heading_candidates(
+                max_candidates=int(arguments.get("max_candidates") or 100)
+            )
         if action == "analyze_chapter_structure":
-            return tools.analyze_chapter_structure(max_candidates=int(arguments.get("max_candidates") or 60))
+            return tools.analyze_chapter_structure(
+                max_candidates=int(arguments.get("max_candidates") or 60)
+            )
         if action == "analyze_cleanup_structure":
-            return tools.analyze_cleanup_structure(max_candidates=int(arguments.get("max_candidates") or 20))
+            return tools.analyze_cleanup_structure(
+                max_candidates=int(arguments.get("max_candidates") or 20)
+            )
         if action == "find_footnote_candidates":
             return tools.find_footnote_candidates(
                 max_candidates=int(arguments.get("max_candidates") or 100),
@@ -732,11 +758,7 @@ def _batch_commands(command: dict[str, Any], max_batch_commands: int) -> list[di
     if not isinstance(commands, list):
         return []
     limit = max(0, int(max_batch_commands))
-    return [
-        item
-        for item in commands[:limit]
-        if isinstance(item, dict)
-    ]
+    return [item for item in commands[:limit] if isinstance(item, dict)]
 
 
 def _filter_kwargs(arguments: dict[str, Any], allowed: set[str]) -> dict[str, Any]:
@@ -832,10 +854,16 @@ def _record_llm_call(
             continue
         detail_totals = totals.setdefault("token_details", {})
         for detail_key, detail_value in value.items():
-            if detail_key.endswith("_tokens") and isinstance(detail_value, int) and not isinstance(detail_value, bool):
+            if (
+                detail_key.endswith("_tokens")
+                and isinstance(detail_value, int)
+                and not isinstance(detail_value, bool)
+            ):
                 detail_totals[detail_key] = int(detail_totals.get(detail_key) or 0) + detail_value
     cached_prompt_tokens = int(totals.get("token_details", {}).get("cached_tokens") or 0)
-    totals["uncached_prompt_tokens"] = max(0, int(totals.get("prompt_tokens") or 0) - cached_prompt_tokens)
+    totals["uncached_prompt_tokens"] = max(
+        0, int(totals.get("prompt_tokens") or 0) - cached_prompt_tokens
+    )
 
     if cost is None:
         totals["cost_unavailable_calls"] = int(totals.get("cost_unavailable_calls") or 0) + 1
@@ -891,8 +919,7 @@ def _build_completion_messages(
 
     if older_turns:
         summaries = [
-            f"{index}. {turn['summary']}"
-            for index, turn in enumerate(older_turns, start=1)
+            f"{index}. {turn['summary']}" for index, turn in enumerate(older_turns, start=1)
         ]
         ledger = "\n".join(summaries)
         ledger = _truncate_middle(ledger, max(1000, int(max_evidence_ledger_chars)))
@@ -996,7 +1023,7 @@ def _truncate_middle(text: str, max_chars: int) -> str:
     marker = "\n... <older evidence compacted> ...\n"
     head_chars = max_chars // 3
     tail_chars = max_chars - head_chars - len(marker)
-    return text[:head_chars] + marker + text[-max(0, tail_chars):]
+    return text[:head_chars] + marker + text[-max(0, tail_chars) :]
 
 
 def _review_finish_command(
@@ -1012,15 +1039,11 @@ def _review_finish_command(
     )
     blocking_warnings = list(validation.errors) + list(validation.blocking_warnings)
     advisory_warnings = [
-        warning
-        for warning in validation.warnings
-        if warning not in validation.blocking_warnings
+        warning for warning in validation.warnings if warning not in validation.blocking_warnings
     ]
     deleted_ids = set(cleaning_result.deleted_block_ids)
     retained_ids = [
-        block.block_id
-        for block in document.blocks
-        if block.block_id not in deleted_ids
+        block.block_id for block in document.blocks if block.block_id not in deleted_ids
     ]
     tools = SourceCleaningTools(document)
     chapter_structure = tools.analyze_chapter_structure(max_candidates=6)
@@ -1046,7 +1069,9 @@ def _review_finish_command(
             max_documents=8,
             scope={"block_ids": retained_ids},
         )
-        review["chapter_structure"]["likely_chapters"] = chapter_structure.get("likely_chapters", [])
+        review["chapter_structure"]["likely_chapters"] = chapter_structure.get(
+            "likely_chapters", []
+        )
     return review
 
 
@@ -1063,9 +1088,7 @@ def _review_boilerplate_finish(
     cleaning_result = apply_cleaning_operations(document, operations)
     deleted_ids = set(cleaning_result.deleted_block_ids)
     retained_ids = [
-        block.block_id
-        for block in document.blocks
-        if block.block_id not in deleted_ids
+        block.block_id for block in document.blocks if block.block_id not in deleted_ids
     ]
     tools = SourceCleaningTools(document)
     remaining_cleanup = tools.analyze_cleanup_structure(
@@ -1104,8 +1127,6 @@ def _review_boilerplate_finish(
             "candidate_groups": candidate_groups[:4],
         },
     }
-
-
 
 
 def _optional_float(value: Any) -> float | None:

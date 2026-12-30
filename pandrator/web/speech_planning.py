@@ -257,7 +257,9 @@ class SpeechPlanBatchResult:
 
 def _comparison_key(value: object) -> str:
     return "".join(
-        character for character in unicodedata.normalize("NFC", str(value or "")).casefold() if character.isalnum()
+        character
+        for character in unicodedata.normalize("NFC", str(value or "")).casefold()
+        if character.isalnum()
     )
 
 
@@ -300,11 +302,7 @@ def _hunspell_unknown_words(text: str, dictionary: str) -> set[str]:
         return set()
     if completed.returncode not in (0, 1):
         return set()
-    return {
-        line.strip().casefold()
-        for line in completed.stdout.splitlines()
-        if line.strip()
-    }
+    return {line.strip().casefold() for line in completed.stdout.splitlines() if line.strip()}
 
 
 def _dictionary_for(language: str) -> str:
@@ -331,22 +329,14 @@ def _foreign_name_shape(word: str) -> bool:
     adjacent_vowels = bool(re.search(r"[aeiouy]{2,}", lowered))
     internal_upper = any(character.isupper() for character in word[1:])
     non_ascii = any(ord(character) > 127 for character in word)
-    return (
-        internal_upper
-        or non_ascii
-        or (len(word) >= 5 and vowel_count >= 3 and adjacent_vowels)
-    )
+    return internal_upper or non_ascii or (len(word) >= 5 and vowel_count >= 3 and adjacent_vowels)
 
 
 def _overlaps(left: dict[str, Any], right: dict[str, Any]) -> bool:
-    return int(left["start"]) < int(right["end"]) and int(right["start"]) < int(
-        left["end"]
-    )
+    return int(left["start"]) < int(right["end"]) and int(right["start"]) < int(left["end"])
 
 
-def reviewed_spans(
-    text: str, known_pronunciations: list[dict[str, Any]]
-) -> list[dict[str, Any]]:
+def reviewed_spans(text: str, known_pronunciations: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Where the reviewed pronunciations stand in a text, the longer form first."""
     known_spans: list[dict[str, Any]] = []
     for entry in sorted(
@@ -442,9 +432,7 @@ def detect_candidates(
             continue
         titlecase = word[0].isupper() and not word.isupper()
         preceding = text[: match.start()].rstrip()
-        sentence_initial = not preceding or preceding.endswith(
-            (".", "!", "?", ":", "…")
-        )
+        sentence_initial = not preceding or preceding.endswith((".", "!", "?", ":", "…"))
         signals: list[str] = []
         if word.casefold() in unknown:
             signals.append("dictionary_oov")
@@ -461,9 +449,7 @@ def detect_candidates(
             )
 
     for dash in re.finditer(r"[–-]", text):
-        previous = next(
-            (word for word in reversed(words) if word.end() <= dash.start()), None
-        )
+        previous = next((word for word in reversed(words) if word.end() <= dash.start()), None)
         following = next((word for word in words if word.start() >= dash.end()), None)
         if (
             previous
@@ -484,9 +470,7 @@ def detect_candidates(
         prefix = "P" if span["task"] == "pronunciation" else "N"
         counters[prefix] += 1
         span["id"] = f"{prefix}{counters[prefix]}"
-    for index, span in enumerate(
-        sorted(known_spans, key=lambda item: item["start"]), start=1
-    ):
+    for index, span in enumerate(sorted(known_spans, key=lambda item: item["start"]), start=1):
         span["id"] = f"K{index}"
     return (
         sorted(detected, key=lambda item: item["start"]),
@@ -499,18 +483,12 @@ def build_protected_template(
     candidates: list[dict[str, Any]],
     known: list[dict[str, Any]],
 ) -> tuple[str, dict[str, int]]:
-    entries = sorted(
-        [*candidates, *known], key=lambda item: item["start"], reverse=True
-    )
+    entries = sorted([*candidates, *known], key=lambda item: item["start"], reverse=True)
     template = text
     counts: dict[str, int] = {}
     for entry in entries:
         placeholder = "{{" + str(entry["id"]) + "}}"
-        template = (
-            template[: int(entry["start"])]
-            + placeholder
-            + template[int(entry["end"]) :]
-        )
+        template = template[: int(entry["start"])] + placeholder + template[int(entry["end"]) :]
         counts[placeholder] = counts.get(placeholder, 0) + 1
     return template, counts
 
@@ -545,8 +523,11 @@ def _lexical_tokens(text: str) -> list[str]:
         elif contains_cjk(token):
             # Retention units, never speech cuts: changing one kana should not
             # make an otherwise intact unspaced paragraph 100% different.
-            tokens.extend(cluster.casefold() for cluster in unicode_regex.findall(r"\X", token)
-                          if any(character.isalnum() for character in cluster))
+            tokens.extend(
+                cluster.casefold()
+                for cluster in unicode_regex.findall(r"\X", token)
+                if any(character.isalnum() for character in cluster)
+            )
         elif any(character.isalnum() for character in token):
             tokens.append(token.casefold())
     return tokens
@@ -610,17 +591,13 @@ def validate_plan(
                 errors.append(f"Decision {span_id} requires spoken text.")
             elif action == "pronounce":
                 if not _valid_respelling(spoken):
-                    errors.append(
-                        f"Decision {span_id} has an invalid pronunciation format."
-                    )
+                    errors.append(f"Decision {span_id} has an invalid pronunciation format.")
                 elif _comparison_key(spoken) == _comparison_key(candidate["text"]):
                     errors.append(f"Decision {span_id} repeats the written form.")
         elif spoken not in (None, ""):
             warnings.append(f"Decision {span_id} supplied unused spoken text.")
     expected = set(candidates_by_id)
-    duplicate = [
-        item for item, count in collections.Counter(returned).items() if count > 1
-    ]
+    duplicate = [item for item, count in collections.Counter(returned).items() if count > 1]
     if duplicate:
         errors.append("Duplicate decisions: " + ", ".join(sorted(duplicate)))
     missing = expected - set(returned)
@@ -628,9 +605,7 @@ def validate_plan(
         errors.append("Missing decisions: " + ", ".join(sorted(missing)))
 
     token_lookup = {item["id"]: (index, item) for index, item in enumerate(tokens)}
-    protected_ranges = [
-        (int(item["start"]), int(item["end"])) for item in [*candidates, *known]
-    ]
+    protected_ranges = [(int(item["start"]), int(item["end"])) for item in [*candidates, *known]]
     valid_discoveries: list[dict[str, Any]] = []
     for index, raw in enumerate(discoveries):
         if not isinstance(raw, dict):
@@ -645,25 +620,19 @@ def validate_plan(
         end = int(end_entry[1]["end"])
         source_text = deterministic_text[start:end]
         if str(raw.get("source_text") or "") != source_text:
-            errors.append(
-                f"Discovery {index} source_text does not match its token range."
-            )
+            errors.append(f"Discovery {index} source_text does not match its token range.")
             continue
         if any(
             start < protected_end and protected_start < end
             for protected_start, protected_end in protected_ranges
         ):
-            warnings.append(
-                f"Discovery {index} duplicates a protected span and was ignored."
-            )
+            warnings.append(f"Discovery {index} duplicates a protected span and was ignored.")
             continue
         action = str(raw.get("action") or "")
         raw_spoken = str(raw.get("spoken") or "")
         spoken = raw_spoken if action == "pronounce" else raw_spoken.strip()
         if action not in {"pronounce", "verbalize", "spell_letters"} or not spoken:
-            errors.append(
-                f"Discovery {index} has an invalid action or empty spoken value."
-            )
+            errors.append(f"Discovery {index} has an invalid action or empty spoken value.")
             continue
         if action == "pronounce" and not _valid_respelling(spoken):
             errors.append(f"Discovery {index} has an invalid pronunciation format.")
@@ -684,9 +653,7 @@ def validate_plan(
             expected_counts = collections.Counter(placeholder_counts)
             placeholder_integrity = actual == expected_counts
             if not placeholder_integrity:
-                errors.append(
-                    "speech_template changed or invented protected placeholders."
-                )
+                errors.append("speech_template changed or invented protected placeholders.")
             retention = difflib.SequenceMatcher(
                 a=_lexical_tokens(protected_template),
                 b=_lexical_tokens(template),
@@ -747,9 +714,7 @@ def compile_plan(
         placeholder_replacements = {"{{" + item["id"] + "}}": _render_known(item) for item in known}
         placeholder_replacements.update(
             {
-                "{{" + item["id"] + "}}": _render_decision(
-                    item, decisions.get(item["id"])
-                )
+                "{{" + item["id"] + "}}": _render_decision(item, decisions.get(item["id"]))
                 for item in candidates
             }
         )
@@ -873,9 +838,9 @@ def _batch_prompt_payload(
         candidates,
         known,
     )
-    case_id = hashlib.sha256(
-        f"{language}\0{voice_language}\0{display_text}".encode()
-    ).hexdigest()[:16]
+    case_id = hashlib.sha256(f"{language}\0{voice_language}\0{display_text}".encode()).hexdigest()[
+        :16
+    ]
     return _prompt_payload(
         case_id=case_id,
         language=language,
@@ -938,19 +903,14 @@ def plan_speech_text_batch(
             }
         )
     base_prompt = (
-        (
-            FLEXIBLE_SYSTEM_PROMPT
-            if requested_mode == "flexible"
-            else GUARDED_SYSTEM_PROMPT
-        )
+        (FLEXIBLE_SYSTEM_PROMPT if requested_mode == "flexible" else GUARDED_SYSTEM_PROMPT)
         .partition("Return JSON only:")[0]
         .rstrip()
     )
     guidance = [speech_pronunciation_guidance(item["language"]) for item in prepared]
     guidance = list(dict.fromkeys(item for item in guidance if item))
     system_prompt = (
-        base_prompt
-        + "\n\nYou receive several independently protected cases in one transport "
+        base_prompt + "\n\nYou receive several independently protected cases in one transport "
         "request. Neighboring cases are context for disambiguation only. Never "
         "move text, decisions, discoveries, tokens, or placeholders between cases. "
         "Return every batch_item_id exactly once and preserve its inner case_id. "
@@ -1028,8 +988,8 @@ def plan_speech_text_batch(
                     cancel_event=cancel_event,
                     min_retention=min_retention,
                     max_attempts_per_mode=1,
-                    completion_func=lambda returned_plan=returned_plan, **_kwargs: (
-                        json.dumps(returned_plan, ensure_ascii=False)
+                    completion_func=lambda returned_plan=returned_plan, **_kwargs: json.dumps(
+                        returned_plan, ensure_ascii=False
                     ),
                 )
                 if validated.plan.get("status") != "valid":
@@ -1077,9 +1037,9 @@ def plan_speech_text(
     """Create one validated plan; flexible mode falls back to the guarded protocol."""
     display_text = clean_text(text)
     deterministic_text = display_text
-    case_id = hashlib.sha256(
-        f"{language}\0{voice_language}\0{display_text}".encode()
-    ).hexdigest()[:16]
+    case_id = hashlib.sha256(f"{language}\0{voice_language}\0{display_text}".encode()).hexdigest()[
+        :16
+    ]
     candidates, known = detect_candidates(
         deterministic_text,
         language=language,
@@ -1124,9 +1084,7 @@ def plan_speech_text(
                     "Speech planning was canceled.",
                 )
             system_prompt = (
-                FLEXIBLE_SYSTEM_PROMPT
-                if attempted_mode == "flexible"
-                else GUARDED_SYSTEM_PROMPT
+                FLEXIBLE_SYSTEM_PROMPT if attempted_mode == "flexible" else GUARDED_SYSTEM_PROMPT
             )
             guidance = speech_pronunciation_guidance(language)
             if guidance:
@@ -1176,9 +1134,7 @@ def plan_speech_text(
             if cancel_event is not None and cancel_event.is_set():
                 raise interrupted_error(
                     sum_completion_results(
-                        [*responses, *(
-                            [] if isinstance(response, str) else [response]
-                        )],
+                        [*responses, *([] if isinstance(response, str) else [response])],
                         model=model_name,
                     ),
                     "Speech planning was canceled.",
@@ -1234,9 +1190,7 @@ def plan_speech_text(
         mode_used = accepted.mode
         discoveries = accepted.parsed.get("discoveries", [])
         validation = {
-            key: value
-            for key, value in accepted.validation.items()
-            if key != "valid_discoveries"
+            key: value for key, value in accepted.validation.items() if key != "valid_discoveries"
         }
     else:
         fallback_replacements = [
@@ -1248,13 +1202,9 @@ def plan_speech_text(
             for item in known
         ]
         compiled = deterministic_text
-        for item in sorted(
-            fallback_replacements, key=lambda value: value["start"], reverse=True
-        ):
+        for item in sorted(fallback_replacements, key=lambda value: value["start"], reverse=True):
             compiled = (
-                compiled[: int(item["start"])]
-                + str(item["spoken"])
-                + compiled[int(item["end"]) :]
+                compiled[: int(item["start"])] + str(item["spoken"]) + compiled[int(item["end"]) :]
             )
         compiled = clean_text(compiled)
         decisions = []
@@ -1264,9 +1214,7 @@ def plan_speech_text(
         validation = {
             "valid": False,
             "errors": [
-                error
-                for attempt in attempts
-                for error in attempt.validation.get("errors", [])
+                error for attempt in attempts for error in attempt.validation.get("errors", [])
             ],
             "warnings": [
                 warning

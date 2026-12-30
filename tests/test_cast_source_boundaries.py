@@ -46,12 +46,26 @@ def test_foreign_managed_selection_never_loads_its_private_voice_body(project):
 
     event.listen(Session, "loaded_as_persistent", loaded)
     try:
-        foreign = save(p, {"service": "audio_cpp", "model": MODEL,
-            "voice": "workshop-reference", "voice_id": private["id"]},
-            key="foreign-managed-selection")
-        missing = save(p, {"service": "audio_cpp", "model": MODEL,
-            "voice": "workshop-reference", "voice_id": str(uuid4())},
-            key="missing-managed-selection")
+        foreign = save(
+            p,
+            {
+                "service": "audio_cpp",
+                "model": MODEL,
+                "voice": "workshop-reference",
+                "voice_id": private["id"],
+            },
+            key="foreign-managed-selection",
+        )
+        missing = save(
+            p,
+            {
+                "service": "audio_cpp",
+                "model": MODEL,
+                "voice": "workshop-reference",
+                "voice_id": str(uuid4()),
+            },
+            key="missing-managed-selection",
+        )
     finally:
         event.remove(Session, "loaded_as_persistent", loaded)
     assert foreign.status_code == missing.status_code == 422
@@ -66,8 +80,12 @@ def test_foreign_managed_selection_never_loads_its_private_voice_body(project):
 def test_history_identity_never_loads_a_foreign_managed_voice(project):
     p, r = project, project.r
     private = body(create(r.f.users.bob, r.f.users.bh, "Bob private identity"), 201)
-    r.f.services.generation.create_plan(p.source["id"], source_revision_id=None, settings={},
-        segments=[{"text": "A private reference must stay private.", "language": "en"}])
+    r.f.services.generation.create_plan(
+        p.source["id"],
+        source_revision_id=None,
+        settings={},
+        segments=[{"text": "A private reference must stay private.", "language": "en"}],
+    )
     segment_id = r.f.services.generation.list_segments(p.source["id"])["items"][0]["id"]
     with r.f.case.database.immediate_session() as session:
         plan_blocks.block_by_id(session, segment_id).voice_id = private["id"]
@@ -82,10 +100,18 @@ def test_history_identity_never_loads_a_foreign_managed_voice(project):
     try:
         with execution_actor_scope(actor), r.f.case.database.snapshot_session() as session:
             segment = plan_blocks.block_by_id(session, segment_id)
-            result = AudioIdentityContext(session, {"tts": {
-                "service": "audio_cpp", "model": MODEL, "voice": "workshop-reference",
-                "voice_mode_version": 0, "casting_enabled": False,
-            }}).for_segment(segment)
+            result = AudioIdentityContext(
+                session,
+                {
+                    "tts": {
+                        "service": "audio_cpp",
+                        "model": MODEL,
+                        "voice": "workshop-reference",
+                        "voice_mode_version": 0,
+                        "casting_enabled": False,
+                    }
+                },
+            ).for_segment(segment)
     finally:
         event.remove(Session, "loaded_as_persistent", loaded)
     assert result.get("performance_error")
@@ -113,16 +139,22 @@ def test_cast_save_rejects_foreign_managed_ids_without_private_voice_materializa
     assert response.status_code == 422, response.get_json()
     assert materialized == []
     with r.f.case.database.snapshot_session() as session:
-        assert session.scalar(select(m.KnowledgeLedger.id).where(
-            m.KnowledgeLedger.session_id == p.source["id"],
-            m.KnowledgeLedger.kind == "generation_controls",
-        )) is None
+        assert (
+            session.scalar(
+                select(m.KnowledgeLedger.id).where(
+                    m.KnowledgeLedger.session_id == p.source["id"],
+                    m.KnowledgeLedger.kind == "generation_controls",
+                )
+            )
+            is None
+        )
 
 
 def test_project_only_cast_write_cannot_query_workspace_voice_ids(project):
     p, r = project, project.r
-    _token, bearer = scoped_token(r.f.case, r.f.users.alice_id,
-        {"app.read", "app.write"}, project=p.source["project_id"])
+    _token, bearer = scoped_token(
+        r.f.case, r.f.users.alice_id, {"app.read", "app.write"}, project=p.source["project_id"]
+    )
     source_queries = []
 
     def observe(_connection, _cursor, statement, _parameters, _context, _many):
@@ -152,26 +184,55 @@ def test_missing_original_cannot_silently_replace_a_saved_reference_with_null(ha
     session_id = h.owner.session_id
     assert session_id is not None
     selector = {"voice": "chosen", "service": "audio_cpp", "model": "synthetic"}
+
     def guard(_session):
         return None
+
     with h.database.snapshot_session() as session:
-        capture = capture_project_speech_reference(session, h.paths, session_id, "tts",
-            selector=selector, settings=h.settings,
-            authorization_guard=guard, source_authorization_guard=guard)
-    prepared = prepare_project_speech_reference(h.database, h.paths, capture, before_io=lambda: None)
+        capture = capture_project_speech_reference(
+            session,
+            h.paths,
+            session_id,
+            "tts",
+            selector=selector,
+            settings=h.settings,
+            authorization_guard=guard,
+            source_authorization_guard=guard,
+        )
+    prepared = prepare_project_speech_reference(
+        h.database, h.paths, capture, before_io=lambda: None
+    )
     assert prepared is not None
     with h.database.immediate_session() as session:
-        saved = publish_project_speech_reference(session, h.paths, capture, prepared,
-            settings=h.settings, authorization_guard=guard, source_authorization_guard=guard)
+        saved = publish_project_speech_reference(
+            session,
+            h.paths,
+            capture,
+            prepared,
+            settings=h.settings,
+            authorization_guard=guard,
+            source_authorization_guard=guard,
+        )
         session.delete(session.get_one(m.VoiceSample, h.sample_id))
         session.delete(session.get_one(m.Voice, h.voice_id))
     settings = dict(h.settings)
     if operation == "model_change":
         settings["model"] = selector["model"] = "another-model"
-    with h.database.snapshot_session() as session, pytest.raises(SpeechInputError, match="reference"):
-        capture_project_speech_reference(session, h.paths, session_id, "tts",
-            selector=selector, settings=settings, refresh=operation == "refresh",
-            authorization_guard=guard, source_authorization_guard=guard)
+    with (
+        h.database.snapshot_session() as session,
+        pytest.raises(SpeechInputError, match="reference"),
+    ):
+        capture_project_speech_reference(
+            session,
+            h.paths,
+            session_id,
+            "tts",
+            selector=selector,
+            settings=settings,
+            refresh=operation == "refresh",
+            authorization_guard=guard,
+            source_authorization_guard=guard,
+        )
     with h.database.snapshot_session() as session:
         row = session.get_one(m.ProjectSpeechReference, (session_id, "tts"))
         assert saved.pin is not None and row.input_artifact_id == saved.pin["artifact_id"]

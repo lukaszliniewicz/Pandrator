@@ -16,8 +16,7 @@ INDEX_NAME = "ix_generation_segments_revision_removed_status"
 def upgrade() -> None:
     inspector = sa.inspect(op.get_bind())
     if inspector.has_table("generation_segments") and not any(
-        index["name"] == INDEX_NAME
-        for index in inspector.get_indexes("generation_segments")
+        index["name"] == INDEX_NAME for index in inspector.get_indexes("generation_segments")
     ):
         op.create_index(
             INDEX_NAME,
@@ -30,7 +29,6 @@ def upgrade() -> None:
 def downgrade() -> None:
     inspector = sa.inspect(op.get_bind())
     if inspector.has_table("generation_segments") and any(
-        index["name"] == INDEX_NAME
-        for index in inspector.get_indexes("generation_segments")
+        index["name"] == INDEX_NAME for index in inspector.get_indexes("generation_segments")
     ):
         op.drop_index(INDEX_NAME, table_name="generation_segments")

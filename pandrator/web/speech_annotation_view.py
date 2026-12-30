@@ -27,12 +27,8 @@ def annotation_view_by_segment(session, revision_id, rows, run=None):
         scope = frozen_block_scope(snapshot)
         frozen_rows = [row for row in rows if scope is None or row.id in scope]
         outside = [row for row in rows if scope is not None and row.id not in scope]
-        controls = (snapshot.get("generation_control_snapshot") or {}).get(
-            "segments"
-        ) or {}
-        annotations = (snapshot.get("performance_snapshot") or {}).get(
-            "annotations"
-        ) or {}
+        controls = (snapshot.get("generation_control_snapshot") or {}).get("segments") or {}
+        annotations = (snapshot.get("performance_snapshot") or {}).get("annotations") or {}
         frozen_view = {
             row.id: _annotation_view(
                 (annotations.get(row.id) or {}).get("annotation"),
@@ -55,9 +51,7 @@ def annotation_view_by_segment(session, revision_id, rows, run=None):
     if adopted is None:
         return {}
     # Only the rows shown: a full segment page asks for its own blocks.
-    annotations = performance_entries.annotations(
-        session, adopted, [row.id for row in rows]
-    )
+    annotations = performance_entries.annotations(session, adopted, [row.id for row in rows])
     return {row.id: _annotation_view(annotations.get(row.id)) for row in rows}
 
 

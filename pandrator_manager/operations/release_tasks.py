@@ -143,6 +143,7 @@ class ReleaseTasks:
             execution.context.layout,
             artifact,
         )
+
         def progress(written: int, declared: int | None) -> None:
             whole = declared or artifact.size_bytes
             fraction = min(written / whole, 1.0) if whole else None

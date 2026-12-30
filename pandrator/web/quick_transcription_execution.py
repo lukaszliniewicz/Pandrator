@@ -103,9 +103,7 @@ def merged_cloud_settings(seed, selected):
         if not isinstance(defaults, dict):
             defaults = {}
         defaults = {
-            key: value
-            for key, value in defaults.items()
-            if key not in RESOURCE_SETTING_KEYS
+            key: value for key, value in defaults.items() if key not in RESOURCE_SETTING_KEYS
         }
         runtime = {**deepcopy(defaults), **runtime}
         runtime["provider_configs"] = [selected]

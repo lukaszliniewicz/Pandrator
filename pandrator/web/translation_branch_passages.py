@@ -116,9 +116,7 @@ def resolve_branch(
     return branch, project
 
 
-def _translation_artifacts(
-    session: Session, branch: TranslationProjectBranch
-) -> list[Artifact]:
+def _translation_artifacts(session: Session, branch: TranslationProjectBranch) -> list[Artifact]:
     return list(
         session.scalars(
             select(Artifact)
@@ -156,9 +154,7 @@ def _selected_artifact(
     return None
 
 
-def head_artifact(
-    session: Session, branch: TranslationProjectBranch
-) -> Artifact | None:
+def head_artifact(session: Session, branch: TranslationProjectBranch) -> Artifact | None:
     """The branch's head translation artifact, by S1's rule.
 
     Explicit selection, else the current artifact, else none: the same
@@ -181,9 +177,7 @@ def _head_payload(session: Session, artifact: Artifact | None) -> dict[str, Any]
     assert payload is not None
     revision = _revision_of(session, artifact)
     payload["created_at"] = _iso(artifact.created_at)
-    payload["attribution"] = (
-        deepcopy(revision.attribution_json) if revision is not None else None
-    )
+    payload["attribution"] = deepcopy(revision.attribution_json) if revision is not None else None
     return payload
 
 
@@ -211,8 +205,7 @@ def _english_text(
     speaker = str(row.get("speaker") or "").strip().casefold()
     if speaker:
         spoken = [
-            item for item in exact
-            if str(item.get("speaker") or "").strip().casefold() == speaker
+            item for item in exact if str(item.get("speaker") or "").strip().casefold() == speaker
         ]
         if len(spoken) == 1:
             return str(spoken[0]["text"])
@@ -289,8 +282,9 @@ def _source_rows(
     return source, source_passages(session, source)
 
 
-def _media_payload(session: Session, branch: TranslationProjectBranch,
-                   artifact: Artifact) -> dict[str, Any] | None:
+def _media_payload(
+    session: Session, branch: TranslationProjectBranch, artifact: Artifact
+) -> dict[str, Any] | None:
     try:
         media = resolve_subtitle_media(session, branch.session_id, artifact)
     except ValueError:
@@ -310,9 +304,9 @@ def _media_payload(session: Session, branch: TranslationProjectBranch,
             if media.role == "media_edit_media" and metadata.get("revision_id")
             else None
         )
-    mime_type = media.mime_type or media_type(
-        str(media.relative_path or "")
-    ) or "application/octet-stream"
+    mime_type = (
+        media.mime_type or media_type(str(media.relative_path or "")) or "application/octet-stream"
+    )
     return {
         "artifact_id": media.id,
         "kind": kind,
@@ -409,9 +403,7 @@ def list_revisions(
             ),
             "created_at": _iso(artifact.created_at),
             "selected": bool(selected is not None and artifact.id == selected.id),
-            "attribution": (
-                deepcopy(revision.attribution_json) if revision is not None else None
-            ),
+            "attribution": (deepcopy(revision.attribution_json) if revision is not None else None),
         }
         for artifact in artifacts[offset : offset + limit]
     ]
@@ -498,21 +490,28 @@ def plan_write(
         # after a move the same id can name a different passage. Only a
         # live row still covering the expected window is the same passage;
         # anything else is gone, however alike its text may be.
-        shifted = head_moved and live_row is not None and (
-            (int(live_row["start_ms"]), int(live_row["end_ms"]))
-            != (int(expected_row["start_ms"]), int(expected_row["end_ms"]))
+        shifted = (
+            head_moved
+            and live_row is not None
+            and (
+                (int(live_row["start_ms"]), int(live_row["end_ms"]))
+                != (int(expected_row["start_ms"]), int(expected_row["end_ms"]))
+            )
         )
         if live_row is None or shifted:
-            conflicts.append({
-                "id": passage_id, "reason": "gone",
-                "current_text": None, "current_sha256": None,
-            })
+            conflicts.append(
+                {
+                    "id": passage_id,
+                    "reason": "gone",
+                    "current_text": None,
+                    "current_sha256": None,
+                }
+            )
         else:
             live_text = str(live_row["text"])
             review_changed = (
                 passage.get("review_state") is not None
-                and str(passage["review_state"])
-                != str(live_row.get("review_state") or "clear")
+                and str(passage["review_state"]) != str(live_row.get("review_state") or "clear")
             ) or (
                 passage.get("review_note") is not None
                 and _normalized_note(passage["review_note"])
@@ -531,10 +530,14 @@ def plan_write(
                 applied.append(passage_id)
                 applied_by_id[passage_id] = passage
             else:
-                conflicts.append({
-                    "id": passage_id, "reason": "changed",
-                    "current_text": live_text, "current_sha256": _sha(live_text),
-                })
+                conflicts.append(
+                    {
+                        "id": passage_id,
+                        "reason": "changed",
+                        "current_text": live_text,
+                        "current_sha256": _sha(live_text),
+                    }
+                )
     if head_moved and (str(body["rebase"]) == "none" or not applied):
         raise HeadMoved(_head_payload(session, live), conflicts)
     if not applied:
@@ -551,9 +554,7 @@ def plan_write(
         values.append(
             {
                 "id": passage_id,
-                "text": (
-                    str(passage["text"]).strip() if passage is not None else str(row["text"])
-                ),
+                "text": (str(passage["text"]).strip() if passage is not None else str(row["text"])),
                 "speaker": str(row.get("speaker") or ""),
                 "start_ms": int(row["start_ms"]),
                 "end_ms": int(row["end_ms"]),
@@ -620,12 +621,19 @@ class BranchPassageWriter:
             return HeadMoved(_head_payload(session, fresh.live_head), fresh.conflicts)
 
     def _replay(
-        self, session: Session, *, principal: Principal,
-        payload: dict[str, Any], key: str,
+        self,
+        session: Session,
+        *,
+        principal: Principal,
+        payload: dict[str, Any],
+        key: str,
     ) -> tuple[dict[str, Any], int] | None:
         reservation = self.services.idempotency.replay_if_present(
-            session, principal=principal, operation_id=WRITE_OPERATION_ID,
-            idempotency_key=key, payload=payload,
+            session,
+            principal=principal,
+            operation_id=WRITE_OPERATION_ID,
+            idempotency_key=key,
+            payload=payload,
         )
         if reservation is None or reservation.response is None:
             return None
@@ -666,8 +674,10 @@ class BranchPassageWriter:
                     authorize(session, ProjectAction.EDIT)
                     if not dry_run:
                         replayed = self._replay(
-                            session, principal=principal,
-                            payload=digest_payload, key=key,
+                            session,
+                            principal=principal,
+                            payload=digest_payload,
+                            key=key,
                         )
                         if replayed is not None:
                             return replayed[0], replayed[1], True
@@ -695,9 +705,11 @@ class BranchPassageWriter:
                         with services.database.immediate_session() as session:
                             authorize(session, ProjectAction.EDIT)
                             reservation = services.idempotency.begin(
-                                session, principal=principal,
+                                session,
+                                principal=principal,
                                 operation_id=WRITE_OPERATION_ID,
-                                idempotency_key=key, payload=digest_payload,
+                                idempotency_key=key,
+                                payload=digest_payload,
                             )
                             if reservation.response is not None:
                                 result, status = reservation.response
@@ -715,8 +727,7 @@ class BranchPassageWriter:
                             if (
                                 live_head is None
                                 or live_head.id != plan.live_head.id
-                                or _live_revision_number(session, live_head)
-                                != plan.live_revision
+                                or _live_revision_number(session, live_head) != plan.live_revision
                             ):
                                 raise _RetryWrite
                             response_payload = {
@@ -726,7 +737,9 @@ class BranchPassageWriter:
                                 "rebased_from": plan.rebased_from,
                             }
                             services.idempotency.complete(
-                                session, reservation, response=response_payload,
+                                session,
+                                reservation,
+                                response=response_payload,
                                 status_code=201,
                                 resource_kind="translation_branch",
                                 resource_id=branch_id,
@@ -736,7 +749,9 @@ class BranchPassageWriter:
                     if dry_run:
                         try:
                             validated = services.subtitle_review.prepare_passage_review(
-                                branch_session_id, "translation", plan.live_revision,
+                                branch_session_id,
+                                "translation",
+                                plan.live_revision,
                                 plan.values,
                                 dry_run=True,
                                 source_artifact_id=plan.live_head.id,
@@ -760,7 +775,10 @@ class BranchPassageWriter:
 
                     try:
                         prepared = services.subtitle_review.prepare_passage_review(
-                            branch_session_id, "translation", plan.live_revision, plan.values,
+                            branch_session_id,
+                            "translation",
+                            plan.live_revision,
+                            plan.values,
                             source_artifact_id=plan.live_head.id,
                             expected_source_hash=plan.live_head.content_hash or "",
                             expected_composition_hash=plan.composition_hash,
@@ -773,15 +791,16 @@ class BranchPassageWriter:
                 with services.database.immediate_session() as session:
                     authorize(session, ProjectAction.EDIT)
                     reservation = services.idempotency.begin(
-                        session, principal=principal, operation_id=WRITE_OPERATION_ID,
-                        idempotency_key=key, payload=digest_payload,
+                        session,
+                        principal=principal,
+                        operation_id=WRITE_OPERATION_ID,
+                        idempotency_key=key,
+                        payload=digest_payload,
                     )
                     if reservation.response is not None:
                         result, status = reservation.response
                         return result, status, True
-                    require_current_session_access(
-                        session, branch_session_id, ProjectAction.EDIT
-                    )
+                    require_current_session_access(session, branch_session_id, ProjectAction.EDIT)
                     # The publication guards the head's content, but not which
                     # revision is selected: a selection change after planning
                     # would publish from the wrong revision. Recheck it here
@@ -791,8 +810,7 @@ class BranchPassageWriter:
                     if (
                         live_head is None
                         or live_head.id != plan.live_head.id
-                        or _live_revision_number(session, live_head)
-                        != plan.live_revision
+                        or _live_revision_number(session, live_head) != plan.live_revision
                     ):
                         raise _RetryWrite
                     result = services.subtitle_review.publish_prepared_review_in_session(
@@ -807,8 +825,12 @@ class BranchPassageWriter:
                         "rebased_from": plan.rebased_from,
                     }
                     services.idempotency.complete(
-                        session, reservation, response=response_payload, status_code=201,
-                        resource_kind="translation_branch", resource_id=branch_id,
+                        session,
+                        reservation,
+                        response=response_payload,
+                        status_code=201,
+                        resource_kind="translation_branch",
+                        resource_id=branch_id,
                     )
                 return response_payload, 201, False
             except (IdempotencyConflict, IdempotencyInProgress):
@@ -831,6 +853,8 @@ class BranchPassageWriter:
                     prepared.cleanup()
 
         raise self._head_moved_error(
-            authorize, branch_id, body,
+            authorize,
+            branch_id,
+            body,
             last_cause or RuntimeError("Subtitle revision changed."),
         )

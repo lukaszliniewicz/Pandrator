@@ -39,13 +39,18 @@ def test_catalogue_has_local_cloud_and_static_azure_models():
     audio_item = _item("audio_cpp", audio_model_id)
     source_metadata = package_metadata(audio_model_id)
     assert all(
-        audio_item[key] == value
-        for key, value in source_metadata.items()
-        if key != "capabilities"
+        audio_item[key] == value for key, value in source_metadata.items() if key != "capabilities"
     )
     assert audio_item["capabilities"] == sorted(
         set(source_metadata["capabilities"])
-        - {"streaming", "multi_speaker", "speech_editing", "voice_conversion", "sound_generation", "music_generation"}
+        - {
+            "streaming",
+            "multi_speaker",
+            "speech_editing",
+            "voice_conversion",
+            "sound_generation",
+            "music_generation",
+        }
     )
     assert audio_item["catalogue_id"] == f"audio_cpp:{audio_model_id}"
 
@@ -58,19 +63,19 @@ def test_catalogue_has_local_cloud_and_static_azure_models():
     assert azure["pandrator_features"]["voice_design"] == "none"
     assert azure["pandrator_features"]["vocal_events"] == "none"
     assert any(
-        "azure_speech_style" in note
-        and "general pSSML" in note
-        and "every voice" in note
+        "azure_speech_style" in note and "general pSSML" in note and "every voice" in note
         for note in azure["pandrator_features"]["capability_notes"]
     )
     assert azure["upstream_features"] == {"emotion_control": True}
-    assert "https://learn.microsoft.com/en-us/azure/ai-services/speech-service/mai-voices" in azure["sources"]
-    assert _item("azure", "MAI-Voice-2.1-Flash")["catalogue_id"] == (
-        "azure:MAI-Voice-2.1-Flash"
+    assert (
+        "https://learn.microsoft.com/en-us/azure/ai-services/speech-service/mai-voices"
+        in azure["sources"]
     )
-    assert "en" in _item("xtts", "tts_models/multilingual/multi-dataset/xtts_v2")[
-        "supported_languages"
-    ]
+    assert _item("azure", "MAI-Voice-2.1-Flash")["catalogue_id"] == ("azure:MAI-Voice-2.1-Flash")
+    assert (
+        "en"
+        in _item("xtts", "tts_models/multilingual/multi-dataset/xtts_v2")["supported_languages"]
+    )
 
 
 def test_cloud_capabilities_are_model_and_provider_specific():
@@ -110,9 +115,7 @@ def test_cloud_capabilities_are_model_and_provider_specific():
         assert item["pandrator_features"]["instruction_scope"] == ", ".join(
             profile["instruction_scope"]
         )
-        assert item["pandrator_features"]["semantic_context"] == profile[
-            "semantic_context"
-        ]
+        assert item["pandrator_features"]["semantic_context"] == profile["semantic_context"]
         assert item["pandrator_features"]["capability_notes"] == profile["notes"]
     assert gemini["pandrator_features"]["vocal_events"] == "none"
     assert vertex["pandrator_features"]["vocal_events"] == "sigh"
@@ -128,8 +131,7 @@ def test_cloud_capabilities_are_model_and_provider_specific():
 
 def test_elevenlabs_models_distinguish_v3_directions_from_v2_and_setup_state():
     provider_rows = {
-        row["id"]: row
-        for row in catalogue_page(provider="elevenlabs", limit=100)["items"]
+        row["id"]: row for row in catalogue_page(provider="elevenlabs", limit=100)["items"]
     }
     assert {
         "eleven_v3",
@@ -145,9 +147,7 @@ def test_elevenlabs_models_distinguish_v3_directions_from_v2_and_setup_state():
     )
     assert v3["pandrator_features"]["instructions"] == "inline"
     assert v3["pandrator_features"]["instruction_scope"] == "request, span"
-    assert v3["pandrator_features"]["vocal_events"] == ", ".join(
-        v3_profile["event_tags"]
-    )
+    assert v3["pandrator_features"]["vocal_events"] == ", ".join(v3_profile["event_tags"])
     assert v3["pandrator_features"]["capability_notes"] == v3_profile["notes"]
 
     v2 = provider_rows["eleven_multilingual_v2"]
@@ -161,7 +161,9 @@ def test_elevenlabs_models_distinguish_v3_directions_from_v2_and_setup_state():
     assert turbo["upstream_status"] == "deprecated"
     assert turbo["recommended_for"] == ""
     assert turbo["package_availability"]["status"] == "external_service"
-    assert any("eleven_flash_v2_5" in note for note in turbo["pandrator_features"]["capability_notes"])
+    assert any(
+        "eleven_flash_v2_5" in note for note in turbo["pandrator_features"]["capability_notes"]
+    )
     for model in provider_rows.values():
         assert model["package_availability"]["status"] == "external_service"
         assert not {"multi_speaker", "sound_generation", "sound_effects"} & set(
@@ -343,7 +345,14 @@ def test_catalogue_does_not_emit_connection_or_runtime_state():
                     assert all(
                         not any(
                             marker in note.casefold()
-                            for marker in ("http://", "https://", "api_key", "api key", "base_url", "secret")
+                            for marker in (
+                                "http://",
+                                "https://",
+                                "api_key",
+                                "api key",
+                                "base_url",
+                                "secret",
+                            )
                         )
                         for note in nested
                     )

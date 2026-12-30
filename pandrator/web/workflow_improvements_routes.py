@@ -28,10 +28,13 @@ def register_workflow_improvements_routes(app: DomainBlueprints, context: RouteC
     def dispatch_preview(run_id: str):
         try:
             ordinal = request.args.get("batch_ordinal")
-            result = get_dispatch_preview(services, run_id,
+            result = get_dispatch_preview(
+                services,
+                run_id,
                 batch_ordinal=int(ordinal) if ordinal is not None else None,
                 offset=int(request.args.get("offset", "0")),
-                limit=int(request.args.get("limit", "20")))
+                limit=int(request.args.get("limit", "20")),
+            )
         except KeyError:
             return error_response("not_found", "Dispatch run not found.", 404)
         except ValueError as error:
@@ -52,16 +55,24 @@ def register_workflow_improvements_routes(app: DomainBlueprints, context: RouteC
         payload = WorkflowInputSelection.model_validate(request.get_json(silent=True) or {})
         key = str(request.headers.get("Idempotency-Key") or "").strip()
         if not key:
-            return error_response("idempotency_key_required", "Input selection requires Idempotency-Key.", 400)
+            return error_response(
+                "idempotency_key_required", "Input selection requires Idempotency-Key.", 400
+            )
         principal = context.guards.principal()
         if principal is None:
-            return error_response("authentication_required", "Sign in to select a workflow input.", 401)
+            return error_response(
+                "authentication_required", "Sign in to select a workflow input.", 401
+            )
         values = {"session_id": session_id, **payload.model_dump(mode="json")}
         try:
             with services.database.immediate_session() as db_session:
-                reservation = services.idempotency.begin(db_session,
-                    principal=principal, operation_id="selectWorkflowInput",
-                    idempotency_key=key, payload=values)
+                reservation = services.idempotency.begin(
+                    db_session,
+                    principal=principal,
+                    operation_id="selectWorkflowInput",
+                    idempotency_key=key,
+                    payload=values,
+                )
                 if reservation.response is not None:
                     result, status = reservation.response
                     response = jsonify(result)
@@ -69,8 +80,14 @@ def register_workflow_improvements_routes(app: DomainBlueprints, context: RouteC
                     response.headers["Idempotency-Replayed"] = "true"
                     return response
                 result = select_workflow_input(services, **values, db_session=db_session)
-                services.idempotency.complete(db_session, reservation, response=result,
-                    status_code=200, resource_kind="workflow_input", resource_id=session_id)
+                services.idempotency.complete(
+                    db_session,
+                    reservation,
+                    response=result,
+                    status_code=200,
+                    resource_kind="workflow_input",
+                    resource_id=session_id,
+                )
         except (IdempotencyConflict, IdempotencyInProgress) as error:
             return error_response(error.code, str(error), 409, {"retryable": error.retryable})
         except KeyError:
@@ -84,19 +101,28 @@ def register_workflow_improvements_routes(app: DomainBlueprints, context: RouteC
     @app.post("/api/v1/sessions/<session_id>/workflow-inputs/speech-optimization")
     @require_scope("app.write")
     def speech_optimization_configure(session_id: str):
-        payload = SpeechOptimizationConfiguration.model_validate(request.get_json(silent=True) or {})
+        payload = SpeechOptimizationConfiguration.model_validate(
+            request.get_json(silent=True) or {}
+        )
         key = str(request.headers.get("Idempotency-Key") or "").strip()
         if not key:
-            return error_response("idempotency_key_required", "Speech configuration requires Idempotency-Key.", 400)
+            return error_response(
+                "idempotency_key_required", "Speech configuration requires Idempotency-Key.", 400
+            )
         principal = context.guards.principal()
         if principal is None:
-            return error_response("authentication_required", "Sign in to configure speech optimization.", 401)
+            return error_response(
+                "authentication_required", "Sign in to configure speech optimization.", 401
+            )
         values = {"session_id": session_id, **payload.model_dump(mode="json")}
         try:
             with services.database.immediate_session() as db_session:
                 reservation = services.idempotency.begin(
-                    db_session, principal=principal, operation_id="configureSpeechOptimization",
-                    idempotency_key=key, payload=values,
+                    db_session,
+                    principal=principal,
+                    operation_id="configureSpeechOptimization",
+                    idempotency_key=key,
+                    payload=values,
                 )
                 if reservation.response is not None:
                     result, status = reservation.response
@@ -106,8 +132,12 @@ def register_workflow_improvements_routes(app: DomainBlueprints, context: RouteC
                     return response
                 result = configure_speech_optimization(services, **values, db_session=db_session)
                 services.idempotency.complete(
-                    db_session, reservation, response=result, status_code=200,
-                    resource_kind="speech_optimization_configuration", resource_id=session_id,
+                    db_session,
+                    reservation,
+                    response=result,
+                    status_code=200,
+                    resource_kind="speech_optimization_configuration",
+                    resource_id=session_id,
                 )
         except (IdempotencyConflict, IdempotencyInProgress) as error:
             return error_response(error.code, str(error), 409, {"retryable": error.retryable})
@@ -124,16 +154,25 @@ def register_workflow_improvements_routes(app: DomainBlueprints, context: RouteC
     def subtitle_evidence_routes():
         language = str(request.args.get("language") or "").strip() or None
         if language and len(language) > 40:
-            return error_response("validation_error", "Language must be at most 40 characters.", 422)
+            return error_response(
+                "validation_error", "Language must be at most 40 characters.", 422
+            )
         session_id = request.args.get("session_id")
         if session_id is not None and not 1 <= len(session_id) <= 80:
-            return error_response("validation_error", "session_id must be between 1 and 80 characters.", 422)
+            return error_response(
+                "validation_error", "session_id must be between 1 and 80 characters.", 422
+            )
         try:
-            return jsonify(evidence_choices(
-                services.database, services.paths, context.guards.access_context(),
-                session_id=session_id, language=language,
-                include_languages=request.args.get("include_languages") == "true",
-            ))
+            return jsonify(
+                evidence_choices(
+                    services.database,
+                    services.paths,
+                    context.guards.access_context(),
+                    session_id=session_id,
+                    language=language,
+                    include_languages=request.args.get("include_languages") == "true",
+                )
+            )
         except KeyError:
             return error_response("not_found", "Project not found.", 404)
 
@@ -143,8 +182,12 @@ def register_workflow_improvements_routes(app: DomainBlueprints, context: RouteC
         payload = ReviewSplitInspection.model_validate(request.get_json(silent=True) or {})
         try:
             result = services.subtitle_review.inspect_review_split_boundaries(
-                session_id, payload.source_artifact_id, payload.segment_id,
-                payload.expected_revision, payload.offset, payload.limit,
+                session_id,
+                payload.source_artifact_id,
+                payload.segment_id,
+                payload.expected_revision,
+                payload.offset,
+                payload.limit,
             )
         except KeyError:
             return error_response("not_found", "Subtitle source or segment not found.", 404)

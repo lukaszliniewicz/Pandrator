@@ -205,8 +205,6 @@ class ModelSpec:
         return descriptor
 
 
-
-
 def _safe_relative_path(value: Any, field: str) -> str:
     if (
         not isinstance(value, str)
@@ -365,8 +363,6 @@ def _validate_generation_layout(
         raise ValueError(
             f"Package {package_id!r} must contain the complete exact {family} manifest layout."
         )
-
-
 
 
 def build_registry(
@@ -569,8 +565,6 @@ def get_model(model_id: str) -> ModelSpec:
 
 def all_models() -> tuple[ModelSpec, ...]:
     return tuple(get_model(model_id) for model_id in model_ids())
-
-
 
 
 def seed_maximum(model_id: str) -> int:

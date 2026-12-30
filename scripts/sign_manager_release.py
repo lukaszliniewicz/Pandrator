@@ -86,21 +86,16 @@ def _bundle(path: Path, *, product: str, version: str, system: str) -> Path:
         raise RuntimeError(f"Manager runtime bundle is not a regular ZIP: {selected}")
     with zipfile.ZipFile(selected) as archive:
         try:
-            metadata = json.loads(
-                archive.read("pandrator-release.json").decode("utf-8")
-            )
+            metadata = json.loads(archive.read("pandrator-release.json").decode("utf-8"))
         except (KeyError, UnicodeDecodeError, json.JSONDecodeError) as error:
-            raise RuntimeError(
-                f"Manager runtime bundle metadata is invalid: {selected}"
-            ) from error
+            raise RuntimeError(f"Manager runtime bundle metadata is invalid: {selected}") from error
     if (
         metadata.get("product") != product
         or metadata.get("version") != version
         or metadata.get("runtime_kind") != "native_launcher"
     ):
         raise RuntimeError(
-            f"Manager runtime bundle identity does not match {product} {version}: "
-            f"{selected}"
+            f"Manager runtime bundle identity does not match {product} {version}: {selected}"
         )
     # Given the wrong way round, the bundles would be signed all the same, and
     # each system would fetch the other's program.
@@ -155,8 +150,7 @@ def main() -> int:
         system="Linux",
     )
     base_url = (
-        f"https://github.com/{args.repository}/releases/download/"
-        f"{quote(args.release_tag, safe='')}"
+        f"https://github.com/{args.repository}/releases/download/{quote(args.release_tag, safe='')}"
     )
 
     def artifact(path: Path, system: str) -> dict:
@@ -185,9 +179,7 @@ def main() -> int:
         ],
         "key_rotation": None,
     }
-    normalized_signed = ReleasePayload.model_validate(signed).model_dump(
-        mode="json"
-    )
+    normalized_signed = ReleasePayload.model_validate(signed).model_dump(mode="json")
     envelope = {
         "signed": normalized_signed,
         "signatures": [

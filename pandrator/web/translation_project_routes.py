@@ -131,9 +131,7 @@ class BranchPassageWrite(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     id: str = Field(min_length=1, max_length=120)
-    expected_text_sha256: str = Field(
-        min_length=64, max_length=64, pattern=r"^[0-9a-f]{64}$"
-    )
+    expected_text_sha256: str = Field(min_length=64, max_length=64, pattern=r"^[0-9a-f]{64}$")
     # Length is judged on the trimmed text by the write itself, so an
     # over-long text answers passage_invalid rather than a schema error.
     text: str = Field(max_length=1_000_000)
@@ -637,16 +635,22 @@ def translation_project_paths() -> dict:
                 },
             }
         else:
-            operation["parameters"] = [{
-                "name": "view", "in": "query", "required": False,
-                "schema": {"type": "string", "enum": ["full", "compact"], "default": "full"},
-                "description": "Compact returns bounded metadata without branch readiness histories.",
-            }]
+            operation["parameters"] = [
+                {
+                    "name": "view",
+                    "in": "query",
+                    "required": False,
+                    "schema": {"type": "string", "enum": ["full", "compact"], "default": "full"},
+                    "description": "Compact returns bounded metadata without branch readiness histories.",
+                }
+            ]
         paths.setdefault(path, {})[method] = operation
     create = paths["/api/v1/sessions/{sessionId}/translation-project"]["post"]
     create["responses"]["202"] = {
         "description": "Creation queued as durable work",
-        "content": {"application/json": {"schema": {"type": "object", "additionalProperties": True}}},
+        "content": {
+            "application/json": {"schema": {"type": "object", "additionalProperties": True}}
+        },
     }
     create["responses"]["400"] = {"description": "An idempotency key is required or invalid"}
     create["responses"]["200"]["description"] = (
@@ -657,11 +661,7 @@ def translation_project_paths() -> dict:
         reference = (
             {"$ref": f"#/components/schemas/{names[0]}"}
             if len(names) == 1
-            else {
-                "anyOf": [
-                    {"$ref": f"#/components/schemas/{name}"} for name in names
-                ]
-            }
+            else {"anyOf": [{"$ref": f"#/components/schemas/{name}"} for name in names]}
         )
         return {
             "description": description,
@@ -719,9 +719,7 @@ def translation_project_paths() -> dict:
         {"nativeOAuth": ["app.read", "app.write"]},
     ]
     passages["post"]["responses"] = {
-        "200": body(
-            "Dry run: the sparse write as it would land", "BranchPassagesWriteResponse"
-        ),
+        "200": body("Dry run: the sparse write as it would land", "BranchPassagesWriteResponse"),
         "201": body(
             "The written revision, or the live head for a write that changed nothing",
             "BranchPassagesWriteResponse",
@@ -808,9 +806,7 @@ def translation_project_paths() -> dict:
             "422": body("Invalid hold request", "BranchPassageValidationError"),
         },
     }
-    release = paths.setdefault(
-        "/api/v1/translation-branches/{branchId}/holds/{holdId}/release", {}
-    )
+    release = paths.setdefault("/api/v1/translation-branches/{branchId}/holds/{holdId}/release", {})
     release["post"] = {
         "operationId": "releaseTranslationBranchHold",
         "security": write_security,
@@ -864,8 +860,13 @@ class SessionIdGivenForProject(ProjectNotFound):
 
 
 def register_translation_project_routes(
-    app, services, require_scope, error_response, principal,
-    *, access_context: Callable[[], AccessContext],
+    app,
+    services,
+    require_scope,
+    error_response,
+    principal,
+    *,
+    access_context: Callable[[], AccessContext],
 ) -> None:
     def failure(error: Exception):
         if isinstance(error, SessionIdGivenForProject):
@@ -905,9 +906,7 @@ def register_translation_project_routes(
         branch = db.get(TranslationProjectBranch, branch_id)
         if branch is None:
             raise ProjectNotFound()
-        access = require_translation_project_access(
-            db, access_context(), branch.project_id, action
-        )
+        access = require_translation_project_access(db, access_context(), branch.project_id, action)
         return branch, access
 
     def authorize_branch(db, branch_id, action):
@@ -970,8 +969,13 @@ def register_translation_project_routes(
         return response
 
     def mutate(
-        resource_id: str, operation_id: str, payload: dict, action,
-        *, session_resource: bool = False, prepare=None,
+        resource_id: str,
+        operation_id: str,
+        payload: dict,
+        action,
+        *,
+        session_resource: bool = False,
+        prepare=None,
     ):
         try:
             key = services.idempotency.validate_key(request.headers.get("Idempotency-Key"))
@@ -985,26 +989,35 @@ def register_translation_project_routes(
             if prepare is not None:
                 with services.database.snapshot_session() as db:
                     authorize(
-                        db, resource_id, session_resource=session_resource,
+                        db,
+                        resource_id,
+                        session_resource=session_resource,
                         action=ProjectAction.EDIT,
                     )
                     early_replay = services.idempotency.replay_if_present(
-                        db, principal=principal(), operation_id=operation_id,
-                        idempotency_key=key, payload={"resource_id": resource_id, **payload},
+                        db,
+                        principal=principal(),
+                        operation_id=operation_id,
+                        idempotency_key=key,
+                        payload={"resource_id": resource_id, **payload},
                     )
                     if early_replay is None:
                         prepared_files = prepare(db)
                 if early_replay is not None:
                     assert early_replay.response is not None
                     return mutation_response(
-                        resource_id, session_resource=session_resource,
-                        status=early_replay.response[1], replayed=True,
+                        resource_id,
+                        session_resource=session_resource,
+                        status=early_replay.response[1],
+                        replayed=True,
                     )
                 if prepared_files is not None:
                     prepared_files.materialize()
             with services.database.immediate_session() as db:
                 authorize(
-                    db, resource_id, session_resource=session_resource,
+                    db,
+                    resource_id,
+                    session_resource=session_resource,
                     action=ProjectAction.EDIT,
                 )
                 reservation = services.idempotency.begin(
@@ -1024,7 +1037,8 @@ def register_translation_project_routes(
                         prepared_files.revalidate(db)
                     result = (
                         action(db, directories, prepared_files)
-                        if prepare is not None else action(db, directories)
+                        if prepare is not None
+                        else action(db, directories)
                     )
                     services.idempotency.complete(
                         db,
@@ -1036,7 +1050,10 @@ def register_translation_project_routes(
                     )
             committed = True
             return mutation_response(
-                resource_id, session_resource=session_resource, status=status, replayed=replayed,
+                resource_id,
+                session_resource=session_resource,
+                status=status,
+                replayed=replayed,
             )
         except PermissionError:
             # PermissionError is also an OSError; preserve the common 403
@@ -1073,16 +1090,25 @@ def register_translation_project_routes(
             # queue writer, so a refused request returns its usual 4xx at once.
             with services.database.snapshot_session() as db:
                 authorize(
-                    db, session_id, session_resource=True, action=ProjectAction.EDIT,
+                    db,
+                    session_id,
+                    session_resource=True,
+                    action=ProjectAction.EDIT,
                 )
                 early_replay = services.idempotency.replay_if_present(
-                    db, principal=principal(),
+                    db,
+                    principal=principal(),
                     operation_id="createSessionTranslationProject",
-                    idempotency_key=key, payload=request_payload,
+                    idempotency_key=key,
+                    payload=request_payload,
                 )
                 if early_replay is None:
                     validate_new_project_request(
-                        db, session_id, payload, paths=services.paths, verify_file=True,
+                        db,
+                        session_id,
+                        payload,
+                        paths=services.paths,
+                        verify_file=True,
                     )
             if early_replay is not None:
                 assert early_replay.response is not None
@@ -1093,12 +1119,17 @@ def register_translation_project_routes(
                 return response
             with services.database.immediate_session() as db:
                 authorize(
-                    db, session_id, session_resource=True, action=ProjectAction.EDIT,
+                    db,
+                    session_id,
+                    session_resource=True,
+                    action=ProjectAction.EDIT,
                 )
                 reservation = services.idempotency.begin(
-                    db, principal=principal(),
+                    db,
+                    principal=principal(),
                     operation_id="createSessionTranslationProject",
-                    idempotency_key=key, payload=request_payload,
+                    idempotency_key=key,
+                    payload=request_payload,
                 )
                 if reservation.response is not None:
                     body, status = reservation.response
@@ -1108,7 +1139,11 @@ def register_translation_project_routes(
                     # The checks that need no file IO repeat inside the writer,
                     # so a project or job that appeared meanwhile still refuses.
                     validate_new_project_request(
-                        db, session_id, payload, paths=services.paths, verify_file=False,
+                        db,
+                        session_id,
+                        payload,
+                        paths=services.paths,
+                        verify_file=False,
                     )
                     job = services.jobs.enqueue_in_session(
                         db,
@@ -1120,8 +1155,12 @@ def register_translation_project_routes(
                     body = job_payload(job)
                     status = 202
                     services.idempotency.complete(
-                        db, reservation, response=body, status_code=status,
-                        resource_kind="job", resource_id=job.id,
+                        db,
+                        reservation,
+                        response=body,
+                        status_code=status,
+                        resource_kind="job",
+                        resource_id=job.id,
                     )
             response = jsonify(body)
             response.status_code = status
@@ -1152,7 +1191,9 @@ def register_translation_project_routes(
             compact = compact_view()
             with services.database.snapshot_session() as db:
                 authorize(db, session_id, session_resource=True, action=ProjectAction.READ)
-                return jsonify(project_response(db, session_id, session_resource=True, compact=compact))
+                return jsonify(
+                    project_response(db, session_id, session_resource=True, compact=compact)
+                )
         except (KeyError, ValueError, RevisionConflict) as error:
             return failure(error)
 
@@ -1169,9 +1210,13 @@ def register_translation_project_routes(
             # A queued creation job would otherwise find this project and fail.
             require_no_existing_project_or_work(db, session_id)
             return create_project_in_session(
-                db, session_id, **payload, paths=services.paths,
+                db,
+                session_id,
+                **payload,
+                paths=services.paths,
                 session_forks=services.session_forks,
-                created_directories=directories, prepared_files=prepared,
+                created_directories=directories,
+                prepared_files=prepared,
             )
 
         return mutate(
@@ -1181,8 +1226,12 @@ def register_translation_project_routes(
             create_now,
             session_resource=True,
             prepare=lambda db: prepare_branch_files(
-                db, session_id, payload, session_resource=True,
-                session_forks=services.session_forks, paths=services.paths,
+                db,
+                session_id,
+                payload,
+                session_resource=True,
+                session_forks=services.session_forks,
+                paths=services.paths,
             ),
         )
 
@@ -1193,7 +1242,9 @@ def register_translation_project_routes(
             compact = compact_view()
             with services.database.snapshot_session() as db:
                 authorize(db, project_id, session_resource=False, action=ProjectAction.READ)
-                return jsonify(project_response(db, project_id, session_resource=False, compact=compact))
+                return jsonify(
+                    project_response(db, project_id, session_resource=False, compact=compact)
+                )
         except (KeyError, ValueError, RevisionConflict) as error:
             return failure(error)
 
@@ -1222,12 +1273,19 @@ def register_translation_project_routes(
                     result, _status = reservation.response
                 else:
                     result = patch_project_settings(
-                        db, services.workspace_settings,
-                        project_id=project_id, section=section, **payload,
+                        db,
+                        services.workspace_settings,
+                        project_id=project_id,
+                        section=section,
+                        **payload,
                     )
                     services.idempotency.complete(
-                        db, reservation, response=result, status_code=200,
-                        resource_kind="translation_project", resource_id=project_id,
+                        db,
+                        reservation,
+                        response=result,
+                        status_code=200,
+                        resource_kind="translation_project",
+                        resource_id=project_id,
                     )
         except (
             KeyError,
@@ -1252,9 +1310,7 @@ def register_translation_project_routes(
             project_id,
             "renameTranslationProject",
             payload,
-            lambda db, _directories: rename_project_in_session(
-                db, project_id, **payload
-            ),
+            lambda db, _directories: rename_project_in_session(db, project_id, **payload),
         )
 
     @app.post("/api/v1/translation-projects/<project_id>/branches")
@@ -1273,11 +1329,16 @@ def register_translation_project_routes(
                 **payload,
                 session_forks=services.session_forks,
                 paths=services.paths,
-                created_directories=directories, prepared_files=prepared,
+                created_directories=directories,
+                prepared_files=prepared,
             ),
             prepare=lambda db: prepare_branch_files(
-                db, project_id, payload, session_resource=False,
-                session_forks=services.session_forks, paths=services.paths,
+                db,
+                project_id,
+                payload,
+                session_resource=False,
+                session_forks=services.session_forks,
+                paths=services.paths,
             ),
         )
 
@@ -1291,17 +1352,18 @@ def register_translation_project_routes(
                 branch, project = resolve_branch(db, branch_id)
                 return jsonify(
                     read_passages(
-                        db, branch, project,
+                        db,
+                        branch,
+                        project,
                         artifact_id=request.args.get("artifact_id") or None,
-                        offset=offset, limit=limit,
+                        offset=offset,
+                        limit=limit,
                     )
                 )
         except AccessDenied:
             return error_response("forbidden", "The requested action is not permitted.", 403)
         except NoSelectedTranslation:
-            return error_response(
-                "not_found", "The branch has no selected translation.", 404
-            )
+            return error_response("not_found", "The branch has no selected translation.", 404)
         except (KeyError, ValueError) as error:
             return failure(error)
 
@@ -1324,19 +1386,13 @@ def register_translation_project_routes(
     def translation_branch_holds_get(branch_id):
         include = str(request.args.get("include") or "")
         if include not in {"", "live", "all"}:
-            return error_response(
-                "validation_error", "include must be live or all.", 422
-            )
+            return error_response("validation_error", "include must be live or all.", 422)
         try:
             with services.database.snapshot_session() as db:
                 authorize_branch(db, branch_id, ProjectAction.READ)
                 resolve_branch(db, branch_id)
                 return jsonify(
-                    {
-                        "holds": holds_for_branch(
-                            db, branch_id, include_all=include == "all"
-                        )
-                    }
+                    {"holds": holds_for_branch(db, branch_id, include_all=include == "all")}
                 )
         except AccessDenied:
             return error_response("forbidden", "The requested action is not permitted.", 403)
@@ -1366,9 +1422,7 @@ def register_translation_project_routes(
         try:
             request_key = str(payload["request_key"])
             with services.database.immediate_session() as db:
-                branch, _access = authorize_branch_with_access(
-                    db, branch_id, ProjectAction.EDIT
-                )
+                branch, _access = authorize_branch_with_access(db, branch_id, ProjectAction.EDIT)
                 existing_hold = db.scalar(
                     select(TranslationBranchHold).where(
                         TranslationBranchHold.branch_id == branch_id,
@@ -1380,8 +1434,7 @@ def register_translation_project_routes(
                         existing_hold.holder == payload["holder"]
                         and existing_hold.ref == payload["ref"]
                         and existing_hold.label == payload["label"]
-                        and normalize_expiry(existing_hold.expires_at)
-                        == normalized_expiry
+                        and normalize_expiry(existing_hold.expires_at) == normalized_expiry
                     )
                     if not matches:
                         raise IdempotencyConflict(
@@ -1456,17 +1509,13 @@ def register_translation_project_routes(
             return error_response("forbidden", "The requested action is not permitted.", 403)
         try:
             with services.database.immediate_session() as db:
-                _branch, access = authorize_branch_with_access(
-                    db, branch_id, ProjectAction.EDIT
-                )
+                _branch, access = authorize_branch_with_access(db, branch_id, ProjectAction.EDIT)
                 hold = db.get(TranslationBranchHold, hold_id)
                 if hold is None or hold.branch_id != branch_id:
                     raise KeyError(hold_id)
                 creator = (hold.attribution_json or {}).get("actor") or {}
                 holder_user = creator.get("user_id") if isinstance(creator, dict) else None
-                is_holder = bool(holder_user) and holder_user == (
-                    acting.user_id or acting.subject
-                )
+                is_holder = bool(holder_user) and holder_user == (acting.user_id or acting.subject)
                 is_owner = access.workspace_role in {"owner", "admin"}
                 if not (is_holder or is_owner):
                     raise AccessDenied()
@@ -1533,12 +1582,12 @@ def register_translation_project_routes(
                 authorize=authorize_write,
             )
         except PassageInvalid as error:
-            return error_response(
-                "passage_invalid", str(error), 422, {"passages": error.passages}
-            )
+            return error_response("passage_invalid", str(error), 422, {"passages": error.passages})
         except HeadMoved as error:
             return error_response(
-                "head_moved", str(error), 409,
+                "head_moved",
+                str(error),
+                409,
                 {"head": error.head, "conflicts": error.conflicts},
             )
         except ReviewHoldLimit as error:
@@ -1572,6 +1621,9 @@ def register_translation_project_routes(
             "updateTranslationProjectSource",
             payload,
             lambda db, _directories: update_project_source_in_session(
-                db, project_id, **payload, paths=services.paths,
+                db,
+                project_id,
+                **payload,
+                paths=services.paths,
             ),
         )

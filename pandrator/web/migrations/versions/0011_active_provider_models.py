@@ -29,16 +29,20 @@ def _json_object(value) -> dict:
 def _copy_credential(connection, credentials, old_key: str, new_key: str, label: str) -> bool:
     if old_key == new_key:
         return True
-    existing = connection.execute(
-        sa.select(credentials).where(credentials.c.key == new_key)
-    ).mappings().first()
+    existing = (
+        connection.execute(sa.select(credentials).where(credentials.c.key == new_key))
+        .mappings()
+        .first()
+    )
     if existing is not None:
         return True
     if not old_key:
         return False
-    source = connection.execute(
-        sa.select(credentials).where(credentials.c.key == old_key)
-    ).mappings().first()
+    source = (
+        connection.execute(sa.select(credentials).where(credentials.c.key == old_key))
+        .mappings()
+        .first()
+    )
     if source is None:
         return False
     connection.execute(
@@ -74,7 +78,9 @@ def _consolidate_shared_credentials(connection) -> None:
         reference = str(provider.get("secret_ref") or "")
         old_key = reference[3:] if reference.startswith("db:") else ""
         shared_key = f"shared:{provider_key}"
-        if _copy_credential(connection, credentials, old_key, shared_key, f"{provider['label']} shared credentials"):
+        if _copy_credential(
+            connection, credentials, old_key, shared_key, f"{provider['label']} shared credentials"
+        ):
             connection.execute(
                 providers.update()
                 .where(providers.c.id == provider["id"])
@@ -93,35 +99,50 @@ def _consolidate_shared_credentials(connection) -> None:
         for record in records:
             if not isinstance(record, dict):
                 continue
-            service_id = str(record.get("id") or record.get("provider") or "").strip().lower().replace("-", "_")
+            service_id = (
+                str(record.get("id") or record.get("provider") or "")
+                .strip()
+                .lower()
+                .replace("-", "_")
+            )
             if service_id not in _SHARED_PROVIDERS:
                 continue
             reference = str(record.get("secret_ref") or "")
             old_key = reference[3:] if reference.startswith("db:") else ""
             shared_key = f"shared:{service_id}"
-            if _copy_credential(connection, credentials, old_key, shared_key, f"{record.get('name') or service_id} shared credentials"):
+            if _copy_credential(
+                connection,
+                credentials,
+                old_key,
+                shared_key,
+                f"{record.get('name') or service_id} shared credentials",
+            ):
                 new_reference = f"db:{shared_key}"
                 if reference != new_reference:
                     record["secret_ref"] = new_reference
                     changed = True
         if changed:
             connection.execute(
-                settings.update()
-                .where(settings.c.key == setting["key"])
-                .values(value_json=value)
+                settings.update().where(settings.c.key == setting["key"]).values(value_json=value)
             )
 
 
 def upgrade() -> None:
-    columns = {column["name"] for column in sa.inspect(op.get_bind()).get_columns("provider_models")}
+    columns = {
+        column["name"] for column in sa.inspect(op.get_bind()).get_columns("provider_models")
+    }
     if "is_active" not in columns:
         with op.batch_alter_table("provider_models") as batch:
-            batch.add_column(sa.Column("is_active", sa.Boolean(), nullable=False, server_default=sa.true()))
+            batch.add_column(
+                sa.Column("is_active", sa.Boolean(), nullable=False, server_default=sa.true())
+            )
     _consolidate_shared_credentials(op.get_bind())
 
 
 def downgrade() -> None:
-    columns = {column["name"] for column in sa.inspect(op.get_bind()).get_columns("provider_models")}
+    columns = {
+        column["name"] for column in sa.inspect(op.get_bind()).get_columns("provider_models")
+    }
     if "is_active" in columns:
         with op.batch_alter_table("provider_models") as batch:
             batch.drop_column("is_active")

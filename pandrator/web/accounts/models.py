@@ -20,17 +20,13 @@ from ..model_base import Base, new_id, utcnow
 
 class User(Base):
     __tablename__ = "users"
-    __table_args__ = (
-        UniqueConstraint("legacy_subject", name="uq_users_legacy_subject"),
-    )
+    __table_args__ = (UniqueConstraint("legacy_subject", name="uq_users_legacy_subject"),)
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
     legacy_subject: Mapped[str | None] = mapped_column(String(255))
     display_name: Mapped[str] = mapped_column(String(255), nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
-    is_instance_admin: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=False
-    )
+    is_instance_admin: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, nullable=False
     )
@@ -50,9 +46,7 @@ class Workspace(Base):
         ),
         CheckConstraint("state IN ('active', 'archived')", name="ck_workspaces_state"),
         CheckConstraint("revision >= 1", name="ck_workspaces_revision"),
-        UniqueConstraint(
-            "personal_owner_user_id", name="uq_workspaces_personal_owner_user_id"
-        ),
+        UniqueConstraint("personal_owner_user_id", name="uq_workspaces_personal_owner_user_id"),
     )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)

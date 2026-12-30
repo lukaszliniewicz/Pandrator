@@ -38,9 +38,7 @@ def upgrade() -> None:
         "quick_transcriptions",
         ["owner_subject"],
     )
-    op.create_index(
-        "ix_quick_transcriptions_expires_at", "quick_transcriptions", ["expires_at"]
-    )
+    op.create_index("ix_quick_transcriptions_expires_at", "quick_transcriptions", ["expires_at"])
 
 
 def downgrade() -> None:

@@ -44,9 +44,7 @@ class BearerAuthenticationMiddleware:
             return
 
         values = [
-            value
-            for name, value in scope.get("headers", ())
-            if name.lower() == b"authorization"
+            value for name, value in scope.get("headers", ()) if name.lower() == b"authorization"
         ]
         authorized = (
             len(values) == 1

@@ -89,11 +89,17 @@ def _viewers_projection(session: Session, project_id: str) -> dict[str, Any]:
 
 
 def require_manager(
-    session: Session, context: AccessContext, project_id: str, *, write: bool = False,
+    session: Session,
+    context: AccessContext,
+    project_id: str,
+    *,
+    write: bool = False,
 ) -> ProjectAccess:
     """Resolve workspace governance separately from a credential's write scope."""
     access = require_project_access(
-        session, context, project_id,
+        session,
+        context,
+        project_id,
         ProjectAction.MANAGE_MEMBERS if write else ProjectAction.READ,
     )
     if access.workspace_role not in {"owner", "admin"}:
@@ -104,14 +110,16 @@ def require_manager(
 class ProjectSharingQueries:
     @staticmethod
     def require_manager(
-        session: Session, context: AccessContext, project_id: str, *, write: bool = False,
+        session: Session,
+        context: AccessContext,
+        project_id: str,
+        *,
+        write: bool = False,
     ) -> ProjectAccess:
         return require_manager(session, context, project_id, write=write)
 
     @staticmethod
-    def list_viewers(
-        session: Session, context: AccessContext, project_id: str
-    ) -> dict[str, Any]:
+    def list_viewers(session: Session, context: AccessContext, project_id: str) -> dict[str, Any]:
         require_manager(session, context, project_id)
         return _viewers_projection(session, project_id)
 
@@ -175,21 +183,14 @@ class ProjectSharingQueries:
         limit: int = 50,
         offset: int = 0,
     ) -> list[dict[str, str | None]]:
-        visible = visible_project_ids_statement(
-            session, context, ProjectAction.READ
-        ).subquery()
+        visible = visible_project_ids_statement(session, context, ProjectAction.READ).subquery()
         actor_id = context.actor.user_id
         if type(query) is not str or len(query.strip()) > 255:
             raise project_sharing_error(
                 "validation_error",
                 message="Search text must contain at most 255 characters.",
             )
-        if (
-            type(limit) is not int
-            or not 1 <= limit <= 100
-            or type(offset) is not int
-            or offset < 0
-        ):
+        if type(limit) is not int or not 1 <= limit <= 100 or type(offset) is not int or offset < 0:
             raise project_sharing_error(
                 "validation_error", message="Invalid shared-project pagination."
             )

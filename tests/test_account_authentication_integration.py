@@ -155,7 +155,9 @@ def test_cli_password_replacement_invalidates_browser_api_and_reset_credentials(
     copied = copied_cookie_client(case, current_cookie(case))
     case.auth.initialize_owner(new_password, replace=True)
     assert copied.get("/api/v1/auth/tokens").status_code == 401
-    assert case.auth.resolve_api_token(raw, network_zone="loopback", target_instance_id=None) is None
+    assert (
+        case.auth.resolve_api_token(raw, network_zone="loopback", target_instance_id=None) is None
+    )
     with pytest.raises(AccountCommandError, match="invalid or expired"):
         commands.redeem_password_reset(grant.raw_token, "synthetic reset replacement password")
     assert case.auth.authenticate_initial_password(old_password) is None
@@ -356,10 +358,18 @@ def test_narrowing_client_approval_fences_old_tokens_and_unexchanged_codes(case:
     _other, unrelated = case.auth.create_api_token(
         "synthetic unrelated credential", scopes=["app.read"]
     )
-    assert case.auth.resolve_api_token(raw, network_zone="loopback", target_instance_id=None) is not None
+    assert (
+        case.auth.resolve_api_token(raw, network_zone="loopback", target_instance_id=None)
+        is not None
+    )
     enrollment.register(**registration, scopes=["app.read"])
-    assert case.auth.resolve_api_token(raw, network_zone="loopback", target_instance_id=None) is None
-    assert case.auth.resolve_api_token(unrelated, network_zone="loopback", target_instance_id=None) is not None
+    assert (
+        case.auth.resolve_api_token(raw, network_zone="loopback", target_instance_id=None) is None
+    )
+    assert (
+        case.auth.resolve_api_token(unrelated, network_zone="loopback", target_instance_id=None)
+        is not None
+    )
     with pytest.raises(EnrollmentError) as error:
         enrollment.exchange_code(
             **binding,

@@ -40,7 +40,9 @@ from tests.web_test_support import import_sound, prepare_web_test_data_root
 def _use_pre_library_schema(database: Database) -> None:
     """Exercise stored-corruption defenses before the library constraints."""
     config = Config()
-    config.set_main_option("script_location", str(Path(__file__).parents[1] / "pandrator/web/migrations"))
+    config.set_main_option(
+        "script_location", str(Path(__file__).parents[1] / "pandrator/web/migrations")
+    )
     config.set_main_option("sqlalchemy.url", sqlite_url(database.path))
     command.downgrade(config, "0077_media_scope_consistency")
     prepare_read_only_pinned_schema(
@@ -689,7 +691,9 @@ def test_ready_replay_rejects_artifact_from_another_workspace(domain, monkeypatc
 
     # Keep current-schema generation coverage, then exercise the legacy replay fence.
     config = Config()
-    config.set_main_option("script_location", str(Path(__file__).parents[1] / "pandrator/web/migrations"))
+    config.set_main_option(
+        "script_location", str(Path(__file__).parents[1] / "pandrator/web/migrations")
+    )
     config.set_main_option("sqlalchemy.url", sqlite_url(domain.database.path))
     command.downgrade(config, "0076_project_graph_consistency")
     prepare_read_only_pinned_schema(

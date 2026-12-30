@@ -77,19 +77,11 @@ def _is_non_narrative_heading(
 ) -> bool:
     """Two ways in: the phrase alone with size or place, or with a short tail
     and no sentence end with size or weight."""
-    phrase_only = bool(
-        _NON_NARRATIVE_HEADING_RE.fullmatch(re.sub(r"\s*[:：]$", "", text))
-    )
+    phrase_only = bool(_NON_NARRATIVE_HEADING_RE.fullmatch(re.sub(r"\s*[:：]$", "", text)))
     phrase_match = _NON_NARRATIVE_HEADING_PHRASE_RE.match(text)
-    tail_words = (
-        len(text.split()) - len(phrase_match.group(0).split())
-        if phrase_match
-        else -1
-    )
+    tail_words = len(text.split()) - len(phrase_match.group(0).split()) if phrase_match else -1
     phrase_with_tail = bool(
-        phrase_match
-        and 0 <= tail_words <= 8
-        and not re.search(r"[.!?…]$", text)
+        phrase_match and 0 <= tail_words <= 8 and not re.search(r"[.!?…]$", text)
     )
     heading_place = font_ratio >= 1.15 or y0 < 0.35 or is_content_opener
     heading_weight = font_ratio >= 1.15 or has_weight
@@ -100,24 +92,88 @@ def _has_heading_weight(block: SourceBlock) -> bool:
     """Whether the block is set in a heavier weight than body type."""
     fonts = block.attributes.get("fonts") or []
     names = " ".join(str(font).lower() for font in fonts)
-    return any(
-        marker in names
-        for marker in ("bold", "black", "heavy", "semibold", "demi")
-    )
+    return any(marker in names for marker in ("bold", "black", "heavy", "semibold", "demi"))
 
 
 _LATIN_LANGUAGE_STOPWORDS = {
     "en": {
-        "the", "and", "of", "to", "in", "is", "that", "for", "with", "as", "on", "this",
-        "it", "be", "by", "from", "at", "or", "an", "are", "not", "which", "but", "we",
+        "the",
+        "and",
+        "of",
+        "to",
+        "in",
+        "is",
+        "that",
+        "for",
+        "with",
+        "as",
+        "on",
+        "this",
+        "it",
+        "be",
+        "by",
+        "from",
+        "at",
+        "or",
+        "an",
+        "are",
+        "not",
+        "which",
+        "but",
+        "we",
     },
     "fr": {
-        "le", "la", "les", "de", "des", "du", "et", "en", "un", "une", "que", "qui", "dans",
-        "pour", "est", "pas", "sur", "avec", "par", "au", "aux", "ce", "cette", "il", "elle",
+        "le",
+        "la",
+        "les",
+        "de",
+        "des",
+        "du",
+        "et",
+        "en",
+        "un",
+        "une",
+        "que",
+        "qui",
+        "dans",
+        "pour",
+        "est",
+        "pas",
+        "sur",
+        "avec",
+        "par",
+        "au",
+        "aux",
+        "ce",
+        "cette",
+        "il",
+        "elle",
     },
     "de": {
-        "der", "die", "das", "den", "dem", "des", "und", "oder", "aber", "in", "im", "ist",
-        "sind", "mit", "von", "zu", "auf", "für", "nicht", "ein", "eine", "einer", "als", "auch",
+        "der",
+        "die",
+        "das",
+        "den",
+        "dem",
+        "des",
+        "und",
+        "oder",
+        "aber",
+        "in",
+        "im",
+        "ist",
+        "sind",
+        "mit",
+        "von",
+        "zu",
+        "auf",
+        "für",
+        "nicht",
+        "ein",
+        "eine",
+        "einer",
+        "als",
+        "auch",
     },
 }
 
@@ -159,9 +215,7 @@ def _annotate_structural_roles(document: SourceDocument) -> None:
     footnote_rule_boundaries = _footnote_rule_boundaries(
         document, blocks_by_page, body_font, set(tabular_pages)
     )
-    large_heading_continuation_ids = _large_heading_continuation_ids(
-        blocks_by_page, body_font
-    )
+    large_heading_continuation_ids = _large_heading_continuation_ids(blocks_by_page, body_font)
     chapter_outline_pages = {
         page
         for page, blocks in blocks_by_page.items()
@@ -187,9 +241,7 @@ def _annotate_structural_roles(document: SourceDocument) -> None:
             if key and not _is_structural_heading_text(block.text):
                 marginal_occurrences[key].append(block)
             elif key and font_size <= body_font * 1.10:
-                exact_key = re.sub(
-                    r"[^\w]+", "", _normalize_space(block.text).casefold()
-                )
+                exact_key = re.sub(r"[^\w]+", "", _normalize_space(block.text).casefold())
                 if exact_key:
                     structural_marginal_occurrences[exact_key].append(block)
     repeated_threshold = max(3, min(8, int(page_count * 0.15) or 3))
@@ -202,9 +254,7 @@ def _annotate_structural_roles(document: SourceDocument) -> None:
     }
     for blocks in structural_marginal_occurrences.values():
         previous_page = -100
-        for block in sorted(
-            blocks, key=lambda item: (item.page or 0, item.source_index)
-        ):
+        for block in sorted(blocks, key=lambda item: (item.page or 0, item.source_index)):
             page = block.page or 0
             if page - previous_page <= 6:
                 repeated_ids.add(block.block_id)
@@ -255,9 +305,7 @@ def _annotate_structural_roles(document: SourceDocument) -> None:
             or _SINGLE_NOTE_MARKER_RE.fullmatch(text)
             or _has_roman_note_marker(text, font_ratio)
         )
-        bottom_plain_note_marker = bool(
-            y0 >= 0.72 and re.match(r"^\d{1,3}\s+\S", text)
-        )
+        bottom_plain_note_marker = bool(y0 >= 0.72 and re.match(r"^\d{1,3}\s+\S", text))
         toc_like = bool(re.search(r"\.{3,}\s*\d{1,4}$", text)) or (
             short
             and not _is_structural_heading_text(text)
@@ -339,15 +387,9 @@ def _annotate_structural_roles(document: SourceDocument) -> None:
 
         heading_score = 0.0
         heading_reasons: list[str] = []
-        explicit_chapter = (
-            short and not likely_footnote and _is_explicit_chapter_heading_text(text)
-        )
-        is_chapter_outline_entry = (
-            explicit_chapter and (block.page or 0) in chapter_outline_pages
-        )
-        numbered_heading = (
-            short and not likely_footnote and is_pdf_numbered_heading(text)
-        )
+        explicit_chapter = short and not likely_footnote and _is_explicit_chapter_heading_text(text)
+        is_chapter_outline_entry = explicit_chapter and (block.page or 0) in chapter_outline_pages
+        numbered_heading = short and not likely_footnote and is_pdf_numbered_heading(text)
         major_section = short and _is_major_section_heading_text(text)
         non_narrative_section = short and _is_non_narrative_heading(
             text,
@@ -418,9 +460,7 @@ def _annotate_structural_roles(document: SourceDocument) -> None:
                     is_content_opener
                     and (
                         numbered_heading
-                        or (
-                            font_ratio >= 1.45 and len(text) >= 4 and text[:1].isupper()
-                        )
+                        or (font_ratio >= 1.45 and len(text) >= 4 and text[:1].isupper())
                     )
                 )
             )
@@ -476,8 +516,7 @@ def _tabular_page_reasons(
         word_counts = [len(block.text.split()) for block in substantive]
         short_fraction = sum(count <= 8 for count in word_counts) / len(word_counts)
         source_lines = [
-            max(1, int(block.attributes.get("source_lines") or 1))
-            for block in substantive
+            max(1, int(block.attributes.get("source_lines") or 1)) for block in substantive
         ]
         wide_fraction = sum(
             (
@@ -496,9 +535,7 @@ def _tabular_page_reasons(
                 float((block.attributes.get("bbox") or [0, 0, 0, 0])[0])
                 / max(
                     1.0,
-                    float(
-                        (block.attributes.get("page_size") or [1.0, 1.0])[0]
-                    ),
+                    float((block.attributes.get("page_size") or [1.0, 1.0])[0]),
                 ),
                 2,
             )
@@ -507,10 +544,7 @@ def _tabular_page_reasons(
         left_slots = set(left_slot_counts)
         repeated_left_slots = sum(count >= 3 for count in left_slot_counts.values())
         reasons: list[str] = []
-        if any(
-            block.attributes.get("reading_order") == "multi_columns"
-            for block in substantive
-        ):
+        if any(block.attributes.get("reading_order") == "multi_columns" for block in substantive):
             reasons.append("three_or_more_text_columns")
         if (
             len(substantive) >= 18
@@ -565,8 +599,7 @@ def _footnote_rule_boundaries(
             below = [
                 block
                 for block in blocks
-                if float((block.attributes.get("bbox") or [0, 0, 0, 0])[1])
-                >= y + 1.0
+                if float((block.attributes.get("bbox") or [0, 0, 0, 0])[1]) >= y + 1.0
             ]
             if not below:
                 continue
@@ -579,9 +612,7 @@ def _footnote_rule_boundaries(
             # smaller type or begin with a marker.
             first_below = min(
                 below,
-                key=lambda block: float(
-                    (block.attributes.get("bbox") or [0, 0, 0, 0])[1]
-                ),
+                key=lambda block: float((block.attributes.get("bbox") or [0, 0, 0, 0])[1]),
             ).text.strip()
             above_fonts = [
                 (
@@ -632,9 +663,7 @@ def _annotate_layout_continuations(document: SourceDocument) -> None:
                         "score": score,
                         "reasons": reasons,
                     }
-                    current.attributes["layout_continuation_from_block_id"] = (
-                        previous.block_id
-                    )
+                    current.attributes["layout_continuation_from_block_id"] = previous.block_id
                     current.attributes["layout_continuation_join"] = mode
                     current.role_candidates = sorted(
                         set(current.role_candidates + ["layout_continuation"])
@@ -658,13 +687,9 @@ def _layout_continuation_details(
 ) -> tuple[str, float, list[str]] | None:
     if previous.page != current.page:
         return None
-    if previous.attributes.get("source_method") != current.attributes.get(
-        "source_method"
-    ):
+    if previous.attributes.get("source_method") != current.attributes.get("source_method"):
         return None
-    if previous.attributes.get("reading_order") != current.attributes.get(
-        "reading_order"
-    ):
+    if previous.attributes.get("reading_order") != current.attributes.get("reading_order"):
         return None
     if not _matching_horizontal_directions(previous, current):
         return None
@@ -699,9 +724,7 @@ def _layout_continuation_details(
     previous_font = float(previous.attributes.get("font_size") or 0.0)
     current_font = float(current.attributes.get("font_size") or 0.0)
     if previous_font and current_font:
-        font_ratio = max(previous_font, current_font) / max(
-            0.1, min(previous_font, current_font)
-        )
+        font_ratio = max(previous_font, current_font) / max(0.1, min(previous_font, current_font))
         if font_ratio > 1.25:
             return None
     line_height = max(previous_font, current_font, 5.0) * 1.35
@@ -729,9 +752,7 @@ def _layout_continuation_details(
     right = current.text.lstrip()
     if not left or not right or _ends_with_sentence_terminal(left):
         return None
-    if _is_layout_structural_singleton(previous) or _is_layout_structural_singleton(
-        current
-    ):
+    if _is_layout_structural_singleton(previous) or _is_layout_structural_singleton(current):
         return None
     hyphenated = _ends_with_split_hyphen(left) and _starts_with_letter(right)
     lowercase = _starts_with_lowercase_continuation(right)
@@ -814,16 +835,10 @@ def _is_layout_structural_singleton(block: SourceBlock) -> bool:
     if "@" in text and re.fullmatch(r"\S+@\S+", text):
         return True
     letters = [char for char in text if char.isalpha()]
-    return bool(
-        letters
-        and len(text.split()) <= 14
-        and all(char.isupper() for char in letters)
-    )
+    return bool(letters and len(text.split()) <= 14 and all(char.isupper() for char in letters))
 
 
-def _matching_horizontal_directions(
-    previous: SourceBlock, current: SourceBlock
-) -> bool:
+def _matching_horizontal_directions(previous: SourceBlock, current: SourceBlock) -> bool:
     previous_direction = previous.attributes.get("direction") or [1.0, 0.0]
     current_direction = current.attributes.get("direction") or [1.0, 0.0]
     return bool(
@@ -836,15 +851,11 @@ def _matching_horizontal_directions(
     )
 
 
-def _share_native_text_container(
-    previous: SourceBlock, current: SourceBlock
-) -> bool:
+def _share_native_text_container(previous: SourceBlock, current: SourceBlock) -> bool:
     previous_indexes = {
         int(value) for value in previous.attributes.get("native_block_indexes") or []
     }
-    current_indexes = {
-        int(value) for value in current.attributes.get("native_block_indexes") or []
-    }
+    current_indexes = {int(value) for value in current.attributes.get("native_block_indexes") or []}
     return bool(previous_indexes and current_indexes and previous_indexes & current_indexes)
 
 
@@ -916,9 +927,7 @@ def _annotate_page_continuations(document: SourceDocument) -> None:
             continue
         if _has_structural_separator_before(blocks_by_page[current_page], current):
             continue
-        continuation = _page_continuation_details(
-            previous, current, book_words, hyphenated
-        )
+        continuation = _page_continuation_details(previous, current, book_words, hyphenated)
         if continuation is None:
             continue
         mode, reasons = continuation
@@ -946,13 +955,13 @@ def _non_narrative_page_span(blocks_by_page: dict[int, list[SourceBlock]]) -> se
     return pages
 
 
-def _boundary_narrative_block(blocks: list[SourceBlock], reverse: bool = False) -> SourceBlock | None:
+def _boundary_narrative_block(
+    blocks: list[SourceBlock], reverse: bool = False
+) -> SourceBlock | None:
     ordered = list(reversed(blocks)) if reverse else blocks
     for index, block in enumerate(ordered):
         if _is_narrative_boundary_block(block):
-            if not reverse and _is_probable_page_boundary_header(
-                block, ordered[index + 1 :]
-            ):
+            if not reverse and _is_probable_page_boundary_header(block, ordered[index + 1 :]):
                 continue
             return block
     return None
@@ -972,9 +981,7 @@ def _is_narrative_boundary_block(block: SourceBlock) -> bool:
         ("heading", 0.45),
         ("non_narrative_section", 0.85),
     )
-    return not any(
-        block.role_score(role) >= score for role, score in excluded_roles
-    )
+    return not any(block.role_score(role) >= score for role, score in excluded_roles)
 
 
 def _is_probable_page_boundary_header(
@@ -994,10 +1001,7 @@ def _is_probable_page_boundary_header(
     return any(
         len(candidate.text) >= 40
         and int(candidate.attributes.get("source_lines") or 1) >= 2
-        and float(
-            (candidate.attributes.get("bbox") or [0, 0, 0, 0])[1]
-        )
-        > float(bbox[3])
+        and float((candidate.attributes.get("bbox") or [0, 0, 0, 0])[1]) > float(bbox[3])
         for candidate in following_blocks
     )
 
@@ -1009,7 +1013,7 @@ def _has_structural_separator_after(blocks: list[SourceBlock], candidate: Source
         )
     except StopIteration:
         return True
-    return any(_is_structural_page_separator(block) for block in blocks[candidate_index + 1:])
+    return any(_is_structural_page_separator(block) for block in blocks[candidate_index + 1 :])
 
 
 def _has_structural_separator_before(blocks: list[SourceBlock], candidate: SourceBlock) -> bool:
@@ -1069,13 +1073,9 @@ def _page_continuation_details(
     current_top = float(current_box[1]) / max(1.0, float(current_size[1]))
     if previous_bottom < 0.64 or current_top > 0.32:
         return None
-    if previous.attributes.get("source_method") != current.attributes.get(
-        "source_method"
-    ):
+    if previous.attributes.get("source_method") != current.attributes.get("source_method"):
         return None
-    if previous.attributes.get("reading_order") != current.attributes.get(
-        "reading_order"
-    ):
+    if previous.attributes.get("reading_order") != current.attributes.get("reading_order"):
         return None
     if not _matching_horizontal_directions(previous, current):
         return None
@@ -1125,9 +1125,9 @@ def _page_continuation_details(
             and joined_word.lower() in book_words
             and compound not in (hyphenated or ())
         )
-        return _continuation_join_mode(
-            previous_text, remove_printed_hyphen=known_word
-        ), reasons + ["hyphenated_word_continues"]
+        return _continuation_join_mode(previous_text, remove_printed_hyphen=known_word), reasons + [
+            "hyphenated_word_continues"
+        ]
     previous_method = str(previous.attributes.get("source_method") or "")
     if (
         previous_method != "ocr"
@@ -1135,25 +1135,18 @@ def _page_continuation_details(
         and len(previous_text.split()) < 8
     ):
         return None
-    if (
-        int(current.attributes.get("source_lines") or 1) <= 1
-        and len(current_text.split()) < 4
-    ):
+    if int(current.attributes.get("source_lines") or 1) <= 1 and len(current_text.split()) < 4:
         return None
-    if _ends_with_sentence_terminal(
-        previous_text
-    ) or not _starts_with_lowercase_continuation(current_text):
+    if _ends_with_sentence_terminal(previous_text) or not _starts_with_lowercase_continuation(
+        current_text
+    ):
         return None
     return "space", reasons + ["unfinished_sentence_with_lowercase_continuation"]
 
 
 def _ends_with_split_hyphen(text: str) -> bool:
     stripped = text.rstrip()
-    return bool(
-        len(stripped) >= 2
-        and stripped[-1] in {"-", "\u00ad"}
-        and stripped[-2].isalpha()
-    )
+    return bool(len(stripped) >= 2 and stripped[-1] in {"-", "\u00ad"} and stripped[-2].isalpha())
 
 
 def _starts_with_letter(text: str) -> bool:
@@ -1197,9 +1190,7 @@ def _dominant_latin_language(text: str) -> str:
     return language if score >= 2 and score >= other_score + 2 else ""
 
 
-def _find_toc_block_ids(
-    blocks_by_page: dict[int, list[SourceBlock]], front_limit: int
-) -> set[str]:
+def _find_toc_block_ids(blocks_by_page: dict[int, list[SourceBlock]], front_limit: int) -> set[str]:
     """Find an anchored TOC and its short, numbered continuation pages.
 
     A page that also holds prose loses only the contents heading and the
@@ -1207,9 +1198,7 @@ def _find_toc_block_ids(
     """
     toc_ids: set[str] = set()
     for anchor, blocks in blocks_by_page.items():
-        if anchor > front_limit or not any(
-            _is_toc_heading_text(block.text) for block in blocks
-        ):
+        if anchor > front_limit or not any(_is_toc_heading_text(block.text) for block in blocks):
             continue
         if any(_is_page_prose(block) for block in blocks):
             in_contents = False
@@ -1296,9 +1285,7 @@ def _looks_like_toc_continuation(blocks: list[SourceBlock]) -> bool:
     long_narration = any(len(text) > 300 or len(text.split()) > 50 for text in texts)
     if long_narration or any(_is_page_prose(block) for block in blocks):
         return False
-    entry_count = sum(
-        len(re.findall(r"(?:\.{3,}\s*|\s+)\d{1,4}(?=\s|$)", text)) for text in texts
-    )
+    entry_count = sum(len(re.findall(r"(?:\.{3,}\s*|\s+)\d{1,4}(?=\s|$)", text)) for text in texts)
     page_number_column = any(
         re.fullmatch(r"(?:\d{1,4}\s+){3,}\d{1,4}", text) is not None for text in texts
     )
@@ -1422,10 +1409,7 @@ def _large_heading_blocks_are_contiguous(
     current_box = current.attributes.get("bbox") or [0, 0, 0, 0]
     previous_font = float(previous.attributes.get("font_size") or body_font)
     current_font = float(current.attributes.get("font_size") or body_font)
-    if (
-        max(previous_font, current_font) / max(0.1, min(previous_font, current_font))
-        > 1.18
-    ):
+    if max(previous_font, current_font) / max(0.1, min(previous_font, current_font)) > 1.18:
         return False
     height = max(
         1.0,
@@ -1458,7 +1442,9 @@ def _is_title_followed_by_byline(
     if y0 > 0.35 or font_size < body_font * 1.30:
         return False
     try:
-        index = next(i for i, candidate in enumerate(page_blocks) if candidate.block_id == block.block_id)
+        index = next(
+            i for i, candidate in enumerate(page_blocks) if candidate.block_id == block.block_id
+        )
     except StopIteration:
         return False
     following = page_blocks[index + 1 : index + 3]
@@ -1529,11 +1515,7 @@ def _repeats_like_a_header(
     if _font_ratio(block, body_font) <= 0.92:
         return True
     top = _vertical_place(block)[0]
-    pages = {
-        other.page or 0
-        for other in same_text
-        if abs(_vertical_place(other)[0] - top) <= 0.02
-    }
+    pages = {other.page or 0 for other in same_text if abs(_vertical_place(other)[0] - top) <= 0.02}
     if len(pages) < minimum:
         return False
     # A title of several words comes back often enough without filling a third.
@@ -1585,8 +1567,10 @@ def _folio_ids(blocks: list[SourceBlock], body_font: float) -> set[str]:
             if other_roman == roman
             and 0 < abs((other.page or 0) - page) <= 6
             # Two printed pages may share one page of a scan.
-            and other_value - value in {
-                (other.page or 0) - page, 2 * ((other.page or 0) - page),
+            and other_value - value
+            in {
+                (other.page or 0) - page,
+                2 * ((other.page or 0) - page),
             }
         ]
         # The first page of a chapter often has its number at the foot, while
@@ -1604,9 +1588,7 @@ def _folio_ids(blocks: list[SourceBlock], body_font: float) -> set[str]:
         # Numbered poems count along too; the page number is the outer one.
         nearest = min(edge_distance(block) for block in page_blocks)
         result.update(
-            block.block_id
-            for block in page_blocks
-            if edge_distance(block) <= nearest + 0.02
+            block.block_id for block in page_blocks if edge_distance(block) <= nearest + 0.02
         )
     return result
 
@@ -1640,9 +1622,7 @@ def _running_header_ids(
     result: dict[str, list[str]] = {}
     for block, top in candidates:
         level_pages = {
-            other.page or 0
-            for other, other_top in candidates
-            if abs(other_top - top) <= 0.015
+            other.page or 0 for other, other_top in candidates if abs(other_top - top) <= 0.015
         }
         first, last = min(level_pages), max(level_pages)
         page_span = sum(first <= page <= last for page in text_pages)
@@ -1656,7 +1636,9 @@ def _running_header_ids(
         else:
             continue
         result[block.block_id] = [
-            "top_marginal_position", evidence, "variable_header_shape",
+            "top_marginal_position",
+            evidence,
+            "variable_header_shape",
         ]
     return result
 

@@ -32,17 +32,18 @@ _RUN_OUTLIER_MIN_SEGMENTS = 8
 _RUN_OUTLIER_MIN_DELTA_DB = 4.0
 _RUN_OUTLIER_MIN_ROBUST_Z = 6.0
 
-_CJK_RE = re.compile(
-    "[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff"
-    "\uac00-\ud7af]"
-)
+_CJK_RE = re.compile("[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uac00-\ud7af]")
 _WORD_RE = re.compile(r"[^\W_]+", re.UNICODE)
 
 
 def verification_mode(settings: dict[str, Any] | None) -> str:
     value = str((settings or {}).get("audio_verification_mode") or VERIFICATION_MODE_OFF)
     normalized = value.strip().lower().replace("-", "_")
-    return VERIFICATION_MODE_SIGNAL if normalized in {"signal", "screen", "flag"} else VERIFICATION_MODE_OFF
+    return (
+        VERIFICATION_MODE_SIGNAL
+        if normalized in {"signal", "screen", "flag"}
+        else VERIFICATION_MODE_OFF
+    )
 
 
 def _dbfs(amplitude: float) -> float | None:
@@ -87,7 +88,9 @@ def analyze_audio(audio: AudioSegment, expected_text: str = "") -> dict[str, Any
         "speech_units": unit_count,
     }
     if sample_count == 0 or frame_count == 0:
-        issues.append(_issue("empty_audio", "error", "The speech service returned no audio samples."))
+        issues.append(
+            _issue("empty_audio", "error", "The speech service returned no audio samples.")
+        )
         return _result(metrics, issues)
 
     full_scale = float(1 << (sample_width * 8 - 1))
@@ -96,10 +99,7 @@ def analyze_audio(audio: AudioSegment, expected_text: str = "") -> dict[str, Any
     rms = float(audio.rms) / full_scale
     peak = float(audio.max) / full_scale
     clip_fraction = clipped / sample_count
-    dc_offset = max(
-        abs(audio.get_dc_offset(channel))
-        for channel in range(1, min(channels, 2) + 1)
-    )
+    dc_offset = max(abs(audio.get_dc_offset(channel)) for channel in range(1, min(channels, 2) + 1))
     tail = cast(AudioSegment, audio[-min(10, duration_ms) :])
     tail_rms = float(tail.rms) / full_scale
     rms_dbfs = _dbfs(rms)
@@ -120,7 +120,9 @@ def analyze_audio(audio: AudioSegment, expected_text: str = "") -> dict[str, Any
     )
 
     if rms_dbfs is None or rms_dbfs < _MIN_RMS_DBFS:
-        issues.append(_issue("near_silence", "error", "The generated take is silent or nearly silent."))
+        issues.append(
+            _issue("near_silence", "error", "The generated take is silent or nearly silent.")
+        )
     if clip_fraction >= _CLIP_FAILURE_FRACTION:
         issues.append(
             _issue(
@@ -207,7 +209,9 @@ def run_rms_outliers(rms_dbfs_values: Sequence[float | None]) -> dict[int, dict[
     outliers: dict[int, dict[str, float]] = {}
     for index, value in finite:
         delta_db = value - median
-        robust_z = math.inf if mad == 0 and delta_db > 0 else (0.6745 * delta_db / mad if mad else 0.0)
+        robust_z = (
+            math.inf if mad == 0 and delta_db > 0 else (0.6745 * delta_db / mad if mad else 0.0)
+        )
         if delta_db >= _RUN_OUTLIER_MIN_DELTA_DB and robust_z >= _RUN_OUTLIER_MIN_ROBUST_Z:
             outliers[index] = {
                 "run_median_rms_dbfs": round(median, 3),

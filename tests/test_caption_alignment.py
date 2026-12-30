@@ -84,17 +84,11 @@ def test_first_pass_requests_isolate_every_cue_and_enforce_bounds():
         ["c", "d"],
         ["d"],
     ]
+    assert all("over" not in {cue.id for cue in batch.cues} for batch in batches)
     assert all(
-        "over" not in {cue.id for cue in batch.cues} for batch in batches
+        batch.end_ms - batch.start_ms <= 10000 and batch.token_count <= 160 for batch in batches
     )
-    assert all(
-        batch.end_ms - batch.start_ms <= 10000 and batch.token_count <= 160
-        for batch in batches
-    )
-    assert all(
-        batch.target_cue_id in {cue.id for cue in batch.cues}
-        for batch in batches
-    )
+    assert all(batch.target_cue_id in {cue.id for cue in batch.cues} for batch in batches)
 
 
 def test_large_overlap_cluster_still_aligns_each_bounded_cue_once(tmp_path):
@@ -118,8 +112,7 @@ def test_large_overlap_cluster_still_aligns_each_bounded_cue_once(tmp_path):
     result = align_caption_cues(normalized, cues, ctc_runner=runner)
 
     assert (
-        result.metrics["alignment_request_strategy"]
-        == "independent_target_with_following_context"
+        result.metrics["alignment_request_strategy"] == "independent_target_with_following_context"
     )
     assert (
         result.metrics["alignment_endpoint_strategy"]
@@ -368,9 +361,7 @@ def test_one_crispasr_process_failure_rejects_only_its_target(tmp_path):
     result = align_caption_cues(normalized, cues, ctc_runner=runner)
 
     assert calls == 2
-    assert result.diagnostics.failed_cue_ids == {
-        "first": ["synthetic process failure"]
-    }
+    assert result.diagnostics.failed_cue_ids == {"first": ["synthetic process failure"]}
     assert [cue.timing_source for cue in result.cues] == [
         "caption",
         "ctc_alignment",
@@ -417,16 +408,26 @@ def test_parse_vad_export_rejects_unwrapped_schema():
         raise AssertionError("unwrapped VAD payload must not be accepted")
 
 
-@pytest.mark.parametrize("language,text,resolved,source", [
-    ("pl", "Polski tekst", "pl", "explicit"),
-    ("ja", "日本語字幕", "ja", "explicit"),
-    ("auto", "Polski tekst", "auto", "unresolved"),
-    ("auto", "日本語の字幕です", "ja", "caption_script_hint"),
-    ("auto", "日本語字幕", "zh", "caption_script_hint"),
-])
-def test_alignment_language_resolution_is_explicit_hint_or_unresolved(tmp_path, language, text, resolved, source):
+@pytest.mark.parametrize(
+    "language,text,resolved,source",
+    [
+        ("pl", "Polski tekst", "pl", "explicit"),
+        ("ja", "日本語字幕", "ja", "explicit"),
+        ("auto", "Polski tekst", "auto", "unresolved"),
+        ("auto", "日本語の字幕です", "ja", "caption_script_hint"),
+        ("auto", "日本語字幕", "zh", "caption_script_hint"),
+    ],
+)
+def test_alignment_language_resolution_is_explicit_hint_or_unresolved(
+    tmp_path, language, text, resolved, source
+):
     normalized = _normalized_wav(tmp_path / "normalized.wav", duration_seconds=2)
-    result = align_caption_cues(normalized, (_cue("target", 100, 500, text),), {"stt_engine": "auto", "stt_language": language}, ctc_runner=lambda *_args: [])
+    result = align_caption_cues(
+        normalized,
+        (_cue("target", 100, 500, text),),
+        {"stt_engine": "auto", "stt_language": language},
+        ctc_runner=lambda *_args: [],
+    )
     assert result.resolved_language == resolved
     assert result.language_resolution["source"] == source
     assert result.language_resolution["is_detection_proof"] is False
@@ -438,20 +439,26 @@ def test_alignment_language_resolution_is_explicit_hint_or_unresolved(tmp_path, 
 
 @pytest.mark.parametrize("validator", [validate_cue_words])
 @pytest.mark.parametrize("representation", ["records", "objects", "mixed"])
-@pytest.mark.parametrize("text, surfaces", [
-    ("Hello world.", ("Hello", "world.")),
-    ("日本語です。", ("日本語です。",)),
-])
+@pytest.mark.parametrize(
+    "text, surfaces",
+    [
+        ("Hello world.", ("Hello", "world.")),
+        ("日本語です。", ("日本語です。",)),
+    ],
+)
 def test_qwen_validation_accepts_declared_media_words(validator, representation, text, surfaces):
     cue = _cue("qwen-admitted", 0, 1000, text)
     records = [
-        {"word": surface, "start": (100 + index * 400) / 1000,
-         "end": (400 + index * 400) / 1000}
+        {"word": surface, "start": (100 + index * 400) / 1000, "end": (400 + index * 400) / 1000}
         for index, surface in enumerate(surfaces)
     ]
     words = tuple(
-        MediaWord(record["word"], round(record["start"] * 1000),
-                  round(record["end"] * 1000), confidence=0.1)
+        MediaWord(
+            record["word"],
+            round(record["start"] * 1000),
+            round(record["end"] * 1000),
+            confidence=0.1,
+        )
         if representation == "objects" or (representation == "mixed" and index == 0)
         else dict(record)
         for index, record in enumerate(records)
@@ -468,18 +475,32 @@ def test_qwen_validation_accepts_declared_media_words(validator, representation,
 @pytest.mark.parametrize("sample_rate", [None, "invalid"])
 def test_missing_vad_rate_retains_controlled_error(sample_rate):
     with pytest.raises(CaptionAlignmentError, match="VAD sample rate is invalid"):
-        parse_vad_export({"crispasr_vad": {
-            "version": 1, "kind": "vad_segments", "sample_rate": sample_rate, "slices": [],
-        }}, duration_ms=1000)
+        parse_vad_export(
+            {
+                "crispasr_vad": {
+                    "version": 1,
+                    "kind": "vad_segments",
+                    "sample_rate": sample_rate,
+                    "slices": [],
+                }
+            },
+            duration_ms=1000,
+        )
 
 
-@pytest.mark.parametrize("word, reason", [
-    (MediaWord("Other", 100, 900), "wrong_surface"),
-    (MediaWord("Hello", 1200, 1300), "out_of_window"),
-])
+@pytest.mark.parametrize(
+    "word, reason",
+    [
+        (MediaWord("Other", 100, 900), "wrong_surface"),
+        (MediaWord("Hello", 1200, 1300), "out_of_window"),
+    ],
+)
 def test_qwen_media_word_conversion_retains_surface_and_window_guards(word, reason):
     updated, actual_reason, quality = validate_cue_words(
-        _cue("qwen-rejected", 0, 1000, "Hello"), (word,), padding_ms=0, qwen_units=True,
+        _cue("qwen-rejected", 0, 1000, "Hello"),
+        (word,),
+        padding_ms=0,
+        qwen_units=True,
     )
     assert actual_reason == reason
     assert quality == 0.0

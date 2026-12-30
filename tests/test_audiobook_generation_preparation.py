@@ -227,9 +227,7 @@ def test_preparing_narration_again_keeps_the_unchanged_blocks(case):
     with case.database.session() as unit:
         assert plan_blocks.block_by_id(unit, first_blocks[0].id).status == "completed"
         assert unit.scalar(
-            select(m.AudioTake.id).where(
-                m.AudioTake.generation_segment_id == first_blocks[0].id
-            )
+            select(m.AudioTake.id).where(m.AudioTake.generation_segment_id == first_blocks[0].id)
         )
 
 
@@ -237,9 +235,7 @@ def _stamp_blocks(case, blocks):
     """Give every block a completed take with a real artifact and file."""
     takes = {}
     with case.database.session() as unit:
-        snapshot, _ = case.services.workspace_settings.resolve_in_session(
-            unit, case.record.id
-        )
+        snapshot, _ = case.services.workspace_settings.resolve_in_session(unit, case.record.id)
         context = AudioIdentityContext(unit, snapshot)
         ownership = resolve_artifact_ownership(unit, session_id=case.record.id)
         for block in blocks:
@@ -322,9 +318,7 @@ def test_preparing_narration_again_with_another_pause_keeps_the_audio(case):
             threading.Event(),
         )
 
-    payload = case.services.workflows.resolve_stage(
-        case.record.id, "prepare_text"
-    ).payload
+    payload = case.services.workflows.resolve_stage(case.record.id, "prepare_text").payload
     first = run(payload, "first-pause.txt")
     first_blocks = _plan_blocks(case, first["generation_plan_revision_id"])
     assert len(first_blocks) == 3
@@ -337,28 +331,25 @@ def test_preparing_narration_again_with_another_pause_keeps_the_audio(case):
         audio["revision"],
         {"paragraph_silence_ms": 800},
     )
-    payload = case.services.workflows.resolve_stage(
-        case.record.id, "prepare_text"
-    ).payload
+    payload = case.services.workflows.resolve_stage(case.record.id, "prepare_text").payload
     second = run(payload, "second-pause.txt")
     second_blocks = _plan_blocks(case, second["generation_plan_revision_id"])
 
     assert second["generation_plan_revision_id"] != first["generation_plan_revision_id"]
     # Every block is new, because its stored pause changed.
-    assert {block.id for block in second_blocks}.isdisjoint(
-        {block.id for block in first_blocks}
-    )
+    assert {block.id for block in second_blocks}.isdisjoint({block.id for block in first_blocks})
     assert len(second_blocks) == len(first_blocks)
     assert second["audio_reuse"]["reused_audio_count"] == len(second_blocks)
     assert second["audio_reuse"]["new_audio_needed_count"] == 0
     with case.database.session() as unit:
         for old_block, new_block in zip(first_blocks, second_blocks, strict=True):
-            assert unit.get(m.GenerationSegment, (new_block.plan_revision_id, new_block.id)).status == "completed"
+            assert (
+                unit.get(m.GenerationSegment, (new_block.plan_revision_id, new_block.id)).status
+                == "completed"
+            )
             takes = list(
                 unit.scalars(
-                    select(m.AudioTake).where(
-                        m.AudioTake.generation_segment_id == new_block.id
-                    )
+                    select(m.AudioTake).where(m.AudioTake.generation_segment_id == new_block.id)
                 )
             )
             assert len(takes) == 1
@@ -420,9 +411,7 @@ def test_the_count_before_a_rerun_covers_the_audio_the_run_loses(case):
     assert count() == counted(3, 0, 0)
     # Another paragraph pause writes the blocks again with the words they had.
     current = case.settings.get(case.record.id, "audio")
-    case.settings.patch(
-        case.record.id, "audio", current["revision"], {"paragraph_silence_ms": 800}
-    )
+    case.settings.patch(case.record.id, "audio", current["revision"], {"paragraph_silence_ms": 800})
     assert count() == counted(3, 2, 2)
     # Voice-converted audio is lost as well, and is not taken over afterwards,
     # also when it replaced a plain take that is still there.
@@ -925,9 +914,7 @@ def test_a_mark_alone_does_not_count_as_a_review_of_the_plan(case):
     from pandrator.web.speech_plan_state import plan_has_edits
     from pandrator.web.workspace import GenerationService
 
-    generation = GenerationService(
-        case.database, case.jobs, case.services.workspace_settings
-    )
+    generation = GenerationService(case.database, case.jobs, case.services.workspace_settings)
     with case.database.session() as unit:
         segment = unit.scalar(
             select(m.GenerationSegment)

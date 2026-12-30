@@ -16,8 +16,12 @@ _PATH_TOKEN = re.compile(r"(?:[A-Za-z]:[\\/]|[/\\~])[^\s'\"]+")
 
 
 def extract_text_from_epub_with_left_out(
-    epub_path: str, remove_footnotes: bool = False, filter_citations: bool = True, *,
-    epub_table_mode: str = "headers", epub_image_mode: str = "descriptions",
+    epub_path: str,
+    remove_footnotes: bool = False,
+    filter_citations: bool = True,
+    *,
+    epub_table_mode: str = "headers",
+    epub_image_mode: str = "descriptions",
 ) -> tuple[str, list]:
     """Extract EPUB text together with the list of passages left out."""
     from .source_cleaning.deterministic import extract_epub_with_diagnostics
@@ -73,10 +77,7 @@ def convert_doc_to_text(
             f"Install it from {CALIBRE_URL} and try again."
         )
     except subprocess.TimeoutExpired:
-        return (
-            f"Calibre took more than 30 minutes to read {name}. "
-            "Try again with a smaller file."
-        )
+        return f"Calibre took more than 30 minutes to read {name}. Try again with a smaller file."
     except subprocess.CalledProcessError as error:
         detail = _converter_detail(error.stderr or error.stdout)
         if detail:

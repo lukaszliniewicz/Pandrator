@@ -267,8 +267,11 @@ def _response(envelope: dict[str, Any], mode: str = "standard") -> Any:
         "schema_version": envelope["schema_version"],
         "request_id": envelope["request_id"],
         "data": "structuredContent",
-        **{key: result[key] for key in ("run_id", "batch_id", "status", "manifest_hash")
-           if isinstance(result, dict) and key in result},
+        **{
+            key: result[key]
+            for key in ("run_id", "batch_id", "status", "manifest_hash")
+            if isinstance(result, dict) and key in result
+        },
     }
     return CallToolResult(
         content=[TextContent(type="text", text=json.dumps(summary, separators=(",", ":")))],
@@ -437,9 +440,17 @@ def build_server(runtime: McpRuntime):
     from .tools.voice_setup import register_voice_setup_tools
     from .tools.workspaces import register_workspace_tools
 
-    register_generation_operation_tools(server, runtime, _call_with_validated_input, _response,
-                                        read_only=read_only)
-    register_workspace_tools(server, runtime, _call_with_validated_input, _response, read_only=read_only, write_action=write_action)
+    register_generation_operation_tools(
+        server, runtime, _call_with_validated_input, _response, read_only=read_only
+    )
+    register_workspace_tools(
+        server,
+        runtime,
+        _call_with_validated_input,
+        _response,
+        read_only=read_only,
+        write_action=write_action,
+    )
     register_project_sharing_tools(
         server,
         runtime,
@@ -474,15 +485,34 @@ def build_server(runtime: McpRuntime):
         execute_action=execute_action,
         destructive_action=destructive_action,
     )
-    register_pronunciation_tools(server, runtime, _call_with_validated_input, _response,
-                                 read_only=read_only, revisioned_write_action=revisioned_write_action,
-                                 destructive_action=destructive_action)
-    register_performance_tools(server, runtime, _call_with_validated_input, _response,
-                               read_only=read_only, write_action=write_action)
-    register_speech_editor_tools(server, runtime, _call_with_validated_input, _response,
-                                read_only=read_only, write_action=write_action)
-    register_comparison_export_tools(server, runtime, _call_with_validated_input, _response,
-                                    execute_action=execute_action)
+    register_pronunciation_tools(
+        server,
+        runtime,
+        _call_with_validated_input,
+        _response,
+        read_only=read_only,
+        revisioned_write_action=revisioned_write_action,
+        destructive_action=destructive_action,
+    )
+    register_performance_tools(
+        server,
+        runtime,
+        _call_with_validated_input,
+        _response,
+        read_only=read_only,
+        write_action=write_action,
+    )
+    register_speech_editor_tools(
+        server,
+        runtime,
+        _call_with_validated_input,
+        _response,
+        read_only=read_only,
+        write_action=write_action,
+    )
+    register_comparison_export_tools(
+        server, runtime, _call_with_validated_input, _response, execute_action=execute_action
+    )
     register_generation_controls_tools(
         server,
         runtime,
@@ -491,12 +521,18 @@ def build_server(runtime: McpRuntime):
         write_action=write_action,
     )
     register_generation_recast_tools(
-        server, runtime, _call_with_validated_input,
-        read_only=read_only, write_action=write_action,
+        server,
+        runtime,
+        _call_with_validated_input,
+        read_only=read_only,
+        write_action=write_action,
     )
     register_audiobook_tools(
-        server, runtime, _call_with_validated_input,
-        read_only=read_only, write_action=revisioned_write_action,
+        server,
+        runtime,
+        _call_with_validated_input,
+        read_only=read_only,
+        write_action=revisioned_write_action,
     )
     register_voice_setup_tools(
         server,
@@ -506,8 +542,11 @@ def build_server(runtime: McpRuntime):
         write_action=revisioned_write_action,
     )
     register_session_branch_tools(
-        server, runtime, _call_with_validated_input,
-        read_only=read_only, write_action=revisioned_write_action,
+        server,
+        runtime,
+        _call_with_validated_input,
+        read_only=read_only,
+        write_action=revisioned_write_action,
         revisioned_write_action=revisioned_write_action,
     )
     register_session_purge_tools(
@@ -533,8 +572,9 @@ def build_server(runtime: McpRuntime):
         write_action=write_action,
     )
 
-    register_sound_tools(server, runtime, _call_with_validated_input,
-                         read_only=read_only, write_action=write_action)
+    register_sound_tools(
+        server, runtime, _call_with_validated_input, read_only=read_only, write_action=write_action
+    )
 
     @server.tool(
         name="pandrator_explain_system",
@@ -671,7 +711,9 @@ def build_server(runtime: McpRuntime):
         title="Inspect a Pandrator workflow",
         annotations=read_only,
     )
-    def workflow_get_tool(session_id: str, response_mode: Literal["standard", "structured"] = "standard") -> dict[str, Any]:
+    def workflow_get_tool(
+        session_id: str, response_mode: Literal["standard", "structured"] = "standard"
+    ) -> dict[str, Any]:
         """Inspect the stages, prerequisites, and selections for one session."""
 
         envelope = _call_with_input_factory(
@@ -681,32 +723,69 @@ def build_server(runtime: McpRuntime):
         )
         return _response(envelope, response_mode)
 
-    @server.tool(name="pandrator_get_workflow_inputs", title="Inspect exact workflow inputs", annotations=read_only)
+    @server.tool(
+        name="pandrator_get_workflow_inputs",
+        title="Inspect exact workflow inputs",
+        annotations=read_only,
+    )
     def workflow_inputs_get_tool(session_id: str) -> dict[str, Any]:
         """Read exact consumer inputs, revisions, hashes, and blocking reasons."""
-        return _call_with_validated_input(get_workflow_inputs, runtime, GetWorkflowInputsInput, {"session_id": session_id})
+        return _call_with_validated_input(
+            get_workflow_inputs, runtime, GetWorkflowInputsInput, {"session_id": session_id}
+        )
 
-    @server.tool(name="pandrator_select_workflow_input", title="Select an exact workflow input", annotations=write_action)
-    def workflow_input_select_tool(session_id: str, consumer: Literal["translation", "generation"], role: Literal["source", "correction", "translation", "prepared_text", "tts_optimized"], artifact_id: str,
-                                   expected_outcome_revision: Annotated[int, Field(ge=0)], expected_selection_revision: Annotated[int, Field(ge=0)], idempotency_key: IdempotencyKey,
-                                   expected_translation_settings_revision: Annotated[int | None, Field(ge=0)] = None,
-                                   expected_text_settings_revision: Annotated[int | None, Field(ge=0)] = None) -> dict[str, Any]:
-        """Atomically select an input role/version with current manifest revision fences."""
-        return _call_with_validated_input(select_workflow_input, runtime, SelectWorkflowInputInput,
-            {key: value for key, value in locals().items() if key in SelectWorkflowInputInput.model_fields})
-
-    @server.tool(name="pandrator_configure_speech_optimization", title="Configure speech optimization", annotations=write_action)
-    def speech_optimization_configure_tool(
-        session_id: str, mode: Literal["off", "document", "inline"],
+    @server.tool(
+        name="pandrator_select_workflow_input",
+        title="Select an exact workflow input",
+        annotations=write_action,
+    )
+    def workflow_input_select_tool(
+        session_id: str,
+        consumer: Literal["translation", "generation"],
+        role: Literal["source", "correction", "translation", "prepared_text", "tts_optimized"],
+        artifact_id: str,
         expected_outcome_revision: Annotated[int, Field(ge=0)],
-        expected_text_settings_revision: Annotated[int, Field(ge=0)], idempotency_key: IdempotencyKey,
+        expected_selection_revision: Annotated[int, Field(ge=0)],
+        idempotency_key: IdempotencyKey,
+        expected_translation_settings_revision: Annotated[int | None, Field(ge=0)] = None,
+        expected_text_settings_revision: Annotated[int | None, Field(ge=0)] = None,
+    ) -> dict[str, Any]:
+        """Atomically select an input role/version with current manifest revision fences."""
+        return _call_with_validated_input(
+            select_workflow_input,
+            runtime,
+            SelectWorkflowInputInput,
+            {
+                key: value
+                for key, value in locals().items()
+                if key in SelectWorkflowInputInput.model_fields
+            },
+        )
+
+    @server.tool(
+        name="pandrator_configure_speech_optimization",
+        title="Configure speech optimization",
+        annotations=write_action,
+    )
+    def speech_optimization_configure_tool(
+        session_id: str,
+        mode: Literal["off", "document", "inline"],
+        expected_outcome_revision: Annotated[int, Field(ge=0)],
+        expected_text_settings_revision: Annotated[int, Field(ge=0)],
+        idempotency_key: IdempotencyKey,
         annotation_mode: Literal["off", "dialogue", "speakers"] = "off",
         annotation_only: bool = False,
     ) -> dict[str, Any]:
         """Atomically configure authoritative speech flags and effective text settings."""
         return _call_with_validated_input(
-            configure_speech_optimization, runtime, ConfigureSpeechOptimizationInput,
-            {key: value for key, value in locals().items() if key in ConfigureSpeechOptimizationInput.model_fields},
+            configure_speech_optimization,
+            runtime,
+            ConfigureSpeechOptimizationInput,
+            {
+                key: value
+                for key, value in locals().items()
+                if key in ConfigureSpeechOptimizationInput.model_fields
+            },
         )
 
     register_dispatch_lifecycle_tools(
@@ -717,15 +796,31 @@ def build_server(runtime: McpRuntime):
         write_action=write_action,
     )
 
-    @server.tool(name="pandrator_get_subtitle_evidence_routes", title="Inspect available audio evidence engines", annotations=read_only)
-    def subtitle_evidence_routes_tool(language: Annotated[str | None, Field(min_length=2, max_length=40)] = None, include_languages: bool = False, session_id: Annotated[str | None, Field(min_length=1, max_length=80)] = None) -> dict[str, Any]:
+    @server.tool(
+        name="pandrator_get_subtitle_evidence_routes",
+        title="Inspect available audio evidence engines",
+        annotations=read_only,
+    )
+    def subtitle_evidence_routes_tool(
+        language: Annotated[str | None, Field(min_length=2, max_length=40)] = None,
+        include_languages: bool = False,
+        session_id: Annotated[str | None, Field(min_length=1, max_length=80)] = None,
+    ) -> dict[str, Any]:
         """Inspect evidence engines; pass session_id for project workspace readiness and authorized audio models.
 
         Without session_id, collaboration mode returns static engine descriptions.
         Language arrays are opt-in.
         """
-        return _call_with_validated_input(get_subtitle_evidence_routes, runtime, GetSubtitleEvidenceRoutesInput,
-            {"language": language, "include_languages": include_languages, "session_id": session_id})
+        return _call_with_validated_input(
+            get_subtitle_evidence_routes,
+            runtime,
+            GetSubtitleEvidenceRoutesInput,
+            {
+                "language": language,
+                "include_languages": include_languages,
+                "session_id": session_id,
+            },
+        )
 
     register_media_edit_tools(
         server,
@@ -738,12 +833,18 @@ def build_server(runtime: McpRuntime):
     )
 
     register_subtitle_passage_tools(
-        server, runtime, _call_with_validated_input,
-        read_only=read_only, write_action=write_action,
+        server,
+        runtime,
+        _call_with_validated_input,
+        read_only=read_only,
+        write_action=write_action,
     )
     register_source_left_out_tools(
-        server, runtime, _call_with_validated_input,
-        read_only=read_only, write_action=write_action,
+        server,
+        runtime,
+        _call_with_validated_input,
+        read_only=read_only,
+        write_action=write_action,
     )
 
     @server.tool(
@@ -848,9 +949,7 @@ def build_server(runtime: McpRuntime):
             for item in cues:
                 unknown = sorted(set(item) - set(CuePatchInput.model_fields))
                 if unknown:
-                    ignored.append(
-                        {"ordinal": item.get("ordinal"), "fields": unknown}
-                    )
+                    ignored.append({"ordinal": item.get("ordinal"), "fields": unknown})
                 parsed_cues.append(
                     CuePatchInput.model_validate(
                         {
@@ -1006,10 +1105,14 @@ def build_server(runtime: McpRuntime):
         idempotency_key: IdempotencyKey,
         filename: Annotated[str, Field(min_length=1, max_length=255)] = "inline.txt",
         role: Literal["primary", "reference", "transcript", "media"] = "primary",
-        workspace_id: Annotated[str | None, Field(
-            min_length=1, max_length=80,
-            description="Source library workspace, matching the target project. Omit for a personal project.",
-        )] = None,
+        workspace_id: Annotated[
+            str | None,
+            Field(
+                min_length=1,
+                max_length=80,
+                description="Source library workspace, matching the target project. Omit for a personal project.",
+            ),
+        ] = None,
     ) -> dict[str, Any]:
         """Create text in the personal or selected team source library and attach it once."""
 
@@ -1039,10 +1142,14 @@ def build_server(runtime: McpRuntime):
         expected_session_revision: Annotated[int, Field(ge=1)],
         idempotency_key: IdempotencyKey,
         role: Literal["primary", "reference", "transcript", "media"] = "primary",
-        workspace_id: Annotated[str | None, Field(
-            min_length=1, max_length=80,
-            description="Source library workspace, matching the target project. Omit for a personal project.",
-        )] = None,
+        workspace_id: Annotated[
+            str | None,
+            Field(
+                min_length=1,
+                max_length=80,
+                description="Source library workspace, matching the target project. Omit for a personal project.",
+            ),
+        ] = None,
     ) -> dict[str, Any]:
         """Import a book file, document, audio or video from an approved local folder to the personal or selected team library and attach it once."""
 
@@ -1118,15 +1225,27 @@ def build_server(runtime: McpRuntime):
     ) -> dict[str, Any]:
         """Queue independent, bounded re-transcriptions for one exact cue."""
 
-        return _call_with_validated_input(request_subtitle_evidence, runtime, RequestSubtitleEvidenceInput,
-            {key: value for key, value in locals().items() if key in RequestSubtitleEvidenceInput.model_fields and value is not None})
+        return _call_with_validated_input(
+            request_subtitle_evidence,
+            runtime,
+            RequestSubtitleEvidenceInput,
+            {
+                key: value
+                for key, value in locals().items()
+                if key in RequestSubtitleEvidenceInput.model_fields and value is not None
+            },
+        )
 
     @server.tool(
         name="pandrator_get_subtitle_evidence",
         title="Inspect subtitle audio evidence",
         annotations=read_only,
     )
-    def subtitle_evidence_get_tool(evidence_id: str, response_mode: Literal["standard", "structured"] = "standard", detail: Literal["summary", "full"] = "summary") -> dict[str, Any]:
+    def subtitle_evidence_get_tool(
+        evidence_id: str,
+        response_mode: Literal["standard", "structured"] = "standard",
+        detail: Literal["summary", "full"] = "summary",
+    ) -> dict[str, Any]:
         """Read candidate transcripts, provenance, timing, and cost status."""
 
         envelope = _call_with_input_factory(
@@ -1275,7 +1394,9 @@ def build_server(runtime: McpRuntime):
         ] = None,
         rerun_stages: Annotated[
             list[str] | None,
-            Field(description="Prerequisite stages to run again even if their results are current."),
+            Field(
+                description="Prerequisite stages to run again even if their results are current."
+            ),
         ] = None,
         view: Literal["summary", "full"] = "summary",
         response_mode: Literal["standard", "structured"] = "standard",
@@ -1348,9 +1469,14 @@ def build_server(runtime: McpRuntime):
 
         values = {**locals(), "passive_stages": passive_stages, "final_stage": final_stage}
         envelope = _call_with_validated_input(
-            plan_orchestrated_workflow, runtime, PlanOrchestratedWorkflowInput,
-            {key: value for key, value in values.items()
-             if key in PlanOrchestratedWorkflowInput.model_fields and value is not None},
+            plan_orchestrated_workflow,
+            runtime,
+            PlanOrchestratedWorkflowInput,
+            {
+                key: value
+                for key, value in values.items()
+                if key in PlanOrchestratedWorkflowInput.model_fields and value is not None
+            },
         )
         return _response(envelope, response_mode)
 
@@ -1512,7 +1638,9 @@ def build_server(runtime: McpRuntime):
         return _call_with_input_factory(
             provider_status,
             runtime,
-            lambda: ProviderStatusInput(include_disabled=include_disabled, workspace_id=workspace_id),
+            lambda: ProviderStatusInput(
+                include_disabled=include_disabled, workspace_id=workspace_id
+            ),
         )
 
     @server.tool(
@@ -1691,7 +1819,9 @@ def build_server(runtime: McpRuntime):
         limit: Annotated[int, Field(ge=1, le=200)] = 30,
         cursor: Annotated[str | None, Field(max_length=1024)] = None,
         view: Literal["full", "compact"] = "compact",
-        fields: Annotated[list[VoiceCatalogField] | None, Field(min_length=1, max_length=20)] = None,
+        fields: Annotated[
+            list[VoiceCatalogField] | None, Field(min_length=1, max_length=20)
+        ] = None,
         response_mode: Literal["standard", "structured"] = "standard",
     ) -> dict[str, Any]:
         """Inspect the normalized voice catalog with bounded filters and cursors.
@@ -1733,18 +1863,46 @@ def build_server(runtime: McpRuntime):
         return _response(envelope, response_mode)
 
     register_generation_plan_tools(
-        server, runtime, _call, _call_with_validated_input,
-        read_only=read_only, write_action=write_action, response=_response,
+        server,
+        runtime,
+        _call,
+        _call_with_validated_input,
+        read_only=read_only,
+        write_action=write_action,
+        response=_response,
     )
 
-    @server.tool(name="pandrator_adopt_subtitle_source", title="Adopt an existing managed subtitle source", annotations=write_action)
-    def adopt_subtitle_source_tool(session_id: str, source_asset_id: str, idempotency_key: IdempotencyKey, expected_revision: int | None = None) -> dict[str, Any]:
+    @server.tool(
+        name="pandrator_adopt_subtitle_source",
+        title="Adopt an existing managed subtitle source",
+        annotations=write_action,
+    )
+    def adopt_subtitle_source_tool(
+        session_id: str,
+        source_asset_id: str,
+        idempotency_key: IdempotencyKey,
+        expected_revision: int | None = None,
+    ) -> dict[str, Any]:
         """Materialize a timed subtitle revision from an attached primary SRT/VTT, without another upload. Identical content is reused; reviewed derivatives are preserved."""
-        return _call_with_validated_input(adopt_subtitle_source, runtime, AdoptSubtitleSourceInput, {key: value for key, value in locals().items() if key in AdoptSubtitleSourceInput.model_fields})
+        return _call_with_validated_input(
+            adopt_subtitle_source,
+            runtime,
+            AdoptSubtitleSourceInput,
+            {
+                key: value
+                for key, value in locals().items()
+                if key in AdoptSubtitleSourceInput.model_fields
+            },
+        )
 
     register_generation_execution_tools(
-        server, runtime, _call, _call_with_validated_input,
-        write_action=write_action, execute_action=execute_action, response=_response,
+        server,
+        runtime,
+        _call,
+        _call_with_validated_input,
+        write_action=write_action,
+        execute_action=execute_action,
+        response=_response,
     )
 
     @server.tool(
@@ -1954,9 +2112,7 @@ def build_server(runtime: McpRuntime):
             ),
         )
 
-    register_resources(
-        server, runtime, _resource_call, _resource_call_with_input_factory
-    )
+    register_resources(server, runtime, _resource_call, _resource_call_with_input_factory)
     register_prompts(server)
 
     # The MCP library derives a tool's schema from its flat Python signature and has

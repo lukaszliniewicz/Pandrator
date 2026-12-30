@@ -23,9 +23,7 @@ class TestShardError(ValueError):
 
 
 def discover_test_files(root: Path = REPO_ROOT) -> list[str]:
-    return sorted(
-        path.relative_to(root).as_posix() for path in (root / "tests").glob("test_*.py")
-    )
+    return sorted(path.relative_to(root).as_posix() for path in (root / "tests").glob("test_*.py"))
 
 
 def recorded_seconds() -> dict[str, float]:
@@ -67,8 +65,14 @@ def pytest_command(files: Sequence[str], junitxml: Path | None = None) -> list[s
     # longest first; pytest-xdist would sort them by their number of tests, and a long
     # file with few tests would keep one worker busy after the others have finished.
     command = [
-        sys.executable, "-m", "pytest", "-q", "-n", str(WORKERS),
-        "--dist=loadfile", "--no-loadscope-reorder",
+        sys.executable,
+        "-m",
+        "pytest",
+        "-q",
+        "-n",
+        str(WORKERS),
+        "--dist=loadfile",
+        "--no-loadscope-reorder",
     ]
     if junitxml is not None:
         command.extend(("--junitxml", str(junitxml)))
@@ -97,9 +101,7 @@ def record(results: Path) -> dict[str, dict[str, int]]:
             seconds[system][path] += float(case.get("time") or 0)
     return {
         system: {
-            path: round(total)
-            for path, total in sorted(times.items())
-            if total >= SHORT_SECONDS
+            path: round(total) for path, total in sorted(times.items()) if total >= SHORT_SECONDS
         }
         for system, times in seconds.items()
     }

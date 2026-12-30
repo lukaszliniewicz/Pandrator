@@ -252,9 +252,7 @@ def _parse_input(handle, file_size: int, check_cancelled: Callable[[], None]) ->
             raise ValueError("GGUF embedded resource offsets must start at zero.")
         if any(
             left > right
-            for left, right in zip(
-                resource_offsets[:-1], resource_offsets[1:], strict=True
-            )
+            for left, right in zip(resource_offsets[:-1], resource_offsets[1:], strict=True)
         ):
             raise ValueError("GGUF embedded resource offsets must be monotone.")
         if resource_offsets[-1] != resource_data_size:
@@ -378,7 +376,13 @@ def _rename_without_replace(source: Path, destination: Path) -> None:
         except (AttributeError, OSError):
             renameat2 = None
         if renameat2 is not None:
-            renameat2.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
+            renameat2.argtypes = [
+                ctypes.c_int,
+                ctypes.c_char_p,
+                ctypes.c_int,
+                ctypes.c_char_p,
+                ctypes.c_uint,
+            ]
             renameat2.restype = ctypes.c_int
             result = renameat2(
                 -100,
@@ -425,7 +429,9 @@ def embed_gguf_files(
             raise ValueError("GGUF source and destination must not be the same file or hard link.")
         raise FileExistsError(destination_path)
     if not destination_path.parent.is_dir():
-        raise FileNotFoundError(f"GGUF destination directory does not exist: {destination_path.parent}")
+        raise FileNotFoundError(
+            f"GGUF destination directory does not exist: {destination_path.parent}"
+        )
     try:
         if destination_path.resolve(strict=False) == source_path:
             raise ValueError("GGUF source and destination must be different files.")
@@ -477,12 +483,8 @@ def embed_gguf_files(
                 offsets.append(total_resource_bytes)
             final_offsets = tuple(offsets)
 
-            has_resource_arrays = any(
-                entry.key in _RESOURCE_KEYS for entry in layout.entries
-            )
-            new_metadata_count = layout.metadata_count + (
-                0 if has_resource_arrays else 3
-            )
+            has_resource_arrays = any(entry.key in _RESOURCE_KEYS for entry in layout.entries)
+            new_metadata_count = layout.metadata_count + (0 if has_resource_arrays else 3)
             if new_metadata_count > 0xFFFFFFFFFFFFFFFF:
                 raise ValueError("GGUF metadata count exceeds the supported range.")
 
@@ -582,9 +584,7 @@ def embed_gguf_files(
                                 output_handle.write(chunk)
                                 remaining -= len(chunk)
                             if resource_handle.read(1):
-                                raise ValueError(
-                                    f"Embedded resource {name!r} grew during copying."
-                                )
+                                raise ValueError(f"Embedded resource {name!r} grew during copying.")
 
                 _copy_range(
                     source_handle,

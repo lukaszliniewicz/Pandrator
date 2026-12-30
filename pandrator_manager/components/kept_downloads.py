@@ -53,9 +53,7 @@ def _verified(slot: Path, package: AudioCppModelPackage) -> bool:
     """Whether the package's receipt says its files were checked in this slot."""
 
     try:
-        receipt = json.loads(
-            package.marker_path(slot / "models").read_text(encoding="utf-8")
-        )
+        receipt = json.loads(package.marker_path(slot / "models").read_text(encoding="utf-8"))
         provenance = receipt["provenance"]
         return provenance["digest_verified"] is True and provenance["sha256"] == dict(
             zip(package.files, package.sha256, strict=True)
@@ -82,9 +80,7 @@ def _holds(
     )
 
 
-def keep_packages(
-    layout: WorkspaceLayout, slot: Path, *, digest: Callable[[Path], str]
-) -> None:
+def keep_packages(layout: WorkspaceLayout, slot: Path, *, digest: Callable[[Path], str]) -> None:
     """Move the verified packages out of a slot that is about to go.
 
     Keeping is a convenience: nothing here may turn one failure into another.
@@ -97,11 +93,7 @@ def keep_packages(
             if not _verified(slot, package) or not _complete(slot, package):
                 continue
             sources = tuple(package.required_paths(slot / "models"))
-            if (
-                active is not None
-                and active != slot
-                and _holds(active, package, sources, digest)
-            ):
+            if active is not None and active != slot and _holds(active, package, sources, digest):
                 continue
         except OSError:
             logging.warning("Could not check the download of %s", package.id, exc_info=True)
@@ -137,9 +129,7 @@ def tidy(layout: WorkspaceLayout, *, installed: bool) -> None:
     for slot in slots:
         try:
             package = MODEL_PACKAGES.get(slot.name)
-            used = (
-                active is not None and package is not None and _complete(active, package)
-            )
+            used = active is not None and package is not None and _complete(active, package)
             newest = max(
                 (path.stat().st_mtime for path in slot.rglob("*") if path.is_file()),
                 default=0.0,

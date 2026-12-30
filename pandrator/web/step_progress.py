@@ -12,9 +12,7 @@ Progress = Callable[[float, str | None], None]
 class StepProgress:
     """Forward step names to a job without ever moving the bar backwards."""
 
-    def __init__(
-        self, progress: Progress, *, value: float = 0.0, step: float = 0.0005
-    ) -> None:
+    def __init__(self, progress: Progress, *, value: float = 0.0, step: float = 0.0005) -> None:
         self._progress = progress
         self._value = max(0.0, min(1.0, float(value)))
         self._step = step

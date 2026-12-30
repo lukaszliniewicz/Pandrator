@@ -47,9 +47,13 @@ def _srt(texts: list[str]) -> str:
 
 def _project(app) -> str:
     with execution_actor_scope(HostActor("pandrator-cli")):
-        return app.extension["services"].sessions.create(
-            "Film", workflow_kind="subtitles", source_language="en", target_language="de"
-        ).id
+        return (
+            app.extension["services"]
+            .sessions.create(
+                "Film", workflow_kind="subtitles", source_language="en", target_language="de"
+            )
+            .id
+        )
 
 
 class _Film:
@@ -63,10 +67,16 @@ class _Film:
         return f"film:{self.keys:06d}"
 
     def load(self, texts: list[str], stage: str = "transcription", revision: int = 0) -> Any:
-        return tools.import_subtitles(self.runtime, ImportSubtitlesInput(
-            session_id=self.session_id, stage=stage, expected_revision=revision,
-            srt_content=_srt(texts), idempotency_key=self.key(),
-        ))
+        return tools.import_subtitles(
+            self.runtime,
+            ImportSubtitlesInput(
+                session_id=self.session_id,
+                stage=stage,
+                expected_revision=revision,
+                srt_content=_srt(texts),
+                idempotency_key=self.key(),
+            ),
+        )
 
     def preview(self, **more: Any) -> dict[str, Any]:
         return tools.preview_subtitles(
@@ -75,17 +85,28 @@ class _Film:
 
     def replace(self, search: str, replacement: str, **more: Any) -> Any:
         values = {
-            "session_id": self.session_id, "stage": "transcription", "expected_revision": 1,
-            "search_text": search, "replacement_text": replacement, "dry_run": True,
-            "idempotency_key": self.key(), **more,
+            "session_id": self.session_id,
+            "stage": "transcription",
+            "expected_revision": 1,
+            "search_text": search,
+            "replacement_text": replacement,
+            "dry_run": True,
+            "idempotency_key": self.key(),
+            **more,
         }
         return tools.replace_subtitle_text(self.runtime, ReplaceSubtitleTextInput(**values))
 
     def patch(self, cues: list[dict[str, Any]], revision: int = 1, **more: Any) -> Any:
-        return tools.patch_subtitle_cues(self.runtime, PatchSubtitleCuesInput(
-            session_id=self.session_id, stage=more.pop("stage", "transcription"),
-            expected_revision=revision, cues=cues, idempotency_key=more.pop("key", self.key()),
-        ))
+        return tools.patch_subtitle_cues(
+            self.runtime,
+            PatchSubtitleCuesInput(
+                session_id=self.session_id,
+                stage=more.pop("stage", "transcription"),
+                expected_revision=revision,
+                cues=cues,
+                idempotency_key=more.pop("key", self.key()),
+            ),
+        )
 
 
 def test_three_long_stages_are_previewed_replaced_and_patched(cut_off, capsys) -> None:
@@ -106,7 +127,10 @@ def test_three_long_stages_are_previewed_replaced_and_patched(cut_off, capsys) -
         measured[name] = (size, round(time.perf_counter() - started, 2))
     review = cut_off.extension["services"].subtitle_review
     with execution_actor_scope(HostActor("pandrator-cli")):
-        for name, options in (("server before", {}), ("server after", {"stage": "correction", "rows": False})):
+        for name, options in (
+            ("server before", {}),
+            ("server after", {"stage": "correction", "rows": False}),
+        ):
             started = time.perf_counter()
             body = review.documents(film.session_id, **options)
             measured[name] = (
@@ -144,7 +168,8 @@ def test_only_the_asked_stage_is_read(cut_off, monkeypatch) -> None:
     read: list[str] = []
     original = type(review)._payload
     monkeypatch.setattr(
-        type(review), "_payload",
+        type(review),
+        "_payload",
         staticmethod(lambda segment: read.append(segment.text) or original(segment)),
     )
     client = cut_off.runtime.application
@@ -153,7 +178,9 @@ def test_only_the_asked_stage_is_read(cut_off, monkeypatch) -> None:
     assert payload["available_stages"] == ["transcription", "correction"]
     whole = client.get_subtitles(film.session_id)
     assert list(whole) == ["rows", "session_id", "stages"] or list(whole) == [
-        "session_id", "stages", "rows"
+        "session_id",
+        "stages",
+        "rows",
     ]
     assert set(whole["stages"]) == {"transcription", "correction"}
     with pytest.raises(PandratorMcpError, match="transcription, correction, translation"):
@@ -175,10 +202,16 @@ def test_a_missing_stage_is_refused_and_a_range_is_paged(cut_off) -> None:
 
 def test_plain_text_is_found_and_written_as_typed(cut_off) -> None:
     film = _Film(cut_off)
-    film.load([
-        "A third Dr. Who book.", "He writes C++ daily.", "これは東京の地図です。",
-        "Save it to the folder.", "Break here.", "Drama and concatenate.",
-    ])
+    film.load(
+        [
+            "A third Dr. Who book.",
+            "He writes C++ daily.",
+            "これは東京の地図です。",
+            "Save it to the folder.",
+            "Break here.",
+            "Drama and concatenate.",
+        ]
+    )
 
     def changed(search: str, replacement: str, **more: Any) -> list[str]:
         outcome = film.replace(search, replacement, **more)
@@ -214,22 +247,31 @@ def test_the_same_call_again_says_it_may_have_been_applied(cut_off) -> None:
 def test_a_file_replaces_an_edited_document_and_the_old_one_stays(cut_off) -> None:
     film = _Film(cut_off)
     film.load(["Welcome.", "We begin."])
-    film.patch(
-        [{"ordinal": 1, "text": "Welcome, all.", "speaker": "Ann"}], 1
-    )
+    film.patch([{"ordinal": 1, "text": "Welcome, all.", "speaker": "Ann"}], 1)
     # A doubt and its note, as the pages save them.
     client = cut_off.runtime.application
     marked = client.get_subtitles(film.session_id, stage="transcription")
     source = client.get_subtitle_catalog(film.session_id)["items"][0]
     rows = marked["stages"]["transcription"]["segments"]
     client.save_subtitle_review(
-        film.session_id, "transcription", expected_revision=2,
-        source_artifact_id=source["artifact_id"], idempotency_key="film:doubt:0001",
+        film.session_id,
+        "transcription",
+        expected_revision=2,
+        source_artifact_id=source["artifact_id"],
+        idempotency_key="film:doubt:0001",
         segments=[
-            {"id": row["id"], "start_ms": row["start_ms"], "end_ms": row["end_ms"],
-             "text": row["text"], "speaker": row["speaker"],
-             **({"review_state": "uncertain", "review_note": "Check the name."}
-                if row is rows[0] else {})}
+            {
+                "id": row["id"],
+                "start_ms": row["start_ms"],
+                "end_ms": row["end_ms"],
+                "text": row["text"],
+                "speaker": row["speaker"],
+                **(
+                    {"review_state": "uncertain", "review_note": "Check the name."}
+                    if row is rows[0]
+                    else {}
+                ),
+            }
             for row in rows
         ],
     )
@@ -249,17 +291,23 @@ def test_a_file_replaces_an_edited_document_and_the_old_one_stays(cut_off) -> No
     # The new document takes edits as a first import does, and a translation
     # can be made from it.
     edited = film.patch([{"ordinal": 2, "text": "One moment."}], 4)
-    redone = tools.import_subtitles(film.runtime, ImportSubtitlesInput(
-        session_id=film.session_id, stage="translation", expected_revision=1,
-        srt_content=_srt(["Willkommen.", "Einen Moment.", "Wir beginnen."]),
-        translation_of_artifact_id=edited.result["artifact_id"],
-        idempotency_key="film:translation:0002",
-    ))
+    redone = tools.import_subtitles(
+        film.runtime,
+        ImportSubtitlesInput(
+            session_id=film.session_id,
+            stage="translation",
+            expected_revision=1,
+            srt_content=_srt(["Willkommen.", "Einen Moment.", "Wir beginnen."]),
+            translation_of_artifact_id=edited.result["artifact_id"],
+            idempotency_key="film:translation:0002",
+        ),
+    )
     assert redone.result["revision"] == 2
 
     catalog = client.get_subtitle_catalog(film.session_id)["items"]
     earlier = next(
-        item for item in catalog
+        item
+        for item in catalog
         if item["stage"] == "transcription" and item["revision"] == old["revision"]
     )
     kept = client.review_subtitles(film.session_id, artifact_ids=[earlier["artifact_id"]])
@@ -269,20 +317,31 @@ def test_a_file_replaces_an_edited_document_and_the_old_one_stays(cut_off) -> No
         async with Client(
             build_server(cut_off.runtime), mode="auto", raise_exceptions=False
         ) as mcp:
-            _failed, manifest = _parse(await mcp.call_tool(
-                "pandrator_get_workflow_inputs", {"session_id": film.session_id}
-            ), "pandrator_get_workflow_inputs")
+            _failed, manifest = _parse(
+                await mcp.call_tool(
+                    "pandrator_get_workflow_inputs", {"session_id": film.session_id}
+                ),
+                "pandrator_get_workflow_inputs",
+            )
             consumer = manifest["result"]["consumers"]["translation"]
-            failed, chosen = _parse(await mcp.call_tool("pandrator_select_workflow_input", {
-                "session_id": film.session_id, "consumer": "translation", "role": "source",
-                "artifact_id": earlier["artifact_id"],
-                "expected_outcome_revision": manifest["result"]["outcome_revision"],
-                "expected_selection_revision": consumer["producer_selection_revision"],
-                "expected_translation_settings_revision": manifest["result"][
-                    "translation_settings_revision"
-                ],
-                "idempotency_key": "film:choose:0001",
-            }), "pandrator_select_workflow_input")
+            failed, chosen = _parse(
+                await mcp.call_tool(
+                    "pandrator_select_workflow_input",
+                    {
+                        "session_id": film.session_id,
+                        "consumer": "translation",
+                        "role": "source",
+                        "artifact_id": earlier["artifact_id"],
+                        "expected_outcome_revision": manifest["result"]["outcome_revision"],
+                        "expected_selection_revision": consumer["producer_selection_revision"],
+                        "expected_translation_settings_revision": manifest["result"][
+                            "translation_settings_revision"
+                        ],
+                        "idempotency_key": "film:choose:0001",
+                    },
+                ),
+                "pandrator_select_workflow_input",
+            )
             assert not failed, (chosen, manifest)
 
     asyncio.run(choose())
@@ -293,18 +352,19 @@ def test_an_older_app_that_answers_with_everything_still_works() -> None:
 
     class Older:
         def get_subtitles(self, _session_id, **_ignored):
-            return {"stages": {
-                "transcription": {"revision": 1, "segments": segments},
-                "correction": {"revision": 2, "segments": segments},
-            }, "rows": []}
+            return {
+                "stages": {
+                    "transcription": {"revision": 1, "segments": segments},
+                    "correction": {"revision": 2, "segments": segments},
+                },
+                "rows": [],
+            }
 
     runtime = SimpleNamespace(require_application=lambda: Older())
     shown = tools.preview_subtitles(runtime, PreviewSubtitlesInput(session_id="s"))
     assert shown["stage"] == "correction" and shown["revision"] == 2
     with pytest.raises(PandratorMcpError, match="transcription, correction"):
-        tools.preview_subtitles(
-            runtime, PreviewSubtitlesInput(session_id="s", stage="translation")
-        )
+        tools.preview_subtitles(runtime, PreviewSubtitlesInput(session_id="s", stage="translation"))
 
 
 def test_an_import_still_reaches_an_app_that_does_not_know_the_new_field(
@@ -337,17 +397,20 @@ def test_an_import_still_reaches_an_app_that_does_not_know_the_new_field(
     assert imported.result["revision"] == 2 and sent == [True, False]
 
 
-@pytest.mark.parametrize(("term", "text", "found"), [
-    ("_", "foo_bar", 0),
-    ("_", "a _ b", 1),
-    ("foo", "foo_bar and foo", 1),
-    ("foo_bar", "foo_bar, foo_bars, a_foo_bar", 1),
-    ("Dr.", "Dr. Who, MrDr. Who", 1),
-    ("C++", "C++ and ABC++", 1),
-    ("café", "café, cafés, décafé", 1),
-    ("cafe", "cafe\u0301 is one word", 0),
-    ("cafe\u0301", "cafe\u0301 and cafe\u0301s", 1),
-])
+@pytest.mark.parametrize(
+    ("term", "text", "found"),
+    [
+        ("_", "foo_bar", 0),
+        ("_", "a _ b", 1),
+        ("foo", "foo_bar and foo", 1),
+        ("foo_bar", "foo_bar, foo_bars, a_foo_bar", 1),
+        ("Dr.", "Dr. Who, MrDr. Who", 1),
+        ("C++", "C++ and ABC++", 1),
+        ("café", "café, cafés, décafé", 1),
+        ("cafe", "cafe\u0301 is one word", 0),
+        ("cafe\u0301", "cafe\u0301 and cafe\u0301s", 1),
+    ],
+)
 def test_a_whole_word_ends_where_a_word_ends(term, text, found) -> None:
     pattern, unspaced = _word_pattern(term, match_case=True, whole_word=True)
     assert (len(pattern.findall(text)), unspaced) == (found, False)

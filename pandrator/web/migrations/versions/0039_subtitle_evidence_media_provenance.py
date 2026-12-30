@@ -13,8 +13,7 @@ depends_on = None
 
 def _indexes(connection: sa.Connection) -> set[str]:
     return {
-        str(item.get("name"))
-        for item in sa.inspect(connection).get_indexes("subtitle_evidence")
+        str(item.get("name")) for item in sa.inspect(connection).get_indexes("subtitle_evidence")
     }
 
 
@@ -29,9 +28,7 @@ def upgrade() -> None:
         # primary source may already have changed. Keep those rows nullable so
         # the worker fails closed instead of silently inspecting current media.
         with op.batch_alter_table("subtitle_evidence") as batch:
-            batch.add_column(
-                sa.Column("source_media_artifact_id", sa.String(length=36))
-            )
+            batch.add_column(sa.Column("source_media_artifact_id", sa.String(length=36)))
             batch.create_foreign_key(
                 "fk_subtitle_evidence_source_media_artifact_id_artifacts",
                 "artifacts",

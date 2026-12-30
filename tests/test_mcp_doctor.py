@@ -70,9 +70,7 @@ class DoctorTests(unittest.TestCase):
                                 "openapi": "3.1.0",
                                 "info": {"version": "1.0.0"},
                                 "paths": {
-                                    f"/contract/{index}": {
-                                        "get": {"operationId": operation}
-                                    }
+                                    f"/contract/{index}": {"get": {"operationId": operation}}
                                     for index, operation in enumerate(operations)
                                 },
                             }

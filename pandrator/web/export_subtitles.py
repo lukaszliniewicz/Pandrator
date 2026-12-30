@@ -27,8 +27,11 @@ def captions_exact(item: Any) -> bool:
 
 
 def subtitle_profile(
-    settings: dict[str, Any], provenance: dict[str, Any] | None,
-    *, language: str = "", language_origin: str = "unknown/historical_snapshot",
+    settings: dict[str, Any],
+    provenance: dict[str, Any] | None,
+    *,
+    language: str = "",
+    language_origin: str = "unknown/historical_snapshot",
     text: str = "",
 ) -> dict[str, Any]:
     """Describe the finalizer's effective, possibly clamped limits."""
@@ -39,7 +42,9 @@ def subtitle_profile(
     fields = (provenance or {}).get("fields") or {}
     limits = asdict(config)
     limits.pop("language")
-    automatic = settings.get("subtitle_language_defaults", settings.get("language_defaults")) is True
+    automatic = (
+        settings.get("subtitle_language_defaults", settings.get("language_defaults")) is True
+    )
     mapped: dict[str, Any] = {}
     for key, effective in limits.items():
         section_key = "max_cps" if key == "max_chars_per_second" else key
@@ -59,11 +64,17 @@ def subtitle_profile(
     if _effective_subtitle_language(language) == "und":
         language_origin = (
             "run_language"
-            if not language and _effective_subtitle_language(
-                settings.get("subtitle_language"), settings.get("target_language"),
-                settings.get("language"), settings.get("stt_language"),
-            ) != "und"
-            else "text_inference" if text else "text_inference_pending"
+            if not language
+            and _effective_subtitle_language(
+                settings.get("subtitle_language"),
+                settings.get("target_language"),
+                settings.get("language"),
+                settings.get("stt_language"),
+            )
+            != "und"
+            else "text_inference"
+            if text
+            else "text_inference_pending"
         )
     warning = None
     if config.language.split("-")[0] in {"ja", "zh", "ko"} and not automatic:
@@ -79,8 +90,12 @@ def subtitle_profile(
         "language_origin": language_origin,
         "language_defaults": {
             "effective": automatic,
-            "supplied": settings.get("subtitle_language_defaults", settings.get("language_defaults")),
-            "origin": fields.get("language_defaults", {}).get("origin", "unknown/historical_snapshot"),
+            "supplied": settings.get(
+                "subtitle_language_defaults", settings.get("language_defaults")
+            ),
+            "origin": fields.get("language_defaults", {}).get(
+                "origin", "unknown/historical_snapshot"
+            ),
             "causes": fields.get("language_defaults", {}).get("causes", []),
         },
         "limits": mapped,
@@ -89,15 +104,21 @@ def subtitle_profile(
 
 
 def subtitle_export_diagnostics(
-    source: str, finalized: str, settings: dict[str, Any],
-    provenance: dict[str, Any] | None, *, language: str,
+    source: str,
+    finalized: str,
+    settings: dict[str, Any],
+    provenance: dict[str, Any] | None,
+    *,
+    language: str,
     language_origin: str,
     clamp_report: Mapping[str, int] | None = None,
 ) -> dict[str, Any]:
     effective = {**settings, "subtitle_language": language}
     report = dict(clamp_report or {})
     return {
-        "profile": subtitle_profile(effective, provenance, language=language, language_origin=language_origin, text=source),
+        "profile": subtitle_profile(
+            effective, provenance, language=language, language_origin=language_origin, text=source
+        ),
         "input": diagnose_srt_content(source, effective),
         "final": diagnose_srt_content(finalized, effective),
         "text_integrity": subtitle_text_integrity(source, finalized),
@@ -108,15 +129,21 @@ def subtitle_export_diagnostics(
 
 
 def subtitle_file_diagnostics(
-    source: Path, finalized: Path, settings: dict[str, Any],
-    provenance: dict[str, Any] | None, *, language: str,
+    source: Path,
+    finalized: Path,
+    settings: dict[str, Any],
+    provenance: dict[str, Any] | None,
+    *,
+    language: str,
     language_origin: str,
     clamp_report: Mapping[str, int] | None = None,
 ) -> dict[str, Any]:
     return subtitle_export_diagnostics(
         source.read_text(encoding="utf-8-sig"),
         finalized.read_text(encoding="utf-8-sig"),
-        settings, provenance, language=language,
+        settings,
+        provenance,
+        language=language,
         language_origin=language_origin,
         clamp_report=clamp_report,
     )
@@ -196,20 +223,16 @@ def subtitle_track_details(
     item: Artifact, *, record: SessionRecord, settings: dict[str, Any], track_count: int
 ) -> tuple[str, str, str, bool]:
     translation_track = (
-        str((item.metadata_json or {}).get("source_role") or item.role)
-        == "translation"
+        str((item.metadata_json or {}).get("source_role") or item.role) == "translation"
     )
     track_name = "translation" if translation_track else "source"
     language = _effective_subtitle_language(
         (item.metadata_json or {}).get("language"),
-        record.target_language
-        if translation_track
-        else record.source_language,
+        record.target_language if translation_track else record.source_language,
         (
             settings.get("target_language")
             if translation_track
-            else settings.get("original_language")
-            or settings.get("source_language")
+            else settings.get("original_language") or settings.get("source_language")
         ),
     )
     title = subtitle_language_title(language)
@@ -226,10 +249,14 @@ def subtitle_track_language_origin(
     session_language = record.target_language if translation else record.source_language
     if _effective_subtitle_language(session_language) != "und":
         return "session_target_language" if translation else "session_source_language"
-    run_language = settings.get("target_language") if translation else (
-        settings.get("original_language") or settings.get("source_language")
+    run_language = (
+        settings.get("target_language")
+        if translation
+        else (settings.get("original_language") or settings.get("source_language"))
     )
-    return "run_language" if _effective_subtitle_language(run_language) != "und" else "text_inference"
+    return (
+        "run_language" if _effective_subtitle_language(run_language) != "und" else "text_inference"
+    )
 
 
 def speech_track_language(

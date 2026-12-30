@@ -32,9 +32,7 @@ def upgrade() -> None:
     if "ix_project_folders_parent_id" not in {
         index["name"] for index in inspector.get_indexes("project_folders")
     }:
-        op.create_index(
-            "ix_project_folders_parent_id", "project_folders", ["parent_id"]
-        )
+        op.create_index("ix_project_folders_parent_id", "project_folders", ["parent_id"])
     if not inspector.has_table("project_folder_memberships"):
         op.create_table(
             "project_folder_memberships",
@@ -51,14 +49,11 @@ def upgrade() -> None:
                 primary_key=True,
             ),
             sa.Column("position", sa.Integer(), nullable=False),
-            sa.CheckConstraint(
-                "position >= 0", name="ck_project_folder_membership_position"
-            ),
+            sa.CheckConstraint("position >= 0", name="ck_project_folder_membership_position"),
         )
     inspector = sa.inspect(op.get_bind())
     if "ix_project_folder_memberships_project_session_id" not in {
-        index["name"]
-        for index in inspector.get_indexes("project_folder_memberships")
+        index["name"] for index in inspector.get_indexes("project_folder_memberships")
     }:
         op.create_index(
             "ix_project_folder_memberships_project_session_id",
@@ -70,10 +65,7 @@ def upgrade() -> None:
 def downgrade() -> None:
     inspector = sa.inspect(op.get_bind())
     if inspector.has_table("project_folder_memberships"):
-        indexes = {
-            index["name"]
-            for index in inspector.get_indexes("project_folder_memberships")
-        }
+        indexes = {index["name"] for index in inspector.get_indexes("project_folder_memberships")}
         if "ix_project_folder_memberships_project_session_id" in indexes:
             op.drop_index(
                 "ix_project_folder_memberships_project_session_id",
@@ -82,9 +74,7 @@ def downgrade() -> None:
         op.drop_table("project_folder_memberships")
     inspector = sa.inspect(op.get_bind())
     if inspector.has_table("project_folders"):
-        indexes = {
-            index["name"] for index in inspector.get_indexes("project_folders")
-        }
+        indexes = {index["name"] for index in inspector.get_indexes("project_folders")}
         if "ix_project_folders_parent_id" in indexes:
             op.drop_index("ix_project_folders_parent_id", table_name="project_folders")
         op.drop_table("project_folders")

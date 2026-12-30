@@ -63,9 +63,7 @@ def transcription_paths():
                     "required": True,
                     "content": {
                         "application/json": {
-                            "schema": {
-                                "$ref": "#/components/schemas/TranscriptionCreate"
-                            }
+                            "schema": {"$ref": "#/components/schemas/TranscriptionCreate"}
                         },
                         "multipart/form-data": {
                             "schema": {
@@ -85,9 +83,7 @@ def transcription_paths():
             )
         },
         "/api/v1/transcriptions/{transcriptionId}": {
-            "get": operation(
-                "getQuickTranscription", "app.read", parameters=[wait, format]
-            ),
+            "get": operation("getQuickTranscription", "app.read", parameters=[wait, format]),
             "delete": operation(
                 "deleteQuickTranscription",
                 "app.run",
@@ -158,9 +154,7 @@ def transcription_paths():
                             "application/json": {
                                 "schema": {
                                     "oneOf": [
-                                        {
-                                            "$ref": "#/components/schemas/TranscriptionResultPage"
-                                        },
+                                        {"$ref": "#/components/schemas/TranscriptionResultPage"},
                                         {
                                             "type": "object",
                                             "description": "Canonical pandrator.transcript.v1 with engine, compute_backend, text and timed segments",

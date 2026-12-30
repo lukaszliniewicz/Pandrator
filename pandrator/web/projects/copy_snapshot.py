@@ -312,13 +312,19 @@ def _without_ids(value: Any, ids: set[str]) -> Any:
             if key not in ids and not (isinstance(item, str) and item in ids)
         }
     if isinstance(value, list):
-        return [_without_ids(item, ids) for item in value if not (isinstance(item, str) and item in ids)]
+        return [
+            _without_ids(item, ids) for item in value if not (isinstance(item, str) and item in ids)
+        ]
     return value
 
 
 def _artifact_closure(
-    session: Session, context: AccessContext, seeds: set[str], *,
-    sound_artifact_ids: set[str] | None = None, source_project_id: str | None = None,
+    session: Session,
+    context: AccessContext,
+    seeds: set[str],
+    *,
+    sound_artifact_ids: set[str] | None = None,
+    source_project_id: str | None = None,
 ):
     # Walk only ownership/dependency scalars first. Authorize the complete set
     # in fixed chunks before hydrating protected artifact/file metadata.
@@ -337,21 +343,31 @@ def _artifact_closure(
             pointers = {
                 row.id: (row.state, row.role)
                 for row in session.execute(
-                    select(m.Artifact.id, m.Artifact.state, m.Artifact.role).where(m.Artifact.id.in_(chunk))
+                    select(m.Artifact.id, m.Artifact.state, m.Artifact.role).where(
+                        m.Artifact.id.in_(chunk)
+                    )
                 )
             }
-            deleted = {identifier for identifier, (state, _role) in pointers.items() if state == "deleted"}
+            deleted = {
+                identifier for identifier, (state, _role) in pointers.items() if state == "deleted"
+            }
             if set(pointers) != set(chunk) or deleted & seeds:
                 raise _error("copy_graph_invalid")
             removed_parents |= deleted
             for identifier in deleted:
                 del pointers[identifier]
             retained_ids.update(pointers)
-            traversable = [identifier for identifier, (_state, role) in pointers.items()
-                           if role not in {"assembled_audio", SAVED_SPEECH_ROLE, SOUND_MIX_ROLE}
-                           and identifier not in sound_artifact_ids]
-            parents = (_rows(session, m.ArtifactEdge, m.ArtifactEdge.child_artifact_id.in_(traversable))
-                       if traversable else [])
+            traversable = [
+                identifier
+                for identifier, (_state, role) in pointers.items()
+                if role not in {"assembled_audio", SAVED_SPEECH_ROLE, SOUND_MIX_ROLE}
+                and identifier not in sound_artifact_ids
+            ]
+            parents = (
+                _rows(session, m.ArtifactEdge, m.ArtifactEdge.child_artifact_id.in_(traversable))
+                if traversable
+                else []
+            )
             edges.extend(parents)
             next_ids.update(row["parent_artifact_id"] for row in parents)
         pending = next_ids - retained_ids - removed_parents
@@ -362,7 +378,9 @@ def _artifact_closure(
         visible = set(
             session.scalars(
                 visible_artifact_ids_statement(
-                    session, context, sound_dependency_ids=set(chunk) & sound_artifact_ids,
+                    session,
+                    context,
+                    sound_dependency_ids=set(chunk) & sound_artifact_ids,
                     sound_dependency_project_id=source_project_id,
                 ).where(m.Artifact.id.in_(chunk))
             )
@@ -370,7 +388,7 @@ def _artifact_closure(
         if visible != set(chunk):
             raise AccessDenied()
         ordinary = set(chunk) - sound_artifact_ids
-        for row in (_rows(session, m.Artifact, m.Artifact.id.in_(ordinary)) if ordinary else []):
+        for row in _rows(session, m.Artifact, m.Artifact.id.in_(ordinary)) if ordinary else []:
             if removed_parents:
                 row["metadata_json"] = _without_ids(row["metadata_json"], removed_parents)
             if row["role"] in {"assembled_audio", SAVED_SPEECH_ROLE, SOUND_MIX_ROLE}:
@@ -382,8 +400,17 @@ def _artifact_closure(
         selected_sounds = set(chunk) & sound_artifact_ids
         if selected_sounds:
             fields = (
-                "id", "workspace_id", "project_id", "session_id", "kind", "role",
-                "relative_path", "mime_type", "size_bytes", "content_hash", "state",
+                "id",
+                "workspace_id",
+                "project_id",
+                "session_id",
+                "kind",
+                "role",
+                "relative_path",
+                "mime_type",
+                "size_bytes",
+                "content_hash",
+                "state",
             )
             columns = [getattr(m.Artifact, key) for key in fields]
             for row in session.execute(
@@ -396,8 +423,13 @@ def _artifact_closure(
     return retained, edges
 
 
-def _unsupported(session: Session, ids: set[str], blockers: set[tuple[str, str]],
-                 copied_cast: Mapping[str, set[str]], uncaptured_plans: int) -> dict[str, int]:
+def _unsupported(
+    session: Session,
+    ids: set[str],
+    blockers: set[tuple[str, str]],
+    copied_cast: Mapping[str, set[str]],
+    uncaptured_plans: int,
+) -> dict[str, int]:
     inspector = inspect(session.connection())
     counts: dict[str, int] = {}
     for name in sorted(inspector.get_table_names()):
@@ -411,7 +443,7 @@ def _unsupported(session: Session, ids: set[str], blockers: set[tuple[str, str]]
             continue
         table = Table(name, MetaData(), autoload_with=session.connection(), resolve_fks=False)
         count = uncaptured_plans if name == "generation_plans" else 0
-        for chunk in (() if name == "generation_plans" else _chunks(ids)):
+        for chunk in () if name == "generation_plans" else _chunks(ids):
             clause = or_(*(table.c[column].in_(chunk) for column in columns))
             if name == "knowledge_ledgers":
                 clause &= table.c.kind.not_in(_SUPPORTED_KNOWLEDGE_KINDS)
@@ -421,8 +453,13 @@ def _unsupported(session: Session, ids: set[str], blockers: set[tuple[str, str]]
                 clause &= table.c.slot_key != "tts"
                 clause &= ~table.c.slot_key.like("segment:%")
                 if copied_cast:
-                    clause &= ~or_(*(and_(table.c.session_id == sid, table.c.slot_key.in_(slots))
-                                     for sid, slots in copied_cast.items() if slots))
+                    clause &= ~or_(
+                        *(
+                            and_(table.c.session_id == sid, table.c.slot_key.in_(slots))
+                            for sid, slots in copied_cast.items()
+                            if slots
+                        )
+                    )
             if name in _EDITORIAL:
                 clause &= or_(
                     table.c.status.is_(None), func.lower(table.c.status).not_in(_TERMINAL)
@@ -863,63 +900,130 @@ def _selected_evidence(
     return result
 
 
-
 def _speech_selection(session: Session, ids: set[str]):
     """Classify bounded current headers before loading any speech JSON body."""
-    headers = [dict(row) for row in session.execute(select(
-        m.GenerationPlan.id, m.GenerationPlan.session_id, m.GenerationPlan.active_revision_id,
-    ).where(m.GenerationPlan.session_id.in_(ids)).limit(MAX_SESSIONS + 1)).mappings()]
+    headers = [
+        dict(row)
+        for row in session.execute(
+            select(
+                m.GenerationPlan.id,
+                m.GenerationPlan.session_id,
+                m.GenerationPlan.active_revision_id,
+            )
+            .where(m.GenerationPlan.session_id.in_(ids))
+            .limit(MAX_SESSIONS + 1)
+        ).mappings()
+    ]
     if len(headers) > MAX_SESSIONS:
         raise _error("copy_limit_exceeded")
     if not headers:
         return [], {}, 0, [], {}
-    active_ids = [row["active_revision_id"] for row in headers if row["active_revision_id"] is not None]
+    active_ids = [
+        row["active_revision_id"] for row in headers if row["active_revision_id"] is not None
+    ]
     if len(active_ids) != len(set(active_ids)):
         raise _error("copy_graph_invalid")
-    by_revision = {row["active_revision_id"]: row for row in headers if row["active_revision_id"] is not None}
-    revision_headers = list(session.execute(select(
-        m.GenerationPlanRevision.id, m.GenerationPlanRevision.plan_id,
-        m.GenerationPlanRevision.source_revision_id,
-        m.Document.session_id.label("source_session_id"),
-    ).outerjoin(m.DocumentRevision, m.DocumentRevision.id == m.GenerationPlanRevision.source_revision_id)
-      .outerjoin(m.Document, m.Document.id == m.DocumentRevision.document_id)
-      .where(m.GenerationPlanRevision.id.in_(by_revision)))) if by_revision else []
+    by_revision = {
+        row["active_revision_id"]: row for row in headers if row["active_revision_id"] is not None
+    }
+    revision_headers = (
+        list(
+            session.execute(
+                select(
+                    m.GenerationPlanRevision.id,
+                    m.GenerationPlanRevision.plan_id,
+                    m.GenerationPlanRevision.source_revision_id,
+                    m.Document.session_id.label("source_session_id"),
+                )
+                .outerjoin(
+                    m.DocumentRevision,
+                    m.DocumentRevision.id == m.GenerationPlanRevision.source_revision_id,
+                )
+                .outerjoin(m.Document, m.Document.id == m.DocumentRevision.document_id)
+                .where(m.GenerationPlanRevision.id.in_(by_revision))
+            )
+        )
+        if by_revision
+        else []
+    )
     if {row.id for row in revision_headers} != set(by_revision) or any(
-        row.plan_id != by_revision[row.id]["id"] or
-        row.source_revision_id is not None and row.source_session_id != by_revision[row.id]["session_id"]
+        row.plan_id != by_revision[row.id]["id"]
+        or row.source_revision_id is not None
+        and row.source_session_id != by_revision[row.id]["session_id"]
         for row in revision_headers
     ):
         raise _error("copy_graph_invalid")
-    segment_headers = list(session.execute(select(
-        m.GenerationSegment.id, m.GenerationSegment.plan_revision_id,
-        m.GenerationSegment.voice, m.GenerationSegment.voice_id,
-    ).where(m.GenerationSegment.plan_revision_id.in_(by_revision)).limit(MAX_EDITORIAL_ROWS + 1))) if by_revision else []
+    segment_headers = (
+        list(
+            session.execute(
+                select(
+                    m.GenerationSegment.id,
+                    m.GenerationSegment.plan_revision_id,
+                    m.GenerationSegment.voice,
+                    m.GenerationSegment.voice_id,
+                )
+                .where(m.GenerationSegment.plan_revision_id.in_(by_revision))
+                .limit(MAX_EDITORIAL_ROWS + 1)
+            )
+        )
+        if by_revision
+        else []
+    )
     if len(segment_headers) > MAX_EDITORIAL_ROWS:
         raise _error("copy_limit_exceeded")
     reference = m.ProjectSpeechReference
-    reference_headers = list(session.execute(select(
-        reference.session_id, reference.slot_key, reference.input_artifact_id,
-    ).join(m.GenerationSegment, reference.slot_key == literal("segment:") + m.GenerationSegment.id)
-      .join(m.GenerationPlanRevision, m.GenerationPlanRevision.id == m.GenerationSegment.plan_revision_id)
-      .join(m.GenerationPlan, m.GenerationPlan.id == m.GenerationPlanRevision.plan_id)
-      .where(m.GenerationSegment.plan_revision_id.in_(by_revision),
-             m.GenerationPlan.session_id == reference.session_id,
-             reference.session_id.in_(ids)).limit(MAX_EDITORIAL_ROWS + 1))) if by_revision else []
+    reference_headers = (
+        list(
+            session.execute(
+                select(
+                    reference.session_id,
+                    reference.slot_key,
+                    reference.input_artifact_id,
+                )
+                .join(
+                    m.GenerationSegment,
+                    reference.slot_key == literal("segment:") + m.GenerationSegment.id,
+                )
+                .join(
+                    m.GenerationPlanRevision,
+                    m.GenerationPlanRevision.id == m.GenerationSegment.plan_revision_id,
+                )
+                .join(m.GenerationPlan, m.GenerationPlan.id == m.GenerationPlanRevision.plan_id)
+                .where(
+                    m.GenerationSegment.plan_revision_id.in_(by_revision),
+                    m.GenerationPlan.session_id == reference.session_id,
+                    reference.session_id.in_(ids),
+                )
+                .limit(MAX_EDITORIAL_ROWS + 1)
+            )
+        )
+        if by_revision
+        else []
+    )
     if len(reference_headers) > MAX_EDITORIAL_ROWS:
         raise _error("copy_limit_exceeded")
     saved = {(row.session_id, row.slot_key): row.input_artifact_id for row in reference_headers}
-    voiced = {row.plan_revision_id for row in segment_headers
-              if (row.voice not in (None, "") or row.voice_id not in (None, ""))
-              and (by_revision[row.plan_revision_id]["session_id"], f"segment:{row.id}") not in saved}
+    voiced = {
+        row.plan_revision_id
+        for row in segment_headers
+        if (row.voice not in (None, "") or row.voice_id not in (None, ""))
+        and (by_revision[row.plan_revision_id]["session_id"], f"segment:{row.id}") not in saved
+    }
     try:
         take_headers = selected_take_headers(session, set(by_revision), MAX_EDITORIAL_ROWS)
     except OverflowError as error:
         raise _error("copy_limit_exceeded") from error
     except (ValueError, TypeError, KeyError) as error:
         raise _error("copy_graph_invalid") from error
-    unsupported_audio = {row["_revision_id"] for row in take_headers if not supported_take_header(row)}
-    selected = [row for row in headers if row["active_revision_id"] is not None
-                and row["active_revision_id"] not in voiced | unsupported_audio]
+    unsupported_audio = {
+        row["_revision_id"] for row in take_headers if not supported_take_header(row)
+    }
+    selected = [
+        row
+        for row in headers
+        if row["active_revision_id"] is not None
+        and row["active_revision_id"] not in voiced | unsupported_audio
+    ]
     reserved = {row["active_revision_id"]: 2 for row in selected}
     for header in segment_headers:
         if header.plan_revision_id in reserved:
@@ -993,8 +1097,13 @@ def capture_current_project(
             branches = [row for row in all_branches if row["session_id"] in ids]
             if len(branches) != len(all_branches):
                 blockers.add(("unsupported_state", "trashed_language_versions"))
-        (speech_plans, speech_reservations, uncaptured_plans,
-         active_take_headers, segment_headers) = _speech_selection(session, ids)
+        (
+            speech_plans,
+            speech_reservations,
+            uncaptured_plans,
+            active_take_headers,
+            segment_headers,
+        ) = _speech_selection(session, ids)
         media_plans = _media_plans(session, ids)
         chosen_name = (groups[0]["name"] if groups else source["name"]) if name is None else name
         if (
@@ -1028,23 +1137,33 @@ def capture_current_project(
         omitted_controls = 0
         omitted_control_sessions: set[str] = set()
         if controls:
-            headers = list(session.execute(select(
-                m.ProjectSpeechReference.session_id,
-                m.ProjectSpeechReference.slot_key,
-                m.ProjectSpeechReference.input_artifact_id,
-            ).where(m.ProjectSpeechReference.session_id.in_(ids)).limit(MAX_ARTIFACTS + 1)))
+            headers = list(
+                session.execute(
+                    select(
+                        m.ProjectSpeechReference.session_id,
+                        m.ProjectSpeechReference.slot_key,
+                        m.ProjectSpeechReference.input_artifact_id,
+                    )
+                    .where(m.ProjectSpeechReference.session_id.in_(ids))
+                    .limit(MAX_ARTIFACTS + 1)
+                )
+            )
             if len(headers) > MAX_ARTIFACTS:
                 raise _error("copy_limit_exceeded")
             header_map = {(row.session_id, row.slot_key): row.input_artifact_id for row in headers}
-            tts_headers = {sid: pin for (sid, slot), pin in header_map.items()
-                           if slot == "tts"}
+            tts_headers = {sid: pin for (sid, slot), pin in header_map.items() if slot == "tts"}
             for ledger in controls:
                 sid = ledger["session_id"]
-                bindings_for_session = dict(iter_cast_voice_bindings(
-                    CastSettings.model_validate(ledger["payload_json"]["cast"])))
-                if any((sid, slot) not in header_map or
-                       _selected_settings(representations[(sid, "tts")], binding) is None
-                       for slot, binding in bindings_for_session.items()):
+                bindings_for_session = dict(
+                    iter_cast_voice_bindings(
+                        CastSettings.model_validate(ledger["payload_json"]["cast"])
+                    )
+                )
+                if any(
+                    (sid, slot) not in header_map
+                    or _selected_settings(representations[(sid, "tts")], binding) is None
+                    for slot, binding in bindings_for_session.items()
+                ):
                     knowledge_ledgers.remove(ledger)
                     omitted_controls += 1
                     omitted_control_sessions.add(sid)
@@ -1061,7 +1180,8 @@ def capture_current_project(
                 for chunk in _chunks(ids)
                 for row in session.execute(
                     select(
-                        m.ProjectSpeechReference.session_id, m.ProjectSpeechReference.input_artifact_id
+                        m.ProjectSpeechReference.session_id,
+                        m.ProjectSpeechReference.input_artifact_id,
                     ).where(
                         m.ProjectSpeechReference.session_id.in_(chunk),
                         m.ProjectSpeechReference.slot_key == "tts",
@@ -1069,27 +1189,40 @@ def capture_current_project(
                 )
             }
 
-        excluded_speech = [row for row in speech_plans if row["session_id"] in omitted_control_sessions]
+        excluded_speech = [
+            row for row in speech_plans if row["session_id"] in omitted_control_sessions
+        ]
         uncaptured_plans += len(excluded_speech)
-        speech_plans = [row for row in speech_plans if row["session_id"] not in omitted_control_sessions]
+        speech_plans = [
+            row for row in speech_plans if row["session_id"] not in omitted_control_sessions
+        ]
         selected_speech_ids = {row["active_revision_id"] for row in speech_plans}
         selected_speech_sessions = {row["session_id"] for row in speech_plans}
-        segment_headers = {key: pin for key, pin in segment_headers.items()
-                           if key[0] in selected_speech_sessions}
-        candidate_take_headers = [row for row in active_take_headers if row["_revision_id"] in selected_speech_ids]
-        speech_reserved = sum(speech_reservations[revision_id] for revision_id in selected_speech_ids)
+        segment_headers = {
+            key: pin for key, pin in segment_headers.items() if key[0] in selected_speech_sessions
+        }
+        candidate_take_headers = [
+            row for row in active_take_headers if row["_revision_id"] in selected_speech_ids
+        ]
+        speech_reserved = sum(
+            speech_reservations[revision_id] for revision_id in selected_speech_ids
+        )
         speech_revisions = [
             {key: row[key] for key in SPEECH_REVISION_FIELDS}
-            for row in _select_chunks(session, m.GenerationPlanRevision,
-                                      m.GenerationPlanRevision.id, selected_speech_ids)
+            for row in _select_chunks(
+                session, m.GenerationPlanRevision, m.GenerationPlanRevision.id, selected_speech_ids
+            )
         ]
         if {row["id"] for row in speech_revisions} != selected_speech_ids:
             raise _error("copy_graph_invalid")
         sound_rows, sound_artifact_ids, uncaptured_sounds = capture_current_sounds(
-            session, source_project_id=source_project_id, workspace_id=access.workspace_id,
+            session,
+            source_project_id=source_project_id,
+            workspace_id=access.workspace_id,
             session_workflows={row["id"]: row["workflow_kind"] for row in active},
             speech_revisions={row["session_id"]: row["active_revision_id"] for row in speech_plans},
-            max_rows=MAX_EDITORIAL_ROWS - speech_reserved, max_artifacts=MAX_ARTIFACTS,
+            max_rows=MAX_EDITORIAL_ROWS - speech_reserved,
+            max_artifacts=MAX_ARTIFACTS,
         )
         sound_row_count = sum(len(values) for values in sound_rows.values())
         if uncaptured_sounds:
@@ -1107,7 +1240,11 @@ def capture_current_project(
                     m.Artifact.session_id.in_(ids),
                     m.Artifact.state == "current",
                     m.Artifact.role.not_in(
-                        ("subtitle_evidence_audio", "subtitle_evidence_transcript", "generation_take")
+                        (
+                            "subtitle_evidence_audio",
+                            "subtitle_evidence_transcript",
+                            "generation_take",
+                        )
                     ),
                 )
             )
@@ -1133,8 +1270,11 @@ def capture_current_project(
                 seeds.add(source_artifact)
         if any(not row["artifact_id"] for row in [*assets, *sources]):
             blockers.add(("unsupported_state", "external_source"))
-        additional_revision_ids: set[str] = {row["source_revision_id"] for row in speech_revisions
-                                             if row["source_revision_id"] is not None}
+        additional_revision_ids: set[str] = {
+            row["source_revision_id"]
+            for row in speech_revisions
+            if row["source_revision_id"] is not None
+        }
         evidence_rows: dict[str, dict[str, Any]] = {}
         active_evidence_reference = False
         converged = False
@@ -1148,7 +1288,10 @@ def capture_current_project(
         branch_source_sessions = _branch_source_sessions(groups, branches)
         for _pass in range(MAX_EVIDENCE_CLOSURE_PASSES):
             artifacts, edges = _artifact_closure(
-                session, context, seeds, sound_artifact_ids=sound_artifact_ids,
+                session,
+                context,
+                seeds,
+                sound_artifact_ids=sound_artifact_ids,
                 source_project_id=source_project_id,
             )
             media_revision_rows, media_revision_ids, media_dependencies = _media_selection(
@@ -1360,18 +1503,23 @@ def capture_current_project(
         except (TypeError, ValueError, KeyError) as error:
             raise _error("copy_graph_invalid") from error
         rows.update({key: [] for key in SPEECH_FAMILIES})
-        rows["generation_plans"] = [{key: row[key] for key in SPEECH_PLAN_FIELDS} for row in speech_plans]
+        rows["generation_plans"] = [
+            {key: row[key] for key in SPEECH_PLAN_FIELDS} for row in speech_plans
+        ]
         rows["generation_plan_revisions"] = speech_revisions
         speech_revision_ids = {row["id"] for row in speech_revisions}
         editorial = 0
         if speech_revision_ids:
             rows["speech_plan_reviews"] = [
                 {key: row[key] for key in SPEECH_REVIEW_FIELDS}
-                for row in _select_chunks(session, m.SpeechPlanReview, m.SpeechPlanReview.revision_id,
-                                          speech_revision_ids)
+                for row in _select_chunks(
+                    session, m.SpeechPlanReview, m.SpeechPlanReview.revision_id, speech_revision_ids
+                )
             ]
-            editorial = sound_row_count + sum(len(document_rows[key]) for key in
-                            ("documents", "document_revisions", "segments", "timed_words"))
+            editorial = sound_row_count + sum(
+                len(document_rows[key])
+                for key in ("documents", "document_revisions", "segments", "timed_words")
+            )
             if editorial + speech_reserved + len(rows["speech_plan_reviews"]) > MAX_EDITORIAL_ROWS:
                 raise _error("copy_limit_exceeded")
             rows["generation_segments"] = [
@@ -1383,9 +1531,16 @@ def capture_current_project(
         if candidate_take_headers:
             try:
                 copied_takes, recorded_evidence, unsupported_revisions = capture_audio_evidence(
-                    session, candidate_take_headers, artifacts, rows["generation_segments"], speech_plans,
+                    session,
+                    candidate_take_headers,
+                    artifacts,
+                    rows["generation_segments"],
+                    speech_plans,
                     MAX_EDITORIAL_ROWS - editorial - speech_reserved + len(candidate_take_headers),
-                    {sid: SpeechInputOwner(access.workspace_id, source_project_id, sid) for sid in ids},
+                    {
+                        sid: SpeechInputOwner(access.workspace_id, source_project_id, sid)
+                        for sid in ids
+                    },
                     allow_saved_selections=True,
                 )
             except OverflowError as error:
@@ -1393,15 +1548,37 @@ def capture_current_project(
             except (ValueError, TypeError, KeyError) as error:
                 raise _error("copy_graph_invalid") from error
             if unsupported_revisions:
-                uncaptured_plans += sum(row["active_revision_id"] in unsupported_revisions for row in speech_plans)
-                speech_plans = [row for row in speech_plans if row["active_revision_id"] not in unsupported_revisions]
-                speech_revisions = [row for row in speech_revisions if row["id"] not in unsupported_revisions]
-                rows["generation_plans"] = [row for row in rows["generation_plans"] if row["active_revision_id"] not in unsupported_revisions]
+                uncaptured_plans += sum(
+                    row["active_revision_id"] in unsupported_revisions for row in speech_plans
+                )
+                speech_plans = [
+                    row
+                    for row in speech_plans
+                    if row["active_revision_id"] not in unsupported_revisions
+                ]
+                speech_revisions = [
+                    row for row in speech_revisions if row["id"] not in unsupported_revisions
+                ]
+                rows["generation_plans"] = [
+                    row
+                    for row in rows["generation_plans"]
+                    if row["active_revision_id"] not in unsupported_revisions
+                ]
                 rows["generation_plan_revisions"] = speech_revisions
-                rows["generation_segments"] = [row for row in rows["generation_segments"] if row["plan_revision_id"] not in unsupported_revisions]
-                rows["speech_plan_reviews"] = [row for row in rows["speech_plan_reviews"] if row["revision_id"] not in unsupported_revisions]
+                rows["generation_segments"] = [
+                    row
+                    for row in rows["generation_segments"]
+                    if row["plan_revision_id"] not in unsupported_revisions
+                ]
+                rows["speech_plan_reviews"] = [
+                    row
+                    for row in rows["speech_plan_reviews"]
+                    if row["revision_id"] not in unsupported_revisions
+                ]
             retained_segments = {row["id"] for row in rows["generation_segments"]}
-            rows["audio_takes"] = [row for row in copied_takes if row["generation_segment_id"] in retained_segments]
+            rows["audio_takes"] = [
+                row for row in copied_takes if row["generation_segment_id"] in retained_segments
+            ]
             copied_audio_ids = {row["artifact_id"] for row in rows["audio_takes"]}
             # Prune only in memory from the single authorized closure/body cache.
             roots = (seeds - selected_audio_roots) | copied_audio_ids
@@ -1416,48 +1593,90 @@ def capture_current_project(
                     reachable.add(parent)
                     pending.append(parent)
             artifacts = {key: value for key, value in artifacts.items() if key in reachable}
-            edges = [row for row in edges if row["parent_artifact_id"] in artifacts and row["child_artifact_id"] in artifacts]
+            edges = [
+                row
+                for row in edges
+                if row["parent_artifact_id"] in artifacts and row["child_artifact_id"] in artifacts
+            ]
             rows["artifacts"] = [row for row in rows["artifacts"] if row["id"] in artifacts]
             rows["artifact_edges"] = edges
             for artifact in rows["artifacts"]:
                 if artifact["role"] != "generation_take":
                     continue
                 raw_metadata = artifacts[artifact["id"]]["metadata_json"]
-                metadata = {key: deepcopy(value) for key, value in raw_metadata.items()
-                            if key not in {"generation_segment_id", "generation_task_run_id", "generation_run_id", PROVENANCE_KEY}}
+                metadata = {
+                    key: deepcopy(value)
+                    for key, value in raw_metadata.items()
+                    if key
+                    not in {
+                        "generation_segment_id",
+                        "generation_task_run_id",
+                        "generation_run_id",
+                        PROVENANCE_KEY,
+                    }
+                }
                 if artifact["id"] in copied_audio_ids:
                     value = recorded_evidence[artifact["id"]]
-                    value["segments"] = {key: snapshot for key, snapshot in value["segments"].items() if key in retained_segments}
-                    metadata = audio_metadata(raw_metadata, next(row["optimized_text"] or row["text"] for row in rows["generation_segments"]
-                        if row["id"] in value["segments"]))
+                    value["segments"] = {
+                        key: snapshot
+                        for key, snapshot in value["segments"].items()
+                        if key in retained_segments
+                    }
+                    metadata = audio_metadata(
+                        raw_metadata,
+                        next(
+                            row["optimized_text"] or row["text"]
+                            for row in rows["generation_segments"]
+                            if row["id"] in value["segments"]
+                        ),
+                    )
                     metadata[PROVENANCE_KEY] = value
                 artifact["metadata_json"] = metadata
         for artifact in rows["artifacts"]:
             if artifact["role"] == "generation_take" and artifact["id"] not in copied_audio_ids:
-                artifact["metadata_json"] = {key: value for key, value in artifact["metadata_json"].items()
-                    if key not in {"generation_segment_id", "generation_task_run_id", "generation_run_id", PROVENANCE_KEY}}
+                artifact["metadata_json"] = {
+                    key: value
+                    for key, value in artifact["metadata_json"].items()
+                    if key
+                    not in {
+                        "generation_segment_id",
+                        "generation_task_run_id",
+                        "generation_run_id",
+                        PROVENANCE_KEY,
+                    }
+                }
         unsupported_audio_count = len(active_take_headers) - len(rows["audio_takes"])
         current_segment_slots = {f"segment:{row['id']}" for row in rows["generation_segments"]}
-        segment_headers = {key: pin for key, pin in segment_headers.items()
-                           if key[1] in current_segment_slots}
+        segment_headers = {
+            key: pin for key, pin in segment_headers.items() if key[1] in current_segment_slots
+        }
         raw_segment_references = [
             _content(row)
             for chunk in _chunks(key[1] for key in segment_headers)
-            for row in _rows(session, m.ProjectSpeechReference, and_(
-                m.ProjectSpeechReference.session_id.in_(ids),
-                m.ProjectSpeechReference.slot_key.in_(chunk),
-            ))
+            for row in _rows(
+                session,
+                m.ProjectSpeechReference,
+                and_(
+                    m.ProjectSpeechReference.session_id.in_(ids),
+                    m.ProjectSpeechReference.slot_key.in_(chunk),
+                ),
+            )
         ]
-        if {(row["session_id"], row["slot_key"]) for row in raw_segment_references} != set(segment_headers):
+        if {(row["session_id"], row["slot_key"]) for row in raw_segment_references} != set(
+            segment_headers
+        ):
             raise _error("copy_graph_invalid")
         for row in raw_segment_references:
             key = (row["session_id"], row["slot_key"])
             try:
                 reference = freeze_segment_reference(
-                    row, representations[(key[0], "tts")],
+                    row,
+                    representations[(key[0], "tts")],
                     binding=VoiceBinding.model_validate(row["selector_json"]),
                     owner=SpeechInputOwner(access.workspace_id, source_project_id, key[0]),
-                    artifacts=artifacts, edges=edges, allow_null_inputs=True,
+                    artifacts=artifacts,
+                    edges=edges,
+                    allow_null_inputs=True,
                 )
             except (TypeError, ValueError, KeyError) as error:
                 raise _error("copy_graph_invalid") from error
@@ -1480,24 +1699,42 @@ def capture_current_project(
         }
         if set(raw_tts_references) != set(tts_headers):
             raise _error("copy_graph_invalid")
-        raw_cast_references = [
-            _content(row)
-            for chunk in _chunks(copied_cast)
-            for row in _rows(session, m.ProjectSpeechReference, or_(*(
-                and_(m.ProjectSpeechReference.session_id == sid,
-                     m.ProjectSpeechReference.slot_key.in_(copied_cast[sid]))
-                for sid in chunk if copied_cast[sid]
-            )))
-        ] if cast_headers else []
-        if {(row["session_id"], row["slot_key"]) for row in raw_cast_references} != set(cast_headers):
+        raw_cast_references = (
+            [
+                _content(row)
+                for chunk in _chunks(copied_cast)
+                for row in _rows(
+                    session,
+                    m.ProjectSpeechReference,
+                    or_(
+                        *(
+                            and_(
+                                m.ProjectSpeechReference.session_id == sid,
+                                m.ProjectSpeechReference.slot_key.in_(copied_cast[sid]),
+                            )
+                            for sid in chunk
+                            if copied_cast[sid]
+                        )
+                    ),
+                )
+            ]
+            if cast_headers
+            else []
+        )
+        if {(row["session_id"], row["slot_key"]) for row in raw_cast_references} != set(
+            cast_headers
+        ):
             raise _error("copy_graph_invalid")
         for row in raw_cast_references:
             key = (row["session_id"], row["slot_key"])
             try:
                 reference = freeze_cast_reference(
-                    row, representations[(key[0], "tts")], binding=cast_bindings[key],
+                    row,
+                    representations[(key[0], "tts")],
+                    binding=cast_bindings[key],
                     owner=SpeechInputOwner(access.workspace_id, source_project_id, key[0]),
-                    artifacts=artifacts, edges=edges,
+                    artifacts=artifacts,
+                    edges=edges,
                     allow_null_inputs=True,
                 )
             except (TypeError, ValueError, KeyError) as error:
@@ -1518,21 +1755,39 @@ def capture_current_project(
         for revision in speech_revisions:
             removed_speech: dict[str, int] = {}
             speech_settings[revision["id"]] = _settings(
-                editorial_revision_settings(revision["settings_json"]), {}, "speech_plan", base_ids, blockers, removed_speech,
+                editorial_revision_settings(revision["settings_json"]),
+                {},
+                "speech_plan",
+                base_ids,
+                blockers,
+                removed_speech,
             )
             if removed_speech:
                 binding_fields[f"speech_plan:{revision['id']}"] = removed_speech
         try:
-            rows.update(freeze_speech_plan_rows(rows, speech_settings, allow_segment_references=True))
+            rows.update(
+                freeze_speech_plan_rows(rows, speech_settings, allow_segment_references=True)
+            )
             validate_speech_plan_graph(rows, allow_segment_references=True)
             validate_audio_copy_graph(rows, allow_saved_selections=True)
             validate_output_copy_graph(rows, allow_sound_mix=True)
             validate_sound_copy_graph(rows, allow_sounds=True)
-            reserved = sum(len(rows[key]) for key in (
-                "documents", "document_revisions", "segments", "timed_words",
-                *SPEECH_FAMILIES, "audio_takes", *SOUND_FAMILIES))
+            reserved = sum(
+                len(rows[key])
+                for key in (
+                    "documents",
+                    "document_revisions",
+                    "segments",
+                    "timed_words",
+                    *SPEECH_FAMILIES,
+                    "audio_takes",
+                    *SOUND_FAMILIES,
+                )
+            )
             performance, uncaptured_performance = capture_current_performance(
-                session, rows=rows, max_rows=MAX_EDITORIAL_ROWS - reserved,
+                session,
+                rows=rows,
+                max_rows=MAX_EDITORIAL_ROWS - reserved,
                 allow_performance=True,
             )
             rows["performance_plans"] = performance
@@ -1616,7 +1871,9 @@ def capture_current_project(
         validate_connection_graph(rows, bindings, ready=not blockers)
         if not blockers:
             try:
-                validate_speech_copy_graph(rows, allow_null_inputs=True, allow_segment_references=True)
+                validate_speech_copy_graph(
+                    rows, allow_null_inputs=True, allow_segment_references=True
+                )
             except (TypeError, ValueError, KeyError) as error:
                 raise _error("copy_graph_invalid") from error
         if not active_evidence_reference:
@@ -1636,7 +1893,9 @@ def capture_current_project(
             "destination_connections": bindings,
             "rows": content_rows,
             "binding_fields": binding_fields,
-            "unsupported_counts": _unsupported(session, ids, blockers, copied_cast, uncaptured_plans),
+            "unsupported_counts": _unsupported(
+                session, ids, blockers, copied_cast, uncaptured_plans
+            ),
         }
         if unsupported_audio_count:
             converted = sum(row["kind"] in {"rvc", "tts_rvc"} for row in active_take_headers)

@@ -67,16 +67,10 @@ class NoteDocumentIndex:
             resolved = referencing_href
 
         normalized = normalize_archive_path(resolved)
-        if (
-            normalized not in self._ambiguous_paths
-            and normalized in self._unique_paths
-        ):
+        if normalized not in self._ambiguous_paths and normalized in self._unique_paths:
             return self._unique_paths[normalized]
 
         basename = posixpath.basename(normalized)
-        if (
-            basename not in self._ambiguous_basenames
-            and basename in self._unique_basenames
-        ):
+        if basename not in self._ambiguous_basenames and basename in self._unique_basenames:
             return self._unique_basenames[basename]
         return None

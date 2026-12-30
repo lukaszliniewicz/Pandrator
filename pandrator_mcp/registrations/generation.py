@@ -90,18 +90,21 @@ def register_generation_plan_tools(
         run ID to select the original audio.
         """
 
-        return response(_call_with_validated_input(
-            list_generation_runs,
-            runtime,
-            ListGenerationRunsInput,
-            {
-                "session_id": session_id,
-                "limit": limit,
-                "include_repairs": include_repairs,
-                "view": view,
-                "generation_run_id": generation_run_id,
-            },
-        ), response_mode)
+        return response(
+            _call_with_validated_input(
+                list_generation_runs,
+                runtime,
+                ListGenerationRunsInput,
+                {
+                    "session_id": session_id,
+                    "limit": limit,
+                    "include_repairs": include_repairs,
+                    "view": view,
+                    "generation_run_id": generation_run_id,
+                },
+            ),
+            response_mode,
+        )
 
     @server.tool(
         name="pandrator_list_generation_segments",
@@ -142,46 +145,54 @@ def register_generation_plan_tools(
         operation="full" to get the whole operation.
         """
 
-        return response(_call_with_validated_input(
-            list_generation_segments,
-            runtime,
-            ListGenerationSegmentsInput,
-            {
-                "session_id": session_id,
-                "cursor": cursor,
-                "limit": limit,
-                "generation_run_id": generation_run_id,
-                "plan_revision_id": plan_revision_id,
-                "view": view,
-                "doubtful_only": doubtful_only,
-                "fields": fields,
-                "segment_ids": segment_ids,
-                "end_ordinal": end_ordinal,
-                "around_ordinal": around_ordinal,
-                "source_cue_id": source_cue_id,
-                "radius": radius,
-                "audio_version_side": audio_version_side,
-                "operation": operation,
-            },
-        ), response_mode)
+        return response(
+            _call_with_validated_input(
+                list_generation_segments,
+                runtime,
+                ListGenerationSegmentsInput,
+                {
+                    "session_id": session_id,
+                    "cursor": cursor,
+                    "limit": limit,
+                    "generation_run_id": generation_run_id,
+                    "plan_revision_id": plan_revision_id,
+                    "view": view,
+                    "doubtful_only": doubtful_only,
+                    "fields": fields,
+                    "segment_ids": segment_ids,
+                    "end_ordinal": end_ordinal,
+                    "around_ordinal": around_ordinal,
+                    "source_cue_id": source_cue_id,
+                    "radius": radius,
+                    "audio_version_side": audio_version_side,
+                    "operation": operation,
+                },
+            ),
+            response_mode,
+        )
 
     @server.tool(
         name="pandrator_get_speech_plan_status",
         title="Inspect speech-plan review status",
         annotations=read_only,
     )
-    def speech_plan_status_tool(session_id: str, response_mode: Literal["standard", "structured"] = "standard") -> dict[str, Any]:
+    def speech_plan_status_tool(
+        session_id: str, response_mode: Literal["standard", "structured"] = "standard"
+    ) -> dict[str, Any]:
         """Inspect current text input, active plan compatibility, review state, and revision guards. Revisions are summaries: reuse counts are checked for the active revision only, and repair-batch undo eligibility is not evaluated (can_undo, undo_disabled_reason, expected_revision_id and expected_state_hash are null, undo_checked is false). Read each item's audio_reuse_checked; the top-level flag describes the summary and stays false. If the active revision's counts time out or it is gone, its item stays unchecked and a warning names the code."""
-        return response(_call_with_validated_input(
-            speech_plan_status,
-            runtime,
-            SpeechPlanStatusInput,
-            {
-                key: value
-                for key, value in locals().items()
-                if key in SpeechPlanStatusInput.model_fields
-            },
-        ), response_mode)
+        return response(
+            _call_with_validated_input(
+                speech_plan_status,
+                runtime,
+                SpeechPlanStatusInput,
+                {
+                    key: value
+                    for key, value in locals().items()
+                    if key in SpeechPlanStatusInput.model_fields
+                },
+            ),
+            response_mode,
+        )
 
     @server.tool(
         name="pandrator_prepare_speech_plan",
@@ -201,16 +212,19 @@ def register_generation_plan_tools(
         Blocks whose content did not change are kept with their audio, voices,
         marks and speaker-plan entries; only changed and new blocks need work.
         """
-        return response(_call_with_validated_input(
-            prepare_speech_plan,
-            runtime,
-            PrepareSpeechPlanInput,
-            {
-                key: value
-                for key, value in locals().items()
-                if key in PrepareSpeechPlanInput.model_fields
-            },
-        ), response_mode)
+        return response(
+            _call_with_validated_input(
+                prepare_speech_plan,
+                runtime,
+                PrepareSpeechPlanInput,
+                {
+                    key: value
+                    for key, value in locals().items()
+                    if key in PrepareSpeechPlanInput.model_fields
+                },
+            ),
+            response_mode,
+        )
 
     @server.tool(
         name="pandrator_review_speech_plan",
@@ -218,19 +232,26 @@ def register_generation_plan_tools(
         annotations=write_action,
     )
     def review_speech_plan_tool(
-        session_id: str, revision_id: str, content_signature: str, idempotency_key: IdempotencyKey
-    , response_mode: Literal["standard", "structured"] = "standard") -> dict[str, Any]:
+        session_id: str,
+        revision_id: str,
+        content_signature: str,
+        idempotency_key: IdempotencyKey,
+        response_mode: Literal["standard", "structured"] = "standard",
+    ) -> dict[str, Any]:
         """Record review only when the active plan still has the inspected content signature."""
-        return response(_call_with_validated_input(
-            review_speech_plan,
-            runtime,
-            ReviewSpeechPlanInput,
-            {
-                key: value
-                for key, value in locals().items()
-                if key in ReviewSpeechPlanInput.model_fields
-            },
-        ), response_mode)
+        return response(
+            _call_with_validated_input(
+                review_speech_plan,
+                runtime,
+                ReviewSpeechPlanInput,
+                {
+                    key: value
+                    for key, value in locals().items()
+                    if key in ReviewSpeechPlanInput.model_fields
+                },
+            ),
+            response_mode,
+        )
 
     @server.tool(
         name="pandrator_list_speech_plan_revisions",
@@ -238,19 +259,25 @@ def register_generation_plan_tools(
         annotations=read_only,
     )
     def speech_plan_revisions_tool(
-        session_id: str, limit: int = 50, before_revision_number: int | None = None
-    , response_mode: Literal["standard", "structured"] = "standard") -> dict[str, Any]:
+        session_id: str,
+        limit: int = 50,
+        before_revision_number: int | None = None,
+        response_mode: Literal["standard", "structured"] = "standard",
+    ) -> dict[str, Any]:
         """Inspect automatic/manual revision history and ancestry as summaries; reusable and stale take counts are checked for the active revision only, when it is on the returned page, and are split by reason (settings changed, not generated, identity unknown). Read each item's audio_reuse_checked; the top-level flag describes the summary and stays false. If the active revision's counts time out or it is gone, its item stays unchecked and a warning names the code."""
-        return response(_call_with_validated_input(
-            list_speech_plan_revisions,
-            runtime,
-            ListSpeechPlanRevisionsInput,
-            {
-                key: value
-                for key, value in locals().items()
-                if key in ListSpeechPlanRevisionsInput.model_fields
-            },
-        ), response_mode)
+        return response(
+            _call_with_validated_input(
+                list_speech_plan_revisions,
+                runtime,
+                ListSpeechPlanRevisionsInput,
+                {
+                    key: value
+                    for key, value in locals().items()
+                    if key in ListSpeechPlanRevisionsInput.model_fields
+                },
+            ),
+            response_mode,
+        )
 
     @server.tool(
         name="pandrator_revise_speech_block_plan_batch",
@@ -260,9 +287,7 @@ def register_generation_plan_tools(
     def speech_plan_batch_tool(
         session_id: str,
         expected_revision_id: str,
-        operations: Annotated[
-            list[GenerationTopologyEdit], Field(min_length=1, max_length=50)
-        ],
+        operations: Annotated[list[GenerationTopologyEdit], Field(min_length=1, max_length=50)],
         idempotency_key: IdempotencyKey,
         view: Literal["summary", "full"] = "summary",
         response_mode: Literal["standard", "structured"] = "standard",
@@ -291,16 +316,19 @@ def register_generation_plan_tools(
         ids are followed through earlier edits. Ambiguity rolls back the whole
         batch.
         """
-        return response(_call_with_validated_input(
-            revise_speech_block_plan_batch,
-            runtime,
-            ReviseSpeechBlockPlanBatchInput,
-            {
-                key: value
-                for key, value in locals().items()
-                if key in ReviseSpeechBlockPlanBatchInput.model_fields
-            },
-        ), response_mode)
+        return response(
+            _call_with_validated_input(
+                revise_speech_block_plan_batch,
+                runtime,
+                ReviseSpeechBlockPlanBatchInput,
+                {
+                    key: value
+                    for key, value in locals().items()
+                    if key in ReviseSpeechBlockPlanBatchInput.model_fields
+                },
+            ),
+            response_mode,
+        )
 
     @server.tool(
         name="pandrator_generate_speech_plan",
@@ -330,16 +358,19 @@ def register_generation_plan_tools(
         or settings_source='run' with settings_source_run_id to replay a specific immutable
         settings snapshot. A missing matching run fails instead of falling back to current.
         """
-        return response(_call_with_validated_input(
-            generate_speech_plan,
-            runtime,
-            GenerateSpeechPlanInput,
-            {
-                key: value
-                for key, value in locals().items()
-                if key in GenerateSpeechPlanInput.model_fields
-            },
-        ), response_mode)
+        return response(
+            _call_with_validated_input(
+                generate_speech_plan,
+                runtime,
+                GenerateSpeechPlanInput,
+                {
+                    key: value
+                    for key, value in locals().items()
+                    if key in GenerateSpeechPlanInput.model_fields
+                },
+            ),
+            response_mode,
+        )
 
 
 def register_generation_execution_tools(
@@ -368,12 +399,8 @@ def register_generation_execution_tools(
         cursor: Annotated[int | None, Field(strict=True)] = None,
         text_layer: NativeNullableEnum[Literal["display", "speech"]] = None,
         left_segment_id: Annotated[str | None, Field(min_length=1, max_length=80)] = None,
-        right_segment_id: Annotated[
-            str | None, Field(min_length=1, max_length=80)
-        ] = None,
-        target_revision_id: Annotated[
-            str | None, Field(min_length=1, max_length=80)
-        ] = None,
+        right_segment_id: Annotated[str | None, Field(min_length=1, max_length=80)] = None,
+        target_revision_id: Annotated[str | None, Field(min_length=1, max_length=80)] = None,
         segment_ids: list[str] | None = None,
         boundaries: list[int] | None = None,
         max_chars: int | None = None,
@@ -382,27 +409,30 @@ def register_generation_execution_tools(
     ) -> dict[str, Any]:
         """Split/merge/restore a plan, or draft a bounded audiobook resegmentation. Select contiguous segment_ids and exact joined-text boundaries or max_chars. Inspect the returned preview, then restore the draft to adopt it."""
 
-        return response(_call_with_validated_input(
-            revise_speech_block_plan,
-            runtime,
-            ReviseSpeechBlockPlanInput,
-            {
-                "session_id": session_id,
-                "expected_revision_id": expected_revision_id,
-                "action": action,
-                "idempotency_key": idempotency_key,
-                "segment_id": segment_id,
-                "cursor": cursor,
-                "text_layer": text_layer,
-                "left_segment_id": left_segment_id,
-                "right_segment_id": right_segment_id,
-                "target_revision_id": target_revision_id,
-                "segment_ids": segment_ids,
-                "boundaries": boundaries,
-                "max_chars": max_chars,
-                "view": view,
-            },
-        ), response_mode)
+        return response(
+            _call_with_validated_input(
+                revise_speech_block_plan,
+                runtime,
+                ReviseSpeechBlockPlanInput,
+                {
+                    "session_id": session_id,
+                    "expected_revision_id": expected_revision_id,
+                    "action": action,
+                    "idempotency_key": idempotency_key,
+                    "segment_id": segment_id,
+                    "cursor": cursor,
+                    "text_layer": text_layer,
+                    "left_segment_id": left_segment_id,
+                    "right_segment_id": right_segment_id,
+                    "target_revision_id": target_revision_id,
+                    "segment_ids": segment_ids,
+                    "boundaries": boundaries,
+                    "max_chars": max_chars,
+                    "view": view,
+                },
+            ),
+            response_mode,
+        )
 
     @server.tool(
         name="pandrator_update_generation_segment",
@@ -414,9 +444,7 @@ def register_generation_execution_tools(
         segment_id: Annotated[str, Field(min_length=1, max_length=80)],
         expected_revision: Annotated[int, Field(ge=0)],
         idempotency_key: IdempotencyKey,
-        text: Annotated[
-            str | None, Field(min_length=1, max_length=2000, pattern=r"\S")
-        ] = None,
+        text: Annotated[str | None, Field(min_length=1, max_length=2000, pattern=r"\S")] = None,
         optimized_text: Annotated[str | None, Field(max_length=2000)] = None,
         removed: bool | None = None,
         voice_id: Annotated[str | None, Field(max_length=100)] = None,
@@ -424,7 +452,9 @@ def register_generation_execution_tools(
         language: Annotated[str | None, Field(max_length=20)] = None,
         clear_voice_override: Annotated[
             bool,
-            Field(description="Set true to inherit the project voice. Leave voice and voice_id unset; null by itself keeps the existing value."),
+            Field(
+                description="Set true to inherit the project voice. Leave voice and voice_id unset; null by itself keeps the existing value."
+            ),
         ] = False,
         silence_after_ms: Annotated[
             int | None,
@@ -442,26 +472,29 @@ def register_generation_execution_tools(
         speech plan reads as unreviewed until it is reviewed again.
         """
 
-        return response(_call_with_validated_input(
-            update_generation_segment,
-            runtime,
-            UpdateGenerationSegmentInput,
-            {
-                "session_id": session_id,
-                "segment_id": segment_id,
-                "expected_revision": expected_revision,
-                "idempotency_key": idempotency_key,
-                "text": text,
-                "optimized_text": optimized_text,
-                "removed": removed,
-                "voice_id": voice_id,
-                "voice": voice,
-                "language": language,
-                "clear_voice_override": clear_voice_override,
-                "silence_after_ms": silence_after_ms,
-                "clear_silence_after": clear_silence_after,
-            },
-        ), response_mode)
+        return response(
+            _call_with_validated_input(
+                update_generation_segment,
+                runtime,
+                UpdateGenerationSegmentInput,
+                {
+                    "session_id": session_id,
+                    "segment_id": segment_id,
+                    "expected_revision": expected_revision,
+                    "idempotency_key": idempotency_key,
+                    "text": text,
+                    "optimized_text": optimized_text,
+                    "removed": removed,
+                    "voice_id": voice_id,
+                    "voice": voice,
+                    "language": language,
+                    "clear_voice_override": clear_voice_override,
+                    "silence_after_ms": silence_after_ms,
+                    "clear_silence_after": clear_silence_after,
+                },
+            ),
+            response_mode,
+        )
 
     @server.tool(
         name="pandrator_update_generation_segments",
@@ -479,16 +512,19 @@ def register_generation_execution_tools(
     ) -> dict[str, Any]:
         """Atomically update reviewed speech text, exclude/restore blocks or set manual pauses. All supplied segment revisions must match; retained source subtitles and audio history are unchanged. changes.silence_after_ms sets a block's manual pause (0-60000 ms); changes.clear_silence_after=true or an explicit silence_after_ms null clears it, and the flag cannot be combined with a pause value; pause-only changes keep the speech-plan revision and its audio, so the audio needs only re-assembly; a reviewed speech plan reads as unreviewed until it is reviewed again."""
 
-        return response(_call_with_validated_input(
-            update_generation_segments,
-            runtime,
-            UpdateGenerationSegmentsInput,
-            {
-                key: value
-                for key, value in locals().items()
-                if key in UpdateGenerationSegmentsInput.model_fields
-            },
-        ), response_mode)
+        return response(
+            _call_with_validated_input(
+                update_generation_segments,
+                runtime,
+                UpdateGenerationSegmentsInput,
+                {
+                    key: value
+                    for key, value in locals().items()
+                    if key in UpdateGenerationSegmentsInput.model_fields
+                },
+            ),
+            response_mode,
+        )
 
     @server.tool(
         name="pandrator_select_take",
@@ -504,17 +540,20 @@ def register_generation_execution_tools(
     ) -> dict[str, Any]:
         """Select another take of a block. The answer is its id, new revision and active_take_id."""
 
-        return response(_call_with_validated_input(
-            select_take,
-            runtime,
-            SelectTakeInput,
-            {
-                "segment_id": segment_id,
-                "take_id": take_id,
-                "expected_revision": expected_revision,
-                "idempotency_key": idempotency_key,
-            },
-        ), response_mode)
+        return response(
+            _call_with_validated_input(
+                select_take,
+                runtime,
+                SelectTakeInput,
+                {
+                    "segment_id": segment_id,
+                    "take_id": take_id,
+                    "expected_revision": expected_revision,
+                    "idempotency_key": idempotency_key,
+                },
+            ),
+            response_mode,
+        )
 
     @server.tool(
         name="pandrator_regenerate_segments",
@@ -542,21 +581,24 @@ def register_generation_execution_tools(
         settings snapshot. generation_run_id independently selects the audio/run lineage origin.
         """
 
-        return response(_call_with_validated_input(
-            regenerate_segments,
-            runtime,
-            RegenerateSegmentsInput,
-            {
-                "session_id": session_id,
-                "segment_ids": segment_ids,
-                "idempotency_key": idempotency_key,
-                "generation_run_id": generation_run_id,
-                "settings_source": settings_source,
-                "settings_source_run_id": settings_source_run_id,
-                "admission": admission,
-                "allow_without_speaker_plan": allow_without_speaker_plan,
-            },
-        ), response_mode)
+        return response(
+            _call_with_validated_input(
+                regenerate_segments,
+                runtime,
+                RegenerateSegmentsInput,
+                {
+                    "session_id": session_id,
+                    "segment_ids": segment_ids,
+                    "idempotency_key": idempotency_key,
+                    "generation_run_id": generation_run_id,
+                    "settings_source": settings_source,
+                    "settings_source_run_id": settings_source_run_id,
+                    "admission": admission,
+                    "allow_without_speaker_plan": allow_without_speaker_plan,
+                },
+            ),
+            response_mode,
+        )
 
     @server.tool(
         name="pandrator_repair_generation_timing",
@@ -571,16 +613,19 @@ def register_generation_execution_tools(
     ) -> dict[str, Any]:
         """Find and repair speech blocks that finish well before their subtitles, on a completed voiceover run. preview=true lists the candidates and the estimated synthesis calls; preview=false queues the repair with the current repair thresholds. A pass that accepted a repair and then stopped is continued from where it stopped, with the thresholds it began with; naming its root run or an accepted repair child gives the same job."""
 
-        return response(_call_with_validated_input(
-            repair_generation_timing,
-            runtime,
-            RepairGenerationTimingInput,
-            {
-                key: value
-                for key, value in locals().items()
-                if key in RepairGenerationTimingInput.model_fields
-            },
-        ), response_mode)
+        return response(
+            _call_with_validated_input(
+                repair_generation_timing,
+                runtime,
+                RepairGenerationTimingInput,
+                {
+                    key: value
+                    for key, value in locals().items()
+                    if key in RepairGenerationTimingInput.model_fields
+                },
+            ),
+            response_mode,
+        )
 
     @server.tool(
         name="pandrator_assemble_generation_run",
@@ -596,14 +641,17 @@ def register_generation_execution_tools(
     ) -> dict[str, Any]:
         """Assemble the whole session, using the selected/current takes at that run. For a single review clip, download the generation take artifact exposed by pandrator_list_generation_segments instead."""
 
-        return response(_call_with_validated_input(
-            assemble_generation_run,
-            runtime,
-            AssembleGenerationRunInput,
-            {
-                "session_id": session_id,
-                "generation_run_id": generation_run_id,
-                "idempotency_key": idempotency_key,
-                "audio_version_side": audio_version_side,
-            },
-        ), response_mode)
+        return response(
+            _call_with_validated_input(
+                assemble_generation_run,
+                runtime,
+                AssembleGenerationRunInput,
+                {
+                    "session_id": session_id,
+                    "generation_run_id": generation_run_id,
+                    "idempotency_key": idempotency_key,
+                    "audio_version_side": audio_version_side,
+                },
+            ),
+            response_mode,
+        )

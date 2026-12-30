@@ -201,4 +201,3 @@ def test_repair_guard_hash_does_not_follow_the_table_layout(tmp_path):
             assert repair_state_hash(session, FIXED_REVISION) == GUARD_DIGEST
     finally:
         database.dispose()
-

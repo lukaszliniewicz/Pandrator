@@ -123,8 +123,12 @@ class SessionForkService:
 
     @staticmethod
     def _unique_name(
-        session: Session, requested: str, source: SessionRecord, stage: str,
-        *, workspace_id: str,
+        session: Session,
+        requested: str,
+        source: SessionRecord,
+        stage: str,
+        *,
+        workspace_id: str,
     ) -> str:
         base = str(requested or "").strip() or f"{source.name} — {stage.title()} fork"
         if len(base) > 255:
@@ -393,7 +397,10 @@ class SessionForkService:
         source_ownership = resolve_artifact_ownership(session, session_id=source_session_id)
 
         active_edit, render_sources, checkpoints = self.validate_media_checkpoint(
-            session, source, checkpoint, carry_media_assets=carry_media_assets,
+            session,
+            source,
+            checkpoint,
+            carry_media_assets=carry_media_assets,
         )
         checkpoint_sources = [
             (artifact, self.paths.managed_path(artifact.relative_path)) for artifact in checkpoints
@@ -418,14 +425,15 @@ class SessionForkService:
                 destination_dir.mkdir(parents=True, exist_ok=False)
             record = SessionService(self.database).create(
                 self._unique_name(
-                    session, name, source, checkpoint.role,
+                    session,
+                    name,
+                    source,
+                    checkpoint.role,
                     workspace_id=source_ownership.workspace_id,
                 ),
                 workflow_kind=source.workflow_kind,
                 interface_mode=(
-                    interface_mode
-                    if interface_mode is not None
-                    else source.interface_mode
+                    interface_mode if interface_mode is not None else source.interface_mode
                 ),
                 source_language=source.source_language,
                 target_language=(
@@ -554,9 +562,7 @@ class SessionForkService:
                         and original_document.session_id == source_session_id
                         and original_document.stage == artifact.role
                     ):
-                        revision.attribution_json = _copy_json(
-                            original_revision.attribution_json
-                        )
+                        revision.attribution_json = _copy_json(original_revision.attribution_json)
                 new_segments: list[Segment] = []
                 for item in segments:
                     segment = Segment(
@@ -576,9 +582,7 @@ class SessionForkService:
                     if item["source_id"]:
                         old_to_new_segments[str(item["source_id"])] = segment.id
                 if words_revision_id is not None:
-                    _copy_timed_words(
-                        session, words_revision_id, revision.id, old_to_new_segments
-                    )
+                    _copy_timed_words(session, words_revision_id, revision.id, old_to_new_segments)
                 document.active_revision_id = revision.id
 
                 registration = target_files.registrations.get(artifact.id) if target_files else None
@@ -588,7 +592,8 @@ class SessionForkService:
                     destination = self.paths.managed_path(registration.relative_path)
                 else:
                     destination = (
-                        destination_dir / "checkpoints"
+                        destination_dir
+                        / "checkpoints"
                         / f"{artifact.role}-{new_id()}{source_path.suffix.lower()}"
                     )
                     destination.parent.mkdir(parents=True, exist_ok=True)
@@ -721,7 +726,9 @@ class SessionForkService:
                 if source_artifact_id in shared_ids:
                     if prepared_files is not None:
                         if source_artifact_id not in prepared_files.artifacts:
-                            raise PreparedFileConflict("A shared source is absent from the prepared manifest.")
+                            raise PreparedFileConflict(
+                                "A shared source is absent from the prepared manifest."
+                            )
                         old_to_new_artifact_ids[source_artifact_id] = source_artifact_id
                         return source_artifact_id
                     shared_path = self.paths.managed_path(original.relative_path)
@@ -763,10 +770,15 @@ class SessionForkService:
                         raise FileNotFoundError(
                             f"Referenced fork artifact file is missing: {original_path}"
                         )
-                    if original.content_hash and sha256_file(original_path) != original.content_hash:
+                    if (
+                        original.content_hash
+                        and sha256_file(original_path) != original.content_hash
+                    ):
                         raise ValueError(f"Referenced fork artifact hash changed: {original.id}")
                     destination = (
-                        destination_dir / "dependencies" / f"{new_id()}{original_path.suffix.lower()}"
+                        destination_dir
+                        / "dependencies"
+                        / f"{new_id()}{original_path.suffix.lower()}"
                     )
                     destination.parent.mkdir(parents=True, exist_ok=True)
                     link_or_copy(original_path, destination)

@@ -65,9 +65,7 @@ def _propagate_segment_speech_references(
             # A block the new revision keeps already has its own selection.
             continue
         try:
-            slots_by_source[source_id] = normalize_speech_reference_slot(
-                "segment:" + source_id
-            )
+            slots_by_source[source_id] = normalize_speech_reference_slot("segment:" + source_id)
         except ValueError:
             # Old non-UUID generation IDs never had a valid saved segment slot.
             continue
@@ -82,9 +80,7 @@ def _propagate_segment_speech_references(
                 session.scalars(
                     select(ProjectSpeechReference.slot_key).where(
                         ProjectSpeechReference.session_id == session_id,
-                        ProjectSpeechReference.slot_key.in_(
-                            source_slots[start : start + 500]
-                        ),
+                        ProjectSpeechReference.slot_key.in_(source_slots[start : start + 500]),
                     )
                 )
             )
@@ -123,10 +119,7 @@ def _propagate_segment_speech_references(
     clone_segment_speech_references(
         session,
         session_id,
-        {
-            source_id: lineage[source_id]
-            for source_id in slots_by_source
-        },
+        {source_id: lineage[source_id] for source_id in slots_by_source},
         authorization_guard=required_current_generation_content_write,
     )
 
@@ -162,9 +155,7 @@ class GenerationTopologyService:
         segments: list[dict[str, Any]],
         settings: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        clean_segments = [
-            item for item in segments if str(item.get("text") or "").strip()
-        ]
+        clean_segments = [item for item in segments if str(item.get("text") or "").strip()]
         if not clean_segments:
             raise ValueError("At least one generation segment is required.")
         content = {
@@ -217,9 +208,7 @@ class GenerationTopologyService:
 
             for index, item in enumerate(clean_segments):
                 provenance = dict(
-                    item.get("speech_block_provenance")
-                    or item.get("provenance")
-                    or {}
+                    item.get("speech_block_provenance") or item.get("provenance") or {}
                 )
                 turn_id = item.get("turn_id")
                 if turn_id is None:
@@ -234,10 +223,7 @@ class GenerationTopologyService:
                     turn_id = turn_id.strip()
                     if turn_id:
                         existing_turn_id = provenance.get("turn_id")
-                        if (
-                            existing_turn_id
-                            and str(existing_turn_id).strip() != turn_id
-                        ):
+                        if existing_turn_id and str(existing_turn_id).strip() != turn_id:
                             raise ValueError(
                                 "Speech-plan turn_id conflicts with its block provenance."
                             )
@@ -247,12 +233,9 @@ class GenerationTopologyService:
                         plan_id=revision.plan_id,
                         plan_revision_id=revision.id,
                         ordinal=index,
-                        source_segment_ids_json=list(
-                            item.get("source_segment_ids") or []
-                        ),
+                        source_segment_ids_json=list(item.get("source_segment_ids") or []),
                         speech_block_provenance_json=provenance,
-                        alignment_group=str(item.get("alignment_group") or "").strip()
-                        or None,
+                        alignment_group=str(item.get("alignment_group") or "").strip() or None,
                         node_kind=str(
                             item.get("node_kind")
                             or (
@@ -280,7 +263,8 @@ class GenerationTopologyService:
                         speech_plan_json={
                             **dict(item.get("speech_plan") or {}),
                             **record_pause_metadata(
-                                item, is_subtitle=item.get("node_kind") == "subtitle_cue",
+                                item,
+                                is_subtitle=item.get("node_kind") == "subtitle_cue",
                             ),
                         },
                         optimization_status=(
@@ -304,16 +288,14 @@ class GenerationTopologyService:
                             else None
                         ),
                         optimization_model=(
-                            str(
-                                (item.get("speech_plan") or {}).get("model") or ""
-                            ).strip()
-                            or None
+                            str((item.get("speech_plan") or {}).get("model") or "").strip() or None
                         ),
                         voice_id=item.get("voice_id"),
                         voice=item.get("voice"),
                         language=item.get("language"),
                         silence_after_ms=default_record_pause(
-                            item, settings or {},
+                            item,
+                            settings or {},
                             is_subtitle=item.get("node_kind") == "subtitle_cue",
                         ),
                     )
@@ -336,7 +318,6 @@ class GenerationTopologyService:
 
         return plan_blocks.block_values(segment)
 
-
     @staticmethod
     def _provenance_source_refs(provenance: dict[str, Any]) -> list[Any]:
         refs: list[Any] = []
@@ -351,7 +332,6 @@ class GenerationTopologyService:
             if reference not in refs:
                 refs.append(reference)
         return refs
-
 
     @staticmethod
     def _clip_local_ranges(
@@ -380,7 +360,6 @@ class GenerationTopologyService:
                 continue
             output.append([clipped_start - trim_start, clipped_end - trim_start])
         return output
-
 
     @classmethod
     def _split_provenance(
@@ -423,9 +402,7 @@ class GenerationTopologyService:
             ):
                 child = deepcopy(raw_cue)
                 display_raw = display_value[start:end]
-                display_trim_start = (
-                    start + len(display_raw) - len(display_raw.lstrip())
-                )
+                display_trim_start = start + len(display_raw) - len(display_raw.lstrip())
                 display_trim_end = start + len(display_raw.rstrip())
                 child["display_spans"] = cls._clip_local_ranges(
                     display_spans,
@@ -438,9 +415,7 @@ class GenerationTopologyService:
                     (0, speech_cursor) if index == 0 else (speech_cursor, speech_length)
                 )
                 speech_raw = speech_value[speech_start:speech_end]
-                speech_trim_start = (
-                    speech_start + len(speech_raw) - len(speech_raw.lstrip())
-                )
+                speech_trim_start = speech_start + len(speech_raw) - len(speech_raw.lstrip())
                 speech_trim_end = speech_start + len(speech_raw.rstrip())
                 child["speech_spans"] = cls._clip_local_ranges(
                     speech_spans,
@@ -465,8 +440,7 @@ class GenerationTopologyService:
         if not source_reference_namespace:
             source_reference_namespace = (
                 "subtitle_ordinal"
-                if fallback_refs
-                and all(isinstance(value, int) for value in fallback_refs)
+                if fallback_refs and all(isinstance(value, int) for value in fallback_refs)
                 else "generation_source_reference"
             )
         for index in range(2):
@@ -545,7 +519,6 @@ class GenerationTopologyService:
             outputs.append(child)
         return outputs[0], outputs[1]
 
-
     @staticmethod
     def _speech_plan_ids(value: object) -> list[str]:
         if not isinstance(value, dict):
@@ -556,7 +529,6 @@ class GenerationTopologyService:
             if item and item not in ids:
                 ids.append(item)
         return ids
-
 
     @staticmethod
     def _companion_offset(
@@ -571,12 +543,8 @@ class GenerationTopologyService:
             return 0, "empty_companion"
         if companion_text == selected_text:
             return min(max(selected_offset, 1), len(companion_text) - 1), "identity"
-        selected_key = (
-            "display_spans" if selected_layer == "display" else "speech_spans"
-        )
-        companion_key = (
-            "speech_spans" if selected_layer == "display" else "display_spans"
-        )
+        selected_key = "display_spans" if selected_layer == "display" else "speech_spans"
+        companion_key = "speech_spans" if selected_layer == "display" else "display_spans"
         mapped: list[int] = []
         for cue in provenance.get("source_cues") or []:
             if not isinstance(cue, dict):
@@ -603,9 +571,7 @@ class GenerationTopologyService:
                         selected_end - selected_start, 1
                     )
                     mapped.append(
-                        round(
-                            companion_start + ratio * (companion_end - companion_start)
-                        )
+                        round(companion_start + ratio * (companion_end - companion_start))
                     )
         if mapped:
             target = min(max(mapped[0], 1), len(companion_text) - 1)
@@ -624,7 +590,6 @@ class GenerationTopologyService:
             target = min(candidates, key=lambda index: (abs(index - target), index))
             return target, "proportional_boundary"
         return target, "proportional"
-
 
     @classmethod
     def _merge_provenance(
@@ -650,8 +615,7 @@ class GenerationTopologyService:
         if not namespace:
             namespace = (
                 "subtitle_ordinal"
-                if source_references
-                and all(isinstance(value, int) for value in source_references)
+                if source_references and all(isinstance(value, int) for value in source_references)
                 else "generation_source_reference"
             )
         result["source_reference_namespace"] = namespace
@@ -700,12 +664,8 @@ class GenerationTopologyService:
                 for timing_key in ("start_ms", "end_ms"):
                     if cue.get(timing_key) is None:
                         cue[timing_key] = raw_cue.get(timing_key)
-                cue["display_text"] = cue.get("display_text") or raw_cue.get(
-                    "display_text"
-                )
-                cue["speech_text"] = cue.get("speech_text") or raw_cue.get(
-                    "speech_text"
-                )
+                cue["display_text"] = cue.get("display_text") or raw_cue.get("display_text")
+                cue["speech_text"] = cue.get("speech_text") or raw_cue.get("speech_text")
         result["source_cues"] = [by_reference[reference] for reference in order]
         result["formation_events"] = [
             *[
@@ -726,11 +686,8 @@ class GenerationTopologyService:
         )
         return result
 
-
     @staticmethod
-    def _clone_available_takes_batch(
-        session: Session, pairs: list[tuple[str, str]]
-    ) -> None:
+    def _clone_available_takes_batch(session: Session, pairs: list[tuple[str, str]]) -> None:
         """Preserve unchanged audio without one SELECT/flush per segment.
 
         This runs inside the immutable topology transaction. Keeping its write
@@ -747,29 +704,32 @@ class GenerationTopologyService:
         with session.no_autoflush:
             for offset in range(0, len(source_ids), 400):
                 sources = session.scalars(
-                    select(AudioTake).where(
-                        AudioTake.generation_segment_id.in_(source_ids[offset:offset + 400]),
+                    select(AudioTake)
+                    .where(
+                        AudioTake.generation_segment_id.in_(source_ids[offset : offset + 400]),
                         AudioTake.status.in_(("completed", "stale")),
                         AudioTake.artifact_id.is_not(None),
-                    ).order_by(AudioTake.created_at, AudioTake.id)
-                ).all()
-                session.add_all([
-                    AudioTake(
-                        generation_segment_id=target_by_source[source.generation_segment_id],
-                        generation_run_id=None,
-                        artifact_id=source.artifact_id,
-                        parent_take_id=source.id,
-                        kind=source.kind,
-                        status=source.status,
-                        settings_hash=source.settings_hash,
-                        duration_ms=source.duration_ms,
-                        is_active=source.is_active,
-                        revision=source.revision,
                     )
-                    for source in sources
-                ])
+                    .order_by(AudioTake.created_at, AudioTake.id)
+                ).all()
+                session.add_all(
+                    [
+                        AudioTake(
+                            generation_segment_id=target_by_source[source.generation_segment_id],
+                            generation_run_id=None,
+                            artifact_id=source.artifact_id,
+                            parent_take_id=source.id,
+                            kind=source.kind,
+                            status=source.status,
+                            settings_hash=source.settings_hash,
+                            duration_ms=source.duration_ms,
+                            is_active=source.is_active,
+                            revision=source.revision,
+                        )
+                        for source in sources
+                    ]
+                )
         session.flush()
-
 
     @staticmethod
     def _recompute_alignment_groups(segments: list[GenerationSegment]) -> None:
@@ -785,7 +745,6 @@ class GenerationTopologyService:
             segment.alignment_group = f"a{group_number:04d}"
             previous_refs = refs
 
-
     @staticmethod
     def _recompute_alignment_group_values(
         segments: list[dict[str, Any]],
@@ -795,9 +754,7 @@ class GenerationTopologyService:
         previous_refs: set[str] = set()
         group_number = 0
         for segment in segments:
-            refs = {
-                str(value) for value in segment.get("source_segment_ids_json") or []
-            }
+            refs = {str(value) for value in segment.get("source_segment_ids_json") or []}
             if not refs:
                 previous_refs = set()
                 continue
@@ -805,7 +762,6 @@ class GenerationTopologyService:
                 group_number += 1
             segment["alignment_group"] = f"a{group_number:04d}"
             previous_refs = refs
-
 
     def _split_values(
         self,
@@ -834,9 +790,7 @@ class GenerationTopologyService:
         except (TypeError, ValueError) as error:
             raise ValueError("Split cursor must be an integer.") from error
         selected_text = (
-            segment.text
-            if layer == "display"
-            else (segment.optimized_text or segment.text)
+            segment.text if layer == "display" else (segment.optimized_text or segment.text)
         )
         if cursor <= 0 or cursor >= len(selected_text):
             raise ValueError("Split cursor must be inside the selected text layer.")
@@ -858,7 +812,10 @@ class GenerationTopologyService:
             from .passage_markers import validate_passage_split
 
             verified_display, verified_speech = validate_passage_split(
-                segment, operation["passage_boundary_id"], layer, cursor,
+                segment,
+                operation["passage_boundary_id"],
+                layer,
+                cursor,
             )
             companion_cursor = verified_speech if layer == "display" else verified_display
             mapping_rule = "verified_passage_boundary"
@@ -917,12 +874,7 @@ class GenerationTopologyService:
         display_right = segment.text[display_cursor:].strip()
         speech_left = effective_speech[:speech_cursor].strip()
         speech_right = effective_speech[speech_cursor:].strip()
-        if (
-            not display_left
-            or not display_right
-            or not speech_left
-            or not speech_right
-        ):
+        if not display_left or not display_right or not speech_left or not speech_right:
             raise ValueError("A split cannot produce an empty trimmed half.")
         left_values = self._segment_copy_values(segment)
         right_values = self._segment_copy_values(segment)
@@ -933,7 +885,9 @@ class GenerationTopologyService:
             values["text"] = text
             values["optimized_text"] = speech if segment.optimized_text else None
             values["speech_block_provenance_json"] = provenance_value
-            values["source_segment_ids_json"] = self._provenance_source_refs(provenance_value) or list(segment.source_segment_ids_json or [])
+            values["source_segment_ids_json"] = self._provenance_source_refs(
+                provenance_value
+            ) or list(segment.source_segment_ids_json or [])
             values["speech_plan_json"] = {
                 "version": 1,
                 "status": "manual_topology",
@@ -979,15 +933,19 @@ class GenerationTopologyService:
             session_id,
             signature=None if source_parts is None else source_parts[1][0],
         )
-        return [left_values, right_values], {
-            "source_segment_id": segment.id,
-            "new_segments": ["left", "right"],
-            "text_layer": layer,
-            "selected_offset": cursor,
-            "display_offset": display_cursor,
-            "speech_offset": speech_cursor,
-            "mapping_rule": mapping_rule,
-        }, source_parts
+        return (
+            [left_values, right_values],
+            {
+                "source_segment_id": segment.id,
+                "new_segments": ["left", "right"],
+                "text_layer": layer,
+                "selected_offset": cursor,
+                "display_offset": display_cursor,
+                "speech_offset": speech_cursor,
+                "mapping_rule": mapping_rule,
+            },
+            source_parts,
+        )
 
     def _merge_values(
         self,
@@ -1010,28 +968,17 @@ class GenerationTopologyService:
         """
 
         if left.ordinal >= right.ordinal:
-            raise ValueError(
-                "Merge segments must be supplied in left-to-right order."
-            )
-        active_positions = {
-            block_id: index for index, block_id in enumerate(active_ids)
-        }
-        if active_positions.get(left.id, -1) + 1 != active_positions.get(
-            right.id, -2
-        ):
-            raise ValueError(
-                "Merge segments must be adjacent active-plan segments."
-            )
+            raise ValueError("Merge segments must be supplied in left-to-right order.")
+        active_positions = {block_id: index for index, block_id in enumerate(active_ids)}
+        if active_positions.get(left.id, -1) + 1 != active_positions.get(right.id, -2):
+            raise ValueError("Merge segments must be adjacent active-plan segments.")
         if (
             left.node_kind in plan_blocks.HEADING_NODE_KINDS
             or right.node_kind in plan_blocks.HEADING_NODE_KINDS
         ):
-            heading = (
-                left if left.node_kind in plan_blocks.HEADING_NODE_KINDS else right
-            )
+            heading = left if left.node_kind in plan_blocks.HEADING_NODE_KINDS else right
             raise ValueError(
-                f"{plan_blocks.HEADING_MERGE_REASON} "
-                f"Heading at block {heading.ordinal + 1}."
+                f"{plan_blocks.HEADING_MERGE_REASON} Heading at block {heading.ordinal + 1}."
             )
         if left.speaker and right.speaker and left.speaker != right.speaker:
             raise ValueError("Segments with different speakers cannot be merged.")
@@ -1061,13 +1008,9 @@ class GenerationTopologyService:
             try:
                 max_chars = int(max_chars)
             except (TypeError, ValueError) as error:
-                raise ValueError(
-                    "speech_block_max_chars must be an integer."
-                ) from error
+                raise ValueError("speech_block_max_chars must be an integer.") from error
             if len(merged_speech) > max_chars:
-                raise ValueError(
-                    "Merged speech text exceeds speech_block_max_chars."
-                )
+                raise ValueError("Merged speech text exceeds speech_block_max_chars.")
         left_source_references = self._provenance_source_refs(
             dict(left.speech_block_provenance_json or {})
         ) or list(left.source_segment_ids_json or [])
@@ -1113,9 +1056,7 @@ class GenerationTopologyService:
             {
                 "text": f"{left.text}{text_separator}{right.text}".strip(),
                 "optimized_text": (
-                    merged_speech
-                    if left.optimized_text or right.optimized_text
-                    else None
+                    merged_speech if left.optimized_text or right.optimized_text else None
                 ),
                 "source_segment_ids_json": list(
                     dict.fromkeys(
@@ -1128,7 +1069,8 @@ class GenerationTopologyService:
                 "speech_block_provenance_json": merged_provenance,
                 "speech_plan_json": {
                     **{
-                        key: value for key, value in (right.speech_plan_json or {}).items()
+                        key: value
+                        for key, value in (right.speech_plan_json or {}).items()
                         if key in BLOCK_END_PLAN_KEYS
                     },
                     "version": 1,
@@ -1136,9 +1078,7 @@ class GenerationTopologyService:
                     "parent_segment_ids": [left.id, right.id],
                     "parent_revision_ids": [current.id, current.id],
                     "removed_boundary_before": deepcopy(
-                        (right.speech_block_provenance_json or {}).get(
-                            "boundary_before"
-                        )
+                        (right.speech_block_provenance_json or {}).get("boundary_before")
                     ),
                 },
                 "speaker": left.speaker or right.speaker,
@@ -1173,10 +1113,14 @@ class GenerationTopologyService:
             session_id,
             signature=None if source_parts is None else source_parts[1][0],
         )
-        return merged_values, {
-            "source_segment_ids": [left.id, right.id],
-            "new_segments": ["merged"],
-        }, source_parts
+        return (
+            merged_values,
+            {
+                "source_segment_ids": [left.id, right.id],
+                "new_segments": ["merged"],
+            },
+            source_parts,
+        )
 
     def _write_revision(
         self,
@@ -1222,9 +1166,7 @@ class GenerationTopologyService:
             row: plan_blocks.ListedRow | None = None
             if isinstance(item, plan_blocks.ListedBlock):
                 if not share_kept:
-                    raise ValueError(
-                        "A listed block cannot be written as a copy of itself."
-                    )
+                    raise ValueError("A listed block cannot be written as a copy of itself.")
                 # Only what an edit of a neighbour and its hash read of an
                 # untouched block: the block row keeps everything else, since
                 # nothing of this block is written.
@@ -1258,9 +1200,7 @@ class GenerationTopologyService:
             persisted_values.append(persisted)
             preset_ids.append(preset_id)
             kept_source_ids.append(source_id)
-            listed.append(
-                row is not None or (share_kept and source_id is not None)
-            )
+            listed.append(row is not None or (share_kept and source_id is not None))
             listed_rows.append(row)
         # True when any block is listed from its source row rather than
         # copied: the listed path of a split or merge, which writes the
@@ -1289,7 +1229,9 @@ class GenerationTopologyService:
             # With listed blocks the hash is computed once the speech markup
             # has been remapped onto the new rows, below; it is stored before
             # anything reads the revision.
-            content_hash="" if shares_rows else stable_hash(
+            content_hash=""
+            if shares_rows
+            else stable_hash(
                 {
                     "parent_revision_id": current.id,
                     "operation": operation_json,
@@ -1339,8 +1281,7 @@ class GenerationTopologyService:
         segments: list[GenerationSegment | plan_blocks.ListedRow] = []
         if shares_rows:
             segments.extend(
-                row if row is not None else next(written_segments)
-                for row in listed_rows
+                row if row is not None else next(written_segments) for row in listed_rows
             )
         else:
             read_back = list(
@@ -1410,9 +1351,7 @@ class GenerationTopologyService:
                     "operation": operation_json,
                     "written": [
                         values
-                        for values, is_listed in zip(
-                            persisted_values, listed, strict=True
-                        )
+                        for values, is_listed in zip(persisted_values, listed, strict=True)
                         if not is_listed
                     ],
                 }
@@ -1426,9 +1365,7 @@ class GenerationTopologyService:
             revision=revision,
             segments=segments,
             values=persisted_values,
-            markup_characters=(
-                speech_markup_characters if speech_markup_controls_loaded else None
-            ),
+            markup_characters=(speech_markup_characters if speech_markup_controls_loaded else None),
             kept=kept,
         )
 
@@ -1467,11 +1404,7 @@ class GenerationTopologyService:
         # creates names its source here for the readers that walk links.
         plan_blocks.add_parents(
             session,
-            [
-                (child, source)
-                for source, children in lineage.items()
-                for child in children
-            ],
+            [(child, source) for source, children in lineage.items() for child in children],
         )
         if listed:
             # The caller built this map for this revision and nothing changes
@@ -1479,7 +1412,13 @@ class GenerationTopologyService:
             revision.operation_json = {**operation_json, "lineage": lineage}
         else:
             revision.operation_json = deepcopy(operation_json)
-            revision.content_hash = stable_hash({"parent_revision_id": current.id, "operation": operation_json, "segments": persisted_values})
+            revision.content_hash = stable_hash(
+                {
+                    "parent_revision_id": current.id,
+                    "operation": operation_json,
+                    "segments": persisted_values,
+                }
+            )
         session.flush()
         _propagate_segment_speech_references(session, session_id, lineage)
         # After the references, which a block's signature hash covers.
@@ -1530,7 +1469,6 @@ class GenerationTopologyService:
                 session, session_id, expected_revision_id, operation
             )
 
-
     def revise_topology_in_session(
         self,
         session: Session,
@@ -1553,9 +1491,7 @@ class GenerationTopologyService:
             raise ValueError("Topology action must be split, merge, restore, or resegment.")
         if action == "resegment":
             activate = False
-        plan = session.scalar(
-            select(GenerationPlan).where(GenerationPlan.session_id == session_id)
-        )
+        plan = session.scalar(select(GenerationPlan).where(GenerationPlan.session_id == session_id))
         if plan is None or not plan.active_revision_id:
             raise KeyError(session_id)
         if str(plan.active_revision_id) != expected_revision_id:
@@ -1570,9 +1506,7 @@ class GenerationTopologyService:
         # staged one, keeps the rows it loads.
         listed_path = action in {"split", "merge"} and activate
         rows = plan_blocks.listed_rows(session, current.id) if listed_path else []
-        current_segments: (
-            list[GenerationSegment] | list[plan_blocks.ListedRow]
-        ) = (
+        current_segments: list[GenerationSegment] | list[plan_blocks.ListedRow] = (
             rows
             if listed_path
             else list(
@@ -1583,17 +1517,14 @@ class GenerationTopologyService:
                 ).all()
             )
         )
-        active_ids = [
-            segment.id for segment in current_segments if not segment.removed
-        ]
+        active_ids = [segment.id for segment in current_segments if not segment.removed]
         active_segments = (
             []
             if listed_path
             else [
                 segment
                 for segment in current_segments
-                if not segment.removed
-                and isinstance(segment, GenerationSegment)
+                if not segment.removed and isinstance(segment, GenerationSegment)
             ]
         )
         source_by_id: dict[str, GenerationSegment] = (
@@ -1656,8 +1587,14 @@ class GenerationTopologyService:
             from .audiobook_resegmentation import prepare_resegmentation
             from .performance_plans import adopted_plan_id
             from .speech_plan_context import plan_signature
+
             replacement_by_old, mappings = prepare_resegmentation(
-                self, session, session_id, current, active_segments, operation,
+                self,
+                session,
+                session_id,
+                current,
+                active_segments,
+                operation,
             )
             operation = {
                 **operation,
@@ -1675,13 +1612,16 @@ class GenerationTopologyService:
                 from .performance_plans import adopted_plan_id
                 from .source_management import assert_session_idle
                 from .speech_plan_context import signature_matches
+
                 assert_session_idle(session, session_id)
                 if target.parent_revision_id != current.id or not signature_matches(
                     session,
                     current.id,
                     (target.operation_json or {}).get("base_signature"),
                 ):
-                    raise RevisionConflict("The audiobook changed after this draft was prepared. Create a fresh resegmentation draft.")
+                    raise RevisionConflict(
+                        "The audiobook changed after this draft was prepared. Create a fresh resegmentation draft."
+                    )
                 draft_operation = target.operation_json or {}
                 # Drafts prepared before this key existed are not checked.
                 if "base_adopted_plan_id" in draft_operation and draft_operation[
@@ -1701,9 +1641,7 @@ class GenerationTopologyService:
             if not target_segments:
                 raise ValueError("The target plan revision has no segments.")
             for segment in target_segments:
-                mappings.append(
-                    {"source_segment_id": segment.id, "new_segments": ["restored"]}
-                )
+                mappings.append({"source_segment_id": segment.id, "new_segments": ["restored"]})
 
         operation_json = {
             "action": action,
@@ -1830,7 +1768,7 @@ class GenerationTopologyService:
         new_index = 0
         for source in target_segments if action == "restore" else current_segments:
             replacement_count = replacement_counts[source.id]
-            children = [item.id for item in new_segments[new_index:new_index + replacement_count]]
+            children = [item.id for item in new_segments[new_index : new_index + replacement_count]]
             lineage[source.id] = children
             if source.id in affected_source_ids:
                 affected_ids.extend(children)
@@ -1854,14 +1792,10 @@ class GenerationTopologyService:
         boundary_mapping: dict[tuple[str, str], str | None] | None = None
         if activate:
             boundary_mapping = {}
-            unchanged_resegment_sources = {
-                source_id for source_id, _target_id in take_copy_pairs
-            }
+            unchanged_resegment_sources = {source_id for source_id, _target_id in take_copy_pairs}
             split_segment_id = str(operation.get("segment_id") or "").strip()
             merge_segment_ids = (
-                {merge_pair[0].id, merge_pair[1].id}
-                if merge_pair is not None
-                else set()
+                {merge_pair[0].id, merge_pair[1].id} if merge_pair is not None else set()
             )
             for source_id, children in lineage.items():
                 if action == "restore" and operation.get("reason") != "edit_copy":
@@ -1876,11 +1810,7 @@ class GenerationTopologyService:
                         children[-1] if children else None
                     )
                     continue
-                if (
-                    action == "merge"
-                    and merge_pair is not None
-                    and source_id in merge_segment_ids
-                ):
+                if action == "merge" and merge_pair is not None and source_id in merge_segment_ids:
                     left, right = merge_pair
                     merged = lineage.get(left.id, [])
                     target_id = merged[0] if len(merged) == 1 else None
@@ -1936,7 +1866,10 @@ class GenerationTopologyService:
             "is_draft": not activate,
             "active_plan_revision_id": plan.active_revision_id,
             "preview": mappings[0] if action == "resegment" else None,
-            "review_required": {"performance": review_performance, "changed_audio": len(affected_ids)},
+            "review_required": {
+                "performance": review_performance,
+                "changed_audio": len(affected_ids),
+            },
             "carried_performance_plan_id": carried.plan.id if carried is not None else None,
         }
 
@@ -1974,8 +1907,7 @@ class TopologyBatch:
         )
         self.original_ids = [row.id for row in originals]
         self.rows = [
-            self._transient(service._segment_copy_values(row), row.id)
-            for row in originals
+            self._transient(service._segment_copy_values(row), row.id) for row in originals
         ]
         self.created: set[str] = set()
         # Which original blocks each row descends from, and which original
@@ -2016,13 +1948,15 @@ class TopologyBatch:
         self.created.update(row.id for row in new_rows)
         return new_rows
 
-    def split(
-        self, segment: GenerationSegment, operation: dict[str, Any]
-    ) -> dict[str, list[str]]:
+    def split(self, segment: GenerationSegment, operation: dict[str, Any]) -> dict[str, list[str]]:
         # The batch writes its revision only at the end, so the first read of
         # its signature describes every edit in it.
         halves, mapping, self.source_parts = self.service._split_values(
-            self.session, self.session_id, self.current, segment, operation,
+            self.session,
+            self.session_id,
+            self.current,
+            segment,
+            operation,
             known_parts=self.source_parts,
         )
         left, right = self._replace([segment], halves)
@@ -2034,9 +1968,7 @@ class TopologyBatch:
         self.mappings.append(mapping)
         return {segment.id: [left.id, right.id]}
 
-    def merge(
-        self, left: GenerationSegment, right: GenerationSegment
-    ) -> dict[str, list[str]]:
+    def merge(self, left: GenerationSegment, right: GenerationSegment) -> dict[str, list[str]]:
         merged_values, mapping, self.source_parts = self.service._merge_values(
             self.session,
             self.session_id,
@@ -2085,18 +2017,13 @@ class TopologyBatch:
         revision = written.revision
         new_segments = written.segments
         persisted_values = written.values
-        saved = {
-            row.id: segment.id
-            for row, segment in zip(self.rows, new_segments, strict=True)
-        }
+        saved = {row.id: segment.id for row, segment in zip(self.rows, new_segments, strict=True)}
         # An untouched row is the same block in the new revision, takes and
         # all, and a row the batch created has no take to bring along.
         take_copy_pairs: list[tuple[str, str]] = []
         # One pass over the rows, not one for each original block: this runs
         # under the write lock, for a book of thousands of blocks.
-        lineage: dict[str, list[str]] = {
-            original: [] for original in self.original_ids
-        }
+        lineage: dict[str, list[str]] = {original: [] for original in self.original_ids}
         boundary_mapping: dict[tuple[str, str], str | None] = {}
         for row_id, saved_id in saved.items():
             for original in self.origins[row_id]:
@@ -2142,7 +2069,5 @@ class TopologyBatch:
             "segment_count": len(new_segments),
             "is_draft": False,
             "review_required": {"performance": review_performance, "changed_audio": len(affected)},
-            "carried_performance_plan_id": (
-                carried.plan.id if carried is not None else None
-            ),
+            "carried_performance_plan_id": (carried.plan.id if carried is not None else None),
         }

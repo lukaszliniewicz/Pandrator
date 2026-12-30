@@ -294,9 +294,7 @@ def test_worker_leaves_wal_checkpoints_to_a_background_thread(tmp_path: Path) ->
 
     def observing_run_once(worker):
         # A one-shot worker proves its life while it runs, as the loop does.
-        observed["alive"] = worker_is_alive(
-            worker_liveness_dir(paths.database), worker.worker_id
-        )
+        observed["alive"] = worker_is_alive(worker_liveness_dir(paths.database), worker.worker_id)
         return native_run_once(worker)
 
     with (
@@ -335,8 +333,6 @@ def test_a_one_shot_worker_that_could_not_poll_reports_an_error(tmp_path: Path) 
         assert args.handler(args) == 1
     assert "nothing was claimed" in stderr.getvalue()
     assert checkpoint_threads() == []
-
-
 
 
 def test_mkdir_failure_retires_pool_without_undoing_committed_session(owner: HeldDatabase) -> None:

@@ -44,9 +44,7 @@ def own_block(session: Session, segment: GenerationSegment) -> GenerationSegment
     return successor
 
 
-def own_blocks(
-    session: Session, revision_id: str, block_ids: Iterable[str]
-) -> dict[str, str]:
+def own_blocks(session: Session, revision_id: str, block_ids: Iterable[str]) -> dict[str, str]:
     """Give this revision successors of those blocks that other revisions also
     list; return old ID to new ID for the blocks that were succeeded."""
 
@@ -85,15 +83,11 @@ def own_blocks(
             successor["speech_plan_json"] = speech_plan
     plan_blocks.list_successors(session, revision_id, successors, parents)
     for old_id in parents.values():
-        held = session.identity_map.get(
-            identity_key(GenerationSegment, (revision_id, old_id))
-        )
+        held = session.identity_map.get(identity_key(GenerationSegment, (revision_id, old_id)))
         if held is not None:
             session.expunge(held)
     succeeded = {old_id: new_id for new_id, old_id in parents.items()}
-    GenerationTopologyService._clone_available_takes_batch(
-        session, list(succeeded.items())
-    )
+    GenerationTopologyService._clone_available_takes_batch(session, list(succeeded.items()))
     _propagate_segment_speech_references(
         session, session_id, {old_id: [new_id] for old_id, new_id in succeeded.items()}
     )

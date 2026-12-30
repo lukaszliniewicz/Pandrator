@@ -396,9 +396,7 @@ def test_source_creation_resolves_existing_and_explicit_workspaces(tmp_path: Pat
             session.add(alternate_artifact)
             session.flush()
             assert (
-                source_creation_workspace(
-                    session, alternate_artifact, workspace_id=alternate.id
-                ).id
+                source_creation_workspace(session, alternate_artifact, workspace_id=alternate.id).id
                 == alternate.id
             )
 

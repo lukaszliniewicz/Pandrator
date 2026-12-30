@@ -4,6 +4,7 @@ Generation runs remain bound to their original immutable plan. A late result
 may also become available in its active edit-copy descendant, but only an
 unchanged speech input can make it a current take there.
 """
+
 from __future__ import annotations
 
 from typing import Any
@@ -31,7 +32,7 @@ def _load_by_id(session: Any, model: Any, identifiers: set[str]) -> dict[str, An
     ids = sorted(identifiers)
     result: dict[str, Any] = {}
     for start in range(0, len(ids), _BATCH):
-        for row in session.scalars(select(model).where(model.id.in_(ids[start:start + _BATCH]))):
+        for row in session.scalars(select(model).where(model.id.in_(ids[start : start + _BATCH]))):
             result[row.id] = row
     return result
 
@@ -43,10 +44,13 @@ def edit_copy_ancestors(session: Any, revision: GenerationPlanRevision) -> list[
     for _ in range(256):
         operation = revision.operation_json or {}
         parent_id = revision.parent_revision_id
-        if (operation.get("reason") != "edit_copy"
-                or operation.get("action") != "restore"
-                or not parent_id or parent_id in seen
-                or operation.get("target_revision_id") != parent_id):
+        if (
+            operation.get("reason") != "edit_copy"
+            or operation.get("action") != "restore"
+            or not parent_id
+            or parent_id in seen
+            or operation.get("target_revision_id") != parent_id
+        ):
             break
         parent = session.get(GenerationPlanRevision, parent_id)
         if parent is None or parent.plan_id != revision.plan_id:
@@ -68,13 +72,19 @@ def running_edit_ancestor(session: Any, revision_id: str) -> GenerationRun | Non
     plan = session.get(GenerationPlan, revision.plan_id)
     if plan is None or plan.active_revision_id != revision_id:
         return None
-    candidates = list(session.scalars(select(GenerationRun).where(
-        GenerationRun.session_id == plan.session_id,
-        GenerationRun.plan_revision_id.in_(ancestors),
-        GenerationRun.operation == "generate",
-        GenerationRun.output_generation_run_id.is_(None),
-        GenerationRun.status.in_(("running", "queued", "pausing", "paused")),
-    ).order_by(GenerationRun.sequence_number.desc())))
+    candidates = list(
+        session.scalars(
+            select(GenerationRun)
+            .where(
+                GenerationRun.session_id == plan.session_id,
+                GenerationRun.plan_revision_id.in_(ancestors),
+                GenerationRun.operation == "generate",
+                GenerationRun.output_generation_run_id.is_(None),
+                GenerationRun.status.in_(("running", "queued", "pausing", "paused")),
+            )
+            .order_by(GenerationRun.sequence_number.desc())
+        )
+    )
 
     for candidate in candidates:
         if candidate.cancel_requested:
@@ -90,13 +100,18 @@ def running_edit_ancestor(session: Any, revision_id: str) -> GenerationRun | Non
 def _same_input(source: GenerationSegment, target: GenerationSegment) -> bool:
     from .speech_plan_context import SIGNATURE_FIELDS
 
-    return all(getattr(source, field) == getattr(target, field)
-               for field in SIGNATURE_FIELDS if field != "ordinal")
+    return all(
+        getattr(source, field) == getattr(target, field)
+        for field in SIGNATURE_FIELDS
+        if field != "ordinal"
+    )
 
 
 def selection_guard(take: AudioTake | None) -> dict[str, Any]:
-    return {"artifact_id": take.artifact_id if take else None,
-            "revision": take.revision if take else None}
+    return {
+        "artifact_id": take.artifact_id if take else None,
+        "revision": take.revision if take else None,
+    }
 
 
 def selection_is_unchanged(take: AudioTake | None, expected: dict[str, Any] | None) -> bool:
@@ -104,17 +119,23 @@ def selection_is_unchanged(take: AudioTake | None, expected: dict[str, Any] | No
         return True
     # A worker may have filled an empty edit-copy row while this replacement
     # waited. A cloned take with revision 1 has not been explicitly selected.
-    return bool(expected.get("artifact_id") is None and take is not None
-                and take.parent_take_id and take.revision == 1)
+    return bool(
+        expected.get("artifact_id") is None
+        and take is not None
+        and take.parent_take_id
+        and take.revision == 1
+    )
 
 
 def capture_selection_guards(session: Any, revision_id: str) -> dict[str, Any]:
-    segment_ids = list(session.scalars(select(GenerationSegment.id).where(
-        GenerationSegment.plan_revision_id == revision_id
-    )))
+    segment_ids = list(
+        session.scalars(
+            select(GenerationSegment.id).where(GenerationSegment.plan_revision_id == revision_id)
+        )
+    )
     guards = {segment_id: selection_guard(None) for segment_id in segment_ids}
     for start in range(0, len(segment_ids), _BATCH):
-        batch = segment_ids[start:start + _BATCH]
+        batch = segment_ids[start : start + _BATCH]
         # Filter active rows after the segment-ID lookup so SQLite uses the
         # segment index rather than scanning the global active-take index.
         for segment_id, artifact_id, revision, is_active in session.execute(
@@ -137,13 +158,18 @@ def _latest_full_run(session: Any, revision: GenerationPlanRevision) -> Generati
 
     Its settings say how that audio was made when no run is going on any more.
     """
-    return session.scalar(select(GenerationRun).where(
-        GenerationRun.plan_revision_id.in_(
-            [revision.id, *edit_copy_ancestors(session, revision)]
-        ),
-        GenerationRun.operation == "generate",
-        GenerationRun.output_generation_run_id.is_(None),
-    ).order_by(GenerationRun.sequence_number.desc()).limit(1))
+    return session.scalar(
+        select(GenerationRun)
+        .where(
+            GenerationRun.plan_revision_id.in_(
+                [revision.id, *edit_copy_ancestors(session, revision)]
+            ),
+            GenerationRun.operation == "generate",
+            GenerationRun.output_generation_run_id.is_(None),
+        )
+        .order_by(GenerationRun.sequence_number.desc())
+        .limit(1)
+    )
 
 
 def _take_reuse_context(session: Any, revision_id: str):
@@ -163,10 +189,15 @@ def _take_reuse_context(session: Any, revision_id: str):
 
 
 def _copy_take(
-    session: Any, source: GenerationSegment, target: GenerationSegment,
-    take: AudioTake, artifact: Artifact, existing: list[AudioTake],
+    session: Any,
+    source: GenerationSegment,
+    target: GenerationSegment,
+    take: AudioTake,
+    artifact: Artifact,
+    existing: list[AudioTake],
     expected_selection: dict[str, Any] | None = None,
-    *, allow_activation: bool = True,
+    *,
+    allow_activation: bool = True,
     reuse_context: tuple[str, dict[str, Any], Any] | None = None,
 ) -> bool:
     if target.removed or source.source_segment_ids_json != target.source_segment_ids_json:
@@ -240,15 +271,22 @@ def inherit_edit_copy_audio(session: Any, revision_id: str) -> int:
         select(GenerationSegment.id, AudioTake.id, target.id)
         .join(AudioTake, AudioTake.generation_segment_id == GenerationSegment.id)
         .join(Artifact, Artifact.id == AudioTake.artifact_id)
-        .join(target, and_(target.plan_revision_id == revision_id,
-                           target.ordinal == GenerationSegment.ordinal))
-        .where(GenerationSegment.plan_revision_id.in_(ancestors),
-               # Concatenating keeps the planner on the revision's segments: the
-               # status index would scan every take of every project.
-               (AudioTake.status + "").in_(("completed", "stale")),
-               target.removed.is_(False),
-               ~exists().where(held.generation_segment_id == target.id,
-                               held.artifact_id == AudioTake.artifact_id))
+        .join(
+            target,
+            and_(
+                target.plan_revision_id == revision_id, target.ordinal == GenerationSegment.ordinal
+            ),
+        )
+        .where(
+            GenerationSegment.plan_revision_id.in_(ancestors),
+            # Concatenating keeps the planner on the revision's segments: the
+            # status index would scan every take of every project.
+            (AudioTake.status + "").in_(("completed", "stale")),
+            target.removed.is_(False),
+            ~exists().where(
+                held.generation_segment_id == target.id, held.artifact_id == AudioTake.artifact_id
+            ),
+        )
         .order_by(AudioTake.created_at.desc(), AudioTake.id)
     ).all()
     if not candidates:
@@ -261,9 +299,11 @@ def inherit_edit_copy_audio(session: Any, revision_id: str) -> int:
     target_ids = list(targets)
     for start in range(0, len(target_ids), _BATCH):
         # Ordered, so which take counts as a target's current one never depends on row order.
-        for value in session.scalars(select(AudioTake).where(
-            AudioTake.generation_segment_id.in_(target_ids[start:start + _BATCH])
-        ).order_by(AudioTake.created_at, AudioTake.id)):
+        for value in session.scalars(
+            select(AudioTake)
+            .where(AudioTake.generation_segment_id.in_(target_ids[start : start + _BATCH]))
+            .order_by(AudioTake.created_at, AudioTake.id)
+        ):
             existing_by_id.setdefault(value.generation_segment_id, []).append(value)
     reuse_context = _take_reuse_context(session, revision_id)
     changed = 0
@@ -273,7 +313,11 @@ def inherit_edit_copy_audio(session: Any, revision_id: str) -> int:
             continue
         take = takes[take_id]
         changed += _copy_take(
-            session, sources[source_id], targets[target_id], take, artifacts[take.artifact_id],
+            session,
+            sources[source_id],
+            targets[target_id],
+            take,
+            artifacts[take.artifact_id],
             existing_by_id.setdefault(target_id, []),
             reuse_context=reuse_context,
         )
@@ -283,9 +327,13 @@ def inherit_edit_copy_audio(session: Any, revision_id: str) -> int:
 
 
 def publish_to_edit_copy(
-    session: Any, source: GenerationSegment, take: AudioTake, artifact: Artifact,
+    session: Any,
+    source: GenerationSegment,
+    take: AudioTake,
+    artifact: Artifact,
     expected_selection: dict[str, Any] | None = None,
-    *, allow_activation: bool = True,
+    *,
+    allow_activation: bool = True,
 ) -> bool:
     """Expose one successfully committed take to the active editorial descendant."""
     revision = session.get(GenerationPlanRevision, source.plan_revision_id)
@@ -295,16 +343,26 @@ def publish_to_edit_copy(
     active = session.get(GenerationPlanRevision, plan.active_revision_id)
     if active is None or source.plan_revision_id not in edit_copy_ancestors(session, active):
         return False
-    target = session.scalar(select(GenerationSegment).where(
-        GenerationSegment.plan_revision_id == active.id,
-        GenerationSegment.ordinal == source.ordinal,
-    ))
+    target = session.scalar(
+        select(GenerationSegment).where(
+            GenerationSegment.plan_revision_id == active.id,
+            GenerationSegment.ordinal == source.ordinal,
+        )
+    )
     if target is None or target.id == source.id:
         # A shared block holds the take already; only a copy needs it carried.
         return False
-    existing = list(session.scalars(select(AudioTake).where(
-        AudioTake.generation_segment_id == target.id
-    )))
-    return _copy_take(session, source, target, take, artifact, existing, expected_selection,
-                      allow_activation=allow_activation,
-                      reuse_context=_take_reuse_context(session, active.id))
+    existing = list(
+        session.scalars(select(AudioTake).where(AudioTake.generation_segment_id == target.id))
+    )
+    return _copy_take(
+        session,
+        source,
+        target,
+        take,
+        artifact,
+        existing,
+        expected_selection,
+        allow_activation=allow_activation,
+        reuse_context=_take_reuse_context(session, active.id),
+    )

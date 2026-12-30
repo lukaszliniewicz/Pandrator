@@ -238,9 +238,7 @@ def alias_stt_language(language: str | None, engine_family: str) -> str:
     if normalized == "auto":
         return normalized
     base = normalized.split("-", 1)[0]
-    aliases = STT_ENGINE_LANGUAGE_ALIASES.get(
-        str(engine_family or "").strip().lower(), {}
-    )
+    aliases = STT_ENGINE_LANGUAGE_ALIASES.get(str(engine_family or "").strip().lower(), {})
     return aliases[base] if base in aliases else normalized
 
 

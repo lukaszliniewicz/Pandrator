@@ -163,15 +163,22 @@ def test_mirror_and_snapshot_projection_preserve_role_annotations():
         "packages": [
             {"id": package_id, "target_directory": package_id, "files": ["weights.gguf"]}
             for package_id in [
-                *sorted(COMPONENT_IDS), *sorted(TASK_VARIANTS),
-                *(ident for ident in sorted(SPEECH_TASK_VARIANTS) if not ident.startswith("moss_tts_v15_")),
+                *sorted(COMPONENT_IDS),
+                *sorted(TASK_VARIANTS),
+                *(
+                    ident
+                    for ident in sorted(SPEECH_TASK_VARIANTS)
+                    if not ident.startswith("moss_tts_v15_")
+                ),
             ]
         ],
     }
     output = {row["id"]: row for row in flatten_packages([fixture])}
     for package_id in COMPONENT_IDS:
         assert {key: output[package_id][key] for key in ("entry_role", "category", "tasks")} == {
-            "entry_role": "component", "category": "component", "tasks": [],
+            "entry_role": "component",
+            "category": "component",
+            "tasks": [],
         }
     for package_id, (category, tasks, _) in TASK_VARIANTS.items():
         assert output[package_id]["category"] == category

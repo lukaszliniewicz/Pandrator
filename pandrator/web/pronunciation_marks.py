@@ -50,8 +50,7 @@ def _as_spoken(pairs: list) -> list[list[str]]:
 
 def _written_by_hand(block: GenerationSegment) -> bool:
     return bool(
-        block.optimized_text
-        and (block.speech_plan_json or {}).get("status") == "manual_override"
+        block.optimized_text and (block.speech_plan_json or {}).get("status") == "manual_override"
     )
 
 
@@ -75,9 +74,7 @@ class PronunciationMarks:
         self._session = session
         self._revision_id = plan_revision_id
         text = adapt_runtime_settings("text", dict(snapshot.get("text") or {}))
-        self._settings = {
-            **text, **adapt_runtime_settings("tts", dict(snapshot.get("tts") or {}))
-        }
+        self._settings = {**text, **adapt_runtime_settings("tts", dict(snapshot.get("tts") or {}))}
         self._applied = self._settings.get("apply_reviewed_pronunciations", True) is not False
         self._saved_words = bool(self._settings.get("use_existing_speech_plans"))
         self._frozen_by_run = bool(snapshot.get("speech_plan_frozen"))

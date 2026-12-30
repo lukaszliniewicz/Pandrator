@@ -193,8 +193,11 @@ def test_bridge_without_a_run_needs_an_export_of_the_current_recordings(case: An
     actor = credential(case, "member").actor
     _assembly_id, job, payload = _job(case, actor, kind=kind, selected=False)
     stored = {"session_id": case.a.id}
-    for settings in ({}, {"current_recordings": "yes"},
-                     {"current_recordings": True, "generation_run_id": "another"}):
+    for settings in (
+        {},
+        {"current_recordings": "yes"},
+        {"current_recordings": True, "generation_run_id": "another"},
+    ):
         _change(case, Job, job.id, payload_json={**stored, "settings": settings})
         with pytest.raises(AccessDenied):
             _call(case, actor, job, payload)
@@ -670,7 +673,5 @@ def test_a_blank_run_beside_current_recordings_is_no_run(case: Any):
     actor = credential(case, "member").actor
     _assembly_id, job, payload = _job(case, actor, kind="export.variant", selected=False)
     settings = {"current_recordings": True, "generation_run_id": "   "}
-    _change(
-        case, Job, job.id, payload_json={"session_id": case.a.id, "settings": settings}
-    )
+    _change(case, Job, job.id, payload_json={"session_id": case.a.id, "settings": settings})
     assert _call(case, actor, job, payload).generation_run_id is None

@@ -66,7 +66,9 @@ class VoiceSettingsReachTests(unittest.TestCase):
         self.addCleanup(self.database.dispose)
         self.settings = services["workspace_settings"]
         self.client = app.test_client()
-        csrf = self.client.post("/api/v1/auth/bootstrap", json={"token": token}).get_json()["csrf_token"]
+        csrf = self.client.post("/api/v1/auth/bootstrap", json={"token": token}).get_json()[
+            "csrf_token"
+        ]
         self.headers = {"X-CSRF-Token": csrf}
         self.session_id = self.client.post(
             "/api/v1/sessions", json={"name": "Voices"}, headers=self.headers
@@ -79,25 +81,36 @@ class VoiceSettingsReachTests(unittest.TestCase):
         with self.database.session() as session:
             session.query(WorkspaceSetting).delete()
             session.query(SessionSetting).delete()
-            session.add(SessionSetting(
-                session_id=self.session_id,
-                section="tts",
-                value_json={"service": service_id, **(project or {})},
-                revision=1,
-            ))
-            if workspace is not None:
-                session.add(WorkspaceSetting(
-                    workspace_id=self.workspace_id, key="defaults.tts",
-                    value_json=workspace, revision=1,
-                ))
-            if service is not None:
-                session.add(WorkspaceSetting(
-                    workspace_id=self.workspace_id, key="services.tts",
-                    value_json={"provider_configs": [
-                        {"id": service_id, "name": service_id, "settings": service}
-                    ]},
+            session.add(
+                SessionSetting(
+                    session_id=self.session_id,
+                    section="tts",
+                    value_json={"service": service_id, **(project or {})},
                     revision=1,
-                ))
+                )
+            )
+            if workspace is not None:
+                session.add(
+                    WorkspaceSetting(
+                        workspace_id=self.workspace_id,
+                        key="defaults.tts",
+                        value_json=workspace,
+                        revision=1,
+                    )
+                )
+            if service is not None:
+                session.add(
+                    WorkspaceSetting(
+                        workspace_id=self.workspace_id,
+                        key="services.tts",
+                        value_json={
+                            "provider_configs": [
+                                {"id": service_id, "name": service_id, "settings": service}
+                            ]
+                        },
+                        revision=1,
+                    )
+                )
 
     def resolve(self, run=None):
         return self.settings.resolve(self.session_id, ["tts", "audio"], run)[0]
@@ -116,12 +129,15 @@ class VoiceSettingsReachTests(unittest.TestCase):
             response.url = url
             return response
 
-        with mock.patch.object(requests.sessions.Session, "request", stand_in), \
-                mock.patch("pandrator.logic.model_acquisition.require_model_acquisition"), \
-                mock.patch("pandrator.logic.tts_handler.require_model_acquisition", create=True):
+        with (
+            mock.patch.object(requests.sessions.Session, "request", stand_in),
+            mock.patch("pandrator.logic.model_acquisition.require_model_acquisition"),
+            mock.patch("pandrator.logic.tts_handler.require_model_acquisition", create=True),
+        ):
             try:
                 tts_handler.text_to_audio(
-                    "A short sentence.", {**runtime, "voice": "a.wav", "speaker": "a.wav", "max_attempts": 1}
+                    "A short sentence.",
+                    {**runtime, "voice": "a.wav", "speaker": "a.wav", "max_attempts": 1},
                 )
             except Exception:  # The stand-in refuses every request.
                 pass
@@ -184,7 +200,10 @@ class VoiceSettingsReachTests(unittest.TestCase):
                 self.assertEqual("gpt-4o-mini-tts", runtime["xtts_model"])
                 self.assertEqual("gpt-4o-mini-tts", resolved["model"])
         self.store(service_id="openai", project=both)
-        self.assertEqual("gpt-4o-mini-tts", self.resolve({"tts": {"model": "gpt-4o-mini-tts"}})["tts"]["xtts_model"])
+        self.assertEqual(
+            "gpt-4o-mini-tts",
+            self.resolve({"tts": {"model": "gpt-4o-mini-tts"}})["tts"]["xtts_model"],
+        )
         # An emptied model is filled with the service's own under both names.
         self.store(service_id="openai", workspace=both, project={"model": ""})
         filled = self.resolve()["tts"]
@@ -208,7 +227,9 @@ class VoiceSettingsReachTests(unittest.TestCase):
         speech = {"service": "audio_cpp", "model": "voxcpm2_q8_0", "speed": 1.2}
         self.store(service_id="audio_cpp", project=speech)
         resolved = self.resolve()
-        projection = generation_provider_preflight(self.database, resolved, session_id=self.session_id)
+        projection = generation_provider_preflight(
+            self.database, resolved, session_id=self.session_id
+        )
         self.assertEqual(
             "Speed 1.2 is left out: VoxCPM2 has no speed control and speaks at its own pace.",
             projection["speed_note"],
@@ -296,11 +317,15 @@ class VoiceSettingsReachTests(unittest.TestCase):
         """The identity a recording of the one block would be checked against."""
         if self.plan is None:
             self.generation.create_plan(
-                self.session_id, source_revision_id=None, settings={},
+                self.session_id,
+                source_revision_id=None,
+                settings={},
                 segments=[{"text": "One."}],
             )
             with self.database.session() as session:
-                self.plan = session.query(GenerationSegment.plan_revision_id, GenerationSegment.id).one()
+                self.plan = session.query(
+                    GenerationSegment.plan_revision_id, GenerationSegment.id
+                ).one()
         revision_id, segment_id = self.plan
         with self.database.session() as session:
             return plan_audio_identities(
@@ -333,9 +358,15 @@ class VoiceSettingsReachTests(unittest.TestCase):
 
     def test_a_recording_made_beside_an_emptied_value_stays_current(self):
         for layers, held in (
-            ({"project": {"temperature": None}}, {"temperature": None, "xtts_send_temperature": False}),
+            (
+                {"project": {"temperature": None}},
+                {"temperature": None, "xtts_send_temperature": False},
+            ),
             ({"project": {"temperature": ""}}, {"temperature": "", "xtts_send_temperature": False}),
-            ({"workspace": {"temperature": None}}, {"temperature": None, "xtts_send_temperature": False}),
+            (
+                {"workspace": {"temperature": None}},
+                {"temperature": None, "xtts_send_temperature": False},
+            ),
             (
                 {"project": {"temperature": None, "xtts_send_temperature": True}},
                 {"temperature": None, "xtts_send_temperature": True},
@@ -379,11 +410,13 @@ class VoiceSettingsReachTests(unittest.TestCase):
         """Save a layer as a page or an assistant does, and return what is stored."""
         url = (
             f"/api/v1/sessions/{self.session_id}/settings/tts"
-            if layer == "project" else "/api/v1/settings/defaults.tts"
+            if layer == "project"
+            else "/api/v1/settings/defaults.tts"
         )
         current = self.client.get(url, headers=self.headers).get_json()
         response = (self.client.patch if patch else self.client.put)(
-            url, json={"value": value},
+            url,
+            json={"value": value},
             headers={**self.headers, "If-Match": f'"{current["revision"]}"'},
         )
         self.assertEqual(200, response.status_code, response.get_json())
@@ -413,11 +446,18 @@ class VoiceSettingsReachTests(unittest.TestCase):
             with self.subTest(layer=layer, value="switch changed too"):
                 self.store(**{layer: stored})
                 whole = {"temperature": 0.75, "xtts_send_temperature": False}
-                saved = self.save(layer, {**whole, "service": "xtts"} if layer == "project" else whole)
+                saved = self.save(
+                    layer, {**whole, "service": "xtts"} if layer == "project" else whole
+                )
                 self.assertIs(False, saved["xtts_send_temperature"])
 
     def test_a_patched_value_drops_the_old_switch_of_its_layer(self):
-        stored = {"temperature": 0.3, "xtts_send_temperature": True, "top_k": 20, "xtts_send_top_k": True}
+        stored = {
+            "temperature": 0.3,
+            "xtts_send_temperature": True,
+            "top_k": 20,
+            "xtts_send_top_k": True,
+        }
         self.store(project=stored)
         saved = self.save("project", {"temperature": None}, patch=True)
         self.assertNotIn("xtts_send_temperature", saved)
@@ -439,8 +479,7 @@ class VoiceSettingsReachTests(unittest.TestCase):
         return self.settings.resolve(self.session_id)[0]
 
     def test_an_update_does_not_make_a_translation_branch_look_changed(self):
-        self.store(project={"voice": "a", "temperature": 0.3},
-                   service={"voxcpm_cfg_value": 3.0})
+        self.store(project={"voice": "a", "temperature": 0.3}, service={"voxcpm_cfg_value": 3.0})
         with self.database.session() as session:
             snapshot = self.settings.get_in_session(session, self.session_id, "tts")
         # What 0.22.2 hashed: its built-ins, without the service's saved defaults.

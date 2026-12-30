@@ -74,9 +74,7 @@ def _service(provider: str) -> dict[str, Any]:
             else "https://aiplatform.googleapis.com"
         ),
         "api_key": _credential(provider),
-        "api_key_env": (
-            GEMINI_KEY_ENV if provider == "gemini" else VERTEX_KEY_ENV
-        ),
+        "api_key_env": (GEMINI_KEY_ENV if provider == "gemini" else VERTEX_KEY_ENV),
         "models": list(MODELS),
         "voices": ["Kore"],
         "default_model": MODELS[0],
@@ -194,9 +192,7 @@ def _response(provider: str, url: str, audio: bytes) -> requests.Response:
             "steps": [
                 {
                     "type": "model_output",
-                    "content": [
-                        {"type": "audio", "mime_type": "audio/wav", "data": encoded}
-                    ],
+                    "content": [{"type": "audio", "mime_type": "audio/wav", "data": encoded}],
                 }
             ],
         }
@@ -260,6 +256,7 @@ def test_stored_voice_binding_reaches_native_request_with_provider_id_and_contex
     monkeypatch.setattr(tts_handler.requests, "post", post)
     token_calls: list[dict[str, object]] = []
     if provider == "vertex_ai":
+
         def access_token(service: dict[str, object]) -> tuple[str, str]:
             token_calls.append(service)
             assert service["vertex_project"] == PROJECT
@@ -318,10 +315,7 @@ def test_stored_voice_binding_reaches_native_request_with_provider_id_and_contex
             assert BEFORE not in content[0]["text"]
             assert AFTER not in content[0]["text"]
             speech_style = content[0]["speechMetadata"]["style"]
-            assert (
-                body["generationConfig"]["speechConfig"]["voiceConfig"]["voice"]
-                == VOICE
-            )
+            assert body["generationConfig"]["speechConfig"]["voiceConfig"]["voice"] == VOICE
             assert len(token_calls) == 1
         assert STYLE in speech_style
         assert BEFORE in speech_style
@@ -362,9 +356,10 @@ def test_changed_google_key_or_project_blocks_saved_voice_before_synthesis(
 
     registry = TtsProviderRegistry()
     try:
-        with database.session() as session, pytest.raises(
-            ValueError, match="changed since this voice was designed"
-        ) as error:
+        with (
+            database.session() as session,
+            pytest.raises(ValueError, match="changed since this voice was designed") as error,
+        ):
             resolve_binding(
                 session,
                 {"voice_id": local_voice_id, "service": provider},
@@ -400,8 +395,9 @@ def test_designed_google_voice_rejects_legacy_model_without_request(
     )
     registry = TtsProviderRegistry()
     try:
-        with database.session() as session, pytest.raises(
-            ValueError, match="require Gemini 3.8 TTS"
+        with (
+            database.session() as session,
+            pytest.raises(ValueError, match="require Gemini 3.8 TTS"),
         ):
             resolve_binding(
                 session,
@@ -429,8 +425,9 @@ def test_designed_google_voice_requires_saved_scope_fingerprint(
     local_voice_id = _save_voice(database, provider, None)
     registry = TtsProviderRegistry()
     try:
-        with database.session() as session, pytest.raises(
-            ValueError, match="missing its saved scope"
+        with (
+            database.session() as session,
+            pytest.raises(ValueError, match="missing its saved scope"),
         ):
             resolve_binding(
                 session,

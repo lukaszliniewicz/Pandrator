@@ -299,8 +299,13 @@ def test_an_audiobook_file_is_audio_without_the_type_tables_of_the_system() -> N
         "import pandrator.web.artifacts; "
         "print([mimetypes.guess_type('book' + end)[0] for end in ('.m4b', '.m4a', '.opus', '.flac', '.webp')])"
     )
-    result = subprocess.run([sys.executable, "-c", program], capture_output=True, text=True, check=True)
-    assert result.stdout.strip() == "['audio/mp4', 'audio/mp4', 'audio/ogg', 'audio/flac', 'image/webp']"
+    result = subprocess.run(
+        [sys.executable, "-c", program], capture_output=True, text=True, check=True
+    )
+    assert (
+        result.stdout.strip()
+        == "['audio/mp4', 'audio/mp4', 'audio/ogg', 'audio/flac', 'image/webp']"
+    )
 
 
 def test_an_m4b_export_is_stored_listed_and_served_as_audio(
@@ -318,7 +323,9 @@ def test_an_m4b_export_is_stored_listed_and_served_as_audio(
     assert export.mime_type == "audio/mp4"
     for stored in ("audio/mp4", None):  # Versions before 0.21.1 stored no type.
         with harness.database.immediate_session() as session:
-            session.execute(update(Artifact).where(Artifact.id == export.id).values(mime_type=stored))
+            session.execute(
+                update(Artifact).where(Artifact.id == export.id).values(mime_type=stored)
+            )
         with harness.client.get(f"/api/v1/artifacts/{export.id}/content") as response:
             assert response.status_code == 200
             assert response.mimetype == "audio/mp4"

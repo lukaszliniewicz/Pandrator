@@ -220,9 +220,7 @@ def test_generation_operation_and_coverage_match_hidden_with_missing(case):
     def ask(path):
         return editor.client.get(f"/api/v1/{path}", headers=editor.headers)
 
-    own, hidden = (
-        job(case, project=project, kind="generation.admit") for project in ("a", "b")
-    )
+    own, hidden = (job(case, project=project, kind="generation.admit") for project in ("a", "b"))
     assert ask(f"generation-operations/{own}").status_code == 200
     denied = ask(f"generation-operations/{hidden}")
     assert denied.status_code == 404

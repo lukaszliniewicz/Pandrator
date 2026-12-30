@@ -87,14 +87,19 @@ def publish_generation_take(
     # reading one key in SQL still parses the whole 12 MB document (43 ms,
     # measured); the rest of the run row is all this transaction reads.
     run = session.get(
-        GenerationRun, publication.run_id,
+        GenerationRun,
+        publication.run_id,
         options=[defer(GenerationRun.settings_snapshot_json, raiseload=True)],
     )
     controls_revision = publication.recast_controls_revision
     if controls_revision is not None:
         from .generation_controls import get_generation_controls
 
-        activate_new = activate_new and get_generation_controls(session, publication.session_id)["revision"] == controls_revision
+        activate_new = (
+            activate_new
+            and get_generation_controls(session, publication.session_id)["revision"]
+            == controls_revision
+        )
     if activate_new:
         deactivate = update(AudioTake).where(
             AudioTake.generation_segment_id == segment_id,
@@ -125,7 +130,11 @@ def publish_generation_take(
     from .generation_edit_audio import publish_to_edit_copy
 
     publish_to_edit_copy(
-        session, segment, new_take, artifact, expected_selection,
+        session,
+        segment,
+        new_take,
+        artifact,
+        expected_selection,
         allow_activation=activate_new if run is not None and run.audio_version_json else True,
     )
     segment.status = (

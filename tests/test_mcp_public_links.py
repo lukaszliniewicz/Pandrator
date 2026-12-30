@@ -172,11 +172,14 @@ def test_defaults_and_reject_review_keep_requests_minimal() -> None:
 
     listing = ListLinkSubmissionsInput.model_validate({"project_id": "project-one"})
     assert (listing.status, listing.offset, listing.limit) == ("pending", 0, 25)
-    assert PublicSharingSettingsInput(
-        expected_revision=0,
-        enabled=False,
-        public_origin=None,
-    ).public_origin is None
+    assert (
+        PublicSharingSettingsInput(
+            expected_revision=0,
+            enabled=False,
+            public_origin=None,
+        ).public_origin
+        is None
+    )
 
     client = Recorder()
     client.public_link_request(
@@ -241,8 +244,14 @@ def test_create_returns_the_server_url_once_without_rewriting_it() -> None:
 @pytest.mark.parametrize(
     ("model", "arguments"),
     [
-        (PublicSharingSettingsInput, {"expected_revision": -1, "enabled": True, "public_origin": None}),
-        (PublicSharingSettingsInput, {"expected_revision": True, "enabled": True, "public_origin": None}),
+        (
+            PublicSharingSettingsInput,
+            {"expected_revision": -1, "enabled": True, "public_origin": None},
+        ),
+        (
+            PublicSharingSettingsInput,
+            {"expected_revision": True, "enabled": True, "public_origin": None},
+        ),
         (PublicSharingSettingsInput, {"expected_revision": 0, "enabled": 1, "public_origin": None}),
         (
             PublicSharingSettingsInput,
@@ -341,7 +350,9 @@ def test_create_returns_the_server_url_once_without_rewriting_it() -> None:
         ),
     ],
 )
-def test_inputs_enforce_bounds_and_mode_specific_guards(model: Any, arguments: dict[str, Any]) -> None:
+def test_inputs_enforce_bounds_and_mode_specific_guards(
+    model: Any, arguments: dict[str, Any]
+) -> None:
     with pytest.raises(ValidationError):
         model.model_validate(arguments)
 
@@ -378,7 +389,15 @@ def test_invalid_actions_and_arguments_fail_before_transport() -> None:
         client.public_link_request([], {})  # type: ignore[arg-type]
     for action, values in (
         ("get_public_sharing_settings", {"destination": "https://example.invalid"}),
-        ("configure_public_sharing", {"expected_revision": 1, "enabled": True, "public_origin": None, "url": "https://example.invalid"}),
+        (
+            "configure_public_sharing",
+            {
+                "expected_revision": 1,
+                "enabled": True,
+                "public_origin": None,
+                "url": "https://example.invalid",
+            },
+        ),
         ("list_project_links", {"project_id": "x" * 37}),
     ):
         with pytest.raises(ValidationError):
@@ -398,4 +417,7 @@ def test_input_mapping_covers_exact_action_set_with_extra_forbidden_models() -> 
         "review_link_submission",
     }
     assert set(PUBLIC_LINK_ACTION_INPUT_MODELS.values()) == set(PUBLIC_LINK_INPUT_MODELS)
-    assert all(model.model_json_schema()["additionalProperties"] is False for model in PUBLIC_LINK_INPUT_MODELS)
+    assert all(
+        model.model_json_schema()["additionalProperties"] is False
+        for model in PUBLIC_LINK_INPUT_MODELS
+    )

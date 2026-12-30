@@ -18,9 +18,7 @@ from .models import Artifact, ArtifactEdge, SessionRecord
 logger = logging.getLogger(__name__)
 
 
-def prepare_epub_book_metadata(
-    epub_path: str | Path, paths
-) -> tuple[dict[str, Any], Path | None]:
+def prepare_epub_book_metadata(epub_path: str | Path, paths) -> tuple[dict[str, Any], Path | None]:
     """Read the OPF and write a cover candidate before any write transaction.
 
     Anything wrong with the EPUB's metadata is logged in one line and gives no

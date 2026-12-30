@@ -27,9 +27,7 @@ class _McpCatalogueApplication:
         del refresh, workspace_id, session_id, model, view
         if service_id is None:
             return self.payload
-        normalized_service_id = (
-            service_id.casefold().replace("-", "_").replace(" ", "_")
-        )
+        normalized_service_id = service_id.casefold().replace("-", "_").replace(" ", "_")
         return {
             **self.payload,
             "services": [
@@ -179,9 +177,7 @@ class TtsCataloguePolicyTests(unittest.TestCase):
         }
         for service_id, model_family in compatibility_replacements.items():
             self.assertEqual("compatibility", services[service_id]["catalogue_role"])
-            self.assertEqual(
-                "audio_cpp", services[service_id]["replacement_service_id"]
-            )
+            self.assertEqual("audio_cpp", services[service_id]["replacement_service_id"])
             self.assertEqual(
                 model_family,
                 services[service_id]["replacement_model_family"],

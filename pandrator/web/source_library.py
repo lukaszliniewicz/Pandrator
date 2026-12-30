@@ -108,9 +108,7 @@ class SourceLibraryService:
         if artifact is None:
             raise KeyError(artifact_id)
         workspace = source_creation_workspace(session, artifact, workspace_id=workspace_id)
-        asset = session.scalar(
-            select(SourceAsset).where(SourceAsset.artifact_id == artifact_id)
-        )
+        asset = session.scalar(select(SourceAsset).where(SourceAsset.artifact_id == artifact_id))
         if asset is None:
             name = display_name or str(
                 (artifact.metadata_json or {}).get("original_filename")
@@ -180,9 +178,7 @@ class SourceLibraryService:
             expected_session_revision is not None
             and session_record.revision != expected_session_revision
         ):
-            raise RevisionConflict(
-                "The session changed before its source was attached."
-            )
+            raise RevisionConflict("The session changed before its source was attached.")
         if role == "media" and classify_source(
             name=asset.display_name, kind=asset.kind, mime_type=asset.mime_type or ""
         ) not in {"audio", "video"}:
@@ -195,12 +191,18 @@ class SourceLibraryService:
 
             assert_session_idle(session, session_id)
             previous_media = resolve_media_source(session, session_id)
-            previous_id = previous_media.artifact.id if previous_media.artifact and previous_media.has_audio else None
+            previous_id = (
+                previous_media.artifact.id
+                if previous_media.artifact and previous_media.has_audio
+                else None
+            )
             if previous_id != asset.artifact_id:
                 _invalidate_recording_outputs(session, session_id, previous_id)
                 timing = session.get(SessionSetting, (session_id, "_recording_timing_review"))
                 if timing is None:
-                    timing = SessionSetting(session_id=session_id, section="_recording_timing_review", value_json={})
+                    timing = SessionSetting(
+                        session_id=session_id, section="_recording_timing_review", value_json={}
+                    )
                     session.add(timing)
                 timing.value_json = {
                     "required": bool(previous_id or (timing.value_json or {}).get("required")),
@@ -274,20 +276,29 @@ class SourceLibraryService:
             require_source_asset_access(session, source_asset_id, project_session_id=session_id)
             record = session.get(SessionRecord, session_id)
             asset = session.get(SourceAsset, source_asset_id)
-            attachment = session.scalar(select(SessionSource).where(
-                SessionSource.session_id == session_id,
-                SessionSource.source_asset_id == source_asset_id,
-                SessionSource.role == "primary",
-                SessionSource.is_current.is_(True),
-            ))
+            attachment = session.scalar(
+                select(SessionSource).where(
+                    SessionSource.session_id == session_id,
+                    SessionSource.source_asset_id == source_asset_id,
+                    SessionSource.role == "primary",
+                    SessionSource.is_current.is_(True),
+                )
+            )
             if record is None or asset is None or attachment is None:
                 raise KeyError(source_asset_id)
             validate_source_attachment(session, session_id, asset)
-            if expected_session_revision is not None and record.revision != expected_session_revision:
-                raise RevisionConflict("The session changed before its subtitle source was adopted.")
+            if (
+                expected_session_revision is not None
+                and record.revision != expected_session_revision
+            ):
+                raise RevisionConflict(
+                    "The session changed before its subtitle source was adopted."
+                )
             if asset.artifact_id is None:
                 raise KeyError(asset.artifact_id)
-            result = adopt_subtitle_source_in_session(session, self.artifacts, session_id, asset.artifact_id)
+            result = adopt_subtitle_source_in_session(
+                session, self.artifacts, session_id, asset.artifact_id
+            )
             select_source_path(session, session_id, asset.artifact_id)
             if not result["reused"]:
                 record.revision += 1
@@ -296,18 +307,14 @@ class SourceLibraryService:
             result["source_asset_id"] = source_asset_id
             return result
 
-    def detach(
-        self, session_id: str, attachment_id: str, expected_revision: int
-    ) -> None:
+    def detach(self, session_id: str, attachment_id: str, expected_revision: int) -> None:
         with self.database.immediate_session() as session:
             require_current_session_access(session, session_id, ProjectAction.EDIT)
             attachment = session.get(SessionSource, attachment_id)
             if attachment is None or attachment.session_id != session_id:
                 raise KeyError(attachment_id)
             if attachment.revision != expected_revision:
-                raise RevisionConflict(
-                    "The source attachment changed in another client."
-                )
+                raise RevisionConflict("The source attachment changed in another client.")
             if attachment.role == "primary" and attachment.is_current:
                 select_source_path(session, session_id, None)
             session.delete(attachment)
@@ -351,9 +358,7 @@ class SourceLibraryService:
                 asset, reference_count=references, current_reference_count=current
             )
 
-    def set_state(
-        self, source_asset_id: str, expected_revision: int, state: str
-    ) -> dict[str, Any]:
+    def set_state(self, source_asset_id: str, expected_revision: int, state: str) -> dict[str, Any]:
         if state not in {"current", "trashed"}:
             raise ValueError("Unsupported source lifecycle state.")
         with self.database.immediate_session() as session:
@@ -386,13 +391,13 @@ class SourceLibraryService:
             )
             in_use = bool(references)
             if state == "trashed" and type(current_execution_actor.get()) is UserActor:
-                in_use = bool(session.scalar(select(exists().where(
-                    SessionSource.source_asset_id == asset.id
-                ))))
-            if state == "trashed" and in_use:
-                raise ValueError(
-                    "Detach this source from its projects before moving it to trash."
+                in_use = bool(
+                    session.scalar(
+                        select(exists().where(SessionSource.source_asset_id == asset.id))
+                    )
                 )
+            if state == "trashed" and in_use:
+                raise ValueError("Detach this source from its projects before moving it to trash.")
             asset.state = state
             asset.revision += 1
             asset.updated_at = utcnow()
@@ -422,8 +427,11 @@ class SourceLibraryService:
             reference_filter = source_reference_visibility_clause()
             if view == "compact":
                 return self._compact_list(
-                    session, session_id, include_trashed,
-                    workspace_id=selected_workspace, reference_filter=reference_filter,
+                    session,
+                    session_id,
+                    include_trashed,
+                    workspace_id=selected_workspace,
+                    reference_filter=reference_filter,
                 )
             if session_id:
                 rows = session.execute(
@@ -517,8 +525,12 @@ class SourceLibraryService:
 
     @staticmethod
     def _compact_list(
-        session: Session, session_id: str | None, include_trashed: bool,
-        *, workspace_id: str | None, reference_filter: ColumnElement[bool],
+        session: Session,
+        session_id: str | None,
+        include_trashed: bool,
+        *,
+        workspace_id: str | None,
+        reference_filter: ColumnElement[bool],
     ) -> list[dict[str, Any]]:
         fields = (
             "id",
@@ -599,7 +611,9 @@ class SourceLibraryService:
                 is None
             ):
                 raise KeyError(source_asset_id)
-            predicate = (SessionSource.source_asset_id == source_asset_id) & source_reference_visibility_clause()
+            predicate = (
+                SessionSource.source_asset_id == source_asset_id
+            ) & source_reference_visibility_clause()
             total = int(
                 session.scalar(select(func.count()).select_from(SessionSource).where(predicate))
                 or 0
@@ -643,4 +657,3 @@ class SourceLibraryService:
                 "offset": offset,
                 "next_offset": offset + limit if offset + limit < total else None,
             }
-

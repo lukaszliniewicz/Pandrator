@@ -56,19 +56,21 @@ class ExportAssemblyPlanSelectionTests(unittest.TestCase):
         (self.paths.sessions / self.record.storage_key).mkdir()
         # Original plan P1, then an edited newer copy P2 (now active).
         self.revision_p1, _ = self.handlers._store_generation_plan(
-            self.record.id, _plan_records("Original passage text."),
-            settings={}, source_revision_id=None,
+            self.record.id,
+            _plan_records("Original passage text."),
+            settings={},
+            source_revision_id=None,
         )
         self.revision_p2, _ = self.handlers._store_generation_plan(
-            self.record.id, _plan_records("Edited newer passage text."),
-            settings={}, source_revision_id=None,
+            self.record.id,
+            _plan_records("Edited newer passage text."),
+            settings={},
+            source_revision_id=None,
         )
         self.assertNotEqual(self.revision_p1, self.revision_p2)
         with self.database.session() as session:
             plan = session.scalar(
-                select(GenerationPlan).where(
-                    GenerationPlan.session_id == self.record.id
-                )
+                select(GenerationPlan).where(GenerationPlan.session_id == self.record.id)
             )
             self.assertEqual(plan.active_revision_id, self.revision_p2)
             run_old = GenerationRun(
@@ -146,12 +148,18 @@ class ExportAssemblyPlanSelectionTests(unittest.TestCase):
             # Same output settings hash, but bound to different runs/plans:
             # A_new is the "latest assembled audio" from the newer copy P2.
             self._assembly(
-                session, self.run_old_id, self.revision_p1,
-                snapshot, self.artifact_old_id,
+                session,
+                self.run_old_id,
+                self.revision_p1,
+                snapshot,
+                self.artifact_old_id,
             )
             self._assembly(
-                session, self.run_new_id, self.revision_p2,
-                snapshot, self.artifact_new_id,
+                session,
+                self.run_new_id,
+                self.revision_p2,
+                snapshot,
+                self.artifact_new_id,
             )
         # Selecting the older run must reuse the older assembly, never the
         # newer text; selecting the newer run must reuse the newer assembly,
@@ -165,8 +173,11 @@ class ExportAssemblyPlanSelectionTests(unittest.TestCase):
         other_hash = output_assembly_settings_hash(other, session_name=self.record.name)
         with self.database.session() as session:
             self._assembly(
-                session, self.run_new_id, self.revision_p2,
-                snapshot, self.artifact_new_id,
+                session,
+                self.run_new_id,
+                self.revision_p2,
+                snapshot,
+                self.artifact_new_id,
             )
         # No matching assembly for the older run under the new settings: the
         # chain must create one bound to R1/P1 (assembly itself raises here
@@ -199,9 +210,7 @@ class ExportAssemblyPlanSelectionTests(unittest.TestCase):
             run = session.get(GenerationRun, self.run_new_id)
             stored = expected_output_assembly_snapshot(session, run, snapshot)
             self.assertEqual(stored["output"]["resolved_title"], "Plan selection")
-            self._assembly(
-                session, self.run_new_id, self.revision_p2, stored, self.artifact_new_id
-            )
+            self._assembly(session, self.run_new_id, self.revision_p2, stored, self.artifact_new_id)
         self.assertEqual(self._ensure(self.run_new_id, snapshot), self.artifact_new_id)
         with self.database.immediate_session() as session:
             session.get(SessionRecord, self.record.id).name = "New name"
@@ -226,8 +235,8 @@ class ExportAssemblyPlanSelectionTests(unittest.TestCase):
         # Same title in the finished file: the old export stays current.
         self.assertEqual(self._ensure(self.run_new_id, snapshot), self.artifact_new_id)
         with self.database.session() as session:
-            session.get(OutputAssembly, assembly_id).settings_hash = (
-                output_assembly_settings_hash(legacy)
+            session.get(OutputAssembly, assembly_id).settings_hash = output_assembly_settings_hash(
+                legacy
             )
             session.get(Artifact, self.artifact_new_id).metadata_json = {
                 "metadata": {"title": "Old name"}
@@ -251,9 +260,7 @@ class ExportAssemblyPlanSelectionTests(unittest.TestCase):
             {"audio": {"synchronization_speed": 1.15}, "output": {"format": "wav"}}
         )
 
-        self.assertEqual(
-            OUTPUT_ASSEMBLY_ALGORITHM_VERSION, snapshot["assembly_algorithm"]
-        )
+        self.assertEqual(OUTPUT_ASSEMBLY_ALGORITHM_VERSION, snapshot["assembly_algorithm"])
         self.assertEqual(2, snapshot["assembly_algorithm"])
 
     def test_assembly_stored_with_the_previous_snapshot_is_not_reused(self):

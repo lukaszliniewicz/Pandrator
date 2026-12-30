@@ -57,7 +57,9 @@ def voice_reference_index(
                 "artifact_id": artifact.id,
                 "content_hash": artifact.content_hash,
                 "state": artifact.state,
-                "transcript_hash": stable_hash(sample.transcript if sample.transcript_reviewed else ""),
+                "transcript_hash": stable_hash(
+                    sample.transcript if sample.transcript_reviewed else ""
+                ),
             }
         )
     for voice in session.scalars(voice_query):

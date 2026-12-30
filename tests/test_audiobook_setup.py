@@ -65,9 +65,7 @@ class AudiobookSetupTests(unittest.TestCase):
         self.assertEqual("single_voice", setup["mode"])
         self.assertTrue(setup["configured"])
         self.assertEqual({"text": 0, "tts": 0, "outcome": 0}, setup["revisions"])
-        self.assertEqual(
-            {"service", "model", "voice", "language"}, setup["tts"].keys()
-        )
+        self.assertEqual({"service", "model", "voice", "language"}, setup["tts"].keys())
         self.assertNotIn("effective", setup)
         self.assertGreater(setup["segmentation"]["target_chars"], 0)
         self.assertEqual("model", setup["segmentation"]["mode"])
@@ -132,10 +130,10 @@ class AudiobookSetupTests(unittest.TestCase):
             self.assertTrue(tts.value_json["performance_enabled"])
             self.assertEqual("model-x", tts.value_json["model"])
             self.assertEqual("voice-x", tts.value_json["voice"])
-            self.assertEqual("keep-outcome", outcome.value_json["transformations"]["selection_marker"])
-            self.assertTrue(
-                outcome.value_json["transformations"]["llm_tts_document_optimization"]
+            self.assertEqual(
+                "keep-outcome", outcome.value_json["transformations"]["selection_marker"]
             )
+            self.assertTrue(outcome.value_json["transformations"]["llm_tts_document_optimization"])
             self.assertEqual(2, outcome.revision)
             self.assertEqual(
                 1,
@@ -169,9 +167,7 @@ class AudiobookSetupTests(unittest.TestCase):
             outcome = session.get(OutcomePlan, self.record.id)
             self.assertIsNotNone(outcome)
             self.assertEqual(1, outcome.revision)
-            self.assertTrue(
-                outcome.value_json["transformations"]["llm_tts_document_optimization"]
-            )
+            self.assertTrue(outcome.value_json["transformations"]["llm_tts_document_optimization"])
 
     def test_multi_voice_does_not_copy_inherited_defaults_into_overrides(self):
         with self.database.session() as session:
@@ -344,9 +340,7 @@ class AudiobookSetupTests(unittest.TestCase):
             self.assertIsNone(session.get(OutcomePlan, self.record.id))
 
     def test_other_workflow_is_rejected(self):
-        other = SessionService(self.database).create(
-            "Voiceover", workflow_kind="voiceover"
-        )
+        other = SessionService(self.database).create("Voiceover", workflow_kind="voiceover")
         with self.database.session() as session:
             with self.assertRaises(ValueError):
                 get_audiobook_setup(self.services, session, other.id)

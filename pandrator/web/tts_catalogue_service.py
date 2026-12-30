@@ -477,7 +477,6 @@ class TtsCatalogueService:
         else:
             service["credential_origin"] = "unknown"
 
-
     def _merge_remembered_google_voices(
         self,
         services: list[dict[str, Any]],
@@ -639,9 +638,7 @@ class TtsCatalogueService:
             if state.online is False:
                 continue
 
-            api_key = (
-                str(resolved_api_keys[index] or "") if index < len(resolved_api_keys) else ""
-            )
+            api_key = str(resolved_api_keys[index] or "") if index < len(resolved_api_keys) else ""
             if (
                 normalize_service_id(service.get("id") or service.get("name")) == "vertex_ai"
                 and not allow_host_adc
@@ -1288,9 +1285,7 @@ class TtsCatalogueService:
             for service, credential in zip(services, resolved_credentials, strict=True)
         ]
         settled_defaults: list[tuple[dict[str, Any], str]] = []
-        installed_by_service: list[
-            tuple[dict[str, Any], list[str], str, str]
-        ] = []
+        installed_by_service: list[tuple[dict[str, Any], list[str], str, str]] = []
         for service, discovery_key in zip(
             services,
             discovery_keys,
@@ -1392,9 +1387,7 @@ class TtsCatalogueService:
             # What a project that names no model would use, or nothing if that is
             # not clear. Discovery would name the first model it found.
             service["default_model"] = model
-            service["default_voice"] = str(
-                (service.get("default_voices") or {}).get(model) or ""
-            )
+            service["default_voice"] = str((service.get("default_voices") or {}).get(model) or "")
         if before_io is not None:
             before_io()
         self._merge_remembered_google_voices(
@@ -1480,7 +1473,6 @@ class TtsCatalogueService:
                 last_used=lambda: last_used_models(session, scope_id),
             ).model
 
-
     def preview_settings(
         self,
         service_id: str,
@@ -1497,9 +1489,7 @@ class TtsCatalogueService:
         connection_value, _, default_value, _ = self._settings(
             workspace_id=workspace_id, db_session=db_session
         )
-        service_config_cache = (
-            self._connection_lookup_cache() if db_session is not None else None
-        )
+        service_config_cache = self._connection_lookup_cache() if db_session is not None else None
         service_settings = {**default_value, **connection_value}
         if service_config_cache is None:
             service = tts_handler.get_service_config(service_settings, service_id)

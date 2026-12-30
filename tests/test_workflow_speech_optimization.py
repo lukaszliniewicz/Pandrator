@@ -42,9 +42,7 @@ def block_loads(database: Database, block_id: str) -> Iterator[list[list[Any]]]:
         if "generation_revision_blocks" not in statement.lower():
             return
         values = (
-            list(parameters.values())
-            if isinstance(parameters, dict)
-            else list(parameters or ())
+            list(parameters.values()) if isinstance(parameters, dict) else list(parameters or ())
         )
         if block_id in values:
             captured.append(values)
@@ -357,9 +355,7 @@ class WorkflowSpeechOptimizationTests(unittest.TestCase):
                 "pandrator.web.speech_planning.plan_speech_text",
                 return_value=planned,
             ) as plan,
-            mock.patch.object(
-                self.handlers, "_save_speech_plan_proposals", return_value=[]
-            ),
+            mock.patch.object(self.handlers, "_save_speech_plan_proposals", return_value=[]),
         ):
             first, _model = self._inline(ids, self._settings(**extra))
             second, _model = self._inline(ids, self._settings(**extra))
@@ -399,21 +395,30 @@ class WorkflowSpeechOptimizationTests(unittest.TestCase):
                 {
                     "case_id": hashlib.sha256(f"en\0en\0{text}".encode()).hexdigest()[:16],
                     "decisions": [
-                        {"span_id": item["id"], "action": "keep", "spoken": None, "confidence": "high"}
+                        {
+                            "span_id": item["id"],
+                            "action": "keep",
+                            "spoken": None,
+                            "confidence": "high",
+                        }
                         for item in candidates
                     ],
                     "discoveries": [],
                     "prosody": [],
                 }
             ),
-            usage={}, cost=0.0, cost_source="fixture",
+            usage={},
+            cost=0.0,
+            cost_source="fixture",
         )
         ids = self._segments(text=text)
         with (
             mock.patch.object(
-                self.handlers, "_with_database_llm_settings",
+                self.handlers,
+                "_with_database_llm_settings",
                 side_effect=lambda values, stage, *, session_id=None: {
-                    **self._hydrate(values, stage), **settings,
+                    **self._hydrate(values, stage),
+                    **settings,
                 },
             ),
             mock.patch(
@@ -429,18 +434,25 @@ class WorkflowSpeechOptimizationTests(unittest.TestCase):
 
     def _inline_texts(self, ids, text, settings):
         return self.handlers._optimize_generation_texts(
-            self.session.id, ids, [text] * len(ids), self._settings(**settings),
-            threading.Event(), lambda *_: None,
+            self.session.id,
+            ids,
+            [text] * len(ids),
+            self._settings(**settings),
+            threading.Event(),
+            lambda *_: None,
         )
 
     def test_a_name_said_twice_is_reused_with_its_pronunciation(self):
         spoken = self._reused_with_pronunciations(
-            "New York and New York City.", [("New York", "noo-york"), ("New York City", "noo-york sit-ee")]
+            "New York and New York City.",
+            [("New York", "noo-york"), ("New York City", "noo-york sit-ee")],
         )
         self.assertNotIn("New York", spoken)
 
     def test_a_no_break_space_in_a_name_does_not_hide_its_pronunciation(self):
-        spoken = self._reused_with_pronunciations("We saw New\u00a0York.", [("New York", "noo-york")])
+        spoken = self._reused_with_pronunciations(
+            "We saw New\u00a0York.", [("New York", "noo-york")]
+        )
         self.assertNotIn("New", spoken)
 
     def test_a_reused_wording_does_not_get_its_pronunciations_twice(self):
@@ -467,7 +479,10 @@ class WorkflowSpeechOptimizationTests(unittest.TestCase):
                         callbacks["on_batch"](list(enumerate(revised)))
                     if callbacks.get("on_plan_batch"):
                         callbacks["on_plan_batch"](
-                            [(index, text, {"status": "valid"}) for index, text in enumerate(revised)]
+                            [
+                                (index, text, {"status": "valid"})
+                                for index, text in enumerate(revised)
+                            ]
                         )
                     return revised, OptimizationUsage()
 
@@ -690,7 +705,9 @@ class WorkflowSpeechOptimizationTests(unittest.TestCase):
             return list(texts), OptimizationUsage()
 
         with (
-            mock.patch("pandrator.web.tts_optimization.optimize_texts", side_effect=plan_after_a_pause),
+            mock.patch(
+                "pandrator.web.tts_optimization.optimize_texts", side_effect=plan_after_a_pause
+            ),
             mock.patch.object(self.handlers, "_save_speech_plan_proposals", return_value=[]),
         ):
             self._inline(ids, self._settings(speech_optimization_mode="guarded"))
@@ -737,8 +754,6 @@ class WorkflowSpeechOptimizationTests(unittest.TestCase):
             self._state(ids[0])["plan"],
         )
 
-
-
     def test_inline_refusal_stops_the_job_with_the_provider_message(self):
         ids = self._segments(5)
         calls = []
@@ -749,10 +764,13 @@ class WorkflowSpeechOptimizationTests(unittest.TestCase):
                 "AuthenticationError: invalid API key", status_code=401
             )
 
-        with mock.patch(
-            "pandrator.web.speech_planning.chat_completion_with_metadata",
-            side_effect=refused,
-        ), self.assertRaisesRegex(llm_handler.LLMRequestError, "invalid API key"):
+        with (
+            mock.patch(
+                "pandrator.web.speech_planning.chat_completion_with_metadata",
+                side_effect=refused,
+            ),
+            self.assertRaisesRegex(llm_handler.LLMRequestError, "invalid API key"),
+        ):
             self._inline(ids, self._settings(speech_optimization_mode="guarded"))
         self.assertEqual(1, len(calls))
 
@@ -764,10 +782,13 @@ class WorkflowSpeechOptimizationTests(unittest.TestCase):
             calls.append(1)
             raise llm_handler.LLMRequestError("insufficient quota", status_code=429)
 
-        with mock.patch(
-            "pandrator.web.speech_planning.chat_completion_with_metadata",
-            side_effect=limited,
-        ), self.assertRaisesRegex(llm_handler.LLMRequestError, "insufficient quota"):
+        with (
+            mock.patch(
+                "pandrator.web.speech_planning.chat_completion_with_metadata",
+                side_effect=limited,
+            ),
+            self.assertRaisesRegex(llm_handler.LLMRequestError, "insufficient quota"),
+        ):
             self._inline(ids, self._settings(speech_optimization_mode="guarded"))
         self.assertEqual(1, len(calls))
 
@@ -786,9 +807,7 @@ class WorkflowSpeechOptimizationTests(unittest.TestCase):
             "llm_tts_batch_size": 1,
         }
         with (
-            mock.patch.object(
-                self.handlers, "_with_database_llm_settings", return_value=hydrated
-            ),
+            mock.patch.object(self.handlers, "_with_database_llm_settings", return_value=hydrated),
             mock.patch(
                 "pandrator.web.speech_planning.chat_completion_with_metadata",
                 side_effect=refused,
@@ -839,9 +858,7 @@ class WorkflowSpeechOptimizationTests(unittest.TestCase):
         def valid(*, messages, **_kwargs):
             calls.append(1)
             payload = json.loads(
-                messages[-1]["content"].split(
-                    "Plan this single speech sentence:\n", 1
-                )[1]
+                messages[-1]["content"].split("Plan this single speech sentence:\n", 1)[1]
             )
             return ChatCompletionResult(
                 content=json.dumps(

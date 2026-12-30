@@ -139,9 +139,7 @@ def _job(
     return claimed
 
 
-def test_host_actor_captures_managed_inputs_and_missing_actor_is_denied(
-    library, monkeypatch
-):
+def test_host_actor_captures_managed_inputs_and_missing_actor_is_denied(library, monkeypatch):
     f, u = library, library.u
     target = _project(u.alice, u.ah, u.workspace_id)
     source, _source_path = _audio(f, target)
@@ -158,9 +156,7 @@ def test_host_actor_captures_managed_inputs_and_missing_actor_is_denied(
     context = _context(f)
     _fake_native(monkeypatch)
     with execution_actor_scope(None), pytest.raises(AccessDenied):
-        preview_output_mix(
-            context, _payload(target, source, dubbing), Mock(), threading.Event()
-        )
+        preview_output_mix(context, _payload(target, source, dubbing), Mock(), threading.Event())
     with execution_actor_scope(HostActor("pandrator-cli")):
         result = preview_output_mix(
             context, _payload(target, source, dubbing), Mock(), threading.Event()
@@ -635,16 +631,22 @@ def _edit_plan(f, target, source):
         unit.add(plan)
         unit.flush()
         revision = m.MediaEditPlanRevision(
-            plan_id=plan.id, revision_number=1,
-            source_media_artifact_id=source.id, editorial_transcript_artifact_id=source.id,
-            duration_ms=5000, content_hash="reviewed-edit",
+            plan_id=plan.id,
+            revision_number=1,
+            source_media_artifact_id=source.id,
+            editorial_transcript_artifact_id=source.id,
+            duration_ms=5000,
+            content_hash="reviewed-edit",
         )
         unit.add(revision)
         unit.flush()
         plan.active_revision_id = revision.id
         row = unit.get_one(m.Artifact, source.id)
         row.role = "media_edit_media"
-        row.metadata_json = {"media_edit_revision_id": revision.id, "content_hash": revision.content_hash}
+        row.metadata_json = {
+            "media_edit_revision_id": revision.id,
+            "content_hash": revision.content_hash,
+        }
         return plan.id, revision.id, revision.content_hash
 
 
@@ -664,8 +666,11 @@ def test_new_queued_input_hash_change_rejects_before_native(library, monkeypatch
     with _leased_actor(actor, job), pytest.raises(KeyError, match="Mix preview input not found"):
         preview_output_mix(
             _context(f),
-            _payload(target, source, dubbing, **{f"{changed_input}_content_hash": "changed-after-queue"}),
-            Mock(), threading.Event(),
+            _payload(
+                target, source, dubbing, **{f"{changed_input}_content_hash": "changed-after-queue"}
+            ),
+            Mock(),
+            threading.Event(),
         )
     probes.assert_not_called()
     process.assert_not_called()
@@ -682,7 +687,11 @@ def test_new_queued_edit_revision_change_rejects_next_boundary(library, monkeypa
     plan_id, revision_id, edit_hash = _edit_plan(f, target, source)
     actor = _actor(f.case, u.alice_id, RUN_SCOPES, workspaces=(u.workspace_id,))
     job = _job(
-        f, actor, target, source, dubbing,
+        f,
+        actor,
+        target,
+        source,
+        dubbing,
         **_queue_pins(source, dubbing, edit_revision_id=revision_id, edit_content_hash=edit_hash),
     )
     changed = False
@@ -693,9 +702,12 @@ def test_new_queued_edit_revision_change_rejects_next_boundary(library, monkeypa
             return
         with f.case.database.immediate_session() as unit:
             revision = m.MediaEditPlanRevision(
-                plan_id=plan_id, revision_number=2,
-                source_media_artifact_id=source.id, editorial_transcript_artifact_id=source.id,
-                duration_ms=5000, content_hash="new-edit",
+                plan_id=plan_id,
+                revision_number=2,
+                source_media_artifact_id=source.id,
+                editorial_transcript_artifact_id=source.id,
+                duration_ms=5000,
+                content_hash="new-edit",
             )
             unit.add(revision)
             unit.flush()
@@ -716,7 +728,9 @@ def test_new_queued_edit_revision_change_rejects_next_boundary(library, monkeypa
         change()
     before, files = _rows(f), _files(f)
     with _leased_actor(actor, job), pytest.raises(KeyError, match="Mix preview input not found"):
-        preview_output_mix(_context(f), _payload(target, source, dubbing), progress, threading.Event())
+        preview_output_mix(
+            _context(f), _payload(target, source, dubbing), progress, threading.Event()
+        )
     assert changed and _rows(f) == before and _files(f) == files
     assert probes.call_count == (2 if boundary == "process" else 0)
     assert process.call_count == (1 if boundary == "process" else 0)
@@ -731,13 +745,18 @@ def test_new_queued_edit_pins_require_matching_current_render(library, monkeypat
     plan_id, revision_id, edit_hash = _edit_plan(f, target, source)
     actor = _actor(f.case, u.alice_id, RUN_SCOPES, workspaces=(u.workspace_id,))
     job = _job(
-        f, actor, target, source, dubbing,
+        f,
+        actor,
+        target,
+        source,
+        dubbing,
         **_queue_pins(source, dubbing, edit_revision_id=revision_id, edit_content_hash=edit_hash),
     )
     with f.case.database.immediate_session() as unit:
         if change == "metadata":
             unit.get_one(m.Artifact, source.id).metadata_json = {
-                "media_edit_revision_id": "obsolete", "content_hash": edit_hash,
+                "media_edit_revision_id": "obsolete",
+                "content_hash": edit_hash,
             }
         elif change == "state":
             unit.get_one(m.Artifact, source.id).state = "stale"
@@ -747,7 +766,9 @@ def test_new_queued_edit_pins_require_matching_current_render(library, monkeypat
             unit.get_one(m.MediaEditPlan, plan_id).active_revision_id = None
     probes, process, _ = _fake_native(monkeypatch)
     with _leased_actor(actor, job), pytest.raises(KeyError, match="Mix preview input not found"):
-        preview_output_mix(_context(f), _payload(target, source, dubbing), Mock(), threading.Event())
+        preview_output_mix(
+            _context(f), _payload(target, source, dubbing), Mock(), threading.Event()
+        )
     probes.assert_not_called()
     process.assert_not_called()
 
@@ -762,7 +783,9 @@ def test_new_queued_null_edit_pin_rejects_introduced_edit_plan(library, monkeypa
     _edit_plan(f, target, source)
     probes, process, _ = _fake_native(monkeypatch)
     with _leased_actor(actor, job), pytest.raises(KeyError, match="Mix preview input not found"):
-        preview_output_mix(_context(f), _payload(target, source, dubbing), Mock(), threading.Event())
+        preview_output_mix(
+            _context(f), _payload(target, source, dubbing), Mock(), threading.Event()
+        )
     probes.assert_not_called()
     process.assert_not_called()
 
@@ -777,7 +800,9 @@ def test_new_queued_pins_preserve_finite_source_projection(library, monkeypatch,
     pins = _queue_pins(source, dubbing)
     if edited:
         _plan, revision_id, edit_hash = _edit_plan(f, target, source)
-        pins = _queue_pins(source, dubbing, edit_revision_id=revision_id, edit_content_hash=edit_hash)
+        pins = _queue_pins(
+            source, dubbing, edit_revision_id=revision_id, edit_content_hash=edit_hash
+        )
     else:
         _attach(f, target["id"], source)
         with f.case.database.immediate_session() as unit:
@@ -797,7 +822,10 @@ def test_new_queued_pins_preserve_finite_source_projection(library, monkeypatch,
     try:
         with _leased_actor(actor, job):
             result = preview_output_mix(
-                _context(f), _payload(target, source, dubbing), Mock(), threading.Event(),
+                _context(f),
+                _payload(target, source, dubbing),
+                Mock(),
+                threading.Event(),
             )
     finally:
         event.remove(m.Artifact, "load", forbid_source_body)

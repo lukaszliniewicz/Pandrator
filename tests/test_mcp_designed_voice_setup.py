@@ -15,9 +15,14 @@ from pandrator_mcp.tools.voice_setup import setup_designed_voice
 
 def arguments():
     return SetupDesignedVoiceInput(
-        voice_id="voice-1", artifact_id="design-1", transcript="Reviewed words.",
-        transcript_reviewed=True, language="en", service_id="audio_cpp",
-        expected_voice_revision=1, idempotency_key="original-setup-key",
+        voice_id="voice-1",
+        artifact_id="design-1",
+        transcript="Reviewed words.",
+        transcript_reviewed=True,
+        language="en",
+        service_id="audio_cpp",
+        expected_voice_revision=1,
+        idempotency_key="original-setup-key",
     )
 
 
@@ -27,15 +32,27 @@ class DurableApplication:
         self.publications = {}
         self.states = {"prepare-job": "running", "publish-job": "running"}
         self.sample = {"id": "sample-1", "artifact_id": "normalized-1", "sample_sha256": "a" * 64}
-        self.prepare_receipt = {"sample_id": "sample-1", "artifact_id": "normalized-1", "sample_sha256": "a" * 64, "voice_revision": 2}
-        self.publish_receipt = {"provider_voice_id": "linked-1", "voice_revision": 3, "linked": True, "reused_registration": False}
+        self.prepare_receipt = {
+            "sample_id": "sample-1",
+            "artifact_id": "normalized-1",
+            "sample_sha256": "a" * 64,
+            "voice_revision": 2,
+        }
+        self.publish_receipt = {
+            "provider_voice_id": "linked-1",
+            "voice_revision": 3,
+            "linked": True,
+            "reused_registration": False,
+        }
         self.fail_once = None
 
     def promote_voice_design(self, voice_id, **kwargs):
         if self.fail_once == "promote":
             self.fail_once = None
             self.preparations.setdefault(kwargs["idempotency_key"], kwargs)
-            raise PandratorMcpError("application_response_timeout", "Response timed out", retryable=True)
+            raise PandratorMcpError(
+                "application_response_timeout", "Response timed out", retryable=True
+            )
         old = self.preparations.setdefault(kwargs["idempotency_key"], kwargs)
         if old != kwargs:
             raise PandratorMcpError("idempotency_conflict", "Changed preparation packet.")
@@ -44,8 +61,14 @@ class DurableApplication:
     def get_work(self, work_id):
         state = self.states[work_id]
         result = self.prepare_receipt if work_id == "prepare-job" else self.publish_receipt
-        return {"id": work_id, "state": state, "result_summary": result if state == "succeeded" else None,
-                "error": {"code": "failed", "message": "Durable stage failure"} if state == "failed" else None}
+        return {
+            "id": work_id,
+            "state": state,
+            "result_summary": result if state == "succeeded" else None,
+            "error": {"code": "failed", "message": "Durable stage failure"}
+            if state == "failed"
+            else None,
+        }
 
     def get_voice_samples(self, voice_id):
         return {"voice_revision": 3, "items": [self.sample]}
@@ -56,7 +79,9 @@ class DurableApplication:
             raise PandratorMcpError("idempotency_conflict", "Changed publication packet.")
         if self.fail_once == "publish":
             self.fail_once = None
-            raise PandratorMcpError("application_response_timeout", "Response timed out", retryable=True)
+            raise PandratorMcpError(
+                "application_response_timeout", "Response timed out", retryable=True
+            )
         return {"id": "publish-job", "status": "queued"}
 
 
@@ -138,7 +163,9 @@ def test_recipe_can_pin_an_older_preparation_receipt_without_a_hash():
 
 def test_recipe_reused_preparation_skips_preparation_job_read():
     app = DurableApplication()
-    app.promote_voice_design = mock.Mock(return_value={"status": "ready", "reused_reference": True, **app.prepare_receipt})
+    app.promote_voice_design = mock.Mock(
+        return_value={"status": "ready", "reused_reference": True, **app.prepare_receipt}
+    )
     app.states["publish-job"] = "succeeded"
     result = setup_designed_voice(runtime(app), arguments())
     assert result.result["stage"] == "ready"
@@ -146,13 +173,27 @@ def test_recipe_reused_preparation_skips_preparation_job_read():
 
 
 def test_promote_tool_accepts_immediate_reuse_receipt_without_work_handle():
-    receipt = {"status": "ready", "sample_id": "sample-1", "artifact_id": "normalized-1", "sample_sha256": "a" * 64,
-               "voice_revision": 2, "reused_reference": True, "path": "private/path.wav"}
+    receipt = {
+        "status": "ready",
+        "sample_id": "sample-1",
+        "artifact_id": "normalized-1",
+        "sample_sha256": "a" * 64,
+        "voice_revision": 2,
+        "reused_reference": True,
+        "path": "private/path.wav",
+    }
     app = SimpleNamespace(promote_voice_design=lambda *args, **kwargs: receipt)
-    result = promote_voice_design(runtime(app), PromoteVoiceDesignInput(
-        voice_id="voice-1", artifact_id="design-1", transcript="words", language="en",
-        expected_voice_revision=1, idempotency_key="promote-key",
-    ))
+    result = promote_voice_design(
+        runtime(app),
+        PromoteVoiceDesignInput(
+            voice_id="voice-1",
+            artifact_id="design-1",
+            transcript="words",
+            language="en",
+            expected_voice_revision=1,
+            idempotency_key="promote-key",
+        ),
+    )
     assert result.work is None
     assert result.result["reused_reference"]
     assert "path" not in result.result
@@ -167,10 +208,15 @@ def test_recipe_requires_literal_explicit_review(value):
         SetupDesignedVoiceInput.model_validate(values)
 
 
-@pytest.mark.parametrize("field,value", [
-    ("voice_id", "another-voice"), ("artifact_id", "another-source"),
-    ("transcript", "Changed reviewed words."), ("service_id", "another-service"),
-])
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("voice_id", "another-voice"),
+        ("artifact_id", "another-source"),
+        ("transcript", "Changed reviewed words."),
+        ("service_id", "another-service"),
+    ],
+)
 def test_original_recipe_key_conflicts_on_changed_arguments_before_any_other_job(field, value):
     app = DurableApplication()
     args = arguments()

@@ -119,9 +119,7 @@ class ModelCatalogueApiTests(unittest.TestCase):
                     query_string=query_string,
                 )
                 self.assertEqual(422, response.status_code, response.get_json())
-                self.assertEqual(
-                    "validation_error", response.get_json()["error"]["code"]
-                )
+                self.assertEqual("validation_error", response.get_json()["error"]["code"])
 
     def test_openapi_declares_read_scope_and_query_bounds(self):
         document = self.client.get("/api/v1/openapi.json").get_json()

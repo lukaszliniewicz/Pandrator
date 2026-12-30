@@ -942,8 +942,11 @@ def test_reviewed_pronunciations_travel_and_suggestions_stay_behind(job_case):
         workspace_id=case.source_workspace,
     )
     library.propose(
-        session_id=case.source.id, source_form="Siobhan", phonetic="shi-vawn",
-        language="en", workspace_id=case.source_workspace,
+        session_id=case.source.id,
+        source_form="Siobhan",
+        phonetic="shi-vawn",
+        language="en",
+        workspace_id=case.source_workspace,
     )
     # One that was switched off is no suggestion that waits for a review.
     library.create(
@@ -968,9 +971,7 @@ def test_reviewed_pronunciations_travel_and_suggestions_stay_behind(job_case):
         assert entry.id == copy_identity(admitted["id"], "pronunciation_entries", reviewed["id"])
         assert (entry.source_form, entry.phonetic, entry.status) == ("Nguyen", "win", "reviewed")
         assert entry.session_id == copy_identity(admitted["id"], "sessions", case.source.id)
-        assert entry.project_id == copy_identity(
-            admitted["id"], "projects", case.source.project_id
-        )
+        assert entry.project_id == copy_identity(admitted["id"], "projects", case.source.project_id)
 
 
 def test_a_copy_waits_for_space_before_its_first_file(job_case, monkeypatch):

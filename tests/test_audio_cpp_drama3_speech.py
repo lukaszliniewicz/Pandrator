@@ -18,8 +18,11 @@ from pandrator_manager.components.audiocpp import MODEL_PACKAGES
 
 MODEL = "fish_drama3_small_iq3_xxs"
 DRAMA_MODELS = (
-    MODEL, "fish_drama3_q2_experts_q8_backbone", "fish_drama3_q3_experts_q8_backbone",
-    "fish_drama3_q4_experts_q8_backbone", "fish_drama3_q4_backbone",
+    MODEL,
+    "fish_drama3_q2_experts_q8_backbone",
+    "fish_drama3_q3_experts_q8_backbone",
+    "fish_drama3_q4_experts_q8_backbone",
+    "fish_drama3_q4_backbone",
 )
 
 
@@ -45,15 +48,18 @@ def test_drama_packages_have_a_separate_expressive_contract(model):
 
 def test_legacy_pssml_uses_paired_phrase_tags_and_drama_event_spelling():
     text = "Keep this secret."
-    compiled = compile_performance(text, settings(
-        generation_prompt="calm",
-        performance_allow_vocalizations=True,
-        _performance={
-            "decision": "steer",
-            "spans": [{"anchor": {"quote": "this"}, "delivery": {"instruction": "whisper"}}],
-            "events": [{"kind": "laugh"}, {"kind": "sigh", "position": "after"}],
-        },
-    ))
+    compiled = compile_performance(
+        text,
+        settings(
+            generation_prompt="calm",
+            performance_allow_vocalizations=True,
+            _performance={
+                "decision": "steer",
+                "spans": [{"anchor": {"quote": "this"}, "delivery": {"instruction": "whisper"}}],
+                "events": [{"kind": "laugh"}, {"kind": "sigh", "position": "after"}],
+            },
+        ),
+    )
     assert compiled.transcript == text
     assert compiled.input == "[calm][laughs]Keep <whisper>this</whisper> secret.[sighs]"
     assert compiled.instructions == ""
@@ -62,36 +68,57 @@ def test_legacy_pssml_uses_paired_phrase_tags_and_drama_event_spelling():
 
 def test_xml_workflow_scopes_effective_directions_without_extra_voice_parts():
     text = "Keep this secret."
-    parts = build_render_parts(text, settings(), speech_xml=(
-        '<segment id="s"><ins>calm</ins>Keep '
-        '<span><ins>whisper</ins>this</span> secret.</segment>'
-    ), segment_id="s")
+    parts = build_render_parts(
+        text,
+        settings(),
+        speech_xml=(
+            '<segment id="s"><ins>calm</ins>Keep '
+            "<span><ins>whisper</ins>this</span> secret.</segment>"
+        ),
+        segment_id="s",
+    )
     assert len(parts) == 1
     compiled = compile_performance(parts[0]["text"], parts[0]["settings"])
     assert compiled.transcript == text
-    assert compiled.input == "<calm>Keep </calm><calm; whisper>this</calm; whisper><calm> secret.</calm>"
+    assert (
+        compiled.input
+        == "<calm>Keep </calm><calm; whisper>this</calm; whisper><calm> secret.</calm>"
+    )
     assert re.sub(r"</?[^>]+>", "", compiled.input) == text
     assert compiled.instructions == ""
 
 
 def test_adjacent_phrase_tags_close_before_the_next_opens():
-    compiled = compile_performance("OneTwo", settings(_performance={
-        "decision": "steer", "spans": [
-            {"anchor": {"quote": "One"}, "delivery": {"instruction": "slow"}},
-            {"anchor": {"quote": "Two"}, "delivery": {"instruction": "whisper"}},
-        ],
-    }))
+    compiled = compile_performance(
+        "OneTwo",
+        settings(
+            _performance={
+                "decision": "steer",
+                "spans": [
+                    {"anchor": {"quote": "One"}, "delivery": {"instruction": "slow"}},
+                    {"anchor": {"quote": "Two"}, "delivery": {"instruction": "whisper"}},
+                ],
+            }
+        ),
+    )
     assert compiled.input == "<slow>One</slow><whisper>Two</whisper>"
 
 
 def test_payload_keeps_cloning_separate_from_delivery_and_uses_native_sampling():
     reference = {"type": "base64", "data": "data:audio/wav;base64,ZmFrZQ=="}
-    result = _build_audio_cpp_audio_payload("Hello.", settings(
-        generation_prompt="warmly", language="en", speed=1,
-        voice="local-sample", audio_cpp_voice_ref=reference,
-        audio_cpp_reference_text="Reference text.",
-        audio_cpp_model_settings={MODEL: {"top_k": 4097, "text_chunk_mode": "default"}},
-    ), {})
+    result = _build_audio_cpp_audio_payload(
+        "Hello.",
+        settings(
+            generation_prompt="warmly",
+            language="en",
+            speed=1,
+            voice="local-sample",
+            audio_cpp_voice_ref=reference,
+            audio_cpp_reference_text="Reference text.",
+            audio_cpp_model_settings={MODEL: {"top_k": 4097, "text_chunk_mode": "default"}},
+        ),
+        {},
+    )
     assert result["input"] == "[warmly]Hello."
     assert result["voice_ref"] == reference
     assert result["reference_text"] == "Reference text."
@@ -102,11 +129,16 @@ def test_payload_keeps_cloning_separate_from_delivery_and_uses_native_sampling()
     assert not {"instruct", "instruction", "speed"} & result["options"].keys()
 
 
-@pytest.mark.parametrize("field,value", [
-    ("references", "[]"), ("multi_reference_cond", "[]"),
-    ("previous_takes", "[]"), ("previous_takes_file", "private.json"),
-    ("encode_reference_only", True),
-])
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("references", "[]"),
+        ("multi_reference_cond", "[]"),
+        ("previous_takes", "[]"),
+        ("previous_takes_file", "private.json"),
+        ("encode_reference_only", True),
+    ],
+)
 def test_legacy_options_cannot_bypass_unimplemented_native_workflows(field, value):
     with pytest.raises(ValueError, match="Unknown audio.cpp option"):
         _build_audio_cpp_audio_payload("Hello.", settings(audio_cpp_options={field: value}), {})
@@ -135,19 +167,33 @@ def test_plapre_presets_and_reference_path_are_distinct(model):
     assert metadata["license"]["commercial_use"] == "permitted_with_attribution"
     assert AUDIO_CPP_MODEL_PRESETS[model] == ["tor", "ida", "liv", "ask", "kaj"]
     assert AUDIO_CPP_MODEL_DEFAULT_VOICES[model] == "tor"
-    assert audiobook_chunk_budget({}, {"service": "audio_cpp", "model": model})["target_chars"] == 270
-    plain = _build_audio_cpp_audio_payload("Godmorgen.", {
-        "model": model, "language": "da", "generation_prompt": "whisper", "speed": 1,
-        "voice": AUDIO_CPP_MODEL_DEFAULT_VOICES[model],
-    }, {})
+    assert (
+        audiobook_chunk_budget({}, {"service": "audio_cpp", "model": model})["target_chars"] == 270
+    )
+    plain = _build_audio_cpp_audio_payload(
+        "Godmorgen.",
+        {
+            "model": model,
+            "language": "da",
+            "generation_prompt": "whisper",
+            "speed": 1,
+            "voice": AUDIO_CPP_MODEL_DEFAULT_VOICES[model],
+        },
+        {},
+    )
     assert plain["input"] == "Godmorgen."
     assert plain["voice"] == "tor"
     assert not {"instructions", "language", "speed"} & plain.keys()
     reference = {"type": "base64", "data": "data:audio/wav;base64,ZmFrZQ=="}
-    cloned = _build_audio_cpp_audio_payload("Godmorgen.", {
-        "model": model, "audio_cpp_voice_ref": reference,
-        "audio_cpp_reference_text": "Godmorgen til dig.",
-    }, {})
+    cloned = _build_audio_cpp_audio_payload(
+        "Godmorgen.",
+        {
+            "model": model,
+            "audio_cpp_voice_ref": reference,
+            "audio_cpp_reference_text": "Godmorgen til dig.",
+        },
+        {},
+    )
     assert cloned["voice_ref"] == reference
     assert cloned["reference_text"] == "Godmorgen til dig."
     assert "voice" not in cloned
@@ -160,9 +206,15 @@ def test_updated_kitten_variants_keep_presets_and_conditional_license(model):
     assert len(AUDIO_CPP_MODEL_PRESETS[model]) == 48
 
 
-@pytest.mark.parametrize("model", [
-    *DRAMA_MODELS, "kitten_tts2_bf16", "kitten_tts2_q8_v2", "kitten_tts2_q4",
-])
+@pytest.mark.parametrize(
+    "model",
+    [
+        *DRAMA_MODELS,
+        "kitten_tts2_bf16",
+        "kitten_tts2_q8_v2",
+        "kitten_tts2_q4",
+    ],
+)
 def test_longer_narration_policy_matches_catalogue_across_packages(model):
     family = package_metadata(model)["family"]
     policy = audiobook_chunk_budget({}, {"service": "audio_cpp", "model": model})

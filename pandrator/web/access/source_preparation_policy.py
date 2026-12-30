@@ -284,7 +284,10 @@ class SpeechOptimizationInput:
 
 
 def require_speech_optimization_access(
-    unit: Session, session_id: str, source_artifact_id: str, *,
+    unit: Session,
+    session_id: str,
+    source_artifact_id: str,
+    *,
     payload: Mapping[str, Any] | None = None,
     expected: SpeechOptimizationInput | None = None,
     agent_run_id: str | None = None,
@@ -320,57 +323,95 @@ def require_speech_optimization_access(
     if type(actor) not in (UserActor, HostActor):
         raise AccessDenied()
     ordinary = _require_source_processing_access(
-        unit, session_id, source_artifact_id,
-        job_kind="text.optimize_tts", require_metadata=require_metadata,
+        unit,
+        session_id,
+        source_artifact_id,
+        job_kind="text.optimize_tts",
+        require_metadata=require_metadata,
     )
     pronunciation_filters = (
-        (workspace_authority(actor.user_id, action=ProjectAction.READ), credential_workspace_clause(actor))
-        if require_workspace_pronunciations and type(actor) is UserActor else ()
+        (
+            workspace_authority(actor.user_id, action=ProjectAction.READ),
+            credential_workspace_clause(actor),
+        )
+        if require_workspace_pronunciations and type(actor) is UserActor
+        else ()
     )
     root_session = aliased(SessionRecord)
     with unit.no_autoflush:
         target = unit.execute(
-            select(SessionRecord.id, SessionRecord.storage_key,
-                   Project.id.label("project_id"), Project.workspace_id)
+            select(
+                SessionRecord.id,
+                SessionRecord.storage_key,
+                Project.id.label("project_id"),
+                Project.workspace_id,
+            )
             .join(Project, Project.id == SessionRecord.project_id)
             .join(Workspace, Workspace.id == Project.workspace_id)
-            .where(SessionRecord.id == session_id, SessionRecord.trashed_at.is_(None),
-                   SessionRecord.status != "purging", Workspace.state == "active",
-                   *pronunciation_filters,
-                   exists(select(root_session.id).where(
-                       root_session.id == Project.source_session_id,
-                       root_session.project_id == Project.id,
-                   )))
+            .where(
+                SessionRecord.id == session_id,
+                SessionRecord.trashed_at.is_(None),
+                SessionRecord.status != "purging",
+                Workspace.state == "active",
+                *pronunciation_filters,
+                exists(
+                    select(root_session.id).where(
+                        root_session.id == Project.source_session_id,
+                        root_session.project_id == Project.id,
+                    )
+                ),
+            )
         ).one_or_none()
         if target is None:
             raise AccessDenied()
-        source = unit.execute(select(
-            Artifact.id, Artifact.workspace_id, Artifact.project_id, Artifact.session_id,
-            Artifact.relative_path, Artifact.content_hash, Artifact.size_bytes,
-            Artifact.kind, Artifact.role, Artifact.mime_type, Artifact.state,
-        ).where(Artifact.id == source_artifact_id, Artifact.workspace_id == target.workspace_id,
-                Artifact.state != "deleted", artifact_roots_clause(Artifact))).one_or_none()
+        source = unit.execute(
+            select(
+                Artifact.id,
+                Artifact.workspace_id,
+                Artifact.project_id,
+                Artifact.session_id,
+                Artifact.relative_path,
+                Artifact.content_hash,
+                Artifact.size_bytes,
+                Artifact.kind,
+                Artifact.role,
+                Artifact.mime_type,
+                Artifact.state,
+            ).where(
+                Artifact.id == source_artifact_id,
+                Artifact.workspace_id == target.workspace_id,
+                Artifact.state != "deleted",
+                artifact_roots_clause(Artifact),
+            )
+        ).one_or_none()
         if source is None:
             raise KeyError("Source artifact not found.")
         requested_run = str((payload or {}).get("_agent_run_id") or "") or None
         if lease is not None:
             bound_kind = "workflow.continue" if child is not None else "text.optimize_tts"
-            bound_job = unit.scalar(select(Job.id).where(
-                Job.id == lease[0], Job.kind == bound_kind,
-                Job.session_id == target.id, Job.project_id == target.project_id,
-                Job.workspace_id == target.workspace_id,
-            ))
+            bound_job = unit.scalar(
+                select(Job.id).where(
+                    Job.id == lease[0],
+                    Job.kind == bound_kind,
+                    Job.session_id == target.id,
+                    Job.project_id == target.project_id,
+                    Job.workspace_id == target.workspace_id,
+                )
+            )
             if bound_job is None:
                 raise AccessDenied()
             run_selector = (
                 Job.payload_json["_agent_run_ids"]["tts_optimization"].as_string()
-                if child is not None else Job.payload_json["_agent_run_id"].as_string()
+                if child is not None
+                else Job.payload_json["_agent_run_id"].as_string()
             )
-            selectors = unit.execute(select(
-                Job.payload_json["session_id"].as_string().label("session_id"),
-                Job.payload_json["source_artifact_id"].as_string().label("source_artifact_id"),
-                run_selector.label("run_id"),
-            ).where(Job.id == bound_job)).one()
+            selectors = unit.execute(
+                select(
+                    Job.payload_json["session_id"].as_string().label("session_id"),
+                    Job.payload_json["source_artifact_id"].as_string().label("source_artifact_id"),
+                    run_selector.label("run_id"),
+                ).where(Job.id == bound_job)
+            ).one()
             if selectors.session_id != session_id or (
                 child is None and selectors.source_artifact_id != source_artifact_id
             ):
@@ -379,16 +420,26 @@ def require_speech_optimization_access(
             if payload is not None and requested_run != selected_run:
                 raise AccessDenied()
         for identifier in dict.fromkeys(value for value in (requested_run, agent_run_id) if value):
-            filters = [AgentRun.id == identifier, AgentRun.kind == "tts_optimization",
-                       AgentRun.session_id == session_id,
-                       AgentRun.source_artifact_id == source_artifact_id]
+            filters = [
+                AgentRun.id == identifier,
+                AgentRun.kind == "tts_optimization",
+                AgentRun.session_id == session_id,
+                AgentRun.source_artifact_id == source_artifact_id,
+            ]
             if identifier == agent_run_id:
                 filters.append(AgentRun.job_id == lease[0] if lease else AgentRun.job_id.is_(None))
             if unit.scalar(select(AgentRun.id).where(*filters)) is None:
                 raise AccessDenied()
     captured = SpeechOptimizationInput(
-        target.id, target.project_id, target.workspace_id, target.storage_key,
-        SpeechOptimizationSource(*source), ordinary, actor, lease, child,
+        target.id,
+        target.project_id,
+        target.workspace_id,
+        target.storage_key,
+        SpeechOptimizationSource(*source),
+        ordinary,
+        actor,
+        lease,
+        child,
     )
     if expected is not None and captured != expected:
         raise AccessDenied()

@@ -51,9 +51,7 @@ def register_speech_selection_routes(app, context) -> None:
     @guards.require_scope("app.read")
     def preview(session_id):
         try:
-            payload = SpeechSelectionRequest.model_validate(
-                request.get_json(silent=True) or {}
-            )
+            payload = SpeechSelectionRequest.model_validate(request.get_json(silent=True) or {})
             with services.database.session() as session:
                 result = preview_speech_selection(
                     services,
@@ -73,9 +71,7 @@ def register_speech_selection_routes(app, context) -> None:
                 request.get_json(silent=True) or {}
             )
             with services.database.session() as session:
-                result = get_speech_selection_context(
-                    services, session, session_id, payload
-                )
+                result = get_speech_selection_context(services, session, session_id, payload)
             return jsonify(result)
         except (ValueError, KeyError) as error:
             return failure(error)
@@ -112,9 +108,7 @@ def register_speech_selection_routes(app, context) -> None:
                     reservation,
                     response=result,
                     status_code=200,
-                    resource_kind=(
-                        "performance_plan" if result.get("performance_plan") else None
-                    ),
+                    resource_kind=("performance_plan" if result.get("performance_plan") else None),
                     resource_id=(result.get("performance_plan") or {}).get("id"),
                 )
             return jsonify(result)
@@ -125,7 +119,9 @@ def register_speech_selection_routes(app, context) -> None:
     @guards.require_scope("app.read")
     def batch_preview(session_id):
         try:
-            payload = SpeechSelectionBatchRequest.model_validate(request.get_json(silent=True) or {})
+            payload = SpeechSelectionBatchRequest.model_validate(
+                request.get_json(silent=True) or {}
+            )
             with services.database.session() as session:
                 result = preview_speech_selection_batch(services, session, session_id, payload)
             return jsonify(result)
@@ -136,7 +132,9 @@ def register_speech_selection_routes(app, context) -> None:
     @guards.require_scope("app.write")
     def batch_apply(session_id):
         try:
-            payload = SpeechSelectionBatchApplyRequest.model_validate(request.get_json(silent=True) or {})
+            payload = SpeechSelectionBatchApplyRequest.model_validate(
+                request.get_json(silent=True) or {}
+            )
             body = payload.model_dump(mode="json", by_alias=True, exclude_unset=True)
             key = services.idempotency.validate_key(request.headers.get("Idempotency-Key", ""))
             principal = guards.principal()
@@ -144,11 +142,13 @@ def register_speech_selection_routes(app, context) -> None:
             request_payload = {"session_id": session_id, **body}
             # A completed receipt takes precedence over current plan revisions.
             with services.database.session() as session:
-                existing = session.scalar(select(m.ApiIdempotency).where(
-                    m.ApiIdempotency.principal_subject == principal.subject,
-                    m.ApiIdempotency.operation_id == operation,
-                    m.ApiIdempotency.idempotency_key == key,
-                ))
+                existing = session.scalar(
+                    select(m.ApiIdempotency).where(
+                        m.ApiIdempotency.principal_subject == principal.subject,
+                        m.ApiIdempotency.operation_id == operation,
+                        m.ApiIdempotency.idempotency_key == key,
+                    )
+                )
                 if existing is not None:
                     from .idempotency import _aware
 
@@ -170,8 +170,11 @@ def register_speech_selection_routes(app, context) -> None:
                 if session.get(m.SessionRecord, session_id) is None:
                     raise KeyError(session_id)
                 reservation = services.idempotency.begin(
-                    session, principal=principal, operation_id=operation,
-                    idempotency_key=key, payload=request_payload,
+                    session,
+                    principal=principal,
+                    operation_id=operation,
+                    idempotency_key=key,
+                    payload=request_payload,
                 )
                 if reservation.response is not None:
                     response_body, status = reservation.response
@@ -181,7 +184,10 @@ def register_speech_selection_routes(app, context) -> None:
                     return response
                 result = apply_speech_selection_batch(services, session, session_id, body)
                 services.idempotency.complete(
-                    session, reservation, response=result, status_code=200,
+                    session,
+                    reservation,
+                    response=result,
+                    status_code=200,
                     resource_kind="performance_plan",
                     resource_id=result["performance_plan"]["id"],
                 )

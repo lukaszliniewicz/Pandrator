@@ -214,7 +214,14 @@ class _FakeApplication:
         }
 
     def list_generation_segments(
-        self, session_id, *, cursor=0, limit=50, generation_run_id=None, audio_version_side="after", **options
+        self,
+        session_id,
+        *,
+        cursor=0,
+        limit=50,
+        generation_run_id=None,
+        audio_version_side="after",
+        **options,
     ):
         self.calls.append(
             (
@@ -229,58 +236,60 @@ class _FakeApplication:
         )
         return {
             "items": [
-                self._with_retained_voice({
-                    "id": "segment-1",
-                    "ordinal": 1,
-                    "revision": 3,
-                    "status": "ready",
-                    "start_ms": 0,
-                    "end_ms": 2000,
-                    "speaker": "Narrator",
-                    "node_kind": "paragraph",
-                    "source_segment_ids": ["source-1"],
-                    "alignment_group": "a0001",
-                    "text": "Original cue text",
-                    "optimized_text": "Optimized spoken text",
-                    "speech_block_provenance": {
-                        "schema_version": 1,
-                        "origin": "automatic",
-                        "source_reference_namespace": "document_segment_id",
-                        "source_cues": [
+                self._with_retained_voice(
+                    {
+                        "id": "segment-1",
+                        "ordinal": 1,
+                        "revision": 3,
+                        "status": "ready",
+                        "start_ms": 0,
+                        "end_ms": 2000,
+                        "speaker": "Narrator",
+                        "node_kind": "paragraph",
+                        "source_segment_ids": ["source-1"],
+                        "alignment_group": "a0001",
+                        "text": "Original cue text",
+                        "optimized_text": "Optimized spoken text",
+                        "speech_block_provenance": {
+                            "schema_version": 1,
+                            "origin": "automatic",
+                            "source_reference_namespace": "document_segment_id",
+                            "source_cues": [
+                                {
+                                    "reference": "source-1",
+                                    "start_ms": 0,
+                                    "end_ms": 2000,
+                                    "display_spans": [[0, 17]],
+                                    "speech_spans": [[0, 21]],
+                                }
+                            ],
+                            "formation_events": [],
+                            "boundary_before": {
+                                "action": "keep_boundary",
+                                "reason_code": "document_start",
+                                "summary": "Speech block starts the document.",
+                                "measurements": {},
+                                "source_references": ["source-1"],
+                            },
+                            "risk_flags": [],
+                        },
+                        "speech_plan": {"version": 1, "status": "reviewed"},
+                        "voice_id": "voice-pl-1",
+                        "voice": "Marek",
+                        "language": "pl",
+                        "selected_take_id": "take-1",
+                        "takes": [
                             {
-                                "reference": "source-1",
-                                "start_ms": 0,
-                                "end_ms": 2000,
-                                "display_spans": [[0, 17]],
-                                "speech_spans": [[0, 21]],
+                                "id": "take-1",
+                                "take_number": 1,
+                                "status": "completed",
+                                "duration_ms": 1950,
+                                "artifact_id": "artifact-take-1",
+                                "created_at": "2026-09-03T07:00:00Z",
                             }
                         ],
-                        "formation_events": [],
-                        "boundary_before": {
-                            "action": "keep_boundary",
-                            "reason_code": "document_start",
-                            "summary": "Speech block starts the document.",
-                            "measurements": {},
-                            "source_references": ["source-1"],
-                        },
-                        "risk_flags": [],
-                    },
-                    "speech_plan": {"version": 1, "status": "reviewed"},
-                    "voice_id": "voice-pl-1",
-                    "voice": "Marek",
-                    "language": "pl",
-                    "selected_take_id": "take-1",
-                    "takes": [
-                        {
-                            "id": "take-1",
-                            "take_number": 1,
-                            "status": "completed",
-                            "duration_ms": 1950,
-                            "artifact_id": "artifact-take-1",
-                            "created_at": "2026-09-03T07:00:00Z",
-                        }
-                    ],
-                })
+                    }
+                )
             ],
             "next_cursor": None,
             "total": 1,
@@ -346,9 +355,7 @@ class _FakeApplication:
             raise self.topology_batch_error
         return {"plan_revision_id": "plan-revision-4", "revision_number": 4}
 
-    def update_generation_segment(
-        self, segment_id, *, changes, expected_revision, idempotency_key
-    ):
+    def update_generation_segment(self, segment_id, *, changes, expected_revision, idempotency_key):
         self.calls.append(
             (
                 "update_generation_segment",
@@ -360,23 +367,25 @@ class _FakeApplication:
                 },
             )
         )
-        return self._with_retained_voice({
-            "id": segment_id,
-            "ordinal": 1,
-            "revision": expected_revision + 1,
-            "status": "ready",
-            "start_ms": 0,
-            "end_ms": 2000,
-            "speaker": "Narrator",
-            "text": changes.get("text", "Original cue text"),
-            "removed": changes.get("removed", False),
-            "optimized_text": changes.get("optimized_text", "Optimized spoken text"),
-            "voice_id": changes.get("voice_id", "voice-pl-1"),
-            "voice": changes.get("voice", "Marek"),
-            "language": changes.get("language", "pl"),
-            "selected_take_id": "take-1",
-            "takes": [],
-        })
+        return self._with_retained_voice(
+            {
+                "id": segment_id,
+                "ordinal": 1,
+                "revision": expected_revision + 1,
+                "status": "ready",
+                "start_ms": 0,
+                "end_ms": 2000,
+                "speaker": "Narrator",
+                "text": changes.get("text", "Original cue text"),
+                "removed": changes.get("removed", False),
+                "optimized_text": changes.get("optimized_text", "Optimized spoken text"),
+                "voice_id": changes.get("voice_id", "voice-pl-1"),
+                "voice": changes.get("voice", "Marek"),
+                "language": changes.get("language", "pl"),
+                "selected_take_id": "take-1",
+                "takes": [],
+            }
+        )
 
     def update_generation_segments(self, session_id, *, updates, idempotency_key):
         self.calls.append(
@@ -391,29 +400,29 @@ class _FakeApplication:
         )
         return {
             "items": [
-                self._with_retained_voice({
-                    "id": item["id"],
-                    "revision": item["revision"] + 1,
-                    "ordinal": index,
-                    "status": "ready",
-                    "text": item["changes"].get("text", "Original cue text"),
-                    "optimized_text": item["changes"].get(
-                        "optimized_text", "Optimized spoken text"
-                    ),
-                    "removed": item["changes"].get("removed", False),
-                    "voice_id": item["changes"].get("voice_id", "voice-pl-1"),
-                    "voice": item["changes"].get("voice", "Marek"),
-                    "language": item["changes"].get("language", "pl"),
-                    "speech_block_provenance": {"large": "private details"},
-                    "takes": [{"id": "take-private", "artifact_id": "artifact"}],
-                })
+                self._with_retained_voice(
+                    {
+                        "id": item["id"],
+                        "revision": item["revision"] + 1,
+                        "ordinal": index,
+                        "status": "ready",
+                        "text": item["changes"].get("text", "Original cue text"),
+                        "optimized_text": item["changes"].get(
+                            "optimized_text", "Optimized spoken text"
+                        ),
+                        "removed": item["changes"].get("removed", False),
+                        "voice_id": item["changes"].get("voice_id", "voice-pl-1"),
+                        "voice": item["changes"].get("voice", "Marek"),
+                        "language": item["changes"].get("language", "pl"),
+                        "speech_block_provenance": {"large": "private details"},
+                        "takes": [{"id": "take-private", "artifact_id": "artifact"}],
+                    }
+                )
                 for index, item in enumerate(updates, start=1)
             ]
         }
 
-    def select_generation_take(
-        self, segment_id, take_id, *, expected_revision, idempotency_key
-    ):
+    def select_generation_take(self, segment_id, take_id, *, expected_revision, idempotency_key):
         self.calls.append(
             (
                 "select_generation_take",
@@ -656,9 +665,7 @@ class PreviewAndGenerationTests(unittest.TestCase):
                     UpdateGenerationSegmentBatchItem(
                         id="segment-2",
                         revision=2,
-                        changes=GenerationSegmentBatchChangesInput(
-                            text="Reviewed batch cue"
-                        ),
+                        changes=GenerationSegmentBatchChangesInput(text="Reviewed batch cue"),
                     )
                 ],
             ),
@@ -717,9 +724,7 @@ class PreviewAndGenerationTests(unittest.TestCase):
                 ["speech_plan_revision_forked"], [item.code for item in outcome.warnings]
             )
             self.assertIn("missing_only", outcome.warnings[0].message)
-            self.assertEqual(
-                "pandrator_list_generation_runs", outcome.next_actions[-1].tool
-            )
+            self.assertEqual("pandrator_list_generation_runs", outcome.next_actions[-1].tool)
 
     def test_edit_that_replaces_a_segment_in_the_same_plan_says_so(self):
         runtime = cast(McpRuntime, self.runtime)
@@ -775,9 +780,7 @@ class PreviewAndGenerationTests(unittest.TestCase):
         )
 
         self.assertEqual("segment-1", single.result["previous_segment_id"])
-        self.assertEqual(
-            ["speech_plan_segment_replaced"], [item.code for item in single.warnings]
-        )
+        self.assertEqual(["speech_plan_segment_replaced"], [item.code for item in single.warnings])
         self.assertIn("revision is unchanged", single.warnings[0].message)
         self.assertNotIn(
             "pandrator_list_generation_runs", [item.tool for item in single.next_actions]
@@ -832,9 +835,7 @@ class PreviewAndGenerationTests(unittest.TestCase):
                     UpdateGenerationSegmentBatchItem(
                         id="segment-2",
                         revision=2,
-                        changes=GenerationSegmentBatchChangesInput(
-                            text="Reviewed batch cue"
-                        ),
+                        changes=GenerationSegmentBatchChangesInput(text="Reviewed batch cue"),
                     )
                 ],
             ),
@@ -1155,8 +1156,14 @@ class PreviewAndGenerationTests(unittest.TestCase):
             arguments.model_dump(mode="json", exclude_unset=True),
             caught.exception.next_actions[0].arguments,
         )
-        self.assertEqual("plan-revision-17", caught.exception.next_actions[0].arguments["speech_plan_revision_id"])
-        self.assertEqual("generation:timeout:exact-replay-1", caught.exception.next_actions[0].arguments["idempotency_key"])
+        self.assertEqual(
+            "plan-revision-17",
+            caught.exception.next_actions[0].arguments["speech_plan_revision_id"],
+        )
+        self.assertEqual(
+            "generation:timeout:exact-replay-1",
+            caught.exception.next_actions[0].arguments["idempotency_key"],
+        )
         self.assertEqual(
             ["start_generation_run"],
             [name for name, _payload in self.application.calls],
@@ -1179,7 +1186,9 @@ class PreviewAndGenerationTests(unittest.TestCase):
         self.assertEqual("admission-job-1", outcome.result["id"])
         self.assertEqual("preparing", outcome.result["stage"])
         self.assertEqual("admission-job-1", outcome.work.id)
-        self.assertEqual(["pandrator_get_generation_operation"], [action.tool for action in outcome.next_actions])
+        self.assertEqual(
+            ["pandrator_get_generation_operation"], [action.tool for action in outcome.next_actions]
+        )
         self.assertEqual(
             {"operation_id": "admission-job-1", "wait_seconds": 25, "include_coverage": True},
             outcome.next_actions[0].arguments,
@@ -1269,7 +1278,9 @@ class PreviewAndGenerationTests(unittest.TestCase):
         self.assertEqual("admission-job-1", regen.work.id)
         self.assertEqual("admission-job-1", regen.result["job_id"])
         self.assertNotIn("run_id", regen.result)
-        self.assertEqual(["pandrator_get_generation_operation"], [action.tool for action in regen.next_actions])
+        self.assertEqual(
+            ["pandrator_get_generation_operation"], [action.tool for action in regen.next_actions]
+        )
         self.assertEqual("admission-job-1", regen.next_actions[0].arguments["operation_id"])
         first_regeneration = self.application.calls[-1][1]
         self.assertEqual("regenerate", first_regeneration["operation"])
@@ -1293,9 +1304,7 @@ class PreviewAndGenerationTests(unittest.TestCase):
         historical_call = self.application.calls[-1][1]
         self.assertEqual("audio-origin-run-6", historical_call["generation_run_id"])
         self.assertEqual("run", historical_call["settings_source"])
-        self.assertEqual(
-            "settings-source-run-2", historical_call["settings_source_run_id"]
-        )
+        self.assertEqual("settings-source-run-2", historical_call["settings_source_run_id"])
 
         legacy = regenerate_segments(
             self.runtime,
@@ -1370,9 +1379,7 @@ class PreviewAndGenerationTests(unittest.TestCase):
             "Dzisiaj omówimy filozofię Blaise'a Pascala.",
             dry_run_outcome.result["changes"][0]["after"],
         )
-        save_calls = [
-            c for c in self.application.calls if c[0] == "save_subtitle_review"
-        ]
+        save_calls = [c for c in self.application.calls if c[0] == "save_subtitle_review"]
         self.assertEqual(len(save_calls), 1)
         self.assertTrue(save_calls[0][1]["dry_run"])
         self.assertTrue(dry_run_outcome.result["validated"])
@@ -1453,9 +1460,7 @@ class PreviewAndGenerationTests(unittest.TestCase):
         self.assertEqual(2, change["ordinal"])
         self.assertEqual("Dzisiaj omówimy filozofię Pascala.", change["before"]["text"])
         self.assertEqual("Profesor", change["after"]["speaker"])
-        self.assertEqual(
-            "Zupełnie nowy tekst odcinka drugiego.", change["after"]["text"]
-        )
+        self.assertEqual("Zupełnie nowy tekst odcinka drugiego.", change["after"]["text"])
 
     def test_patch_subtitle_cues_preserves_source_review_metadata(self):
         outcome = patch_subtitle_cues(
@@ -1470,11 +1475,7 @@ class PreviewAndGenerationTests(unittest.TestCase):
         )
 
         self.assertEqual(2, outcome.result["revision"])
-        save_calls = [
-            call
-            for call in self.application.calls
-            if call[0] == "save_subtitle_review"
-        ]
+        save_calls = [call for call in self.application.calls if call[0] == "save_subtitle_review"]
         self.assertEqual(1, len(save_calls))
         self.assertEqual(
             [
@@ -1576,10 +1577,7 @@ class PreviewAndGenerationTests(unittest.TestCase):
             self.assertEqual(1, accepted.result["imported_cues"])
             relative = import_named("inside.srt", "import:relative:1")
             self.assertEqual(1, relative.result["imported_cues"])
-            saves = [
-                call for call in self.application.calls
-                if call[0] == "save_subtitle_review"
-            ]
+            saves = [call for call in self.application.calls if call[0] == "save_subtitle_review"]
             self.assertEqual(2, len(saves))
             for filename, key in (
                 (str(root / ".." / "outside.srt"), "import:dotdot:1"),
@@ -1589,10 +1587,7 @@ class PreviewAndGenerationTests(unittest.TestCase):
                 with self.assertRaises(PandratorMcpError) as caught:
                     import_named(filename, key)
                 self.assertEqual("not_found", caught.exception.code)
-            saves = [
-                call for call in self.application.calls
-                if call[0] == "save_subtitle_review"
-            ]
+            saves = [call for call in self.application.calls if call[0] == "save_subtitle_review"]
             self.assertEqual(2, len(saves))
 
 

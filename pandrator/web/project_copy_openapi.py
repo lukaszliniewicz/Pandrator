@@ -92,10 +92,13 @@ def project_copy_paths() -> dict:
             }
         if method == "post":
             request_model = (
-                "ProjectCopyRequest" if operation_id == "copyCurrentProject"
+                "ProjectCopyRequest"
+                if operation_id == "copyCurrentProject"
                 else "ProjectCopyPreviewRequest"
             )
-            operation["responses"]["413"] = {"description": "Request exceeds the bounded input limit"}
+            operation["responses"]["413"] = {
+                "description": "Request exceeds the bounded input limit"
+            }
             operation["requestBody"] = {
                 "required": True,
                 "content": {

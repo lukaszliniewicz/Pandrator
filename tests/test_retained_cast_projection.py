@@ -69,11 +69,16 @@ def test_retained_cast_hints_survive_library_removal_and_default_mcp_stays_uncha
     finally:
         event.remove(p.r.f.case.database.engine, "before_cursor_execute", observe)
     assert set(projected["retained_cast"]) == set(pins)
-    assert all(value == {"model": next(iter(pins.values())).binding["model"]}
-        for value in projected["retained_cast"].values())
+    assert all(
+        value == {"model": next(iter(pins.values())).binding["model"]}
+        for value in projected["retained_cast"].values()
+    )
     assert len([sql for sql in queries if "FROM project_speech_references" in sql]) == 1
-    assert not any(f"FROM {name}" in sql for sql in queries
-        for name in ("voices", "voice_samples", "stored_credentials", "provider_models"))
+    assert not any(
+        f"FROM {name}" in sql
+        for sql in queries
+        for name in ("voices", "voice_samples", "stored_credentials", "provider_models")
+    )
     hints = json.dumps(projected["retained_cast"])
     for row in pins.values():
         pin = row.pin
@@ -82,7 +87,9 @@ def test_retained_cast_hints_survive_library_removal_and_default_mcp_stays_uncha
     assert "relative_path" not in hints and "voice_id" not in hints
 
 
-@pytest.mark.parametrize("change", ["selector", "pin_hash", "deleted", "foreign_session", "null_pin"])
+@pytest.mark.parametrize(
+    "change", ["selector", "pin_hash", "deleted", "foreign_session", "null_pin"]
+)
 def test_retained_cast_hints_omit_unavailable_or_mismatched_headers(project, change):
     p = project
     body(save(p))
@@ -90,10 +97,18 @@ def test_retained_cast_hints_omit_unavailable_or_mismatched_headers(project, cha
     slot = "cast:narrator"
     foreign = None
     if change == "foreign_session":
-        foreign = body(p.r.f.users.alice.post("/api/v1/sessions", json={
-            "name": "Other team source", "workflow_kind": "subtitles",
-            "workspace_id": p.r.f.users.workspace_id,
-        }, headers=headers(p.r.f.users.ah, "cast-projection-other-source")), 201)
+        foreign = body(
+            p.r.f.users.alice.post(
+                "/api/v1/sessions",
+                json={
+                    "name": "Other team source",
+                    "workflow_kind": "subtitles",
+                    "workspace_id": p.r.f.users.workspace_id,
+                },
+                headers=headers(p.r.f.users.ah, "cast-projection-other-source"),
+            ),
+            201,
+        )
     with p.r.f.case.database.immediate_session() as session:
         reference = session.get_one(m.ProjectSpeechReference, (p.source["id"], slot))
         artifact = session.get_one(m.Artifact, reference.input_artifact_id)
@@ -108,10 +123,16 @@ def test_retained_cast_hints_omit_unavailable_or_mismatched_headers(project, cha
             # Existing artifact ownership is immutable. Exercise a forged pin
             # locator to a separately owned header without weakening that guard.
             foreign_id = m.new_id()
-            values = {column.name: getattr(artifact, column.name)
-                for column in m.Artifact.__table__.columns}
-            values.update(id=foreign_id, session_id=foreign["id"],
-                project_id=foreign["project_id"], relative_path=f"artifacts/{foreign_id}.json")
+            values = {
+                column.name: getattr(artifact, column.name)
+                for column in m.Artifact.__table__.columns
+            }
+            values.update(
+                id=foreign_id,
+                session_id=foreign["id"],
+                project_id=foreign["project_id"],
+                relative_path=f"artifacts/{foreign_id}.json",
+            )
             session.add(m.Artifact(**values))
             session.flush()
             reference.input_artifact_id = foreign_id
@@ -128,9 +149,12 @@ def test_retained_cast_hints_omit_unavailable_or_mismatched_headers(project, cha
 def test_empty_cast_does_not_query_retained_headers(project):
     p = project
     with p.r.f.case.database.immediate_session() as session:
-        ledger = session.scalar(select(m.KnowledgeLedger).where(
-            m.KnowledgeLedger.session_id == p.source["id"],
-            m.KnowledgeLedger.kind == "generation_controls"))
+        ledger = session.scalar(
+            select(m.KnowledgeLedger).where(
+                m.KnowledgeLedger.session_id == p.source["id"],
+                m.KnowledgeLedger.kind == "generation_controls",
+            )
+        )
         assert ledger is None
     queries = []
 
@@ -147,27 +171,42 @@ def test_empty_cast_does_not_query_retained_headers(project):
 
 def test_optional_cast_hint_query_keeps_private_source_guard(project, monkeypatch):
     p = project
-    foreign = body(p.r.f.users.alice.post("/api/v1/sessions", json={
-        "name": "Private casting source", "workflow_kind": "subtitles",
-    }, headers=headers(p.r.f.users.ah, "cast-projection-private-source")), 201)
+    foreign = body(
+        p.r.f.users.alice.post(
+            "/api/v1/sessions",
+            json={
+                "name": "Private casting source",
+                "workflow_kind": "subtitles",
+            },
+            headers=headers(p.r.f.users.ah, "cast-projection-private-source"),
+        ),
+        201,
+    )
 
     def forbidden(*_args, **_kwargs):
         raise AssertionError("A denied project must not reach retained-header projection")
 
-    monkeypatch.setattr("pandrator.web.generation_control_routes._retained_cast_projection", forbidden)
-    response = p.r.f.users.bob.get(f"/api/v1/sessions/{foreign['id']}/generation-controls",
-        query_string={"include_retained": "true"})
+    monkeypatch.setattr(
+        "pandrator.web.generation_control_routes._retained_cast_projection", forbidden
+    )
+    response = p.r.f.users.bob.get(
+        f"/api/v1/sessions/{foreign['id']}/generation-controls",
+        query_string={"include_retained": "true"},
+    )
     assert response.status_code == 404
     assert b"Private casting source" not in response.data
 
 
-@pytest.mark.parametrize('value,valid', [
-    ({'emotion_intensity': None}, True),
-    ({'emotion': 'calm', 'emotion_intensity': 1.5}, True),
-    ({'emotion_intensity': 1.0}, False),
-    ({'emotion': 'calm', 'emotion_intensity': 3.0}, False),
-    ({'emotion': 'calm', 'emotion_intensity': float('nan')}, False),
-])
+@pytest.mark.parametrize(
+    "value,valid",
+    [
+        ({"emotion_intensity": None}, True),
+        ({"emotion": "calm", "emotion_intensity": 1.5}, True),
+        ({"emotion_intensity": 1.0}, False),
+        ({"emotion": "calm", "emotion_intensity": 3.0}, False),
+        ({"emotion": "calm", "emotion_intensity": float("nan")}, False),
+    ],
+)
 def test_portable_character_delivery_matches_the_application_contract(value, valid):
     from pydantic import ValidationError
 
@@ -175,7 +214,10 @@ def test_portable_character_delivery_matches_the_application_contract(value, val
     from pandrator_mcp.schemas.generation_controls import CharacterDelivery
 
     if valid:
-        assert CharacterDelivery.model_validate(value).model_dump() == Delivery.model_validate(value).model_dump()
+        assert (
+            CharacterDelivery.model_validate(value).model_dump()
+            == Delivery.model_validate(value).model_dump()
+        )
     else:
         for model in (CharacterDelivery, Delivery):
             with pytest.raises(ValidationError):

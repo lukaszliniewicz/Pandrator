@@ -155,8 +155,12 @@ def test_content_read_does_not_grant_purge_governance(case, role):
 
 
 def test_invisible_purge_target_remains_not_found(case):
-    context = _context(case, case.outsider, scopes=WRITE | {"app.admin"},
-        workspaces=(case.personal[case.outsider],))
+    context = _context(
+        case,
+        case.outsider,
+        scopes=WRITE | {"app.admin"},
+        workspaces=(case.personal[case.outsider],),
+    )
     with execution_actor_scope(context.actor), case.database.session() as unit:
         with pytest.raises(SessionNotFound):
             policy.require_purge_inspection_access(unit, _target(case))

@@ -73,9 +73,10 @@ def test_pronunciation_schemas_are_strict_and_preserve_nullable_patch_fields():
     assert created.alphabet == "respelling"
     assert created.metadata == {}
     assert created.workspace_id == "workspace-1"
-    assert CreatePronunciationInput(
-        source_form="Imaoka", phonetic="ee-mah-oh-kah"
-    ).workspace_id is None
+    assert (
+        CreatePronunciationInput(source_form="Imaoka", phonetic="ee-mah-oh-kah").workspace_id
+        is None
+    )
     with pytest.raises(ValidationError):
         CreatePronunciationInput(
             source_form="Imaoka", phonetic="ee-mah-oh-kah", workspace_id="x" * 81
@@ -213,9 +214,7 @@ def test_application_client_routes_fixed_crud_endpoints_and_revision_headers():
     assert "idempotency_key" not in kwargs
 
     with pytest.raises(ValueError, match="workspace_id"):
-        client.pronunciation_request(
-            "list", {"limit": 5, "workspace_id": " workspace-1"}
-        )
+        client.pronunciation_request("list", {"limit": 5, "workspace_id": " workspace-1"})
     with pytest.raises(ValueError, match="unsupported fields"):
         client.pronunciation_request(
             "update",

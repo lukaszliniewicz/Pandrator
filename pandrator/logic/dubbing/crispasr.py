@@ -132,24 +132,15 @@ MODELS = {
 VAD_ARTIFACTS = {
     "silero": CrispASRArtifact(
         filename="ggml-silero-v6.2.0.bin",
-        url=(
-            "https://huggingface.co/ggml-org/whisper-vad/resolve/main/"
-            "ggml-silero-v6.2.0.bin"
-        ),
+        url=("https://huggingface.co/ggml-org/whisper-vad/resolve/main/ggml-silero-v6.2.0.bin"),
     ),
     "firered": CrispASRArtifact(
         filename="firered-vad.gguf",
-        url=(
-            "https://huggingface.co/cstr/firered-vad-GGUF/resolve/main/"
-            "firered-vad.gguf"
-        ),
+        url=("https://huggingface.co/cstr/firered-vad-GGUF/resolve/main/firered-vad.gguf"),
     ),
     "marblenet": CrispASRArtifact(
         filename="marblenet-vad.gguf",
-        url=(
-            "https://huggingface.co/cstr/marblenet-vad-GGUF/resolve/main/"
-            "marblenet-vad.gguf"
-        ),
+        url=("https://huggingface.co/cstr/marblenet-vad-GGUF/resolve/main/marblenet-vad.gguf"),
     ),
     "whisper-vad": CrispASRArtifact(
         filename="whisper-vad-asmr-q4_k.gguf",
@@ -340,16 +331,14 @@ def _require_native_acquisition_if_needed(command: list[str]) -> None:
         detect_language = _has_option(command, "--detect-language")
         if detect_language and not (local_lid_model or lid_disabled):
             needs_acquisition = True
-        if (
-            (language is None or language.strip().lower() in {"", "auto"})
-            and not (local_lid_model or lid_disabled)
+        if (language is None or language.strip().lower() in {"", "auto"}) and not (
+            local_lid_model or lid_disabled
         ):
             needs_acquisition = True
 
         vad_model = _last_option_value(command, "--vad-model")
         if _has_option(command, "--vad") and not (
-            (vad_model or "").strip().lower() == "webrtc"
-            or _local_model_file(vad_model)
+            (vad_model or "").strip().lower() == "webrtc" or _local_model_file(vad_model)
         ):
             needs_acquisition = True
         if (
@@ -458,15 +447,11 @@ def _setting(settings: dict[str, Any], name: str, default: Any) -> Any:
 
 def _cache_dir(settings: dict[str, Any]) -> str:
     return str(
-        settings.get("crispasr_cache_dir")
-        or os.environ.get(CRISPASR_CACHE_DIR_ENV)
-        or ""
+        settings.get("crispasr_cache_dir") or os.environ.get(CRISPASR_CACHE_DIR_ENV) or ""
     ).strip()
 
 
-def _cached_artifact_path(
-    settings: dict[str, Any], artifact: CrispASRArtifact
-) -> Path | None:
+def _cached_artifact_path(settings: dict[str, Any], artifact: CrispASRArtifact) -> Path | None:
     """Return an already downloaded CrispASR companion without network I/O.
 
     CrispASR also finds its companions in its own default folder when
@@ -537,12 +522,15 @@ def _prefetch_windows_artifact(
     temporary_path: Path | None = None
     try:
         request = Request(artifact.url, headers=headers)
-        with opener(request, timeout=60) as response, tempfile.NamedTemporaryFile(
-            mode="wb",
-            prefix=f"{artifact.filename}.part-",
-            dir=cache_dir,
-            delete=False,
-        ) as temporary:
+        with (
+            opener(request, timeout=60) as response,
+            tempfile.NamedTemporaryFile(
+                mode="wb",
+                prefix=f"{artifact.filename}.part-",
+                dir=cache_dir,
+                delete=False,
+            ) as temporary,
+        ):
             temporary_path = Path(temporary.name)
             content_length = str(response.headers.get("Content-Length") or "").strip()
             expected_size = int(content_length) if content_length.isdigit() else 0
@@ -555,9 +543,7 @@ def _prefetch_windows_artifact(
                 temporary.write(chunk)
                 downloaded += len(chunk)
                 if progress_callback is not None:
-                    fraction = (
-                        min(1.0, downloaded / expected_size) if expected_size else 0.0
-                    )
+                    fraction = min(1.0, downloaded / expected_size) if expected_size else 0.0
                     progress_callback(fraction, f"Downloading {artifact.filename}")
             _check_cancelled(cancel_event)
             if downloaded <= 0 or (expected_size and downloaded != expected_size):
@@ -673,8 +659,11 @@ def _prefetch_windows_vad_model(
     artifact = VAD_ARTIFACTS.get(canonical_vad_model_selection(configured))
     if artifact is not None:
         return _prefetch_windows_artifact(
-            settings, artifact, opener=opener,
-            cancel_event=cancel_event, progress_callback=progress_callback,
+            settings,
+            artifact,
+            opener=opener,
+            cancel_event=cancel_event,
+            progress_callback=progress_callback,
         )
 
     candidate = Path(configured).expanduser()
@@ -690,7 +679,11 @@ def _prefetch_windows_moss_aligner(
 ) -> Path | None:
     _check_cancelled(cancel_event)
     engine = normalize_engine(settings.get("stt_engine") or settings.get("stt_backend"))
-    if engine != STT_ENGINE_MOSS or not moss_ctc_alignment_enabled(settings) or ctc_language_problem(settings, model_key="moss_ctc_aligner_model"):
+    if (
+        engine != STT_ENGINE_MOSS
+        or not moss_ctc_alignment_enabled(settings)
+        or ctc_language_problem(settings, model_key="moss_ctc_aligner_model")
+    ):
         return None
 
     if qwen_alignment.uses_qwen(settings, model_key="moss_ctc_aligner_model"):
@@ -894,7 +887,9 @@ def build_command(
         # speech while still giving native diarization a long context.  With
         # VAD off, Crisp seeks the lowest-energy 100 ms in the final five
         # seconds rather than cutting blindly at this limit.
-        chunk_seconds = max(30.0, min(120.0, float(_setting(settings, "moss_max_chunk_seconds", 120.0))))
+        chunk_seconds = max(
+            30.0, min(120.0, float(_setting(settings, "moss_max_chunk_seconds", 120.0)))
+        )
     if pieces_path is None:
         # With pieces of ours the option would only send Parakeet through windows of 30 seconds.
         command.extend(("--chunk-seconds", f"{chunk_seconds:g}"))
@@ -906,7 +901,9 @@ def build_command(
     chunk_overlap = float(
         _setting(
             settings,
-            "moss_chunk_overlap_seconds" if engine == STT_ENGINE_MOSS else "stt_chunk_overlap_seconds",
+            "moss_chunk_overlap_seconds"
+            if engine == STT_ENGINE_MOSS
+            else "stt_chunk_overlap_seconds",
             0.0 if engine == STT_ENGINE_MOSS else 3.0,
         )
     )
@@ -936,7 +933,9 @@ def build_command(
         decoder = str(settings.get("parakeet_decoder") or "tdt").strip().lower()
         if decoder in {"ctc", "tdt", "maes"} and decoder != "tdt":
             command.extend(("--parakeet-decoder", decoder))
-    if engine != STT_ENGINE_MOSS and bool(settings.get("diarization_enabled") or settings.get("diarize")):
+    if engine != STT_ENGINE_MOSS and bool(
+        settings.get("diarization_enabled") or settings.get("diarize")
+    ):
         # Named by its file once it is there: nothing is fetched then, so somebody who
         # may not download models can still have the voices told apart.
         cached_embedder = _cached_artifact_path(settings, FOXNOSE_EMBEDDER_ARTIFACT)
@@ -957,7 +956,9 @@ def build_command(
         if prompt_parts:
             command.extend(("--prompt", "; ".join(prompt_parts)))
     elif engine == STT_ENGINE_QWEN3:
-        command.extend(("--max-new-tokens", str(int(_setting(settings, "qwen_asr_max_tokens", 512)))))
+        command.extend(
+            ("--max-new-tokens", str(int(_setting(settings, "qwen_asr_max_tokens", 512))))
+        )
         command.append("--strict-pipeline")
         if require_word_timestamps:
             if aligner_model_path is None:
@@ -969,9 +970,7 @@ def build_command(
     return command
 
 
-_FOXNOSE_LABEL_RE = re.compile(
-    r"^\(speaker\s+(?P<cluster>\d+|\?)\)\s*$", re.IGNORECASE
-)
+_FOXNOSE_LABEL_RE = re.compile(r"^\(speaker\s+(?P<cluster>\d+|\?)\)\s*$", re.IGNORECASE)
 _FOXNOSE_TEXT_PREFIX_RE = re.compile(
     r"^(?P<label>\(speaker\s+(?P<cluster>\d+|\?)\))[ \t]*", re.IGNORECASE
 )
@@ -1019,16 +1018,12 @@ def normalize_foxnose_speakers(payload: dict[str, Any]) -> None:
                 ordinals[cluster] = f"(speaker {len(ordinals) + 1})"
             item["speaker"] = ordinals[cluster]
 
-    for segment in sorted(
-        (item for item in segments if isinstance(item, dict)), key=start_ms
-    ):
+    for segment in sorted((item for item in segments if isinstance(item, dict)), key=start_ms):
         normalize(segment, strip_text=True)
         words = segment.get("words")
         if not isinstance(words, list):
             continue
-        for word in sorted(
-            (item for item in words if isinstance(item, dict)), key=start_ms
-        ):
+        for word in sorted((item for item in words if isinstance(item, dict)), key=start_ms):
             normalize(word, strip_text=False)
 
 
@@ -1073,7 +1068,11 @@ def _validate_word_timestamps(
             if not isinstance(word, dict):
                 raise CrispASRError("CrispASR JSON contained a malformed word timing entry.")
             offsets = word.get("offsets")
-            if not isinstance(offsets, dict) or offsets.get("from") is None or offsets.get("to") is None:
+            if (
+                not isinstance(offsets, dict)
+                or offsets.get("from") is None
+                or offsets.get("to") is None
+            ):
                 raise CrispASRError("CrispASR JSON word timing entry had no offsets.")
             has_timed_words = True
             segment_has_timed_words = True
@@ -1102,7 +1101,8 @@ def _validate_qwen_json(
 
     def lexical(value: str) -> str:
         return "".join(
-            character for character in unicodedata.normalize("NFKC", value).casefold()
+            character
+            for character in unicodedata.normalize("NFKC", value).casefold()
             if character.isalnum()
         )
 
@@ -1120,15 +1120,29 @@ def _validate_qwen_json(
             raise CrispASRError(
                 f"CrispASR Qwen segment {segment_index} contained text but no word timestamps."
             )
-        if text and words and lexical(text) != lexical(
-            "".join(str(word.get("text") or word.get("word") or "") for word in words if isinstance(word, dict))
+        if (
+            text
+            and words
+            and lexical(text)
+            != lexical(
+                "".join(
+                    str(word.get("text") or word.get("word") or "")
+                    for word in words
+                    if isinstance(word, dict)
+                )
+            )
         ):
             raise CrispASRError(
                 f"CrispASR Qwen segment {segment_index} word text does not cover the transcript."
             )
         for word_index, word in enumerate(words or [], 1):
-            if not isinstance(word, dict) or not str(word.get("text") or word.get("word") or "").strip():
-                raise CrispASRError(f"CrispASR Qwen word {word_index} in segment {segment_index} is malformed.")
+            if (
+                not isinstance(word, dict)
+                or not str(word.get("text") or word.get("word") or "").strip()
+            ):
+                raise CrispASRError(
+                    f"CrispASR Qwen word {word_index} in segment {segment_index} is malformed."
+                )
             offsets = word.get("offsets")
             if not isinstance(offsets, dict):
                 raise CrispASRError(f"CrispASR Qwen word {word_index} has no native offsets.")
@@ -1136,7 +1150,9 @@ def _validate_qwen_json(
                 start = float(offsets["from"])
                 end = float(offsets["to"])
             except (KeyError, TypeError, ValueError) as error:
-                raise CrispASRError(f"CrispASR Qwen word {word_index} has no native offsets.") from error
+                raise CrispASRError(
+                    f"CrispASR Qwen word {word_index} has no native offsets."
+                ) from error
             if (
                 not math.isfinite(start)
                 or not math.isfinite(end)
@@ -1192,7 +1208,10 @@ def build_moss_alignment_command(
 
 
 def ctc_language_problem(
-    settings: dict[str, Any], text: str = "", *, model_key: str = "caption_alignment_ctc_model",
+    settings: dict[str, Any],
+    text: str = "",
+    *,
+    model_key: str = "caption_alignment_ctc_model",
 ) -> str | None:
     """Reject known-incompatible default aligners without guessing custom coverage.
 
@@ -1201,6 +1220,7 @@ def ctc_language_problem(
     The translation target is deliberately not used as the audio language.
     """
     import pandrator.logic.dubbing.qwen_alignment as qwen_alignment
+
     if qwen_alignment.uses_qwen(settings, text, model_key=model_key):
         return qwen_alignment.language_problem(settings, text)
     configured = str(_setting(settings, model_key, "auto") or "auto").strip()
@@ -1241,14 +1261,21 @@ def build_ctc_alignment_command(
     if aligner_model_path is not None:
         aligner = str(aligner_model_path)
     else:
-        configured = str(
-            _setting(settings, "caption_alignment_ctc_model", "auto")
-        ).strip() or "auto"
-        if configured.lower() not in {"auto", "canary-ctc-aligner", DEFAULT_CTC_ALIGNER_ARTIFACT.filename} and not Path(configured).is_file():
-            raise CrispASRError(f"Unknown CTC aligner {configured!r}; use auto or an existing compatible model path. No fallback model was selected.")
+        configured = (
+            str(_setting(settings, "caption_alignment_ctc_model", "auto")).strip() or "auto"
+        )
+        if (
+            configured.lower()
+            not in {"auto", "canary-ctc-aligner", DEFAULT_CTC_ALIGNER_ARTIFACT.filename}
+            and not Path(configured).is_file()
+        ):
+            raise CrispASRError(
+                f"Unknown CTC aligner {configured!r}; use auto or an existing compatible model path. No fallback model was selected."
+            )
         aligner = (
             configured
-            if configured.lower() in {
+            if configured.lower()
+            in {
                 "auto",
                 "canary-ctc-aligner",
                 DEFAULT_CTC_ALIGNER_ARTIFACT.filename,
@@ -1365,7 +1392,9 @@ def run_vad_export(
         stderr = getattr(error, "stderr", b"")
         if isinstance(stderr, bytes):
             stderr = stderr.decode("utf-8", errors="replace")
-        raise CrispASRError(f"CrispASR VAD export failed: {str(stderr or error).strip()}") from error
+        raise CrispASRError(
+            f"CrispASR VAD export failed: {str(stderr or error).strip()}"
+        ) from error
     if before_io is not None:
         before_io()
     generated = _written_export(output_path)
@@ -1429,13 +1458,18 @@ def run_ctc_alignment(
     if problem:
         raise CrispASRError(problem)
     import pandrator.logic.dubbing.qwen_alignment as qwen_alignment
+
     if before_io is not None:
         before_io()
     if qwen_alignment.uses_qwen(settings, Path(text_path).read_text(encoding="utf-8-sig")):
         try:
             return qwen_alignment.run_alignment(
-                audio_path, text_path, output_path, settings,
-                cancel_event=cancel_event, run_func=run_func,
+                audio_path,
+                text_path,
+                output_path,
+                settings,
+                cancel_event=cancel_event,
+                run_func=run_func,
                 **hook_options,
             )
         except qwen_alignment.QwenAlignmentError as error:
@@ -1461,7 +1495,9 @@ def run_ctc_alignment(
         stderr = getattr(error, "stderr", b"")
         if isinstance(stderr, bytes):
             stderr = stderr.decode("utf-8", errors="replace")
-        raise CrispASRError(f"CrispASR CTC alignment failed: {str(stderr or error).strip()}") from error
+        raise CrispASRError(
+            f"CrispASR CTC alignment failed: {str(stderr or error).strip()}"
+        ) from error
     produced = Path(output_path)
     if not produced.is_file():
         raise CrispASRError("CrispASR did not produce CTC alignment JSON.")
@@ -1494,17 +1530,28 @@ def _align_moss_segments(
     try:
         payload = json.loads(metadata_path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as error:
-        raise CrispASRError(f"CrispASR produced invalid MOSS JSON metadata: {metadata_path}") from error
+        raise CrispASRError(
+            f"CrispASR produced invalid MOSS JSON metadata: {metadata_path}"
+        ) from error
     segments = payload.get("transcription")
     if not isinstance(segments, list):
         raise CrispASRError("CrispASR MOSS JSON did not contain a transcription array.")
 
     moss_text = join_fragments(item.get("text", "") for item in segments if isinstance(item, dict))
     if qwen_alignment.uses_qwen(settings, moss_text, model_key="moss_ctc_aligner_model"):
-        qwen_alignment.align_moss_turns(audio_path, payload, settings, cancel_event=cancel_event, run_func=run_func, **hook_options)
+        qwen_alignment.align_moss_turns(
+            audio_path,
+            payload,
+            settings,
+            cancel_event=cancel_event,
+            run_func=run_func,
+            **hook_options,
+        )
         if before_io is not None:
             before_io()
-        metadata_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        metadata_path.write_text(
+            json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
         return
 
     padding = max(0.0, min(2.0, float(_setting(settings, "moss_ctc_padding_seconds", 0.5))))
@@ -1513,7 +1560,9 @@ def _align_moss_segments(
     try:
         source = wave.open(str(audio_path), "rb")
     except (OSError, wave.Error) as error:
-        raise CrispASRError("MOSS CTC alignment requires the normalized 16 kHz PCM WAV input.") from error
+        raise CrispASRError(
+            "MOSS CTC alignment requires the normalized 16 kHz PCM WAV input."
+        ) from error
     with source:
         params = source.getparams()
         if (
@@ -1528,7 +1577,9 @@ def _align_moss_segments(
     frame_size = params.nchannels * params.sampwidth
     if before_io is not None:
         before_io()
-    with tempfile.TemporaryDirectory(prefix="pandrator-moss-ctc-", dir=str(metadata_path.parent)) as temp_dir:
+    with tempfile.TemporaryDirectory(
+        prefix="pandrator-moss-ctc-", dir=str(metadata_path.parent)
+    ) as temp_dir:
         temp_root = Path(temp_dir)
         for index, segment in enumerate(segments):
             if cancel_event is not None and cancel_event.is_set():
@@ -1545,10 +1596,14 @@ def _align_moss_segments(
                 native_start_ms = max(0, int(round(float(offsets["from"]))))
                 native_end_ms = max(native_start_ms + 1, int(round(float(offsets["to"]))))
             except (KeyError, TypeError, ValueError) as error:
-                raise CrispASRError(f"MOSS segment {index + 1} has invalid native timestamps.") from error
+                raise CrispASRError(
+                    f"MOSS segment {index + 1} has invalid native timestamps."
+                ) from error
 
             start_frame = max(0, int((native_start_ms / 1000.0 - padding) * params.framerate))
-            end_frame = min(params.nframes, int((native_end_ms / 1000.0 + padding) * params.framerate))
+            end_frame = min(
+                params.nframes, int((native_end_ms / 1000.0 + padding) * params.framerate)
+            )
             if end_frame <= start_frame:
                 raise CrispASRError(f"MOSS segment {index + 1} has no audio to align.")
             actual_start_ms = round(start_frame * 1000.0 / params.framerate)
@@ -1595,9 +1650,13 @@ def _align_moss_segments(
             try:
                 aligned = json.loads(aligned_path.read_text(encoding="utf-8"))
             except (OSError, json.JSONDecodeError) as error:
-                raise CrispASRError(f"CTC alignment returned no valid JSON for MOSS segment {index + 1}.") from error
+                raise CrispASRError(
+                    f"CTC alignment returned no valid JSON for MOSS segment {index + 1}."
+                ) from error
             if not isinstance(aligned, list):
-                raise CrispASRError(f"CTC alignment returned malformed words for MOSS segment {index + 1}.")
+                raise CrispASRError(
+                    f"CTC alignment returned malformed words for MOSS segment {index + 1}."
+                )
 
             speaker = str(segment.get("speaker") or "").strip()
             segment_id = str(segment.get("id") or f"moss-{index + 1}")
@@ -1630,7 +1689,9 @@ def _align_moss_segments(
                     }
                 )
             if not words:
-                raise CrispASRError(f"CTC alignment returned no timed words for MOSS segment {index + 1}.")
+                raise CrispASRError(
+                    f"CTC alignment returned no timed words for MOSS segment {index + 1}."
+                )
             segment.setdefault("id", segment_id)
             segment["words"] = words
 
@@ -1787,8 +1848,7 @@ def transcribe(
         if engine == STT_ENGINE_QWEN3 and "no speech detected" in f"{stderr}\n{stdout}".lower():
             raise CrispASRError("Qwen3 ASR detected no speech in this audio.")
         raise CrispASRError(
-            "CrispASR did not produce both SRT and full JSON output. "
-            + str(stderr or "").strip()
+            "CrispASR did not produce both SRT and full JSON output. " + str(stderr or "").strip()
         )
     diarization = engine != STT_ENGINE_MOSS and bool(
         settings.get("diarization_enabled") or settings.get("diarize")
@@ -1818,16 +1878,28 @@ def transcribe(
         before_io()
     if align_moss_words:
         moss_payload = json.loads(json_generated.read_text(encoding="utf-8"))
-        moss_text = join_fragments(segment.get("text", "") for segment in moss_payload.get("transcription", []) if isinstance(segment, dict))
-        qwen_moss = qwen_alignment.uses_qwen(settings, moss_text, model_key="moss_ctc_aligner_model")
+        moss_text = join_fragments(
+            segment.get("text", "")
+            for segment in moss_payload.get("transcription", [])
+            if isinstance(segment, dict)
+        )
+        qwen_moss = qwen_alignment.uses_qwen(
+            settings, moss_text, model_key="moss_ctc_aligner_model"
+        )
         problem = ctc_language_problem(settings, moss_text, model_key="moss_ctc_aligner_model")
         if problem:
             align_moss_words = False
             logger.warning(problem)
-            moss_payload["pandrator_ctc_alignment"] = {"status": "skipped", "reason": problem, "timing_source": "native_turn"}
+            moss_payload["pandrator_ctc_alignment"] = {
+                "status": "skipped",
+                "reason": problem,
+                "timing_source": "native_turn",
+            }
             if before_io is not None:
                 before_io()
-            json_generated.write_text(json.dumps(moss_payload, ensure_ascii=False, indent=2), encoding="utf-8")
+            json_generated.write_text(
+                json.dumps(moss_payload, ensure_ascii=False, indent=2), encoding="utf-8"
+            )
     if before_io is not None:
         before_io()
     if align_moss_words:

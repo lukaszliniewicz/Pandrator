@@ -16,15 +16,11 @@ from .google_tts_catalogue_http import (
 # Re-exported: the decoder raises it, and callers import it from here.
 from .tts_retry import TtsNoAudioError as TtsNoAudioError
 
-STRUCTURED_TTS_MODELS = frozenset(
-    {GOOGLE_VOICE_DESIGN_MODEL, GOOGLE_VOICE_DESIGN_LITE_MODEL}
-)
+STRUCTURED_TTS_MODELS = frozenset({GOOGLE_VOICE_DESIGN_MODEL, GOOGLE_VOICE_DESIGN_LITE_MODEL})
 
 
 # Finish and block reasons Google reports when it declines to produce output.
-_REFUSAL_REASONS = frozenset(
-    {"SAFETY", "PROHIBITED_CONTENT", "BLOCKLIST", "SPII", "RECITATION"}
-)
+_REFUSAL_REASONS = frozenset({"SAFETY", "PROHIBITED_CONTENT", "BLOCKLIST", "SPII", "RECITATION"})
 
 
 class _MissingAudio(ValueError):
@@ -44,9 +40,7 @@ def refusal_reason(payload: object) -> str:
     for candidate in candidates if isinstance(candidates, list) else []:
         if not isinstance(candidate, dict):
             continue
-        reason = str(
-            candidate.get("finishReason") or candidate.get("finish_reason") or ""
-        ).upper()
+        reason = str(candidate.get("finishReason") or candidate.get("finish_reason") or "").upper()
         if reason in _REFUSAL_REASONS:
             return reason
     return ""

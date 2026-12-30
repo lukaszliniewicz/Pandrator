@@ -95,7 +95,9 @@ class PdfEditPlan:
                 max(0.0, min(1.0, components[2])),
             )
             whiteouts.append(
-                WhiteoutOperation(int(item["original_page"]), PdfRect.from_value(item["rect"]), color)
+                WhiteoutOperation(
+                    int(item["original_page"]), PdfRect.from_value(item["rect"]), color
+                )
             )
         deleted = tuple(sorted({int(page) for page in payload.get("deleted_pages", [])}))
         return cls(first_page_side, crops, tuple(whiteouts), deleted)
@@ -247,14 +249,20 @@ def apply_pdf_edit_plan(
             "original_page": original_page,
             "side": page_side(original_page, plan.first_page_side),
         }
-        for output_page, original_page in enumerate(page for page in range(original_count) if page not in deleted)
+        for output_page, original_page in enumerate(
+            page for page in range(original_count) if page not in deleted
+        )
     ]
     provenance = {
         "schema": PROVENANCE_SCHEMA,
         "version": PROVENANCE_VERSION,
         "created_at": datetime.now(timezone.utc).isoformat(),
         "source": {"path": str(source), "sha256": sha256(source), "page_count": original_count},
-        "output": {"path": str(destination), "sha256": sha256(destination), "page_count": len(page_map)},
+        "output": {
+            "path": str(destination),
+            "sha256": sha256(destination),
+            "page_count": len(page_map),
+        },
         "parent_artifact_id": parent_artifact_id,
         "coordinate_space": "unrotated_pdf_points",
         "first_page_side": plan.first_page_side,

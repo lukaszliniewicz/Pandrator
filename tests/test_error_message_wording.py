@@ -134,7 +134,8 @@ class ErrorWordingTests(unittest.TestCase):
             self.assertEqual(IMPOSSIBLE_RESPONSE_MESSAGE, body["message"])
             self.assertNotIn("Internal handle marker mismatch 731", body["message"])
             technical = [
-                record for record in records
+                record
+                for record in records
                 if "Internal handle marker mismatch 731" in record.getMessage()
             ]
             self.assertTrue(technical)

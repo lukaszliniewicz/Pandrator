@@ -94,11 +94,15 @@ class _FakeAzure:
         self.responses = responses
         self.on_request = on_request
         self.requests_seen: list[bytes] = []
-        handler = type("_BoundHandler", (_FakeAzureHandler,), {
-            "responses": responses,
-            "requests_seen": self.requests_seen,
-            "on_request": staticmethod(on_request) if on_request is not None else None,
-        })
+        handler = type(
+            "_BoundHandler",
+            (_FakeAzureHandler,),
+            {
+                "responses": responses,
+                "requests_seen": self.requests_seen,
+                "on_request": staticmethod(on_request) if on_request is not None else None,
+            },
+        )
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
         self.port = self.server.server_address[1]
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
@@ -216,9 +220,7 @@ def test_429_retry_respects_retry_after_cap_and_attempt_limit(tmp_path):
 
 def test_expired_price_is_not_shown():
     profile = get_stt_provider_profile("azure_mai_transcribe_2")
-    expired = {**profile, "pricing": {
-        **profile["pricing"], "price_effective_until": "2020-01-01"
-    }}
+    expired = {**profile, "pricing": {**profile["pricing"], "price_effective_until": "2020-01-01"}}
     usage = cloud_stt._estimated_usage(
         SimpleNamespace(frame_count=16000, sample_rate=16000), expired
     )
@@ -229,20 +231,24 @@ def test_expired_price_is_not_shown():
 
 @pytest.mark.parametrize("engine", sorted(CLOUD_STT_ENGINE_IDS))
 def test_cloud_engines_claim_no_gpu_for_recognition(engine):
-    keys = stt_resource_keys({
-        "stt_engine": engine,
-        "stt_compute_backend": "cuda",
-        "stt_language": "ja",
-    })
+    keys = stt_resource_keys(
+        {
+            "stt_engine": engine,
+            "stt_compute_backend": "cuda",
+            "stt_language": "ja",
+        }
+    )
     assert "gpu:default" not in keys
     assert "service:tts:audio_cpp" not in keys
     assert "service:stt" in keys
 
-    isolated = stt_resource_keys({
-        "stt_engine": engine,
-        "stt_compute_backend": "cuda",
-        "transcription_vocal_isolation": "bs_roformer",
-    })
+    isolated = stt_resource_keys(
+        {
+            "stt_engine": engine,
+            "stt_compute_backend": "cuda",
+            "transcription_vocal_isolation": "bs_roformer",
+        }
+    )
     assert "gpu:default" in isolated
     assert "service:tts:audio_cpp" in isolated
 

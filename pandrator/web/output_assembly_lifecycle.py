@@ -50,9 +50,7 @@ def mark_output_assemblies_stale(
             running.settings_json = {**dict(running.settings_json or {}), SELECTION_CHANGED: True}
 
     statuses = (
-        ("completed", "queued", "running", "cancel_requested")
-        if cancel_active
-        else ("completed",)
+        ("completed", "queued", "running", "cancel_requested") if cancel_active else ("completed",)
     )
     filters = [
         OutputAssembly.session_id == session_id,
@@ -113,13 +111,9 @@ def mark_output_assemblies_stale(
             }
         ):
             if jobs is None:
-                raise RuntimeError(
-                    "A job queue is required to cancel active assemblies."
-                )
+                raise RuntimeError("A job queue is required to cancel active assemblies.")
             jobs.request_cancel_in_session(session, job.id)
-            record.status = (
-                "canceled" if job.status == "canceled" else "cancel_requested"
-            )
+            record.status = "canceled" if job.status == "canceled" else "cancel_requested"
         else:
             record.status = "stale"
         record.updated_at = utcnow()

@@ -26,9 +26,7 @@ class DependencyManifestTests(unittest.TestCase):
         )
         # The Manager looks for .pixi/envs/default and starts the MCP server
         # from it too.
-        self.assertEqual(
-            {"solve-group": "pandrator"}, manifest["environments"]["default"]
-        )
+        self.assertEqual({"solve-group": "pandrator"}, manifest["environments"]["default"])
         self.assertLessEqual(
             {"pandrator-manager", "pandrator-mcp", "keyring"},
             set(manifest["pypi-dependencies"]),
@@ -37,9 +35,9 @@ class DependencyManifestTests(unittest.TestCase):
         self.assertTrue(
             {"python", "ffmpeg"}.issubset(conda_dependencies),
         )
-        project_dependencies = tomllib.loads(
-            (root / "pyproject.toml").read_text(encoding="utf-8")
-        )["project"]["dependencies"]
+        project_dependencies = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))[
+            "project"
+        ]["dependencies"]
         duplicated_python_dependencies = conda_dependencies.intersection(
             _normalized_name(item) for item in project_dependencies
         )
@@ -69,17 +67,15 @@ class DependencyManifestTests(unittest.TestCase):
         self.assertEqual(canonical, manager)
         for project in (root, root / "pandrator_manager"):
             with self.subTest(project=project.name):
-                metadata = tomllib.loads(
-                    (project / "pyproject.toml").read_text(encoding="utf-8")
-                )["project"]
+                metadata = tomllib.loads((project / "pyproject.toml").read_text(encoding="utf-8"))[
+                    "project"
+                ]
                 self.assertEqual(metadata["license"], "MIT")
                 self.assertEqual(metadata["license-files"], ["LICENSE"])
 
     def test_application_automation_extra_installs_the_managed_mcp_runtime(self):
         root = Path(__file__).resolve().parents[1]
-        metadata = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))[
-            "project"
-        ]
+        metadata = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))["project"]
 
         self.assertEqual(
             ["pandrator-mcp[manager]>=0.3,<1"],

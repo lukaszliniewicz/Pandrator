@@ -144,9 +144,9 @@ class ManagerBootstrapBuildTests(unittest.TestCase):
         specification = (repository / "pandrator_manager_bootstrap.spec").read_text(
             encoding="utf-8"
         )
-        package_configuration = (
-            repository / "pandrator_manager" / "pyproject.toml"
-        ).read_text(encoding="utf-8")
+        package_configuration = (repository / "pandrator_manager" / "pyproject.toml").read_text(
+            encoding="utf-8"
+        )
 
         self.assertIn('tray" / "pandrator-tray.png"', specification)
         self.assertIn('"pandrator_manager.tray"', package_configuration)
@@ -157,9 +157,9 @@ class ManagerBootstrapBuildTests(unittest.TestCase):
         specification = (repository / "pandrator_manager_bootstrap.spec").read_text(
             encoding="utf-8"
         )
-        package_configuration = (
-            repository / "pandrator_manager" / "pyproject.toml"
-        ).read_text(encoding="utf-8")
+        package_configuration = (repository / "pandrator_manager" / "pyproject.toml").read_text(
+            encoding="utf-8"
+        )
         for filename in (
             "audio_cpp_inventory.json",
             "audio_cpp_model_metadata.json",

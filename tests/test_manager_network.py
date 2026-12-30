@@ -118,9 +118,7 @@ class NetworkConfigurationTests(unittest.TestCase):
             layout.ensure_base_directories()
             crispasr = Path(directory) / "crispasr"
             crispasr.mkdir()
-            crispasr_executable = crispasr / (
-                "crispasr.exe" if os.name == "nt" else "crispasr"
-            )
+            crispasr_executable = crispasr / ("crispasr.exe" if os.name == "nt" else "crispasr")
             crispasr_executable.write_bytes(b"fixture")
             exposure = EndpointExposure(
                 mode=AccessMode.HTTPS_PROXY,
@@ -201,14 +199,11 @@ class NetworkConfigurationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             paths = DataPaths.from_value(directory)
             Path(directory, "config.json").write_text(
-                '{"crispasr_engine":"whisper-large-v3",'
-                '"crispasr_model_quantization":"f16"}',
+                '{"crispasr_engine":"whisper-large-v3","crispasr_model_quantization":"f16"}',
                 encoding="utf-8",
             )
             previous_engine = os.environ.get("CRISPASR_DEFAULT_ENGINE")
-            previous_quantization = os.environ.get(
-                "CRISPASR_DEFAULT_QUANTIZATION"
-            )
+            previous_quantization = os.environ.get("CRISPASR_DEFAULT_QUANTIZATION")
             try:
                 os.environ["CRISPASR_DEFAULT_ENGINE"] = "moss"
                 os.environ["CRISPASR_DEFAULT_QUANTIZATION"] = "q4"
@@ -221,9 +216,7 @@ class NetworkConfigurationTests(unittest.TestCase):
                 if previous_quantization is None:
                     os.environ.pop("CRISPASR_DEFAULT_QUANTIZATION", None)
                 else:
-                    os.environ[
-                        "CRISPASR_DEFAULT_QUANTIZATION"
-                    ] = previous_quantization
+                    os.environ["CRISPASR_DEFAULT_QUANTIZATION"] = previous_quantization
 
         self.assertEqual("moss", preferences["engine"])
         self.assertEqual("q4_k", preferences["quantization"])
@@ -307,9 +300,7 @@ class RemoteRecoveryBoundaryTests(unittest.TestCase):
 
         self.assertEqual(200, response.status_code)
         self.assertTrue(
-            response.get_json()["url"].startswith(
-                "http://gpu-box.local:8098/recovery#token="
-            )
+            response.get_json()["url"].startswith("http://gpu-box.local:8098/recovery#token=")
         )
 
     def test_https_proxy_sets_secure_cookie_and_rejects_spoofed_origin(self):
@@ -339,9 +330,7 @@ class RemoteRecoveryBoundaryTests(unittest.TestCase):
                 json={},
                 environ_overrides={"REMOTE_ADDR": "127.0.0.1"},
             )
-            token = parse_qs(
-                urlsplit(issued.get_json()["url"]).fragment
-            )["token"][0]
+            token = parse_qs(urlsplit(issued.get_json()["url"]).fragment)["token"][0]
             exchanged = client.post(
                 "/v1/recovery/exchange",
                 headers=forwarded,
@@ -383,13 +372,9 @@ class RemoteRecoveryBoundaryTests(unittest.TestCase):
                         "Idempotency-Key": key,
                     },
                     json={},
-                    environ_overrides={
-                        "REMOTE_ADDR": "127.0.0.1"
-                    },
+                    environ_overrides={"REMOTE_ADDR": "127.0.0.1"},
                 )
-                token = parse_qs(
-                    urlsplit(issued.get_json()["url"]).fragment
-                )["token"][0]
+                token = parse_qs(urlsplit(issued.get_json()["url"]).fragment)["token"][0]
                 return client.post(
                     "/v1/recovery/exchange",
                     headers=headers,
@@ -407,9 +392,7 @@ class RemoteRecoveryBoundaryTests(unittest.TestCase):
         self.assertEqual(200, remembered.status_code)
         self.assertTrue(remembered.get_json()["session"]["remembered"])
         self.assertIn("Max-Age=", remembered.headers["Set-Cookie"])
-        self.assertTrue(
-            remembered.get_json()["policy"]["insecure_private_http"]
-        )
+        self.assertTrue(remembered.get_json()["policy"]["insecure_private_http"])
         self.assertEqual(
             7 * 24 * 60 * 60,
             remembered.get_json()["policy"]["remembered_idle_ttl_seconds"],
@@ -579,9 +562,7 @@ class NetworkChangeRestartsRunningServicesTests(unittest.TestCase):
         def start(supervisor, service_id, cancellation=None, stoppable=True):
             if service_id == PANDRATOR_MCP_SERVICE and failures:
                 raise failures.pop()
-            real_start(
-                supervisor, service_id, cancellation, stoppable=stoppable
-            )
+            real_start(supervisor, service_id, cancellation, stoppable=stoppable)
 
         with mock.patch.object(_FakeSupervisor, "start", start):
             response = self._change(running)
@@ -597,9 +578,7 @@ class NetworkChangeRestartsRunningServicesTests(unittest.TestCase):
         def start(supervisor, service_id, cancellation=None, stoppable=True):
             if service_id in PANDRATOR_WORKER_SERVICES:
                 raise RuntimeError("the worker ended")
-            real_start(
-                supervisor, service_id, cancellation, stoppable=stoppable
-            )
+            real_start(supervisor, service_id, cancellation, stoppable=stoppable)
 
         def stop(supervisor, service_id):
             if ("start", PANDRATOR_API_SERVICE) in supervisor.calls:
@@ -613,9 +592,7 @@ class NetworkChangeRestartsRunningServicesTests(unittest.TestCase):
             response = self._change(running)
 
         self.assertEqual(409, response.status_code)
-        self.assertEqual(
-            "network_change_incomplete", response.get_json()["error"]["code"]
-        )
+        self.assertEqual("network_change_incomplete", response.get_json()["error"]["code"])
         self.assertEqual({PANDRATOR_API_SERVICE}, self.supervisor.running)
         # The settings name the address it listens on.
         saved = load_network_configuration(self.application.context.layout)
@@ -630,9 +607,7 @@ class NetworkChangeRestartsRunningServicesTests(unittest.TestCase):
 
         def specs(_layout, *, exposure, preferences):
             return [
-                SimpleNamespace(
-                    service_id=service_id, executable=__file__, port=exposure.port
-                )
+                SimpleNamespace(service_id=service_id, executable=__file__, port=exposure.port)
                 for service_id in _PANDRATOR_SERVICES
             ]
 
@@ -641,9 +616,7 @@ class NetworkChangeRestartsRunningServicesTests(unittest.TestCase):
                 raise failures.pop()
             if service_id == PANDRATOR_API_SERVICE:
                 addresses.append(given[-1])
-            real_start(
-                supervisor, service_id, cancellation, stoppable=stoppable
-            )
+            real_start(supervisor, service_id, cancellation, stoppable=stoppable)
 
         def stop(supervisor, service_id):
             if service_id == worker and ("start", worker) in supervisor.calls:
@@ -786,9 +759,7 @@ class PandratorServeNetworkTests(unittest.TestCase):
 
         self.assertEqual(0, result)
         self.assertFalse(password_still_present)
-        authentication.initialize_owner.assert_called_once_with(
-            "remote-owner-password"
-        )
+        authentication.initialize_owner.assert_called_once_with("remote-owner-password")
         database.dispose.assert_called_once_with()
         self.assertTrue(create_app.call_args.kwargs["secure_cookies"])
         self.assertIn(
@@ -1039,12 +1010,8 @@ class NetworkChangeRollbackTests(unittest.TestCase):
         with closing(sqlite3.connect(layout.data / "pandrator.sqlite3")) as database, database:
             database.execute("create table owner_account(id integer)")
             database.execute("insert into owner_account values(1)")
-        installed = [
-            {"definition": {"id": "pandrator"}, "inspection": {"state": "present"}}
-        ]
-        patcher = mock.patch.object(
-            self.application, "list_components", return_value=installed
-        )
+        installed = [{"definition": {"id": "pandrator"}, "inspection": {"state": "present"}}]
+        patcher = mock.patch.object(self.application, "list_components", return_value=installed)
         patcher.start()
         self.addCleanup(patcher.stop)
 
@@ -1127,12 +1094,7 @@ class NetworkChangeRollbackTests(unittest.TestCase):
 
 class RecoveryNetworkAssetTests(unittest.TestCase):
     def test_recovery_bundle_exposes_guided_network_controls_without_inline_style(self):
-        root = (
-            Path(__file__).resolve().parents[1]
-            / "pandrator_manager"
-            / "recovery_ui"
-            / "static"
-        )
+        root = Path(__file__).resolve().parents[1] / "pandrator_manager" / "recovery_ui" / "static"
         html = (root / "index.html").read_text(encoding="utf-8")
         script = (root / "app.js").read_text(encoding="utf-8")
         self.assertIn("Use Pandrator from another device", html)

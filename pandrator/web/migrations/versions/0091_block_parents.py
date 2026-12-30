@@ -22,12 +22,8 @@ def upgrade() -> None:
         "generation_block_parents",
         sa.Column("block_id", sa.String(length=36), nullable=False),
         sa.Column("parent_id", sa.String(length=36), nullable=False),
-        sa.ForeignKeyConstraint(
-            ["block_id"], ["generation_segments.id"], ondelete="CASCADE"
-        ),
-        sa.ForeignKeyConstraint(
-            ["parent_id"], ["generation_segments.id"], ondelete="CASCADE"
-        ),
+        sa.ForeignKeyConstraint(["block_id"], ["generation_segments.id"], ondelete="CASCADE"),
+        sa.ForeignKeyConstraint(["parent_id"], ["generation_segments.id"], ondelete="CASCADE"),
         sa.PrimaryKeyConstraint("block_id", "parent_id"),
     )
     op.create_index(

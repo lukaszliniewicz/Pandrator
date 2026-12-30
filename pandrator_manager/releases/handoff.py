@@ -1272,9 +1272,7 @@ def handoff_operation_waiting(layout: WorkspaceLayout, operation_id: str) -> boo
 
     try:
         uri = layout.database.resolve(strict=False).as_uri() + "?mode=ro"
-        with closing(
-            sqlite3.connect(uri, uri=True, timeout=1)
-        ) as connection:
+        with closing(sqlite3.connect(uri, uri=True, timeout=1)) as connection:
             row = connection.execute(
                 "SELECT state FROM operations WHERE operation_id=?",
                 (operation_id,),

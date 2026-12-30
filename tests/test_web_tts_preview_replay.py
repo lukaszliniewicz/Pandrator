@@ -63,7 +63,9 @@ def test_preview_replay_precedes_catalogue_lookup_and_keeps_one_owned_job(
         assert jobs[0].max_attempts == 1
         assert jobs[0].resource_keys_json == ["service:tts:xtts"]
         assert jobs[0].payload_json == {
-            "text": BODY["text"], "settings": SETTINGS, "workspace_id": jobs[0].workspace_id,
+            "text": BODY["text"],
+            "settings": SETTINGS,
+            "workspace_id": jobs[0].workspace_id,
             "speech_input": None,
             "tts_settings_revisions": {"defaults.tts": 0, "services.tts": 0},
         }

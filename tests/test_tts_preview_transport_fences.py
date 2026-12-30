@@ -56,13 +56,16 @@ def proof_after(allowed: int, events: list[str]) -> Callable[[], None]:
         events.append("proof")
         if events.count("proof") > allowed:
             raise PermissionError("synthetic proof loss")
+
     return prove
 
 
 @pytest.mark.parametrize("kind", ["native", "prepared", "candidates"])
 @pytest.mark.parametrize("guarded", [False, True])
 def test_native_options_are_built_before_proof_and_preserve_identity(
-    monkeypatch: pytest.MonkeyPatch, kind: str, guarded: bool,
+    monkeypatch: pytest.MonkeyPatch,
+    kind: str,
+    guarded: bool,
 ) -> None:
     events: list[str] = []
     body: dict[str, Any] = {"input": "private synthetic text"}
@@ -86,19 +89,27 @@ def test_native_options_are_built_before_proof_and_preserve_identity(
     with tts_io_scope(lambda: events.append("proof")) if guarded else nullcontext():
         if kind == "native":
             actual = native_speech_http.post_native_speech(
-                "https://synthetic.invalid/speech", request_label="fixture", request_options=build,
+                "https://synthetic.invalid/speech",
+                request_label="fixture",
+                request_options=build,
             )
         elif kind == "prepared":
+
             def url() -> str:
                 events.append("url")
                 return "https://synthetic.invalid/speech"
+
             actual = native_speech_http.post_prepared_speech(
-                url, request_options=build, request_session=session,
+                url,
+                request_options=build,
+                request_session=session,
             )
         else:
             actual = native_speech_http.post_speech_candidates(
-                ["https://synthetic.invalid/speech"], request_options=build,
-                should_try_next=lambda _: False, no_endpoint_message="none",
+                ["https://synthetic.invalid/speech"],
+                request_options=build,
+                should_try_next=lambda _: False,
+                no_endpoint_message="none",
             )
     assert actual is result and "allow_redirects" not in options
     assert events == (["url"] if kind == "prepared" else []) + ["options"] + (
@@ -108,9 +119,13 @@ def test_native_options_are_built_before_proof_and_preserve_identity(
     session.close()
 
 
-@pytest.mark.parametrize("kind,allowed", [("native", 0), ("prepared", 0), ("candidates", 0), ("candidates", 1)])
+@pytest.mark.parametrize(
+    "kind,allowed", [("native", 0), ("prepared", 0), ("candidates", 0), ("candidates", 1)]
+)
 def test_native_denial_prevents_first_or_next_candidate(
-    monkeypatch: pytest.MonkeyPatch, kind: str, allowed: int,
+    monkeypatch: pytest.MonkeyPatch,
+    kind: str,
+    allowed: int,
 ) -> None:
     events: list[str] = []
 
@@ -126,13 +141,15 @@ def test_native_denial_prevents_first_or_next_candidate(
                 native_speech_http.post_speech_candidates(
                     ["https://synthetic.invalid/first", "https://synthetic.invalid/next"],
                     request_options=lambda: {"json": {}, "timeout": 1},
-                    should_try_next=lambda status: status == 404, no_endpoint_message="none",
+                    should_try_next=lambda status: status == 404,
+                    no_endpoint_message="none",
                 )
         elif allowed == 0:
             with pytest.raises(TtsIoDenied):
                 if kind == "native":
                     native_speech_http.post_native_speech(
-                        "https://synthetic.invalid", request_label="fixture",
+                        "https://synthetic.invalid",
+                        request_label="fixture",
                         request_options=lambda: {"headers": {}, "timeout": 1},
                     )
                 else:
@@ -145,7 +162,8 @@ def test_native_denial_prevents_first_or_next_candidate(
 
 @pytest.mark.parametrize("allowed", [0, 1, 2, 3])
 def test_voxcpm_hifi_and_next_candidate_each_require_fresh_proof(
-    monkeypatch: pytest.MonkeyPatch, allowed: int,
+    monkeypatch: pytest.MonkeyPatch,
+    allowed: int,
 ) -> None:
     events: list[str] = []
     payload: dict[str, Any] = {"input": "synthetic private text", "mode": "clone", "voice": "v"}
@@ -163,10 +181,12 @@ def test_voxcpm_hifi_and_next_candidate_each_require_fresh_proof(
     with tts_io_scope(proof_after(allowed, events)):
         with pytest.raises(TtsIoDenied) if allowed < 3 else nullcontext():
             voxcpm_speech_http.post_voxcpm_speech(
-                ["first", "next"], payload,
+                ["first", "next"],
+                payload,
                 request_options=lambda data: {"json": data, "timeout": 1},
                 prompt_pairing_error=voxcpm_speech_http._is_voxcpm_prompt_pairing_error,
-                should_try_next=lambda status: status == 404, warn=lambda *_: None,
+                should_try_next=lambda status: status == 404,
+                warn=lambda *_: None,
                 no_endpoint_message="none",
             )
     assert len(attempts) == allowed
@@ -183,15 +203,18 @@ def provider_settings(provider: str = "openai") -> dict[str, Any]:
     return {
         "service": "OpenAI" if provider == "openai" else "Google Gemini",
         "xtts_model": "gpt-4o-mini-tts" if provider == "openai" else "gemini-3.1-flash-tts-preview",
-        "speaker": "alloy" if provider == "openai" else "Kore", "language": "en",
-        "provider_configs": [{"id": provider, "api_key_env": "PREVIEW_POISON",
-                              "api_key": "namespace-key"}],
+        "speaker": "alloy" if provider == "openai" else "Kore",
+        "language": "en",
+        "provider_configs": [
+            {"id": provider, "api_key_env": "PREVIEW_POISON", "api_key": "namespace-key"}
+        ],
     }
 
 
 @pytest.mark.parametrize("provider", ["openai", "gemini"])
 def test_registry_provider_request_is_direct_and_uses_namespace_key(
-    monkeypatch: pytest.MonkeyPatch, provider: str,
+    monkeypatch: pytest.MonkeyPatch,
+    provider: str,
 ) -> None:
     monkeypatch.setenv("PREVIEW_POISON", "host-key-must-not-escape")
     sent: list[dict[str, Any]] = []
@@ -211,7 +234,8 @@ def test_registry_provider_request_is_direct_and_uses_namespace_key(
 
 @pytest.mark.parametrize("allowed", [0, 1])
 def test_actual_outer_retry_never_swallows_denial_or_calls_sdk(
-    monkeypatch: pytest.MonkeyPatch, allowed: int,
+    monkeypatch: pytest.MonkeyPatch,
+    allowed: int,
 ) -> None:
     events: list[str] = []
     monkeypatch.setattr(tts_handler, "_TTS_RETRY_GATE", TtsRetryGate())
@@ -232,8 +256,13 @@ def test_actual_outer_retry_never_swallows_denial_or_calls_sdk(
         return response(503)
 
     monkeypatch.setattr(requests, "post", post)
-    with pytest.raises(TtsIoDenied), tts_io_scope(
-        proof_after(allowed, events), allow_environment_credentials=False, allow_host_adc=False,
+    with (
+        pytest.raises(TtsIoDenied),
+        tts_io_scope(
+            proof_after(allowed, events),
+            allow_environment_credentials=False,
+            allow_host_adc=False,
+        ),
     ):
         tts_handler.text_to_audio("Hello.", provider_settings(), max_attempts=4)
     assert events.count("send") == allowed
@@ -246,15 +275,20 @@ def test_successful_guarded_outer_request_bypasses_sdk(monkeypatch: pytest.Monke
     audio = AudioSegment.silent(duration=1)
     monkeypatch.setattr(tts_handler, "_decode_audio_response", lambda _: audio)
     calls: list[str] = []
-    monkeypatch.setattr(requests, "post", lambda *_args, **_kwargs: calls.append("send") or response())
+    monkeypatch.setattr(
+        requests, "post", lambda *_args, **_kwargs: calls.append("send") or response()
+    )
     with tts_io_scope(lambda: calls.append("proof")):
         assert tts_handler.text_to_audio("Hello.", provider_settings(), max_attempts=4) is audio
     assert calls == ["proof", "send"]
 
 
-@pytest.mark.parametrize("resolver", ["openai", "headers", "azure", "elevenlabs", "elevenlabs_endpoint", "service"])
+@pytest.mark.parametrize(
+    "resolver", ["openai", "headers", "azure", "elevenlabs", "elevenlabs_endpoint", "service"]
+)
 def test_strict_shared_key_helpers_ignore_host_environment_and_restore(
-    monkeypatch: pytest.MonkeyPatch, resolver: str,
+    monkeypatch: pytest.MonkeyPatch,
+    resolver: str,
 ) -> None:
     monkeypatch.setenv("PREVIEW_POISON", "host-poison")
     endpoint: dict[str, object] = {"api_key_env": "PREVIEW_POISON", "api_key": "namespace-key"}
@@ -265,7 +299,9 @@ def test_strict_shared_key_helpers_ignore_host_environment_and_restore(
         "azure": lambda: tts_handler._resolve_azure_speech_api_key(endpoint),
         "elevenlabs": lambda: tts_handler._resolve_elevenlabs_api_key(settings),
         "elevenlabs_endpoint": lambda: tts_handler._resolve_elevenlabs_endpoint_api_key(endpoint),
-        "service": lambda: tts_handler._resolve_service_api_key(settings, "elevenlabs", "PREVIEW_POISON"),
+        "service": lambda: tts_handler._resolve_service_api_key(
+            settings, "elevenlabs", "PREVIEW_POISON"
+        ),
     }
     assert "namespace-key" in str(calls[resolver]())
     assert "host-poison" not in str(calls[resolver]())
@@ -276,12 +312,18 @@ def test_strict_shared_key_helpers_ignore_host_environment_and_restore(
 
 @pytest.mark.parametrize("explicit", [False, True])
 def test_strict_retry_identity_never_reads_environment_or_adc_file(
-    monkeypatch: pytest.MonkeyPatch, explicit: bool,
+    monkeypatch: pytest.MonkeyPatch,
+    explicit: bool,
 ) -> None:
     reads: list[str] = []
     original = tts_handler.os.getenv
-    poisoned = {"PREVIEW_POISON", "GOOGLE_APPLICATION_CREDENTIALS", "GOOGLE_CLOUD_PROJECT",
-                "GCLOUD_PROJECT", "CLOUDSDK_CORE_PROJECT"}
+    poisoned = {
+        "PREVIEW_POISON",
+        "GOOGLE_APPLICATION_CREDENTIALS",
+        "GOOGLE_CLOUD_PROJECT",
+        "GCLOUD_PROJECT",
+        "CLOUDSDK_CORE_PROJECT",
+    }
 
     def getenv(key: str, default: Any = None) -> Any:
         reads.append(key)
@@ -292,17 +334,30 @@ def test_strict_retry_identity_never_reads_environment_or_adc_file(
     monkeypatch.setattr(tts_handler.os, "getenv", getenv)
     service: dict[str, Any] = {"api_key_env": "PREVIEW_POISON", "secret_ref": "namespace-secret"}
     if explicit:
-        service.update(api_key=json.dumps({"client_email": "synthetic@namespace", "project_id": "namespace-project"}))
+        service.update(
+            api_key=json.dumps(
+                {"client_email": "synthetic@namespace", "project_id": "namespace-project"}
+            )
+        )
     with tts_io_scope(lambda: None, allow_environment_credentials=False, allow_host_adc=False):
         identity = tts_handler._credential_material_for_retry_scope(service, vertex=True)
-    assert identity == (("synthetic@namespace", "namespace-project", "global") if explicit else (
-        "namespace-secret", "", "global",
-    ))
+    assert identity == (
+        ("synthetic@namespace", "namespace-project", "global")
+        if explicit
+        else (
+            "namespace-secret",
+            "",
+            "global",
+        )
+    )
     assert not poisoned.intersection(reads)
 
 
 def test_vertex_empty_strict_credentials_denies_before_adc(monkeypatch: pytest.MonkeyPatch) -> None:
-    settings = {"service": "Google Vertex AI", "provider_configs": [{"id": "vertex_ai", "api_key": ""}]}
+    settings = {
+        "service": "Google Vertex AI",
+        "provider_configs": [{"id": "vertex_ai", "api_key": ""}],
+    }
     with tts_io_scope(lambda: None, allow_environment_credentials=False, allow_host_adc=False):
         with pytest.raises(ValueError, match="credentials are not configured"):
             tts_handler._request_vertex_ai_audio("Hello.", settings)
@@ -310,7 +365,8 @@ def test_vertex_empty_strict_credentials_denies_before_adc(monkeypatch: pytest.M
 
 @pytest.mark.parametrize("allowed", [0, 1, 2, 3])
 def test_vertex_explicit_refresh_and_auth_request_then_speech_are_guarded(
-    monkeypatch: pytest.MonkeyPatch, allowed: int,
+    monkeypatch: pytest.MonkeyPatch,
+    allowed: int,
 ) -> None:
     events: list[str] = []
 
@@ -323,8 +379,14 @@ def test_vertex_explicit_refresh_and_auth_request_then_speech_are_guarded(
             request("https://synthetic.invalid/token")
             self.valid, self.token = True, "synthetic-token"
 
-    monkeypatch.setattr("google.auth.transport.requests.Request", lambda: lambda *_a, **_kw: events.append("auth-send"))
-    monkeypatch.setattr("google.oauth2.service_account.Credentials.from_service_account_info", lambda *_a, **_kw: Credentials())
+    monkeypatch.setattr(
+        "google.auth.transport.requests.Request",
+        lambda: lambda *_a, **_kw: events.append("auth-send"),
+    )
+    monkeypatch.setattr(
+        "google.oauth2.service_account.Credentials.from_service_account_info",
+        lambda *_a, **_kw: Credentials(),
+    )
 
     def post(*_a: Any, **options: Any) -> requests.Response:
         assert options["headers"]["Authorization"] == "Bearer synthetic-token"
@@ -333,9 +395,17 @@ def test_vertex_explicit_refresh_and_auth_request_then_speech_are_guarded(
         return response(400)
 
     monkeypatch.setattr(requests, "post", post)
-    settings = {"service": "Google Vertex AI", "model": "gemini-3.1-flash-tts-preview", "voice": "Kore",
-                "provider_configs": [{"id": "vertex_ai", "api_key": json.dumps({"project_id": "namespace-project"})}]}
-    with tts_io_scope(proof_after(allowed, events), allow_environment_credentials=False, allow_host_adc=False):
+    settings = {
+        "service": "Google Vertex AI",
+        "model": "gemini-3.1-flash-tts-preview",
+        "voice": "Kore",
+        "provider_configs": [
+            {"id": "vertex_ai", "api_key": json.dumps({"project_id": "namespace-project"})}
+        ],
+    }
+    with tts_io_scope(
+        proof_after(allowed, events), allow_environment_credentials=False, allow_host_adc=False
+    ):
         with pytest.raises(TtsIoDenied) if allowed < 3 else nullcontext():
             tts_handler._request_vertex_ai_audio("Hello.", settings)
     assert events.count("auth-send") == int(allowed >= 2)
@@ -345,7 +415,8 @@ def test_vertex_explicit_refresh_and_auth_request_then_speech_are_guarded(
 
 @pytest.mark.parametrize("method", ["ready", "recovery", "capabilities", "voices"])
 def test_qwen_get_fallback_cannot_swallow_proof_loss(
-    monkeypatch: pytest.MonkeyPatch, method: str,
+    monkeypatch: pytest.MonkeyPatch,
+    method: str,
 ) -> None:
     events: list[str] = []
 
@@ -356,18 +427,29 @@ def test_qwen_get_fallback_cannot_swallow_proof_loss(
 
     monkeypatch.setattr(requests, "get", get)
     calls: dict[str, Callable[[], Any]] = {
-        "ready": lambda: tts_handler._kobold_qwen_is_ready("https://synthetic.invalid", api_key="namespace"),
-        "recovery": lambda: tts_handler._wait_for_kobold_qwen_recovery("https://synthetic.invalid", api_key="namespace", timeout_seconds=1),
-        "capabilities": lambda: tts_handler.get_kobold_qwen_batch_capabilities("https://synthetic.invalid", api_key="namespace"),
-        "voices": lambda: tts_handler.get_kobold_qwen_voice_catalog("https://synthetic.invalid", api_key="namespace"),
+        "ready": lambda: tts_handler._kobold_qwen_is_ready(
+            "https://synthetic.invalid", api_key="namespace"
+        ),
+        "recovery": lambda: tts_handler._wait_for_kobold_qwen_recovery(
+            "https://synthetic.invalid", api_key="namespace", timeout_seconds=1
+        ),
+        "capabilities": lambda: tts_handler.get_kobold_qwen_batch_capabilities(
+            "https://synthetic.invalid", api_key="namespace"
+        ),
+        "voices": lambda: tts_handler.get_kobold_qwen_voice_catalog(
+            "https://synthetic.invalid", api_key="namespace"
+        ),
     }
     with pytest.raises(TtsIoDenied), tts_io_scope(proof_after(1, events)):
         calls[method]()
     assert events == ["proof", "get", "proof"]
 
 
-def test_qwen_single_keeps_model_authorizer_and_fences_each_post(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_qwen_single_keeps_model_authorizer_and_fences_each_post(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     events: list[str] = []
+
     def post(*_a: Any, **options: Any) -> requests.Response:
         assert options["allow_redirects"] is False
         events.append("post")
@@ -377,13 +459,20 @@ def test_qwen_single_keeps_model_authorizer_and_fences_each_post(monkeypatch: py
 
     def call() -> requests.Response:
         return kobold_qwen_http._request_kobold_qwen_audio(
-            "Hello.", {}, "https://synthetic.invalid", resolve_api_key=lambda _: "namespace",
+            "Hello.",
+            {},
+            "https://synthetic.invalid",
+            resolve_api_key=lambda _: "namespace",
             build_payload=lambda *_: {"input": "Hello."},
         )
+
     with pytest.raises(ModelAcquisitionDenied), tts_io_scope(lambda: events.append("proof")):
         call()
     assert events == []
-    with model_acquisition_scope(lambda: events.append("acquire")), tts_io_scope(proof_after(1, events)):
+    with (
+        model_acquisition_scope(lambda: events.append("acquire")),
+        tts_io_scope(proof_after(1, events)),
+    ):
         with pytest.raises(TtsIoDenied):
             call()
     assert events == ["acquire", "proof", "post", "acquire", "proof"]
@@ -391,7 +480,8 @@ def test_qwen_single_keeps_model_authorizer_and_fences_each_post(monkeypatch: py
 
 @pytest.mark.parametrize("allowed", [0, 1, 2, 3, 4])
 def test_websocket_connect_and_each_frame_are_fenced_and_cleanup_survives_denial(
-    monkeypatch: pytest.MonkeyPatch, allowed: int,
+    monkeypatch: pytest.MonkeyPatch,
+    allowed: int,
 ) -> None:
     events: list[str] = []
     frames: list[dict[str, Any]] = []
@@ -400,8 +490,11 @@ def test_websocket_connect_and_each_frame_are_fenced_and_cleanup_survives_denial
         events.append("send")
         frames.append(json.loads(frame))
 
-    connection = SimpleNamespace(send=send, recv=lambda **_: '{"audio":"YQ==","is_final":true}',
-                                 close=lambda: events.append("close"))
+    connection = SimpleNamespace(
+        send=send,
+        recv=lambda **_: '{"audio":"YQ==","is_final":true}',
+        close=lambda: events.append("close"),
+    )
 
     def connect(*_a: Any, **_kw: Any) -> Any:
         events.append("connect")
@@ -411,33 +504,51 @@ def test_websocket_connect_and_each_frame_are_fenced_and_cleanup_survives_denial
     with tts_io_scope(proof_after(allowed, events)):
         with pytest.raises(TtsIoDenied) if allowed < 4 else nullcontext():
             result = elevenlabs_v4_audio.stream_turbo_dialogue_audio(
-                base_url="https://synthetic.invalid", api_key="namespace", model_id=ELEVENLABS_V4_TURBO_MODEL,
-                voice_id="voice", text="Hello.", output_format="mp3_44100_128",
+                base_url="https://synthetic.invalid",
+                api_key="namespace",
+                model_id=ELEVENLABS_V4_TURBO_MODEL,
+                voice_id="voice",
+                text="Hello.",
+                output_format="mp3_44100_128",
             )
             assert result.content == b"a"
     assert events.count("connect") == int(allowed >= 1)
     assert events.count("send") == max(0, allowed - 1)
     assert events.count("close") == int(allowed >= 1)
-    assert frames == [{"voices": ["voice"]}, {"inputs": [{"text": "Hello.", "voice_id": "voice"}], "flush": True},
-                      {"close_socket": True}][:max(0, allowed - 1)]
+    assert (
+        frames
+        == [
+            {"voices": ["voice"]},
+            {"inputs": [{"text": "Hello.", "voice_id": "voice"}], "flush": True},
+            {"close_socket": True},
+        ][: max(0, allowed - 1)]
+    )
 
 
 def test_websocket_transport_error_remains_sanitized(monkeypatch: pytest.MonkeyPatch) -> None:
     def connect(*_a: Any, **_kw: Any) -> Any:
         raise RuntimeError("synthetic secret namespace and text")
+
     monkeypatch.setattr("websockets.sync.client.connect", connect)
     with tts_io_scope(lambda: None), pytest.raises(RuntimeError) as caught:
         elevenlabs_v4_audio.stream_turbo_dialogue_audio(
-            base_url="https://synthetic.invalid", api_key="namespace", model_id=ELEVENLABS_V4_TURBO_MODEL,
-            voice_id="voice", text="Hello.", output_format="mp3_44100_128",
+            base_url="https://synthetic.invalid",
+            api_key="namespace",
+            model_id=ELEVENLABS_V4_TURBO_MODEL,
+            voice_id="voice",
+            text="Hello.",
+            output_format="mp3_44100_128",
         )
-    assert str(caught.value) == "ElevenLabs realtime dialogue transport failed; no audio was returned."
+    assert (
+        str(caught.value) == "ElevenLabs realtime dialogue transport failed; no audio was returned."
+    )
     assert caught.value.__suppress_context__
 
 
 @pytest.mark.parametrize("allowed", [0, 1])
 def test_qwen_batch_fences_candidate_posts_without_changing_batch_format(
-    monkeypatch: pytest.MonkeyPatch, allowed: int,
+    monkeypatch: pytest.MonkeyPatch,
+    allowed: int,
 ) -> None:
     events: list[str] = []
     payloads: list[dict[str, Any]] = []
@@ -450,20 +561,31 @@ def test_qwen_batch_fences_candidate_posts_without_changing_batch_format(
 
     monkeypatch.setattr(requests, "post", post)
     settings = {"model": "synthetic-model"}
-    with model_acquisition_scope(lambda: events.append("acquire")), tts_io_scope(proof_after(allowed, events)):
+    with (
+        model_acquisition_scope(lambda: events.append("acquire")),
+        tts_io_scope(proof_after(allowed, events)),
+    ):
         with pytest.raises(TtsIoDenied):
-            list(kobold_qwen_http._iter_kobold_qwen_batch_audio_http(
-                [{"id": "one", "text": "Hello.", "settings": settings}],
-                base_url="https://synthetic.invalid", api_key="namespace",
-                resolve_api_key=forbidden, build_payload=lambda *_: {"input": "Hello."},
-                decode_audio=forbidden,
-            ))
+            list(
+                kobold_qwen_http._iter_kobold_qwen_batch_audio_http(
+                    [{"id": "one", "text": "Hello.", "settings": settings}],
+                    base_url="https://synthetic.invalid",
+                    api_key="namespace",
+                    resolve_api_key=forbidden,
+                    build_payload=lambda *_: {"input": "Hello."},
+                    decode_audio=forbidden,
+                )
+            )
     assert events.count("post") == allowed and events.count("acquire") == allowed + 1
     if payloads:
-        assert payloads == [{"items": [{"id": "one", "input": "Hello."}], "stream": True, "fail_fast": False}]
+        assert payloads == [
+            {"items": [{"id": "one", "input": "Hello."}], "stream": True, "fail_fast": False}
+        ]
 
 
-def test_websocket_cleanup_failure_cannot_mask_denied_authorization(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_websocket_cleanup_failure_cannot_mask_denied_authorization(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     events: list[str] = []
 
     def close() -> None:
@@ -474,8 +596,12 @@ def test_websocket_cleanup_failure_cannot_mask_denied_authorization(monkeypatch:
     monkeypatch.setattr("websockets.sync.client.connect", lambda *_a, **_kw: connection)
     with tts_io_scope(proof_after(1, events)), pytest.raises(TtsIoDenied) as caught:
         elevenlabs_v4_audio.stream_turbo_dialogue_audio(
-            base_url="https://synthetic.invalid", api_key="namespace", model_id=ELEVENLABS_V4_TURBO_MODEL,
-            voice_id="voice", text="Hello.", output_format="mp3_44100_128",
+            base_url="https://synthetic.invalid",
+            api_key="namespace",
+            model_id=ELEVENLABS_V4_TURBO_MODEL,
+            voice_id="voice",
+            text="Hello.",
+            output_format="mp3_44100_128",
         )
     assert events == ["proof", "proof", "close"]
     assert isinstance(caught.value.__cause__, PermissionError)
@@ -526,24 +652,28 @@ def _speech_key_resolvers():
             tts.XTTS_OPENAI_PLACEHOLDER_API_KEY,
         ),
         "headers": (
-            lambda key, env, address="https://api.openai.com/v1": tts._configured_endpoint_auth_headers(
-                {
-                    "provider": "openai",
-                    "base_url": address,
-                    "api_key": key,
-                    "api_key_env": env,
-                }
+            lambda key, env, address="https://api.openai.com/v1": (
+                tts._configured_endpoint_auth_headers(
+                    {
+                        "provider": "openai",
+                        "base_url": address,
+                        "api_key": key,
+                        "api_key_env": env,
+                    }
+                )
             ),
             {},
         ),
         "azure": (
-            lambda key, env, address="https://eastus.tts.speech.microsoft.com": tts._resolve_azure_speech_api_key(
-                {
-                    "provider": "azure",
-                    "base_url": address,
-                    "api_key": key,
-                    "api_key_env": env,
-                }
+            lambda key, env, address="https://eastus.tts.speech.microsoft.com": (
+                tts._resolve_azure_speech_api_key(
+                    {
+                        "provider": "azure",
+                        "base_url": address,
+                        "api_key": key,
+                        "api_key_env": env,
+                    }
+                )
             ),
             "",
         ),
@@ -554,13 +684,15 @@ def _speech_key_resolvers():
             "",
         ),
         "elevenlabs_endpoint": (
-            lambda key, env, address="https://api.elevenlabs.io": tts._resolve_elevenlabs_endpoint_api_key(
-                {
-                    "provider": "elevenlabs",
-                    "base_url": address,
-                    "api_key": key,
-                    "api_key_env": env,
-                }
+            lambda key, env, address="https://api.elevenlabs.io": (
+                tts._resolve_elevenlabs_endpoint_api_key(
+                    {
+                        "provider": "elevenlabs",
+                        "base_url": address,
+                        "api_key": key,
+                        "api_key_env": env,
+                    }
+                )
             ),
             "",
         ),
@@ -589,9 +721,7 @@ def test_speech_keys_prefer_the_saved_key_and_use_the_environment_only_without_o
     value = resolve(saved, "SPEECH_TEST_KEY")
     expected_key = saved or environment
     if resolver_name == "headers":
-        assert value == (
-            {"Authorization": f"Bearer {expected_key}"} if expected_key else empty
-        )
+        assert value == ({"Authorization": f"Bearer {expected_key}"} if expected_key else empty)
     else:
         assert value == (expected_key or empty)
 
@@ -616,26 +746,32 @@ def test_speech_key_default_environment_variables_do_not_follow_a_custom_address
     assert tts._configured_endpoint_auth_headers(endpoint) == {}
     named = {**endpoint, "api_key_env": "NAMED_FOR_ENDPOINT"}
     assert tts._resolve_openai_audio_api_key(named) == "sk-named"
-    assert tts._resolve_elevenlabs_api_key(
-        {
-            "provider_configs": [
-                {
-                    "id": "elevenlabs",
-                    "base_url": "https://elsewhere.invalid",
-                    "api_key": "",
-                    "api_key_env": "ELEVENLABS_API_KEY",
-                }
-            ]
-        }
-    ) == ""
-    assert tts._resolve_azure_speech_api_key(
-        {
-            "provider": "azure",
-            "base_url": "https://elsewhere.invalid",
-            "api_key": "",
-            "api_key_env": "AZURE_SPEECH_KEY",
-        }
-    ) == ""
+    assert (
+        tts._resolve_elevenlabs_api_key(
+            {
+                "provider_configs": [
+                    {
+                        "id": "elevenlabs",
+                        "base_url": "https://elsewhere.invalid",
+                        "api_key": "",
+                        "api_key_env": "ELEVENLABS_API_KEY",
+                    }
+                ]
+            }
+        )
+        == ""
+    )
+    assert (
+        tts._resolve_azure_speech_api_key(
+            {
+                "provider": "azure",
+                "base_url": "https://elsewhere.invalid",
+                "api_key": "",
+                "api_key_env": "AZURE_SPEECH_KEY",
+            }
+        )
+        == ""
+    )
     # A virtual machine that anybody can rent is not the speech service.
     for address, expected in (
         ("https://name.westeurope.cloudapp.azure.com", ""),
@@ -655,12 +791,15 @@ def test_speech_key_default_environment_variables_do_not_follow_a_custom_address
     # A variable that was cleared for a team workspace is not guessed again.
     cleared = {**endpoint, "base_url": "https://api.openai.com/v1", "api_key_env": ""}
     assert tts._configured_endpoint_auth_headers(cleared) == {}
-    assert tts._resolve_openai_audio_api_key(
-        {
-            **endpoint,
-            "api_key": "sk-saved",
-        }
-    ) == "sk-saved"
+    assert (
+        tts._resolve_openai_audio_api_key(
+            {
+                **endpoint,
+                "api_key": "sk-saved",
+            }
+        )
+        == "sk-saved"
+    )
 
 
 def test_retry_scope_reads_the_saved_key_before_the_environment(monkeypatch):
@@ -669,8 +808,11 @@ def test_retry_scope_reads_the_saved_key_before_the_environment(monkeypatch):
     monkeypatch.setenv("SPEECH_TEST_KEY", "sk-from-environment")
     both = {"api_key": "sk-saved", "api_key_env": "SPEECH_TEST_KEY"}
     assert tts._credential_material_for_retry_scope(both)[0] == "sk-saved"
-    assert tts._credential_material_for_retry_scope(
-        {"api_key": "", "api_key_env": "SPEECH_TEST_KEY"}
-    )[0] == "sk-from-environment"
+    assert (
+        tts._credential_material_for_retry_scope({"api_key": "", "api_key_env": "SPEECH_TEST_KEY"})[
+            0
+        ]
+        == "sk-from-environment"
+    )
     assert tts._credential_material_for_retry_scope({"api_key": "sk-saved"})[0] == "sk-saved"
     assert tts._credential_material_for_retry_scope({})[0] == ""

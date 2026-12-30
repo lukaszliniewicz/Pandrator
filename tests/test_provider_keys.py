@@ -190,7 +190,12 @@ def test_litellm_is_not_left_to_look_for_a_key(monkeypatch, adapter):
     monkeypatch.setenv(llm_handler.COMMON_PROVIDER_API_KEY_ENVS[adapter], HOST_KEY)
     settings = SimpleNamespace(
         provider_configs=[
-            {"id": "mine", "provider": adapter, "api_base": "https://example.org", "api_key_env": ""}
+            {
+                "id": "mine",
+                "provider": adapter,
+                "api_base": "https://example.org",
+                "api_key_env": "",
+            }
         ]
     )
     details = llm_handler._resolve_model_request_details("custom:mine/some-model", settings)
@@ -218,7 +223,9 @@ def test_a_saved_key_comes_before_the_one_of_the_computer(
             requested_provider_id=provider["id"],
             requested_model=model_id,
         )
-        return llm_handler._resolve_model_request_details(resolved, settings)["request_overrides"].get("api_key")
+        return llm_handler._resolve_model_request_details(resolved, settings)[
+            "request_overrides"
+        ].get("api_key")
 
     monkeypatch.setenv(variable, HOST_KEY)
     assert key_sent(provider) == HOST_KEY
@@ -246,7 +253,11 @@ def test_options_that_lead_elsewhere_are_refused_and_never_sent(web, endpoint):
     with web.database.immediate_session() as session:
         session.get(Provider, provider["id"]).options_json = {
             "is_custom": True,
-            "request_options": {"top_p": 0.5, "fallbacks": FALLBACKS, "base_url": "https://x.invalid"},
+            "request_options": {
+                "top_p": 0.5,
+                "fallbacks": FALLBACKS,
+                "base_url": "https://x.invalid",
+            },
         }
     settings, resolved = build_llm_settings(
         web.database,
@@ -354,9 +365,7 @@ def test_secrets_stay_redacted_when_they_cannot_be_read_again(monkeypatch):
     assert HOST_KEY not in first.redact(f"key {HOST_KEY}")
 
 
-def test_the_shared_key_does_not_follow_a_connection_to_another_server(
-    web, endpoint, monkeypatch
-):
+def test_the_shared_key_does_not_follow_a_connection_to_another_server(web, endpoint, monkeypatch):
     openai = web.provider(label="OpenAI", api_key="sk-saved-for-openai")
     assert openai["credential_configured"]
 
@@ -391,7 +400,9 @@ def test_the_shared_key_does_not_follow_a_connection_to_another_server(
     assert named["credential_source"] == "environment"
 
 
-@pytest.mark.parametrize("stored", [{"secret_ref": "env:WORK_KEY"}, {"options": {"api_key_env": "WORK_KEY"}}])
+@pytest.mark.parametrize(
+    "stored", [{"secret_ref": "env:WORK_KEY"}, {"options": {"api_key_env": "WORK_KEY"}}]
+)
 def test_the_variable_of_a_service_does_not_follow_either(web, endpoint, monkeypatch, stored):
     monkeypatch.setenv("WORK_KEY", "sk-of-the-service")
     openai = web.provider(label="OpenAI", **stored)
@@ -427,9 +438,7 @@ def test_a_custom_connection_and_the_service_keep_the_key_at_the_same_address(
     assert custom["credential_configured"]
     assert _key_sent_to(web, endpoint, custom["id"]) == ["sk-saved-at-one-address"]
 
-    service = web.patch(
-        f"/providers/{custom['id']}", custom["revision"], options={}, **backend
-    )
+    service = web.patch(f"/providers/{custom['id']}", custom["revision"], options={}, **backend)
     assert service["credential_configured"]
     assert not service["previous_credential_retained"]
     assert "credential_message" not in service
@@ -588,9 +597,7 @@ def _use_the_key_of_the_service(web, provider):
         session.get(Provider, provider["id"]).secret_ref = "db:shared:openai"
 
 
-def test_a_shared_service_key_does_not_follow_a_connection_to_another_server(
-    web, endpoint
-):
+def test_a_shared_service_key_does_not_follow_a_connection_to_another_server(web, endpoint):
     openai = web.provider(
         label="OpenAI", base_url="https://api.openai.com/v1", api_key="sk-saved-for-openai"
     )
@@ -600,9 +607,7 @@ def test_a_shared_service_key_does_not_follow_a_connection_to_another_server(
     with web.database.session() as session:
         assert session.get(Provider, openai["id"]).secret_ref == "db:shared:openai"
 
-    moved = web.patch(
-        f"/providers/{openai['id']}", marked["revision"], base_url=endpoint.url
-    )
+    moved = web.patch(f"/providers/{openai['id']}", marked["revision"], base_url=endpoint.url)
     assert not moved["credential_configured"]
     assert moved["previous_credential_retained"]
     assert moved["credential_message"] == (

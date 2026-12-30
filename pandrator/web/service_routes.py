@@ -285,9 +285,9 @@ def register_service_routes(
                 raise ValueError("Summary view is only available for TTS collections.")
             if view not in (*TTS_CATALOGUE_VIEWS, "summary"):
                 raise ValueError("view must be 'full', 'compact' or 'summary'.")
-            include_profiles_value = str(
-                request.args.get("include_profiles", "true") or "true"
-            ).strip().lower()
+            include_profiles_value = (
+                str(request.args.get("include_profiles", "true") or "true").strip().lower()
+            )
             if include_profiles_value not in {"true", "false"}:
                 raise ValueError("include_profiles must be true or false.")
             include_profiles = include_profiles_value == "true"
@@ -917,11 +917,14 @@ def register_service_routes(
             return message
 
         try:
-            with workspace_reach_scope(database, access.workspace.id), tts_io_scope(
-                fence,
-                allow_environment_credentials=_allow_host_adc,
-                allow_host_adc=_allow_host_adc,
-                redact_diagnostic=redact_sample_diagnostic,
+            with (
+                workspace_reach_scope(database, access.workspace.id),
+                tts_io_scope(
+                    fence,
+                    allow_environment_credentials=_allow_host_adc,
+                    allow_host_adc=_allow_host_adc,
+                    redact_diagnostic=redact_sample_diagnostic,
+                ),
             ):
                 sample = request_speech_sample(
                     base_url=payload.base_url,
@@ -957,7 +960,9 @@ def register_service_routes(
         )
 
         if "session_id" in request.args:
-            return error_response("validation_error", "Project scope is not available for this preview.", 422)
+            return error_response(
+                "validation_error", "Project scope is not available for this preview.", 422
+            )
         try:
             preview_workspace = scope_identifier(request.args.get("workspace_id"))
         except ValueError as error:
@@ -1021,17 +1026,27 @@ def register_service_routes(
                 db_session, access, existing.resource_id, workspace_id=workspace_id
             )
             reservation = services.idempotency.replay_if_present(
-                db_session, principal=principal, operation_id="ttsVoicePreview",
-                idempotency_key=idempotency_key, payload=idempotency_payload,
+                db_session,
+                principal=principal,
+                operation_id="ttsVoicePreview",
+                idempotency_key=idempotency_key,
+                payload=idempotency_payload,
             )
-            return checked_replay(db_session, workspace_id, reservation) if reservation is not None else None
+            return (
+                checked_replay(db_session, workspace_id, reservation)
+                if reservation is not None
+                else None
+            )
 
         def enqueue(db_session, workspace_id, principal, settings, revisions, speech_input):
             reservation = None
             if principal is not None:
                 reservation = services.idempotency.begin(
-                    db_session, principal=principal, operation_id="ttsVoicePreview",
-                    idempotency_key=idempotency_key, payload=idempotency_payload,
+                    db_session,
+                    principal=principal,
+                    operation_id="ttsVoicePreview",
+                    idempotency_key=idempotency_key,
+                    payload=idempotency_payload,
                 )
                 if reservation.replayed:
                     return None, checked_replay(db_session, workspace_id, reservation)
@@ -1040,22 +1055,42 @@ def register_service_routes(
             ]
             with execution_actor_scope(access.actor):
                 job = jobs.enqueue_in_session(
-                    db_session, "tts.preview",
-                    {"text": payload.text, "settings": settings, "workspace_id": workspace_id,
-                     "speech_input": speech_input, **revisions},
-                    workspace_id=workspace_id, max_attempts=1, resource_keys=resource_keys,
+                    db_session,
+                    "tts.preview",
+                    {
+                        "text": payload.text,
+                        "settings": settings,
+                        "workspace_id": workspace_id,
+                        "speech_input": speech_input,
+                        **revisions,
+                    },
+                    workspace_id=workspace_id,
+                    max_attempts=1,
+                    resource_keys=resource_keys,
                 )
             result = _job_payload(job)
             result["workspace_id"] = workspace_id
-            result["preview"] = {"directions": {
-                "source": "inherited" if payload.generation_prompt is None else "custom" if payload.generation_prompt.strip() else "cleared",
-                "present": bool(str(settings.get("generation_prompt") or "").strip()
-                                or str(settings.get("openai_audio_instructions") or "").strip()),
-            }}
+            result["preview"] = {
+                "directions": {
+                    "source": "inherited"
+                    if payload.generation_prompt is None
+                    else "custom"
+                    if payload.generation_prompt.strip()
+                    else "cleared",
+                    "present": bool(
+                        str(settings.get("generation_prompt") or "").strip()
+                        or str(settings.get("openai_audio_instructions") or "").strip()
+                    ),
+                }
+            }
             if reservation is not None:
                 services.idempotency.complete(
-                    db_session, reservation, response=result, status_code=202,
-                    resource_kind="job", resource_id=job.id,
+                    db_session,
+                    reservation,
+                    response=result,
+                    status_code=202,
+                    resource_kind="job",
+                    resource_id=job.id,
                 )
             return result, None
 
@@ -1072,7 +1107,8 @@ def register_service_routes(
                 if replay is not None:
                     return replay_idempotency(replay)
                 model = tts_catalogue.audition_model(
-                    service_id, has_voice=bool(payload.voice or payload.voice_id),
+                    service_id,
+                    has_voice=bool(payload.voice or payload.voice_id),
                     workspace_id=workspace_id,
                 )
             with database.immediate_session() as db_session:
@@ -1082,20 +1118,36 @@ def register_service_routes(
                 if replay is not None:
                     return replay_idempotency(replay)
                 settings = tts_catalogue.preview_settings(
-                    service_id, model=model, voice=payload.voice, language=payload.language,
-                    generation_prompt=payload.generation_prompt, seed=payload.seed,
-                    preserve_blank_voice=("voice" in payload.model_fields_set and not payload.voice.strip()),
-                    workspace_id=workspace_id, db_session=db_session,
+                    service_id,
+                    model=model,
+                    voice=payload.voice,
+                    language=payload.language,
+                    generation_prompt=payload.generation_prompt,
+                    seed=payload.seed,
+                    preserve_blank_voice=(
+                        "voice" in payload.model_fields_set and not payload.voice.strip()
+                    ),
+                    workspace_id=workspace_id,
+                    db_session=db_session,
                 )
                 if settings is None:
                     return error_response("not_found", "TTS service not found.", 404)
                 revisions = capture_voice_provider_settings(db_session, workspace_id)
                 capture = capture_speech_input(
-                    db_session, paths, settings, owner=SpeechInputOwner(workspace_id), voice_id=payload.voice_id,
+                    db_session,
+                    paths,
+                    settings,
+                    owner=SpeechInputOwner(workspace_id),
+                    voice_id=payload.voice_id,
                 )
                 if not capture.requires_files:
                     result, replay = enqueue(
-                        db_session, workspace_id, principal, capture.settings, revisions, None,
+                        db_session,
+                        workspace_id,
+                        principal,
+                        capture.settings,
+                        revisions,
+                        None,
                     )
                     if replay is not None:
                         return replay_idempotency(replay)
@@ -1103,7 +1155,9 @@ def register_service_routes(
 
             def before_io():
                 with database.snapshot_session() as db_session:
-                    current_workspace = require_preview_workspace(db_session, access, preview_workspace)
+                    current_workspace = require_preview_workspace(
+                        db_session, access, preview_workspace
+                    )
                     if current_workspace != workspace_id:
                         raise WorkspaceNotFound()
                     check_voice_provider_settings(db_session, revisions, workspace_id)
@@ -1124,7 +1178,12 @@ def register_service_routes(
                 # protected byte reads/copies have already finished outside it.
                 speech_input = publish_speech_input(db_session, paths, capture, prepared)
                 result, replay = enqueue(
-                    db_session, workspace_id, current_principal, capture.settings, revisions, speech_input,
+                    db_session,
+                    workspace_id,
+                    current_principal,
+                    capture.settings,
+                    revisions,
+                    speech_input,
                 )
                 if replay is not None:
                     raise RuntimeError("The audition receipt changed inside its writer.")

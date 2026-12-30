@@ -982,7 +982,10 @@ def _current_operation(f, source, *, settings=None, payload=None, cancel=None):
     ("metadata", "expected"),
     [
         ({"imported_source_hash": "a" * 64}, ["Hello.", "Goodbye."]),
-        ({"imported_source_hash": "a" * 64, "saved_review": True}, ["Anna: Hello.", "Anna: Goodbye."]),
+        (
+            {"imported_source_hash": "a" * 64, "saved_review": True},
+            ["Anna: Hello.", "Anna: Goodbye."],
+        ),
         ({}, ["Anna: Hello.", "Anna: Goodbye."]),
     ],
 )
@@ -1022,13 +1025,9 @@ def test_configured_optimisation_drops_only_the_revision_speaker_label(speech, m
         "2\n00:00:01,000 --> 00:00:02,000\nSPEAKER_00: Hello.\n",
         encoding="utf-8",
     )
-    source = f.artifacts.register(
-        path, kind="srt", role="transcription", session_id=f.target.id
-    )
+    source = f.artifacts.register(path, kind="srt", role="transcription", session_id=f.target.id)
     with f.database.immediate_session() as session:
-        document = m.Document(
-            session_id=f.target.id, stage="transcription", language="en"
-        )
+        document = m.Document(session_id=f.target.id, stage="transcription", language="en")
         session.add(document)
         session.flush()
         revision = m.DocumentRevision(
@@ -1036,24 +1035,26 @@ def test_configured_optimisation_drops_only_the_revision_speaker_label(speech, m
         )
         session.add(revision)
         session.flush()
-        session.add_all([
-            m.Segment(
-                revision_id=revision.id,
-                ordinal=0,
-                start_ms=0,
-                end_ms=1000,
-                text="Remember: the door stays shut.",
-                speaker="SPEAKER_00",
-            ),
-            m.Segment(
-                revision_id=revision.id,
-                ordinal=1,
-                start_ms=1000,
-                end_ms=2000,
-                text="SPEAKER_00: Hello.",
-                speaker="SPEAKER_00",
-            ),
-        ])
+        session.add_all(
+            [
+                m.Segment(
+                    revision_id=revision.id,
+                    ordinal=0,
+                    start_ms=0,
+                    end_ms=1000,
+                    text="Remember: the door stays shut.",
+                    speaker="SPEAKER_00",
+                ),
+                m.Segment(
+                    revision_id=revision.id,
+                    ordinal=1,
+                    start_ms=1000,
+                    end_ms=2000,
+                    text="SPEAKER_00: Hello.",
+                    speaker="SPEAKER_00",
+                ),
+            ]
+        )
         document.active_revision_id = revision.id
         managed = session.get(m.Artifact, source.id)
         managed.metadata_json = {

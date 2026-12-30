@@ -240,12 +240,8 @@ class GenerationSpeechRuntime:
                 raise ValueError(_CHANGED)
             with self._lock:
                 self._frozen_profiles[binding.service_id] = profile
-                self._runtime_profiles[binding.service_id] = copy_sharing_frozen(
-                    hydrated_profile
-                )
-            current = self._canonical(
-                current, hydrated_profile, selected_model=binding.model
-            )
+                self._runtime_profiles[binding.service_id] = copy_sharing_frozen(hydrated_profile)
+            current = self._canonical(current, hydrated_profile, selected_model=binding.model)
         return current
 
     def validate(self, settings: dict[str, Any]) -> dict[str, Any]:

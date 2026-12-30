@@ -15,34 +15,39 @@ from pandrator.web.tts_catalogue_projection import _slim_model_catalog
 
 
 def native_settings(
-    *, model_catalog: list[Any] | None = None,
+    *,
+    model_catalog: list[Any] | None = None,
     model_voice_modes: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     if model_catalog is None:
-        model_catalog = [{
-            "id": "fixture_breeze",
-            "family": "qwen3_tts",
-            "voice_mode": "design",
-            "nested": {"choices": ["configured"]},
-        }]
+        model_catalog = [
+            {
+                "id": "fixture_breeze",
+                "family": "qwen3_tts",
+                "voice_mode": "design",
+                "nested": {"choices": ["configured"]},
+            }
+        ]
     if model_voice_modes is None:
         model_voice_modes = {"fixture_breeze": "design"}
     return {
-        "provider_configs": [{
-            "id": "audio_cpp",
-            "adapter": "audio_cpp",
-            "api_base": "http://native.invalid:8060",
-            "models": ["fixture_breeze"],
-            "default_model": "fixture_breeze",
-            "model_catalog": model_catalog,
-            "model_voice_modes": model_voice_modes,
-            "settings": {"nested": {"keep": [1]}},
-            "request_defaults": {"sampling": {"seed": [7]}},
-            "extra_body": {"nested": ["extra"]},
-            "speech_path": "/v1/audio/speech",
-            "voice_catalogues": {"fixture_breeze": ["Fixture"]},
-            "voice_metadata": {"Fixture": {"profile": {"tags": ["test"]}}},
-        }],
+        "provider_configs": [
+            {
+                "id": "audio_cpp",
+                "adapter": "audio_cpp",
+                "api_base": "http://native.invalid:8060",
+                "models": ["fixture_breeze"],
+                "default_model": "fixture_breeze",
+                "model_catalog": model_catalog,
+                "model_voice_modes": model_voice_modes,
+                "settings": {"nested": {"keep": [1]}},
+                "request_defaults": {"sampling": {"seed": [7]}},
+                "extra_body": {"nested": ["extra"]},
+                "speech_path": "/v1/audio/speech",
+                "voice_catalogues": {"fixture_breeze": ["Fixture"]},
+                "voice_metadata": {"Fixture": {"profile": {"tags": ["test"]}}},
+            }
+        ],
     }
 
 
@@ -58,7 +63,8 @@ def cached_service(settings, cache, service_id):
 def seed_cached_service(settings, cache, service_id, *, adapter, provider):
     rows = catalogue._shared_service_configs(settings, cache)
     provider_config = next(
-        row for row in settings["provider_configs"]
+        row
+        for row in settings["provider_configs"]
         if isinstance(row, dict) and row.get("id") == service_id
     )
     endpoint = deepcopy(provider_config)
@@ -145,12 +151,15 @@ def test_sparse_fields_copy_only_requested_nested_values_and_keep_aliases():
     source_before = deepcopy(settings)
     cache = {}
     cached_service = cached_native_service(settings, cache)
-    projected = cast(dict[str, Any] | None, catalogue.get_service_config(
-        settings,
-        "audio_cpp",
-        cache,
-        _fields=frozenset({"id", "api_base", "model_catalog"}),
-    ))
+    projected = cast(
+        dict[str, Any] | None,
+        catalogue.get_service_config(
+            settings,
+            "audio_cpp",
+            cache,
+            _fields=frozenset({"id", "api_base", "model_catalog"}),
+        ),
+    )
     assert projected is not None
     assert set(projected) == {"id", "api_base", "model_catalog"}
 
@@ -170,26 +179,31 @@ def test_sparse_fields_copy_only_requested_nested_values_and_keep_aliases():
     poisoned_cache, poisoned_rows = owned_cache(poisoned_settings)
     poisoned_row = next(row for row in poisoned_rows if row["id"] == "audio_cpp")
     poisoned_row["model_catalog"] = [{"id": "unused", "payload": poison}]
-    unrequested = cast(dict[str, Any] | None, catalogue.get_service_config(
-        poisoned_settings,
-        "audio_cpp",
-        poisoned_cache,
-        _fields=frozenset({"id", "api_base"}),
-    ))
+    unrequested = cast(
+        dict[str, Any] | None,
+        catalogue.get_service_config(
+            poisoned_settings,
+            "audio_cpp",
+            poisoned_cache,
+            _fields=frozenset({"id", "api_base"}),
+        ),
+    )
     assert unrequested is not None
     assert unrequested == {"id": "audio_cpp", "api_base": "http://native.invalid:8060"}
     assert "model_catalog" not in unrequested
     assert poisoned_row["model_catalog"][-1]["payload"] is poison
 
-    assert catalogue.get_service_config(
-        settings, "audio_cpp", cache, _fields=frozenset()
-    ) == {}
-    assert catalogue.get_service_config(
-        settings, "audio_cpp", cache, _fields=frozenset({"not_a_field"})
-    ) == {}
-    assert catalogue.get_service_config(
-        settings, "missing-service", cache, _fields=frozenset({"id"})
-    ) is None
+    assert catalogue.get_service_config(settings, "audio_cpp", cache, _fields=frozenset()) == {}
+    assert (
+        catalogue.get_service_config(
+            settings, "audio_cpp", cache, _fields=frozenset({"not_a_field"})
+        )
+        == {}
+    )
+    assert (
+        catalogue.get_service_config(settings, "missing-service", cache, _fields=frozenset({"id"}))
+        is None
+    )
     for alias in ("audio.cpp", "audio-cpp", "audiocpp"):
         aliased = cast(dict[str, Any] | None, catalogue.get_service_config(settings, alias, cache))
         assert aliased is not None
@@ -255,13 +269,16 @@ def test_model_catalog_projection_filters_casefolded_matches_in_original_order()
     settings["provider_configs"][0]["id"] = service_id
     cache = {}
     full = cast(dict[str, Any] | None, catalogue.get_service_config(settings, service_id, cache))
-    projected = cast(dict[str, Any] | None, catalogue.get_service_config(
-        settings,
-        service_id,
-        cache,
-        _fields=frozenset({"model_catalog", "model_voice_modes"}),
-        _model_catalog_id=" TARGET ",
-    ))
+    projected = cast(
+        dict[str, Any] | None,
+        catalogue.get_service_config(
+            settings,
+            service_id,
+            cache,
+            _fields=frozenset({"model_catalog", "model_voice_modes"}),
+            _model_catalog_id=" TARGET ",
+        ),
+    )
 
     assert full is not None and projected is not None
     assert [item["label"] for item in projected["model_catalog"]] == ["first", "second"]
@@ -269,23 +286,29 @@ def test_model_catalog_projection_filters_casefolded_matches_in_original_order()
         tts_handler._audio_cpp_model_metadata("target", full)
     )
     projected["model_catalog"][0]["label"] = "changed"
-    fresh_projection = cast(dict[str, Any] | None, catalogue.get_service_config(
-        settings,
-        service_id,
-        cache,
-        _fields=frozenset({"model_catalog"}),
-        _model_catalog_id="target",
-    ))
+    fresh_projection = cast(
+        dict[str, Any] | None,
+        catalogue.get_service_config(
+            settings,
+            service_id,
+            cache,
+            _fields=frozenset({"model_catalog"}),
+            _model_catalog_id="target",
+        ),
+    )
     assert fresh_projection is not None
     assert fresh_projection["model_catalog"][0]["label"] == "first"
 
-    no_match = cast(dict[str, Any] | None, catalogue.get_service_config(
-        settings,
-        service_id,
-        cache,
-        _fields=frozenset({"model_catalog"}),
-        _model_catalog_id="absent",
-    ))
+    no_match = cast(
+        dict[str, Any] | None,
+        catalogue.get_service_config(
+            settings,
+            service_id,
+            cache,
+            _fields=frozenset({"model_catalog"}),
+            _model_catalog_id="absent",
+        ),
+    )
     assert no_match is not None
     assert no_match == {"model_catalog": []}
 
@@ -293,17 +316,21 @@ def test_model_catalog_projection_filters_casefolded_matches_in_original_order()
     missing_settings["provider_configs"][0]["id"] = service_id
     missing_cache = {}
     missing_row = next(
-        row for row in catalogue._shared_service_configs(missing_settings, missing_cache)
+        row
+        for row in catalogue._shared_service_configs(missing_settings, missing_cache)
         if row["id"] == service_id
     )
     missing_row.pop("model_catalog")
-    missing = cast(dict[str, Any] | None, catalogue.get_service_config(
-        missing_settings,
-        service_id,
-        missing_cache,
-        _fields=frozenset({"model_catalog", "model_voice_modes"}),
-        _model_catalog_id="fixture_breeze",
-    ))
+    missing = cast(
+        dict[str, Any] | None,
+        catalogue.get_service_config(
+            missing_settings,
+            service_id,
+            missing_cache,
+            _fields=frozenset({"model_catalog", "model_voice_modes"}),
+            _model_catalog_id="fixture_breeze",
+        ),
+    )
     assert missing is not None
     assert "model_catalog" not in missing
 
@@ -373,10 +400,18 @@ def test_material_settings_matches_full_lookup_and_fetches_selected_audio_cpp_me
     assert actual == expected
     assert len(actual_calls) == 3
     assert actual_calls[0]["_fields"] == frozenset({"id", "api_base"})
-    assert actual_calls[1]["_fields"] == frozenset({
-        "id", "adapter", "api_base", "settings", "request_defaults",
-        "extra_body", "speech_path", "default_model",
-    })
+    assert actual_calls[1]["_fields"] == frozenset(
+        {
+            "id",
+            "adapter",
+            "api_base",
+            "settings",
+            "request_defaults",
+            "extra_body",
+            "speech_path",
+            "default_model",
+        }
+    )
     assert actual_calls[2]["_fields"] == frozenset({"model_catalog", "model_voice_modes"})
     assert actual_calls[2]["_model_catalog_id"] == model
     assert len(metadata_inputs) == 1
@@ -397,7 +432,9 @@ def test_material_settings_matches_full_lookup_and_fetches_selected_audio_cpp_me
     [(False, None), (True, None), (True, {})],
 )
 def test_material_settings_copies_no_unselected_model_bodies(
-    has_selected_model_entry, selected_options, monkeypatch,
+    has_selected_model_entry,
+    selected_options,
+    monkeypatch,
 ):
     settings = {"service": "audio_cpp", **native_settings()}
     if has_selected_model_entry:
@@ -405,16 +442,20 @@ def test_material_settings_copies_no_unselected_model_bodies(
     source_before = deepcopy(settings)
     cache = {}
     service = cached_native_service(settings, cache)
-    selected = CopyCountDict({
-        "id": "fixture_breeze",
-        "family": "qwen3_tts",
-        "nested": {"values": ["selected"]},
-    })
-    unselected = CopyCountDict({
-        "id": "other_model",
-        "family": "breeze_tts",
-        "nested": {"values": ["unselected"]},
-    })
+    selected = CopyCountDict(
+        {
+            "id": "fixture_breeze",
+            "family": "qwen3_tts",
+            "nested": {"values": ["selected"]},
+        }
+    )
+    unselected = CopyCountDict(
+        {
+            "id": "other_model",
+            "family": "breeze_tts",
+            "nested": {"values": ["unselected"]},
+        }
+    )
     service["model_catalog"] = [selected, unselected]
     cached_catalogue = service["model_catalog"]
     original_lookup = tts_handler.get_service_config
@@ -445,7 +486,8 @@ def test_material_settings_copies_no_unselected_model_bodies(
 
 @pytest.mark.parametrize("selected_options", [None, {}])
 def test_empty_and_null_audio_cpp_model_options_match_full_lookup(
-    selected_options, monkeypatch,
+    selected_options,
+    monkeypatch,
 ):
     settings = {
         "service": "audio_cpp",
@@ -477,9 +519,17 @@ def test_cached_language_capability_and_compiled_outputs_match_full_lookup(monke
         actual_language = resolve_tts_language_support(settings, _service_config_cache={})
 
     assert len(language_calls) == 2
-    assert language_calls[0]["_fields"] == frozenset({
-        "id", "name", "adapter", "provider", "default_model", "api_base", "speech_path",
-    })
+    assert language_calls[0]["_fields"] == frozenset(
+        {
+            "id",
+            "name",
+            "adapter",
+            "provider",
+            "default_model",
+            "api_base",
+            "speech_path",
+        }
+    )
     assert language_calls[1]["_fields"] == frozenset({"model_catalog"})
     assert language_calls[1]["_model_catalog_id"] == "fixture_breeze"
 
@@ -499,11 +549,22 @@ def test_cached_language_capability_and_compiled_outputs_match_full_lookup(monke
         actual_capabilities = resolve_capabilities(settings, _service_config_cache={})
 
     assert len(capability_calls) == 2
-    assert capability_calls[0]["_fields"] == frozenset({
-        "id", "name", "adapter", "provider", "profile_id", "base_url", "api_base",
-        "backend_version", "default_model", "default_voice", "default_voices",
-        "model_voice_modes",
-    })
+    assert capability_calls[0]["_fields"] == frozenset(
+        {
+            "id",
+            "name",
+            "adapter",
+            "provider",
+            "profile_id",
+            "base_url",
+            "api_base",
+            "backend_version",
+            "default_model",
+            "default_voice",
+            "default_voices",
+            "model_voice_modes",
+        }
+    )
     assert capability_calls[1]["_fields"] == frozenset({"model_catalog"})
     assert capability_calls[1]["_model_catalog_id"] == "fixture_breeze"
 
@@ -529,18 +590,33 @@ def test_cached_language_capability_and_compiled_outputs_match_full_lookup(monke
 @pytest.mark.parametrize(
     ("service", "choices", "selected_field"),
     [
-        ("silero", {"silero_model": "silero-top", "xtts_model": "xtts-middle", "model": "model-low"}, "silero_model"),
+        (
+            "silero",
+            {"silero_model": "silero-top", "xtts_model": "xtts-middle", "model": "model-low"},
+            "silero_model",
+        ),
         ("silero", {"xtts_model": "xtts-middle", "model": "model-low"}, "xtts_model"),
         ("silero", {"model": "model-low"}, "model"),
         ("silero", {}, "default_model"),
-        ("elevenlabs", {"elevenlabs_model": "elevenlabs-top", "xtts_model": "xtts-middle", "model": "model-low"}, "elevenlabs_model"),
+        (
+            "elevenlabs",
+            {
+                "elevenlabs_model": "elevenlabs-top",
+                "xtts_model": "xtts-middle",
+                "model": "model-low",
+            },
+            "elevenlabs_model",
+        ),
         ("elevenlabs", {"xtts_model": "xtts-middle", "model": "model-low"}, "xtts_model"),
         ("elevenlabs", {"model": "model-low"}, "model"),
         ("elevenlabs", {}, "default_model"),
     ],
 )
 def test_cached_preflight_preserves_silero_and_elevenlabs_model_precedence(
-    service, choices, selected_field, monkeypatch,
+    service,
+    choices,
+    selected_field,
+    monkeypatch,
 ):
     settings = {"service": service, "language": "auto", **choices}
     source_before = deepcopy(settings)
@@ -582,7 +658,9 @@ def test_cached_preflight_preserves_silero_and_elevenlabs_model_precedence(
         return original_capability_builder(model, endpoint, **kwargs)
 
     with monkeypatch.context() as scoped:
-        scoped.setattr(speech_performance, "capabilities_for_endpoint_model", record_capability_model)
+        scoped.setattr(
+            speech_performance, "capabilities_for_endpoint_model", record_capability_model
+        )
         actual_capabilities = resolve_capabilities(settings, _service_config_cache={})
 
     assert capability_models == [expected_model]
@@ -604,18 +682,22 @@ def test_cached_preflight_copies_only_the_selected_model_body(resolver):
     source_before = deepcopy(settings)
     cache = {}
     service = cached_native_service(settings, cache)
-    selected = CopyCountDict({
-        "id": "fixture_breeze",
-        "family": "qwen3_tts",
-        "voice_mode": "design",
-        "language_support": {"languages": ["en"]},
-        "nested": {"values": ["selected"]},
-    })
-    unselected = CopyCountDict({
-        "id": "other_model",
-        "payload": DeepcopyBomb(),
-        "nested": {"values": ["unselected"]},
-    })
+    selected = CopyCountDict(
+        {
+            "id": "fixture_breeze",
+            "family": "qwen3_tts",
+            "voice_mode": "design",
+            "language_support": {"languages": ["en"]},
+            "nested": {"values": ["selected"]},
+        }
+    )
+    unselected = CopyCountDict(
+        {
+            "id": "other_model",
+            "payload": DeepcopyBomb(),
+            "nested": {"values": ["unselected"]},
+        }
+    )
     service["model_catalog"] = [selected, unselected]
     cached_catalogue = service["model_catalog"]
 
@@ -662,12 +744,14 @@ def test_cached_audio_cpp_capabilities_preserve_exact_row_precedence(monkeypatch
     original_builder = speech_performance.capabilities_for_endpoint_model
 
     def capture_endpoint(model, endpoint, **kwargs):
-        endpoint_captures.append({
-            "model": model,
-            "family": kwargs.get("family"),
-            "voice_mode": kwargs.get("voice_mode"),
-            "model_catalog": deepcopy(endpoint.get("model_catalog")),
-        })
+        endpoint_captures.append(
+            {
+                "model": model,
+                "family": kwargs.get("family"),
+                "voice_mode": kwargs.get("voice_mode"),
+                "model_catalog": deepcopy(endpoint.get("model_catalog")),
+            }
+        )
         return original_builder(model, endpoint, **kwargs)
 
     with monkeypatch.context() as scoped:
@@ -683,9 +767,10 @@ def test_cached_audio_cpp_capabilities_preserve_exact_row_precedence(monkeypatch
     assert endpoint_captures[0]["model"] == "fixture_breeze"
     assert endpoint_captures[0]["family"] == "qwen3_tts"
     assert endpoint_captures[0]["voice_mode"] == "cloning"
-    assert [
-        item["id"] for item in endpoint_captures[0]["model_catalog"]
-    ] == ["Fixture_Breeze", "fixture_breeze"]
+    assert [item["id"] for item in endpoint_captures[0]["model_catalog"]] == [
+        "Fixture_Breeze",
+        "fixture_breeze",
+    ]
     assert settings == source_before
 
 
@@ -710,9 +795,17 @@ def test_language_lookup_skips_metadata_when_selected_model_is_empty(monkeypatch
 
     assert support is None
     assert len(calls) == 1
-    assert calls[0]["_fields"] == frozenset({
-        "id", "name", "adapter", "provider", "default_model", "api_base", "speech_path",
-    })
+    assert calls[0]["_fields"] == frozenset(
+        {
+            "id",
+            "name",
+            "adapter",
+            "provider",
+            "default_model",
+            "api_base",
+            "speech_path",
+        }
+    )
 
 
 def test_uncached_lookups_remain_full_and_explicit_endpoints_skip_catalogue(monkeypatch):
@@ -747,9 +840,13 @@ def test_uncached_lookups_remain_full_and_explicit_endpoints_skip_catalogue(monk
         "id": "audio_cpp",
         "adapter": "audio_cpp",
         "provider": "audio_cpp",
-        "model_catalog": [{
-            "id": "fixture_breeze", "family": "qwen3_tts", "voice_mode": "design",
-        }],
+        "model_catalog": [
+            {
+                "id": "fixture_breeze",
+                "family": "qwen3_tts",
+                "voice_mode": "design",
+            }
+        ],
         "model_voice_modes": {"fixture_breeze": "design"},
     }
 
@@ -828,9 +925,18 @@ def test_cached_azure_speech_uses_canonical_model_and_endpoint_default_voice(mon
         expected = resolve_capabilities(settings, _service_config_cache=prepared_cache())
 
     assert actual == expected
-    assert selections == [(canonical_model, expected_voice, [{
-        "id": canonical_model, "upstream_model_id": "unused",
-    }])]
+    assert selections == [
+        (
+            canonical_model,
+            expected_voice,
+            [
+                {
+                    "id": canonical_model,
+                    "upstream_model_id": "unused",
+                }
+            ],
+        )
+    ]
 
     compile_lookup_calls = []
 
@@ -855,7 +961,8 @@ def test_cached_azure_speech_uses_canonical_model_and_endpoint_default_voice(mon
         )
 
     voice_lookups = [
-        call for call in compile_lookup_calls
+        call
+        for call in compile_lookup_calls
         if call.get("_fields") == frozenset({"default_voice", "default_voices"})
     ]
     assert len(voice_lookups) == 1
@@ -901,11 +1008,22 @@ def test_cached_azure_capability_projection_preserves_upstream_model_mapping(mon
         actual = resolve_capabilities(settings, _service_config_cache=prepared_cache())
 
     assert len(calls) == 2
-    assert calls[0]["_fields"] == frozenset({
-        "id", "name", "adapter", "provider", "profile_id", "base_url", "api_base",
-        "backend_version", "default_model", "default_voice", "default_voices",
-        "model_voice_modes",
-    })
+    assert calls[0]["_fields"] == frozenset(
+        {
+            "id",
+            "name",
+            "adapter",
+            "provider",
+            "profile_id",
+            "base_url",
+            "api_base",
+            "backend_version",
+            "default_model",
+            "default_voice",
+            "default_voices",
+            "model_voice_modes",
+        }
+    )
     assert calls[1]["_fields"] == frozenset({"model_catalog"})
     assert calls[1]["_model_catalog_id"] == deployment
 
@@ -946,9 +1064,7 @@ def test_selected_service_construction_never_reads_or_writes_full_cache_key():
     sentinel = [{"id": "full-catalogue-sentinel"}]
     cache = {cache_key: sentinel}
 
-    selected = catalogue._shared_service_configs(
-        settings, cache, _selected_service_id="xtts"
-    )
+    selected = catalogue._shared_service_configs(settings, cache, _selected_service_id="xtts")
 
     assert [row["id"] for row in selected] == ["xtts"]
     assert cache == {cache_key: sentinel}
@@ -958,11 +1074,13 @@ def test_selected_service_construction_never_reads_or_writes_full_cache_key():
 def test_cold_other_provider_lookup_does_not_copy_unselected_native_override_body():
     poison = DeepcopyBomb()
     settings = {
-        "provider_configs": [{
-            "id": "audio_cpp",
-            "api_base": "http://native.invalid:8060",
-            "model_catalog": [{"id": "unused", "payload": poison}],
-        }],
+        "provider_configs": [
+            {
+                "id": "audio_cpp",
+                "api_base": "http://native.invalid:8060",
+                "model_catalog": [{"id": "unused", "payload": poison}],
+            }
+        ],
     }
 
     selected = catalogue.get_service_config(settings, "openai")
@@ -984,11 +1102,13 @@ def test_stored_native_model_catalogue_is_ignored_and_static_body_kept_owned(
     settings = {
         "service": "audio_cpp",
         **native_settings(
-            model_catalog=[{
-                "id": "fixture_breeze",
-                "family": "qwen3_tts",
-                "payload": poison,
-            }],
+            model_catalog=[
+                {
+                    "id": "fixture_breeze",
+                    "family": "qwen3_tts",
+                    "payload": poison,
+                }
+            ],
         ),
     }
 
@@ -1006,11 +1126,17 @@ def test_a_stored_model_row_follows_this_versions_transcript_rule():
     # A custom audio.cpp connection keeps its stored catalogue; old wording
     # still follows this version's transcript rule.
     service_id = "fixture-audio-cpp"
-    settings = native_settings(model_catalog=[
-        {"id": "breeze_tts_2_q8_0", "label": "My Breeze", "reference_text": "required_for_cloning"},
-        {"id": "cosyvoice3_q8_0", "reference_text": "required_for_cloning"},
-        {"id": "fixture_breeze", "reference_text": "my own note"},
-    ])
+    settings = native_settings(
+        model_catalog=[
+            {
+                "id": "breeze_tts_2_q8_0",
+                "label": "My Breeze",
+                "reference_text": "required_for_cloning",
+            },
+            {"id": "cosyvoice3_q8_0", "reference_text": "required_for_cloning"},
+            {"id": "fixture_breeze", "reference_text": "my own note"},
+        ]
+    )
     settings["provider_configs"][0]["id"] = service_id
     selected = catalogue.get_service_config(settings, service_id)
     assert selected is not None

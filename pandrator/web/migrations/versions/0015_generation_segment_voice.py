@@ -49,16 +49,16 @@ def upgrade() -> None:
     redundant_ids = [
         str(segment_id)
         for segment_id, plan_revision_id, language in connection.execute(
-            sa.select(segments.c.id, segments.c.plan_revision_id, segments.c.language)
-            .where(segments.c.language.is_not(None))
+            sa.select(segments.c.id, segments.c.plan_revision_id, segments.c.language).where(
+                segments.c.language.is_not(None)
+            )
         )
-        if str(language or "").strip().casefold() == inherited_by_revision.get(str(plan_revision_id), "")
+        if str(language or "").strip().casefold()
+        == inherited_by_revision.get(str(plan_revision_id), "")
     ]
     if redundant_ids:
         connection.execute(
-            segments.update()
-            .where(segments.c.id.in_(redundant_ids))
-            .values(language=None)
+            segments.update().where(segments.c.id.in_(redundant_ids)).values(language=None)
         )
 
 

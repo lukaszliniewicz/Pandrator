@@ -104,11 +104,7 @@ def import_audio_reference(
         filename=filename,
         body=body,
         idempotency_key=arguments.idempotency_key,
-        **(
-            {"workspace_id": arguments.workspace_id}
-            if arguments.workspace_id is not None
-            else {}
-        ),
+        **({"workspace_id": arguments.workspace_id} if arguments.workspace_id is not None else {}),
     )
     if arguments.target == "sound":
         candidate = _safe_candidate(result)

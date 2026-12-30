@@ -129,9 +129,7 @@ class WebWorkflowHandlerTests(unittest.TestCase):
         with self.database.session() as session:
             events = list(
                 session.scalars(
-                    select(UsageEvent).where(
-                        UsageEvent.agent_run_id == "run-retry-receipt"
-                    )
+                    select(UsageEvent).where(UsageEvent.agent_run_id == "run-retry-receipt")
                 )
             )
         self.assertEqual(1, len(events))
@@ -272,14 +270,10 @@ class WebWorkflowHandlerTests(unittest.TestCase):
             cost=0.04,
             cost_source="fixture",
         )
-        refusal = LLMRequestError(
-            "provider unavailable", status_code=503, result=partial
-        )
+        refusal = LLMRequestError("provider unavailable", status_code=503, result=partial)
         with (
             mock.patch.object(self.handlers.media_edit, "revision", return_value=revision),
-            mock.patch.object(
-                self.handlers, "_with_database_llm_settings", return_value=hydrated
-            ),
+            mock.patch.object(self.handlers, "_with_database_llm_settings", return_value=hydrated),
             mock.patch.object(self.handlers, "_record_usage") as record_usage,
             mock.patch(
                 "pandrator.logic.llm_handler.chat_completion_with_metadata",
@@ -340,9 +334,7 @@ class WebWorkflowHandlerTests(unittest.TestCase):
 
         with (
             mock.patch.object(self.handlers.media_edit, "revision", return_value=revision),
-            mock.patch.object(
-                self.handlers, "_with_database_llm_settings", return_value=hydrated
-            ),
+            mock.patch.object(self.handlers, "_with_database_llm_settings", return_value=hydrated),
             mock.patch.object(self.handlers, "_record_usage") as record_usage,
             mock.patch(
                 "pandrator.logic.llm_handler.chat_completion_with_metadata",
@@ -366,7 +358,9 @@ class WebWorkflowHandlerTests(unittest.TestCase):
         source_path = self.session_dir / "cancel-source.txt"
         source_bytes = b"Original source.\n"
         source_path.write_bytes(source_bytes)
-        source = self.artifacts.register(source_path, kind="source", role="upload", session_id=self.session.id)
+        source = self.artifacts.register(
+            source_path, kind="source", role="upload", session_id=self.session.id
+        )
         cancel = threading.Event()
         cancel.set()
         result = self.handlers.clean_source(
@@ -382,21 +376,31 @@ class WebWorkflowHandlerTests(unittest.TestCase):
     def test_prepare_text_cancellation_after_preprocessing_preserves_active_plan(self):
         source_path = self.session_dir / "cancel-preparation.txt"
         source_path.write_text("Original narration.", encoding="utf-8")
-        source = self.artifacts.register(source_path, kind="text", role="clean_text", session_id=self.session.id)
+        source = self.artifacts.register(
+            source_path, kind="text", role="clean_text", session_id=self.session.id
+        )
         revision_id, segment_ids = self.handlers._store_generation_plan(
             self.session.id, [{"text": "Existing narration."}], settings={}
         )
         cancel = threading.Event()
+
         def preprocess(*_args, **_kwargs):
             cancel.set()
             return [{"text": "Replacement narration."}]
-        with mock.patch("pandrator.logic.text_preprocessor.preprocess_text", side_effect=preprocess):
+
+        with mock.patch(
+            "pandrator.logic.text_preprocessor.preprocess_text", side_effect=preprocess
+        ):
             result = self.handlers.prepare_text(
-                {"session_id": self.session.id, "source_artifact_id": source.id}, self.progress, cancel
+                {"session_id": self.session.id, "source_artifact_id": source.id},
+                self.progress,
+                cancel,
             )
         self.assertEqual({}, result)
         with self.database.session() as db:
-            plan = db.scalar(select(GenerationPlan).where(GenerationPlan.session_id == self.session.id))
+            plan = db.scalar(
+                select(GenerationPlan).where(GenerationPlan.session_id == self.session.id)
+            )
             self.assertEqual(revision_id, plan.active_revision_id)
             self.assertEqual(segment_ids, list(db.scalars(select(GenerationSegment.id))))
             self.assertEqual([source.id], list(db.scalars(select(Artifact.id))))
@@ -409,25 +413,40 @@ class WebWorkflowHandlerTests(unittest.TestCase):
         source_path = self.session_dir / "standalone-source.txt"
         source_bytes = b"Narration preserved.\n\nNext paragraph.\n"
         source_path.write_bytes(source_bytes)
-        source = self.artifacts.register(source_path, kind="source", role="upload", session_id=self.session.id)
+        source = self.artifacts.register(
+            source_path, kind="source", role="upload", session_id=self.session.id
+        )
         context = SourceWorkflowContext(
-            database=self.database, paths=self.paths, artifacts=self.artifacts,
-            _resolve_input=self.handlers._resolve_input, _session_dir=self.handlers._session_dir,
-            _operation_dir=self.handlers._operation_dir, _session_record=self.handlers._session_record,
+            database=self.database,
+            paths=self.paths,
+            artifacts=self.artifacts,
+            _resolve_input=self.handlers._resolve_input,
+            _session_dir=self.handlers._session_dir,
+            _operation_dir=self.handlers._operation_dir,
+            _session_record=self.handlers._session_record,
             _store_generation_plan=self.handlers._store_generation_plan,
             _validate_download_url=self.handlers._validate_download_url,
             _scaled_progress_callback=workflow_handlers._scaled_progress_callback,
             _fraction_message_callback=workflow_handlers._fraction_message_callback,
             _source_cleaning_progress_callback=workflow_handlers._source_cleaning_progress_callback,
         )
-        result = clean_source(context, {"session_id": self.session.id, "source_artifact_id": source.id}, self.progress, threading.Event())
+        result = clean_source(
+            context,
+            {"session_id": self.session.id, "source_artifact_id": source.id},
+            self.progress,
+            threading.Event(),
+        )
         clean, clean_path = self.artifacts.resolve(result["artifact_id"])
         self.assertEqual("clean_text", clean.role)
         self.assertEqual(source_bytes, clean_path.read_bytes())
         self.assertEqual(source_bytes, source_path.read_bytes())
         with self.database.session() as db:
             baseline = db.scalar(select(Artifact).where(Artifact.role == "extracted_text"))
-            edges = set(db.execute(select(ArtifactEdge.parent_artifact_id, ArtifactEdge.child_artifact_id)).all())
+            edges = set(
+                db.execute(
+                    select(ArtifactEdge.parent_artifact_id, ArtifactEdge.child_artifact_id)
+                ).all()
+            )
             left_out = db.scalar(select(Artifact).where(Artifact.role == "left_out_list"))
             self.assertEqual(
                 {
@@ -443,14 +462,26 @@ class WebWorkflowHandlerTests(unittest.TestCase):
     def test_prepare_text_uses_overridden_store_and_captured_progress_callback(self):
         source_path = self.session_dir / "callback-source.txt"
         source_path.write_text("Narration.", encoding="utf-8")
-        source = self.artifacts.register(source_path, kind="text", role="clean_text", session_id=self.session.id)
+        source = self.artifacts.register(
+            source_path, kind="text", role="clean_text", session_id=self.session.id
+        )
         callback = mock.Mock()
         records = [{"text": "Narration."}]
-        with mock.patch("pandrator.web.workflow_handlers._scaled_progress_callback", return_value=callback) as scale, mock.patch(
-            "pandrator.logic.text_preprocessor.preprocess_text", return_value=records
-        ) as preprocess, mock.patch.object(self.handlers, "_store_generation_plan", return_value=("overridden-revision", [])) as store:
+        with (
+            mock.patch(
+                "pandrator.web.workflow_handlers._scaled_progress_callback", return_value=callback
+            ) as scale,
+            mock.patch(
+                "pandrator.logic.text_preprocessor.preprocess_text", return_value=records
+            ) as preprocess,
+            mock.patch.object(
+                self.handlers, "_store_generation_plan", return_value=("overridden-revision", [])
+            ) as store,
+        ):
             result = self.handlers.prepare_text(
-                {"session_id": self.session.id, "source_artifact_id": source.id}, self.progress, threading.Event()
+                {"session_id": self.session.id, "source_artifact_id": source.id},
+                self.progress,
+                threading.Event(),
             )
         scale.assert_called_once_with(self.progress, 0.1, 0.85)
         self.assertIs(callback, preprocess.call_args.kwargs["progress_callback"])
@@ -464,7 +495,9 @@ class WebWorkflowHandlerTests(unittest.TestCase):
 
         source_path = self.session_dir / "writer-free-source.txt"
         source_path.write_text("Narration.", encoding="utf-8")
-        source = self.artifacts.register(source_path, kind="text", role="clean_text", session_id=self.session.id)
+        source = self.artifacts.register(
+            source_path, kind="text", role="clean_text", session_id=self.session.id
+        )
         records = [{"text": f"Narration block {index}.", "paragraph": "yes"} for index in range(6)]
         real_prepare = workflow_handlers._prepare_generation_plan_rows_impl
         observed = {}
@@ -472,28 +505,46 @@ class WebWorkflowHandlerTests(unittest.TestCase):
         def prepare_with_probe(*args, **kwargs):
             # Another connection that will not wait for the lock writes and commits.
             with self.database.immediate_session(busy_timeout_ms=0) as other:
-                other.add(SessionSetting(
-                    session_id=self.session.id, section="probe-plan-rows", value_json={"ok": True},
-                ))
+                other.add(
+                    SessionSetting(
+                        session_id=self.session.id,
+                        section="probe-plan-rows",
+                        value_json={"ok": True},
+                    )
+                )
             observed["prepared"] = real_prepare(*args, **kwargs)
             return observed["prepared"]
 
         rebuilt = mock.Mock(wraps=generation_plan_store.prepare_generation_plan_rows)
-        with mock.patch("pandrator.logic.text_preprocessor.preprocess_text", return_value=records), mock.patch.object(
-            workflow_handlers, "_prepare_generation_plan_rows_impl", side_effect=prepare_with_probe
-        ), mock.patch.object(generation_plan_store, "prepare_generation_plan_rows", rebuilt):
+        with (
+            mock.patch("pandrator.logic.text_preprocessor.preprocess_text", return_value=records),
+            mock.patch.object(
+                workflow_handlers,
+                "_prepare_generation_plan_rows_impl",
+                side_effect=prepare_with_probe,
+            ),
+            mock.patch.object(generation_plan_store, "prepare_generation_plan_rows", rebuilt),
+        ):
             result = self.handlers.prepare_text(
-                {"session_id": self.session.id, "source_artifact_id": source.id}, self.progress, threading.Event()
+                {"session_id": self.session.id, "source_artifact_id": source.id},
+                self.progress,
+                threading.Event(),
             )
         # The rows built before the writer were the ones stored; none were rebuilt in it.
         rebuilt.assert_not_called()
         with self.database.session() as db:
-            self.assertIsNotNone(db.scalar(select(SessionSetting).where(SessionSetting.section == "probe-plan-rows")))
-            stored = list(db.scalars(
-                select(GenerationSegment.id)
-                .where(GenerationSegment.plan_revision_id == result["generation_plan_revision_id"])
-                .order_by(GenerationSegment.ordinal)
-            ))
+            self.assertIsNotNone(
+                db.scalar(select(SessionSetting).where(SessionSetting.section == "probe-plan-rows"))
+            )
+            stored = list(
+                db.scalars(
+                    select(GenerationSegment.id)
+                    .where(
+                        GenerationSegment.plan_revision_id == result["generation_plan_revision_id"]
+                    )
+                    .order_by(GenerationSegment.ordinal)
+                )
+            )
         self.assertEqual([row["id"] for row in observed["prepared"].rows], stored)
 
     def test_clean_source_uses_captured_extraction_and_agentic_progress_factories(self):
@@ -502,19 +553,47 @@ class WebWorkflowHandlerTests(unittest.TestCase):
 
         source_path = self.session_dir / "callback-source.pdf"
         source_path.write_bytes(b"mocked extraction input")
-        source = self.artifacts.register(source_path, kind="source", role="upload", session_id=self.session.id)
-        document = build_source_document_from_text("Narration.", source_path=str(source_path), filename=source_path.name)
+        source = self.artifacts.register(
+            source_path, kind="source", role="upload", session_id=self.session.id
+        )
+        document = build_source_document_from_text(
+            "Narration.", source_path=str(source_path), filename=source_path.name
+        )
         fraction_callback, phase_callback = mock.Mock(), mock.Mock()
-        with mock.patch("pandrator.web.workflow_handlers._fraction_message_callback", return_value=fraction_callback) as fraction, mock.patch(
-            "pandrator.web.workflow_handlers._source_cleaning_progress_callback", return_value=phase_callback
-        ) as phases, mock.patch("pandrator.logic.source_cleaning.build_source_document", return_value=document) as build, mock.patch(
-            "pandrator.web.provider_settings.build_llm_settings", return_value=(object(), "openai/test")
-        ), mock.patch("pandrator.logic.source_cleaning.run_cleaning_pipeline", return_value=PipelineResult()) as pipeline:
+        with (
+            mock.patch(
+                "pandrator.web.workflow_handlers._fraction_message_callback",
+                return_value=fraction_callback,
+            ) as fraction,
+            mock.patch(
+                "pandrator.web.workflow_handlers._source_cleaning_progress_callback",
+                return_value=phase_callback,
+            ) as phases,
+            mock.patch(
+                "pandrator.logic.source_cleaning.build_source_document", return_value=document
+            ) as build,
+            mock.patch(
+                "pandrator.web.provider_settings.build_llm_settings",
+                return_value=(object(), "openai/test"),
+            ),
+            mock.patch(
+                "pandrator.logic.source_cleaning.run_cleaning_pipeline",
+                return_value=PipelineResult(),
+            ) as pipeline,
+        ):
             self.handlers.clean_source(
-                {"session_id": self.session.id, "source_artifact_id": source.id, "settings": {"agentic": True, "phase_names": ["metadata"]}},
-                self.progress, threading.Event(),
+                {
+                    "session_id": self.session.id,
+                    "source_artifact_id": source.id,
+                    "settings": {"agentic": True, "phase_names": ["metadata"]},
+                },
+                self.progress,
+                threading.Event(),
             )
-        self.assertEqual([mock.call(self.progress, 0.05, 0.35), mock.call(self.progress, 0.4, 0.45)], fraction.call_args_list)
+        self.assertEqual(
+            [mock.call(self.progress, 0.05, 0.35), mock.call(self.progress, 0.4, 0.45)],
+            fraction.call_args_list,
+        )
         self.assertIs(fraction_callback, build.call_args_list[0].kwargs["progress_callback"])
         phases.assert_called_once()
         self.assertEqual((self.progress, 0.45, 0.9), phases.call_args.args)
@@ -577,9 +656,7 @@ class WebWorkflowHandlerTests(unittest.TestCase):
         def state():
             return {
                 entry["stage"]: entry
-                for entry in self.handlers.prerequisite_freshness(
-                    self.session.id, "generate_audio"
-                )
+                for entry in self.handlers.prerequisite_freshness(self.session.id, "generate_audio")
             }["prepare_text"]
 
         current = state()
@@ -587,9 +664,7 @@ class WebWorkflowHandlerTests(unittest.TestCase):
         self.assertEqual([], current["changed_fields"])
         self.assertEqual("preparation_settings", current["settings_evidence"])
 
-        with mock.patch(
-            "pandrator.logic.text_preprocessor.preprocess_text", return_value=records
-        ):
+        with mock.patch("pandrator.logic.text_preprocessor.preprocess_text", return_value=records):
             self.handlers.prepare_text(payload, self.progress, threading.Event())
         current = state()
         self.assertTrue(current["settings_match"])
@@ -721,26 +796,14 @@ class WebWorkflowHandlerTests(unittest.TestCase):
             second_artifact = session.get(Artifact, second["artifact_id"])
             third_artifact = session.get(Artifact, third["artifact_id"])
             fourth_artifact = session.get(Artifact, fourth["artifact_id"])
-            self.assertEqual(
-                "Warm delivery.", first_artifact.metadata_json["generation_prompt"]
-            )
-            self.assertEqual(
-                "audio_cpp", first_artifact.metadata_json["service_adapter"]
-            )
-            self.assertEqual(
-                "Bright delivery.", second_artifact.metadata_json["generation_prompt"]
-            )
+            self.assertEqual("Warm delivery.", first_artifact.metadata_json["generation_prompt"])
+            self.assertEqual("audio_cpp", first_artifact.metadata_json["service_adapter"])
+            self.assertEqual("Bright delivery.", second_artifact.metadata_json["generation_prompt"])
             self.assertEqual(17, first_artifact.metadata_json["seed"])
-            self.assertEqual(
-                17, second_artifact.metadata_json["generation_settings"]["seed"]
-            )
+            self.assertEqual(17, second_artifact.metadata_json["generation_settings"]["seed"])
             self.assertEqual(18, third_artifact.metadata_json["seed"])
-            self.assertEqual(
-                "Other designed words.", fourth_artifact.metadata_json["preview_text"]
-            )
-            self.assertEqual(
-                "preview-one", first_artifact.metadata_json["preview_job_id"]
-            )
+            self.assertEqual("Other designed words.", fourth_artifact.metadata_json["preview_text"])
+            self.assertEqual("preview-one", first_artifact.metadata_json["preview_job_id"])
 
     def test_fraction_message_progress_uses_the_primary_work_counter(self):
         updates = []
@@ -877,7 +940,9 @@ class WebWorkflowHandlerTests(unittest.TestCase):
             self.assertEqual("fr", settings["target_language"])
             self.assertEqual("Warm, quiet delivery.", settings["generation_prompt"])
         self.assertEqual(2, len(rvc_settings))
-        self.assertEqual(["alternate-rvc", "alternate-rvc"], [item["model"] for item in rvc_settings])
+        self.assertEqual(
+            ["alternate-rvc", "alternate-rvc"], [item["model"] for item in rvc_settings]
+        )
         with self.database.session() as session:
             takes = list(
                 session.scalars(
@@ -889,9 +954,7 @@ class WebWorkflowHandlerTests(unittest.TestCase):
             self.assertEqual(segment_ids[:2], [item.generation_segment_id for item in takes])
             self.assertTrue(all(item.kind == "tts_rvc" for item in takes))
             untouched_take = session.scalar(
-                select(AudioTake).where(
-                    AudioTake.generation_segment_id == segment_ids[2]
-                )
+                select(AudioTake).where(AudioTake.generation_segment_id == segment_ids[2])
             )
             self.assertTrue(untouched_take.is_active)
             untouched_segment = plan_blocks.block_by_id(session, segment_ids[2])
@@ -995,9 +1058,7 @@ class WebWorkflowHandlerTests(unittest.TestCase):
         self.assertEqual("catalogue-voice", settings["speaker"])
         self.assertEqual("fr", settings["language"])
         self.assertEqual("fr", settings["target_language"])
-        self.assertEqual(
-            "explicit-catalogue-provider", settings["openai_audio_endpoint"]
-        )
+        self.assertEqual("explicit-catalogue-provider", settings["openai_audio_endpoint"])
         configured = next(
             item
             for item in settings["provider_configs"]
@@ -1016,9 +1077,7 @@ class WebWorkflowHandlerTests(unittest.TestCase):
             self.assertEqual("stored-two", untouched_segment.voice)
             self.assertEqual("it", untouched_segment.language)
             untouched_take = session.scalar(
-                select(AudioTake).where(
-                    AudioTake.generation_segment_id == segment_ids[1]
-                )
+                select(AudioTake).where(AudioTake.generation_segment_id == segment_ids[1])
             )
             self.assertTrue(untouched_take.is_active)
 
@@ -1042,9 +1101,7 @@ class WebWorkflowHandlerTests(unittest.TestCase):
             "name": "Late Catalogue",
             "provider": "openai",
             "api_base": "https://late.example/v1",
-            "secret_ref": database_reference(
-                tts_service_credential_key("late-catalogue")
-            ),
+            "secret_ref": database_reference(tts_service_credential_key("late-catalogue")),
             "models": ["late-model"],
             "voices": ["late-voice"],
         }
@@ -1053,9 +1110,7 @@ class WebWorkflowHandlerTests(unittest.TestCase):
             "name": "Unrelated Catalogue",
             "provider": "openai",
             "api_base": "https://unrelated.example/v1",
-            "secret_ref": database_reference(
-                tts_service_credential_key("unrelated-catalogue")
-            ),
+            "secret_ref": database_reference(tts_service_credential_key("unrelated-catalogue")),
             "models": ["unrelated-model"],
             "voices": ["unrelated-voice"],
         }
@@ -1078,9 +1133,7 @@ class WebWorkflowHandlerTests(unittest.TestCase):
                 WorkspaceSetting(
                     workspace_id=initial_personal_workspace(session).id,
                     key="services.tts",
-                    value_json={
-                        "provider_configs": [late_provider, unrelated_provider]
-                    },
+                    value_json={"provider_configs": [late_provider, unrelated_provider]},
                     revision=1,
                 )
             )
@@ -1113,9 +1166,7 @@ class WebWorkflowHandlerTests(unittest.TestCase):
             source = session.get(GenerationRun, source_run_id)
             run = session.get(GenerationRun, started["id"])
             snapshot = dict(run.settings_snapshot_json)
-            bound_configs = snapshot["selected_segment_override"]["tts"][
-                "provider_configs"
-            ]
+            bound_configs = snapshot["selected_segment_override"]["tts"]["provider_configs"]
             self.assertEqual(["late-catalogue"], [item["id"] for item in bound_configs])
             self.assertNotIn("api_key", bound_configs[0])
             self.assertNotIn("late-secret", json.dumps(snapshot))
@@ -1174,25 +1225,43 @@ class WebWorkflowHandlerTests(unittest.TestCase):
         callback("First: LLM turn 2/2")
         callback("Phase 2/2: Second")
 
-        for expected, (value, _detail) in zip(
-            [0.4, 0.5, 0.6], updates, strict=False
-        ):
+        for expected, (value, _detail) in zip([0.4, 0.5, 0.6], updates, strict=False):
             self.assertAlmostEqual(expected, value)
 
     def test_rerunning_an_upstream_role_marks_previous_descendants_stale(self):
         first_source = self.paths.uploads / "first.txt"
         first_source.write_text("First", encoding="utf-8")
-        source = self.artifacts.register(first_source, kind="source", role="upload", session_id=self.session.id)
+        source = self.artifacts.register(
+            first_source, kind="source", role="upload", session_id=self.session.id
+        )
         first_output = self.session_dir / "cleaned-one.txt"
         first_output.write_text("One", encoding="utf-8")
-        cleaned = self.artifacts.register(first_output, kind="text", role="clean_text", session_id=self.session.id, parent_ids=[source.id])
+        cleaned = self.artifacts.register(
+            first_output,
+            kind="text",
+            role="clean_text",
+            session_id=self.session.id,
+            parent_ids=[source.id],
+        )
         prepared_path = self.session_dir / "prepared-one.json"
         prepared_path.write_text("[]", encoding="utf-8")
-        prepared = self.artifacts.register(prepared_path, kind="json", role="prepared_text", session_id=self.session.id, parent_ids=[cleaned.id])
+        prepared = self.artifacts.register(
+            prepared_path,
+            kind="json",
+            role="prepared_text",
+            session_id=self.session.id,
+            parent_ids=[cleaned.id],
+        )
 
         second_output = self.session_dir / "cleaned-two.txt"
         second_output.write_text("Two", encoding="utf-8")
-        self.artifacts.register(second_output, kind="text", role="clean_text", session_id=self.session.id, parent_ids=[source.id])
+        self.artifacts.register(
+            second_output,
+            kind="text",
+            role="clean_text",
+            session_id=self.session.id,
+            parent_ids=[source.id],
+        )
 
         with self.database.session() as session:
             self.assertEqual(session.get(Artifact, cleaned.id).state, "stale")
@@ -1236,9 +1305,7 @@ class WebWorkflowHandlerTests(unittest.TestCase):
 
         def fake_run(command, **_kwargs):
             captured.append(list(command))
-            Path(command[-1]).write_bytes(
-                f"preview audio {len(captured)}".encode()
-            )
+            Path(command[-1]).write_bytes(f"preview audio {len(captured)}".encode())
 
         with (
             mock.patch(
@@ -1303,9 +1370,7 @@ class WebWorkflowHandlerTests(unittest.TestCase):
             )
         )
         self.assertTrue(repeated_path.endswith(".wav"))
-        self.assertTrue(
-            any("threshold=0.012589" in item for item in captured[0])
-        )
+        self.assertTrue(any("threshold=0.012589" in item for item in captured[0]))
         with self.database.session() as session:
             preview = session.get(Artifact, result["artifact_id"])
             repeated_preview = session.get(Artifact, repeated["artifact_id"])
@@ -1328,22 +1393,23 @@ class WebWorkflowHandlerTests(unittest.TestCase):
         self.assertEqual({source.id, dubbing.id}, parent_ids)
         self.assertEqual({next_source.id, next_dubbing.id}, repeated_parent_ids)
 
-
-
-
-
-
     def test_deepl_translation_resolves_database_credential_at_runtime(self):
         source_path = self.paths.uploads / "source.srt"
         source_path.write_text("1\n00:00:00,000 --> 00:00:01,000\nHello\n", encoding="utf-8")
-        source = self.artifacts.register(source_path, kind="srt", role="transcription", session_id=self.session.id)
+        source = self.artifacts.register(
+            source_path, kind="srt", role="transcription", session_id=self.session.id
+        )
         with self.database.session() as session:
-            upsert_credential(session, auxiliary_credential_key("deepl"), "DeepL API key", "database-deepl-key")
+            upsert_credential(
+                session, auxiliary_credential_key("deepl"), "DeepL API key", "database-deepl-key"
+            )
         translated_path = self.session_dir / "translated.srt"
         translated_path.write_text("1\n00:00:00,000 --> 00:00:01,000\nCześć\n", encoding="utf-8")
         with mock.patch(
             "pandrator.logic.dubbing.llm_translation.translate_srt_file_deepl_with_result",
-            return_value=SimpleNamespace(output_path=str(translated_path), cost=0.0, response_count=1, usage={}),
+            return_value=SimpleNamespace(
+                output_path=str(translated_path), cost=0.0, response_count=1, usage={}
+            ),
         ) as translate:
             result = self.handlers.translate(
                 {
@@ -1387,9 +1453,7 @@ class WebWorkflowHandlerTests(unittest.TestCase):
             "translation_model": "openai/gpt-test",
         }
         store = KnowledgeLedgerStore(self.database)
-        with mock.patch.object(
-            llm_handler, "chat_completion_with_metadata", side_effect=complete
-        ):
+        with mock.patch.object(llm_handler, "chat_completion_with_metadata", side_effect=complete):
             self.handlers.translate(
                 {
                     "session_id": self.session.id,
@@ -1481,9 +1545,7 @@ class WebWorkflowHandlerTests(unittest.TestCase):
             "target_language": "pl",
             "translation_model": "openai/gpt-test",
         }
-        with mock.patch.object(
-            llm_handler, "chat_completion_with_metadata", side_effect=complete
-        ):
+        with mock.patch.object(llm_handler, "chat_completion_with_metadata", side_effect=complete):
             with self.assertRaisesRegex(ValueError, "token limit"):
                 self.handlers.translate(
                     {
@@ -1550,22 +1612,41 @@ class WebWorkflowHandlerTests(unittest.TestCase):
             session_id=self.session.id,
             parent_ids=[source.id],
             settings={**requested_settings, "llm_default_model": "normalized/provider-model"},
-            metadata={"source_artifact_id": source.id, "source_content_hash": source.content_hash, "requested_settings_hash": requested_hash},
+            metadata={
+                "source_artifact_id": source.id,
+                "source_content_hash": source.content_hash,
+                "requested_settings_hash": requested_hash,
+            },
         )
         outcome = OutcomePlanService(self.database)
         current = outcome.get(self.session.id)
         value = current["value"]
-        value["transformations"] = {**value.get("transformations", {}), "translation": True, "generate_audio": True}
-        value["inputs"] = {**value.get("inputs", {}), "translation": "source", "generation": "translation"}
+        value["transformations"] = {
+            **value.get("transformations", {}),
+            "translation": True,
+            "generate_audio": True,
+        }
+        value["inputs"] = {
+            **value.get("inputs", {}),
+            "translation": "source",
+            "generation": "translation",
+        }
         outcome.update(self.session.id, current["revision"], value)
 
-        with mock.patch.object(self.handlers, "translate") as translate, mock.patch.object(
-            self.handlers,
-            "_run_reviewable_generation",
-            return_value={"generation_run_id": "fixture", "status": "completed"},
+        with (
+            mock.patch.object(self.handlers, "translate") as translate,
+            mock.patch.object(
+                self.handlers,
+                "_run_reviewable_generation",
+                return_value={"generation_run_id": "fixture", "status": "completed"},
+            ),
         ):
             result = self.handlers.continue_workflow(
-                {"session_id": self.session.id, "target_stage": "generate_audio", "stage_settings": {"translate": requested_settings}},
+                {
+                    "session_id": self.session.id,
+                    "target_stage": "generate_audio",
+                    "stage_settings": {"translate": requested_settings},
+                },
                 self.progress,
                 threading.Event(),
             )
@@ -1620,17 +1701,31 @@ class WebWorkflowHandlerTests(unittest.TestCase):
         outcome = OutcomePlanService(self.database)
         current = outcome.get(self.session.id)
         value = current["value"]
-        value["transformations"] = {**value.get("transformations", {}), "translation": True, "generate_audio": True}
-        value["inputs"] = {**value.get("inputs", {}), "translation": "source", "generation": "translation"}
+        value["transformations"] = {
+            **value.get("transformations", {}),
+            "translation": True,
+            "generate_audio": True,
+        }
+        value["inputs"] = {
+            **value.get("inputs", {}),
+            "translation": "source",
+            "generation": "translation",
+        }
         outcome.update(self.session.id, current["revision"], value)
         return source, translation
 
     def _continue_generation(self, translate_settings, *, reuse_stages=(), rerun_stages=()):
-        with mock.patch.object(self.handlers, "translate") as translate, mock.patch.object(
-            self.handlers,
-            "_run_reviewable_generation",
-            return_value={"generation_run_id": "fixture", "status": "completed"},
-        ), mock.patch.object(self.handlers, "_with_database_llm_settings", side_effect=self._fake_llm_hydration):
+        with (
+            mock.patch.object(self.handlers, "translate") as translate,
+            mock.patch.object(
+                self.handlers,
+                "_run_reviewable_generation",
+                return_value={"generation_run_id": "fixture", "status": "completed"},
+            ),
+            mock.patch.object(
+                self.handlers, "_with_database_llm_settings", side_effect=self._fake_llm_hydration
+            ),
+        ):
             result = self.handlers.continue_workflow(
                 {
                     "session_id": self.session.id,
@@ -1647,18 +1742,33 @@ class WebWorkflowHandlerTests(unittest.TestCase):
 
     def test_translation_fingerprint_reuse_ignores_submission_shape(self):
         self._voiceover_session_with_translation(
-            {"backend": "llm", "target_language": "pl", "model": "mock/default-model", "instructions": ""}
+            {
+                "backend": "llm",
+                "target_language": "pl",
+                "model": "mock/default-model",
+                "instructions": "",
+            }
         )
         # Same semantics as the stored run, but in the flat stage-dialog shape
         # that previously produced a different whole-dict hash and a rerun.
         translate = self._continue_generation(
-            {"translation_backend": "llm", "target_language": "pl", "translate_model": "default", "instructions": ""}
+            {
+                "translation_backend": "llm",
+                "target_language": "pl",
+                "translate_model": "default",
+                "instructions": "",
+            }
         )
         translate.assert_not_called()
 
     def test_translation_reruns_only_when_fingerprint_changes(self):
         self._voiceover_session_with_translation(
-            {"backend": "llm", "target_language": "pl", "model": "mock/default-model", "instructions": ""}
+            {
+                "backend": "llm",
+                "target_language": "pl",
+                "model": "mock/default-model",
+                "instructions": "",
+            }
         )
         translate = self._continue_generation({"target_language": "de"})
         translate.assert_called_once()
@@ -1673,13 +1783,13 @@ class WebWorkflowHandlerTests(unittest.TestCase):
             }
         )
 
-        translate = self._continue_generation(
-            {"target_language": "pl", "reasoning_effort": "high"}
-        )
+        translate = self._continue_generation({"target_language": "pl", "reasoning_effort": "high"})
 
         translate.assert_called_once()
 
-    def test_parallel_translation_is_part_of_the_fingerprint_but_default_one_is_legacy_compatible(self):
+    def test_parallel_translation_is_part_of_the_fingerprint_but_default_one_is_legacy_compatible(
+        self,
+    ):
         self._voiceover_session_with_translation(
             {
                 "backend": "llm",
@@ -1689,28 +1799,41 @@ class WebWorkflowHandlerTests(unittest.TestCase):
             }
         )
 
-        sequential = self._continue_generation(
-            {"target_language": "pl", "llm_concurrent_calls": 1}
-        )
+        sequential = self._continue_generation({"target_language": "pl", "llm_concurrent_calls": 1})
         sequential.assert_not_called()
-        parallel = self._continue_generation(
-            {"target_language": "pl", "llm_concurrent_calls": 2}
-        )
+        parallel = self._continue_generation({"target_language": "pl", "llm_concurrent_calls": 2})
         parallel.assert_called_once()
 
     def test_reuse_stages_choice_keeps_translation_despite_change(self):
         self._voiceover_session_with_translation(
-            {"backend": "llm", "target_language": "pl", "model": "mock/default-model", "instructions": ""}
+            {
+                "backend": "llm",
+                "target_language": "pl",
+                "model": "mock/default-model",
+                "instructions": "",
+            }
         )
-        translate = self._continue_generation({"target_language": "de"}, reuse_stages=("translate",))
+        translate = self._continue_generation(
+            {"target_language": "de"}, reuse_stages=("translate",)
+        )
         translate.assert_not_called()
 
     def test_rerun_stages_runs_a_fresh_translation(self):
         self._voiceover_session_with_translation(
-            {"backend": "llm", "target_language": "pl", "model": "mock/default-model", "instructions": ""}
+            {
+                "backend": "llm",
+                "target_language": "pl",
+                "model": "mock/default-model",
+                "instructions": "",
+            }
         )
         translate = self._continue_generation(
-            {"translation_backend": "llm", "target_language": "pl", "translate_model": "default", "instructions": ""},
+            {
+                "translation_backend": "llm",
+                "target_language": "pl",
+                "translate_model": "default",
+                "instructions": "",
+            },
             rerun_stages=("translate",),
         )
         translate.assert_called_once()
@@ -1720,9 +1843,7 @@ class WebWorkflowHandlerTests(unittest.TestCase):
     ):
         _source, translation = self._voiceover_session_with_translation(None)
         optimised_path = self.session_dir / "optimised-translation.srt"
-        optimised_path.write_text(
-            "1\n00:00:00,000 --> 00:00:01,000\nCześć.\n", encoding="utf-8"
-        )
+        optimised_path.write_text("1\n00:00:00,000 --> 00:00:01,000\nCześć.\n", encoding="utf-8")
         self.artifacts.register(
             optimised_path,
             kind="srt",
@@ -1743,14 +1864,15 @@ class WebWorkflowHandlerTests(unittest.TestCase):
             matches = fresh if stage_key == "optimize_tts" else True
             return {"settings_match": matches, "source_match": True}
 
-        with mock.patch.object(
-            self.handlers, "_continuation_freshness", side_effect=freshness
-        ), mock.patch.object(self.handlers, "translate") as translate, mock.patch.object(
-            self.handlers, "optimize_tts", return_value={}
-        ) as optimise, mock.patch.object(
-            self.handlers,
-            "_run_reviewable_generation",
-            return_value={"generation_run_id": "fixture", "status": "completed"},
+        with (
+            mock.patch.object(self.handlers, "_continuation_freshness", side_effect=freshness),
+            mock.patch.object(self.handlers, "translate") as translate,
+            mock.patch.object(self.handlers, "optimize_tts", return_value={}) as optimise,
+            mock.patch.object(
+                self.handlers,
+                "_run_reviewable_generation",
+                return_value={"generation_run_id": "fixture", "status": "completed"},
+            ),
         ):
             self.handlers.continue_workflow(
                 {
@@ -1793,39 +1915,77 @@ class WebWorkflowHandlerTests(unittest.TestCase):
             stage_settings={"optimize_document": {"llm_tts_batch_size": 7}},
         )
         optimise.assert_called_once()
-        self.assertEqual(
-            7, optimise.call_args.args[0]["settings"]["llm_tts_batch_size"]
-        )
+        self.assertEqual(7, optimise.call_args.args[0]["settings"]["llm_tts_batch_size"])
 
     def test_reuse_translation_bypasses_selected_parent_lineage_change(self):
         with self.database.session() as session:
             session.get(SessionRecord, self.session.id).workflow_kind = "voiceover"
         source_path = self.paths.uploads / "lineage-source.srt"
         source_path.write_text("1\n00:00:00,000 --> 00:00:01,000\nHello\n", encoding="utf-8")
-        source = self.artifacts.register(source_path, kind="srt", role="upload", session_id=self.session.id, metadata={"original_filename": source_path.name})
+        source = self.artifacts.register(
+            source_path,
+            kind="srt",
+            role="upload",
+            session_id=self.session.id,
+            metadata={"original_filename": source_path.name},
+        )
         parent_path = self.session_dir / "translation-parent.srt"
         parent_path.write_text("1\n00:00:00,000 --> 00:00:01,000\nParent\n", encoding="utf-8")
-        translation_parent = self.artifacts.register(parent_path, kind="srt", role="correction", session_id=self.session.id, parent_ids=[source.id])
+        translation_parent = self.artifacts.register(
+            parent_path,
+            kind="srt",
+            role="correction",
+            session_id=self.session.id,
+            parent_ids=[source.id],
+        )
         translation_path = self.session_dir / "lineage-translation.srt"
         translation_path.write_text("1\n00:00:00,000 --> 00:00:01,000\nCześć\n", encoding="utf-8")
-        translation = self.artifacts.register(translation_path, kind="srt", role="translation", session_id=self.session.id, parent_ids=[translation_parent.id], metadata={"source_artifact_id": translation_parent.id})
+        translation = self.artifacts.register(
+            translation_path,
+            kind="srt",
+            role="translation",
+            session_id=self.session.id,
+            parent_ids=[translation_parent.id],
+            metadata={"source_artifact_id": translation_parent.id},
+        )
         selected_path = self.session_dir / "selected-correction.srt"
         selected_path.write_text("1\n00:00:00,000 --> 00:00:01,000\nSelected\n", encoding="utf-8")
-        selected_correction = self.artifacts.register(selected_path, kind="srt", role="correction", session_id=self.session.id, parent_ids=[source.id])
+        selected_correction = self.artifacts.register(
+            selected_path,
+            kind="srt",
+            role="correction",
+            session_id=self.session.id,
+            parent_ids=[source.id],
+        )
         outcome = OutcomePlanService(self.database)
         current = outcome.get(self.session.id)
         value = current["value"]
-        value["transformations"] = {**value.get("transformations", {}), "translation": True, "generate_audio": True}
-        value["inputs"] = {**value.get("inputs", {}), "translation": "correction", "generation": "translation"}
+        value["transformations"] = {
+            **value.get("transformations", {}),
+            "translation": True,
+            "generate_audio": True,
+        }
+        value["inputs"] = {
+            **value.get("inputs", {}),
+            "translation": "correction",
+            "generation": "translation",
+        }
         outcome.update(self.session.id, current["revision"], value)
         with self.database.session() as session:
-            session.get(SessionStageSelection, (self.session.id, "correct")).artifact_id = selected_correction.id
-            session.get(SessionStageSelection, (self.session.id, "translate")).artifact_id = translation.id
+            session.get(
+                SessionStageSelection, (self.session.id, "correct")
+            ).artifact_id = selected_correction.id
+            session.get(
+                SessionStageSelection, (self.session.id, "translate")
+            ).artifact_id = translation.id
 
-        with mock.patch.object(self.handlers, "translate") as translate, mock.patch.object(
-            self.handlers,
-            "_run_reviewable_generation",
-            return_value={"generation_run_id": "fixture", "status": "completed"},
+        with (
+            mock.patch.object(self.handlers, "translate") as translate,
+            mock.patch.object(
+                self.handlers,
+                "_run_reviewable_generation",
+                return_value={"generation_run_id": "fixture", "status": "completed"},
+            ),
         ):
             self.handlers.continue_workflow(
                 {
@@ -1841,7 +2001,9 @@ class WebWorkflowHandlerTests(unittest.TestCase):
         translate.assert_not_called()
 
     def _resolved_translation_settings(self):
-        resolved, _ = WorkspaceSettingsService(self.database).resolve(self.session.id, ["translation", "subtitles"])
+        resolved, _ = WorkspaceSettingsService(self.database).resolve(
+            self.session.id, ["translation", "subtitles"]
+        )
         settings = {}
         for section in ("translation", "subtitles"):
             settings.update(adapt_runtime_settings(section, resolved.get(section, {})))
@@ -1849,11 +2011,18 @@ class WebWorkflowHandlerTests(unittest.TestCase):
 
     def test_settings_mismatches_detects_translation_target_language_change(self):
         self._voiceover_session_with_translation(
-            {"backend": "llm", "target_language": "pl", "model": "mock/default-model", "instructions": ""}
+            {
+                "backend": "llm",
+                "target_language": "pl",
+                "model": "mock/default-model",
+                "instructions": "",
+            }
         )
         with self.database.session() as session:
             session.get(SessionRecord, self.session.id).target_language = "de"
-        with mock.patch.object(self.handlers, "_with_database_llm_settings", side_effect=self._fake_llm_hydration):
+        with mock.patch.object(
+            self.handlers, "_with_database_llm_settings", side_effect=self._fake_llm_hydration
+        ):
             mismatches = self.handlers.settings_mismatches(self.session.id, "generate_audio")
         self.assertEqual(1, len(mismatches))
         self.assertEqual("translate", mismatches[0]["stage"])
@@ -1861,31 +2030,61 @@ class WebWorkflowHandlerTests(unittest.TestCase):
 
     def test_settings_mismatches_reports_legacy_rerun_and_keeps_matching_raw_hash_quiet(self):
         _source, translation = self._voiceover_session_with_translation(None)
-        with mock.patch.object(self.handlers, "_with_database_llm_settings", side_effect=self._fake_llm_hydration):
+        with mock.patch.object(
+            self.handlers, "_with_database_llm_settings", side_effect=self._fake_llm_hydration
+        ):
             mismatches = self.handlers.settings_mismatches(self.session.id, "generate_audio")
         self.assertEqual(["translate"], [item["stage"] for item in mismatches])
         self.assertEqual(["settings_unverifiable"], mismatches[0]["reasons"])
         settings = self._resolved_translation_settings()
         with self.database.session() as session:
             current = session.get(Artifact, translation.id)
-            current.settings_hash = hashlib.sha256(json.dumps(settings, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")).hexdigest()
-        with mock.patch.object(self.handlers, "_with_database_llm_settings", side_effect=self._fake_llm_hydration):
-            self.assertEqual([], self.handlers.settings_mismatches(self.session.id, "generate_audio"))
+            current.settings_hash = hashlib.sha256(
+                json.dumps(
+                    settings, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str
+                ).encode("utf-8")
+            ).hexdigest()
+        with mock.patch.object(
+            self.handlers, "_with_database_llm_settings", side_effect=self._fake_llm_hydration
+        ):
+            self.assertEqual(
+                [], self.handlers.settings_mismatches(self.session.id, "generate_audio")
+            )
 
     def test_settings_mismatches_reports_translation_source_lineage_change(self):
         source, translation = self._voiceover_session_with_translation(None)
         next_source_path = self.paths.uploads / "next-lineage-source.srt"
         next_source_path.write_text("1\n00:00:00,000 --> 00:00:01,000\nHello\n", encoding="utf-8")
-        next_source = self.artifacts.register(next_source_path, kind="srt", role="upload", session_id=self.session.id, metadata={"original_filename": next_source_path.name})
+        next_source = self.artifacts.register(
+            next_source_path,
+            kind="srt",
+            role="upload",
+            session_id=self.session.id,
+            metadata={"original_filename": next_source_path.name},
+        )
         self.assertEqual(source.content_hash, next_source.content_hash)
         with self.database.session() as session:
-            session.add(SessionSetting(session_id=self.session.id, section="translation", value_json={"source_artifact_id": next_source.id}))
-            session.get(SessionStageSelection, (self.session.id, "translate")).artifact_id = translation.id
+            session.add(
+                SessionSetting(
+                    session_id=self.session.id,
+                    section="translation",
+                    value_json={"source_artifact_id": next_source.id},
+                )
+            )
+            session.get(
+                SessionStageSelection, (self.session.id, "translate")
+            ).artifact_id = translation.id
         settings = self._resolved_translation_settings()
         with self.database.session() as session:
             current = session.get(Artifact, translation.id)
-            current.settings_hash = hashlib.sha256(json.dumps(settings, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")).hexdigest()
-        with mock.patch.object(self.handlers, "_with_database_llm_settings", side_effect=self._fake_llm_hydration):
+            current.settings_hash = hashlib.sha256(
+                json.dumps(
+                    settings, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str
+                ).encode("utf-8")
+            ).hexdigest()
+        with mock.patch.object(
+            self.handlers, "_with_database_llm_settings", side_effect=self._fake_llm_hydration
+        ):
             mismatches = self.handlers.settings_mismatches(self.session.id, "generate_audio")
         self.assertEqual("translate", mismatches[0]["stage"])
         self.assertEqual(["source_lineage_changed"], mismatches[0]["reasons"])
@@ -1911,7 +2110,9 @@ class WebWorkflowHandlerTests(unittest.TestCase):
         )
         records = [{"text": "First narration."}, {"text": "Second narration."}]
         settings = {"language": "en", "sentence_silence_ms": 250, "voice": "alice"}
-        original_id, original_segments = store_generation_plan(context, self.session.id, records, settings=settings)
+        original_id, original_segments = store_generation_plan(
+            context, self.session.id, records, settings=settings
+        )
         changed_voice = {**settings, "voice": "bob", "service": "Kokoro", "model": "other"}
         reused = store_generation_plan(context, self.session.id, records, settings=changed_voice)
         self.assertEqual((original_id, original_segments), reused)
@@ -1928,7 +2129,9 @@ class WebWorkflowHandlerTests(unittest.TestCase):
         self.assertEqual(original_segments[0], forced_segments[0])
         self.assertNotIn(forced_segments[1], original_segments)
         with self.database.session() as db:
-            plan = db.scalar(select(GenerationPlan).where(GenerationPlan.session_id == self.session.id))
+            plan = db.scalar(
+                select(GenerationPlan).where(GenerationPlan.session_id == self.session.id)
+            )
             original = db.get(GenerationPlanRevision, original_id)
             forced = db.get(GenerationPlanRevision, forced_id)
             self.assertEqual(forced_id, plan.active_revision_id)
@@ -1942,24 +2145,49 @@ class WebWorkflowHandlerTests(unittest.TestCase):
 
     def test_generation_plan_store_caller_session_stages_then_rolls_back(self):
         records = [{"text": "Original narration."}]
-        original_id, original_segments = self.handlers._store_generation_plan(self.session.id, records, settings={})
+        original_id, original_segments = self.handlers._store_generation_plan(
+            self.session.id, records, settings={}
+        )
+
         class CallerRollback(Exception):
             pass
+
         with self.assertRaises(CallerRollback):
             with self.database.immediate_session() as caller:
-                with mock.patch.object(self.database, "immediate_session", side_effect=AssertionError("nested transaction")):
+                with mock.patch.object(
+                    self.database,
+                    "immediate_session",
+                    side_effect=AssertionError("nested transaction"),
+                ):
                     staged_id, staged_segments = self.handlers._store_generation_plan(
-                        self.session.id, [{"text": "Staged narration."}], settings={}, db_session=caller, force_new=True
+                        self.session.id,
+                        [{"text": "Staged narration."}],
+                        settings={},
+                        db_session=caller,
+                        force_new=True,
                     )
-                    plan = caller.scalar(select(GenerationPlan).where(GenerationPlan.session_id == self.session.id))
+                    plan = caller.scalar(
+                        select(GenerationPlan).where(GenerationPlan.session_id == self.session.id)
+                    )
                     staged = caller.get(GenerationPlanRevision, staged_id)
                     self.assertEqual(staged_id, plan.active_revision_id)
                     self.assertEqual(original_id, staged.parent_revision_id)
                     self.assertNotEqual(original_segments, staged_segments)
-                    self.assertEqual(staged_segments, list(caller.scalars(select(GenerationSegment.id).where(GenerationSegment.plan_revision_id == staged_id))))
+                    self.assertEqual(
+                        staged_segments,
+                        list(
+                            caller.scalars(
+                                select(GenerationSegment.id).where(
+                                    GenerationSegment.plan_revision_id == staged_id
+                                )
+                            )
+                        ),
+                    )
                 raise CallerRollback()
         with self.database.session() as db:
-            plan = db.scalar(select(GenerationPlan).where(GenerationPlan.session_id == self.session.id))
+            plan = db.scalar(
+                select(GenerationPlan).where(GenerationPlan.session_id == self.session.id)
+            )
             self.assertEqual(original_id, plan.active_revision_id)
             self.assertEqual([original_id], list(db.scalars(select(GenerationPlanRevision.id))))
             self.assertEqual(original_segments, list(db.scalars(select(GenerationSegment.id))))
@@ -1967,24 +2195,35 @@ class WebWorkflowHandlerTests(unittest.TestCase):
     def test_generation_plan_store_mid_write_fault_rolls_back_owned_transaction(self):
         from pandrator.web import workflow_handlers
 
-        original_id, original_segments = self.handlers._store_generation_plan(self.session.id, [{"text": "Original narration."}], settings={})
+        original_id, original_segments = self.handlers._store_generation_plan(
+            self.session.id, [{"text": "Original narration."}], settings={}
+        )
         silence = workflow_handlers._default_silence_after_ms
         calls = []
+
         def fail_second(record, settings, *, is_subtitle=False):
             calls.append(record["text"])
             if len(calls) == 2:
                 raise RuntimeError("forced plan rollback")
             return silence(record, settings, is_subtitle=is_subtitle)
+
         inserted_segments = []
+
         def capture_insert(_connection, _cursor, statement, parameters, _context, _executemany):
             if statement.startswith("INSERT INTO generation_segments"):
                 inserted_segments.append(parameters)
+
         event.listen(self.database.engine, "after_cursor_execute", capture_insert)
         try:
-            with mock.patch.object(workflow_handlers, "_default_silence_after_ms", side_effect=fail_second):
+            with mock.patch.object(
+                workflow_handlers, "_default_silence_after_ms", side_effect=fail_second
+            ):
                 with self.assertRaisesRegex(RuntimeError, "forced plan rollback"):
                     self.handlers._store_generation_plan(
-                        self.session.id, [{"text": "First new narration."}, {"text": "Second new narration."}], settings={}, force_new=True
+                        self.session.id,
+                        [{"text": "First new narration."}, {"text": "Second new narration."}],
+                        settings={},
+                        force_new=True,
                     )
         finally:
             event.remove(self.database.engine, "after_cursor_execute", capture_insert)
@@ -1993,7 +2232,9 @@ class WebWorkflowHandlerTests(unittest.TestCase):
         self.assertEqual([], inserted_segments)
         self.assertEqual(["First new narration.", "Second new narration."], calls)
         with self.database.session() as db:
-            plan = db.scalar(select(GenerationPlan).where(GenerationPlan.session_id == self.session.id))
+            plan = db.scalar(
+                select(GenerationPlan).where(GenerationPlan.session_id == self.session.id)
+            )
             self.assertEqual(original_id, plan.active_revision_id)
             self.assertEqual([original_id], list(db.scalars(select(GenerationPlanRevision.id))))
             self.assertEqual(original_segments, list(db.scalars(select(GenerationSegment.id))))
@@ -2016,16 +2257,26 @@ class WebWorkflowHandlerTests(unittest.TestCase):
         with self.database.session() as db:
             upsert_credential(db, key, "Synthetic standalone fixture", "synthetic-standalone-key")
         settings = {
-            "service": "ElevenLabs", "model": "eleven_multilingual_v2", "voice": "fixture-voice",
-            "language": "en", "tts_concurrent_requests": 1, "max_attempts": 1,
+            "service": "ElevenLabs",
+            "model": "eleven_multilingual_v2",
+            "voice": "fixture-voice",
+            "language": "en",
+            "tts_concurrent_requests": 1,
+            "max_attempts": 1,
         }
         revision_id, segment_ids = self.handlers._store_generation_plan(
             self.session.id, records, settings=settings, source_artifact_id=source.id
         )
         with self.database.session() as db:
             run = GenerationRun(
-                session_id=self.session.id, plan_revision_id=revision_id, status="queued",
-                settings_snapshot_json={"tts": settings, "text": {}, "source_artifact_id": source.id},
+                session_id=self.session.id,
+                plan_revision_id=revision_id,
+                status="queued",
+                settings_snapshot_json={
+                    "tts": settings,
+                    "text": {},
+                    "source_artifact_id": source.id,
+                },
             )
             db.add(run)
             db.flush()
@@ -2062,7 +2313,8 @@ class WebWorkflowHandlerTests(unittest.TestCase):
         first_payload = {"generation_run_id": run_id, "segment_ids": [segment_ids[0]]}
         original_first_payload = deepcopy(first_payload)
         with mock.patch(
-            "pandrator.logic.tts_handler.text_to_audio", return_value=AudioSegment.silent(duration=40)
+            "pandrator.logic.tts_handler.text_to_audio",
+            return_value=AudioSegment.silent(duration=40),
         ) as synthesize:
             first_result = run_generation(context, first_payload, self.progress, threading.Event())
         self.assertEqual(1, synthesize.call_count)
@@ -2072,12 +2324,16 @@ class WebWorkflowHandlerTests(unittest.TestCase):
         with self.database.session() as db:
             first_take = db.scalar(select(AudioTake).where(AudioTake.generation_run_id == run_id))
             first_take_values = {
-                column.name: deepcopy(getattr(first_take, column.name)) for column in AudioTake.__table__.columns
+                column.name: deepcopy(getattr(first_take, column.name))
+                for column in AudioTake.__table__.columns
             }
-            first_usage = db.scalar(select(UsageEvent).where(UsageEvent.generation_run_id == run_id))
+            first_usage = db.scalar(
+                select(UsageEvent).where(UsageEvent.generation_run_id == run_id)
+            )
             self.assertIsNotNone(first_usage)
             first_usage_values = {
-                column.name: deepcopy(getattr(first_usage, column.name)) for column in UsageEvent.__table__.columns
+                column.name: deepcopy(getattr(first_usage, column.name))
+                for column in UsageEvent.__table__.columns
             }
             first_artifact_id = first_take.artifact_id
         _first_artifact, first_path = self.artifacts.resolve(first_artifact_id)
@@ -2087,7 +2343,8 @@ class WebWorkflowHandlerTests(unittest.TestCase):
         resume_payload = {"generation_run_id": run_id, "operation": "resume"}
         original_resume_payload = deepcopy(resume_payload)
         with mock.patch(
-            "pandrator.logic.tts_handler.text_to_audio", return_value=AudioSegment.silent(duration=60)
+            "pandrator.logic.tts_handler.text_to_audio",
+            return_value=AudioSegment.silent(duration=60),
         ) as synthesize:
             result = run_generation(context, resume_payload, self.progress, threading.Event())
         self.assertEqual(1, synthesize.call_count)
@@ -2103,16 +2360,28 @@ class WebWorkflowHandlerTests(unittest.TestCase):
             self.assertEqual(set(segment_ids), {take.generation_segment_id for take in takes})
             self.assertTrue(all(take.is_active and take.status == "completed" for take in takes))
             first_take = db.get(AudioTake, first_take_values["id"])
-            self.assertEqual(first_take_values, {
-                column.name: deepcopy(getattr(first_take, column.name)) for column in AudioTake.__table__.columns
-            })
-            usage = list(db.scalars(select(UsageEvent).where(UsageEvent.generation_run_id == run_id)))
+            self.assertEqual(
+                first_take_values,
+                {
+                    column.name: deepcopy(getattr(first_take, column.name))
+                    for column in AudioTake.__table__.columns
+                },
+            )
+            usage = list(
+                db.scalars(select(UsageEvent).where(UsageEvent.generation_run_id == run_id))
+            )
             self.assertEqual(2, len(usage))
-            self.assertEqual({take.artifact_id for take in takes}, {event.artifact_id for event in usage})
+            self.assertEqual(
+                {take.artifact_id for take in takes}, {event.artifact_id for event in usage}
+            )
             first_usage = db.get(UsageEvent, first_usage_values["id"])
-            self.assertEqual(first_usage_values, {
-                column.name: deepcopy(getattr(first_usage, column.name)) for column in UsageEvent.__table__.columns
-            })
+            self.assertEqual(
+                first_usage_values,
+                {
+                    column.name: deepcopy(getattr(first_usage, column.name))
+                    for column in UsageEvent.__table__.columns
+                },
+            )
             take_artifact_ids = [take.artifact_id for take in takes]
             self.assertEqual(0, db.scalar(select(func.count()).select_from(OutputAssembly)))
         for artifact_id in take_artifact_ids:
@@ -2158,9 +2427,7 @@ class WebWorkflowHandlerTests(unittest.TestCase):
             "settings": {"service": "XTTS", "voice": "fixture", "language": "en"},
         }
         snapshot = {
-            "tts": {
-                "service": "XTTS", "casting_enabled": True, "performance_enabled": False
-            }
+            "tts": {"service": "XTTS", "casting_enabled": True, "performance_enabled": False}
         }
         job = self.handlers.jobs.enqueue(
             "workflow.continue", {"session_id": self.session.id}, session_id=self.session.id
@@ -2181,8 +2448,12 @@ class WebWorkflowHandlerTests(unittest.TestCase):
         ) as lineage:
             with self.assertRaisesRegex(ValueError, "no adopted speaker plan") as raised:
                 run_reviewable_generation(
-                    context, payload, lambda value, detail=None: None, threading.Event(),
-                    resolved_snapshot=snapshot, job_id=job.id,
+                    context,
+                    payload,
+                    lambda value, detail=None: None,
+                    threading.Event(),
+                    resolved_snapshot=snapshot,
+                    job_id=job.id,
                 )
         self.assertIn("Generate without the speaker plan", str(raised.exception))
         # The guard read the revision this stage would voice.
@@ -2196,9 +2467,7 @@ class WebWorkflowHandlerTests(unittest.TestCase):
             pass
 
         with (
-            mock.patch(
-                "pandrator.web.performance_plans.ancestor_adopted_plan", return_value=None
-            ),
+            mock.patch("pandrator.web.performance_plans.ancestor_adopted_plan", return_value=None),
             mock.patch(
                 "pandrator.web.speech_plan_workspace.freeze_speech_snapshot",
                 side_effect=PastTheGuard(),
@@ -2206,7 +2475,10 @@ class WebWorkflowHandlerTests(unittest.TestCase):
         ):
             with self.assertRaises(PastTheGuard):
                 run_reviewable_generation(
-                    context, payload, lambda value, detail=None: None, threading.Event(),
+                    context,
+                    payload,
+                    lambda value, detail=None: None,
+                    threading.Event(),
                     resolved_snapshot=deepcopy(snapshot),
                     job_id=job.id,
                 )
@@ -2219,9 +2491,9 @@ class WebWorkflowHandlerTests(unittest.TestCase):
         )
 
         source_path = self.session_dir / "standalone-generation-start.json"
-        source_bytes = json.dumps([
-            {"text": "First narration."}, {"text": "Second narration."}
-        ]).encode("utf-8")
+        source_bytes = json.dumps(
+            [{"text": "First narration."}, {"text": "Second narration."}]
+        ).encode("utf-8")
         source_path.write_bytes(source_bytes)
         source = self.artifacts.register(
             source_path, kind="json", role="prepared_text", session_id=self.session.id
@@ -2274,9 +2546,9 @@ class WebWorkflowHandlerTests(unittest.TestCase):
                 self.assertEqual("queued", run.status)
                 self.assertEqual(job.id, run.job_id)
                 revision = db.get(GenerationPlanRevision, run.plan_revision_id)
-                plan = db.scalar(select(GenerationPlan).where(
-                    GenerationPlan.session_id == self.session.id
-                ))
+                plan = db.scalar(
+                    select(GenerationPlan).where(GenerationPlan.session_id == self.session.id)
+                )
                 self.assertEqual(plan.active_revision_id, revision.id)
                 frozen = run.settings_snapshot_json
                 self.assertEqual(revision.id, frozen["speech_plan_revision_id"])
@@ -2292,9 +2564,13 @@ class WebWorkflowHandlerTests(unittest.TestCase):
                 self.assertEqual(source.id, frozen["source_artifact_id"])
                 self.assertEqual("fr", frozen["tts"]["language"])
                 self.assertEqual(7, frozen["audio"]["fade_in_ms"])
-                segment_ids = set(db.scalars(select(GenerationSegment.id).where(
-                    GenerationSegment.plan_revision_id == revision.id
-                )))
+                segment_ids = set(
+                    db.scalars(
+                        select(GenerationSegment.id).where(
+                            GenerationSegment.plan_revision_id == revision.id
+                        )
+                    )
+                )
                 self.assertEqual(segment_ids, set(frozen["generation_audio_identities"]))
                 self.assertEqual(2, len(segment_ids))
                 self.assertEqual(0, db.scalar(select(func.count()).select_from(AudioTake)))
@@ -2316,16 +2592,23 @@ class WebWorkflowHandlerTests(unittest.TestCase):
             _secret_free_tts_settings=secret_free,
         )
         result = run_reviewable_generation(
-            context, payload, lambda value, detail=None: progress_events.append((value, detail)),
-            cancel, resolved_snapshot=snapshot, job_id=job.id,
+            context,
+            payload,
+            lambda value, detail=None: progress_events.append((value, detail)),
+            cancel,
+            resolved_snapshot=snapshot,
+            job_id=job.id,
         )
         self.assertIs(expected, result)
         selected_payload = {**deepcopy(payload), "speech_plan_revision_id": revision_ids[0]}
         original_selected_payload = deepcopy(selected_payload)
         selected_result = run_reviewable_generation(
-            context, selected_payload,
-            lambda value, detail=None: progress_events.append((value, detail)), cancel,
-            resolved_snapshot=snapshot, job_id=job.id,
+            context,
+            selected_payload,
+            lambda value, detail=None: progress_events.append((value, detail)),
+            cancel,
+            resolved_snapshot=snapshot,
+            job_id=job.id,
         )
         self.assertIs(expected, selected_result)
         self.assertEqual(original_selected_payload, selected_payload)
@@ -2335,90 +2618,163 @@ class WebWorkflowHandlerTests(unittest.TestCase):
         self.assertEqual(original_payload, payload)
         self.assertEqual(original_snapshot, snapshot)
         self.assertEqual(source_bytes, source_path.read_bytes())
-        self.assertEqual([
-            "resolve", "language", "store", "secret_free", "secret_free", "generate",
-            "resolve", "language", "secret_free", "secret_free", "generate",
-        ], [name for name, _value in callbacks])
+        self.assertEqual(
+            [
+                "resolve",
+                "language",
+                "store",
+                "secret_free",
+                "secret_free",
+                "generate",
+                "resolve",
+                "language",
+                "secret_free",
+                "secret_free",
+                "generate",
+            ],
+            [name for name, _value in callbacks],
+        )
         self.assertEqual(("resolve", "controlled-source-selection"), callbacks[0])
         self.assertEqual(10, len(progress_events))
         for offset in (0, 5):
-            self.assertEqual([
-                (0.0, "Preparing generation segments"), (0.03, "Generation segments ready")
-            ], progress_events[offset:offset + 2])
+            self.assertEqual(
+                [(0.0, "Preparing generation segments"), (0.03, "Generation segments ready")],
+                progress_events[offset : offset + 2],
+            )
             for expected_value, (value, detail) in zip(
-                (0.03, 0.515, 1.0), progress_events[offset + 2:offset + 5], strict=True
+                (0.03, 0.515, 1.0), progress_events[offset + 2 : offset + 5], strict=True
             ):
                 self.assertAlmostEqual(expected_value, value)
                 self.assertEqual("controlled synthesis", detail)
 
     def test_generation_plan_redacts_nested_secrets_without_mutating_runtime_settings(self):
         settings = {
-            "language": "en", "voice": "fixture", "model": "test-model",
-            "api_key": "synthetic-top-key", "password": "synthetic-password",
+            "language": "en",
+            "voice": "fixture",
+            "model": "test-model",
+            "api_key": "synthetic-top-key",
+            "password": "synthetic-password",
             "audio_cpp_voice_ref": "inline-reference",
             "audio_cpp_reference_text": "inline-transcript",
-            "provider_configs": [{
-                "id": "elevenlabs", "secret_ref": "db:tts:elevenlabs", "api_key_env": "ELEVENLABS_API_KEY",
-                "api_key": "synthetic-provider-key", "options": {"headers": {
-                    "Authorization": "synthetic-bearer", "User-Agent": "fixture-agent",
-                }, "temperature": 0.3},
-            }],
+            "provider_configs": [
+                {
+                    "id": "elevenlabs",
+                    "secret_ref": "db:tts:elevenlabs",
+                    "api_key_env": "ELEVENLABS_API_KEY",
+                    "api_key": "synthetic-provider-key",
+                    "options": {
+                        "headers": {
+                            "Authorization": "synthetic-bearer",
+                            "User-Agent": "fixture-agent",
+                        },
+                        "temperature": 0.3,
+                    },
+                }
+            ],
         }
         original = deepcopy(settings)
         records = [{"text": "Narration."}]
-        revision_id, segment_ids = self.handlers._store_generation_plan(self.session.id, records, settings=settings)
+        revision_id, segment_ids = self.handlers._store_generation_plan(
+            self.session.id, records, settings=settings
+        )
         self.assertEqual(original, settings)
         with self.database.session() as db:
             saved = db.get(GenerationPlanRevision, revision_id).settings_json
             self.assertFalse(contains_inline_secret(saved))
             self.assertNotIn("audio_cpp_voice_ref", saved)
             self.assertNotIn("audio_cpp_reference_text", saved)
-            self.assertEqual({key: original[key] for key in ("language", "voice", "model")}, {key: saved[key] for key in ("language", "voice", "model")})
+            self.assertEqual(
+                {key: original[key] for key in ("language", "voice", "model")},
+                {key: saved[key] for key in ("language", "voice", "model")},
+            )
             provider = saved["provider_configs"][0]
             self.assertEqual("db:tts:elevenlabs", provider["secret_ref"])
             self.assertEqual("ELEVENLABS_API_KEY", provider["api_key_env"])
-            self.assertEqual({"headers": {"User-Agent": "fixture-agent"}, "temperature": 0.3}, provider["options"])
+            self.assertEqual(
+                {"headers": {"User-Agent": "fixture-agent"}, "temperature": 0.3},
+                provider["options"],
+            )
         rotated = deepcopy(settings)
         rotated["provider_configs"][0]["api_key"] = "synthetic-rotated-key"
-        self.assertEqual((revision_id, segment_ids), self.handlers._store_generation_plan(self.session.id, records, settings=rotated))
+        self.assertEqual(
+            (revision_id, segment_ids),
+            self.handlers._store_generation_plan(self.session.id, records, settings=rotated),
+        )
         self.assertEqual("synthetic-rotated-key", rotated["provider_configs"][0]["api_key"])
 
     def test_generation_plan_reuse_redacts_legacy_settings_without_changing_topology(self):
         from pandrator.web.speech_plan_context import plan_signature
 
         records, settings = [{"text": "Narration."}], {"voice": "fixture"}
-        revision_id, segment_ids = self.handlers._store_generation_plan(self.session.id, records, settings=settings)
+        revision_id, segment_ids = self.handlers._store_generation_plan(
+            self.session.id, records, settings=settings
+        )
         with self.database.session() as db:
             revision = db.get(GenerationPlanRevision, revision_id)
-            revision.settings_json = {**revision.settings_json, "provider_configs": [{
-                "id": "elevenlabs", "secret_ref": "db:tts:elevenlabs", "api_key": "synthetic-legacy-key",
-            }]}
-            signature, digest, number = plan_signature(db, revision_id), revision.content_hash, revision.revision_number
+            revision.settings_json = {
+                **revision.settings_json,
+                "provider_configs": [
+                    {
+                        "id": "elevenlabs",
+                        "secret_ref": "db:tts:elevenlabs",
+                        "api_key": "synthetic-legacy-key",
+                    }
+                ],
+            }
+            signature, digest, number = (
+                plan_signature(db, revision_id),
+                revision.content_hash,
+                revision.revision_number,
+            )
 
         class CallerRollback(Exception):
             pass
 
         with self.assertRaises(CallerRollback):
             with self.database.immediate_session() as caller:
-                self.assertEqual((revision_id, segment_ids), self.handlers._store_generation_plan(
-                    self.session.id, records, settings=settings, db_session=caller
-                ))
-                self.assertFalse(contains_inline_secret(caller.get(GenerationPlanRevision, revision_id).settings_json))
+                self.assertEqual(
+                    (revision_id, segment_ids),
+                    self.handlers._store_generation_plan(
+                        self.session.id, records, settings=settings, db_session=caller
+                    ),
+                )
+                self.assertFalse(
+                    contains_inline_secret(
+                        caller.get(GenerationPlanRevision, revision_id).settings_json
+                    )
+                )
                 raise CallerRollback()
         with self.database.session() as db:
-            self.assertTrue(contains_inline_secret(db.get(GenerationPlanRevision, revision_id).settings_json))
-        self.assertEqual((revision_id, segment_ids), self.handlers._store_generation_plan(self.session.id, records, settings=settings))
+            self.assertTrue(
+                contains_inline_secret(db.get(GenerationPlanRevision, revision_id).settings_json)
+            )
+        self.assertEqual(
+            (revision_id, segment_ids),
+            self.handlers._store_generation_plan(self.session.id, records, settings=settings),
+        )
         with self.database.session() as db:
             revision = db.get(GenerationPlanRevision, revision_id)
             self.assertFalse(contains_inline_secret(revision.settings_json))
-            self.assertEqual("db:tts:elevenlabs", revision.settings_json["provider_configs"][0]["secret_ref"])
-            self.assertEqual((signature, digest, number), (plan_signature(db, revision_id), revision.content_hash, revision.revision_number))
+            self.assertEqual(
+                "db:tts:elevenlabs", revision.settings_json["provider_configs"][0]["secret_ref"]
+            )
+            self.assertEqual(
+                (signature, digest, number),
+                (plan_signature(db, revision_id), revision.content_hash, revision.revision_number),
+            )
             self.assertEqual(1, db.scalar(select(func.count()).select_from(GenerationPlanRevision)))
 
     def test_generation_plan_reuses_revision_for_identical_content(self):
         records = [{"text": "First sentence.", "paragraph": "yes"}, {"text": "Second sentence."}]
-        settings = {"language": "en", "paragraph_silence_ms": 700, "sentence_silence_ms": 250, "voice": "alice"}
-        first_id, first_segments = self.handlers._store_generation_plan(self.session.id, records, settings=settings)
+        settings = {
+            "language": "en",
+            "paragraph_silence_ms": 700,
+            "sentence_silence_ms": 250,
+            "voice": "alice",
+        }
+        first_id, first_segments = self.handlers._store_generation_plan(
+            self.session.id, records, settings=settings
+        )
         # Voice, service, and model choices do not alter segmentation, so the
         # plan revision (and with it takes, edits, and run history) is kept.
         second_id, second_segments = self.handlers._store_generation_plan(
@@ -2445,7 +2801,9 @@ class WebWorkflowHandlerTests(unittest.TestCase):
         )
         self.assertNotEqual(changed_silence_id, changed_merge_id)
         with self.database.session() as session:
-            plan = session.scalar(select(GenerationPlan).where(GenerationPlan.session_id == self.session.id))
+            plan = session.scalar(
+                select(GenerationPlan).where(GenerationPlan.session_id == self.session.id)
+            )
             self.assertEqual(changed_merge_id, plan.active_revision_id)
         third_id, _ = self.handlers._store_generation_plan(
             self.session.id,
@@ -2465,16 +2823,29 @@ class WebWorkflowHandlerTests(unittest.TestCase):
         source_path = self.session_dir / "standalone-binding.srt"
         source_bytes = b"7\n00:00:01,000 --> 00:00:02,500\n[SPEAKER_1]: First narration.\n\n11\n00:00:03,000 --> 00:00:04,750\n[SPEAKER_2]: Second narration.\n"
         source_path.write_bytes(source_bytes)
-        source = self.artifacts.register(source_path, kind="srt", role="translation", session_id=self.session.id, metadata={"language": "en"})
+        source = self.artifacts.register(
+            source_path,
+            kind="srt",
+            role="translation",
+            session_id=self.session.id,
+            metadata={"language": "en"},
+        )
         unused = mock.Mock(side_effect=AssertionError("unused context port"))
         context = GenerationBindingContext(
-            database=self.database, artifacts=self.artifacts,
-            _session_record=lambda _id: self.session, _resolve_input=self.artifacts.resolve,
-            _operation_dir=unused, _latest_stage_input=unused,
+            database=self.database,
+            artifacts=self.artifacts,
+            _session_record=lambda _id: self.session,
+            _resolve_input=self.artifacts.resolve,
+            _operation_dir=unused,
+            _latest_stage_input=unused,
             _usable_language=WorkflowHandlers._usable_language,
-            _subtitle_speaker_map=lambda artifact, path: subtitle_speaker_map(context, artifact, path),
-            _subtitle_generation_records=unused, _store_generation_plan=unused,
-            _generation_source_for_plan_refresh=unused, _generation_language=unused,
+            _subtitle_speaker_map=lambda artifact, path: subtitle_speaker_map(
+                context, artifact, path
+            ),
+            _subtitle_generation_records=unused,
+            _store_generation_plan=unused,
+            _generation_source_for_plan_refresh=unused,
+            _generation_language=unused,
             _materialize_subtitle_generation_plan=unused,
             _structured_speaker=workflow_handlers._structured_speaker,
             _speech_block_settings=workflow_handlers._speech_block_settings,
@@ -2482,16 +2853,26 @@ class WebWorkflowHandlerTests(unittest.TestCase):
             _generation_segmentation_settings=workflow_handlers._generation_segmentation_settings,
             _logger=workflow_handlers.logger,
         )
-        records, revision_id, display = subtitle_generation_records(context, source, source_path, {}, "en")
+        records, revision_id, display = subtitle_generation_records(
+            context, source, source_path, {}, "en"
+        )
         self.assertIs(source, display)
         self.assertIsNone(revision_id)
         self.assertEqual(source_bytes, source_path.read_bytes())
         self.assertEqual([[7], [11]], [record["source_segment_ids"] for record in records])
         self.assertEqual(["SPEAKER_1", "SPEAKER_2"], [record["speaker"] for record in records])
-        self.assertEqual(["First narration.", "Second narration."], [record["text"] for record in records])
+        self.assertEqual(
+            ["First narration.", "Second narration."], [record["text"] for record in records]
+        )
         cues = [cue for record in records for cue in record["provenance"]["source_cues"]]
-        self.assertEqual([(7, 1000, 2500), (11, 3000, 4750)], [(cue["reference"], cue["start_ms"], cue["end_ms"]) for cue in cues])
-        self.assertEqual(["subtitle_ordinal", "subtitle_ordinal"], [record["provenance"]["source_reference_namespace"] for record in records])
+        self.assertEqual(
+            [(7, 1000, 2500), (11, 3000, 4750)],
+            [(cue["reference"], cue["start_ms"], cue["end_ms"]) for cue in cues],
+        )
+        self.assertEqual(
+            ["subtitle_ordinal", "subtitle_ordinal"],
+            [record["provenance"]["source_reference_namespace"] for record in records],
+        )
         self.assertEqual(["en", "en"], [record["language"] for record in records])
         unused.assert_not_called()
         with self.database.session() as db:
@@ -2501,17 +2882,35 @@ class WebWorkflowHandlerTests(unittest.TestCase):
     def test_generation_binding_refresh_uses_instance_callbacks_and_mutates_snapshot_exactly(self):
         source_path = self.session_dir / "binding-refresh.srt"
         source_path.write_text("1\n00:00:00,000 --> 00:00:01,000\nNarration.\n", encoding="utf-8")
-        source = self.artifacts.register(source_path, kind="srt", role="tts_optimized", session_id=self.session.id)
-        snapshot = {"text": {"use_existing_speech_plans": False, "marker": "retained"}, "tts": {"voice": "fixture"}, "other": {"unchanged": []}}
+        source = self.artifacts.register(
+            source_path, kind="srt", role="tts_optimized", session_id=self.session.id
+        )
+        snapshot = {
+            "text": {"use_existing_speech_plans": False, "marker": "retained"},
+            "tts": {"voice": "fixture"},
+            "other": {"unchanged": []},
+        }
         expected = deepcopy(snapshot)
         expected["source_artifact_id"] = source.id
         expected["text"]["use_existing_speech_plans"] = True
-        with mock.patch.object(self.handlers, "_generation_source_for_plan_refresh", return_value=source) as select_source, mock.patch.object(
-            self.handlers, "_resolve_input", return_value=(source, source_path)
-        ) as resolve, mock.patch.object(self.handlers, "_generation_language", return_value="pl") as language, mock.patch.object(
-            self.handlers, "_materialize_subtitle_generation_plan", return_value="callback-revision"
-        ) as materialize:
-            self.assertEqual("callback-revision", self.handlers.refresh_generation_plan(self.session.id, snapshot))
+        with (
+            mock.patch.object(
+                self.handlers, "_generation_source_for_plan_refresh", return_value=source
+            ) as select_source,
+            mock.patch.object(
+                self.handlers, "_resolve_input", return_value=(source, source_path)
+            ) as resolve,
+            mock.patch.object(self.handlers, "_generation_language", return_value="pl") as language,
+            mock.patch.object(
+                self.handlers,
+                "_materialize_subtitle_generation_plan",
+                return_value="callback-revision",
+            ) as materialize,
+        ):
+            self.assertEqual(
+                "callback-revision",
+                self.handlers.refresh_generation_plan(self.session.id, snapshot),
+            )
         select_source.assert_called_once_with(self.session.id)
         resolve.assert_called_once_with(source.id)
         self.assertEqual(expected, snapshot)
@@ -2534,7 +2933,9 @@ class WebWorkflowHandlerTests(unittest.TestCase):
         source_bytes = f"1\n00:00:01,250 --> 00:00:03,750\n{text}\n".encode()
         path.write_bytes(source_bytes)
         source = self.artifacts.register(
-            path, kind="srt", role="tts_optimized",
+            path,
+            kind="srt",
+            role="tts_optimized",
             metadata={"speech_markup": {"1": f'<segment id="1">{text}</segment>'}},
         )
         with warnings.catch_warnings():
@@ -2569,11 +2970,15 @@ class WebWorkflowHandlerTests(unittest.TestCase):
             session_id=self.session.id,
             metadata={"speech_markup": {"2": '<segment id="old">Second.</segment>'}},
         )
-        _, revision_id = self.handlers._store_srt_document(self.session.id, artifact, "tts_optimized")
+        _, revision_id = self.handlers._store_srt_document(
+            self.session.id, artifact, "tts_optimized"
+        )
         with self.database.session() as db:
             rows = list(
                 db.scalars(
-                    select(Segment).where(Segment.revision_id == revision_id).order_by(Segment.ordinal)
+                    select(Segment)
+                    .where(Segment.revision_id == revision_id)
+                    .order_by(Segment.ordinal)
                 )
             )
             self.assertEqual(["First.", "Second."], [row.text for row in rows])
@@ -2632,19 +3037,26 @@ class WebWorkflowHandlerTests(unittest.TestCase):
         with self.database.session() as db:
             upsert_credential(db, key, "Synthetic only", secret)
         settings = {
-            "service": "ElevenLabs", "voice": "fixture-voice",
-            "provider_configs": [{
-                "id": "elevenlabs", "secret_ref": reference,
-                "connection_mode": "external",
-            }],
+            "service": "ElevenLabs",
+            "voice": "fixture-voice",
+            "provider_configs": [
+                {
+                    "id": "elevenlabs",
+                    "secret_ref": reference,
+                    "connection_mode": "external",
+                }
+            ],
         }
         runtime = hydrate_tts_settings(
-            self.database, self.paths, settings,
+            self.database,
+            self.paths,
+            settings,
             manager_bridge=SimpleNamespace(configured=False),
         )
         self.assertEqual(secret, runtime["provider_configs"][0]["api_key"])
         payload = {
-            "session_id": self.session.id, "source_artifact_id": source.id,
+            "session_id": self.session.id,
+            "source_artifact_id": source.id,
             "settings": runtime,
         }
         before = deepcopy(payload)
@@ -2668,63 +3080,82 @@ class WebWorkflowHandlerTests(unittest.TestCase):
         self.assertEqual(reference, saved["tts"]["provider_configs"][0]["secret_ref"])
         self.assertEqual(reference, saved["audio"]["provider_configs"][0]["secret_ref"])
         rehydrated = hydrate_tts_settings(
-            self.database, self.paths, saved["tts"],
+            self.database,
+            self.paths,
+            saved["tts"],
             manager_bridge=SimpleNamespace(configured=False),
         )
         self.assertEqual(secret, rehydrated["provider_configs"][0]["api_key"])
         self.assertEqual(before, payload)
         self.assertEqual(source_bytes, path.read_bytes())
         with self.database.session() as db:
-            self.assertEqual(secret, db.get(StoredCredential, (initial_personal_workspace(db).id, key)).secret_value)
+            self.assertEqual(
+                secret,
+                db.get(StoredCredential, (initial_personal_workspace(db).id, key)).secret_value,
+            )
 
     def test_reviewable_start_hands_its_job_to_generation(self):
         """A workflow continuation's generation reports pace and retries on its job."""
 
         _path, _source_bytes, source = self._reviewable_start_source()
         revision_id, _ = self.handlers._store_generation_plan(
-            self.session.id, [{"text": "Native narration."}],
-            settings={"service": "XTTS"}, source_artifact_id=source.id,
+            self.session.id,
+            [{"text": "Native narration."}],
+            settings={"service": "XTTS"},
+            source_artifact_id=source.id,
         )
         job = self.handlers.jobs.enqueue(
             "workflow.continue", {"session_id": self.session.id}, session_id=self.session.id
         )
         captured = []
         payload = {
-            "session_id": self.session.id, "source_artifact_id": source.id,
-            "settings": {"service": "XTTS"}, "speech_plan_revision_id": revision_id,
+            "session_id": self.session.id,
+            "source_artifact_id": source.id,
+            "settings": {"service": "XTTS"},
+            "speech_plan_revision_id": revision_id,
         }
         with mock.patch.object(
-            self.handlers, "run_generation",
+            self.handlers,
+            "run_generation",
             side_effect=lambda value, _progress, _cancel: captured.append(value) or {},
         ):
             self.handlers._run_reviewable_generation(
                 payload, self.progress, threading.Event(), job_id=job.id
             )
-            self.handlers._run_reviewable_generation(
-                payload, self.progress, threading.Event()
-            )
+            self.handlers._run_reviewable_generation(payload, self.progress, threading.Event())
         self.assertEqual(job.id, captured[0]["_job_id"])
         self.assertNotIn("_job_id", captured[1])
 
     def test_reviewable_start_redacts_snapshot_sections_without_mutating_inputs(self):
         path, source_bytes, source = self._reviewable_start_source()
         payload = {
-            "session_id": self.session.id, "source_artifact_id": source.id,
+            "session_id": self.session.id,
+            "source_artifact_id": source.id,
             "settings": {"service": "XTTS", "api_key": "synthetic-flat-key"},
         }
         snapshot = {
-            "tts": {"provider_configs": [{
-                "id": "fixture-provider", "api_key": "synthetic-config-key",
-                "secret_ref": "env:FIXTURE_API_KEY",
-            }]},
-            "selected_segment_override": {"tts": {
-                "authorization": "synthetic-authorization", "voice": "fixture-voice",
-            }},
+            "tts": {
+                "provider_configs": [
+                    {
+                        "id": "fixture-provider",
+                        "api_key": "synthetic-config-key",
+                        "secret_ref": "env:FIXTURE_API_KEY",
+                    }
+                ]
+            },
+            "selected_segment_override": {
+                "tts": {
+                    "authorization": "synthetic-authorization",
+                    "voice": "fixture-voice",
+                }
+            },
             "text": {"nested": [{"password": "synthetic-password", "retained": 7}]},
         }
         revision_id, _ = self.handlers._store_generation_plan(
-            self.session.id, [{"text": "Native narration."}],
-            settings={"service": "XTTS"}, source_artifact_id=source.id,
+            self.session.id,
+            [{"text": "Native narration."}],
+            settings={"service": "XTTS"},
+            source_artifact_id=source.id,
         )
         payload["speech_plan_revision_id"] = revision_id
         before_payload, before_snapshot = deepcopy(payload), deepcopy(snapshot)
@@ -2738,7 +3169,9 @@ class WebWorkflowHandlerTests(unittest.TestCase):
             self.assertFalse(contains_inline_secret(saved))
             self.assertEqual(7, saved["text"]["nested"][0]["retained"])
             self.assertEqual("fixture-voice", saved["selected_segment_override"]["tts"]["voice"])
-            self.assertEqual("env:FIXTURE_API_KEY", saved["tts"]["provider_configs"][0]["secret_ref"])
+            self.assertEqual(
+                "env:FIXTURE_API_KEY", saved["tts"]["provider_configs"][0]["secret_ref"]
+            )
             self.assertTrue(saved["speech_plan_signature"])
             self.assertTrue(saved["generation_audio_identities"])
         self.assertEqual(before_payload, payload)
@@ -2758,14 +3191,21 @@ class WebWorkflowHandlerTests(unittest.TestCase):
                     observed["updated_at"] = run.updated_at
                 raise error
 
-        with mock.patch(
-            "pandrator.logic.tts_handler.text_to_audio",
-            return_value=AudioSegment.silent(duration=25),
-        ), self.assertRaises(RuntimeError) as raised:
+        with (
+            mock.patch(
+                "pandrator.logic.tts_handler.text_to_audio",
+                return_value=AudioSegment.silent(duration=25),
+            ),
+            self.assertRaises(RuntimeError) as raised,
+        ):
             self.handlers._run_reviewable_generation(
-                {"session_id": self.session.id, "source_artifact_id": source.id,
-                 "settings": {"service": "XTTS", "llm_tts_optimization": False}},
-                progress, threading.Event(),
+                {
+                    "session_id": self.session.id,
+                    "source_artifact_id": source.id,
+                    "settings": {"service": "XTTS", "llm_tts_optimization": False},
+                },
+                progress,
+                threading.Event(),
             )
         self.assertIs(error, raised.exception)
         self.assertEqual("completed", observed["status"])
@@ -2782,7 +3222,9 @@ class WebWorkflowHandlerTests(unittest.TestCase):
     def test_reviewable_start_preserves_native_cancellation_after_delegate_error(self):
         path, source_bytes, source = self._reviewable_start_source()
         generation = GenerationService(
-            self.database, JobQueue(self.database), WorkspaceSettingsService(self.database),
+            self.database,
+            JobQueue(self.database),
+            WorkspaceSettingsService(self.database),
             artifacts=self.artifacts,
         )
         error = RuntimeError("Injected error after cancellation")
@@ -2796,11 +3238,18 @@ class WebWorkflowHandlerTests(unittest.TestCase):
                 observed["status"], observed["updated_at"] = run.status, run.updated_at
             raise error
 
-        with mock.patch.object(self.handlers, "run_generation", side_effect=cancel_then_raise), self.assertRaises(RuntimeError) as raised:
+        with (
+            mock.patch.object(self.handlers, "run_generation", side_effect=cancel_then_raise),
+            self.assertRaises(RuntimeError) as raised,
+        ):
             self.handlers._run_reviewable_generation(
-                {"session_id": self.session.id, "source_artifact_id": source.id,
-                 "settings": {"service": "XTTS"}},
-                self.progress, threading.Event(),
+                {
+                    "session_id": self.session.id,
+                    "source_artifact_id": source.id,
+                    "settings": {"service": "XTTS"},
+                },
+                self.progress,
+                threading.Event(),
             )
         self.assertIs(error, raised.exception)
         self.assertEqual("canceled", observed["status"])
@@ -2828,11 +3277,18 @@ class WebWorkflowHandlerTests(unittest.TestCase):
             raise error
 
         try:
-            with mock.patch.object(self.handlers, "run_generation", side_effect=fail_active), self.assertRaises(RuntimeError) as raised:
+            with (
+                mock.patch.object(self.handlers, "run_generation", side_effect=fail_active),
+                self.assertRaises(RuntimeError) as raised,
+            ):
                 self.handlers._run_reviewable_generation(
-                    {"session_id": self.session.id, "source_artifact_id": source.id,
-                     "settings": {"service": "XTTS"}},
-                    self.progress, threading.Event(),
+                    {
+                        "session_id": self.session.id,
+                        "source_artifact_id": source.id,
+                        "settings": {"service": "XTTS"},
+                    },
+                    self.progress,
+                    threading.Event(),
                 )
             self.assertIs(error, raised.exception)
             observed["writer"].assert_called_once_with()
@@ -2856,16 +3312,28 @@ class WebWorkflowHandlerTests(unittest.TestCase):
             return original(*args, **kwargs)
 
         started = []
-        with mock.patch.object(
-            generation_audio_identity, "plan_audio_identities", side_effect=plan_audio_identities
-        ), mock.patch.object(
-            self.handlers, "run_generation",
-            side_effect=lambda payload, _progress, _cancel: started.append(payload) or {"status": "completed"},
+        with (
+            mock.patch.object(
+                generation_audio_identity,
+                "plan_audio_identities",
+                side_effect=plan_audio_identities,
+            ),
+            mock.patch.object(
+                self.handlers,
+                "run_generation",
+                side_effect=lambda payload, _progress, _cancel: (
+                    started.append(payload) or {"status": "completed"}
+                ),
+            ),
         ):
             self.handlers._run_reviewable_generation(
-                {"session_id": self.session.id, "source_artifact_id": source.id,
-                 "settings": {"service": "XTTS"}},
-                self.progress, cancel,
+                {
+                    "session_id": self.session.id,
+                    "source_artifact_id": source.id,
+                    "settings": {"service": "XTTS"},
+                },
+                self.progress,
+                cancel,
             )
         return started
 
@@ -2913,26 +3381,46 @@ class WebWorkflowHandlerTests(unittest.TestCase):
         path = self.session_dir / "publication-source.srt"
         source_bytes = b"1\n00:00:01,000 --> 00:00:05,000\nHello world. A second phrase.\n"
         path.write_bytes(source_bytes)
-        source = self.artifacts.register(path, kind="srt", role="transcription", session_id=self.session.id)
+        source = self.artifacts.register(
+            path, kind="srt", role="transcription", session_id=self.session.id
+        )
         initial = self.handlers._materialize_subtitle_generation_plan(
             self.session.id, source, path, {"speech_block_max_chars": 220}, "en"
         )
         with self.database.session() as db:
-            segment = db.scalar(select(GenerationSegment).where(GenerationSegment.plan_revision_id == initial))
+            segment = db.scalar(
+                select(GenerationSegment).where(GenerationSegment.plan_revision_id == initial)
+            )
             segment_id, segment_revision = segment.id, segment.revision
-        service = GenerationService(self.database, JobQueue(self.database), WorkspaceSettingsService(self.database), artifacts=self.artifacts)
+        service = GenerationService(
+            self.database,
+            JobQueue(self.database),
+            WorkspaceSettingsService(self.database),
+            artifacts=self.artifacts,
+        )
         return path, source_bytes, source, initial, segment_id, segment_revision, service
 
     def test_materialize_subtitle_plan_rechecks_edits_before_publication(self):
-        path, source_bytes, source, initial, segment_id, segment_revision, service = self._subtitle_publication_fixture()
+        path, source_bytes, source, initial, segment_id, segment_revision, service = (
+            self._subtitle_publication_fixture()
+        )
         build = self.handlers._subtitle_generation_records
+
         def build_then_edit(*args, **kwargs):
             result = build(*args, **kwargs)
-            service.update_segment(segment_id, segment_revision, {"text": "Concurrent reviewed edit."})
+            service.update_segment(
+                segment_id, segment_revision, {"text": "Concurrent reviewed edit."}
+            )
             return result
-        with mock.patch.object(self.handlers, "_subtitle_generation_records", side_effect=build_then_edit), mock.patch.object(
-            self.handlers, "_store_generation_plan", wraps=self.handlers._store_generation_plan
-        ) as store:
+
+        with (
+            mock.patch.object(
+                self.handlers, "_subtitle_generation_records", side_effect=build_then_edit
+            ),
+            mock.patch.object(
+                self.handlers, "_store_generation_plan", wraps=self.handlers._store_generation_plan
+            ) as store,
+        ):
             selected = self.handlers._materialize_subtitle_generation_plan(
                 self.session.id, source, path, {"speech_block_max_chars": 120}, "en"
             )
@@ -2940,27 +3428,53 @@ class WebWorkflowHandlerTests(unittest.TestCase):
         store.assert_not_called()
         self.assertEqual(source_bytes, path.read_bytes())
         with self.database.session() as db:
-            plan = db.scalar(select(GenerationPlan).where(GenerationPlan.session_id == self.session.id))
+            plan = db.scalar(
+                select(GenerationPlan).where(GenerationPlan.session_id == self.session.id)
+            )
             self.assertEqual(initial, plan.active_revision_id)
             segment = plan_blocks.block_by_id(db, segment_id)
             self.assertEqual("Concurrent reviewed edit.", segment.text)
             self.assertEqual(segment_revision + 1, segment.revision)
             self.assertEqual(1, db.scalar(select(func.count()).select_from(GenerationPlanRevision)))
-            self.assertEqual(1, db.scalar(select(func.count()).select_from(Artifact).where(Artifact.role == "speech_blocks")))
+            self.assertEqual(
+                1,
+                db.scalar(
+                    select(func.count())
+                    .select_from(Artifact)
+                    .where(Artifact.role == "speech_blocks")
+                ),
+            )
 
     def test_materialize_subtitle_plan_stores_in_its_publication_transaction(self):
-        path, source_bytes, source, initial, _segment_id, _revision, _service = self._subtitle_publication_fixture()
+        path, source_bytes, source, initial, _segment_id, _revision, _service = (
+            self._subtitle_publication_fixture()
+        )
         store = self.handlers._store_generation_plan
         callers = []
+
         def store_in_publication(*args, **kwargs):
             caller = kwargs.get("db_session")
             self.assertIsNotNone(caller)
             callers.append(caller)
-            with mock.patch.object(self.database, "immediate_session", side_effect=AssertionError("nested plan transaction")):
+            with mock.patch.object(
+                self.database,
+                "immediate_session",
+                side_effect=AssertionError("nested plan transaction"),
+            ):
                 result = store(*args, **kwargs)
-            self.assertEqual(result[0], caller.scalar(select(GenerationPlan.active_revision_id).where(GenerationPlan.session_id == self.session.id)))
+            self.assertEqual(
+                result[0],
+                caller.scalar(
+                    select(GenerationPlan.active_revision_id).where(
+                        GenerationPlan.session_id == self.session.id
+                    )
+                ),
+            )
             return result
-        with mock.patch.object(self.handlers, "_store_generation_plan", side_effect=store_in_publication):
+
+        with mock.patch.object(
+            self.handlers, "_store_generation_plan", side_effect=store_in_publication
+        ):
             selected = self.handlers._materialize_subtitle_generation_plan(
                 self.session.id, source, path, {"speech_block_max_chars": 120}, "en"
             )
@@ -2968,7 +3482,14 @@ class WebWorkflowHandlerTests(unittest.TestCase):
         self.assertNotEqual(initial, selected)
         self.assertEqual(source_bytes, path.read_bytes())
         with self.database.session() as db:
-            self.assertEqual(selected, db.scalar(select(GenerationPlan.active_revision_id).where(GenerationPlan.session_id == self.session.id)))
+            self.assertEqual(
+                selected,
+                db.scalar(
+                    select(GenerationPlan.active_revision_id).where(
+                        GenerationPlan.session_id == self.session.id
+                    )
+                ),
+            )
             self.assertEqual(2, db.scalar(select(func.count()).select_from(GenerationPlanRevision)))
 
     def _stamp_plan_block(self, db, block):
@@ -3047,11 +3568,7 @@ class WebWorkflowHandlerTests(unittest.TestCase):
             self.assertEqual(1, len(blocks))
             self.assertEqual("completed", blocks[0].status)
             takes = list(
-                db.scalars(
-                    select(AudioTake).where(
-                        AudioTake.generation_segment_id == blocks[0].id
-                    )
-                )
+                db.scalars(select(AudioTake).where(AudioTake.generation_segment_id == blocks[0].id))
             )
         self.assertEqual(1, len(takes))
         self.assertEqual(take_id, takes[0].parent_take_id)
@@ -3060,20 +3577,36 @@ class WebWorkflowHandlerTests(unittest.TestCase):
     def test_materialize_subtitle_plan_rejects_changed_active_revision_before_publication(self):
         from pandrator.web.settings_policy import RevisionConflict
 
-        path, source_bytes, source, initial, segment_id, _segment_revision, service = self._subtitle_publication_fixture()
+        path, source_bytes, source, initial, segment_id, _segment_revision, service = (
+            self._subtitle_publication_fixture()
+        )
         build = self.handlers._subtitle_generation_records
         captured = {}
+
         def build_then_split(*args, **kwargs):
             result = build(*args, **kwargs)
-            changed = service.revise_topology(self.session.id, initial, {
-                "action": "split", "segment_id": segment_id, "cursor": 5, "text_layer": "display",
-            })
+            changed = service.revise_topology(
+                self.session.id,
+                initial,
+                {
+                    "action": "split",
+                    "segment_id": segment_id,
+                    "cursor": 5,
+                    "text_layer": "display",
+                },
+            )
             captured["revision_id"] = changed["plan_revision_id"]
             captured["segment_ids"] = changed["segment_ids"]
             return result
-        with mock.patch.object(self.handlers, "_subtitle_generation_records", side_effect=build_then_split), mock.patch.object(
-            self.handlers, "_store_generation_plan", wraps=self.handlers._store_generation_plan
-        ) as store:
+
+        with (
+            mock.patch.object(
+                self.handlers, "_subtitle_generation_records", side_effect=build_then_split
+            ),
+            mock.patch.object(
+                self.handlers, "_store_generation_plan", wraps=self.handlers._store_generation_plan
+            ) as store,
+        ):
             with self.assertRaisesRegex(RevisionConflict, "selected speech plan changed"):
                 self.handlers._materialize_subtitle_generation_plan(
                     self.session.id, source, path, {"speech_block_max_chars": 120}, "en"
@@ -3081,13 +3614,29 @@ class WebWorkflowHandlerTests(unittest.TestCase):
         store.assert_not_called()
         self.assertEqual(source_bytes, path.read_bytes())
         with self.database.session() as db:
-            plan = db.scalar(select(GenerationPlan).where(GenerationPlan.session_id == self.session.id))
+            plan = db.scalar(
+                select(GenerationPlan).where(GenerationPlan.session_id == self.session.id)
+            )
             self.assertEqual(captured["revision_id"], plan.active_revision_id)
-            self.assertEqual(captured["segment_ids"], list(db.scalars(select(GenerationSegment.id).where(
-                GenerationSegment.plan_revision_id == captured["revision_id"]
-            ).order_by(GenerationSegment.ordinal))))
+            self.assertEqual(
+                captured["segment_ids"],
+                list(
+                    db.scalars(
+                        select(GenerationSegment.id)
+                        .where(GenerationSegment.plan_revision_id == captured["revision_id"])
+                        .order_by(GenerationSegment.ordinal)
+                    )
+                ),
+            )
             self.assertEqual(2, db.scalar(select(func.count()).select_from(GenerationPlanRevision)))
-            self.assertEqual(1, db.scalar(select(func.count()).select_from(Artifact).where(Artifact.role == "speech_blocks")))
+            self.assertEqual(
+                1,
+                db.scalar(
+                    select(func.count())
+                    .select_from(Artifact)
+                    .where(Artifact.role == "speech_blocks")
+                ),
+            )
 
     def test_subtitle_plan_threshold_is_monotonic_and_preserves_speaker(self):
         # Explicitly exercise legacy threshold-based merging; passage mode preserves boundaries.
@@ -3150,9 +3699,7 @@ class WebWorkflowHandlerTests(unittest.TestCase):
         self.assertEqual(2, len(second))
         self.assertEqual("First sentence. Second sentence.", second[0].text)
         self.assertEqual([1, 2], second[0].source_segment_ids_json)
-        self.assertEqual(["SPEAKER_1", "SPEAKER_2"], [
-            segment.speaker for segment in second
-        ])
+        self.assertEqual(["SPEAKER_1", "SPEAKER_2"], [segment.speaker for segment in second])
 
     def test_reviewed_subtitle_speech_uses_the_same_merged_partition(self):
         # Explicitly exercise legacy threshold-based merging; passage mode preserves boundaries.
@@ -3230,9 +3777,7 @@ Hello.
             segments[0].optimized_text,
         )
         self.assertEqual([1, 2], segments[0].source_segment_ids_json)
-        self.assertEqual(["SPEAKER_1", "SPEAKER_2"], [
-            segment.speaker for segment in segments
-        ])
+        self.assertEqual(["SPEAKER_1", "SPEAKER_2"], [segment.speaker for segment in segments])
         generation = GenerationService(
             self.database,
             JobQueue(self.database),
@@ -3244,9 +3789,7 @@ Hello.
         with self.database.session() as session:
             run = session.get(GenerationRun, started["id"])
         self.assertEqual(speech.id, run.settings_snapshot_json["source_artifact_id"])
-        self.assertTrue(
-            run.settings_snapshot_json["text"]["use_existing_speech_plans"]
-        )
+        self.assertTrue(run.settings_snapshot_json["text"]["use_existing_speech_plans"])
 
     def test_reviewed_subtitle_partition_caps_both_aligned_text_variants(self):
         display_path = self.session_dir / "short-display.srt"
@@ -3308,9 +3851,7 @@ Expanded pronunciation for cue two.
                     .order_by(GenerationSegment.ordinal)
                 ).all()
             )
-        self.assertEqual([[1], [2]], [
-            segment.source_segment_ids_json for segment in segments
-        ])
+        self.assertEqual([[1], [2]], [segment.source_segment_ids_json for segment in segments])
         self.assertEqual(
             [
                 "Expanded pronunciation for cue one.",
@@ -3372,9 +3913,7 @@ A single reviewed cue.
                 ).all()
             )
         self.assertEqual(1, len(segments))
-        self.assertTrue(
-            all(segment.source_segment_ids_json == [1] for segment in segments)
-        )
+        self.assertTrue(all(segment.source_segment_ids_json == [1] for segment in segments))
         self.assertEqual(1, len({segment.alignment_group for segment in segments}))
         self.assertEqual(
             "A single reviewed cue.",
@@ -3432,9 +3971,7 @@ A single reviewed cue.
         with self.database.session() as session:
             run = session.get(GenerationRun, started["id"])
             plan = session.scalar(
-                select(GenerationPlan).where(
-                    GenerationPlan.session_id == self.session.id
-                )
+                select(GenerationPlan).where(GenerationPlan.session_id == self.session.id)
             )
             old_count = session.scalar(
                 select(func.count())
@@ -3444,10 +3981,7 @@ A single reviewed cue.
             new_segments = list(
                 session.scalars(
                     select(GenerationSegment)
-                    .where(
-                        GenerationSegment.plan_revision_id
-                        == run.plan_revision_id
-                    )
+                    .where(GenerationSegment.plan_revision_id == run.plan_revision_id)
                     .order_by(GenerationSegment.ordinal)
                 ).all()
             )
@@ -3462,9 +3996,7 @@ A single reviewed cue.
         )
         self.assertEqual(
             200,
-            run.settings_snapshot_json["tts"][
-                "speech_block_merge_threshold"
-            ],
+            run.settings_snapshot_json["tts"]["speech_block_merge_threshold"],
         )
         self.assertEqual(
             source.id,
@@ -3521,9 +4053,7 @@ A single reviewed cue.
                 generation_run_id=None,
                 status="completed",
             )
-            session.add_all(
-                [first_assembly, second_assembly, third_assembly, selection_assembly]
-            )
+            session.add_all([first_assembly, second_assembly, third_assembly, selection_assembly])
             session.flush()
             ids = (
                 first_run.id,
@@ -3643,7 +4173,10 @@ A single reviewed cue.
             session_id=self.session.id,
             metadata={"original_filename": "raw-book.txt"},
         )
-        with mock.patch("pandrator.logic.tts_handler.text_to_audio", return_value=AudioSegment.silent(duration=25)):
+        with mock.patch(
+            "pandrator.logic.tts_handler.text_to_audio",
+            return_value=AudioSegment.silent(duration=25),
+        ):
             result = self.handlers.continue_workflow(
                 {
                     "session_id": self.session.id,
@@ -3657,12 +4190,23 @@ A single reviewed cue.
                 self.progress,
                 threading.Event(),
             )
-        self.assertEqual([item["stage"] for item in result["artifacts"]], ["clean_source", "prepare_text", "generate_audio"])
+        self.assertEqual(
+            [item["stage"] for item in result["artifacts"]],
+            ["clean_source", "prepare_text", "generate_audio"],
+        )
         with self.database.session() as session:
             run = session.scalar(select(GenerationRun))
-            segments = list(session.scalars(select(GenerationSegment).order_by(GenerationSegment.ordinal)).all())
+            segments = list(
+                session.scalars(select(GenerationSegment).order_by(GenerationSegment.ordinal)).all()
+            )
             takes = list(session.scalars(select(AudioTake)).all())
-            combined = list(session.scalars(select(Artifact).where(Artifact.role.in_(("audiobook_audio", "assembled_audio")))).all())
+            combined = list(
+                session.scalars(
+                    select(Artifact).where(
+                        Artifact.role.in_(("audiobook_audio", "assembled_audio"))
+                    )
+                ).all()
+            )
             self.assertEqual("completed", run.status)
             self.assertEqual(len(segments), len(takes))
             self.assertEqual([], combined)
@@ -3670,37 +4214,74 @@ A single reviewed cue.
     def test_automatic_generation_runs_document_optimization_but_stops_before_export(self):
         raw_path = self.paths.uploads / "automatic-book.txt"
         raw_path.write_text("Chapter One\n\nA short paragraph.", encoding="utf-8")
-        self.artifacts.register(raw_path, kind="source", role="upload", session_id=self.session.id, metadata={"original_filename": raw_path.name})
+        self.artifacts.register(
+            raw_path,
+            kind="source",
+            role="upload",
+            session_id=self.session.id,
+            metadata={"original_filename": raw_path.name},
+        )
         outcomes = OutcomePlanService(self.database)
         current = outcomes.get(self.session.id)
         value = current["value"]
         value["transformations"]["llm_tts_document_optimization"] = True
         outcomes.update(self.session.id, current["revision"], value)
+
         def fake_optimize(payload, _progress, _cancel):
             source, source_path = self.handlers._resolve_input(payload["source_artifact_id"])
             destination = self.session_dir / "reviewed-optimization.json"
             rows = json.loads(source_path.read_text(encoding="utf-8"))
             rows[0]["text"] = "Reviewed optimized narration."
             destination.write_text(json.dumps(rows), encoding="utf-8")
-            artifact = self.artifacts.register(destination, kind="json", role="tts_optimized", session_id=self.session.id, parent_ids=[source.id], settings=payload["settings"])
+            artifact = self.artifacts.register(
+                destination,
+                kind="json",
+                role="tts_optimized",
+                session_id=self.session.id,
+                parent_ids=[source.id],
+                settings=payload["settings"],
+            )
             return {"artifact_id": artifact.id}
 
-        with mock.patch.object(self.handlers, "optimize_tts", side_effect=fake_optimize), mock.patch("pandrator.logic.tts_handler.text_to_audio", return_value=AudioSegment.silent(duration=25)), mock.patch.object(self.handlers, "export", side_effect=AssertionError("Export must remain manual")):
+        with (
+            mock.patch.object(self.handlers, "optimize_tts", side_effect=fake_optimize),
+            mock.patch(
+                "pandrator.logic.tts_handler.text_to_audio",
+                return_value=AudioSegment.silent(duration=25),
+            ),
+            mock.patch.object(
+                self.handlers, "export", side_effect=AssertionError("Export must remain manual")
+            ),
+        ):
             result = self.handlers.continue_workflow(
-                {"session_id": self.session.id, "target_stage": "generate_audio", "stage_settings": {"clean_source": {"agentic": False}, "prepare_text": {}, "optimize_tts": {}, "generate_audio": {"service": "XTTS"}}},
+                {
+                    "session_id": self.session.id,
+                    "target_stage": "generate_audio",
+                    "stage_settings": {
+                        "clean_source": {"agentic": False},
+                        "prepare_text": {},
+                        "optimize_tts": {},
+                        "generate_audio": {"service": "XTTS"},
+                    },
+                },
                 self.progress,
                 threading.Event(),
             )
-        self.assertEqual(["clean_source", "prepare_text", "optimize_tts", "generate_audio"], [item["stage"] for item in result["artifacts"]])
+        self.assertEqual(
+            ["clean_source", "prepare_text", "optimize_tts", "generate_audio"],
+            [item["stage"] for item in result["artifacts"]],
+        )
         with self.database.session() as session:
             plan = session.scalar(
                 select(GenerationPlan).where(GenerationPlan.session_id == self.session.id)
             )
-            active_segments = list(session.scalars(
-                select(GenerationSegment)
-                .where(GenerationSegment.plan_revision_id == plan.active_revision_id)
-                .order_by(GenerationSegment.ordinal)
-            ))
+            active_segments = list(
+                session.scalars(
+                    select(GenerationSegment)
+                    .where(GenerationSegment.plan_revision_id == plan.active_revision_id)
+                    .order_by(GenerationSegment.ordinal)
+                )
+            )
             self.assertEqual(
                 ["Reviewed optimized narration.", "A short paragraph."],
                 [segment.text for segment in active_segments],
@@ -3721,6 +4302,7 @@ A single reviewed cue.
             "request_timeout_seconds": 30,
             "tts_optimization_model": "local/test",
         }
+
         def optimize(*_args, on_plan_batch=None, **_kwargs):
             if on_plan_batch:
                 on_plan_batch([(0, "Chapter three.", {"version": 1})])
@@ -3740,10 +4322,17 @@ A single reviewed cue.
             session.flush()
             run_id = run.id
 
-        with mock.patch.object(self.handlers, "_with_database_llm_settings", return_value=hydrated), mock.patch(
-            "pandrator.web.tts_optimization.optimize_texts",
-            side_effect=optimize,
-        ), mock.patch("pandrator.logic.tts_handler.text_to_audio", return_value=AudioSegment.silent(duration=25)) as generate:
+        with (
+            mock.patch.object(self.handlers, "_with_database_llm_settings", return_value=hydrated),
+            mock.patch(
+                "pandrator.web.tts_optimization.optimize_texts",
+                side_effect=optimize,
+            ),
+            mock.patch(
+                "pandrator.logic.tts_handler.text_to_audio",
+                return_value=AudioSegment.silent(duration=25),
+            ) as generate,
+        ):
             result = self.handlers.run_generation(
                 {"generation_run_id": run_id, "operation": "generate"},
                 self.progress,
@@ -3962,9 +4551,7 @@ A single reviewed cue.
         self.assertEqual("An egzystencjalny tret.", synthesis[1][0])
         self.assertEqual("XTTS", synthesis[0][1]["service"])
         self.assertEqual("ElevenLabs", synthesis[1][1]["service"])
-        alternate_context = optimize.call_args_list[1].kwargs[
-            "pronunciation_settings"
-        ]
+        alternate_context = optimize.call_args_list[1].kwargs["pronunciation_settings"]
         self.assertEqual("ElevenLabs", alternate_context["service"])
         self.assertLessEqual(
             set(alternate_context),
@@ -4043,9 +4630,7 @@ A single reviewed cue.
         def optimize(*_args, on_batch=None, on_plan_batch=None, **kwargs):
             seen["languages"] = list(kwargs["languages"])
             seen["voice_languages"] = list(kwargs["voice_languages"])
-            known = kwargs["known_pronunciation_resolver"](
-                "An existential threat.", "pl"
-            )
+            known = kwargs["known_pronunciation_resolver"]("An existential threat.", "pl")
             seen["known"] = known
             if on_batch:
                 on_batch([(0, "An egzystencjalny tret.")])
@@ -4123,9 +4708,7 @@ A single reviewed cue.
             segment.optimization_status = "optimized"
             segment.optimization_model = "local/test"
             segment.speech_plan_json = {
-                "source_hash": self.handlers._optimization_text_hash(
-                    "An existential threat."
-                ),
+                "source_hash": self.handlers._optimization_text_hash("An existential threat."),
                 "mode_requested": "guarded",
                 "model": "local/test",
                 "prompt_revision": SPEECH_PROMPT_REVISION,
@@ -4172,9 +4755,7 @@ A single reviewed cue.
             [{"text": "An existential threat.", "language": "en"}],
             settings={},
         )
-        source_hash = self.handlers._optimization_text_hash(
-            "An existential threat."
-        )
+        source_hash = self.handlers._optimization_text_hash("An existential threat.")
         with self.database.session() as session:
             segment = plan_blocks.block_by_id(session, segment_ids[0])
             segment.optimized_text = "A source-language saved plan."
@@ -4309,9 +4890,7 @@ A single reviewed cue.
         )
         for stored_mode in ("legacy", ""):
             with self.subTest(stored_mode=stored_mode):
-                session = self.sessions.create(
-                    f"Legacy rewrite {stored_mode or 'default'}"
-                )
+                session = self.sessions.create(f"Legacy rewrite {stored_mode or 'default'}")
                 _revision_id, segment_ids = self.handlers._store_generation_plan(
                     session.id,
                     [
@@ -4322,13 +4901,9 @@ A single reviewed cue.
                 )
                 with self.database.session() as db_session:
                     segment = plan_blocks.block_by_id(db_session, segment_ids[0])
-                    segment.optimized_text = (
-                        "An old rewrite of an existential threat."
-                    )
-                    segment.optimization_source_hash = (
-                        self.handlers._optimization_text_hash(
-                            "An existential threat."
-                        )
+                    segment.optimized_text = "An old rewrite of an existential threat."
+                    segment.optimization_source_hash = self.handlers._optimization_text_hash(
+                        "An existential threat."
                     )
                     segment.optimization_status = "optimized"
                     segment.optimization_model = "local/test"
@@ -4452,9 +5027,7 @@ A single reviewed cue.
             "mode_requested": "guarded",
             "mode_used": "guarded",
             "model": "local/test",
-            "source_hash": self.handlers._optimization_text_hash(
-                "Imaoka arrived."
-            ),
+            "source_hash": self.handlers._optimization_text_hash("Imaoka arrived."),
             "language": "en",
             "voice_language": "en",
             "compiled_text": "eemahohkah arrived.",
@@ -4486,13 +5059,16 @@ A single reviewed cue.
                 on_plan_batch([(0, "eemahohkah arrived.", plan)])
             return ["eemahohkah arrived."], OptimizationUsage()
 
-        with mock.patch.object(
-            self.handlers,
-            "_with_database_llm_settings",
-            return_value=hydrated,
-        ), mock.patch(
-            "pandrator.web.tts_optimization.optimize_texts",
-            side_effect=optimize,
+        with (
+            mock.patch.object(
+                self.handlers,
+                "_with_database_llm_settings",
+                return_value=hydrated,
+            ),
+            mock.patch(
+                "pandrator.web.tts_optimization.optimize_texts",
+                side_effect=optimize,
+            ),
         ):
             optimized, _model = self.handlers._optimize_generation_texts(
                 self.session.id,
@@ -4544,14 +5120,18 @@ A single reviewed cue.
         )
         with self.database.session() as db:
             run = GenerationRun(
-                session_id=self.session.id, plan_revision_id=revision_id, status="queued",
+                session_id=self.session.id,
+                plan_revision_id=revision_id,
+                status="queued",
                 settings_snapshot_json={"tts": {"service": "XTTS"}},
             )
             db.add(run)
             db.flush()
             run_id = run.id
         generation = GenerationService(
-            self.database, JobQueue(self.database), WorkspaceSettingsService(self.database),
+            self.database,
+            JobQueue(self.database),
+            WorkspaceSettingsService(self.database),
             artifacts=self.artifacts,
         )
         error = RuntimeError("Injected reporting error after cancellation")
@@ -4564,13 +5144,17 @@ A single reviewed cue.
                     observed["updated_at"] = db.get(GenerationRun, run_id).updated_at
                 raise error
 
-        with mock.patch(
-            "pandrator.logic.tts_handler.text_to_audio",
-            return_value=AudioSegment.silent(duration=25),
-        ), self.assertRaises(RuntimeError) as raised:
+        with (
+            mock.patch(
+                "pandrator.logic.tts_handler.text_to_audio",
+                return_value=AudioSegment.silent(duration=25),
+            ),
+            self.assertRaises(RuntimeError) as raised,
+        ):
             self.handlers.run_generation(
                 {"generation_run_id": run_id, "operation": "generate"},
-                progress, threading.Event(),
+                progress,
+                threading.Event(),
             )
         self.assertIs(error, raised.exception)
         with self.database.session() as db:
@@ -4731,35 +5315,49 @@ A single reviewed cue.
         )
         for mode, target, count_key in (
             ("legacy", "pandrator.web.voiceover_repair.repair_early_blocks", "repaired_blocks"),
-            ("passage", "pandrator.web.voiceover_regroup.repair_regroup_blocks", "regrouped_groups"),
+            (
+                "passage",
+                "pandrator.web.voiceover_regroup.repair_regroup_blocks",
+                "regrouped_groups",
+            ),
         ):
             for owned_job in (False, True):
                 with self.subTest(mode=mode, owned_job=owned_job):
                     settings = {
-                        "service": "XTTS", "speech_block_generation_mode": mode,
+                        "service": "XTTS",
+                        "speech_block_generation_mode": mode,
                         "speech_block_early_repair_enabled": mode == "legacy",
                         "speech_block_regroup_enabled": mode == "passage",
                     }
                     revision_id, segment_ids = self.handlers._store_generation_plan(
-                        self.session.id, [{"text": "Keep this completed take."}],
-                        settings=settings, force_new=True,
+                        self.session.id,
+                        [{"text": "Keep this completed take."}],
+                        settings=settings,
+                        force_new=True,
                     )
                     with self.database.session() as db:
                         run = GenerationRun(
-                            session_id=self.session.id, plan_revision_id=revision_id,
-                            sequence_number=int(db.scalar(
-                                select(func.max(GenerationRun.sequence_number)).where(
-                                    GenerationRun.session_id == self.session.id
+                            session_id=self.session.id,
+                            plan_revision_id=revision_id,
+                            sequence_number=int(
+                                db.scalar(
+                                    select(func.max(GenerationRun.sequence_number)).where(
+                                        GenerationRun.session_id == self.session.id
+                                    )
                                 )
-                            ) or 0) + 1,
-                            status="queued", settings_snapshot_json={"tts": settings},
+                                or 0
+                            )
+                            + 1,
+                            status="queued",
+                            settings_snapshot_json={"tts": settings},
                         )
                         db.add(run)
                         db.flush()
                         run_id = run.id
                     if owned_job:
                         job = self.handlers.jobs.enqueue(
-                            "generation.run", {"generation_run_id": run_id},
+                            "generation.run",
+                            {"generation_run_id": run_id},
                             session_id=self.session.id,
                         )
                         with self.database.session() as db:
@@ -4769,9 +5367,15 @@ A single reviewed cue.
                     observed = {}
 
                     def cancel_postpass(
-                        handler, sent_run_id, _progress, _event, *,
+                        handler,
+                        sent_run_id,
+                        _progress,
+                        _event,
+                        *,
                         stage_job_id=None,
-                        run_id=run_id, observed=observed, owned_job=owned_job,
+                        run_id=run_id,
+                        observed=observed,
+                        owned_job=owned_job,
                         count_key=count_key,
                     ):
                         self.assertIs(self.handlers, handler)
@@ -4782,9 +5386,9 @@ A single reviewed cue.
                             current = db.get(GenerationRun, run_id)
                             observed["updated_at"] = current.updated_at
                             observed["cancel_requested"] = current.cancel_requested
-                            take = db.scalar(select(AudioTake).where(
-                                AudioTake.generation_run_id == run_id
-                            ))
+                            take = db.scalar(
+                                select(AudioTake).where(AudioTake.generation_run_id == run_id)
+                            )
                             artifact = db.get(Artifact, take.artifact_id)
                             observed["take_id"] = take.id
                             observed["artifact_id"] = artifact.id
@@ -4794,10 +5398,13 @@ A single reviewed cue.
                             return {count_key: 0}
                         raise RuntimeError("Injected postpass failure after native cancellation")
 
-                    with mock.patch(target, side_effect=cancel_postpass), mock.patch(
-                        "pandrator.logic.tts_handler.text_to_audio",
-                        return_value=AudioSegment.silent(duration=25),
-                    ) as synthesize:
+                    with (
+                        mock.patch(target, side_effect=cancel_postpass),
+                        mock.patch(
+                            "pandrator.logic.tts_handler.text_to_audio",
+                            return_value=AudioSegment.silent(duration=25),
+                        ) as synthesize,
+                    ):
                         result = self.handlers.run_generation(
                             {"generation_run_id": run_id}, self.progress, threading.Event()
                         )
@@ -4815,12 +5422,18 @@ A single reviewed cue.
                         self.assertEqual(observed["artifact_id"], take.artifact_id)
                         self.assertTrue(take.is_active)
                         self.assertEqual("completed", take.status)
-                        self.assertEqual("completed", plan_blocks.block_by_id(db, segment_ids[0]).status)
+                        self.assertEqual(
+                            "completed", plan_blocks.block_by_id(db, segment_ids[0]).status
+                        )
                     self.assertEqual(observed["bytes"], observed["path"].read_bytes())
                     if owned_job:
-                        self.assertTrue(self.handlers.jobs.cancel_owned(
-                            job.id, "postpass-fixture", lease_generation=claimed.lease_generation
-                        ))
+                        self.assertTrue(
+                            self.handlers.jobs.cancel_owned(
+                                job.id,
+                                "postpass-fixture",
+                                lease_generation=claimed.lease_generation,
+                            )
+                        )
                         with self.database.session() as db:
                             self.assertEqual("canceled", db.get(GenerationRun, run_id).status)
                             self.assertFalse(db.get(GenerationRun, run_id).cancel_requested)
@@ -4836,7 +5449,10 @@ A single reviewed cue.
             )
         self.assertEqual({"repaired_blocks": 0}, result)
         repair.assert_called_once_with(
-            self.handlers, "run-1", self.progress, cancel,
+            self.handlers,
+            "run-1",
+            self.progress,
+            cancel,
             stage_job_id="repair-job-1",
         )
 
@@ -4846,9 +5462,12 @@ A single reviewed cue.
         )
         with self.database.session() as db:
             run = GenerationRun(
-                session_id=self.session.id, plan_revision_id=revision_id, status="queued",
+                session_id=self.session.id,
+                plan_revision_id=revision_id,
+                status="queued",
                 settings_snapshot_json={
-                    "text": {"llm_tts_optimization": False}, "tts": {"service": "XTTS"},
+                    "text": {"llm_tts_optimization": False},
+                    "tts": {"service": "XTTS"},
                 },
             )
             db.add(run)
@@ -4861,22 +5480,28 @@ A single reviewed cue.
             if detail == "Generated passage 1 of 2":
                 with self.database.session() as db:
                     segment = plan_blocks.block_by_id(db, segment_ids[0])
-                    take = db.scalar(select(AudioTake).where(
-                        AudioTake.generation_segment_id == segment.id
-                    ))
+                    take = db.scalar(
+                        select(AudioTake).where(AudioTake.generation_segment_id == segment.id)
+                    )
                     observed.update(
-                        status=segment.status, updated_at=segment.updated_at,
-                        take_id=take.id, artifact_id=take.artifact_id,
+                        status=segment.status,
+                        updated_at=segment.updated_at,
+                        take_id=take.id,
+                        artifact_id=take.artifact_id,
                     )
                 raise error
 
-        with mock.patch(
-            "pandrator.logic.tts_handler.text_to_audio",
-            return_value=AudioSegment.silent(duration=25),
-        ) as synthesize, self.assertRaises(RuntimeError) as raised:
+        with (
+            mock.patch(
+                "pandrator.logic.tts_handler.text_to_audio",
+                return_value=AudioSegment.silent(duration=25),
+            ) as synthesize,
+            self.assertRaises(RuntimeError) as raised,
+        ):
             self.handlers.run_generation(
                 {"generation_run_id": run_id, "operation": "generate"},
-                progress, threading.Event(),
+                progress,
+                threading.Event(),
             )
         self.assertIs(error, raised.exception)
         self.assertEqual(1, synthesize.call_count)
@@ -4897,21 +5522,34 @@ A single reviewed cue.
         ) as synthesize:
             resumed = self.handlers.run_generation(
                 {"generation_run_id": run_id, "operation": "resume"},
-                self.progress, threading.Event(),
+                self.progress,
+                threading.Event(),
             )
         self.assertEqual(1, synthesize.call_count)
-        self.assertEqual(("completed", 1, 1), (
-            resumed["status"], resumed["generated"], resumed["skipped"],
-        ))
+        self.assertEqual(
+            ("completed", 1, 1),
+            (
+                resumed["status"],
+                resumed["generated"],
+                resumed["skipped"],
+            ),
+        )
         self.assertEqual(original_take_bytes, take_path.read_bytes())
         with self.database.session() as db:
-            self.assertEqual(["completed", "completed"], list(db.scalars(
-                select(GenerationSegment.status).where(
-                    GenerationSegment.id.in_(segment_ids)
-                ).order_by(GenerationSegment.ordinal)
-            )))
+            self.assertEqual(
+                ["completed", "completed"],
+                list(
+                    db.scalars(
+                        select(GenerationSegment.status)
+                        .where(GenerationSegment.id.in_(segment_ids))
+                        .order_by(GenerationSegment.ordinal)
+                    )
+                ),
+            )
             self.assertEqual(2, db.scalar(select(func.count()).select_from(AudioTake)))
-            self.assertEqual(observed["artifact_id"], db.get(AudioTake, observed["take_id"]).artifact_id)
+            self.assertEqual(
+                observed["artifact_id"], db.get(AudioTake, observed["take_id"]).artifact_id
+            )
 
     def test_generation_progress_has_no_phantom_optimization_reserve(self):
         revision_id, _ = self.handlers._store_generation_plan(
@@ -4924,14 +5562,20 @@ A single reviewed cue.
                 session_id=self.session.id,
                 plan_revision_id=revision_id,
                 status="queued",
-                settings_snapshot_json={"text": {"llm_tts_optimization": False}, "tts": {"service": "XTTS"}},
+                settings_snapshot_json={
+                    "text": {"llm_tts_optimization": False},
+                    "tts": {"service": "XTTS"},
+                },
             )
             session.add(run)
             session.flush()
             run_id = run.id
         updates = []
 
-        with mock.patch("pandrator.logic.tts_handler.text_to_audio", return_value=AudioSegment.silent(duration=25)):
+        with mock.patch(
+            "pandrator.logic.tts_handler.text_to_audio",
+            return_value=AudioSegment.silent(duration=25),
+        ):
             result = self.handlers.run_generation(
                 {"generation_run_id": run_id, "operation": "generate"},
                 lambda value, detail=None: updates.append((value, detail)),
@@ -4939,9 +5583,18 @@ A single reviewed cue.
             )
 
         self.assertEqual("completed", result["status"])
-        self.assertEqual(0.0, next(value for value, detail in updates if detail == "Generating speech: passage 1 of 2"))
-        self.assertEqual(0.5, next(value for value, detail in updates if detail == "Generated passage 1 of 2"))
-        self.assertEqual(1.0, next(value for value, detail in updates if detail == "Generated passage 2 of 2"))
+        self.assertEqual(
+            0.0,
+            next(
+                value for value, detail in updates if detail == "Generating speech: passage 1 of 2"
+            ),
+        )
+        self.assertEqual(
+            0.5, next(value for value, detail in updates if detail == "Generated passage 1 of 2")
+        )
+        self.assertEqual(
+            1.0, next(value for value, detail in updates if detail == "Generated passage 2 of 2")
+        )
 
     def test_generation_streams_negotiated_batches_and_commits_each_take_in_order(self):
         revision_id, segment_ids = self.handlers._store_generation_plan(
@@ -5034,7 +5687,9 @@ A single reviewed cue.
         segment_id = segment_ids[0]
         with self.database.session() as db:
             run = GenerationRun(
-                session_id=self.session.id, plan_revision_id=revision_id, status="queued",
+                session_id=self.session.id,
+                plan_revision_id=revision_id,
+                status="queued",
                 settings_snapshot_json={"tts": {"service": "XTTS"}},
             )
             db.add(run)
@@ -5048,12 +5703,17 @@ A single reviewed cue.
                 db.delete(plan_blocks.block_by_id(db, segment_id))
             return AudioSegment.silent(duration=25)
 
-        with mock.patch(
-            "pandrator.logic.tts_handler.text_to_audio", side_effect=synthesize,
-        ) as synthesis, self.assertRaises(KeyError) as raised:
+        with (
+            mock.patch(
+                "pandrator.logic.tts_handler.text_to_audio",
+                side_effect=synthesize,
+            ) as synthesis,
+            self.assertRaises(KeyError) as raised,
+        ):
             self.handlers.run_generation(
                 {"generation_run_id": run_id, "operation": "generate"},
-                self.progress, threading.Event(),
+                self.progress,
+                threading.Event(),
             )
         self.assertEqual((segment_id,), raised.exception.args)
         self.assertEqual(1, synthesis.call_count)
@@ -5061,12 +5721,20 @@ A single reviewed cue.
             self.assertIsNone(plan_blocks.block_by_id(db, segment_id))
             self.assertEqual("failed", db.get(GenerationRun, run_id).status)
             self.assertEqual(0, db.scalar(select(func.count()).select_from(AudioTake)))
-            self.assertEqual(0, db.scalar(select(func.count()).select_from(Artifact).where(
-                Artifact.session_id == self.session.id, Artifact.role == "generation_take",
-            )))
-        self.assertEqual([], list((
-            self.session_dir / "generation" / revision_id / segment_id
-        ).glob("*.wav")))
+            self.assertEqual(
+                0,
+                db.scalar(
+                    select(func.count())
+                    .select_from(Artifact)
+                    .where(
+                        Artifact.session_id == self.session.id,
+                        Artifact.role == "generation_take",
+                    )
+                ),
+            )
+        self.assertEqual(
+            [], list((self.session_dir / "generation" / revision_id / segment_id).glob("*.wav"))
+        )
 
     def test_generated_segment_database_writes_roll_back_as_one_unit(self):
         key = tts_service_credential_key("elevenlabs")
@@ -5085,9 +5753,12 @@ A single reviewed cue.
                 settings_snapshot_json={
                     "text": {"llm_tts_optimization": False},
                     "tts": {
-                        "service": "ElevenLabs", "model": "eleven_multilingual_v2",
-                        "voice": "fixture-voice", "language": "en",
-                        "tts_concurrent_requests": 1, "max_attempts": 1,
+                        "service": "ElevenLabs",
+                        "model": "eleven_multilingual_v2",
+                        "voice": "fixture-voice",
+                        "language": "en",
+                        "tts_concurrent_requests": 1,
+                        "max_attempts": 1,
                     },
                 },
             )
@@ -5099,9 +5770,9 @@ A single reviewed cue.
 
         def fail_after_publication(session, _session_id, **_kwargs):
             session.flush()
-            observed_usage.extend(session.scalars(select(UsageEvent).where(
-                UsageEvent.generation_run_id == run_id
-            )))
+            observed_usage.extend(
+                session.scalars(select(UsageEvent).where(UsageEvent.generation_run_id == run_id))
+            )
             raise RuntimeError("forced unit-of-work rollback")
 
         with (
@@ -5165,14 +5836,7 @@ A single reviewed cue.
             self.assertEqual("failed", session.get(GenerationRun, run_id).status)
         self.assertEqual(
             [],
-            list(
-                (
-                    self.session_dir
-                    / "generation"
-                    / revision_id
-                    / segment_ids[0]
-                ).glob("*.wav")
-            ),
+            list((self.session_dir / "generation" / revision_id / segment_ids[0]).glob("*.wav")),
         )
 
     def test_signal_verification_marks_a_run_relative_loud_outlier(self):
@@ -5197,16 +5861,22 @@ A single reviewed cue.
             session.add(run)
             session.flush()
             run_id = run.id
-        clean = Sine(220).to_audio_segment(duration=950).apply_gain(-18) + AudioSegment.silent(duration=50)
+        clean = Sine(220).to_audio_segment(duration=950).apply_gain(-18) + AudioSegment.silent(
+            duration=50
+        )
         loud = clean.apply_gain(7)
         generated = [clean] * 7 + [loud]
 
         with (
             mock.patch("pandrator.logic.tts_handler.text_to_audio", side_effect=generated),
-            mock.patch("pandrator.web.workflow_handlers.run_rms_outliers",
-                       wraps=workflow_handlers.run_rms_outliers) as find_outliers,
-            mock.patch("pandrator.web.workflow_handlers.add_run_rms_warning",
-                       wraps=workflow_handlers.add_run_rms_warning) as add_warning,
+            mock.patch(
+                "pandrator.web.workflow_handlers.run_rms_outliers",
+                wraps=workflow_handlers.run_rms_outliers,
+            ) as find_outliers,
+            mock.patch(
+                "pandrator.web.workflow_handlers.add_run_rms_warning",
+                wraps=workflow_handlers.add_run_rms_warning,
+            ) as add_warning,
         ):
             result = self.handlers.run_generation(
                 {"generation_run_id": run_id, "operation": "generate"},
@@ -5244,9 +5914,9 @@ A single reviewed cue.
             JobQueue(self.database),
             WorkspaceSettingsService(self.database),
         ).list_segments(self.session.id)
-        loud_take = next(
-            item for item in listed["items"] if item["id"] == loud_segment_id
-        )["takes"][0]
+        loud_take = next(item for item in listed["items"] if item["id"] == loud_segment_id)[
+            "takes"
+        ][0]
         self.assertEqual("warning", loud_take["audio_verification"]["status"])
 
         with self.database.session() as session:
@@ -5269,7 +5939,11 @@ A single reviewed cue.
             plan_blocks.block_by_id(session, segment_ids[0]).marked = True
         with mock.patch("pandrator.logic.tts_handler.text_to_audio", return_value=clean):
             replacement = self.handlers.run_generation(
-                {"generation_run_id": child_id, "operation": "regenerate", "segment_ids": [loud_segment_id]},
+                {
+                    "generation_run_id": child_id,
+                    "operation": "regenerate",
+                    "segment_ids": [loud_segment_id],
+                },
                 self.progress,
                 threading.Event(),
             )
@@ -5277,7 +5951,10 @@ A single reviewed cue.
         with self.database.session() as session:
             self.assertFalse(plan_blocks.block_by_id(session, loud_segment_id).marked)
             self.assertTrue(plan_blocks.block_by_id(session, segment_ids[0]).marked)
-            self.assertEqual("warning", session.get(Artifact, artifact.id).metadata_json["audio_verification"]["status"])
+            self.assertEqual(
+                "warning",
+                session.get(Artifact, artifact.id).metadata_json["audio_verification"]["status"],
+            )
 
     def test_a_cleared_mark_stays_off_when_another_block_is_regenerated(self):
         revision_id, segment_ids = self.handlers._store_generation_plan(
@@ -5299,7 +5976,9 @@ A single reviewed cue.
             session.add(run)
             session.flush()
             run_id = run.id
-        clean = Sine(220).to_audio_segment(duration=950).apply_gain(-18) + AudioSegment.silent(duration=50)
+        clean = Sine(220).to_audio_segment(duration=950).apply_gain(-18) + AudioSegment.silent(
+            duration=50
+        )
         loud = clean.apply_gain(7)
         generated = [clean] * 7 + [loud]
         with mock.patch("pandrator.logic.tts_handler.text_to_audio", side_effect=generated):
@@ -5326,7 +6005,11 @@ A single reviewed cue.
             child_id = child.id
         with mock.patch("pandrator.logic.tts_handler.text_to_audio", return_value=clean):
             self.handlers.run_generation(
-                {"generation_run_id": child_id, "operation": "regenerate", "segment_ids": [segment_ids[0]]},
+                {
+                    "generation_run_id": child_id,
+                    "operation": "regenerate",
+                    "segment_ids": [segment_ids[0]],
+                },
                 self.progress,
                 threading.Event(),
             )
@@ -5344,32 +6027,51 @@ A single reviewed cue.
                 session_id=self.session.id,
                 plan_revision_id=revision_id,
                 status="queued",
-                settings_snapshot_json={"text": {"llm_tts_optimization": False}, "tts": {"service": "XTTS"}},
+                settings_snapshot_json={
+                    "text": {"llm_tts_optimization": False},
+                    "tts": {"service": "XTTS"},
+                },
             )
             session.add(run)
             session.flush()
             run_id = run.id
-        with mock.patch("pandrator.logic.tts_handler.text_to_audio", return_value=AudioSegment.silent(duration=25)):
+        with mock.patch(
+            "pandrator.logic.tts_handler.text_to_audio",
+            return_value=AudioSegment.silent(duration=25),
+        ):
             self.handlers.run_generation(
                 {"generation_run_id": run_id, "operation": "generate"},
                 self.progress,
                 threading.Event(),
             )
         with self.database.session() as session:
-            original = session.scalar(select(AudioTake).where(AudioTake.generation_run_id == run_id))
+            original = session.scalar(
+                select(AudioTake).where(AudioTake.generation_run_id == run_id)
+            )
             take_id = original.id
             original_artifact_id = original.artifact_id
 
-        with mock.patch("pandrator.logic.tts_handler.text_to_audio", return_value=AudioSegment.silent(duration=40)):
+        with mock.patch(
+            "pandrator.logic.tts_handler.text_to_audio",
+            return_value=AudioSegment.silent(duration=40),
+        ):
             result = self.handlers.run_generation(
-                {"generation_run_id": run_id, "segment_ids": segment_ids, "operation": "regenerate"},
+                {
+                    "generation_run_id": run_id,
+                    "segment_ids": segment_ids,
+                    "operation": "regenerate",
+                },
                 self.progress,
                 threading.Event(),
             )
 
         self.assertEqual("completed", result["status"])
         with self.database.session() as session:
-            takes = list(session.scalars(select(AudioTake).where(AudioTake.generation_run_id == run_id)).all())
+            takes = list(
+                session.scalars(
+                    select(AudioTake).where(AudioTake.generation_run_id == run_id)
+                ).all()
+            )
             self.assertEqual(2, len(takes))
             original = next(item for item in takes if item.id == take_id)
             replacement = next(item for item in takes if item.id != take_id)
@@ -5414,7 +6116,9 @@ A single reviewed cue.
             any(detail == "Exported track 1 of 1" for _value, detail in progress_updates)
         )
         with self.database.session() as session:
-            exported = session.scalar(select(Artifact).where(Artifact.id == result["artifact_ids"][0]))
+            exported = session.scalar(
+                select(Artifact).where(Artifact.id == result["artifact_ids"][0])
+            )
             self.assertEqual(exported.role, "export_subtitle_source")
             snapshot = exported.metadata_json["output_settings"]
             self.assertEqual("source", snapshot["sections"]["output"]["subtitle_selection"])
@@ -5485,7 +6189,11 @@ A single reviewed cue.
         vtt_result = self.handlers.export(
             {
                 "session_id": subtitle_session.id,
-                "settings": {"export_mode": "subtitles", "subtitle_format": "vtt", "subtitle_selection": "source"},
+                "settings": {
+                    "export_mode": "subtitles",
+                    "subtitle_format": "vtt",
+                    "subtitle_selection": "source",
+                },
             },
             self.progress,
             threading.Event(),
@@ -5535,7 +6243,9 @@ A single reviewed cue.
     def test_repeated_subtitle_exports_create_immutable_output_versions(self):
         subtitle_session = self.sessions.create("Repeatable subtitles", workflow_kind="subtitles")
         source_path = self.paths.uploads / "repeatable.srt"
-        source_path.write_text("1\n00:00:00,000 --> 00:00:01,000\nFirst version\n", encoding="utf-8")
+        source_path.write_text(
+            "1\n00:00:00,000 --> 00:00:01,000\nFirst version\n", encoding="utf-8"
+        )
         self.artifacts.register(
             source_path,
             kind="source",
@@ -5545,7 +6255,11 @@ A single reviewed cue.
         )
         payload = {
             "session_id": subtitle_session.id,
-            "settings": {"export_mode": "subtitles", "subtitle_format": "srt", "subtitle_selection": "source"},
+            "settings": {
+                "export_mode": "subtitles",
+                "subtitle_format": "srt",
+                "subtitle_selection": "source",
+            },
         }
 
         first = self.handlers.export(payload, self.progress, threading.Event())
@@ -5621,7 +6335,9 @@ A single reviewed cue.
             session_id=audiobook.id,
         )
         assembled_path = session_dir / "assembly.mp3"
-        AudioSegment.silent(duration=20).export(assembled_path, format="mp3", bitrate="128k").close()
+        AudioSegment.silent(duration=20).export(
+            assembled_path, format="mp3", bitrate="128k"
+        ).close()
         assembled = self.artifacts.register(
             assembled_path,
             kind="audio",
@@ -5639,7 +6355,9 @@ A single reviewed cue.
         with self.database.session() as session:
             exported = session.get(Artifact, result["artifact_ids"][0])
             self.assertTrue(exported.relative_path.endswith("Finished_Book.mp3"))
-            edge = session.scalar(select(ArtifactEdge).where(ArtifactEdge.child_artifact_id == exported.id))
+            edge = session.scalar(
+                select(ArtifactEdge).where(ArtifactEdge.child_artifact_id == exported.id)
+            )
             self.assertEqual(assembled.id, edge.parent_artifact_id)
 
     def test_voiceover_export_uses_the_requested_generation_run_assembly(self):
@@ -5705,7 +6423,9 @@ A single reviewed cue.
 
         with self.database.session() as session:
             exported = session.get(Artifact, result["artifact_ids"][0])
-            edge = session.scalar(select(ArtifactEdge).where(ArtifactEdge.child_artifact_id == exported.id))
+            edge = session.scalar(
+                select(ArtifactEdge).where(ArtifactEdge.child_artifact_id == exported.id)
+            )
             self.assertEqual(selected.id, edge.parent_artifact_id)
             exported_path = self.paths.root / exported.relative_path
         self.assertEqual(20, len(AudioSegment.from_file(exported_path)))
@@ -5785,9 +6505,7 @@ A single reviewed cue.
             parent_ids = {
                 edge.parent_artifact_id
                 for edge in session.scalars(
-                    select(ArtifactEdge).where(
-                        ArtifactEdge.child_artifact_id == exported.id
-                    )
+                    select(ArtifactEdge).where(ArtifactEdge.child_artifact_id == exported.id)
                 ).all()
             }
         self.assertEqual({dubbing.id}, parent_ids)
@@ -5798,11 +6516,21 @@ A single reviewed cue.
         session_dir = self.paths.sessions / voiceover.storage_key
         session_dir.mkdir()
         source_path = session_dir / "source.wav"
-        Sine(220).to_audio_segment(duration=1000).apply_gain(-6).export(source_path, format="wav").close()
-        source = self.artifacts.register(source_path, kind="source", role="upload", session_id=voiceover.id)
+        Sine(220).to_audio_segment(duration=1000).apply_gain(-6).export(
+            source_path, format="wav"
+        ).close()
+        source = self.artifacts.register(
+            source_path, kind="source", role="upload", session_id=voiceover.id
+        )
         dubbed_path = session_dir / "dubbed.wav"
-        (AudioSegment.silent(duration=200) + Sine(660).to_audio_segment(duration=900).apply_gain(-9) + AudioSegment.silent(duration=300)).export(dubbed_path, format="wav").close()
-        dubbed = self.artifacts.register(dubbed_path, kind="audio", role="assembled_audio", session_id=voiceover.id)
+        (
+            AudioSegment.silent(duration=200)
+            + Sine(660).to_audio_segment(duration=900).apply_gain(-9)
+            + AudioSegment.silent(duration=300)
+        ).export(dubbed_path, format="wav").close()
+        dubbed = self.artifacts.register(
+            dubbed_path, kind="audio", role="assembled_audio", session_id=voiceover.id
+        )
 
         result = self.handlers.export(
             {
@@ -5925,7 +6653,9 @@ A single reviewed cue.
                 ).all()
             )
 
-        self.assertEqual([100, 300, 900, 100, 300], [segment.silence_after_ms for segment in segments])
+        self.assertEqual(
+            [100, 300, 900, 100, 300], [segment.silence_after_ms for segment in segments]
+        )
         self.assertEqual([None, None, None, None, "pl"], [segment.language for segment in segments])
         self.assertEqual("alice", segments[-1].voice)
 
@@ -5973,13 +6703,21 @@ A single reviewed cue.
         )
         source_path = self.session_dir / "source-language.srt"
         source_path.write_text("1\n00:00:00,000 --> 00:00:01,000\nHallo.\n", encoding="utf-8")
-        source = self.artifacts.register(source_path, kind="srt", role="correction", session_id=updated.id)
+        source = self.artifacts.register(
+            source_path, kind="srt", role="correction", session_id=updated.id
+        )
         translation_path = self.session_dir / "translation-language.srt"
         translation_path.write_text("1\n00:00:00,000 --> 00:00:01,000\nCześć.\n", encoding="utf-8")
-        translation = self.artifacts.register(translation_path, kind="srt", role="translation", session_id=updated.id)
+        translation = self.artifacts.register(
+            translation_path, kind="srt", role="translation", session_id=updated.id
+        )
 
-        self.assertEqual("de", self.handlers._generation_language(updated.id, source, {"language": "pl"}))
-        self.assertEqual("pl", self.handlers._generation_language(updated.id, translation, {"language": "de"}))
+        self.assertEqual(
+            "de", self.handlers._generation_language(updated.id, source, {"language": "pl"})
+        )
+        self.assertEqual(
+            "pl", self.handlers._generation_language(updated.id, translation, {"language": "de"})
+        )
 
     def test_tts_settings_default_to_translation_language_when_translation_exists(self):
         updated = self.sessions.update(
@@ -5989,13 +6727,18 @@ A single reviewed cue.
         )
         translation_path = self.session_dir / "current-translation.srt"
         translation_path.write_text("1\n00:00:00,000 --> 00:00:01,000\nCześć.\n", encoding="utf-8")
-        self.artifacts.register(translation_path, kind="srt", role="translation", session_id=updated.id)
+        self.artifacts.register(
+            translation_path, kind="srt", role="translation", session_id=updated.id
+        )
 
         resolved = WorkspaceSettingsService(self.database).get(updated.id, "tts")
 
         self.assertEqual("pl", resolved["effective"]["language"])
 
-    @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "FFmpeg qualification requires ffmpeg and ffprobe")
+    @unittest.skipUnless(
+        shutil.which("ffmpeg") and shutil.which("ffprobe"),
+        "FFmpeg qualification requires ffmpeg and ffprobe",
+    )
     def test_video_export_matrix_preserves_or_replaces_audio_and_handles_dual_subtitles(self):
         voiceover = self.sessions.create(
             "Export Matrix",
@@ -6008,9 +6751,24 @@ A single reviewed cue.
         media_path = session_dir / "source.mp4"
         subprocess.run(
             [
-                "ffmpeg", "-y", "-f", "lavfi", "-i", "color=c=black:s=320x180:d=0.8",
-                "-f", "lavfi", "-i", "sine=frequency=440:duration=0.8", "-shortest",
-                "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", str(media_path),
+                "ffmpeg",
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=c=black:s=320x180:d=0.8",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=440:duration=0.8",
+                "-shortest",
+                "-c:v",
+                "libx264",
+                "-pix_fmt",
+                "yuv420p",
+                "-c:a",
+                "aac",
+                str(media_path),
             ],
             check=True,
             capture_output=True,
@@ -6032,7 +6790,9 @@ A single reviewed cue.
             parent_ids=[upload.id],
         )
         translation_srt = session_dir / "translation.srt"
-        translation_srt.write_text("1\n00:00:00,050 --> 00:00:00,650\nWiersz docelowy\n", encoding="utf-8")
+        translation_srt.write_text(
+            "1\n00:00:00,050 --> 00:00:00,650\nWiersz docelowy\n", encoding="utf-8"
+        )
         self.artifacts.register(
             translation_srt,
             kind="srt",
@@ -6041,7 +6801,9 @@ A single reviewed cue.
             parent_ids=[correction.id],
         )
         dubbing_path = session_dir / "dub.wav"
-        AudioSegment.silent(duration=800).overlay(AudioSegment.silent(duration=800)).export(dubbing_path, format="wav").close()
+        AudioSegment.silent(duration=800).overlay(AudioSegment.silent(duration=800)).export(
+            dubbing_path, format="wav"
+        ).close()
         self.artifacts.register(
             dubbing_path,
             kind="audio",
@@ -6117,12 +6879,19 @@ A single reviewed cue.
                 streams = probe["streams"]
                 self.assertEqual(1, sum(stream["codec_type"] == "video" for stream in streams))
                 self.assertEqual(1, sum(stream["codec_type"] == "audio" for stream in streams))
-                subtitle_streams = [stream for stream in streams if stream["codec_type"] == "subtitle"]
+                subtitle_streams = [
+                    stream for stream in streams if stream["codec_type"] == "subtitle"
+                ]
                 self.assertEqual(expected_subtitles, len(subtitle_streams))
                 if subtitle_mode == "soft":
-                    video_stream = next(stream for stream in streams if stream["codec_type"] == "video")
+                    video_stream = next(
+                        stream for stream in streams if stream["codec_type"] == "video"
+                    )
                     self.assertEqual(720, video_stream["height"])
-                    self.assertEqual(["eng", "pol"], [stream.get("tags", {}).get("language") for stream in subtitle_streams])
+                    self.assertEqual(
+                        ["eng", "pol"],
+                        [stream.get("tags", {}).get("language") for stream in subtitle_streams],
+                    )
                     self.assertEqual(
                         ["English", "Polish"],
                         [stream.get("tags", {}).get("handler_name") for stream in subtitle_streams],
@@ -6130,7 +6899,12 @@ A single reviewed cue.
                     self.assertEqual(1, subtitle_streams[1].get("disposition", {}).get("default"))
                     self.assertTrue(output.name.endswith("_soft.mp4"))
                     self.assertEqual(2, len(exported.metadata_json.get("subtitle_tracks", [])))
-                    self.assertTrue(all(item.get("artifact_id") for item in exported.metadata_json["subtitle_tracks"]))
+                    self.assertTrue(
+                        all(
+                            item.get("artifact_id")
+                            for item in exported.metadata_json["subtitle_tracks"]
+                        )
+                    )
                     self.assertEqual(
                         ["English", "Polish"],
                         [item["title"] for item in exported.metadata_json["subtitle_tracks"]],
@@ -6138,17 +6912,45 @@ A single reviewed cue.
                     self.assertTrue(exported.metadata_json.get("video_transcoded"))
                     self.assertEqual("720p", exported.metadata_json.get("video_resolution"))
                 if subtitle_mode == "burned":
-                    video_stream = next(stream for stream in streams if stream["codec_type"] == "video")
+                    video_stream = next(
+                        stream for stream in streams if stream["codec_type"] == "video"
+                    )
                     self.assertEqual((1280, 720), (video_stream["width"], video_stream["height"]))
                     self.assertTrue(output.name.endswith("_burned.mp4"))
                     source_frame = subprocess.run(
-                        ["ffmpeg", "-v", "error", "-ss", "0.2", "-i", str(media_path), "-frames:v", "1", "-f", "md5", "-"],
+                        [
+                            "ffmpeg",
+                            "-v",
+                            "error",
+                            "-ss",
+                            "0.2",
+                            "-i",
+                            str(media_path),
+                            "-frames:v",
+                            "1",
+                            "-f",
+                            "md5",
+                            "-",
+                        ],
                         check=True,
                         capture_output=True,
                         text=True,
                     ).stdout
                     burned_frame = subprocess.run(
-                        ["ffmpeg", "-v", "error", "-ss", "0.2", "-i", str(output), "-frames:v", "1", "-f", "md5", "-"],
+                        [
+                            "ffmpeg",
+                            "-v",
+                            "error",
+                            "-ss",
+                            "0.2",
+                            "-i",
+                            str(output),
+                            "-frames:v",
+                            "1",
+                            "-f",
+                            "md5",
+                            "-",
+                        ],
                         check=True,
                         capture_output=True,
                         text=True,
@@ -6165,7 +6967,9 @@ A single reviewed cue.
                             )
                         )
                         self.assertIsNotNone(overlay)
-                        content = (self.paths.root / overlay.relative_path).read_text(encoding="utf-8-sig")
+                        content = (self.paths.root / overlay.relative_path).read_text(
+                            encoding="utf-8-sig"
+                        )
                         self.assertIn("Style: Source", content)
                         self.assertIn("Style: Translation", content)
                         self.assertIn("Dialogue: 0", content)
@@ -6175,13 +6979,20 @@ A single reviewed cue.
                     self.assertEqual("strong", exported.metadata_json.get("mix", {}).get("ducking"))
                     self.assertEqual("96k", exported.metadata_json.get("audio_bitrate"))
                 if audio_mode == "dubbing_only" and subtitle_mode == "none":
-                    video_stream = next(stream for stream in streams if stream["codec_type"] == "video")
-                    audio_stream = next(stream for stream in streams if stream["codec_type"] == "audio")
+                    video_stream = next(
+                        stream for stream in streams if stream["codec_type"] == "video"
+                    )
+                    audio_stream = next(
+                        stream for stream in streams if stream["codec_type"] == "audio"
+                    )
                     self.assertEqual(480, video_stream["height"])
                     self.assertEqual("aac", audio_stream["codec_name"])
                     self.assertEqual("128k", exported.metadata_json.get("audio_bitrate"))
 
-    @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "FFmpeg qualification requires ffmpeg and ffprobe")
+    @unittest.skipUnless(
+        shutil.which("ffmpeg") and shutil.which("ffprobe"),
+        "FFmpeg qualification requires ffmpeg and ffprobe",
+    )
     def test_mixed_video_without_source_soundtrack_fails_closed(self):
         voiceover = self.sessions.create("Silent video", workflow_kind="voiceover")
         session_dir = self.paths.sessions / voiceover.storage_key
@@ -6189,16 +7000,29 @@ A single reviewed cue.
         media_path = session_dir / "silent-source.mp4"
         subprocess.run(
             [
-                "ffmpeg", "-y", "-f", "lavfi", "-i", "color=c=black:s=320x180:d=0.8",
-                "-c:v", "libx264", "-pix_fmt", "yuv420p", str(media_path),
+                "ffmpeg",
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=c=black:s=320x180:d=0.8",
+                "-c:v",
+                "libx264",
+                "-pix_fmt",
+                "yuv420p",
+                str(media_path),
             ],
             check=True,
             capture_output=True,
         )
         self.artifacts.register(media_path, kind="source", role="upload", session_id=voiceover.id)
         dubbing_path = session_dir / "voiceover.wav"
-        Sine(660).to_audio_segment(duration=800).apply_gain(-12).export(dubbing_path, format="wav").close()
-        self.artifacts.register(dubbing_path, kind="audio", role="assembled_audio", session_id=voiceover.id)
+        Sine(660).to_audio_segment(duration=800).apply_gain(-12).export(
+            dubbing_path, format="wav"
+        ).close()
+        self.artifacts.register(
+            dubbing_path, kind="audio", role="assembled_audio", session_id=voiceover.id
+        )
 
         with self.assertRaisesRegex(ValueError, "no audio stream to mix"):
             self.handlers.export(
@@ -6232,8 +7056,12 @@ A single reviewed cue.
         media_path.write_bytes(b"not really a video")
         self.artifacts.register(media_path, kind="source", role="upload", session_id=voiceover.id)
         dubbing_path = session_dir / "voiceover.wav"
-        Sine(660).to_audio_segment(duration=800).apply_gain(-12).export(dubbing_path, format="wav").close()
-        self.artifacts.register(dubbing_path, kind="audio", role="assembled_audio", session_id=voiceover.id)
+        Sine(660).to_audio_segment(duration=800).apply_gain(-12).export(
+            dubbing_path, format="wav"
+        ).close()
+        self.artifacts.register(
+            dubbing_path, kind="audio", role="assembled_audio", session_id=voiceover.id
+        )
 
         with (
             mock.patch.dict(os.environ, {"PANDRATOR_FFPROBE_EXE": "ffprobe-test"}),

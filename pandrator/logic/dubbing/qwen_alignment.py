@@ -58,9 +58,7 @@ LANGUAGES = {
     "ru": "Russian",
     "es": "Spanish",
 }
-ALIASES = frozenset(
-    {MODEL_ID, "qwen3_forced_aligner", "qwen3-forced-aligner-0.6b", MODEL_FILENAME}
-)
+ALIASES = frozenset({MODEL_ID, "qwen3_forced_aligner", "qwen3-forced-aligner-0.6b", MODEL_FILENAME})
 MAX_BATCH_REQUESTS = 8
 MAX_AUDIO_SECONDS = 300
 _CACHE_LOCK = threading.Lock()
@@ -126,9 +124,7 @@ def cache_path(settings: dict) -> Path:
     if configured:
         root = Path(str(configured)).expanduser()
     elif os.environ.get("PANDRATOR_WORKSPACE"):
-        root = (
-            Path(os.environ["PANDRATOR_WORKSPACE"]) / "Pandrator/cache/aligners/qwen3"
-        )
+        root = Path(os.environ["PANDRATOR_WORKSPACE"]) / "Pandrator/cache/aligners/qwen3"
     else:
         root = Path.home() / ".cache/pandrator/aligners/qwen3"
     return root / MODEL_FILENAME
@@ -207,9 +203,7 @@ def ensure_model(
     if custom:
         path = Path(custom).expanduser()
         if not path.is_file() or path.stat().st_size < 4:
-            raise QwenAlignmentError(
-                "Custom Qwen aligner GGUF does not exist or is empty."
-            )
+            raise QwenAlignmentError("Custom Qwen aligner GGUF does not exist or is empty.")
         with path.open("rb") as source:
             if source.read(4) != b"GGUF":
                 raise QwenAlignmentError(
@@ -223,17 +217,11 @@ def ensure_model(
             return destination.resolve()
         require_model_acquisition()
         if shutil.disk_usage(destination.parent).free < MODEL_SIZE + 64 * 1024 * 1024:
-            raise QwenAlignmentError(
-                "Not enough free space for the 1.13 GB Qwen alignment model."
-            )
+            raise QwenAlignmentError("Not enough free space for the 1.13 GB Qwen alignment model.")
         temporary = None
         try:
-            logger.info(
-                "Downloading the pinned Qwen3 forced aligner (%s bytes).", MODEL_SIZE
-            )
-            request = Request(
-                MODEL_URL, headers={"User-Agent": "Pandrator-Qwen-Alignment"}
-            )
+            logger.info("Downloading the pinned Qwen3 forced aligner (%s bytes).", MODEL_SIZE)
+            request = Request(MODEL_URL, headers={"User-Agent": "Pandrator-Qwen-Alignment"})
             with (
                 opener(request, timeout=30) as response,
                 tempfile.NamedTemporaryFile(
@@ -252,9 +240,7 @@ def ensure_model(
                         break
                     size += len(chunk)
                     if size > MODEL_SIZE:
-                        raise QwenAlignmentError(
-                            "Qwen model download exceeded its pinned size."
-                        )
+                        raise QwenAlignmentError("Qwen model download exceeded its pinned size.")
                     digest.update(chunk)
                     output.write(chunk)
                 if size != MODEL_SIZE or digest.hexdigest() != MODEL_SHA256:
@@ -276,9 +262,7 @@ def ensure_model(
                 )
             )
         except OSError as error:
-            raise QwenAlignmentError(
-                f"Could not cache the Qwen forced aligner: {error}"
-            ) from error
+            raise QwenAlignmentError(f"Could not cache the Qwen forced aligner: {error}") from error
         finally:
             if temporary is not None:
                 temporary.unlink(missing_ok=True)
@@ -286,9 +270,7 @@ def ensure_model(
 
 
 def alignment_key(text: str) -> str:
-    return "".join(
-        c for c in unicodedata.normalize("NFKC", text).casefold() if c.isalnum()
-    )
+    return "".join(c for c in unicodedata.normalize("NFKC", text).casefold() if c.isalnum())
 
 
 def restore_surfaces(text: str, words: Sequence[dict]) -> list[dict]:
@@ -332,9 +314,7 @@ def alignment_text(text: str, language: str) -> str:
     """
     normalized = unicodedata.normalize("NFC", text)
     if language in {"ja", "zh", "yue"}:
-        return " ".join(
-            unit.strip() for unit in subtitle_units(normalized) if alignment_key(unit)
-        )
+        return " ".join(unit.strip() for unit in subtitle_units(normalized) if alignment_key(unit))
     return normalized
 
 
@@ -379,9 +359,7 @@ def parse_words(payload: object, duration: float) -> list[dict]:
             start = float(item["start_sample"]) / 16000
             end = float(item["end_sample"]) / 16000
         except (KeyError, TypeError, ValueError) as error:
-            raise QwenAlignmentError(
-                "Qwen timestamp sample offsets are invalid."
-            ) from error
+            raise QwenAlignmentError("Qwen timestamp sample offsets are invalid.") from error
         if (
             not all(math.isfinite(v) for v in (start, end))
             or not 0 <= start < end <= duration
@@ -410,9 +388,7 @@ def run_batch(
 ) -> list[list[dict] | QwenAlignmentError]:
     """Load one model for up to eight bounded requests; JSON avoids shell/argv text."""
     if not 1 <= len(requests) <= MAX_BATCH_REQUESTS:
-        raise QwenAlignmentError(
-            "Qwen alignment batches must contain one through eight requests."
-        )
+        raise QwenAlignmentError("Qwen alignment batches must contain one through eight requests.")
     if before_io is not None:
         before_io()
     check_cancelled(cancel_event)
@@ -450,9 +426,7 @@ def run_batch(
         before_io()
     model = ensure_model(settings, cancel_event)
     backend = str(
-        settings.get("qwen_aligner_backend")
-        or settings.get("stt_compute_backend")
-        or "auto"
+        settings.get("qwen_aligner_backend") or settings.get("stt_compute_backend") or "auto"
     ).lower()
     backend = "best" if backend == "auto" else backend
     if backend not in {"cpu", "best", "cuda", "vulkan", "hip", "metal"}:
@@ -464,9 +438,7 @@ def run_batch(
         sequence = root / "requests.json"
         if before_io is not None:
             before_io()
-        sequence.write_text(
-            json.dumps({"requests": inputs}, ensure_ascii=False), encoding="utf-8"
-        )
+        sequence.write_text(json.dumps({"requests": inputs}, ensure_ascii=False), encoding="utf-8")
         command = [
             str(executable),
             "--task",
@@ -504,9 +476,7 @@ def run_batch(
             else:
                 if before_io is not None:
                     before_io()
-                run_func(
-                    command, check=True, capture_output=True, cwd=str(executable.parent)
-                )
+                run_func(command, check=True, capture_output=True, cwd=str(executable.parent))
         except ProcessCancelled:
             raise
         except (OSError, subprocess.CalledProcessError) as error:
@@ -536,9 +506,7 @@ def run_batch(
             if not isinstance(result, Exception):
                 if before_io is not None:
                     before_io()
-                Path(output).write_text(
-                    json.dumps(result, ensure_ascii=False), encoding="utf-8"
-                )
+                Path(output).write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
         return results
 
 
@@ -579,9 +547,7 @@ def align_moss_turns(
     if before_io is not None:
         before_io()
     segments = payload.get("transcription", [])
-    text = " ".join(
-        str(item.get("text") or "") for item in segments if isinstance(item, dict)
-    )
+    text = " ".join(str(item.get("text") or "") for item in segments if isinstance(item, dict))
     options = {
         **settings,
         "original_language": source_language(settings, text),
@@ -607,9 +573,7 @@ def align_moss_turns(
             16000,
             "NONE",
         ):
-            raise QwenAlignmentError(
-                "MOSS Qwen alignment requires mono 16-bit 16 kHz PCM WAV."
-            )
+            raise QwenAlignmentError("MOSS Qwen alignment requires mono 16-bit 16 kHz PCM WAV.")
         root = Path(temporary)
         for group_start in range(0, len(segments), MAX_BATCH_REQUESTS):
             if before_io is not None:
@@ -620,31 +584,21 @@ def align_moss_turns(
                 start=group_start,
             ):
                 check_cancelled(cancel_event)
-                if (
-                    not isinstance(segment, dict)
-                    or not str(segment.get("text") or "").strip()
-                ):
+                if not isinstance(segment, dict) or not str(segment.get("text") or "").strip():
                     continue
                 if before_io is not None:
                     before_io()
                 try:
                     offsets = segment["offsets"]
                     start, end = float(offsets["from"]), float(offsets["to"])
-                    if (
-                        not math.isfinite(start)
-                        or not math.isfinite(end)
-                        or not 0 <= start < end
-                    ):
+                    if not math.isfinite(start) or not math.isfinite(end) or not 0 <= start < end:
                         raise ValueError("invalid native timing")
                     first = max(0, round((start / 1000 - padding) * 16000))
                     last = min(params.nframes, round((end / 1000 + padding) * 16000))
                     if not 0 < last - first <= MAX_AUDIO_SECONDS * 16000:
-                        raise ValueError(
-                            "native turn is outside audio or exceeds 300 seconds"
-                        )
+                        raise ValueError("native turn is outside audio or exceeds 300 seconds")
                     clip, transcript, output = (
-                        root / f"turn-{index}{suffix}"
-                        for suffix in (".wav", ".txt", ".json")
+                        root / f"turn-{index}{suffix}" for suffix in (".wav", ".txt", ".json")
                     )
                     source.setpos(first)
                     with wave.open(str(clip), "wb") as wav:
@@ -669,7 +623,10 @@ def align_moss_turns(
                 before_io()
             try:
                 results = run_batch(
-                    requests, options, cancel_event=cancel_event, run_func=run_func,
+                    requests,
+                    options,
+                    cancel_event=cancel_event,
+                    run_func=run_func,
                     **hook_options,
                 )
             except ProcessCancelled:
@@ -678,9 +635,7 @@ def align_moss_turns(
                 results = [QwenAlignmentError(str(error))] * len(requests)
             if before_io is not None:
                 before_io()
-            for (segment, offset_ms, index), result in zip(
-                owners, results, strict=False
-            ):
+            for (segment, offset_ms, index), result in zip(owners, results, strict=False):
                 if isinstance(result, Exception):
                     segment.pop("words", None)
                     segment["pandrator_forced_alignment"] = {

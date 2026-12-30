@@ -18,7 +18,9 @@ def upgrade() -> None:
     if "purge_after" not in columns or "ix_sessions_purge_after" not in indexes:
         with op.batch_alter_table("sessions") as batch:
             if "purge_after" not in columns:
-                batch.add_column(sa.Column("purge_after", sa.DateTime(timezone=True), nullable=True))
+                batch.add_column(
+                    sa.Column("purge_after", sa.DateTime(timezone=True), nullable=True)
+                )
             if "ix_sessions_purge_after" not in indexes:
                 batch.create_index("ix_sessions_purge_after", ["purge_after"])
     if inspector.has_table("session_purges"):

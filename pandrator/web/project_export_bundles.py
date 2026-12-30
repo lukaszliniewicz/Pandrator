@@ -233,7 +233,9 @@ class ProjectExportBundleService:
 
     def _file_proof_matches(self, proof: _VerifiedBundleFile) -> bool:
         try:
-            return proof.version[1] != 0 and self._file_version(proof.relative_path) == proof.version
+            return (
+                proof.version[1] != 0 and self._file_version(proof.relative_path) == proof.version
+            )
         except (OSError, ValueError):
             return False
 
@@ -389,9 +391,8 @@ class ProjectExportBundleService:
                 db, operation_id, principal, target_identity
             )
             operation = db.get(m.TranslationProjectOperation, operation_id)
-            if (
-                operation is None
-                or operation.target_instance_id != str(target_identity.get("instance_id") or "")
+            if operation is None or operation.target_instance_id != str(
+                target_identity.get("instance_id") or ""
             ):
                 raise ProjectExportBundleError("not_found", "Project operation not found.", 404)
             if operation.action != "export":
@@ -506,7 +507,8 @@ class ProjectExportBundleService:
                             m.SessionRecord.id == branch.session_id
                         )
                     ).one_or_none()
-                    if branch else None
+                    if branch
+                    else None
                 )
                 if branch and (session_record is None or session_record.trashed_at is not None):
                     validation_blocked = True
@@ -528,7 +530,8 @@ class ProjectExportBundleService:
                 child_files: list[dict[str, Any]] = []
                 ids = (
                     self._child_artifact_ids(child, db, session_id=branch.session_id)
-                    if branch else []
+                    if branch
+                    else []
                 )
                 if operation_state in {"completed", "existing"} and not ids:
                     validation_blocked = True
@@ -537,9 +540,14 @@ class ProjectExportBundleService:
                     for artifact_id in sorted(ids):
                         artifact = db.execute(
                             select(
-                                m.Artifact.id, m.Artifact.session_id, m.Artifact.state,
-                                m.Artifact.role, m.Artifact.content_hash, m.Artifact.size_bytes,
-                                m.Artifact.relative_path, m.Artifact.kind,
+                                m.Artifact.id,
+                                m.Artifact.session_id,
+                                m.Artifact.state,
+                                m.Artifact.role,
+                                m.Artifact.content_hash,
+                                m.Artifact.size_bytes,
+                                m.Artifact.relative_path,
+                                m.Artifact.kind,
                                 m.Artifact.metadata_json,
                             ).where(
                                 m.Artifact.id == artifact_id,
@@ -936,13 +944,17 @@ class ProjectExportBundleService:
             if reservation.replayed:
                 response, status_code = reservation.response or ({}, 202)
                 job_id = str(response.get("job_id") or reservation.record.resource_id or "")
-                job = db.scalar(
-                    select(m.Job).where(
-                        m.Job.id == job_id,
-                        m.Job.kind == self.JOB_KIND,
-                        m.Job.session_id == frozen["source_session_id"],
+                job = (
+                    db.scalar(
+                        select(m.Job).where(
+                            m.Job.id == job_id,
+                            m.Job.kind == self.JOB_KIND,
+                            m.Job.session_id == frozen["source_session_id"],
+                        )
                     )
-                ) if job_id else None
+                    if job_id
+                    else None
+                )
                 if job is not None and self._cached_job_valid(db, job, frozen["input_digest"]):
                     return self._bundle_response(job, job.result_json), 200
                 if (
@@ -1128,7 +1140,8 @@ class ProjectExportBundleService:
                         m.SessionRecord.id == branch.session_id
                     )
                 ).one_or_none()
-                if branch else None
+                if branch
+                else None
             )
             branch_checkpoint = (
                 db.execute(
@@ -1136,7 +1149,9 @@ class ProjectExportBundleService:
                         m.Artifact.id == branch.source_checkpoint_artifact_id,
                         m.Artifact.session_id == branch.session_id,
                     )
-                ).one_or_none() if branch else None
+                ).one_or_none()
+                if branch
+                else None
             )
             if (
                 branch is None
@@ -1192,8 +1207,12 @@ class ProjectExportBundleService:
             for source_file in frozen_child["files"]:
                 artifact = db.execute(
                     select(
-                        m.Artifact.id, m.Artifact.session_id, m.Artifact.state,
-                        m.Artifact.role, m.Artifact.kind, m.Artifact.relative_path,
+                        m.Artifact.id,
+                        m.Artifact.session_id,
+                        m.Artifact.state,
+                        m.Artifact.role,
+                        m.Artifact.kind,
+                        m.Artifact.relative_path,
                         m.Artifact.content_hash,
                     ).where(
                         m.Artifact.id == source_file["artifact_id"],
@@ -1298,8 +1317,10 @@ class ProjectExportBundleService:
             or stored_payload.get("project_id") != payload.get("project_id")
             or lease_generation is None
             or int(lease_generation) != int(job.lease_generation)
-            or stored_payload != {
-                key: value for key, value in payload.items()
+            or stored_payload
+            != {
+                key: value
+                for key, value in payload.items()
                 if key not in {"_job_id", "_lease_generation"}
             }
         ):
@@ -1471,9 +1492,7 @@ class ProjectExportBundleService:
             raise ValueError("The managed bundle directory contains unexpected files.")
         return _stat_version(info)
 
-    def _publication_proof_matches(
-        self, proof: _BundlePublicationProof, directory: Path
-    ) -> bool:
+    def _publication_proof_matches(self, proof: _BundlePublicationProof, directory: Path) -> bool:
         try:
             return (
                 proof.directory_version[1] != 0
@@ -1566,8 +1585,10 @@ class ProjectExportBundleService:
                 for item, path in zip(proof.prepared, relative_paths, strict=True)
             )
             rebased = _BundlePublicationProof(
-                self.services.paths.relative_managed_path(published), version,
-                (files[0], files[1]), (prepared[0], prepared[1]),
+                self.services.paths.relative_managed_path(published),
+                version,
+                (files[0], files[1]),
+                (prepared[0], prepared[1]),
             )
             return rebased if self._publication_proof_matches(rebased, published) else None
         except (OSError, ValueError):
@@ -1604,11 +1625,13 @@ class ProjectExportBundleService:
         }
         matching = list(
             db.scalars(
-                select(m.Artifact).where(
+                select(m.Artifact)
+                .where(
                     m.Artifact.session_id == payload["source_session_id"],
                     m.Artifact.role.in_(("project_export_bundle", "project_export_manifest")),
                     m.Artifact.metadata_json["input_digest"].as_string() == payload["input_digest"],
-                ).limit(3)
+                )
+                .limit(3)
             ).all()
         )
         reused: dict[str, m.Artifact] = {}
@@ -1735,7 +1758,8 @@ class ProjectExportBundleService:
         if type(original_actor) is not UserActor or original_lease is None:
             raise AccessDenied()
         lease_identity = (
-            original_lease["job_id"], original_lease["owner_id"],
+            original_lease["job_id"],
+            original_lease["owner_id"],
             original_lease["lease_generation"],
         )
 
@@ -1852,11 +1876,12 @@ class ProjectExportBundleService:
                         )
                     source_proof = _VerifiedBundleFile(
                         self.services.paths.relative_managed_path(_path),
-                        digest.hexdigest(), size, source_version,
+                        digest.hexdigest(),
+                        size,
+                        source_version,
                     )
-                    if (
-                        source_version == source_final_version
-                        and self._file_proof_matches(source_proof)
+                    if source_version == source_final_version and self._file_proof_matches(
+                        source_proof
                     ):
                         source_proofs[item["relative_path"]] = source_proof
                     if progress:
@@ -1872,8 +1897,11 @@ class ProjectExportBundleService:
 
             candidate = published if published.exists() or published.is_symlink() else staging
             publication_proof = self._prepare_publication(
-                candidate, document_bytes, files,
-                cancel_event=cancel_event, before_io=before_io,
+                candidate,
+                document_bytes,
+                files,
+                cancel_event=cancel_event,
+                before_io=before_io,
             )
             with self.database.immediate_session() as db:
                 require_original_context()

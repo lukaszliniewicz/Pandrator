@@ -44,19 +44,21 @@ class ProjectSharingCommands:
         source_id = session.scalar(
             select(Project.source_session_id).where(Project.id == project_id)
         )
-        if source_id is None or session.scalar(
-            select(SessionRecord.id).where(
-                SessionRecord.id == source_id,
-                SessionRecord.project_id == project_id,
-                SessionRecord.trashed_at.is_(None),
+        if (
+            source_id is None
+            or session.scalar(
+                select(SessionRecord.id).where(
+                    SessionRecord.id == source_id,
+                    SessionRecord.project_id == project_id,
+                    SessionRecord.trashed_at.is_(None),
+                )
             )
-        ) is None:
+            is None
+        ):
             raise project_sharing_error("project_unavailable")
 
     @staticmethod
-    def _target(
-        session: Session, project_id: str, user_id: str
-    ) -> tuple[bool, bool]:
+    def _target(session: Session, project_id: str, user_id: str) -> tuple[bool, bool]:
         row = session.execute(
             select(User.id, User.is_active)
             .join(UserCredential, UserCredential.user_id == User.id)
@@ -64,17 +66,18 @@ class ProjectSharingCommands:
         ).one_or_none()
         if row is None or not row.is_active:
             raise project_sharing_error("user_not_available")
-        workspace_id = session.scalar(
-            select(Project.workspace_id).where(Project.id == project_id)
-        )
+        workspace_id = session.scalar(select(Project.workspace_id).where(Project.id == project_id))
         if workspace_id is None:
             raise project_sharing_error("project_revision_conflict")
-        if session.scalar(
-            select(WorkspaceMembership.user_id).where(
-                WorkspaceMembership.workspace_id == workspace_id,
-                WorkspaceMembership.user_id == user_id,
+        if (
+            session.scalar(
+                select(WorkspaceMembership.user_id).where(
+                    WorkspaceMembership.workspace_id == workspace_id,
+                    WorkspaceMembership.user_id == user_id,
+                )
             )
-        ) is not None:
+            is not None
+        ):
             raise project_sharing_error("already_workspace_member")
         role = session.scalar(
             select(ProjectMembership.role).where(

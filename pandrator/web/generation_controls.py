@@ -139,7 +139,10 @@ def iter_cast_voice_bindings(cast: CastSettings) -> Iterator[tuple[str, VoiceBin
 
 
 def _validate_managed_voices(
-    session: Session, cast: CastSettings, *, workspace_id: str,
+    session: Session,
+    cast: CastSettings,
+    *,
+    workspace_id: str,
     session_id: str | None = None,
     _retained_references: Mapping[str, StoredProjectSpeechReference] | None = None,
 ) -> None:
@@ -152,9 +155,12 @@ def _validate_managed_voices(
         def guard(current: Session) -> None:
             require_current_session_access(current, session_id, ProjectAction.EDIT)
 
-        current = {row.slot_key: row for row in list_project_speech_references(
-            session, session_id, authorization_guard=guard
-        )}
+        current = {
+            row.slot_key: row
+            for row in list_project_speech_references(
+                session, session_id, authorization_guard=guard
+            )
+        }
         root = session_project(session, session_id)
         owner = SpeechInputOwner(root.workspace_id, root.id, session_id)
         checked: set[str] = set()
@@ -164,7 +170,8 @@ def _validate_managed_voices(
                 continue
             selector = speech_reference_selector(binding.model_dump(mode="json"))
             if (
-                proof.owner != owner or current.get(slot) != proof
+                proof.owner != owner
+                or current.get(slot) != proof
                 or proof.selector != selector
                 or proof.selector_hash != speech_reference_selector_hash(selector)
             ):
@@ -175,7 +182,9 @@ def _validate_managed_voices(
                     check_speech_input(session, proof.pin, owner=owner)
                     checked.add(key)
             proved.add(slot)
-    voice_ids = {binding.voice_id for slot, binding in bindings if binding.voice_id and slot not in proved}
+    voice_ids = {
+        binding.voice_id for slot, binding in bindings if binding.voice_id and slot not in proved
+    }
     if not voice_ids:
         return
     require_current_voice_library_read(session, workspace_id)
@@ -223,14 +232,10 @@ def _assert_locked_changes(
         old_id = str(old["id"])
         current = candidate_by_id.get(old_id)
         if current != old and old_id not in unlock_ids:
-            raise RevisionConflict(
-                f"Locked character '{old_id}' requires an explicit unlock."
-            )
+            raise RevisionConflict(f"Locked character '{old_id}' requires an explicit unlock.")
 
 
-_SPEAKER_QUERY = re.compile(
-    r"<speaker\b[^>]*?\b(ref|n)\s*=\s*(\"[^\"]*\"|'[^']*')"
-)
+_SPEAKER_QUERY = re.compile(r"<speaker\b[^>]*?\b(ref|n)\s*=\s*(\"[^\"]*\"|'[^']*')")
 
 
 def _character_names(character: Mapping[str, Any]) -> set[str]:
@@ -272,9 +277,7 @@ def _refuse_characters_named_in_markup(
         removed_by_query[("ref", identifier)] = identifier
         for name in _character_names(item) - kept_names:
             removed_by_query[("n", name)] = identifier
-    plan = session.scalar(
-        select(m.GenerationPlan).where(m.GenerationPlan.session_id == session_id)
-    )
+    plan = session.scalar(select(m.GenerationPlan).where(m.GenerationPlan.session_id == session_id))
     revision_id = plan.active_revision_id if plan is not None else None
     if not revision_id:
         return
@@ -282,8 +285,11 @@ def _refuse_characters_named_in_markup(
 
     markup: dict[str, list[str]] = {}
     segments = session.execute(
-        select(m.GenerationSegment.id, m.GenerationSegment.ordinal, m.GenerationSegment.speech_plan_json)
-        .where(
+        select(
+            m.GenerationSegment.id,
+            m.GenerationSegment.ordinal,
+            m.GenerationSegment.speech_plan_json,
+        ).where(
             m.GenerationSegment.plan_revision_id == revision_id,
             m.GenerationSegment.removed.is_(False),
         )
@@ -333,9 +339,7 @@ def _validate_update(
 ) -> dict[str, Any]:
     current_characters = _characters(payload.get("characters", []))
     candidate_characters = (
-        current_characters
-        if characters is None
-        else _characters(characters, assign_ids=True)
+        current_characters if characters is None else _characters(characters, assign_ids=True)
     )
     unlock_set = {str(item).strip() for item in (unlock_ids or [])}
     _assert_locked_changes(current_characters, candidate_characters, unlock_set)
@@ -345,7 +349,10 @@ def _validate_update(
     _validate_cast_references(candidate_cast_model, candidate_characters)
     if _check_managed:
         _validate_managed_voices(
-            session, candidate_cast_model, workspace_id=workspace_id, session_id=session_id,
+            session,
+            candidate_cast_model,
+            workspace_id=workspace_id,
+            session_id=session_id,
             _retained_references=_retained_references,
         )
 
@@ -405,9 +412,7 @@ def save_generation_controls(
 
     record = _ledger(session, session_id)
     if record is not None and int(expected_revision) != int(record.revision):
-        raise RevisionConflict(
-            f"Expected revision {expected_revision}, found {record.revision}."
-        )
+        raise RevisionConflict(f"Expected revision {expected_revision}, found {record.revision}.")
     if record is None and expected_revision != 0:
         raise RevisionConflict(f"Expected revision {expected_revision}, found 0.")
 
@@ -445,8 +450,12 @@ def save_generation_controls(
 
 
 def prepare_generation_controls_update(
-    session: Session, session_id: str, *, expected_revision: int,
-    characters: list[dict[str, Any]] | None = None, cast: dict[str, Any] | None = None,
+    session: Session,
+    session_id: str,
+    *,
+    expected_revision: int,
+    characters: list[dict[str, Any]] | None = None,
+    cast: dict[str, Any] | None = None,
     unlock_ids: list[str] | None = None,
 ) -> dict[str, Any]:
     """Validate and freeze candidate IDs before source/file work, without writes."""
@@ -460,8 +469,14 @@ def prepare_generation_controls_update(
         raise RevisionConflict(f"Expected revision {expected_revision}, found {current_revision}.")
     root = session_project(session, session_id)
     return _validate_update(
-        session, _payload(record), characters=characters, cast=cast, unlock_ids=unlock_ids,
-        workspace_id=root.workspace_id, _check_managed=False, session_id=session_id,
+        session,
+        _payload(record),
+        characters=characters,
+        cast=cast,
+        unlock_ids=unlock_ids,
+        workspace_id=root.workspace_id,
+        _check_managed=False,
+        session_id=session_id,
     )
 
 
@@ -470,9 +485,7 @@ def _validate_proposal_id(raw_id: object) -> str:
         raise ValueError("Character proposals require a nonblank stable ID.")
     proposal_id = raw_id
     if not proposal_id or not _CHARACTER_ID_RE.fullmatch(proposal_id):
-        raise ValueError(
-            "Character proposal IDs must match [A-Za-z][A-Za-z0-9._:-]{0,79}."
-        )
+        raise ValueError("Character proposal IDs must match [A-Za-z][A-Za-z0-9._:-]{0,79}.")
     return proposal_id
 
 
@@ -614,9 +627,7 @@ def resolve_cast_voice(
     if normalized_speaker and normalized_speaker not in character_by_id:
         raise ValueError(f"Unknown character ID: {normalized_speaker}")
     if normalized_speaker and category == "unspecified":
-        category = str(
-            character_by_id[normalized_speaker].get("voice_category") or category
-        )
+        category = str(character_by_id[normalized_speaker].get("voice_category") or category)
 
     raw_cast = controls.get("cast", {})
     remembered = _validated.get("cast") if _validated is not None else None
@@ -638,9 +649,7 @@ def resolve_cast_voice(
         source = "character"
         slot_key = "cast:" + canonical_json(["characters", normalized_speaker])
     else:
-        normalized_source = (
-            source_speaker.strip() if source_speaker is not None else None
-        )
+        normalized_source = source_speaker.strip() if source_speaker is not None else None
         if normalized_source and normalized_source in cast.source_speakers:
             selected = cast.source_speakers[normalized_source]
             source = "source_speaker"

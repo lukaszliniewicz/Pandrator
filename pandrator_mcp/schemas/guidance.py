@@ -34,8 +34,7 @@ GuideTopic = Annotated[
         json_schema_extra={
             "enum": list(GUIDE_TOPICS),
             "description": (
-                "A packaged Pandrator guide topic. Use one of the advertised "
-                "canonical topic names."
+                "A packaged Pandrator guide topic. Use one of the advertised canonical topic names."
             ),
         },
     ),

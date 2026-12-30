@@ -97,9 +97,7 @@ class _Server:
                         if requested.isdigit():
                             start = int(requested)
                         status = 206
-                        range_headers["Content-Range"] = (
-                            f"bytes {start}-{whole - 1}/{whole}"
-                        )
+                        range_headers["Content-Range"] = f"bytes {start}-{whole - 1}/{whole}"
                     # Declare the whole remaining length, send only a part,
                     # then say nothing at all.
                     self.send_response(status)
@@ -290,9 +288,7 @@ def test_a_wrong_checksum_is_not_tried_again(https, tmp_path):
 
 
 def _part_for(destination: Path, spec: ArtifactSpec) -> Path:
-    return destination.parent / (
-        f".{destination.name}.{spec.sha256.lower()[:16]}.part"
-    )
+    return destination.parent / (f".{destination.name}.{spec.sha256.lower()[:16]}.part")
 
 
 def test_a_drop_after_a_third_is_continued_three_times(https, tmp_path):
@@ -333,10 +329,7 @@ def test_a_drop_after_a_third_is_continued_three_times(https, tmp_path):
         f"bytes={2 * len(server.payload) // 4}-",
         f"bytes={3 * len(server.payload) // 4}-",
     ]
-    assert all(
-        headers["Accept-Encoding"] == "identity"
-        for headers in server.request_headers
-    )
+    assert all(headers["Accept-Encoding"] == "identity" for headers in server.request_headers)
     assert progress[-1] == (len(server.payload), len(server.payload))
     assert not list(tmp_path.glob(".*.part"))
 
@@ -616,9 +609,7 @@ def test_a_scanner_that_holds_a_part_of_its_own_ends_no_download(
         other_download.release()
 
 
-def test_a_part_too_large_for_the_declared_size_is_deleted_and_fetched_again(
-    https, tmp_path
-):
+def test_a_part_too_large_for_the_declared_size_is_deleted_and_fetched_again(https, tmp_path):
     server, environment = https
     spec = ArtifactSpec(
         url=f"{server.url}/program",
@@ -661,9 +652,7 @@ def test_a_416_response_starts_the_file_again_once(https, tmp_path):
     assert server.request_headers[1].get("Range") is None
 
 
-def test_old_parts_are_removed_when_a_download_in_the_same_folder_starts(
-    https, tmp_path
-):
+def test_old_parts_are_removed_when_a_download_in_the_same_folder_starts(https, tmp_path):
     server, environment = https
     old = tmp_path / ".old.deadbeefdeadbeef.part"
     recent = tmp_path / ".recent.0123456789abcdef.part"
@@ -881,9 +870,7 @@ def test_a_weak_etag_is_not_sent_as_if_range(https, tmp_path):
     assert path.read_bytes() == server.payload
     assert len(server.request_headers) == 2
     assert server.request_headers[1].get("Range") == "bytes=8000-"
-    assert all(
-        "If-Range" not in headers for headers in server.request_headers
-    )
+    assert all("If-Range" not in headers for headers in server.request_headers)
 
 
 def test_cancel_ends_a_silent_line_within_a_second(https, tmp_path):
@@ -911,9 +898,10 @@ def test_cancel_ends_a_silent_line_within_a_second(https, tmp_path):
 
     server.behave = fall_silent
     try:
-        with mock.patch(
-            "pandrator_manager.artifacts.download.READ_TIMEOUT_SECONDS", 30
-        ), pytest.raises(CancellationRequested):
+        with (
+            mock.patch("pandrator_manager.artifacts.download.READ_TIMEOUT_SECONDS", 30),
+            pytest.raises(CancellationRequested),
+        ):
             ArtifactDownloader(
                 environment=environment,
                 cancellation=token,
@@ -1182,7 +1170,8 @@ def test_models_are_kept_when_a_first_installation_goes_on_without_audio_cpp(ins
     def leave_out(engine, execution, _task, error):
         operation = execution.operation
         operation.recovery = {
-            **operation.recovery, "left_out": {"audio_cpp": {"message": str(error)}}
+            **operation.recovery,
+            "left_out": {"audio_cpp": {"message": str(error)}},
         }
         engine.store.update_operation(operation)
         engine._undo_left_out(execution, engine._left_out(operation))
@@ -1223,7 +1212,9 @@ def test_a_damaged_installed_model_does_not_stand_for_its_replacement(install):
     assert install.asked() == [MODELS[0]]
     # The others are installed undamaged: only the fresh one is worth keeping.
     assert [kept_downloads.is_kept(install.layout, name) for name in MODELS] == [
-        True, False, False,
+        True,
+        False,
+        False,
     ]
 
 
@@ -1309,8 +1300,7 @@ def test_the_packages_of_python_do_not_count_as_a_model_that_stands_still(instal
     assert install.asked() == MODELS
     # A quick computer may have written a megabyte before the first look.
     assert any(
-        "Downloading Pandrator's Python packages, which happens once" in detail
-        for detail in said
+        "Downloading Pandrator's Python packages, which happens once" in detail for detail in said
     )
 
 
@@ -1340,9 +1330,7 @@ def test_python_package_progress_counts_written_bytes_without_walking(tmp_path):
             lambda _layout: [sys.executable, str(script)],
         ),
         mock.patch.object(staging_tasks, "_MODEL_TICK_SECONDS", 0.05),
-        mock.patch.object(
-            psutil.Process, "io_counters", lambda _process: counters, create=True
-        ),
+        mock.patch.object(psutil.Process, "io_counters", lambda _process: counters, create=True),
         # On Windows Python can be a process that starts another one.
         mock.patch.object(psutil.Process, "children", lambda _process, **_k: []),
         mock.patch.object(os, "scandir", side_effect=walked),

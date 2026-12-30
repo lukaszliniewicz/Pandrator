@@ -67,9 +67,7 @@ _DISCONNECT_PROBE_TOKEN_ENVIRON_KEY = "pandrator.disconnect_probe_token"
 _WRITE_SCOPE_TOKEN_ENVIRON_KEY = "pandrator.write_scope_token"
 _WAITRESS_DISCONNECT_ENVIRON_KEY = "waitress.client_disconnected"
 _REQUEST_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,79}$")
-_TRACEPARENT = re.compile(
-    r"^00-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$"
-)
+_TRACEPARENT = re.compile(r"^00-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$")
 # ``g`` is app-context local, so nested request contexts on the same app share
 # it. Request-global overrides are therefore snapshotted per request and
 # restored on teardown; an inner request can never expose its principal,
@@ -90,10 +88,7 @@ _LIFECYCLE_GLOBALS = (
 
 
 def _snapshot_lifecycle_globals() -> dict[str, tuple[bool, Any]]:
-    return {
-        name: (name in g, getattr(g, name, None))
-        for name in _LIFECYCLE_GLOBALS
-    }
+    return {name: (name in g, getattr(g, name, None)) for name in _LIFECYCLE_GLOBALS}
 
 
 def _restore_lifecycle_globals(
@@ -144,9 +139,7 @@ def frontend_script_policy(static_dir: Path) -> str:
         html,
         flags=re.DOTALL | re.IGNORECASE,
     ):
-        digest = base64.b64encode(
-            hashlib.sha256(script.encode("utf-8")).digest()
-        ).decode("ascii")
+        digest = base64.b64encode(hashlib.sha256(script.encode("utf-8")).digest()).decode("ascii")
         hashes.append(f"'sha256-{digest}'")
     return " ".join(["'self'", *hashes])
 
@@ -332,7 +325,10 @@ class ApiGuards:
         header = request.headers.get("Authorization", "")
         zone = self._network_zone()
         link_id = None
-        if request.headers.get("X-Pandrator-Project-Link") is not None or "project_link_id" in request.args:
+        if (
+            request.headers.get("X-Pandrator-Project-Link") is not None
+            or "project_link_id" in request.args
+        ):
             from .public_link_http import selector
 
             try:
@@ -360,10 +356,14 @@ class ApiGuards:
             actor = shared.actor
             g.project_link_context = shared
             g.principal = Principal(
-                subject=actor.subject, kind="project_link", scopes=actor.scopes,
-                token_id=None, network_zone=zone,
+                subject=actor.subject,
+                kind="project_link",
+                scopes=actor.scopes,
+                token_id=None,
+                network_zone=zone,
                 target_instance_id=self.services.identity.instance_id,
-                client_id=None, user_id=actor.user_id,
+                client_id=None,
+                user_id=actor.user_id,
                 auth_revision=actor.auth_revision,
                 browser_session_id=actor.browser_session_id,
             )
@@ -378,9 +378,7 @@ class ApiGuards:
             if not header.lower().startswith("bearer "):
                 g.principal = None
                 return None
-            identity = self.services.identity.snapshot(
-                observed_origin=request.url_root
-            )
+            identity = self.services.identity.snapshot(observed_origin=request.url_root)
             g.principal = self.services.auth.resolve_api_token(
                 header.split(" ", 1)[1].strip(),
                 network_zone=zone,
@@ -441,7 +439,9 @@ class ApiGuards:
         sink = self.app.extensions.get("pandrator_security_events")
         if sink is not None:
             sink.emit(
-                event, client_ip=request.remote_addr, status=status,
+                event,
+                client_ip=request.remote_addr,
+                status=status,
                 request_id=getattr(g, "request_id", None),
                 route=request.url_rule.rule if request.url_rule else "/api/v1/auth/login",
                 method=request.method,
@@ -482,9 +482,7 @@ class ApiGuards:
             "/api/v1/services/tts/xtts/models",
         }:
             return True
-        return method == "DELETE" and path.startswith(
-            "/api/v1/services/tts/xtts/models/"
-        )
+        return method == "DELETE" and path.startswith("/api/v1/services/tts/xtts/models/")
 
     def administrator_error(self, *required_scopes: str):
         try:
@@ -524,11 +522,7 @@ class ApiGuards:
                         "Authentication is required.",
                         401,
                     )
-                missing = sorted(
-                    scope
-                    for scope in required
-                    if not principal.has_scope(scope)
-                )
+                missing = sorted(scope for scope in required if not principal.has_scope(scope))
                 if missing:
                     return self.error_response(
                         "scope_denied",
@@ -550,9 +544,7 @@ class ApiGuards:
 
         return decorator
 
-    def _resource_access(
-        self, principal: Principal, arguments: dict, scopes: Collection[str]
-    ):
+    def _resource_access(self, principal: Principal, arguments: dict, scopes: Collection[str]):
         """Refuse a stranger or a viewer before the handler reads the request."""
         denied = self._private_job_access(arguments, scopes)
         if denied is not None:
@@ -592,9 +584,7 @@ class ApiGuards:
             action = PrivateWorkAction.CANCEL
         with self.services.database.snapshot_session() as db_session:
             allowed = private_job_visibility_clause(db_session, self.access_context(), action)
-            visible = db_session.scalar(
-                select(Job.id).where(Job.id == identifier, allowed)
-            )
+            visible = db_session.scalar(select(Job.id).where(Job.id == identifier, allowed))
             if visible is None:
                 if request.path.startswith("/api/v1/jobs/"):
                     message = "Job not found."
@@ -617,9 +607,7 @@ class ApiGuards:
             request.environ[_WRITE_SCOPE_TOKEN_ENVIRON_KEY] = current_write_scope.set(
                 f"{request.method} {request.endpoint or request.path}"
             )
-            request.environ[_REQUEST_GLOBALS_ENVIRON_KEY] = (
-                _snapshot_lifecycle_globals()
-            )
+            request.environ[_REQUEST_GLOBALS_ENVIRON_KEY] = _snapshot_lifecycle_globals()
             self._bind_execution_actor(None)
             # Only reads (and read-only POST previews) are abandoned; a mutation
             # runs to its commit, and api_server keeps waitress from skipping a
@@ -632,21 +620,15 @@ class ApiGuards:
             acquisition_context = model_acquisition_for_actor(self.services.database)
             acquisition_context.__enter__()
             request.environ[_ACQUISITION_CONTEXT_ENVIRON_KEY] = acquisition_context
-            supplied_request_id = str(
-                request.headers.get("X-Request-ID") or ""
-            ).strip()
+            supplied_request_id = str(request.headers.get("X-Request-ID") or "").strip()
             g.request_id = (
                 supplied_request_id
                 if _REQUEST_ID.fullmatch(supplied_request_id)
                 else str(uuid.uuid4())
             )
-            supplied_traceparent = str(
-                request.headers.get("traceparent") or ""
-            ).strip()
+            supplied_traceparent = str(request.headers.get("traceparent") or "").strip()
             g.traceparent = (
-                supplied_traceparent
-                if _TRACEPARENT.fullmatch(supplied_traceparent)
-                else None
+                supplied_traceparent if _TRACEPARENT.fullmatch(supplied_traceparent) else None
             )
             g.request_started = time.perf_counter()
             g.principal_resolved = False
@@ -659,36 +641,36 @@ class ApiGuards:
                 if self.principal() is None:
                     return self.error_response(
                         "authentication_required",
-                        "This shared link has expired or was revoked.", 401,
+                        "This shared link has expired or was revoked.",
+                        401,
                     )
                 # Transport identity is consumed before business-query validation.
                 # Keep the resolved context for CSRF even on query-selected writes.
                 if "project_link_id" in request.args:
                     request.__dict__["args"] = ImmutableMultiDict(
-                        (key, value) for key, value in request.args.items(multi=True)
+                        (key, value)
+                        for key, value in request.args.items(multi=True)
                         if key != "project_link_id"
                     )
-            if (
-                request.method in {"POST", "PUT", "PATCH", "DELETE"}
-                and endpoint
-                not in {
-                    "auth_login",
-                    "auth_bootstrap",
-                    "auth_manager_bootstrap",
-                    "auth_automation_authorize",
-                    "auth_automation_token",
-                    "account_password_reset_check",
-                    "account_password_reset_redeem",
-                    "public_link_redeem",
-                    "health",
-                }
-            ):
+            if request.method in {"POST", "PUT", "PATCH", "DELETE"} and endpoint not in {
+                "auth_login",
+                "auth_bootstrap",
+                "auth_manager_bootstrap",
+                "auth_automation_authorize",
+                "auth_automation_token",
+                "account_password_reset_check",
+                "account_password_reset_redeem",
+                "public_link_redeem",
+                "health",
+            }:
                 shared = getattr(g, "project_link_context", None)
                 if shared is not None:
                     from .public_link_http import csrf_valid
 
                     if not csrf_valid(shared, request.headers.get("X-CSRF-Token", "")):
-                        return self.error_response("csrf_failed", "The CSRF token is missing or invalid.", 403)
+                        return self.error_response(
+                            "csrf_failed", "The CSRF token is missing or invalid.", 403
+                        )
                     return None
                 if self.bearer_authenticated():
                     return None
@@ -708,14 +690,10 @@ class ApiGuards:
             # The actor stack is popped first so an exception from the
             # acquisition context cannot strand the request's actor bindings.
             actor_tokens = request.environ.pop(_ACTOR_TOKENS_ENVIRON_KEY, None)
-            globals_before = request.environ.pop(
-                _REQUEST_GLOBALS_ENVIRON_KEY, None
-            )
+            globals_before = request.environ.pop(_REQUEST_GLOBALS_ENVIRON_KEY, None)
             probe_token = request.environ.pop(_DISCONNECT_PROBE_TOKEN_ENVIRON_KEY, None)
             try:
-                acquisition_context = request.environ.pop(
-                    _ACQUISITION_CONTEXT_ENVIRON_KEY, None
-                )
+                acquisition_context = request.environ.pop(_ACQUISITION_CONTEXT_ENVIRON_KEY, None)
                 if acquisition_context is not None:
                     acquisition_context.__exit__(None, None, None)
             finally:
@@ -729,9 +707,7 @@ class ApiGuards:
                     finally:
                         if probe_token is not None:
                             reset_disconnect_probe(probe_token)
-                        scope_token = request.environ.pop(
-                            _WRITE_SCOPE_TOKEN_ENVIRON_KEY, None
-                        )
+                        scope_token = request.environ.pop(_WRITE_SCOPE_TOKEN_ENVIRON_KEY, None)
                         if scope_token is not None:
                             current_write_scope.reset(scope_token)
 
@@ -754,9 +730,7 @@ class ApiGuards:
             response.headers["X-Content-Type-Options"] = "nosniff"
             response.headers["Referrer-Policy"] = "no-referrer"
             response.headers["X-Frame-Options"] = "SAMEORIGIN"
-            response.headers[
-                "Permissions-Policy"
-            ] = "camera=(), geolocation=(), microphone=(self)"
+            response.headers["Permissions-Policy"] = "camera=(), geolocation=(), microphone=(self)"
             response.headers["Content-Security-Policy"] = (
                 "default-src 'self'; frame-ancestors 'self'; "
                 "img-src 'self' data: blob:; media-src 'self' blob:; "
@@ -785,11 +759,7 @@ class ApiGuards:
             if principal is not None:
                 try:
                     duration_ms = int(
-                        (
-                            time.perf_counter()
-                            - float(getattr(g, "request_started", 0.0))
-                        )
-                        * 1_000
+                        (time.perf_counter() - float(getattr(g, "request_started", 0.0))) * 1_000
                     )
                     self.services.audit.record(
                         principal=principal,
@@ -800,9 +770,7 @@ class ApiGuards:
                         path=request.path,
                         status_code=response.status_code,
                         duration_ms=duration_ms,
-                        idempotency_key=request.headers.get(
-                            "Idempotency-Key"
-                        ),
+                        idempotency_key=request.headers.get("Idempotency-Key"),
                         plan_id=getattr(g, "audit_plan_id", None),
                         plan_digest=getattr(g, "audit_plan_digest", None),
                         resource_kind=getattr(

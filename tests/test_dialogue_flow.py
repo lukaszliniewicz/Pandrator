@@ -14,14 +14,14 @@ class DialogueFlowScannerTests(unittest.TestCase):
 
         result = classify_dialogue_paragraphs(paragraphs, "en")
 
-        self.assertEqual([item["speech_boundary_after"] for item in result], [
-            "dialogue_turn", "paragraph"
-        ])
+        self.assertEqual(
+            [item["speech_boundary_after"] for item in result], ["dialogue_turn", "paragraph"]
+        )
         self.assertTrue(all(item["rule_language"] == "en" for item in result))
         self.assertIsNone(
-            classify_dialogue_paragraphs(
-                ["“I cannot stay,” then he walked into the night."], "en"
-            )[0]
+            classify_dialogue_paragraphs(["“I cannot stay,” then he walked into the night."], "en")[
+                0
+            ]
         )
         self.assertIsNone(
             classify_dialogue_paragraphs(
@@ -94,8 +94,7 @@ class DialogueFlowScannerTests(unittest.TestCase):
         paragraphs = [
             "“I do,” said Scrooge. “Merry Christmas! What right have you to be "
             "merry? What reason have you to be merry? You’re poor enough.”",
-            "“Christmas a humbug, uncle!” said Scrooge’s nephew. “You don’t mean "
-            "that, I am sure?”",
+            "“Christmas a humbug, uncle!” said Scrooge’s nephew. “You don’t mean that, I am sure?”",
             "“Come, then,” returned the nephew gaily. “What right have you to be "
             "dismal? What reason have you to be morose? You’re rich enough.”",
         ]
@@ -126,9 +125,7 @@ class DialogueFlowScannerTests(unittest.TestCase):
         english_dash = classify_dialogue_paragraphs(
             ["—This is not an English dialogue rule.", "—Neither is this."], "en"
         )
-        japanese = classify_dialogue_paragraphs(
-            ["「これは十分に長い会話の一文です。」"], "ja"
-        )
+        japanese = classify_dialogue_paragraphs(["「これは十分に長い会話の一文です。」"], "ja")
         dutch = classify_dialogue_paragraphs(
             ["‘Dit is een voldoende lange zin om als dialoog te gelden.’"], "nl"
         )
@@ -158,9 +155,7 @@ class DialogueFlowScannerTests(unittest.TestCase):
                     ["dialogue_turn", "paragraph"],
                 )
 
-        quoted = classify_dialogue_paragraphs(
-            ["—«Par exemple!»", "—“Où allez-vous?”"], "fr"
-        )
+        quoted = classify_dialogue_paragraphs(["—«Par exemple!»", "—“Où allez-vous?”"], "fr")
         self.assertEqual(
             [item["speech_boundary_after"] for item in quoted],
             ["dialogue_turn", "paragraph"],
@@ -197,9 +192,7 @@ class DialogueFlowScannerTests(unittest.TestCase):
             ],
             "de",
         )
-        action = classify_dialogue_paragraphs(
-            ["„Ich komme bald“, dann ging sie weg."], "de"
-        )
+        action = classify_dialogue_paragraphs(["„Ich komme bald“, dann ging sie weg."], "de")
 
         self.assertEqual(
             [item["speech_boundary_after"] for item in german],
@@ -251,17 +244,13 @@ class DialogueFlowScannerTests(unittest.TestCase):
 
         replies_64 = [f"—Réplique {index}." for index in range(1, 64)]
         replies_64.append("—Dernière réplique.»")
-        bounded = classify_dialogue_paragraphs(
-            ["«Début?", *replies_64], "fr"
-        )
+        bounded = classify_dialogue_paragraphs(["«Début?", *replies_64], "fr")
         self.assertEqual(bounded[0]["speech_boundary_after"], "dialogue_turn")
         self.assertEqual(bounded[-1]["speech_boundary_after"], "paragraph")
 
         replies_65 = [f"—Réplique {index}." for index in range(1, 65)]
         replies_65.append("—Dernière réplique.»")
-        beyond_bound = classify_dialogue_paragraphs(
-            ["«Début?", *replies_65], "fr"
-        )
+        beyond_bound = classify_dialogue_paragraphs(["«Début?", *replies_65], "fr")
         self.assertIsNone(beyond_bound[0])
 
     def test_generic_profile_accepts_only_balanced_fully_quoted_paragraphs(self):
@@ -306,9 +295,7 @@ class DialogueFlowScannerTests(unittest.TestCase):
                 self.assertTrue(
                     all(
                         item is None
-                        for item in classify_dialogue_paragraphs(
-                            text.split("\n\n"), language
-                        )
+                        for item in classify_dialogue_paragraphs(text.split("\n\n"), language)
                     )
                 )
 
@@ -413,9 +400,7 @@ class DialogueFlowPreprocessorTests(unittest.TestCase):
         self.assertTrue(all(row["paragraph"] == "yes" for row in scene))
         self.assertGreaterEqual(len(chapter), 3)
         self.assertEqual(sum(row.get("chapter") == "yes" for row in chapter), 1)
-        self.assertFalse(
-            any("\n\n" in row["original_sentence"] for row in glyph)
-        )
+        self.assertFalse(any("\n\n" in row["original_sentence"] for row in glyph))
 
     def test_dialogue_detection_is_off_without_explicit_audiobook_opt_in(self):
         text = "“A complete quoted sentence with no attribution.”"

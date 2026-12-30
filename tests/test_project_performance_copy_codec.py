@@ -1098,7 +1098,9 @@ def test_forged_judged_rows_fail_their_own_round_trip(defect):
             CHARACTERS,
         )
     elif defect == "unit_on_old_text":
-        unit.update(text="Go on now.", spoken_text="Go on now.", text_hash=content_hash("Go on now."))
+        unit.update(
+            text="Go on now.", spoken_text="Go on now.", text_hash=content_hash("Go on now.")
+        )
     elif defect == "unit_hash_only_old":
         unit["text_hash"] = content_hash("Go on now.")
     elif defect == "record_on_old_text":

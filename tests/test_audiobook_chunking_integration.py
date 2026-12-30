@@ -84,9 +84,7 @@ class AudiobookChunkingIntegrationTests(unittest.TestCase):
             "service": "audio_cpp",
             "model": "qwen3_tts_1_7b_base_q8_0",
             "language": language,
-            "audio_cpp_model_settings": {
-                "qwen3_tts_1_7b_base_q8_0": {"max_tokens": 2048}
-            },
+            "audio_cpp_model_settings": {"qwen3_tts_1_7b_base_q8_0": {"max_tokens": 2048}},
         }
 
     def test_run_stage_captures_qwen_before_session_provider_switch(self):
@@ -138,10 +136,16 @@ class AudiobookChunkingIntegrationTests(unittest.TestCase):
         # The command line refuses a second run of the queued stage too.
         errors = io.StringIO()
         with contextlib.redirect_stderr(errors):
-            status = cli.main([
-                "--data-dir", self.temporary.name,
-                "workflow", "run", self.session.id, "prepare_text",
-            ])
+            status = cli.main(
+                [
+                    "--data-dir",
+                    self.temporary.name,
+                    "workflow",
+                    "run",
+                    self.session.id,
+                    "prepare_text",
+                ]
+            )
         self.assertEqual(2, status)
         self.assertIn("Segment narration is already queued or running.", errors.getvalue())
         self.assertEqual([queued.id], [job.id for job in self.jobs.list()])
@@ -217,11 +221,14 @@ class AudiobookChunkingIntegrationTests(unittest.TestCase):
             ("clauses", 1, False),
         ):
             with self.subTest(policy=policy, threshold=threshold):
-                result, _artifact, rows = self._prepare(source, {
-                    **base,
-                    "audiobook_sentence_packing": policy,
-                    "audiobook_sentence_packing_threshold": threshold,
-                })
+                result, _artifact, rows = self._prepare(
+                    source,
+                    {
+                        **base,
+                        "audiobook_sentence_packing": policy,
+                        "audiobook_sentence_packing_threshold": threshold,
+                    },
+                )
                 blocks = [row["original_sentence"] for row in rows]
                 self.assertEqual(350, result["segmentation_budget"]["target_chars"])
                 self.assertTrue(all(len(block) <= 350 for block in blocks))
@@ -310,10 +317,18 @@ class AudiobookChunkingIntegrationTests(unittest.TestCase):
         ]
 
         with (
-            mock.patch("pandrator.logic.nemo_normalizer._cache_identity", return_value={"language": "en"}),
-            mock.patch("pandrator.logic.sentence_segmenter._cache_identity", return_value={"model": "stub"}),
-            mock.patch("pandrator.logic.nemo_normalizer._get_normalizer", return_value=normalizer) as get_normalizer,
-            mock.patch("pandrator.logic.sentence_segmenter._create_segmenter", return_value=segmenter) as create_segmenter,
+            mock.patch(
+                "pandrator.logic.nemo_normalizer._cache_identity", return_value={"language": "en"}
+            ),
+            mock.patch(
+                "pandrator.logic.sentence_segmenter._cache_identity", return_value={"model": "stub"}
+            ),
+            mock.patch(
+                "pandrator.logic.nemo_normalizer._get_normalizer", return_value=normalizer
+            ) as get_normalizer,
+            mock.patch(
+                "pandrator.logic.sentence_segmenter._create_segmenter", return_value=segmenter
+            ) as create_segmenter,
             mock.patch.dict("pandrator.logic.nemo_normalizer._NORMALIZER_CACHE", clear=True),
             mock.patch.object(sentence_segmenter_module, "_SEGMENTER", None),
             mock.patch.object(sentence_segmenter_module, "_SEGMENTER_FAILED_AT", None),
@@ -343,10 +358,7 @@ class AudiobookChunkingIntegrationTests(unittest.TestCase):
             '<segment id="1" boundary_after="paragraph">'
             "<dialogue>First annotated sentence.</dialogue></segment>"
         )
-        second_xml = (
-            '<segment id="2"><dialogue>Second annotated sentence.</dialogue>'
-            "</segment>"
-        )
+        second_xml = '<segment id="2"><dialogue>Second annotated sentence.</dialogue></segment>'
         source = self._register_clean_text(
             "First annotated sentence. Second annotated sentence.",
             filename="annotated.txt",
@@ -391,7 +403,7 @@ class AudiobookChunkingIntegrationTests(unittest.TestCase):
         self.assertEqual(1, len(grouped))
         self.assertEqual(2, grouped[0]["dialogue_flow"]["paragraph_count"])
         self.assertEqual("paragraph", grouped[0]["speech_boundary_after"])
-        self.assertIn('\n\n', grouped[0]["original_sentence"])
+        self.assertIn("\n\n", grouped[0]["original_sentence"])
 
         _result, _artifact, disabled = self._prepare(
             source, {**base, "audiobook_dialogue_flow": "off"}
@@ -431,14 +443,14 @@ class AudiobookChunkingIntegrationTests(unittest.TestCase):
         workspace = WorkspaceSettingsService(self.database)
         defaults = GlobalSettingsService(self.database, self.paths)
         for mode in ("english", True, None):
-            with self.subTest(mode=mode), self.assertRaisesRegex(
-                ValueError, "audiobook_dialogue_flow must be auto or off"
+            with (
+                self.subTest(mode=mode),
+                self.assertRaisesRegex(ValueError, "audiobook_dialogue_flow must be auto or off"),
             ):
-                workspace.update(
-                    self.session.id, "text", 0, {"audiobook_dialogue_flow": mode}
-                )
-            with self.subTest(global_mode=mode), self.assertRaisesRegex(
-                ValueError, "audiobook_dialogue_flow must be auto or off"
+                workspace.update(self.session.id, "text", 0, {"audiobook_dialogue_flow": mode})
+            with (
+                self.subTest(global_mode=mode),
+                self.assertRaisesRegex(ValueError, "audiobook_dialogue_flow must be auto or off"),
             ):
                 defaults.replace("defaults.text", {"audiobook_dialogue_flow": mode}, "*")
 

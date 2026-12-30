@@ -96,10 +96,8 @@ def _current_audio(
     timeline = metadata.get("audio_timeline")
     if (
         not isinstance(timeline, dict)
-        or _integer(timeline.get("sample_rate_hz"), "timeline sample rate", minimum=1)
-        != rate
-        or _integer(timeline.get("total_frames"), "timeline frame count", minimum=1)
-        != frames
+        or _integer(timeline.get("sample_rate_hz"), "timeline sample rate", minimum=1) != rate
+        or _integer(timeline.get("total_frames"), "timeline frame count", minimum=1) != frames
     ):
         raise ValueError("The sound-mix timeline does not match its frozen frame plan.")
 
@@ -113,9 +111,7 @@ def _current_audio(
                 or reader.getnchannels() != channels
                 or reader.getnframes() != frames
             ):
-                raise ValueError(
-                    "The sound-mixed PCM WAV does not match its frozen frame plan."
-                )
+                raise ValueError("The sound-mixed PCM WAV does not match its frozen frame plan.")
     except (EOFError, OSError, wave.Error) as error:
         raise ValueError("The selected sound-mixed audio is not a valid PCM WAV.") from error
 
@@ -181,7 +177,9 @@ def _cover_path(
         return None, None
     cover, resolved = context._resolve_input(cover_id)
     if (cover.session_id, cover.state, cover.kind) != (
-        session_id, "current", "image"
+        session_id,
+        "current",
+        "image",
     ) or not is_picture(cover.mime_type, cover.relative_path):
         raise ValueError("The selected cover must be a current image from this session.")
     managed = context.paths.managed_path(cover.relative_path)
@@ -246,8 +244,8 @@ def export_mixed_book_audio(
 ) -> Artifact:
     """Encode a managed sound mix as one immutable audiobook export."""
     _cancel(cancel_event)
-    current, source_path, source_metadata, sound_mix, frames, rate, channels = (
-        _current_audio(context, audio, session_id)
+    current, source_path, source_metadata, sound_mix, frames, rate, channels = _current_audio(
+        context, audio, session_id
     )
     _validate_frame_metadata(source_metadata, frames)
     chapters = _chapter_markers(source_metadata, rate=rate, total_frames=frames)
@@ -262,7 +260,8 @@ def export_mixed_book_audio(
     _cancel(cancel_event)
 
     detected_rate, detected_channels = preferred_pcm_format(
-        source_path, cancel_event=cancel_event,
+        source_path,
+        cancel_event=cancel_event,
         **output_io_options(context),
     )
     if (detected_rate, detected_channels) != (rate, channels):
@@ -283,9 +282,13 @@ def export_mixed_book_audio(
     exports_dir = context._session_dir(session_id) / "exports"
     staging_parent = exports_dir / ".staging"
     check_output_io(context)
-    reserve_output_space(context, staging_parent,
-                         estimated_assembly_bytes(frames * 1000 / rate, rate, channels, copies=3)
-                         + (cover_path.stat().st_size if cover_path else 0), label="audiobook export")
+    reserve_output_space(
+        context,
+        staging_parent,
+        estimated_assembly_bytes(frames * 1000 / rate, rate, channels, copies=3)
+        + (cover_path.stat().st_size if cover_path else 0),
+        label="audiobook export",
+    )
     staging_parent.mkdir(parents=True, exist_ok=True)
     requested_destination = exports_dir / "audio" / f"{filename}.{output_format}"
     metadata_settings = build_output_settings_snapshot(

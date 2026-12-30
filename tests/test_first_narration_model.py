@@ -608,21 +608,21 @@ def test_a_dub_asks_about_a_voice_taken_over_from_the_defaults(studio):
 
     kept = _dub(studio)
     studio.choose(kept, **route)
-    answer = studio.post(
-        f"/sessions/{kept}/stages/generate_audio/run", {"ask_about_voice": True}
-    )
+    answer = studio.post(f"/sessions/{kept}/stages/generate_audio/run", {"ask_about_voice": True})
     assert answer.status_code == 202, answer.get_json()
 
 
 @pytest.mark.parametrize("dub", [{"target": "en"}, {"target": "en-GB"}])
 def test_a_narration_in_its_own_language_asks_nothing(studio, dub):
-    _defaults(
-        studio, service="vertex_ai", model="gemini-2.5-flash-preview-tts", voice="Algenib"
-    )
+    _defaults(studio, service="vertex_ai", model="gemini-2.5-flash-preview-tts", voice="Algenib")
     session_id = studio.post(
         "/sessions",
-        {"name": "Same", "workflow_kind": "voiceover", "source_language": "en", **{
-            "target_language": dub["target"]}},
+        {
+            "name": "Same",
+            "workflow_kind": "voiceover",
+            "source_language": "en",
+            **{"target_language": dub["target"]},
+        },
     ).get_json()["id"]
     captions = b"1\n00:00:01,000 --> 00:00:03,000\nA short sentence.\n"
     studio.client.post(
@@ -651,9 +651,7 @@ def test_a_voice_chosen_for_this_run_is_not_asked_about(studio):
 
 
 def test_a_narration_with_an_unset_source_language_asks_nothing(studio):
-    _defaults(
-        studio, service="vertex_ai", model="gemini-2.5-flash-preview-tts", voice="Algenib"
-    )
+    _defaults(studio, service="vertex_ai", model="gemini-2.5-flash-preview-tts", voice="Algenib")
     session_id = studio.post(
         "/sessions",
         {"name": "Auto", "workflow_kind": "voiceover", "source_language": "auto"},

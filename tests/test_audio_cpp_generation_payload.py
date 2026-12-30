@@ -432,7 +432,10 @@ def test_yue2_managed_instrumental_requires_adapter_and_compiles_full_route(mode
     with pytest.raises(ValueError, match="verified managed adapter"):
         payload.build_argv("cli", canonical, "/base", "/out.wav")
     argv = payload.build_argv(
-        "cli", canonical, "/base", "/out.wav",
+        "cli",
+        canonical,
+        "/base",
+        "/out.wav",
         instrumental_adapter_path="/cache with spaces/adapter.safetensors",
     )
     assert "yue2.ar_lora=/cache with spaces/adapter.safetensors" in argv
@@ -442,13 +445,16 @@ def test_yue2_managed_instrumental_requires_adapter_and_compiles_full_route(mode
     assert "instrumental" not in _option_values(argv)
 
 
-@pytest.mark.parametrize("overrides", (
-    {"parameters": {"instrumental": "true"}},
-    {"parameters": {"instrumental": True, "cot": "off"}},
-    {"parameters": {"instrumental": True, "cot": "melody"}},
-    {"parameters": {"instrumental": True}, "lyrics": "Words to sing"},
-    {"parameters": {"instrumental": True, "ar_lora": "/unmanaged/file"}},
-))
+@pytest.mark.parametrize(
+    "overrides",
+    (
+        {"parameters": {"instrumental": "true"}},
+        {"parameters": {"instrumental": True, "cot": "off"}},
+        {"parameters": {"instrumental": True, "cot": "melody"}},
+        {"parameters": {"instrumental": True}, "lyrics": "Words to sing"},
+        {"parameters": {"instrumental": True, "ar_lora": "/unmanaged/file"}},
+    ),
+)
 def test_yue2_instrumental_rejects_ambiguous_or_unmanaged_requests(overrides):
     with pytest.raises(ValueError):
         payload.validate_request(_request("yue2_main_q8_0", **overrides))
@@ -460,7 +466,9 @@ def test_instrumental_false_preserves_existing_yue2_requests_and_other_models_re
     assert payload.validate_request({**request, "parameters": {"instrumental": False}}) == original
     assert "instrumental" not in original["parameters"]
     with pytest.raises(ValueError, match="only valid"):
-        payload.build_argv("cli", original, "/base", "/out.wav", instrumental_adapter_path="/unused")
+        payload.build_argv(
+            "cli", original, "/base", "/out.wav", instrumental_adapter_path="/unused"
+        )
     with pytest.raises(ValueError, match="Unknown parameter"):
         payload.validate_request(_request("ace_step_turbo_q8_0", parameters={"instrumental": True}))
 
@@ -512,9 +520,7 @@ def test_minimax_h3_audio_flow_shift_is_lowered_once_and_old_name_is_rejected():
 )
 def test_heartmula_positive_parameters_accept_tiny_positive_values_but_reject_zero(name):
     tiny_positive = 1e-300
-    normalized = sfx.validate_request(
-        _request("heartmula_f16", parameters={name: tiny_positive})
-    )
+    normalized = sfx.validate_request(_request("heartmula_f16", parameters={name: tiny_positive}))
     assert normalized["parameters"][name] == tiny_positive
 
     with pytest.raises(ValueError, match=rf"parameters\.{name} must be greater than zero"):

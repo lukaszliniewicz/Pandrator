@@ -32,7 +32,10 @@ class ApplicationGenerationMethods(ApplicationRequests):
             path += "/undo-preview" if action == "undo_preview" else "/undo"
         # Null selectors mean changed voices only; [] means an explicit empty selection.
         return self._request_json(
-            path, method="POST", body=values, idempotency_key=key,
+            path,
+            method="POST",
+            body=values,
+            idempotency_key=key,
             read_only_operation=action in {"preview", "undo_preview"},
             maximum_body_bytes=512 * 1024,
             request_timeout_seconds=max(self.timeout_seconds, _RECAST_TIMEOUT_SECONDS),
@@ -82,7 +85,9 @@ class ApplicationGenerationMethods(ApplicationRequests):
             )
         parameters = None
         if action == "create":
-            parameters = {name: values.pop(name) for name in ("view", "include_units") if name in values}
+            parameters = {
+                name: values.pop(name) for name in ("view", "include_units") if name in values
+            }
             if "include_units" in parameters:
                 parameters["include_units"] = "true" if parameters["include_units"] else "false"
         return self._request_json(
@@ -176,7 +181,11 @@ class ApplicationGenerationMethods(ApplicationRequests):
         )
 
     def list_generation_runs(
-        self, session_id: str, *, limit: int | None = None, include_repairs: bool | None = None,
+        self,
+        session_id: str,
+        *,
+        limit: int | None = None,
+        include_repairs: bool | None = None,
         view: str = "full",
         generation_run_id: str | None = None,
     ) -> dict[str, Any]:

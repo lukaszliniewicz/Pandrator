@@ -195,9 +195,7 @@ def _record_spent_cleaning_usage(
     raw_cost = getattr(result, "cost", None)
     cost_source = ",".join(
         dict.fromkeys(
-            source
-            for source in str(getattr(result, "cost_source", "") or "").split(",")
-            if source
+            source for source in str(getattr(result, "cost_source", "") or "").split(",") if source
         )
     )
     with context.database.immediate_session() as session:
@@ -631,9 +629,7 @@ def clean_source(
             **cleaning_result.report,
             "pipeline": _pipeline_summary(pipeline),
             "validation": validation.to_dict(),
-            "warnings": source_warnings
-            + pipeline.warnings
-            + validation.warnings,
+            "warnings": source_warnings + pipeline.warnings + validation.warnings,
         }
         validation_errors = list(validation.errors)
         audit_dir = session_dir() / "source_cleaning"
@@ -798,7 +794,12 @@ def clean_source(
                     if not isinstance(operation_types, list):
                         operation_types = sorted(
                             {
-                                str(item.get("op") or item.get("type") or item.get("operation") or "edit")
+                                str(
+                                    item.get("op")
+                                    or item.get("type")
+                                    or item.get("operation")
+                                    or "edit"
+                                )
                                 for item in operations
                                 if isinstance(item, dict)
                             }

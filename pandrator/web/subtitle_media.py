@@ -18,9 +18,7 @@ def _media_identity(artifact: Artifact) -> tuple[str, str] | None:
 
     metadata = artifact.metadata_json if isinstance(artifact.metadata_json, dict) else {}
     revision_id = str(
-        metadata.get("media_edit_revision_id")
-        or metadata.get("revision_id")
-        or ""
+        metadata.get("media_edit_revision_id") or metadata.get("revision_id") or ""
     ).strip()
     content_hash = str(metadata.get("content_hash") or "").strip()
     if not revision_id or not content_hash:
@@ -90,9 +88,7 @@ def _lineage_artifacts(
         metadata_source_id = str(metadata.get("source_artifact_id") or "").strip()
         if metadata_source_id:
             related_ids.add(metadata_source_id)
-        metadata_media_id = str(
-            metadata.get("source_media_artifact_id") or ""
-        ).strip()
+        metadata_media_id = str(metadata.get("source_media_artifact_id") or "").strip()
         if metadata_media_id:
             related_ids.add(metadata_media_id)
 
@@ -100,9 +96,7 @@ def _lineage_artifacts(
             if related_id in artifacts_by_id:
                 continue
             related = session.get(Artifact, related_id)
-            if related is None or not artifact_accessible_in_session(
-                session, session_id, related
-            ):
+            if related is None or not artifact_accessible_in_session(session, session_id, related):
                 if related is None:
                     problem = "does not exist"
                 elif related.state == "deleted":
@@ -121,20 +115,14 @@ def _lineage_artifacts(
                 explicit_media[related.id] = related
 
     ancestors = list(artifacts_by_id.values())
-    cut_ancestors = [
-        artifact
-        for artifact in ancestors
-        if artifact.role == "media_edit_subtitles"
-    ]
+    cut_ancestors = [artifact for artifact in ancestors if artifact.role == "media_edit_subtitles"]
     return cut_ancestors, list(explicit_media.values())
 
 
 def is_cut_derived(session: Session, session_id: str, artifact: Artifact) -> bool:
     """Whether a subtitle artifact descends from a cut media edit."""
 
-    cut_ancestors, _explicit_media = _lineage_artifacts(
-        session, session_id, artifact
-    )
+    cut_ancestors, _explicit_media = _lineage_artifacts(session, session_id, artifact)
     return bool(cut_ancestors)
 
 
@@ -180,11 +168,7 @@ def resolve_subtitle_media(
             ).all()
         )
         matching = next(
-            (
-                item
-                for item in candidates
-                if _media_identity(item) == identity
-            ),
+            (item for item in candidates if _media_identity(item) == identity),
             None,
         )
         if matching is None:
@@ -200,9 +184,7 @@ def resolve_subtitle_media(
             key=lambda item: (item.created_at, item.id),
         )
 
-    primary = (
-        fallback_cache.get(session_id) if fallback_cache is not None else None
-    )
+    primary = fallback_cache.get(session_id) if fallback_cache is not None else None
     if primary is None:
         primary = resolve_media_source(session, session_id)
         if fallback_cache is not None:

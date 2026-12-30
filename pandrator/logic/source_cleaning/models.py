@@ -130,9 +130,7 @@ class SourceDocument:
         start = max(1, int(start_line))
         end = max(start, int(end_line))
         return [
-            block
-            for block in self.blocks
-            if block.line_start <= end and block.line_end >= start
+            block for block in self.blocks if block.line_start <= end and block.line_end >= start
         ]
 
     def excluding_blocks(self, block_ids: set[str]) -> "SourceDocument":

@@ -586,6 +586,10 @@ def register_media_edit_dispatch_tools(
                 **({"expected_status": expected_status} if expected_status is not None else {}),
                 **({"action": action} if action != "cancelled" else {}),
                 **({"reason": reason} if reason != "Cancelled." else {}),
-                **({"replacement_run_id": replacement_run_id} if replacement_run_id is not None else {}),
+                **(
+                    {"replacement_run_id": replacement_run_id}
+                    if replacement_run_id is not None
+                    else {}
+                ),
             },
         )

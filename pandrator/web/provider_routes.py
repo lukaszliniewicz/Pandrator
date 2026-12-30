@@ -107,9 +107,7 @@ def _credential_place(
     return True, _address_label(parsed) if parsed is not None else address
 
 
-def _service_address(
-    provider_key: object, base_url: object
-) -> tuple[str, str, int | None] | None:
+def _service_address(provider_key: object, base_url: object) -> tuple[str, str, int | None] | None:
     address = _address_key(base_url)
     if address is not None:
         return address
@@ -138,9 +136,11 @@ def _saved_key_belongs_to_connection(
         return reference_key(reference) == provider_credential_key(provider_id)
     if backend == "environment":
         # Nobody but the person who set up an own server names a variable for it.
-        return bool((options or {}).get("is_custom")) or credential_reference_input(
-            reference
-        ) == str((options or {}).get("api_key_env") or "").strip()
+        return (
+            bool((options or {}).get("is_custom"))
+            or credential_reference_input(reference)
+            == str((options or {}).get("api_key_env") or "").strip()
+        )
     return True
 
 
@@ -300,7 +300,9 @@ def register_provider_routes(app: DomainBlueprints, context: RouteContext) -> No
         with database.snapshot_session() as db_session:
             namespace, _access = scope(db_session, action=WorkspaceAction.MANAGE)
             reach = workspace_reach(db_session, namespace.workspace_id)
-            saved = provider_in_namespace(db_session, provider_id, namespace) if provider_id else None
+            saved = (
+                provider_in_namespace(db_session, provider_id, namespace) if provider_id else None
+            )
             unchanged = saved is not None and saved.base_url == base_url
         if reach is None or unchanged or not str(base_url or "").strip():
             return None
@@ -518,7 +520,8 @@ def register_provider_routes(app: DomainBlueprints, context: RouteContext) -> No
                 if (
                     changes.get("secret_ref")
                     and not namespace.host_credentials_allowed
-                    and credential_backend(changes["secret_ref"]) in {"environment", "keyring", "file"}
+                    and credential_backend(changes["secret_ref"])
+                    in {"environment", "keyring", "file"}
                 ):
                     return error_response("credential_unavailable", _HOST_CREDENTIAL_REQUIRED, 422)
                 previous_retained = False
@@ -567,9 +570,7 @@ def register_provider_routes(app: DomainBlueprints, context: RouteContext) -> No
                         if not same_place and previous_secret_ref:
                             configured_reference_changed = True
                             previous_retained = True
-                            credential_message = _saved_key_moved_message(
-                                old_place, new_place
-                            )
+                            credential_message = _saved_key_moved_message(old_place, new_place)
                     else:
                         key = llm_provider_credential_key(
                             effective_provider_key,
@@ -1001,12 +1002,8 @@ def register_provider_routes(app: DomainBlueprints, context: RouteContext) -> No
                             ProviderModel.model_id == replacement_model_id,
                         )
                     )
-                requested_replacement = bool(
-                    replacement_record_id or replacement_model_id
-                )
-                if requested_replacement and (
-                    replacement is None or replacement.id == model.id
-                ):
+                requested_replacement = bool(replacement_record_id or replacement_model_id)
+                if requested_replacement and (replacement is None or replacement.id == model.id):
                     return error_response(
                         "replacement_required",
                         "Select a replacement before deleting the active default model.",

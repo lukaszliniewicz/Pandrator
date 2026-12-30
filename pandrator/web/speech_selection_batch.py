@@ -92,15 +92,15 @@ def _validate_collisions(changes: list[dict[str, Any]]) -> None:
         for item in segment_changes:
             start, end = item["start"], item["end"]
             fields = _fields(item)
-            cursor = (
-                start if start == end and "vocal_event" in fields else None
-            )
+            cursor = start if start == end and "vocal_event" in fields else None
             for other_start, other_end, other_fields, other_cursor in previous:
                 if cursor is not None and cursor == other_cursor:
                     raise ValueError("Duplicate vocal events at one cursor are ambiguous.")
                 if (
-                    cursor is None and other_cursor is None
-                    and start < other_end and other_start < end
+                    cursor is None
+                    and other_cursor is None
+                    and start < other_end
+                    and other_start < end
                     and fields & other_fields
                 ):
                     raise ValueError("Overlapping speech selections change the same field.")
@@ -115,7 +115,12 @@ def _resolve(services: Any, session, session_id: str, values: dict[str, Any]) ->
         raise KeyError(session_id)
     plan = session.scalar(select(m.GenerationPlan).where(m.GenerationPlan.session_id == session_id))
     revision = session.get(m.GenerationPlanRevision, revision_id)
-    if plan is None or revision is None or revision.plan_id != plan.id or plan.active_revision_id != revision_id:
+    if (
+        plan is None
+        or revision is None
+        or revision.plan_id != plan.id
+        or plan.active_revision_id != revision_id
+    ):
         raise RevisionConflict("The selected speech plan changed. Refresh the active revision.")
     ids = list(dict.fromkeys(item["segment_id"] for item in changes))
     segments = plan_blocks.blocks_in_revision(session, revision_id, ids)
@@ -130,9 +135,7 @@ def _resolve(services: Any, session, session_id: str, values: dict[str, Any]) ->
     controls_revision = int(controls.get("revision") or 0)
     signature, block_hashes = plan_signature_parts(session, revision_id)
     adopted = core._current_adopted(session, revision_id, signature)
-    annotations = (
-        performance_entries.annotations(session, adopted, ids) if adopted else {}
-    )
+    annotations = performance_entries.annotations(session, adopted, ids) if adopted else {}
     workspace = core._service(services, "workspace_settings")
     tts = deepcopy(workspace.get_in_session(session, session_id, "tts")["effective"])
     audio = deepcopy(workspace.get_in_session(session, session_id, "audio")["effective"])
@@ -141,7 +144,8 @@ def _resolve(services: Any, session, session_id: str, values: dict[str, Any]) ->
         runtime.get("casting_enabled") or any(item.get("enable_casting") for item in changes)
     )
     runtime["_preview_performance_enabled"] = bool(
-        runtime.get("performance_enabled") or any(item.get("enable_performance") for item in changes)
+        runtime.get("performance_enabled")
+        or any(item.get("enable_performance") for item in changes)
     )
     runtime["performance_allow_vocalizations"] = bool(
         runtime.get("performance_allow_vocalizations")
@@ -163,7 +167,13 @@ def _resolve(services: Any, session, session_id: str, values: dict[str, Any]) ->
 
     sound_source = load_source_state(session, session_id)
     base_sound = propose(
-        session, session_id, ids[0], revision_id, texts[ids[0]], None, None,
+        session,
+        session_id,
+        ids[0],
+        revision_id,
+        texts[ids[0]],
+        None,
+        None,
         source_state=sound_source,
     )
     current_by_id = {cue["logical_id"]: cue for cue in base_sound.current}
@@ -181,12 +191,20 @@ def _resolve(services: Any, session, session_id: str, values: dict[str, Any]) ->
             item.get("speech_xml"), item.get("expected_sound_plan_revision")
         )
         candidates[segment_id] = core._candidate_markup(
-            source_xml=candidates[segment_id], segment=segments[segment_id],
-            text=text, characters=characters, values=edit,
+            source_xml=candidates[segment_id],
+            segment=segments[segment_id],
+            text=text,
+            characters=characters,
+            values=edit,
         )
         if markers is not None:
             proposal = propose(
-                session, session_id, segment_id, revision_id, text, markers,
+                session,
+                session_id,
+                segment_id,
+                revision_id,
+                text,
+                markers,
                 item.get("expected_sound_plan_revision"),
                 source_state=sound_source,
             )
@@ -201,49 +219,80 @@ def _resolve(services: Any, session, session_id: str, values: dict[str, Any]) ->
                 else:
                     merged.pop(cue_id, None)
     require_guest_markup(
-        core._service(services, "database"), session, session_id,
+        core._service(services, "database"),
+        session,
+        session_id,
         *((candidates[segment_id], sources[segment_id]) for segment_id in ids),
     )
     sound_candidate = sorted(merged.values(), key=lambda cue: cue["logical_id"])
     before, after = set(current_by_id), set(merged)
-    sound_changes = saved_changes(session, base_sound.plan, revision_id, sound_candidate, {
-        "added": sorted(after - before),
-        "removed": sorted(before - after),
-        "updated": sorted(key for key in before & after if current_by_id[key] != merged[key]),
-    })
-    guard = stable_hash({
-        "revision_id": revision_id,
-        "segment_revisions": {key: segments[key].revision for key in ids},
-        "source_xml": sources,
-        "candidate_xml": candidates,
-        "base_signature": signature,
-        "source_performance_plan": (
-            (adopted.id, adopted.version) if adopted else None
-        ),
-        "character_controls_revision": controls_revision,
-        "tts": tts, "audio": audio,
-        "changes": [
-            {key: value for key, value in item.items() if key != "unlock_locked"}
-            for item in changes
-        ],
-        "sound_plan_id": base_sound.plan.id if base_sound.plan else None,
-        "sound_plan_revision": base_sound.revision,
-        "sound_current": base_sound.current,
-        "sound_candidate": sound_candidate,
-    })
+    sound_changes = saved_changes(
+        session,
+        base_sound.plan,
+        revision_id,
+        sound_candidate,
+        {
+            "added": sorted(after - before),
+            "removed": sorted(before - after),
+            "updated": sorted(key for key in before & after if current_by_id[key] != merged[key]),
+        },
+    )
+    guard = stable_hash(
+        {
+            "revision_id": revision_id,
+            "segment_revisions": {key: segments[key].revision for key in ids},
+            "source_xml": sources,
+            "candidate_xml": candidates,
+            "base_signature": signature,
+            "source_performance_plan": ((adopted.id, adopted.version) if adopted else None),
+            "character_controls_revision": controls_revision,
+            "tts": tts,
+            "audio": audio,
+            "changes": [
+                {key: value for key, value in item.items() if key != "unlock_locked"}
+                for item in changes
+            ],
+            "sound_plan_id": base_sound.plan.id if base_sound.plan else None,
+            "sound_plan_revision": base_sound.revision,
+            "sound_current": base_sound.current,
+            "sound_candidate": sound_candidate,
+        }
+    )
     return _BatchState(
-        revision_id, adopted, characters, controls_revision, signature, block_hashes,
-        tts, audio, runtime, segments, texts, sources, candidates, records,
-        base_sound.plan, base_sound.revision, base_sound.current, sound_candidate,
-        sound_changes, guard,
+        revision_id,
+        adopted,
+        characters,
+        controls_revision,
+        signature,
+        block_hashes,
+        tts,
+        audio,
+        runtime,
+        segments,
+        texts,
+        sources,
+        candidates,
+        records,
+        base_sound.plan,
+        base_sound.revision,
+        base_sound.current,
+        sound_candidate,
+        sound_changes,
+        guard,
     )
 
 
 def _compile(services: Any, session, session_id: str, state: _BatchState, detailed: bool):
     ids = list(state.candidates)
     transient = core._transient_plan(
-        session, session_id, state.revision_id, state.candidates,
-        state.characters, state.controls_revision, state.signature, state.runtime,
+        session,
+        session_id,
+        state.revision_id,
+        state.candidates,
+        state.characters,
+        state.controls_revision,
+        state.signature,
+        state.runtime,
     )
     summaries = []
     details = []
@@ -251,35 +300,45 @@ def _compile(services: Any, session, session_id: str, state: _BatchState, detail
     prepared = plans._prepare_previews(session, transient, state.runtime, ids)
     for segment_id in ids:
         compiled = plans.preview_segment(
-            session, transient, segment_id, dict(state.runtime),
+            session,
+            transient,
+            segment_id,
+            dict(state.runtime),
             speech_xml=state.candidates[segment_id],
             _prepared=prepared,
         )
         if profile is None:
             profile = compiled.get("capabilities")
-        summaries.append({
-            "segment_id": segment_id,
-            "fingerprint": compiled.get("fingerprint"),
-            "part_count": len(compiled.get("parts") or []),
-            "report": compiled.get("report") or [],
-        })
+        summaries.append(
+            {
+                "segment_id": segment_id,
+                "fingerprint": compiled.get("fingerprint"),
+                "part_count": len(compiled.get("parts") or []),
+                "report": compiled.get("report") or [],
+            }
+        )
         if detailed and len(details) < 10:
-            details.append({
-                **compiled,
-                "speech_xml": insert_sound_markers(
-                    state.candidates[segment_id],
-                    visible_markers(state.sound_candidate, segment_id, state.texts[segment_id]),
-                ),
-            })
+            details.append(
+                {
+                    **compiled,
+                    "speech_xml": insert_sound_markers(
+                        state.candidates[segment_id],
+                        visible_markers(state.sound_candidate, segment_id, state.texts[segment_id]),
+                    ),
+                }
+            )
     return summaries, details, profile
 
 
 def preview_speech_selection_batch(
-    services: Any, session, session_id: str,
+    services: Any,
+    session,
+    session_id: str,
     request: Mapping[str, Any] | SpeechSelectionBatchRequest,
 ) -> dict[str, Any]:
     model = (
-        request if isinstance(request, SpeechSelectionBatchRequest)
+        request
+        if isinstance(request, SpeechSelectionBatchRequest)
         else SpeechSelectionBatchRequest.model_validate(request)
     )
     values = model.model_dump(mode="json", by_alias=True, exclude_unset=True)
@@ -295,12 +354,14 @@ def preview_speech_selection_batch(
         "sound_changes": state.sound_changes,
         "affected_segment_ids": list(state.candidates),
         "segments": [
-            {"segment_id": segment_id,
-             "speech_xml_hash": stable_hash(state.candidates[segment_id]),
-             "selection_count": sum(
-                 item["segment_id"] == segment_id for item in values["changes"]
-             ),
-             "locked": bool((state.records[segment_id] or {}).get("locked"))}
+            {
+                "segment_id": segment_id,
+                "speech_xml_hash": stable_hash(state.candidates[segment_id]),
+                "selection_count": sum(
+                    item["segment_id"] == segment_id for item in values["changes"]
+                ),
+                "locked": bool((state.records[segment_id] or {}).get("locked")),
+            }
             for segment_id in state.candidates
         ],
         "current_flags": {
@@ -317,11 +378,14 @@ def preview_speech_selection_batch(
 
 
 def apply_speech_selection_batch(
-    services: Any, session, session_id: str,
+    services: Any,
+    session,
+    session_id: str,
     request: Mapping[str, Any] | SpeechSelectionBatchApplyRequest,
 ) -> dict[str, Any]:
     model = (
-        request if isinstance(request, SpeechSelectionBatchApplyRequest)
+        request
+        if isinstance(request, SpeechSelectionBatchApplyRequest)
         else SpeechSelectionBatchApplyRequest.model_validate(request)
     )
     values = model.model_dump(mode="json", by_alias=True, exclude_unset=True)
@@ -330,26 +394,36 @@ def apply_speech_selection_batch(
         raise RevisionConflict("The speech selection batch preview is stale. Review it again.")
     assert_session_idle(session, session_id)
     for item in values["changes"]:
-        if (state.records[item["segment_id"]] or {}).get("locked") and not item.get("unlock_locked"):
-            raise RevisionConflict("Explicitly unlock the protected manual annotation before changing it.")
+        if (state.records[item["segment_id"]] or {}).get("locked") and not item.get(
+            "unlock_locked"
+        ):
+            raise RevisionConflict(
+                "Explicitly unlock the protected manual annotation before changing it."
+            )
     request_plan = PerformancePlanCreateRequest(
         expected_plan_revision_id=state.revision_id,
-        mode="manual", annotation_format="xml",
+        mode="manual",
+        annotation_format="xml",
         context_before=int(state.runtime.get("performance_context_before", 2)),
         context_after=int(state.runtime.get("performance_context_after", 1)),
         context_max_chars=int(state.runtime.get("performance_context_max_chars", 4000)),
         copy_from_id=state.adopted.id if state.adopted else None,
     )
     items = [
-        {"segment_id": segment_id, "speech_xml": state.candidates[segment_id],
-         "locked": True}
+        {"segment_id": segment_id, "speech_xml": state.candidates[segment_id], "locked": True}
         for segment_id in state.candidates
     ]
     amended = (
         plans.amend_adopted_plan(
-            session, session_id, request_plan, state.tts,
-            source=state.adopted, signature=state.signature,
-            block_hashes=state.block_hashes, items=items, unlock_locked=True,
+            session,
+            session_id,
+            request_plan,
+            state.tts,
+            source=state.adopted,
+            signature=state.signature,
+            block_hashes=state.block_hashes,
+            items=items,
+            unlock_locked=True,
         )
         if state.adopted is not None
         else None
@@ -359,12 +433,17 @@ def apply_speech_selection_batch(
     else:
         new_plan = plans.create_plan(session, session_id, request_plan, state.tts)
         edited = plans.edit_annotations(
-            session, new_plan, expected_version=new_plan.version,
+            session,
+            new_plan,
+            expected_version=new_plan.version,
             items=items,
             unlock_locked=True,
         )
         adopted = plans.adopt_plan(
-            session, new_plan, expected_version=edited["version"], accept_unanalysed=True,
+            session,
+            new_plan,
+            expected_version=edited["version"],
+            accept_unanalysed=True,
         )
     patch = {
         setting: True
@@ -386,13 +465,19 @@ def apply_speech_selection_batch(
         state.sound_plan, state.revision_id
     ):
         sound_revision = write_version(
-            session, session_id, state.sound_plan, state.revision_id, state.sound_candidate,
+            session,
+            session_id,
+            state.sound_plan,
+            state.revision_id,
+            state.sound_candidate,
         ).revision
     return {
         "adopted": adopted,
         "performance_plan": {
-            "id": new_plan.id, "version": new_plan.version,
-            "plan_revision_id": new_plan.plan_revision_id, "status": new_plan.status,
+            "id": new_plan.id,
+            "version": new_plan.version,
+            "plan_revision_id": new_plan.plan_revision_id,
+            "status": new_plan.status,
         },
         "source_performance_plan_id": state.adopted.id if state.adopted else None,
         "current_plan_revision_id": state.revision_id,

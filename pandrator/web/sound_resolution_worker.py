@@ -94,11 +94,7 @@ def _verify_take(item: WorkItem, *, before_io: Callable[[], None] | None = None)
     if before_io is not None:
         before_io()
     try:
-        valid = (
-            item.path is not None
-            and item.take_hash is not None
-            and item.path.is_file()
-        )
+        valid = item.path is not None and item.take_hash is not None and item.path.is_file()
     except OSError:
         valid = False
     if valid and item.path is not None:
@@ -112,12 +108,13 @@ def _verify_take(item: WorkItem, *, before_io: Callable[[], None] | None = None)
         raise RuntimeError("Selected audio take content changed; submit sound resolution again.")
 
 
-def _log_cause(
-    service: Any, item: WorkItem, step: str, error: BaseException
-) -> None:
+def _log_cause(service: Any, item: WorkItem, step: str, error: BaseException) -> None:
     """The job shows a general sentence, so what really happened goes to the log."""
     logger.warning(
-        "Placing sound %s failed at %s: %s: %s", item.cue_id, step, type(error).__name__,
+        "Placing sound %s failed at %s: %s: %s",
+        item.cue_id,
+        step,
+        type(error).__name__,
         service.jobs.secret_redactor.redact(error),
     )
 
@@ -165,17 +162,22 @@ def run_resolution(
         snapshot = _pins(service, session, payload)
         before_io: Callable[[], None] | None = None
         if current_execution_actor.get() is not None:
+
             def check_io() -> None:
                 with service.database.snapshot_session() as unit:
                     _lease(unit, payload, cancel_event)
                     require_sound_processing_session(unit, snapshot.session_id)
-                    for artifact_id in sorted({
-                        item.artifact_id for item in snapshot.items
-                        if item.reason is None and item.artifact_id is not None
-                    }):
+                    for artifact_id in sorted(
+                        {
+                            item.artifact_id
+                            for item in snapshot.items
+                            if item.reason is None and item.artifact_id is not None
+                        }
+                    ):
                         require_sound_input_access(
                             unit, snapshot.session_id, artifact_id, session_bound=True
                         )
+
             before_io = check_io
         io_kwargs = {"before_io": before_io} if before_io is not None else {}
         cached: dict[str, AlignedBookText] = {}
@@ -213,10 +215,16 @@ def run_resolution(
             aligned = alignments.get(item.take_id)
             if aligned is None:
                 try:
-                    aligned = align_take(item, snapshot.settings, take_dir, cancel_event, **io_kwargs)
+                    aligned = align_take(
+                        item, snapshot.settings, take_dir, cancel_event, **io_kwargs
+                    )
                 except (
-                    PermissionError, SessionNotFound, ArtifactNotFound, ModelAcquisitionDenied,
-                    SoundResolutionLeaseLost, RevisionConflict,
+                    PermissionError,
+                    SessionNotFound,
+                    ArtifactNotFound,
+                    ModelAcquisitionDenied,
+                    SoundResolutionLeaseLost,
+                    RevisionConflict,
                 ):
                     raise
                 except Exception as error:
@@ -232,7 +240,10 @@ def run_resolution(
                 ):
                     raise RuntimeError("Alignment identity changed; submit sound resolution again.")
                 alignments[item.take_id] = aligned
-                staged[item.take_id] = (item, stage_cache(service.paths, item, aligned, take_dir, **io_kwargs))
+                staged[item.take_id] = (
+                    item,
+                    stage_cache(service.paths, item, aligned, take_dir, **io_kwargs),
+                )
             normalized = take_dir / "book-alignment.wav"
             direct_overlay = (
                 item.anchor.get("kind") == "after_word" and item.playback.get("mode") == "overlay"
@@ -243,8 +254,12 @@ def run_resolution(
                 try:
                     normalize_take(item, normalized, snapshot.settings, cancel_event, **io_kwargs)
                 except (
-                    PermissionError, SessionNotFound, ArtifactNotFound, ModelAcquisitionDenied,
-                    SoundResolutionLeaseLost, RevisionConflict,
+                    PermissionError,
+                    SessionNotFound,
+                    ArtifactNotFound,
+                    ModelAcquisitionDenied,
+                    SoundResolutionLeaseLost,
+                    RevisionConflict,
                 ):
                     raise
                 except Exception as error:
@@ -256,12 +271,21 @@ def run_resolution(
                     ) from None
             try:
                 results[item.cue_id] = resolve_boundary(
-                    item, aligned, normalized, take_dir, snapshot.settings, cancel_event,
+                    item,
+                    aligned,
+                    normalized,
+                    take_dir,
+                    snapshot.settings,
+                    cancel_event,
                     **io_kwargs,
                 )
             except (
-                PermissionError, SessionNotFound, ArtifactNotFound, ModelAcquisitionDenied,
-                SoundResolutionLeaseLost, RevisionConflict,
+                PermissionError,
+                SessionNotFound,
+                ArtifactNotFound,
+                ModelAcquisitionDenied,
+                SoundResolutionLeaseLost,
+                RevisionConflict,
             ):
                 raise
             except Exception as error:
@@ -330,10 +354,13 @@ def run_resolution(
             _lease(session, payload, cancel_event)
             if current_execution_actor.get() is not None:
                 require_sound_processing_session(session, snapshot.session_id)
-                for artifact_id in sorted({
-                    item.artifact_id for item in snapshot.items
-                    if item.reason is None and item.artifact_id is not None
-                }):
+                for artifact_id in sorted(
+                    {
+                        item.artifact_id
+                        for item in snapshot.items
+                        if item.reason is None and item.artifact_id is not None
+                    }
+                ):
                     require_sound_input_access(
                         session, snapshot.session_id, artifact_id, session_bound=True
                     )

@@ -205,8 +205,10 @@ def _display_integrity(
 
 
 def _finalize_dispatch_values(
-    values: list[dict[str, Any]], settings: dict[str, Any],
-    *, timing_words: list[dict[str, Any]] | None = None,
+    values: list[dict[str, Any]],
+    settings: dict[str, Any],
+    *,
+    timing_words: list[dict[str, Any]] | None = None,
     match_source_words: bool = False,
 ) -> tuple[list[dict[str, Any]], dict[str, bool | str]]:
     """Fit the text into subtitles without changing it, or name what does not fit."""
@@ -246,9 +248,7 @@ def _finalize_dispatch_values(
         raise _TextRefused("subtitle_timing_capacity", str(error), rows) from error
 
 
-def _with_turns(
-    values: list[dict[str, Any]], block: list[dict[str, Any]]
-) -> list[dict[str, Any]]:
+def _with_turns(values: list[dict[str, Any]], block: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Give one batch's rows the turns that the finished text will have."""
     passages = {int(item["index"]): item.get("_passage") or {} for item in block}
     turn = previous = ""
@@ -289,7 +289,6 @@ def _lease_is_expired(value: datetime | None, now: datetime) -> bool:
     return expires_at is not None and expires_at <= now
 
 
-
 @dataclass(frozen=True)
 class _MaterializationSnapshot:
     run: Any
@@ -317,17 +316,18 @@ class _PreparedMaterialization:
 
 
 def _plain_row(row: Any) -> Any:
-    return SimpleNamespace(**{
-        column.key: deepcopy(getattr(row, column.key))
-        for column in row.__table__.columns
-    })
+    return SimpleNamespace(
+        **{column.key: deepcopy(getattr(row, column.key)) for column in row.__table__.columns}
+    )
 
 
 def _stat_witness(path: Path) -> tuple[int, int, int, int]:
     try:
         stat = path.stat()
     except OSError as error:
-        raise DispatchError("source_changed", "The pinned source content is no longer available.", 409) from error
+        raise DispatchError(
+            "source_changed", "The pinned source content is no longer available.", 409
+        ) from error
     return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns
 
 
@@ -352,22 +352,44 @@ class DispatchRunService:
         except (TypeError, ValueError):
             return default
 
-    def _with_split_evidence(self, session: Session, run: DispatchRun, block: list[dict[str, Any]], ids: set[int]) -> list[dict[str, Any]]:
+    def _with_split_evidence(
+        self, session: Session, run: DispatchRun, block: list[dict[str, Any]], ids: set[int]
+    ) -> list[dict[str, Any]]:
         source = session.get(Artifact, run.source_artifact_id)
         if source is None or source.content_hash != run.source_content_hash:
-            raise DispatchError("source_changed", "The pinned source no longer matches this run.", 409)
+            raise DispatchError(
+                "source_changed", "The pinned source no longer matches this run.", 409
+            )
         words, reference = load_timing_reference(session, source)
         if not same_timing_language(run.source_language, (reference or {}).get("language")):
             words = []
         return [
-            {**item, "_passage": {**item["_passage"], "split_boundaries": split_boundaries(
-                item["_passage"], words, str((reference or {}).get("revision_id") or run.source_revision_id),
-            )}}
-            if int(item["index"]) in ids and item.get("_passage") else item
+            {
+                **item,
+                "_passage": {
+                    **item["_passage"],
+                    "split_boundaries": split_boundaries(
+                        item["_passage"],
+                        words,
+                        str((reference or {}).get("revision_id") or run.source_revision_id),
+                    ),
+                },
+            }
+            if int(item["index"]) in ids and item.get("_passage")
+            else item
             for item in block
         ]
 
-    def inspect_split_boundaries_in_session(self, session: Session, *, batch_id: str, lease_token: str, cue_id: int, offset: int = 0, limit: int = 30) -> dict[str, Any]:
+    def inspect_split_boundaries_in_session(
+        self,
+        session: Session,
+        *,
+        batch_id: str,
+        lease_token: str,
+        cue_id: int,
+        offset: int = 0,
+        limit: int = 30,
+    ) -> dict[str, Any]:
         batch = session.get(DispatchBatch, batch_id)
         if batch is None:
             raise DispatchError("not_found", "Dispatch batch not found.", 404)
@@ -377,19 +399,30 @@ class DispatchRunService:
             raise DispatchError("lease_expired", "The dispatch lease has expired.", 409)
         run = session.get(DispatchRun, batch.dispatch_run_id)
         if run is None or run.kind != "correction":
-            raise DispatchError("split_unavailable", "Split inspection requires a correction batch.", 422)
+            raise DispatchError(
+                "split_unavailable", "Split inspection requires a correction batch.", 422
+            )
         block = list(batch.input_json or [])
         if cue_id not in {int(item["index"]) for item in block}:
-            raise DispatchError("invalid_cue_id", "Only actionable passages from this batch can be inspected.", 422)
+            raise DispatchError(
+                "invalid_cue_id", "Only actionable passages from this batch can be inspected.", 422
+            )
         block = self._with_split_evidence(session, run, block, {cue_id})
         item = next(item for item in block if int(item["index"]) == cue_id)
         boundaries = (item.get("_passage") or {}).get("split_boundaries", [])
-        return {"batch_id": batch_id, "cue_id": cue_id, "source_revision_id": run.source_revision_id,
-                "status": "available" if boundaries else "unavailable",
-                "reason": None if boundaries else "Complete matching source-word timing is unavailable; no split timings are guessed.",
-                "total": len(boundaries), "offset": offset,
-                "boundaries": boundaries[offset:offset + limit],
-                "next_offset": offset + limit if offset + limit < len(boundaries) else None}
+        return {
+            "batch_id": batch_id,
+            "cue_id": cue_id,
+            "source_revision_id": run.source_revision_id,
+            "status": "available" if boundaries else "unavailable",
+            "reason": None
+            if boundaries
+            else "Complete matching source-word timing is unavailable; no split timings are guessed.",
+            "total": len(boundaries),
+            "offset": offset,
+            "boundaries": boundaries[offset : offset + limit],
+            "next_offset": offset + limit if offset + limit < len(boundaries) else None,
+        }
 
     @staticmethod
     def _run_payload(run: DispatchRun) -> dict[str, Any]:
@@ -415,15 +448,9 @@ class DispatchRunService:
             "char_limit": int(settings.get("char_limit") or 6000),
             "max_segments_per_batch": int(settings.get("max_segments_per_batch") or 40),
             "no_remove_subtitles": bool(settings.get("no_remove_subtitles")),
-            "correction_style": normalize_correction_style(
-                settings.get("correction_style")
-            ),
-            "context_before": DispatchRunService._context_count(
-                settings, "context_before", 8
-            ),
-            "context_after": DispatchRunService._context_count(
-                settings, "context_after", 2
-            ),
+            "correction_style": normalize_correction_style(settings.get("correction_style")),
+            "context_before": DispatchRunService._context_count(settings, "context_before", 8),
+            "context_after": DispatchRunService._context_count(settings, "context_after", 2),
             "timing_context_mode": timing_context_mode,
             "substantial_gap_ms": int(
                 2000
@@ -435,9 +462,7 @@ class DispatchRunService:
             "total_batches": run.batch_count,
             "completed_batch_count": run.completed_batch_count,
             "accepted_batch_count": run.completed_batch_count,
-            "remaining_batch_count": max(
-                0, run.batch_count - run.completed_batch_count
-            ),
+            "remaining_batch_count": max(0, run.batch_count - run.completed_batch_count),
             "result_artifact_id": run.result_artifact_id,
             "final_artifact_id": run.result_artifact_id,
             "result_revision_id": run.result_revision_id,
@@ -505,9 +530,7 @@ class DispatchRunService:
                     .order_by(DispatchBatch.ordinal)
                 ).all()
             )
-            return self._with_filler_check(
-                db_session, run, self._run_detail_payload(run, batches)
-            )
+            return self._with_filler_check(db_session, run, self._run_detail_payload(run, batches))
         with self.database.session() as session:
             return self.get(run_id, db_session=session)
 
@@ -621,9 +644,7 @@ class DispatchRunService:
         now = utcnow()
         batches = list(
             session.scalars(
-                select(DispatchBatch).where(
-                    DispatchBatch.dispatch_run_id == run.id
-                )
+                select(DispatchBatch).where(DispatchBatch.dispatch_run_id == run.id)
             ).all()
         )
         for batch in batches:
@@ -728,9 +749,7 @@ class DispatchRunService:
                     422,
                 )
         if artifact.state == "deleted":
-            raise DispatchError(
-                "source_deleted", "The source artifact was deleted.", 409
-            )
+            raise DispatchError("source_deleted", "The source artifact was deleted.", 409)
         revision_id = str((artifact.metadata_json or {}).get("revision_id") or "")
         if not revision_id:
             raise DispatchError(
@@ -740,9 +759,7 @@ class DispatchRunService:
             )
         revision = session.get(DocumentRevision, revision_id)
         if revision is None:
-            raise DispatchError(
-                "source_revision_missing", "Source revision not found.", 409
-            )
+            raise DispatchError("source_revision_missing", "Source revision not found.", 409)
         document = session.get(Document, revision.document_id)
         if document is None or document.session_id != session_id:
             raise DispatchError(
@@ -806,9 +823,7 @@ class DispatchRunService:
             "review_state": str(metadata.get("review_state") or "clear"),
             "review_note": str(metadata.get("review_note") or ""),
             "evidence_ids": list(metadata.get("evidence_ids") or []),
-            "uncertain_source_cue_ids": list(
-                metadata.get("uncertain_source_cue_ids") or []
-            ),
+            "uncertain_source_cue_ids": list(metadata.get("uncertain_source_cue_ids") or []),
         }
 
     @staticmethod
@@ -816,9 +831,7 @@ class DispatchRunService:
         session: Session, session_id: str, source: Artifact
     ) -> list[str]:
         """Warn when dispatch starts on text the reviewed edit no longer carries."""
-        plan = session.scalar(
-            select(MediaEditPlan).where(MediaEditPlan.session_id == session_id)
-        )
+        plan = session.scalar(select(MediaEditPlan).where(MediaEditPlan.session_id == session_id))
         if plan is None or not plan.active_revision_id:
             return []
         revision = session.get(MediaEditPlanRevision, plan.active_revision_id)
@@ -885,9 +898,7 @@ class DispatchRunService:
         document = session.get(Document, revision.document_id)
         warnings = self._pre_edit_timeline_warnings(session, session_id, source)
         output_role = (
-            "translation"
-            if kind == "correction" and source.role == "translation"
-            else kind
+            "translation" if kind == "correction" and source.role == "translation" else kind
         )
         if output_role not in ROLE_TO_STAGE:
             raise DispatchError(
@@ -943,9 +954,7 @@ class DispatchRunService:
                     selected_source_language, selected_target_language
                 )
             except TranslationLanguageConflict as error:
-                raise DispatchError(
-                    "validation_error", str(error), 422
-                ) from error
+                raise DispatchError("validation_error", str(error), 422) from error
         from pandrator.logic.dubbing.source_passage_settings import (
             SOURCE_PASSAGE_POLICY_VERSION,
             normalize_source_passage_settings,
@@ -955,20 +964,16 @@ class DispatchRunService:
 
         # Strict resolve: invalid session configuration fails the run instead
         # of secretly altering segmentation with fallback defaults.
-        _passage_snapshot = WorkspaceSettingsService(
-            self.database
-        ).get_in_session(session, session_id, "source_passages")
-        _passage_effective = normalize_source_passage_settings(
-            _passage_snapshot["effective"]
+        _passage_snapshot = WorkspaceSettingsService(self.database).get_in_session(
+            session, session_id, "source_passages"
         )
+        _passage_effective = normalize_source_passage_settings(_passage_snapshot["effective"])
         _passage_revision = int(_passage_snapshot.get("revision") or 0)
         _passage_hash = source_passage_settings_hash(_passage_effective)
         _requested_effective = dict(_passage_effective)
         _requested_hash = _passage_hash
         _pre_packet = (source.metadata_json or {}).get("logical_passages")
-        _had_packet = isinstance(_pre_packet, dict) and bool(
-            _pre_packet.get("items")
-        )
+        _had_packet = isinstance(_pre_packet, dict) and bool(_pre_packet.get("items"))
         pin_raw_source_passages(
             session,
             source,
@@ -986,9 +991,7 @@ class DispatchRunService:
         _provenance_settings = _bound_packet.get("source_passage_settings")
         _passage_known = True
         if isinstance(_provenance_settings, dict):
-            _passage_effective = normalize_source_passage_settings(
-                _provenance_settings
-            )
+            _passage_effective = normalize_source_passage_settings(_provenance_settings)
             _passage_hash = str(
                 _bound_packet.get("source_passage_settings_hash")
                 or source_passage_settings_hash(_passage_effective)
@@ -998,10 +1001,7 @@ class DispatchRunService:
                 pass
             elif isinstance(_bound_revision, int):
                 _passage_revision = _bound_revision
-            elif (
-                isinstance(_bound_revision, str)
-                and _bound_revision.lstrip("-").isdigit()
-            ):
+            elif isinstance(_bound_revision, str) and _bound_revision.lstrip("-").isdigit():
                 _passage_revision = int(_bound_revision)
             _passage_policy = str(
                 _bound_packet.get("policy_version") or SOURCE_PASSAGE_POLICY_VERSION
@@ -1032,16 +1032,13 @@ class DispatchRunService:
         )
         if kind in {"translation", "correction"}:
             review_metadata = {
-                index + 1: self._review_metadata(row)
-                for index, row in enumerate(passages)
+                index + 1: self._review_metadata(row) for index, row in enumerate(passages)
             }
             blocks = [
                 [
                     {
                         **item,
-                        **review_metadata.get(
-                            int(item["index"]), self._review_metadata(None)
-                        ),
+                        **review_metadata.get(int(item["index"]), self._review_metadata(None)),
                         "_passage": passages[int(item["index"]) - 1],
                         "evidence_cue_ids": passages[int(item["index"]) - 1].get(
                             "evidence_cue_ids", []
@@ -1072,20 +1069,12 @@ class DispatchRunService:
         )["effective"]
         settings = {
             "_logical_passages_version": 1,
-            "subtitle_finalization": adapt_runtime_settings(
-                "subtitles", subtitle_settings
-            ),
-            "source_passages": (
-                dict(_passage_effective) if _passage_known else None
-            ),
-            **(
-                to_runtime_keys(_passage_effective) if _passage_known else {}
-            ),
+            "subtitle_finalization": adapt_runtime_settings("subtitles", subtitle_settings),
+            "source_passages": (dict(_passage_effective) if _passage_known else None),
+            **(to_runtime_keys(_passage_effective) if _passage_known else {}),
             "source_passage_policy_version": _passage_policy,
             "source_passage_settings_hash": _passage_hash or None,
-            "source_passage_settings_revision": (
-                _passage_revision if _passage_known else None
-            ),
+            "source_passage_settings_revision": (_passage_revision if _passage_known else None),
             "requested_source_passages": dict(_requested_effective),
             "requested_source_passage_settings_hash": _requested_hash,
             "instructions": str(instructions or ""),
@@ -1173,9 +1162,7 @@ class DispatchRunService:
     @staticmethod
     def _known_speakers(run: DispatchRun) -> set[str]:
         values = (
-            run.settings_json.get("known_speakers")
-            if isinstance(run.settings_json, dict)
-            else None
+            run.settings_json.get("known_speakers") if isinstance(run.settings_json, dict) else None
         )
         return {str(value).strip() for value in (values or []) if str(value).strip()}
 
@@ -1237,9 +1224,7 @@ class DispatchRunService:
         )
 
     @staticmethod
-    def _audio_witness_models(
-        session: Session, *, session_id: str
-    ) -> list[dict[str, Any]]:
+    def _audio_witness_models(session: Session, *, session_id: str) -> list[dict[str, Any]]:
         namespace = provider_namespace(session, session_id=session_id)
         rows = session.execute(
             select(ProviderModel, Provider)
@@ -1288,9 +1273,7 @@ class DispatchRunService:
             legacy_enabled=settings.get("include_timing_context"),
         )
         substantial_gap_raw = settings.get("substantial_gap_ms")
-        substantial_gap_ms = int(
-            2000 if substantial_gap_raw is None else substantial_gap_raw
-        )
+        substantial_gap_ms = int(2000 if substantial_gap_raw is None else substantial_gap_raw)
         context_before = self._context_count(settings, "context_before", 8)
         context_after = self._context_count(settings, "context_after", 2)
         glossary_snapshot = self._glossary_for_wave(
@@ -1300,9 +1283,7 @@ class DispatchRunService:
         block = list(batch.input_json or [])
         audio_witness_models: list[dict[str, Any]] = []
         if run.kind == "correction":
-            audio_witness_models = self._audio_witness_models(
-                session, session_id=run.session_id
-            )
+            audio_witness_models = self._audio_witness_models(session, session_id=run.session_id)
             instructions = build_correction_task_instructions(
                 subtitle_count=len(block),
                 correction_instructions=str(settings.get("instructions") or ""),
@@ -1371,7 +1352,9 @@ class DispatchRunService:
             result_contract["operations"]["actions"] = ["edit", "merge", "split"] + (
                 [] if settings.get("no_remove_subtitles") else ["delete"]
             )
-            result_contract["operations"]["split_evidence_tool"] = "pandrator_inspect_dispatch_split_boundaries"
+            result_contract["operations"]["split_evidence_tool"] = (
+                "pandrator_inspect_dispatch_split_boundaries"
+            )
             result_contract["operations"]["split_boundary_field"] = "split_boundary_ids"
             result_contract["operations"]["turn_boundary_field"] = "starts_new_turn"
             result_contract["operations"]["split_turn_field"] = "new_turn_boundary_ids"
@@ -1434,9 +1417,7 @@ class DispatchRunService:
                     if (cue := subtitle_boundary_cue(item)) is not None
                 ]
             elif previous_batch.status == "completed":
-                previous_items = list(previous_batch.normalized_output_json or [])[
-                    -context_before:
-                ]
+                previous_items = list(previous_batch.normalized_output_json or [])[-context_before:]
                 previous_output = [
                     cue
                     for item in previous_items
@@ -1448,9 +1429,7 @@ class DispatchRunService:
         if context_after and batch.ordinal + 1 < len(batches):
             following_source = [
                 cue
-                for item in list(batches[batch.ordinal + 1].input_json or [])[
-                    :context_after
-                ]
+                for item in list(batches[batch.ordinal + 1].input_json or [])[:context_after]
                 if (cue := subtitle_boundary_cue(item)) is not None
             ]
         return {
@@ -1472,9 +1451,7 @@ class DispatchRunService:
                 "instructions": instructions,
                 "result_contract": result_contract,
                 "no_remove_subtitles": bool(settings.get("no_remove_subtitles")),
-                "correction_style": normalize_correction_style(
-                    settings.get("correction_style")
-                ),
+                "correction_style": normalize_correction_style(settings.get("correction_style")),
                 "known_speakers": sorted(known, key=str.casefold),
                 "glossary": (glossary_snapshot if run.kind == "translation" else {}),
                 "timing_context_mode": timing_context_mode,
@@ -1484,14 +1461,17 @@ class DispatchRunService:
                 "quality_policy": (
                     {
                         "semantic_coherence_required": True,
-                        "deletion_allowed": not bool(
-                            settings.get("no_remove_subtitles")
-                        ),
+                        "deletion_allowed": not bool(settings.get("no_remove_subtitles")),
                         "evidence_tool": "pandrator_request_subtitle_evidence",
                         "evidence_status_tool": "pandrator_get_subtitle_evidence",
                         "available_routes": evidence_stt_routes()
                         + (["audio_llm"] if audio_witness_models else []),
-                        "route_catalog": evidence_route_catalog(run.source_language, database=self.database, paths=self.artifacts.paths, session_id=run.session_id),
+                        "route_catalog": evidence_route_catalog(
+                            run.source_language,
+                            database=self.database,
+                            paths=self.artifacts.paths,
+                            session_id=run.session_id,
+                        ),
                         "audio_witness_models": audio_witness_models,
                         "audio_witness_policy": (
                             "Each configured model supplies an untimed bounded-clip "
@@ -1555,20 +1535,13 @@ class DispatchRunService:
         )
         if replayed is not None and (
             replayed.status == "completed"
-            or (
-                replayed.status == "leased"
-                and _lease_is_active(replayed.lease_expires_at, now)
-            )
+            or (replayed.status == "leased" and _lease_is_active(replayed.lease_expires_at, now))
         ):
             return self._claim_response(session, run, replayed, batches)
         if run.status in TERMINAL_DISPATCH_RUN_STATUSES:
-            raise DispatchError(
-                "run_not_claimable", "Dispatch run is no longer claimable.", 409
-            )
+            raise DispatchError("run_not_claimable", "Dispatch run is no longer claimable.", 409)
         for item in batches:
-            if item.status == "leased" and _lease_is_expired(
-                item.lease_expires_at, now
-            ):
+            if item.status == "leased" and _lease_is_expired(item.lease_expires_at, now):
                 item.status = "ready"
                 item.lease_token = None
                 item.claim_key = None
@@ -1579,9 +1552,7 @@ class DispatchRunService:
             None,
         )
         if incomplete is None:
-            raise DispatchError(
-                "run_not_claimable", "No ready dispatch batch remains.", 409
-            )
+            raise DispatchError("run_not_claimable", "No ready dispatch batch remains.", 409)
         _wave_index, wave_start, wave_end = wave_bounds(
             incomplete.ordinal,
             run.settings_json or {},
@@ -1643,9 +1614,7 @@ class DispatchRunService:
             raise DispatchError("not_found", "Dispatch batch not found.", 404)
         now = utcnow()
         if batch.status != "leased" or batch.lease_token != lease_token:
-            raise DispatchError(
-                "lease_conflict", "The lease token is not current.", 409
-            )
+            raise DispatchError("lease_conflict", "The lease token is not current.", 409)
         lease_expires_at = _aware(batch.lease_expires_at)
         if lease_expires_at is None or lease_expires_at <= now:
             raise DispatchError(
@@ -1671,13 +1640,9 @@ class DispatchRunService:
         if batch is None:
             raise DispatchError("not_found", "Dispatch batch not found.", 404)
         if batch.lease_token != lease_token:
-            raise DispatchError(
-                "lease_conflict", "The lease token is not current.", 409
-            )
+            raise DispatchError("lease_conflict", "The lease token is not current.", 409)
         if batch.status == "completed":
-            raise DispatchError(
-                "batch_completed", "The dispatch batch is already completed.", 409
-            )
+            raise DispatchError("batch_completed", "The dispatch batch is already completed.", 409)
         if batch.status == "ready" and batch.lease_expires_at is None:
             return {
                 "batch_id": batch.id,
@@ -1696,15 +1661,9 @@ class DispatchRunService:
             raw_start_ms = item.get("start_ms")
             raw_end_ms = item.get("end_ms")
             start_ms = int(
-                raw_start_ms
-                if raw_start_ms is not None
-                else round(float(item["start"]) * 1000)
+                raw_start_ms if raw_start_ms is not None else round(float(item["start"]) * 1000)
             )
-            end_ms = int(
-                raw_end_ms
-                if raw_end_ms is not None
-                else round(float(item["end"]) * 1000)
-            )
+            end_ms = int(raw_end_ms if raw_end_ms is not None else round(float(item["end"]) * 1000))
         except (KeyError, TypeError, ValueError) as error:
             raise DispatchError(
                 "invalid_model_response",
@@ -1736,8 +1695,7 @@ class DispatchRunService:
             if kind != run.kind:
                 raise DispatchError(
                     "result_kind_mismatch",
-                    f"This batch requires a {run.kind} result, not "
-                    f"{kind or 'an untyped'} result.",
+                    f"This batch requires a {run.kind} result, not {kind or 'an untyped'} result.",
                     422,
                 )
         if run.kind == "correction":
@@ -1747,7 +1705,12 @@ class DispatchRunService:
                     if result is not None
                     else parse_correction_operations(str(response_text or ""))
                 )
-                split_ids = {int(cue_id) for operation in operations if operation.get("action") == "split" for cue_id in operation.get("cue_ids", [])}
+                split_ids = {
+                    int(cue_id)
+                    for operation in operations
+                    if operation.get("action") == "split"
+                    for cue_id in operation.get("cue_ids", [])
+                }
                 if split_ids:
                     block = self._with_split_evidence(session, run, block, split_ids)
                 validate_correction_operations(
@@ -1769,9 +1732,7 @@ class DispatchRunService:
                     run,
                     block,
                     operations,
-                    list(result.get("uncertainties") or [])
-                    if result is not None
-                    else [],
+                    list(result.get("uncertainties") or []) if result is not None else [],
                 )
             except (TypeError, ValueError) as error:
                 raise DispatchError(
@@ -1794,19 +1755,13 @@ class DispatchRunService:
                         "The model returned an empty subtitle.",
                         422,
                     )
-                if text.upper() == "[REMOVE]" and bool(
-                    settings.get("no_remove_subtitles")
-                ):
+                if text.upper() == "[REMOVE]" and bool(settings.get("no_remove_subtitles")):
                     raise DispatchError(
                         "invalid_model_response",
                         "Subtitle removal is disabled for this run.",
                         422,
                     )
-                matched = [
-                    cue_id
-                    for cue_id in item["source_cue_ids"]
-                    if cue_id in uncertainties
-                ]
+                matched = [cue_id for cue_id in item["source_cue_ids"] if cue_id in uncertainties]
                 evidence_ids = list(
                     dict.fromkeys(
                         evidence_id
@@ -1821,7 +1776,16 @@ class DispatchRunService:
                         "end_ms": end_ms,
                         "text": text,
                         "speaker": str(item.get("speaker") or "").strip() or None,
-                        **{key: item[key] for key in ("split_boundary_ids", "split_part_index", "split_part_count", "starts_new_turn") if key in item},
+                        **{
+                            key: item[key]
+                            for key in (
+                                "split_boundary_ids",
+                                "split_part_index",
+                                "split_part_count",
+                                "starts_new_turn",
+                            )
+                            if key in item
+                        },
                         "source_cue_ids": list(item["source_cue_ids"]),
                         **self._review_metadata(item),
                         **(
@@ -1888,9 +1852,7 @@ class DispatchRunService:
                     "The model returned an empty translation.",
                     422,
                 )
-            if normalized_text.upper() == "[REMOVE]" and bool(
-                settings.get("no_remove_subtitles")
-            ):
+            if normalized_text.upper() == "[REMOVE]" and bool(settings.get("no_remove_subtitles")):
                 raise DispatchError(
                     "invalid_model_response",
                     "Subtitle removal is disabled for this run.",
@@ -1901,10 +1863,7 @@ class DispatchRunService:
                     "start_ms": start_ms,
                     "end_ms": end_ms,
                     "text": normalized_text,
-                    "speaker": str(
-                        returned_speaker or item.get("speaker") or ""
-                    ).strip()
-                    or None,
+                    "speaker": str(returned_speaker or item.get("speaker") or "").strip() or None,
                     **self._group_review_metadata(inputs),
                     "source_cue_ids": list(group),
                 }
@@ -1921,14 +1880,10 @@ class DispatchRunService:
             if any(value["review_state"] == "uncertain" for value in values)
             else "clear",
             "review_note": " ".join(
-                dict.fromkeys(
-                    value["review_note"] for value in values if value["review_note"]
-                )
+                dict.fromkeys(value["review_note"] for value in values if value["review_note"])
             ),
             **{
-                key: list(
-                    dict.fromkeys(item for value in values for item in value[key])
-                )
+                key: list(dict.fromkeys(item for value in values for item in value[key]))
                 for key in ("evidence_ids", "uncertain_source_cue_ids")
             },
         }
@@ -1953,18 +1908,12 @@ class DispatchRunService:
         normalized: dict[int, dict[str, Any]] = {}
         for position, item in enumerate(raw_uncertainties, start=1):
             if not isinstance(item, dict):
-                raise TypeError(
-                    f"Correction uncertainty {position} must be an object."
-                )
+                raise TypeError(f"Correction uncertainty {position} must be an object.")
             cue_id = item.get("cue_id")
             if cue_id is None:
-                raise ValueError(
-                    f"Correction uncertainty {position} has an invalid cue ID."
-                )
+                raise ValueError(f"Correction uncertainty {position} has an invalid cue ID.")
             if isinstance(cue_id, bool):
-                raise TypeError(
-                    f"Correction uncertainty {position} has an invalid cue ID."
-                )
+                raise TypeError(f"Correction uncertainty {position} has an invalid cue ID.")
             try:
                 cue_id = int(cue_id)
             except (TypeError, ValueError) as error:
@@ -1978,9 +1927,7 @@ class DispatchRunService:
             if cue_id in normalized:
                 raise ValueError(f"Correction uncertainty repeats cue ID {cue_id}.")
             if cue_id in deleted_ids:
-                raise ValueError(
-                    f"Deleted cue {cue_id} cannot also be marked uncertain."
-                )
+                raise ValueError(f"Deleted cue {cue_id} cannot also be marked uncertain.")
             reason = " ".join(str(item.get("reason") or "").split()).strip()
             if not reason or len(reason) > 4_000:
                 raise ValueError(
@@ -1988,20 +1935,14 @@ class DispatchRunService:
                 )
             raw_evidence_ids = item.get("evidence_ids") or []
             if not isinstance(raw_evidence_ids, list) or len(raw_evidence_ids) > 20:
-                raise ValueError(
-                    f"Correction uncertainty {position} has invalid evidence IDs."
-                )
+                raise ValueError(f"Correction uncertainty {position} has invalid evidence IDs.")
             evidence_ids = list(
                 dict.fromkeys(
-                    str(value).strip()
-                    for value in raw_evidence_ids
-                    if str(value).strip()
+                    str(value).strip() for value in raw_evidence_ids if str(value).strip()
                 )
             )
             if any(len(value) > 120 for value in evidence_ids):
-                raise ValueError(
-                    f"Correction uncertainty {position} has an invalid evidence ID."
-                )
+                raise ValueError(f"Correction uncertainty {position} has an invalid evidence ID.")
             for evidence_id in evidence_ids:
                 evidence = session.get(SubtitleEvidence, evidence_id)
                 evidence_cue_ids = valid[cue_id].get("evidence_cue_ids") or []
@@ -2171,9 +2112,7 @@ class DispatchRunService:
                 str(error),
                 422,
             ) from error
-        has_context_delta = any(
-            bool(value) for value in normalized_context_delta.values()
-        )
+        has_context_delta = any(bool(value) for value in normalized_context_delta.values())
         raw_hash = _response_hash(submission)
         if has_context_delta:
             raw_hash = _canonical_hash(
@@ -2185,9 +2124,7 @@ class DispatchRunService:
         if batch.status == "completed":
             if batch.submission_key == submission_key and batch.output_hash == raw_hash:
                 return (
-                    self._with_filler_check(
-                        session, run, self._submit_payload(run, batch)
-                    ),
+                    self._with_filler_check(session, run, self._submit_payload(run, batch)),
                     200 if run.status == "completed" else 202,
                 )
             raise DispatchError(
@@ -2203,9 +2140,7 @@ class DispatchRunService:
             )
         now = utcnow()
         if batch.status != "leased" or batch.lease_token != lease_token:
-            raise DispatchError(
-                "lease_conflict", "The lease token is not current.", 409
-            )
+            raise DispatchError("lease_conflict", "The lease token is not current.", 409)
         lease_expires_at = _aware(batch.lease_expires_at)
         if lease_expires_at is None or lease_expires_at <= now:
             raise DispatchError(
@@ -2286,9 +2221,7 @@ class DispatchRunService:
             run.updated_at = now
             status = 200
         session.flush()
-        return self._with_filler_check(
-            session, run, self._submit_payload(run, batch)
-        ), status
+        return self._with_filler_check(session, run, self._submit_payload(run, batch)), status
 
     @staticmethod
     def _reopen_batches(session: Session, run: DispatchRun, error: _BatchReopened) -> None:
@@ -2364,12 +2297,12 @@ class DispatchRunService:
 
     @staticmethod
     def _timing_reference(
-        session: Session, source: Artifact,
+        session: Session,
+        source: Artifact,
     ) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
         words, reference = load_timing_reference(session, source)
         return [
-            {key: word[key] for key in ("text", "start_ms", "end_ms", "speaker")}
-            for word in words
+            {key: word[key] for key in ("text", "start_ms", "end_ms", "speaker")} for word in words
         ], reference
 
     @staticmethod
@@ -2380,7 +2313,9 @@ class DispatchRunService:
     def _require_run_access(session: Session, run: DispatchRun) -> None:
         require_current_session_access(session, run.session_id, ProjectAction.RUN)
 
-    def _check_materialization(self, session: Session, run: DispatchRun) -> tuple[Artifact, DocumentRevision, list[DispatchBatch]]:
+    def _check_materialization(
+        self, session: Session, run: DispatchRun
+    ) -> tuple[Artifact, DocumentRevision, list[DispatchBatch]]:
         if run.status in TERMINAL_DISPATCH_RUN_STATUSES and run.status != "completed":
             raise DispatchError(
                 "run_terminal",
@@ -2788,9 +2723,7 @@ class DispatchRunService:
                     {
                         "settings_fingerprint": dispatch_settings_fingerprint(
                             run.kind,
-                            run.target_language
-                            if run.kind == "translation"
-                            else document.language,
+                            run.target_language if run.kind == "translation" else document.language,
                             output_role=run.output_role,
                         )
                     }

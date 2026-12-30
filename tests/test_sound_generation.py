@@ -63,6 +63,7 @@ def domain(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         "pandrator.logic.audio_cpp_sfx.require_backend",
         lambda _settings, _backend: None,
     )
+
     def settings_provider():
         return {
             "audio_cpp_executable": "/trusted/audio.cpp",
@@ -70,6 +71,7 @@ def domain(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
             "audio_cpp_timeout_seconds": 30,
             "api_secret": "MUST_NOT_BE_STORED",
         }
+
     sounds = SoundService(
         database,
         paths,
@@ -104,9 +106,7 @@ def _claim(database, receipt, *, generation=1, owner="sound-worker"):
     return payload, owner
 
 
-def _write_wave(
-    path: Path, *, frames=44100, sample_rate=44100
-) -> dict[str, int | float]:
+def _write_wave(path: Path, *, frames=44100, sample_rate=44100) -> dict[str, int | float]:
     with wave.open(str(path), "wb") as output:
         output.setnchannels(2)
         output.setsampwidth(2)
@@ -175,7 +175,10 @@ def test_strict_request_and_seeded_admission_cache_and_resource_keys(domain, mon
         assert job.max_attempts == 1
         assert job.resource_keys_json == ["service:tts:audio_cpp"]
         assert set(job.payload_json) == {
-            "candidate_id", "request", "runtime_identity", "workspace_id"
+            "candidate_id",
+            "request",
+            "runtime_identity",
+            "workspace_id",
         }
         assert job.payload_json["workspace_id"] == candidate.workspace_id
         assert job.payload_json["request"]["num_inference_steps"] == 8
@@ -201,9 +204,7 @@ def test_strict_request_and_seeded_admission_cache_and_resource_keys(domain, mon
 @pytest.mark.parametrize("candidate_count", [True, 1.0, None, 0, 9])
 def test_http_generation_schema_rejects_invalid_candidate_count(candidate_count):
     with pytest.raises(ValidationError):
-        SoundGenerate.model_validate(
-            {"prompt": "rain", "candidate_count": candidate_count}
-        )
+        SoundGenerate.model_validate({"prompt": "rain", "candidate_count": candidate_count})
 
 
 def test_batch_admission_wraps_seed_and_freezes_each_request(domain, monkeypatch):
@@ -276,9 +277,7 @@ def test_batch_omitted_seed_is_resolved_once(domain, monkeypatch):
         random_calls.append(bits)
         return 37
 
-    monkeypatch.setattr(
-        "pandrator.web.sound_generation_admission.secrets.randbits", random_seed
-    )
+    monkeypatch.setattr("pandrator.web.sound_generation_admission.secrets.randbits", random_seed)
     request = {"prompt": "rain", "candidate_count": 3}
     prepared = sounds.prepare_generation(request)
     receipt = _admit(database, sounds, request, prepared)
@@ -299,9 +298,7 @@ def test_batch_admission_combines_cached_first_candidate_and_new_jobs(domain):
     assert receipt["candidates"][0]["candidate_id"] == first["candidate_id"]
 
 
-def test_batch_admission_rejects_count_larger_than_seed_space_before_writes(
-    domain, monkeypatch
-):
+def test_batch_admission_rejects_count_larger_than_seed_space_before_writes(domain, monkeypatch):
     database, _paths, _artifacts, _jobs, sounds, _identity = domain
     monkeypatch.setattr("pandrator.logic.audio_cpp_sfx.seed_maximum", lambda _model_id: 1)
     request = {"prompt": "rain", "candidate_count": 3, "seed": 0}
@@ -332,7 +329,10 @@ def test_default_candidate_count_preserves_single_candidate_receipt_and_payload(
         candidate = session.get(SoundVariant, receipt["candidate_id"])
         assert job is not None and candidate is not None
         assert set(job.payload_json) == {
-            "candidate_id", "request", "runtime_identity", "workspace_id"
+            "candidate_id",
+            "request",
+            "runtime_identity",
+            "workspace_id",
         }
         assert job.payload_json["workspace_id"] == candidate.workspace_id
         assert "candidate_count" not in job.payload_json["request"]
@@ -388,9 +388,7 @@ def test_music_controls_are_frozen_and_change_the_candidate_fingerprint(domain):
     ):
         changed_request = {**request, control: changed}
         changed_prepared = sounds.prepare_generation(changed_request)
-        changed_receipt = _admit(
-            database, sounds, changed_request, changed_prepared
-        )
+        changed_receipt = _admit(database, sounds, changed_request, changed_prepared)
         assert changed_receipt["cache_hit"] is False
         assert changed_receipt["candidate_id"] != first["candidate_id"]
 
@@ -400,8 +398,10 @@ def test_instrumental_adapter_identity_survives_admission_and_public_readback(do
 
     database, _paths, _artifacts, _jobs, sounds, _identity = domain
     request = {
-        "prompt": "A quiet piano introduction", "model_id": "yue2_main_q8_0",
-        "seed": 73, "parameters": {"instrumental": True},
+        "prompt": "A quiet piano introduction",
+        "model_id": "yue2_main_q8_0",
+        "seed": 73,
+        "parameters": {"instrumental": True},
     }
     prepared = sounds.prepare_generation(request)
     first = _admit(database, sounds, request, prepared)
@@ -416,8 +416,10 @@ def test_instrumental_adapter_identity_survives_admission_and_public_readback(do
     detail = sounds.get_candidate(first["candidate_id"])
     assert detail["provenance"]["parameters"]["instrumental"] is True
     assert detail["provenance"]["runtime_identity"]["asset_manifest"][-1] == {
-        "filename": adapter.FILENAME, "sha256": adapter.SHA256,
-        "revision": adapter.REVISION, "bytes": adapter.SIZE_BYTES,
+        "filename": adapter.FILENAME,
+        "sha256": adapter.SHA256,
+        "revision": adapter.REVISION,
+        "bytes": adapter.SIZE_BYTES,
     }
     ordinary = {**request, "parameters": {}}
     unadapted = _admit(database, sounds, ordinary, sounds.prepare_generation(ordinary))
@@ -443,7 +445,8 @@ def test_a_sound_candidate_made_before_keeps_its_stored_model_identity(domain, m
         old.setattr(
             "pandrator.logic.audio_cpp_sfx.runtime_identity",
             lambda _settings, *, model_id="stable_audio_3_small_sfx_q8_0": {
-                **old_identity, "model_id": model_id
+                **old_identity,
+                "model_id": model_id,
             },
         )
         old.setattr(
@@ -472,8 +475,10 @@ def test_changed_instrumental_adapter_stops_queued_work_before_generation(domain
 
     database, _paths, _artifacts, _jobs, sounds, _identity = domain
     request = {
-        "prompt": "Solo piano", "model_id": "yue2_main_q8_0",
-        "seed": 73, "parameters": {"instrumental": True},
+        "prompt": "Solo piano",
+        "model_id": "yue2_main_q8_0",
+        "seed": 73,
+        "parameters": {"instrumental": True},
     }
     receipt = _admit(database, sounds, request, sounds.prepare_generation(request))
     payload, owner = _claim(database, receipt)
@@ -530,9 +535,12 @@ def test_generation_request_contract_accepts_bounded_music_controls():
     assert request.kind == "music"
     assert request.backend == "vulkan"
     assert request.parameters == {"steps": 64, "guidance_scale": 3.5, "loop": True}
-    assert SoundGenerate.model_validate(
-        {"prompt": "music", "model_id": "stable_audio_3_small_music_q8_0"}
-    ).duration_seconds is None
+    assert (
+        SoundGenerate.model_validate(
+            {"prompt": "music", "model_id": "stable_audio_3_small_music_q8_0"}
+        ).duration_seconds
+        is None
+    )
 
     invalid_requests = (
         {"prompt": "m" * 8001},

@@ -166,10 +166,19 @@ class SummaryFlagTests:
 
 def test_revision_list_summary_has_null_counts_and_same_grouping(workspace):
     w = workspace
-    full = w["client"].get(w["url"].replace("/generation-plan", "/generation-plan/revisions")).get_json()
-    summary = w["client"].get(
-        w["url"].replace("/generation-plan", "/generation-plan/revisions"), query_string={"summary": "true"}
-    ).get_json()
+    full = (
+        w["client"]
+        .get(w["url"].replace("/generation-plan", "/generation-plan/revisions"))
+        .get_json()
+    )
+    summary = (
+        w["client"]
+        .get(
+            w["url"].replace("/generation-plan", "/generation-plan/revisions"),
+            query_string={"summary": "true"},
+        )
+        .get_json()
+    )
     assert [item["id"] for item in full["items"]] == [item["id"] for item in summary["items"]]
     assert full["total"] == summary["total"]
     assert full["audio_reuse_checked"] is True
@@ -201,12 +210,14 @@ def test_malformed_summary_is_422(workspace):
         == 422
     )
     assert (
-        w["client"].get(w["url"] + "/history", query_string={"summary": "bogus"}).status_code
-        == 422
+        w["client"].get(w["url"] + "/history", query_string={"summary": "bogus"}).status_code == 422
     )
     assert (
         w["client"]
-        .get(w["url"].replace("/generation-plan", "/generation-plan/status"), query_string={"summary": "bogus"})
+        .get(
+            w["url"].replace("/generation-plan", "/generation-plan/status"),
+            query_string={"summary": "bogus"},
+        )
         .status_code
         == 422
     )
@@ -265,7 +276,11 @@ def test_summary_issues_no_take_artifact_or_guard_queries(workspace):
 
 def test_single_revision_detail_matches_full_and_is_session_scoped(workspace):
     w = workspace
-    full = w["client"].get(w["url"].replace("/generation-plan", "/generation-plan/revisions")).get_json()
+    full = (
+        w["client"]
+        .get(w["url"].replace("/generation-plan", "/generation-plan/revisions"))
+        .get_json()
+    )
     target = full["items"][0]
     detail = w["client"].get(
         w["url"].replace("/generation-plan", f"/generation-plan/revisions/{target['id']}")
@@ -274,17 +289,26 @@ def test_single_revision_detail_matches_full_and_is_session_scoped(workspace):
     body = detail.get_json()
     assert body["revision"] == target
     assert body["revision"]["audio_reuse_checked"] is True
-    assert w["client"].get(
-        w["url"].replace("/generation-plan", "/generation-plan/revisions/does-not-exist")
-    ).status_code == 404
-    other_headers = {key: value for key, value in w["headers"].items() if key != "Idempotency-Key"}
-    other = w["client"].post(
-        "/api/v1/sessions",
-        json={"name": "Other session", "workflow_kind": "voiceover"},
-        headers=other_headers,
-    ).get_json()["id"]
     assert (
-        w["client"].get(f"/api/v1/sessions/{other}/generation-plan/revisions/{target['id']}").status_code
+        w["client"]
+        .get(w["url"].replace("/generation-plan", "/generation-plan/revisions/does-not-exist"))
+        .status_code
+        == 404
+    )
+    other_headers = {key: value for key, value in w["headers"].items() if key != "Idempotency-Key"}
+    other = (
+        w["client"]
+        .post(
+            "/api/v1/sessions",
+            json={"name": "Other session", "workflow_kind": "voiceover"},
+            headers=other_headers,
+        )
+        .get_json()["id"]
+    )
+    assert (
+        w["client"]
+        .get(f"/api/v1/sessions/{other}/generation-plan/revisions/{target['id']}")
+        .status_code
         == 404
     )
 
@@ -345,9 +369,7 @@ def test_history_metadata_uses_covering_index_and_keeps_rows_and_types(workspace
         "extra": {"nested": [1, 2]},
     }
     with w["database"].immediate_session() as session:
-        plan = session.scalar(
-            select(GenerationPlan).where(GenerationPlan.session_id == w["sid"])
-        )
+        plan = session.scalar(select(GenerationPlan).where(GenerationPlan.session_id == w["sid"]))
         session.add_all(
             [
                 GenerationPlanRevision(

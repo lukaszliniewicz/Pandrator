@@ -37,6 +37,7 @@ def start_recast_in_session(
     require_generation_resource_access(session, "session", session_id, ProjectAction.RUN)
     preview = prepared["preview"]
     from .generation_recast import collect_recast_job_guard
+
     if preview["selection_hash"] != expected_selection_hash:
         raise RevisionConflict("The cast or audio changed. Review a fresh recast preview.")
     if preview.get("blocked_reason"):
@@ -47,19 +48,33 @@ def start_recast_in_session(
     revision_id = preview["speech_plan_revision_id"]
     plan = session.scalar(select(GenerationPlan).where(GenerationPlan.session_id == session_id))
     fresh_settings, _ = generation.settings.resolve(session_id)
-    if (plan is None or plan.active_revision_id != revision_id
-            or stable_hash(fresh_settings) != prepared["resolved_settings_hash"]
-            or snapshot_guard(session, session_id, revision_id) != prepared["snapshot_guard"]
-            or collect_recast_job_guard(session, session_id, revision_id) != prepared["active_job_guard"]
-            or collect_row_state(session, revision_id) != prepared["row_state"]):
-        raise RevisionConflict("The plan, cast, settings or audio changed. Review a fresh recast preview.")
+    if (
+        plan is None
+        or plan.active_revision_id != revision_id
+        or stable_hash(fresh_settings) != prepared["resolved_settings_hash"]
+        or snapshot_guard(session, session_id, revision_id) != prepared["snapshot_guard"]
+        or collect_recast_job_guard(session, session_id, revision_id)
+        != prepared["active_job_guard"]
+        or collect_row_state(session, revision_id) != prepared["row_state"]
+    ):
+        raise RevisionConflict(
+            "The plan, cast, settings or audio changed. Review a fresh recast preview."
+        )
     snapshot = deepcopy(prepared["frozen_snapshot"])
     snapshot["generation_request_segment_ids"] = targets
     snapshot["generation_selection_guards"] = capture_selection_guards(session, revision_id)
     snapshot["generation_recast_controls_revision"] = preview["controls_revision"]
-    sequence = int(session.scalar(select(func.max(GenerationRun.sequence_number)).where(
-        GenerationRun.session_id == session_id
-    )) or 0) + 1
+    sequence = (
+        int(
+            session.scalar(
+                select(func.max(GenerationRun.sequence_number)).where(
+                    GenerationRun.session_id == session_id
+                )
+            )
+            or 0
+        )
+        + 1
+    )
     run = GenerationRun(
         session_id=session_id,
         plan_revision_id=revision_id,
@@ -77,8 +92,12 @@ def start_recast_in_session(
     job = generation.jobs.enqueue_in_session(
         session,
         "generation.run",
-        {"generation_run_id": run.id, "speech_plan_revision_id": revision_id,
-         "segment_ids": targets, "operation": "regenerate"},
+        {
+            "generation_run_id": run.id,
+            "speech_plan_revision_id": revision_id,
+            "segment_ids": targets,
+            "operation": "regenerate",
+        },
         session_id=session_id,
         resource_keys=generation_resource_keys(session_id, snapshot),
     )

@@ -47,11 +47,7 @@ def test_voice_catalog_forwards_flat_filters_and_projects_safe_items():
                     "voice": "v",
                 },
                 "name": "Voice",
-                "profile": {
-                    "evidence": {
-                        "pitch": {"source": "user", "status": "described"}
-                    }
-                },
+                "profile": {"evidence": {"pitch": {"source": "user", "status": "described"}}},
                 "compatibility": [],
                 "preview_artifact_id": "artifact-1",
                 "provider_token": "must-not-leak",
@@ -106,14 +102,8 @@ def test_voice_catalog_forwards_flat_filters_and_projects_safe_items():
                     "model": "m",
                     "voice": "v",
                 },
-                "profile": {
-                    "evidence": {
-                        "pitch": {"source": "user", "status": "described"}
-                    }
-                },
-                "evidence": {
-                    "pitch": {"source": "user", "status": "described"}
-                },
+                "profile": {"evidence": {"pitch": {"source": "user", "status": "described"}}},
+                "evidence": {"pitch": {"source": "user", "status": "described"}},
                 "safe_artifact_id": "artifact-1",
             }
         ],

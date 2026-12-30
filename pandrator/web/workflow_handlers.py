@@ -170,6 +170,7 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+
 def _required_media_edit_time(record: dict[str, Any], field: str) -> int:
     value = record.get(field)
     if value is None:
@@ -258,9 +259,7 @@ def _source_cleaning_progress_callback(
             completed_budget = sum(budgets[:current_phase])
             last_fraction = max(last_fraction, completed_budget / total_budget)
         else:
-            turn_match = re.search(
-                r"\bLLM turn\s+(\d+)\s*/\s*(\d+)", detail, re.IGNORECASE
-            )
+            turn_match = re.search(r"\bLLM turn\s+(\d+)\s*/\s*(\d+)", detail, re.IGNORECASE)
             if turn_match and names:
                 turn = max(1, int(turn_match.group(1)))
                 phase_budget = budgets[current_phase]
@@ -272,9 +271,6 @@ def _source_cleaning_progress_callback(
         mapped(last_fraction, detail)
 
     return report
-
-
-
 
 
 def _speech_block_generation_mode(settings: dict[str, Any]) -> str:
@@ -355,12 +351,9 @@ def _apply_selected_segment_tts_override(
             resolved[key] = deepcopy(value)
     return _apply_segment_tts_overrides(
         resolved,
-        language=str(
-            selected.get("language") or selected.get("target_language") or ""
-        ).strip()
+        language=str(selected.get("language") or selected.get("target_language") or "").strip()
         or None,
-        voice=str(selected.get("voice") or selected.get("speaker") or "").strip()
-        or None,
+        voice=str(selected.get("voice") or selected.get("speaker") or "").strip() or None,
     )
 
 
@@ -526,9 +519,9 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
         with self._audio_cpp_voice_ref_cache_lock:
             encoded = self._audio_cpp_voice_ref_cache.get(content_hash)
             if encoded is None:
-                encoded = "data:audio/wav;base64," + base64.b64encode(
-                    path.read_bytes()
-                ).decode("ascii")
+                encoded = "data:audio/wav;base64," + base64.b64encode(path.read_bytes()).decode(
+                    "ascii"
+                )
                 self._audio_cpp_voice_ref_cache[content_hash] = encoded
                 self._audio_cpp_voice_ref_cache.move_to_end(content_hash)
                 while len(self._audio_cpp_voice_ref_cache) > 8:
@@ -583,7 +576,9 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
                 raise ValueError("The host credential policy changed during execution.")
             if speech_input is not None:
                 check_speech_input(
-                    session, speech_input, owner=SpeechInputOwner(owner),
+                    session,
+                    speech_input,
+                    owner=SpeechInputOwner(owner),
                     audio_sha256=retained_audio_hash,
                 )
             return owner
@@ -600,8 +595,11 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
         def hydrate() -> tuple[dict[str, Any], str, str]:
             prove()
             current = hydrate_tts_settings(
-                self.database, self.paths, submitted,
-                manager_bridge=self.manager_bridge, workspace_id=workspace_id,
+                self.database,
+                self.paths,
+                submitted,
+                manager_bridge=self.manager_bridge,
+                workspace_id=workspace_id,
             )
             prove()
             selected = str(current.get("service") or current.get("tts_service") or "XTTS")
@@ -618,12 +616,23 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
             key = str(profile.get("api_key") or "")
             if host_allowed and key_env:
                 key = os.getenv(key_env, "").strip() or key
-            identity = {name: profile.get(name) for name in (
-                "id", "adapter", "api_base", "base_url", "connection_mode",
-                "vertex_project", "vertex_location", "location",
-            )}
+            identity = {
+                name: profile.get(name)
+                for name in (
+                    "id",
+                    "adapter",
+                    "api_base",
+                    "base_url",
+                    "connection_mode",
+                    "vertex_project",
+                    "vertex_location",
+                    "location",
+                )
+            }
             identity["credential"] = key
-            pin = hashlib.sha256(json.dumps(identity, sort_keys=True, default=str).encode()).hexdigest()
+            pin = hashlib.sha256(
+                json.dumps(identity, sort_keys=True, default=str).encode()
+            ).hexdigest()
             return current, pin, key
 
         settings, credential_pin, credential_value = hydrate()
@@ -640,7 +649,8 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
         progress(0.1, "Requesting voice preview")
         urls = self._tts_urls(settings)
         service_id = normalize_service_id(
-            settings.get("preview_service_id") or self.tts_providers.service_id_for_settings(settings)
+            settings.get("preview_service_id")
+            or self.tts_providers.service_id_for_settings(settings)
         )
         adapter_id = self.tts_providers.service_id_for_settings(settings)
         api_base = str(settings.get("preview_api_base") or "").strip()
@@ -657,23 +667,32 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
                 ):
                     before_io()
                     if "speech_input" not in payload:
-                        settings = self.prepare_audio_cpp_voice_reference(settings, workspace_id=workspace_id)
+                        settings = self.prepare_audio_cpp_voice_reference(
+                            settings, workspace_id=workspace_id
+                        )
                     elif speech_input is not None:
                         settings = load_speech_input(
-                            self.database, self.paths, speech_input, settings,
-                            owner=SpeechInputOwner(workspace_id), before_io=before_io,
+                            self.database,
+                            self.paths,
+                            speech_input,
+                            settings,
+                            owner=SpeechInputOwner(workspace_id),
+                            before_io=before_io,
                         )
                         retained_audio_hash = str(settings.get("audio_cpp_voice_ref_hash") or "")
                         if not retained_audio_hash:
                             raise ValueError("The retained speech reference is unavailable.")
                     before_io()
                     self._ensure_qwen_cloned_voice(
-                        settings, base_url=urls["kobold_qwen_base_url"], verified=set(),
+                        settings,
+                        base_url=urls["kobold_qwen_base_url"],
+                        verified=set(),
                         workspace_id=workspace_id,
                     )
                     before_io()
                     audio = self.tts_providers.synthesize(
-                        text, settings,
+                        text,
+                        settings,
                         max_attempts=int(settings.get("max_attempts") or DEFAULT_TTS_MAX_ATTEMPTS),
                         cancel_event=cancel_event,
                         retry_callback=lambda attempt, total, delay, reason="": progress(
@@ -682,7 +701,8 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
                             + retry_reason_suffix(reason),
                         ),
                         recovery_callback=lambda cycle, total, timeout: progress(
-                            0.1, f"Waiting for Qwen3 TTS to recover ({cycle}/{total}, up to {timeout:.0f}s)",
+                            0.1,
+                            f"Waiting for Qwen3 TTS to recover ({cycle}/{total}, up to {timeout:.0f}s)",
                         ),
                         **urls,
                     )
@@ -710,14 +730,18 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
             "model": str(settings.get("model") or ""),
             "voice": str(settings.get("voice") or ""),
             "language": str(settings.get("language") or ""),
-            "preview_text": text, "generation_prompt": generation_prompt,
+            "preview_text": text,
+            "generation_prompt": generation_prompt,
             "seed": seed if seed is not None else None,
         }
         preview_job_id = str(payload.get("_job_id") or "").strip() or new_id()
-        preview_key = hashlib.sha256(json.dumps(
-            {**preview_identity, "preview_job_id": preview_job_id, "attempt_id": new_id()},
-            sort_keys=True, separators=(",", ":"),
-        ).encode()).hexdigest()
+        preview_key = hashlib.sha256(
+            json.dumps(
+                {**preview_identity, "preview_job_id": preview_job_id, "attempt_id": new_id()},
+                sort_keys=True,
+                separators=(",", ":"),
+            ).encode()
+        ).hexdigest()
         prove()
         target_dir = self.paths.artifacts / "tts-previews" / workspace_id
         target_dir.mkdir(parents=True, exist_ok=True)
@@ -735,19 +759,29 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
             with self.database.immediate_session() as session:
                 prove(session)
                 artifact = self.artifacts.register_in_session(
-                    session, target, kind="audio", role="tts_voice_preview",
-                    workspace_id=workspace_id, settings=preview_settings,
+                    session,
+                    target,
+                    kind="audio",
+                    role="tts_voice_preview",
+                    workspace_id=workspace_id,
+                    settings=preview_settings,
                     parent_ids=[speech_input["artifact_id"]] if speech_input is not None else None,
                     metadata={
-                        **preview_identity, "preview_job_id": preview_job_id,
-                        "service": settings.get("service"), "generation_settings": preview_settings,
+                        **preview_identity,
+                        "preview_job_id": preview_job_id,
+                        "service": settings.get("service"),
+                        "generation_settings": preview_settings,
                     },
                     _prepared=prepared,
                 )
                 session.flush()
                 usage = self._tts_usage_event(
-                    "", settings, text, len(audio),
-                    job_id=str(payload.get("_job_id") or "") or None, artifact_id=artifact.id,
+                    "",
+                    settings,
+                    text,
+                    len(audio),
+                    job_id=str(payload.get("_job_id") or "") or None,
+                    artifact_id=artifact.id,
                 )
                 if usage is not None:
                     bind_usage_ownership(session, usage)
@@ -795,10 +829,14 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
         )
 
     def download_source_url(self, payload, progress, cancel_event):
-        return _source_download_source_url(self._source_workflow_context(), payload, progress, cancel_event)
+        return _source_download_source_url(
+            self._source_workflow_context(), payload, progress, cancel_event
+        )
 
     def reuse_source(self, payload, progress, cancel_event):
-        return _source_reuse_source(self._source_workflow_context(), payload, progress, cancel_event)
+        return _source_reuse_source(
+            self._source_workflow_context(), payload, progress, cancel_event
+        )
 
     def _matches_active_media_edit_revision(
         self, session_id: str, artifact: Artifact | None
@@ -841,11 +879,18 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
         if expected_speech_revision:
             with self.database.session() as session:
                 require_delivery_execution(session, delivery)
-                current_plan = session.scalar(select(GenerationPlan).where(GenerationPlan.session_id == session_id))
-                if current_plan is None or current_plan.active_revision_id != expected_speech_revision:
+                current_plan = session.scalar(
+                    select(GenerationPlan).where(GenerationPlan.session_id == session_id)
+                )
+                if (
+                    current_plan is None
+                    or current_plan.active_revision_id != expected_speech_revision
+                ):
                     from .settings_policy import RevisionConflict
 
-                    raise RevisionConflict("The speech plan changed after this workflow was queued. Review the current revision and start again.")
+                    raise RevisionConflict(
+                        "The speech plan changed after this workflow was queued. Review the current revision and start again."
+                    )
         record = source_context._session_record(session_id)
         definitions = (
             AUDIOBOOK_STAGES
@@ -857,22 +902,20 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
         is_srt_source = False
         if record.workflow_kind != "audiobook":
             upload = self._latest_stage_input(
-                session_id, ("upload",),
+                session_id,
+                ("upload",),
                 **output_access_options(source_context),
             )
             filename = (
                 str(
-                    (upload.metadata_json or {}).get("original_filename")
-                    or upload.relative_path
+                    (upload.metadata_json or {}).get("original_filename") or upload.relative_path
                 ).lower()
                 if upload
                 else ""
             )
             is_srt_source = filename.endswith((".srt", ".vtt"))
             if is_srt_source:
-                definitions = tuple(
-                    item for item in definitions if item.key != "transcribe"
-                )
+                definitions = tuple(item for item in definitions if item.key != "transcribe")
         target_index = next(
             (index for index, item in enumerate(definitions) if item.key == target_key),
             None,
@@ -918,12 +961,11 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
             "edit_media",
         }:
             rendered_subtitles = self._latest_stage_input(
-                session_id, ("media_edit_subtitles",),
+                session_id,
+                ("media_edit_subtitles",),
                 **output_access_options(source_context),
             )
-            if not self._matches_active_media_edit_revision(
-                session_id, rendered_subtitles
-            ):
+            if not self._matches_active_media_edit_revision(session_id, rendered_subtitles):
                 raise ValueError(
                     "Review and render the media edit before running downstream stages."
                 )
@@ -962,10 +1004,7 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
             and item.executable
             and item.job_kind
             and item.key in stage_keys
-            and (
-                uses_generated_audio
-                or item.key not in {"generate_audio", "optimize_tts"}
-            )
+            and (uses_generated_audio or item.key not in {"generate_audio", "optimize_tts"})
         ]
         produced: list[dict[str, Any]] = []
         handlers = self.handler_registry
@@ -990,9 +1029,7 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
                 require_delivery_execution(session, delivery)
             raw_stage_settings = stage_settings.get(definition.key)
             settings: dict[str, Any] = (
-                dict(raw_stage_settings)
-                if isinstance(raw_stage_settings, dict)
-                else {}
+                dict(raw_stage_settings) if isinstance(raw_stage_settings, dict) else {}
             )
             if definition.key == target_key:
                 settings = {**settings, **direct_settings}
@@ -1030,7 +1067,8 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
             )
             if source is None:
                 source = self._latest_stage_input(
-                    session_id, input_roles,
+                    session_id,
+                    input_roles,
                     **output_access_options(source_context),
                 )
             reusable = (
@@ -1038,18 +1076,12 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
                 and definition.key != target_key
                 and definition.key not in rerun_stages
             )
-            if (
-                definition.prerequisite_roles
-                and source is None
-                and not deferred_export_assembly
-            ):
+            if definition.prerequisite_roles and source is None and not deferred_export_assembly:
                 if reusable:
                     # Captions imported without a recording, for example: there
                     # is nothing to make them from again.
                     continue
-                raise ValueError(
-                    f"Stage '{definition.key}' is missing a required input artifact."
-                )
+                raise ValueError(f"Stage '{definition.key}' is missing a required input artifact.")
             if reusable:
                 if definition.key in reuse_stages:
                     # The caller explicitly chose to keep the current artifact
@@ -1068,9 +1100,7 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
                     continue
             if definition.key == "translate":
                 require_distinct_translation_languages(
-                    translation_source_language_from_settings(
-                        settings, record.source_language
-                    ),
+                    translation_source_language_from_settings(settings, record.source_language),
                     str(settings.get("target_language") or record.target_language or ""),
                 )
             job_kind = definition.job_kind
@@ -1105,9 +1135,7 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
                     "optimize_tts": "tts_optimization",
                 }.get(definition.key)
                 if run_kind and requested_agent_runs.get(run_kind):
-                    handler_payload["_agent_run_id"] = str(
-                        requested_agent_runs[run_kind]
-                    )
+                    handler_payload["_agent_run_id"] = str(requested_agent_runs[run_kind])
             if definition.key == "export":
                 handler_payload["export_contract"] = payload.get("export_contract")
                 handler_payload["resolved_settings_snapshot"] = payload.get(
@@ -1138,17 +1166,11 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
                 handler = handlers[job_kind]
                 if definition.key == "export":
                     entry = "export_variant" if deferred_export_assembly else "export"
-                    export_handler = (
-                        self.export_variant if deferred_export_assembly else handler
-                    )
+                    export_handler = self.export_variant if deferred_export_assembly else handler
                     with delivery_child_scope(delivery, entry, handler_payload):
-                        result = export_handler(
-                            handler_payload, stage_progress, cancel_event
-                        )
+                        result = export_handler(handler_payload, stage_progress, cancel_event)
                 elif job_kind in {"source.clean", "text.prepare", "text.optimize_tts"}:
-                    with source_processing_child_scope(
-                        delivery, job_kind, handler_payload
-                    ):
+                    with source_processing_child_scope(delivery, job_kind, handler_payload):
                         result = handler(handler_payload, stage_progress, cancel_event)
                 else:
                     result = handler(handler_payload, stage_progress, cancel_event)
@@ -1160,13 +1182,13 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
                 # Not the plan's active one by now: an edit made meanwhile must
                 # still stop this continuation.
                 expected_speech_revision = str(
-                    (result or {}).get("generation_plan_revision_id")
-                    or expected_speech_revision
+                    (result or {}).get("generation_plan_revision_id") or expected_speech_revision
                 )
             completed_weight += weights[index]
-            if definition.key == "generate_audio" and str(
-                (result or {}).get("status") or ""
-            ) in {"paused", "canceled"}:
+            if definition.key == "generate_audio" and str((result or {}).get("status") or "") in {
+                "paused",
+                "canceled",
+            }:
                 return {"artifacts": produced, "target_stage": target_key}
         progress(1.0, "Workflow continuation finished")
         return {"artifacts": produced, "target_stage": target_key}
@@ -1219,16 +1241,12 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
     @staticmethod
     def _is_subtitle_generation_record(record: dict[str, Any]) -> bool:
         """Identify generation units whose timing comes from subtitle cues."""
-        return str(record.get("node_kind") or "") == "subtitle_cue" or bool(
-            record.get("subtitles")
-        )
+        return str(record.get("node_kind") or "") == "subtitle_cue" or bool(record.get("subtitles"))
 
     @staticmethod
     def _usable_language(value: Any) -> str:
         normalized = str(value or "").strip()
-        return (
-            "" if normalized.lower() in {"", "auto", "und", "unknown"} else normalized
-        )
+        return "" if normalized.lower() in {"", "auto", "und", "unknown"} else normalized
 
     def _generation_binding_context(self) -> GenerationBindingContext:
         return GenerationBindingContext(
@@ -1280,7 +1298,12 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
         session_id: str | None = None,
     ) -> tuple[list[dict[str, Any]], str | None, Artifact]:
         return _binding_subtitle_generation_records(
-            self._generation_binding_context(), source_artifact, source_path, settings, language, session_id=session_id
+            self._generation_binding_context(),
+            source_artifact,
+            source_path,
+            settings,
+            language,
+            session_id=session_id,
         )
 
     def _materialize_subtitle_generation_plan(
@@ -1292,7 +1315,12 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
         language: str,
     ) -> str:
         return _binding_materialize_subtitle_generation_plan(
-            self._generation_binding_context(), session_id, source_artifact, source_path, settings, language
+            self._generation_binding_context(),
+            session_id,
+            source_artifact,
+            source_path,
+            settings,
+            language,
         )
 
     def _generation_source_for_plan_refresh(
@@ -1341,9 +1369,7 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
             try:
                 revision = int(payload.get("source_passage_settings_revision") or 0)
             except (TypeError, ValueError) as error:
-                raise ValueError(
-                    "source_passage_settings_revision must be an integer."
-                ) from error
+                raise ValueError("source_passage_settings_revision must be an integer.") from error
             if revision == 0 and database is not None:
                 # Provenance only: values stay exactly as the payload resolved
                 # them; the live revision is recorded when readable.
@@ -1357,9 +1383,7 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
                     revision = 0
             return effective, revision
         if database is None:
-            raise ValueError(
-                "Source-passage settings are unavailable for this session."
-            )
+            raise ValueError("Source-passage settings are unavailable for this session.")
         with database.session() as session:
             snapshot = WorkspaceSettingsService(database).get_in_session(
                 session, session_id, "source_passages"
@@ -1404,9 +1428,7 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
                     normalize_source_passage_settings,
                 )
 
-                effective = normalize_source_passage_settings(
-                    source_passage_settings
-                )
+                effective = normalize_source_passage_settings(source_passage_settings)
                 revision = (
                     0
                     if source_passage_settings_revision is None
@@ -1419,7 +1441,8 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
                     effective=effective,
                     settings_revision=revision,
                 )
-                if managed else []
+                if managed
+                else []
             )
         if not rows:
             return source_path, [], self._subtitle_speaker_map(artifact, source_path)
@@ -1480,9 +1503,7 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
         # min_chars-style names) plus the nested web-key snapshot.
         for key, value in to_runtime_keys(live_effective).items():
             ledger.setdefault(key, value)
-        ledger.setdefault(
-            "source_passage_policy_version", SOURCE_PASSAGE_POLICY_VERSION
-        )
+        ledger.setdefault("source_passage_policy_version", SOURCE_PASSAGE_POLICY_VERSION)
         ledger.setdefault(
             "source_passage_settings_hash",
             source_passage_settings_hash(live_effective),
@@ -1507,16 +1528,12 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
         rows = map_output_passages(raw_rows, inputs)
         with self.database.session() as session:
             managed = session.get(Artifact, source.id)
-            words, reference = (
-                load_timing_reference(session, managed) if managed else ([], None)
-            )
+            words, reference = load_timing_reference(session, managed) if managed else ([], None)
         display = project_subtitle_display(
             rows,
             {**dict(settings.get("_logical_passage_display") or {}), "subtitle_language": language},
             timing_words=words,
-            match_source_words=same_timing_language(
-                language, (reference or {}).get("language")
-            ),
+            match_source_words=same_timing_language(language, (reference or {}).get("language")),
         )
         Path(result.output_path).write_text(passage_srt(display), encoding="utf-8")
         return rows, {
@@ -1551,15 +1568,18 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
                         (managed_parent.metadata_json or {}).get("revision_id") or ""
                     )
                     if candidate_revision_id:
-                        parent_revision_id = session.scalar(
-                            select(DocumentRevision.id)
-                            .join(Document, DocumentRevision.document_id == Document.id)
-                            .where(
-                                DocumentRevision.id == candidate_revision_id,
-                                Document.session_id == managed_parent.session_id,
-                                Document.session_id.is_not(None),
+                        parent_revision_id = (
+                            session.scalar(
+                                select(DocumentRevision.id)
+                                .join(Document, DocumentRevision.document_id == Document.id)
+                                .where(
+                                    DocumentRevision.id == candidate_revision_id,
+                                    Document.session_id == managed_parent.session_id,
+                                    Document.session_id.is_not(None),
+                                )
                             )
-                        ) or ""
+                            or ""
+                        )
         parent_file_segments: list[Any] = []
         if parent_artifact and not parent_revision_id:
             try:
@@ -1598,10 +1618,18 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
                 else []
             )
             return store_srt_document_in_session(
-                session, session_id, artifact, managed, stage,
-                segments, parents, parent_file_segments,
-                language=language, speaker_overrides=speaker_overrides,
-                logical_passages=logical_passages, parent_artifact=parent_artifact,
+                session,
+                session_id,
+                artifact,
+                managed,
+                stage,
+                segments,
+                parents,
+                parent_file_segments,
+                language=language,
+                speaker_overrides=speaker_overrides,
+                logical_passages=logical_passages,
+                parent_artifact=parent_artifact,
             )
 
     def _store_timed_words(
@@ -1635,15 +1663,12 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
             )
             segments_by_ordinal = {segment.ordinal: segment for segment in segments}
             if segment_by_word_ordinal is not None and any(
-                target not in segments_by_ordinal
-                for target in segment_by_word_ordinal.values()
+                target not in segments_by_ordinal for target in segment_by_word_ordinal.values()
             ):
                 raise ValueError("Timed-word ownership references an unknown segment ordinal.")
             assigned_speakers: dict[str, list[Any]] = {}
             for ordinal, word in enumerate(words):
-                source_cue_id = str(
-                    word["metadata"].get("source_cue_id") or ""
-                )
+                source_cue_id = str(word["metadata"].get("source_cue_id") or "")
                 owner = None
                 if segment_by_word_ordinal is not None:
                     owner_ordinal = segment_by_word_ordinal.get(ordinal)
@@ -1652,11 +1677,7 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
                 elif segment_by_source_cue_id and source_cue_id:
                     owner_ordinal = segment_by_source_cue_id.get(source_cue_id)
                     owner = next(
-                        (
-                            segment
-                            for segment in segments
-                            if segment.ordinal == owner_ordinal
-                        ),
+                        (segment for segment in segments if segment.ordinal == owner_ordinal),
                         None,
                     )
                 if owner is None and segment_by_word_ordinal is None:
@@ -1683,26 +1704,23 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
                         end_ms=word["end_ms"],
                         speaker=word["speaker"],
                         confidence=(
-                            float(word["confidence"])
-                            if word["confidence"] is not None
-                            else None
+                            float(word["confidence"]) if word["confidence"] is not None else None
                         ),
                         metadata_json=word["metadata"],
                     )
                 )
 
-            segment_speaker_candidates = [
-                item for item in transcript.segments if item.speaker
-            ]
+            segment_speaker_candidates = [item for item in transcript.segments if item.speaker]
             for segment in segments:
                 if segment.start_ms is None or segment.end_ms is None:
                     continue
-                if str((segment.metadata_json or {}).get("speaker_source") or "") == "model_reviewed":
+                if (
+                    str((segment.metadata_json or {}).get("speaker_source") or "")
+                    == "model_reviewed"
+                ):
                     continue
                 speaker_candidates = (
-                    assigned_speakers.get(segment.id, [])
-                    if words
-                    else segment_speaker_candidates
+                    assigned_speakers.get(segment.id, []) if words else segment_speaker_candidates
                 )
                 if not speaker_candidates:
                     continue
@@ -1719,9 +1737,7 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
         return len(words)
 
     @staticmethod
-    def _llm_usage_is_commercial(
-        settings: dict[str, Any], model: str, has_price: bool
-    ) -> bool:
+    def _llm_usage_is_commercial(settings: dict[str, Any], model: str, has_price: bool) -> bool:
         if has_price:
             return True
         if selected_translation_backend(settings) == "deepl":
@@ -1851,9 +1867,7 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
             bind_usage_ownership(session, event)
             event.provider_key = provider
             event.model_id = model
-            event.input_tokens = int(event.input_tokens or 0) + int(
-                usage.get("prompt_tokens") or 0
-            )
+            event.input_tokens = int(event.input_tokens or 0) + int(usage.get("prompt_tokens") or 0)
             event.cached_input_tokens = int(event.cached_input_tokens or 0) + int(
                 usage.get("cached_prompt_tokens") or 0
             )
@@ -1865,9 +1879,7 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
             cost_sources = [item for item in str(event.cost_source or "").split(",") if item]
             event.cost_source = ",".join(dict.fromkeys([*cost_sources, *sources])) or None
             raw_usage = event.raw_usage_json
-            raw_usage["response_count"] = (
-                int(raw_usage.get("response_count") or 0) + response_count
-            )
+            raw_usage["response_count"] = int(raw_usage.get("response_count") or 0) + response_count
             raw_usage["commercial"] = commercial
             raw_usage["estimated"] = False
             for key, value in usage.items():
@@ -2021,17 +2033,25 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
 
             with self.database.session() as session:
                 current_media = resolve_media_source(session, session_id)
-                if current_media.artifact is None or current_media.artifact.id != source_artifact.id:
+                if (
+                    current_media.artifact is None
+                    or current_media.artifact.id != source_artifact.id
+                ):
                     raise ValueError("The attached recording changed after alignment was queued.")
-            caption_artifact, _caption_path = self._resolve_input(str(payload["caption_artifact_id"]))
+            caption_artifact, _caption_path = self._resolve_input(
+                str(payload["caption_artifact_id"])
+            )
             if caption_artifact.session_id != session_id or caption_artifact.state == "deleted":
                 raise ValueError("The selected subtitle revision is not available in this session.")
-            if (source_artifact.content_hash != payload.get("source_content_hash")
-                    or caption_artifact.content_hash != payload.get("caption_content_hash")):
-                raise ValueError("The recording or subtitle source changed after alignment was queued.")
-        alignment_method = str(
-            runtime_settings.get("caption_alignment_method") or "ctc"
-        ).strip().lower()
+            if source_artifact.content_hash != payload.get(
+                "source_content_hash"
+            ) or caption_artifact.content_hash != payload.get("caption_content_hash"):
+                raise ValueError(
+                    "The recording or subtitle source changed after alignment was queued."
+                )
+        alignment_method = (
+            str(runtime_settings.get("caption_alignment_method") or "ctc").strip().lower()
+        )
         if caption_artifact is not None and alignment_method in {
             "ctc",
             "ctc_asr_fallback",
@@ -2074,11 +2094,13 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
             raise ProcessCancelled("Transcription cancelled before publication.")
         requested_language = str(
             submitted_settings.get("original_language")
-            or submitted_settings.get("stt_language") or "auto"
+            or submitted_settings.get("stt_language")
+            or "auto"
         )
         resolved_language = str(getattr(transcription_result, "resolved_language", "") or "")
         output_language = (
-            resolved_language if resolved_language.lower() not in {"", "auto", "und", "unknown"}
+            resolved_language
+            if resolved_language.lower() not in {"", "auto", "und", "unknown"}
             else requested_language
         )
         routing = dict(getattr(transcription_result, "routing", {}) or {})
@@ -2099,8 +2121,7 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
                 "engine": transcription_result.engine,
                 "model": transcription_result.engine,
                 "model_quantization": str(
-                    (payload.get("settings") or {}).get("stt_model_quantization")
-                    or "f16"
+                    (payload.get("settings") or {}).get("stt_model_quantization") or "f16"
                 ),
                 "compute_backend": transcription_result.compute_backend,
                 "language": output_language,
@@ -2121,7 +2142,8 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
                 "stt_compute_backend": transcription_result.compute_backend,
             },
             metadata={
-                "language": output_language, "requested_language": requested_language,
+                "language": output_language,
+                "requested_language": requested_language,
                 "stt_routing": routing,
                 "requested_settings": redact_inline_secrets(submitted_settings),
             },
@@ -2139,9 +2161,7 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
         with self.database.session() as session:
             managed = session.get(Artifact, artifact.id)
             if managed is not None:
-                speakers = {
-                    speaker.casefold() for speaker in speaker_by_subtitle.values()
-                }
+                speakers = {speaker.casefold() for speaker in speaker_by_subtitle.values()}
                 managed.metadata_json = {
                     **(managed.metadata_json or {}),
                     "has_speaker_metadata": bool(speakers),
@@ -2166,13 +2186,9 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
             "word_timestamps_artifact_id": timing_artifact.id,
             "word_timestamps_path": timing_artifact.relative_path,
             "word_count": word_count,
-            "speaker_count": len(
-                {speaker.casefold() for speaker in speaker_by_subtitle.values()}
-            ),
+            "speaker_count": len({speaker.casefold() for speaker in speaker_by_subtitle.values()}),
             "revision_id": revision_id,
-            "overlaps_clamped": int(
-                getattr(transcription_result, "overlaps_clamped", 0) or 0
-            ),
+            "overlaps_clamped": int(getattr(transcription_result, "overlaps_clamped", 0) or 0),
             "overlaps_unresolved": int(
                 getattr(transcription_result, "overlaps_unresolved", 0) or 0
             ),
@@ -2196,8 +2212,10 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
 
         store = AgenticRunStore(self.database)
         settings_hash, stored_settings = operation_settings_snapshot(
-            kind=kind, requested_settings=requested_settings,
-            instructions=instructions, usage_settings=usage_settings,
+            kind=kind,
+            requested_settings=requested_settings,
+            instructions=instructions,
+            usage_settings=usage_settings,
         )
         started = store.start(
             kind=kind,
@@ -2237,9 +2255,7 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
                     phase=phase,
                     summary=(f"Saved {phase.replace('_', ' ')} checkpoint {unit_key}."),
                     cost_usd=(
-                        float(output.get("cost") or 0.0)
-                        if output.get("cost_sources")
-                        else None
+                        float(output.get("cost") or 0.0) if output.get("cost_sources") else None
                     ),
                 )
                 if is_new:
@@ -2250,9 +2266,7 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
                 response_count=int(output.get("response_count") or 0),
                 cost_sources=tuple(output.get("cost_sources") or ()),
                 usage=(
-                    dict(output.get("usage") or {})
-                    if isinstance(output.get("usage"), dict)
-                    else {}
+                    dict(output.get("usage") or {}) if isinstance(output.get("usage"), dict) else {}
                 ),
             )
             self._record_usage(
@@ -2332,9 +2346,7 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
         )
 
     def correct(self, payload, progress, cancel_event):
-        return _correct_impl(
-            self._subtitle_transform_context(), payload, progress, cancel_event
-        )
+        return _correct_impl(self._subtitle_transform_context(), payload, progress, cancel_event)
 
     def media_edit_propose(self, payload, progress, cancel_event):
         """Ask the configured correction model for removal-only cue spans."""
@@ -2347,9 +2359,7 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
         try:
             revision_number = int(payload.get("revision"))
         except (TypeError, ValueError) as error:
-            raise ValueError(
-                "Media-edit proposal revision must be an integer."
-            ) from error
+            raise ValueError("Media-edit proposal revision must be an integer.") from error
         revision = self.media_edit.revision(session_id, revision_number)
         if revision is None:
             raise ValueError(
@@ -2372,9 +2382,7 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
         if not cues:
             raise ValueError("The selected media-edit revision has no cues to review.")
         settings = dict(payload.get("settings") or {})
-        settings = self._with_database_llm_settings(
-            settings, "correction", session_id=session_id
-        )
+        settings = self._with_database_llm_settings(settings, "correction", session_id=session_id)
         correction_model = str(
             settings.get("correction_model") or settings.get("llm_default_model") or ""
         ).strip()
@@ -2404,9 +2412,7 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
             },
             {
                 "role": "user",
-                "content": json.dumps(
-                    request_payload, ensure_ascii=False, separators=(",", ":")
-                ),
+                "content": json.dumps(request_payload, ensure_ascii=False, separators=(",", ":")),
             },
         ]
         progress(0.08, "Requesting media-edit proposal")
@@ -2525,9 +2531,7 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
                     start_ms=_required_media_edit_time(word, "start_ms"),
                     end_ms=_required_media_edit_time(word, "end_ms"),
                     confidence=(
-                        float(word["confidence"])
-                        if word.get("confidence") is not None
-                        else None
+                        float(word["confidence"]) if word.get("confidence") is not None else None
                     ),
                 )
                 for word in item.get("words") or []
@@ -2574,9 +2578,7 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
         )
 
     def translate(self, payload, progress, cancel_event):
-        return _translate_impl(
-            self._subtitle_transform_context(), payload, progress, cancel_event
-        )
+        return _translate_impl(self._subtitle_transform_context(), payload, progress, cancel_event)
 
     def optimize_tts(self, payload, progress, cancel_event):
         """Create a separate, previewable text revision optimized only for speech."""
@@ -2600,7 +2602,9 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
         )
 
     def transcribe_voice(self, payload, progress, cancel_event):
-        return _voice_transcribe_voice(self._voice_workflow_context(), payload, progress, cancel_event)
+        return _voice_transcribe_voice(
+            self._voice_workflow_context(), payload, progress, cancel_event
+        )
 
     def design_google_voice(self, payload, progress, cancel_event):
         return _design_google_voice_impl(
@@ -2608,28 +2612,42 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
         )
 
     def normalize_voice_recording(self, payload, progress, cancel_event):
-        return _voice_normalize_voice_recording(self._voice_workflow_context(), payload, progress, cancel_event)
+        return _voice_normalize_voice_recording(
+            self._voice_workflow_context(), payload, progress, cancel_event
+        )
 
     def publish_voice(self, payload, progress, cancel_event):
         return _voice_publish_voice(self._voice_workflow_context(), payload, progress, cancel_event)
 
     def unpublish_voice(self, payload, progress, cancel_event):
-        return _voice_unpublish_voice(self._voice_workflow_context(), payload, progress, cancel_event)
+        return _voice_unpublish_voice(
+            self._voice_workflow_context(), payload, progress, cancel_event
+        )
 
     def upload_rvc_model(self, payload, progress, cancel_event):
-        return _voice_upload_rvc_model(self._voice_workflow_context(), payload, progress, cancel_event)
+        return _voice_upload_rvc_model(
+            self._voice_workflow_context(), payload, progress, cancel_event
+        )
 
     def convert_with_rvc(self, payload, progress, cancel_event):
-        return _voice_convert_with_rvc(self._voice_workflow_context(), payload, progress, cancel_event)
+        return _voice_convert_with_rvc(
+            self._voice_workflow_context(), payload, progress, cancel_event
+        )
 
     def clean_source(self, payload, progress, cancel_event):
-        return _source_clean_source(self._source_workflow_context(), payload, progress, cancel_event)
+        return _source_clean_source(
+            self._source_workflow_context(), payload, progress, cancel_event
+        )
 
     def prepare_source_cleaning_dispatch(self, payload, progress, cancel_event):
-        return _source_prepare_source_cleaning_dispatch(self._source_workflow_context(), payload, progress, cancel_event)
+        return _source_prepare_source_cleaning_dispatch(
+            self._source_workflow_context(), payload, progress, cancel_event
+        )
 
     def prepare_text(self, payload, progress, cancel_event):
-        return _source_prepare_text(self._source_workflow_context(), payload, progress, cancel_event)
+        return _source_prepare_text(
+            self._source_workflow_context(), payload, progress, cancel_event
+        )
 
     def _generation_plan_store_context(self) -> GenerationPlanStoreContext:
         return GenerationPlanStoreContext(
@@ -2679,23 +2697,43 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
         with self.database.session() as session:
             characters = get_generation_controls(session, session_id)["characters"]
         return _prepare_generation_plan_rows_impl(
-            self._generation_plan_store_context(), records, settings=settings,
+            self._generation_plan_store_context(),
+            records,
+            settings=settings,
             characters=characters,
         )
 
     @staticmethod
     def _tts_urls(settings: dict[str, Any]) -> dict[str, str]:
         return {
-            "audio_cpp_base_url": str(settings.get("audio_cpp_base_url") or catalogue.AUDIO_CPP_API_BASE_URL),
+            "audio_cpp_base_url": str(
+                settings.get("audio_cpp_base_url") or catalogue.AUDIO_CPP_API_BASE_URL
+            ),
             "xtts_base_url": str(settings.get("xtts_base_url") or catalogue.XTTS_API_BASE_URL),
-            "voxcpm_base_url": str(settings.get("voxcpm_base_url") or catalogue.VOXCPM_API_BASE_URL),
-            "fishs2_base_url": str(settings.get("fishs2_base_url") or catalogue.FISHS2_API_BASE_URL),
-            "voxtral_base_url": str(settings.get("voxtral_base_url") or catalogue.VOXTRAL_API_BASE_URL),
-            "kokoro_base_url": str(settings.get("kokoro_base_url") or catalogue.KOKORO_API_BASE_URL),
-            "silero_base_url": str(settings.get("silero_base_url") or catalogue.SILERO_API_BASE_URL),
-            "chatterbox_base_url": str(settings.get("chatterbox_base_url") or catalogue.CHATTERBOX_API_BASE_URL),
-            "kobold_qwen_base_url": str(settings.get("kobold_qwen_base_url") or catalogue.KOBOLD_QWEN_API_BASE_URL),
-            "magpie_base_url": str(settings.get("magpie_base_url") or catalogue.MAGPIE_API_BASE_URL),
+            "voxcpm_base_url": str(
+                settings.get("voxcpm_base_url") or catalogue.VOXCPM_API_BASE_URL
+            ),
+            "fishs2_base_url": str(
+                settings.get("fishs2_base_url") or catalogue.FISHS2_API_BASE_URL
+            ),
+            "voxtral_base_url": str(
+                settings.get("voxtral_base_url") or catalogue.VOXTRAL_API_BASE_URL
+            ),
+            "kokoro_base_url": str(
+                settings.get("kokoro_base_url") or catalogue.KOKORO_API_BASE_URL
+            ),
+            "silero_base_url": str(
+                settings.get("silero_base_url") or catalogue.SILERO_API_BASE_URL
+            ),
+            "chatterbox_base_url": str(
+                settings.get("chatterbox_base_url") or catalogue.CHATTERBOX_API_BASE_URL
+            ),
+            "kobold_qwen_base_url": str(
+                settings.get("kobold_qwen_base_url") or catalogue.KOBOLD_QWEN_API_BASE_URL
+            ),
+            "magpie_base_url": str(
+                settings.get("magpie_base_url") or catalogue.MAGPIE_API_BASE_URL
+            ),
         }
 
     def _negotiated_tts_batch_size(
@@ -2787,9 +2825,7 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
         }:
             return
         requested_voice = str(
-            settings.get("speaker")
-            or settings.get("voice")
-            or tts_handler.KOBOLD_QWEN_SAMPLE_VOICE
+            settings.get("speaker") or settings.get("voice") or tts_handler.KOBOLD_QWEN_SAMPLE_VOICE
         ).strip()
         voice_key = requested_voice.removesuffix(".wav").lower()
         if not voice_key or voice_key == tts_handler.KOBOLD_QWEN_SAMPLE_VOICE.lower():
@@ -2805,12 +2841,13 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
                     str(provider_id).strip().lower().replace("-", "_").replace(" ", "_")
                 )
                 if normalized_provider not in {
-                    "kobold_qwen", "qwen", "qwen3", "qwen3_tts",
+                    "kobold_qwen",
+                    "qwen",
+                    "qwen3",
+                    "qwen3_tts",
                 } or not isinstance(record, dict):
                     continue
-                provider_voice = (
-                    str(record.get("voice_id") or name).removesuffix(".wav").lower()
-                )
+                provider_voice = str(record.get("voice_id") or name).removesuffix(".wav").lower()
                 if provider_voice == voice_key:
                     return True
             return False
@@ -3010,8 +3047,10 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
                     child = session.get(GenerationRun, str(payload.get("generation_run_id") or ""))
                     source_id = (
                         interrupted_run_id(child)
-                        if child is not None and child.resume_source_on_completion
-                        and child.status in {"completed", "partial", "failed", "canceled", "cancelled"}
+                        if child is not None
+                        and child.resume_source_on_completion
+                        and child.status
+                        in {"completed", "partial", "failed", "canceled", "cancelled"}
                         else None
                     )
                     child_id = child.id if child is not None else None
@@ -3075,9 +3114,7 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
             repair_kwargs["stage_job_id"] = stage_job_id
         if thresholds is not None:
             repair_kwargs["thresholds"] = thresholds
-        return repair_early_blocks(
-            self, run_id, progress, cancel_event, **repair_kwargs
-        )
+        return repair_early_blocks(self, run_id, progress, cancel_event, **repair_kwargs)
 
     def run_repair_existing_generation(
         self, payload: dict[str, Any], progress: Progress, cancel_event: threading.Event
@@ -3100,8 +3137,10 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
             from .repair_continuation import interrupted_repair_pass
 
             if (
-                run is None or run.session_id != session_id
-                or run.status != "completed" or plan is None
+                run is None
+                or run.session_id != session_id
+                or run.status != "completed"
+                or plan is None
                 or (
                     plan.active_revision_id != run.plan_revision_id
                     and interrupted_repair_pass(session, run_id) is None
@@ -3236,15 +3275,19 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
         end_ms = int(raw_end_ms) if raw_end_ms is not None else None
         bounded = raw_end_ms is not None or start_ms > 0
         destination_dir = (
-            self._session_dir(source.session_id) if source.session_id
+            self._session_dir(source.session_id)
+            if source.session_id
             else self.paths.artifacts / "waveforms"
         )
         destination_dir.mkdir(parents=True, exist_ok=True)
         progress(0.1, "Downsampling audio for waveform")
         try:
             waveform = generate_waveform_peaks(
-                source_path, max_points=max_points,
-                cancel_event=cancel_event, start_ms=start_ms, end_ms=end_ms,
+                source_path,
+                max_points=max_points,
+                cancel_event=cancel_event,
+                start_ms=start_ms,
+                end_ms=end_ms,
             )
         except MediaProcessCancelled:
             return {}
@@ -3256,43 +3299,70 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
         )
         created = False
         committed = False
-        settings = {"max_points": max_points, "start_ms": waveform.start_ms,
-                    "end_ms": waveform.end_ms, "timeline": 2}
+        settings = {
+            "max_points": max_points,
+            "start_ms": waveform.start_ms,
+            "end_ms": waveform.end_ms,
+            "timeline": 2,
+        }
         try:
             with destination.open("x", encoding="utf-8") as output:
                 created = True
-                output.write(json.dumps({
-                    "duration_ms": waveform.duration_ms,
-                    "start_ms": waveform.start_ms, "end_ms": waveform.end_ms,
-                    "channels": waveform.channels, "points": waveform.points,
-                }, separators=(",", ":")) + "\n")
+                output.write(
+                    json.dumps(
+                        {
+                            "duration_ms": waveform.duration_ms,
+                            "start_ms": waveform.start_ms,
+                            "end_ms": waveform.end_ms,
+                            "channels": waveform.channels,
+                            "points": waveform.points,
+                        },
+                        separators=(",", ":"),
+                    )
+                    + "\n"
+                )
             prepared = self.artifacts.prepare_registration(destination, settings=settings)
             if cancel_event.is_set():
                 return {}
             with self.database.immediate_session() as session:
                 current = require_media_execution_artifact(
-                    session, payload, "audio.waveform", expected_source=snapshot,
+                    session,
+                    payload,
+                    "audio.waveform",
+                    expected_source=snapshot,
                 )
                 if cancel_event.is_set():
                     return {}
                 artifact = self.artifacts.register_in_session(
-                    session, destination, kind="json",
+                    session,
+                    destination,
+                    kind="json",
                     role="waveform_peaks_window" if bounded else "waveform_peaks",
-                    session_id=current.session_id, workspace_id=current.workspace_id,
-                    project_id=current.project_id, parent_ids=[current.id],
+                    session_id=current.session_id,
+                    workspace_id=current.workspace_id,
+                    project_id=current.project_id,
+                    parent_ids=[current.id],
                     settings=settings,
-                    metadata={"source_artifact_id": current.id,
-                              "duration_ms": waveform.duration_ms,
-                              "start_ms": waveform.start_ms, "end_ms": waveform.end_ms,
-                              "max_points": max_points, "timeline": 2,
-                              "analysis_sample_rate_hz": waveform.analysis_sample_rate_hz},
+                    metadata={
+                        "source_artifact_id": current.id,
+                        "duration_ms": waveform.duration_ms,
+                        "start_ms": waveform.start_ms,
+                        "end_ms": waveform.end_ms,
+                        "max_points": max_points,
+                        "timeline": 2,
+                        "analysis_sample_rate_hz": waveform.analysis_sample_rate_hz,
+                    },
                     _prepared=prepared,
                 )
             committed = True
             progress(1.0, "Waveform ready")
-            return {"artifact_id": artifact.id, "source_artifact_id": source.id,
-                    "point_count": len(waveform.points), "start_ms": waveform.start_ms,
-                    "end_ms": waveform.end_ms}
+            return {
+                "artifact_id": artifact.id,
+                "source_artifact_id": source.id,
+                "point_count": len(waveform.points),
+                "start_ms": waveform.start_ms,
+                "end_ms": waveform.end_ms,
+            }
         finally:
             if created and not committed:
                 destination.unlink(missing_ok=True)
@@ -3322,8 +3392,12 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
         from .translation_project_jobs import run_creation
 
         return run_creation(
-            self.database, self.paths, self.artifacts, payload,
-            progress=progress, cancel_event=cancel_event,
+            self.database,
+            self.paths,
+            self.artifacts,
+            payload,
+            progress=progress,
+            cancel_event=cancel_event,
         )
 
     def generate_video_preview(self, payload, progress, cancel_event):
@@ -3385,7 +3459,8 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
                 )[0]["tts"]
                 existing, assembly_snapshot, settings_hash, plan_revision_id = (
                     find_current_recordings_assembly(
-                        session, session_id=session_id,
+                        session,
+                        session_id=session_id,
                         resolved_settings_snapshot=resolved_settings_snapshot,
                         tts_settings=tts_settings,
                     )
@@ -3395,7 +3470,9 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
                     raise ValueError("Only a completed generation run can be exported.")
                 plan_revision_id = run.plan_revision_id
                 existing, assembly_snapshot, settings_hash = find_matching_output_assembly(
-                    session, session_id=session_id, run=run,
+                    session,
+                    session_id=session_id,
+                    run=run,
                     resolved_settings_snapshot=resolved_settings_snapshot,
                     audio_version_side=audio_version_side,
                 )
@@ -3404,20 +3481,28 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
                 record = session.get(SessionRecord, session_id)
                 book_timing = (
                     output.get("export_mode") in {"video_book", "subtitles"}
-                    and record is not None and record.workflow_kind == "audiobook"
+                    and record is not None
+                    and record.workflow_kind == "audiobook"
                 )
                 artifact = session.get(Artifact, existing.artifact_id)
-                if not book_timing or (artifact is not None and (artifact.metadata_json or {}).get("audio_timeline")):
+                if not book_timing or (
+                    artifact is not None and (artifact.metadata_json or {}).get("audio_timeline")
+                ):
                     cached_artifact_id = existing.artifact_id
             if cached_artifact_id is None:
                 from .generation_audio_version_assembly import audio_version_assembly_selection
 
                 selection, _rows = audio_version_assembly_selection(
-                    session, session_id, run, audio_version_side,
+                    session,
+                    session_id,
+                    run,
+                    audio_version_side,
                 )
                 assembly = OutputAssembly(
-                    session_id=session_id, generation_run_id=run.id if run else None,
-                    job_id=parent_job_id, status="queued",
+                    session_id=session_id,
+                    generation_run_id=run.id if run else None,
+                    job_id=parent_job_id,
+                    status="queued",
                     settings_json={
                         "resolved": assembly_snapshot,
                         "plan_revision_id": plan_revision_id,
@@ -3434,7 +3519,8 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
         assert assembly_id is not None
         result = self.assemble_generation_output(
             {"output_assembly_id": assembly_id},
-            _scaled_progress_callback(progress, 0.0, 0.68), cancel_event,
+            _scaled_progress_callback(progress, 0.0, 0.68),
+            cancel_event,
         )
         if cancel_event.is_set():
             return None
@@ -3463,9 +3549,7 @@ class WorkflowHandlers(WorkflowPrerequisiteService):
         settings = dict(payload.get("settings") or {})
         generation_run_id = str(settings.get("generation_run_id") or "").strip()
         resolved_snapshot = payload.get("resolved_settings_snapshot")
-        resolved_snapshot = (
-            resolved_snapshot if isinstance(resolved_snapshot, dict) else {}
-        )
+        resolved_snapshot = resolved_snapshot if isinstance(resolved_snapshot, dict) else {}
         record = self._session_record(str(payload.get("session_id") or ""))
         needs_assembly = export_requires_generation_assembly(
             workflow_kind=record.workflow_kind,

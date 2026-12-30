@@ -46,7 +46,8 @@ def frozen_semantic_contexts(snapshot: dict[str, Any]) -> dict[str, dict[str, st
         raise ValueError("Unsupported semantic context snapshot. Start a new generation run.")
     targets = raw.get("targets")
     return semantic_context_window(
-        raw.get("units") or [], dict(raw.get("settings") or {}),
+        raw.get("units") or [],
+        dict(raw.get("settings") or {}),
         target_ids=None if targets is None else {str(value) for value in targets},
     )
 
@@ -76,9 +77,7 @@ def refuse_review_segments(
     ordinals = dict(session.execute(numbered).all())
     named = sorted((ordinals.get(segment_id, 0), segment_id) for segment_id in review)
     # Blocks are numbered from 1, as the speaker plan panel lists them.
-    listed = ", ".join(
-        f"block {ordinal + 1} ({segment_id})" for ordinal, segment_id in named[:5]
-    )
+    listed = ", ".join(f"block {ordinal + 1} ({segment_id})" for ordinal, segment_id in named[:5])
     more = f" and {len(named) - 5} more" if len(named) > 5 else ""
     if len(named) == 1:
         changed, them = "1 block changed", "this block"
@@ -96,8 +95,13 @@ def refuse_review_segments(
 
 
 def freeze_generation_performance_snapshot(
-    session, revision_id: str, snapshot: dict[str, Any], _service_config_cache=None,
-    *, _settings_copy=None, cast_segment_ids: Collection[str] | None = None,
+    session,
+    revision_id: str,
+    snapshot: dict[str, Any],
+    _service_config_cache=None,
+    *,
+    _settings_copy=None,
+    cast_segment_ids: Collection[str] | None = None,
     _voice_reference_index: dict[str, list[dict[str, Any]]] | None = None,
     _missing_selection: MissingSpeechSelection | None = None,
     _root_binding: RootSpeechBinding | None = None,
@@ -142,9 +146,7 @@ def freeze_generation_performance_snapshot(
     if _service_config_cache is None:
         _service_config_cache = {}
     if _freeze_segment_ids is not None and _cast_freeze_segment_ids is not None:
-        raise ValueError(
-            "A freeze cannot narrow the cast alone and every per-block map at once."
-        )
+        raise ValueError("A freeze cannot narrow the cast alone and every per-block map at once.")
     settings = performance_runtime_settings(snapshot)
     mode = str(settings.get("tts_context_mode") or "off")
     if mode not in {"off", "before", "both"}:
@@ -157,27 +159,46 @@ def freeze_generation_performance_snapshot(
         from .performance_plans import freeze_performance_snapshot
 
         freeze_performance_snapshot(
-            session, revision_id, snapshot, block_ids=scope,
+            session,
+            revision_id,
+            snapshot,
+            block_ids=scope,
             base_signature=_plan_signature,
         )
     elif settings.get("casting_enabled"):
         from .models import PerformancePlan
         from .performance_plans import freeze_performance_snapshot
-        if session.scalar(select(PerformancePlan.id).where(
-            PerformancePlan.plan_revision_id == revision_id,
-            PerformancePlan.status == "adopted",
-        )):
+
+        if session.scalar(
+            select(PerformancePlan.id).where(
+                PerformancePlan.plan_revision_id == revision_id,
+                PerformancePlan.status == "adopted",
+            )
+        ):
             freeze_performance_snapshot(
-                session, revision_id, snapshot, block_ids=scope,
+                session,
+                revision_id,
+                snapshot,
+                block_ids=scope,
                 base_signature=_plan_signature,
             )
     if refuse_review:
         refuse_review_segments(session, snapshot, review_scope)
-    has_block_voice = session.scalar(select(m.GenerationSegment.id).where(
-        m.GenerationSegment.plan_revision_id == revision_id,
-        m.GenerationSegment.removed.is_(False),
-        (m.GenerationSegment.voice_id.is_not(None) | m.GenerationSegment.voice.is_not(None)),
-    ).limit(1)) is not None
+    has_block_voice = (
+        session.scalar(
+            select(m.GenerationSegment.id)
+            .where(
+                m.GenerationSegment.plan_revision_id == revision_id,
+                m.GenerationSegment.removed.is_(False),
+                (
+                    m.GenerationSegment.voice_id.is_not(None)
+                    | m.GenerationSegment.voice.is_not(None)
+                ),
+            )
+            .limit(1)
+        )
+        is not None
+    )
     from .project_segment_speech import (
         SegmentSpeechReferenceIndex,
         has_selected_voice_override,
@@ -193,30 +214,46 @@ def freeze_generation_performance_snapshot(
         )
         if session_id is None:
             raise ValueError("The speech plan is unavailable.")
-        segment_references = SegmentSpeechReferenceIndex(session).for_revision(session_id, revision_id)
+        segment_references = SegmentSpeechReferenceIndex(session).for_revision(
+            session_id, revision_id
+        )
         has_block_voice = has_block_voice or bool(segment_references)
-    if (settings.get("performance_enabled") or settings.get("casting_enabled") or has_block_voice
-            or has_selected_voice_override(snapshot) or _carried_snapshot is not None):
+    if (
+        settings.get("performance_enabled")
+        or settings.get("casting_enabled")
+        or has_block_voice
+        or has_selected_voice_override(snapshot)
+        or _carried_snapshot is not None
+    ):
         from .generation_cast_runtime import freeze_cast_snapshot
+
         freeze_cast_snapshot(
-            session, revision_id, snapshot, settings, _service_config_cache,
+            session,
+            revision_id,
+            snapshot,
+            settings,
+            _service_config_cache,
             _settings_copy=_settings_copy,
             validate_segment_ids=cast_segment_ids,
             _voice_reference_index=_voice_reference_index,
             _segment_references=segment_references,
-            _missing_selection=_missing_selection, _root_binding=_root_binding,
+            _missing_selection=_missing_selection,
+            _root_binding=_root_binding,
             _carried_snapshot=_carried_snapshot,
             _freeze_segment_ids=(
-                _freeze_segment_ids
-                if _freeze_segment_ids is not None
-                else _cast_freeze_segment_ids
+                _freeze_segment_ids if _freeze_segment_ids is not None else _cast_freeze_segment_ids
             ),
             _parsed_markup=_parsed_markup,
         )
     if mode != "off":
         context_settings = {
             key: settings[key]
-            for key in ("tts_context_mode", "performance_context_before", "performance_context_after", "performance_context_max_chars")
+            for key in (
+                "tts_context_mode",
+                "performance_context_before",
+                "performance_context_after",
+                "performance_context_max_chars",
+            )
             if key in settings
         }
         semantic_context_window([], context_settings)
@@ -228,19 +265,27 @@ def freeze_generation_performance_snapshot(
                 session, revision_id, around=scope, before=before, after=after
             )
         snapshot["semantic_context_snapshot"] = {
-            "schema_version": 1, "plan_revision_id": revision_id,
+            "schema_version": 1,
+            "plan_revision_id": revision_id,
             "settings": context_settings,
             "units": units,
             # A scoped snapshot names its targets, so a neighbour it holds only
             # as context gets no window of its own.
             **({"targets": sorted(scope)} if scope is not None else {}),
         }
-    return bool(settings.get("performance_enabled") or settings.get("casting_enabled")) or mode != "off"
+    return (
+        bool(settings.get("performance_enabled") or settings.get("casting_enabled"))
+        or mode != "off"
+    )
 
 
 def segment_performance_settings(
-    settings: dict[str, Any], snapshot: dict[str, Any], segment_id: str, text: str,
-    *, contexts: dict[str, dict[str, str]],
+    settings: dict[str, Any],
+    snapshot: dict[str, Any],
+    segment_id: str,
+    text: str,
+    *,
+    contexts: dict[str, dict[str, str]],
     _service_config_cache=None,
 ) -> dict[str, Any]:
     """Supply request-only metadata without changing spoken or alignment text.
@@ -256,7 +301,10 @@ def segment_performance_settings(
     from .generation_cast_runtime import apply_segment_voice
 
     result = apply_segment_voice(
-        settings, snapshot, segment_id, _service_config_cache=_service_config_cache,
+        settings,
+        snapshot,
+        segment_id,
+        _service_config_cache=_service_config_cache,
     )
     result.pop("_performance", None)
     result.pop("_semantic_context", None)

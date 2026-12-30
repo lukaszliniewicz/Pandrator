@@ -67,8 +67,6 @@ class GetScript:
         assert self.index == len(self.steps), "Unconsumed scripted GETs"
 
 
-
-
 def catalog_step(url: str, result: Result, purpose: str | None = None) -> Step:
     options: dict[str, object] = {"headers": PLACEHOLDER_HEADERS, "timeout": 8}
     if purpose is not None:

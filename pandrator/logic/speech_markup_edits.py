@@ -36,9 +36,7 @@ _CONTROL_TAGS = (
 )
 
 _VOICE_UNCHANGED = object()
-_DELIVERY_FIELDS = frozenset(field for field, _tag in _CONTROL_TAGS) | {
-    "emotion_intensity"
-}
+_DELIVERY_FIELDS = frozenset(field for field, _tag in _CONTROL_TAGS) | {"emotion_intensity"}
 
 
 def _event_xml(event: SpeechMarkupEvent) -> str:
@@ -59,9 +57,11 @@ def _span_opening(span: SpeechMarkupSpan) -> tuple[str, str]:
         if span.voice:
             attributes.append(("voice", span.voice))
     elif span.dialogue:
-        tag = "speaker" if (
-            span.speaker_id or span.voice_category != "unspecified" or span.voice
-        ) else "dialogue"
+        tag = (
+            "speaker"
+            if (span.speaker_id or span.voice_category != "unspecified" or span.voice)
+            else "dialogue"
+        )
         if tag == "speaker":
             if span.speaker_id:
                 attributes.append(("ref", span.speaker_id))
@@ -74,8 +74,8 @@ def _span_opening(span: SpeechMarkupSpan) -> tuple[str, str]:
         if span.voice:
             attributes.append(("voice", span.voice))
 
-    opening = "<" + tag + "".join(
-        f' {key}="{_escape_attribute(value)}"' for key, value in attributes
+    opening = (
+        "<" + tag + "".join(f' {key}="{_escape_attribute(value)}"' for key, value in attributes)
     )
     closing = "</" + tag + ">"
     return opening, closing
@@ -86,11 +86,7 @@ def _emotion_control_xml(emotion: str, intensity: float | None) -> str:
         if intensity is not None:
             raise ValueError("emotion_intensity requires a non-empty emotion.")
         return "<em/>"
-    attribute = (
-        ""
-        if intensity is None
-        else f' intensity="{_escape_attribute(str(intensity))}"'
-    )
+    attribute = "" if intensity is None else f' intensity="{_escape_attribute(str(intensity))}"'
     return f"<em{attribute}>{_escape_text(emotion)}</em>"
 
 
@@ -113,9 +109,7 @@ def _scope_xml(
                 continue
             value = span.delivery.get(field)
             if value:
-                controls_list.append(
-                    f"<{tag}>{_escape_text(str(value))}</{tag}>"
-                )
+                controls_list.append(f"<{tag}>{_escape_text(str(value))}</{tag}>")
         controls = "".join(controls_list)
     else:
         local_controls: list[str] = []
@@ -125,14 +119,9 @@ def _scope_xml(
                 root_emotion = str(root_delivery.get("emotion") or "")
                 effective_intensity = span.delivery.get("emotion_intensity")
                 root_intensity = root_delivery.get("emotion_intensity")
-                if (
-                    effective_emotion == root_emotion
-                    and effective_intensity == root_intensity
-                ):
+                if effective_emotion == root_emotion and effective_intensity == root_intensity:
                     continue
-                local_controls.append(
-                    _emotion_control_xml(effective_emotion, effective_intensity)
-                )
+                local_controls.append(_emotion_control_xml(effective_emotion, effective_intensity))
                 continue
             effective_value = str(span.delivery.get(field) or "")
             root_value = str(root_delivery.get(field) or "")
@@ -143,9 +132,7 @@ def _scope_xml(
                 if root_value and effective_value.startswith(prefix):
                     local_value = effective_value[len(prefix) :]
                     if local_value:
-                        local_controls.append(
-                            f"<ins>{_escape_text(local_value)}</ins>"
-                        )
+                        local_controls.append(f"<ins>{_escape_text(local_value)}</ins>")
                 else:
                     # Instructions append to their inherited value. Clear the
                     # retained root first when the effective value replaces it.
@@ -154,29 +141,16 @@ def _scope_xml(
                         nested_instruction = effective_value
                 continue
             if effective_value:
-                local_controls.append(
-                    f"<{tag}>{_escape_text(effective_value)}</{tag}>"
-                )
+                local_controls.append(f"<{tag}>{_escape_text(effective_value)}</{tag}>")
             else:
                 # Empty local controls mask a non-empty inherited value.
                 local_controls.append(f"<{tag}/>")
         controls = "".join(local_controls)
     if nested_instruction is not None:
-        content = (
-            "<span><ins>"
-            + _escape_text(nested_instruction)
-            + "</ins>"
-            + content
-            + "</span>"
-        )
+        content = "<span><ins>" + _escape_text(nested_instruction) + "</ins>" + content + "</span>"
     # A raw root span is not needed for the default scope.  Keeping it as text
     # avoids introducing a needless span boundary around plain separators.
-    if (
-        not span.narrator
-        and not span.dialogue
-        and not span.voice
-        and not controls
-    ):
+    if not span.narrator and not span.dialogue and not span.voice and not controls:
         return content
     return opening + ">" + controls + content + closing
 
@@ -204,7 +178,7 @@ def _span_xml(
         pieces.append(_escape_text(parsed.transcript[cursor:offset]))
         pieces.extend(_event_xml(event) for event in events[offset])
         cursor = offset
-    pieces.append(_escape_text(parsed.transcript[cursor:span.end]))
+    pieces.append(_escape_text(parsed.transcript[cursor : span.end]))
     pieces.extend(_event_xml(event) for event in events.get(span.end, ()))
     return _scope_xml(span, "".join(pieces), root_delivery=root_delivery)
 
@@ -224,8 +198,10 @@ def _serialize_body(
     selected_events = tuple(
         event
         for event in parsed.events
-        if (event_in_range(event, start, end, len(parsed.transcript))
-            and (include_end_events or event.offset != len(parsed.transcript)))
+        if (
+            event_in_range(event, start, end, len(parsed.transcript))
+            and (include_end_events or event.offset != len(parsed.transcript))
+        )
         or (start == end == 0 and include_end_events and event.offset == 0)
     )
     body: list[str] = []
@@ -319,9 +295,7 @@ def _root_control_context(
 
     root = _parse_xml(parsed.xml)
     control_tags = {tag for _field, tag in _CONTROL_TAGS}
-    root_controls = "".join(
-        _serialize(child) for child in root if child.tag in control_tags
-    )
+    root_controls = "".join(_serialize(child) for child in root if child.tag in control_tags)
     probe = _serialize_segment(
         segment_id=parsed.segment_id,
         body=root_controls + "x",
@@ -410,9 +384,7 @@ def insert_speech_markup_event(
     if not inserted:
         # The authoritative parser permits an event-only, empty transcript.
         root.insert(0, event)
-    return _parse_rebuilt(
-        _serialize(root), segment_id=segment_id, text=text, characters=characters
-    )
+    return _parse_rebuilt(_serialize(root), segment_id=segment_id, text=text, characters=characters)
 
 
 def slice_speech_markup(
@@ -661,18 +633,16 @@ def edit_speech_markup_range(
                     values["voice"] = voice
                 next_delivery = dict(fragment.delivery)
                 for field, value in (delivery or {}).items():
-                    next_delivery[field] = (
-                        value
-                        if field == "emotion_intensity"
-                        else value or ""
-                    )
-                if delivery is not None and not str(delivery.get("emotion") or "").strip() and "emotion" in delivery:
+                    next_delivery[field] = value if field == "emotion_intensity" else value or ""
+                if (
+                    delivery is not None
+                    and not str(delivery.get("emotion") or "").strip()
+                    and "emotion" in delivery
+                ):
                     # Clearing emotion also clears its coupled intensity even
                     # when a stale slider value was included in the same patch.
                     next_delivery["emotion_intensity"] = None
-                next_delivery = Delivery.model_validate(next_delivery).model_dump(
-                    mode="json"
-                )
+                next_delivery = Delivery.model_validate(next_delivery).model_dump(mode="json")
                 fragment = replace(
                     fragment,
                     speaker_id=values["speaker_id"],

@@ -92,9 +92,7 @@ class ProjectSoundService:
         self, session: Session, session_id: str, payload: SoundCueCreate | dict[str, Any]
     ) -> dict[str, Any]:
         request = SoundCueCreate.model_validate(payload)
-        record, old, active, cues = self._editable(
-            session, session_id, request.expected_revision
-        )
+        record, old, active, cues = self._editable(session, session_id, request.expected_revision)
         variant = require_variant(session, request.variant_id, session_id=session_id)
         anchor, playback, status = normalize_placement(
             session, request.anchor, request.playback, record.workflow_kind, active
@@ -117,9 +115,7 @@ class ProjectSoundService:
         payload: SoundCueUpdate | dict[str, Any],
     ) -> dict[str, Any]:
         request = SoundCueUpdate.model_validate(payload)
-        record, old, active, cues = self._editable(
-            session, session_id, request.expected_revision
-        )
+        record, old, active, cues = self._editable(session, session_id, request.expected_revision)
         cue = next((item for item in cues if item["logical_id"] == logical_cue_id), None)
         if cue is None:
             raise KeyError(logical_cue_id)
@@ -135,7 +131,11 @@ class ProjectSoundService:
             same_place = anchor_input == stored_anchor
             included = cue["included"] if request.included is None else request.included
             anchor, playback, status = normalize_placement(
-                session, anchor_input, playback_input, record.workflow_kind, active,
+                session,
+                anchor_input,
+                playback_input,
+                record.workflow_kind,
+                active,
                 included=not same_place or included,
             )
             # An assistant may send the place with every change, also when only the gain differs.
@@ -216,7 +216,8 @@ class ProjectSoundService:
 
         return SoundAnchor.model_validate(
             {
-                key: item for key, item in value.items()
+                key: item
+                for key, item in value.items()
                 if not key.startswith("origin_") and key != "resolution"
             }
         )

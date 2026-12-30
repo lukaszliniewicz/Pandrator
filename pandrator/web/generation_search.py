@@ -18,9 +18,8 @@ def _word_boundaries(text: str, start: int, end: int, query: str, whole_word: bo
         return True
     starts_with_word = _is_word_character(query[0])
     ends_with_word = _is_word_character(query[-1])
-    return (
-        (not starts_with_word or start == 0 or not _is_word_character(text[start - 1]))
-        and (not ends_with_word or end == len(text) or not _is_word_character(text[end]))
+    return (not starts_with_word or start == 0 or not _is_word_character(text[start - 1])) and (
+        not ends_with_word or end == len(text) or not _is_word_character(text[end])
     )
 
 
@@ -64,8 +63,7 @@ def literal_matches(
     if not needle:
         return []
     original_boundaries = {
-        position: original
-        for original, position in enumerate(folded_boundaries)
+        position: original for original, position in enumerate(folded_boundaries)
     }
     utf16_offsets = _utf16_offsets(text)
     matches: list[dict[str, int]] = []

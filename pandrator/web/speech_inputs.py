@@ -133,9 +133,7 @@ def speech_input_adapter(settings: dict[str, Any]) -> tuple[str, set[str]]:
     return preview or canonical, registration_ids
 
 
-def _owner(
-    session: Session, owner: SpeechInputOwner, reads: OwnershipReads | None = None
-) -> None:
+def _owner(session: Session, owner: SpeechInputOwner, reads: OwnershipReads | None = None) -> None:
     try:
         resolved = resolve_artifact_ownership(
             session,
@@ -741,12 +739,14 @@ def cleanup_unpublished_speech_input(database: Database, prepared: PreparedSpeec
     try:
         with database.snapshot_session() as session:
             registered = session.scalar(
-                select(Artifact.id).where(
+                select(Artifact.id)
+                .where(
                     or_(
                         Artifact.id.in_([item.artifact_id for item in owned]),
                         Artifact.relative_path.in_([item.relative_path for item in owned]),
                     )
-                ).limit(1)
+                )
+                .limit(1)
             )
     except Exception:
         return

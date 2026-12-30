@@ -121,9 +121,12 @@ def ensure_asset(
         headers["Authorization"] = f"Bearer {token}"
     try:
         request = Request(asset.url, headers=headers)
-        with opener(request, timeout=60) as response, tempfile.NamedTemporaryFile(
-            mode="wb", prefix=f"{asset.filename}.part-", dir=target.parent, delete=False
-        ) as stream:
+        with (
+            opener(request, timeout=60) as response,
+            tempfile.NamedTemporaryFile(
+                mode="wb", prefix=f"{asset.filename}.part-", dir=target.parent, delete=False
+            ) as stream,
+        ):
             temporary_path = Path(stream.name)
             digest = hashlib.sha256()
             downloaded = 0

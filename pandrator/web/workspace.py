@@ -193,9 +193,7 @@ def output_assembly_settings_hash(
     return stable_hash(output_assembly_settings_snapshot(snapshot, session_name=session_name))
 
 
-def _require_live_inline_job_lease(
-    session: Session, session_id: str, job_id: str
-) -> None:
+def _require_live_inline_job_lease(session: Session, session_id: str, job_id: str) -> None:
     """Refuse to stage an inline child unless its parent lease is current."""
     lease = current_job_lease.get()
     if (
@@ -219,16 +217,12 @@ def _require_live_inline_job_lease(
         raise RevisionConflict("The inline job lease is no longer current.")
 
 
-def _settings_source_mode(
-    selector: str | None, settings_source_run_id: str | None
-) -> str:
+def _settings_source_mode(selector: str | None, settings_source_run_id: str | None) -> str:
     if selector is None:
         return "legacy_run" if settings_source_run_id else "legacy_matching"
     if selector == "run":
         if not settings_source_run_id:
-            raise ValueError(
-                "settings_source_run_id is required when settings_source is 'run'."
-            )
+            raise ValueError("settings_source_run_id is required when settings_source is 'run'.")
         return "run"
     if selector in {"current", "matching_run"}:
         if settings_source_run_id:
@@ -239,9 +233,7 @@ def _settings_source_mode(
     raise ValueError("Unsupported generation settings source.")
 
 
-def _settings_source_revision_ids(
-    session: Session, revision_id: str | None
-) -> set[str]:
+def _settings_source_revision_ids(session: Session, revision_id: str | None) -> set[str]:
     """The bound plan revision and its ancestry, for a replayed settings source.
 
     A generation plan keeps its revision history in ``parent_revision_id``, so
@@ -262,7 +254,9 @@ def _settings_source_revision_ids(
 def _settings_source_identity(run: GenerationRun) -> tuple[dict[str, Any], dict[str, Any]]:
     snapshot = deepcopy(run.settings_snapshot_json or {})
     if not isinstance(snapshot, dict):
-        raise ValueError("The selected settings source generation run has an invalid settings snapshot.")
+        raise ValueError(
+            "The selected settings source generation run has an invalid settings snapshot."
+        )
     return (
         {
             "id": run.id,
@@ -302,9 +296,7 @@ def _resolve_matching_settings_run(
             )
         )
         if run is not None:
-            run = canonical_regeneration_root(
-                session, run, session_id, plan_revision_id
-            )
+            run = canonical_regeneration_root(session, run, session_id, plan_revision_id)
     if (
         run is None
         or run.session_id != session_id
@@ -319,9 +311,7 @@ def _resolve_matching_settings_run(
             "No compatible generation run is available for settings_source='matching_run'."
         )
     revision = session.get(GenerationPlanRevision, run.plan_revision_id)
-    plan = session.scalar(
-        select(GenerationPlan).where(GenerationPlan.session_id == session_id)
-    )
+    plan = session.scalar(select(GenerationPlan).where(GenerationPlan.session_id == session_id))
     if revision is None or plan is None or revision.plan_id != plan.id:
         raise ValueError(
             "The selected settings source generation run does not match this session's speech plan."
@@ -448,17 +438,14 @@ def output_assembly_matches(
     if assembly.status != "completed" or not assembly.artifact_id:
         return False
     settings_container = dict(assembly.settings_json or {})
-    if (
-        str(settings_container.get("plan_revision_id") or "")
-        != str(expected_plan_revision_id or "")
+    if str(settings_container.get("plan_revision_id") or "") != str(
+        expected_plan_revision_id or ""
     ):
         return False
     stored_resolved = settings_container.get("resolved")
     stored_resolved = stored_resolved if isinstance(stored_resolved, dict) else {}
     expected_boundaries = expected_snapshot.get("speech_boundaries")
-    expected_boundaries = (
-        expected_boundaries if isinstance(expected_boundaries, dict) else {}
-    )
+    expected_boundaries = expected_boundaries if isinstance(expected_boundaries, dict) else {}
     stored_boundaries = stored_resolved.get("speech_boundaries")
     if isinstance(stored_boundaries, dict):
         if not _assembly_boundaries_match(stored_boundaries, expected_boundaries):
@@ -486,7 +473,9 @@ def output_assembly_matches(
             return False
         legacy_expected = {
             **expected_snapshot,
-            "output": {key: value for key, value in expected_output.items() if key != "resolved_title"},
+            "output": {
+                key: value for key, value in expected_output.items() if key != "resolved_title"
+            },
         }
         legacy_hash = output_assembly_settings_hash(legacy_expected)
         return (
@@ -495,8 +484,7 @@ def output_assembly_matches(
         )
     return (
         assembly.settings_hash == expected_settings_hash
-        or output_assembly_settings_hash(stored_resolved)
-        == expected_settings_hash
+        or output_assembly_settings_hash(stored_resolved) == expected_settings_hash
     )
 
 
@@ -513,7 +501,9 @@ def find_matching_output_assembly(
 
     from .generation_audio_version_assembly import audio_version_assembly_selection
 
-    selection, _rows = audio_version_assembly_selection(session, session_id, run, audio_version_side)
+    selection, _rows = audio_version_assembly_selection(
+        session, session_id, run, audio_version_side
+    )
     expected_snapshot = expected_output_assembly_snapshot(
         session,
         run,
@@ -546,6 +536,7 @@ def find_matching_output_assembly(
             session, run.plan_revision_id, run.settings_snapshot_json or {}
         )
     )
+
     def file_title(candidate: OutputAssembly) -> str | None:
         artifact = session.get(Artifact, candidate.artifact_id)
         info = (artifact.metadata_json or {}).get("metadata") if artifact is not None else None
@@ -556,7 +547,13 @@ def find_matching_output_assembly(
         (
             candidate
             for candidate in candidates
-            if (selection is None or all((candidate.settings_json or {}).get(key) == value for key, value in selection.items()))
+            if (
+                selection is None
+                or all(
+                    (candidate.settings_json or {}).get(key) == value
+                    for key, value in selection.items()
+                )
+            )
             and output_assembly_matches(
                 candidate,
                 expected_snapshot=expected_snapshot,
@@ -661,9 +658,11 @@ class GenerationService(GenerationHistoryReader):
         A selection made again from an earlier run may still take that run's
         settings, so it is not refused here.
         """
-        if operation == "rvc" or _settings_source_mode(
-            settings_source, settings_source_run_id
-        ) in {"run", "matching_run", "legacy_run"}:
+        if operation == "rvc" or _settings_source_mode(settings_source, settings_source_run_id) in {
+            "run",
+            "matching_run",
+            "legacy_run",
+        }:
             return
         overrides = [
             (values or {}).get("tts") for values in (run_override, selected_segment_override)
@@ -1206,9 +1205,7 @@ class GenerationService(GenerationHistoryReader):
                         )
                     ).all()
                 )
-            active_take = next(
-                (take for take in completed_takes if take.is_active), None
-            )
+            active_take = next((take for take in completed_takes if take.is_active), None)
             artifact = (
                 session.get(Artifact, active_take.artifact_id)
                 if active_take is not None and active_take.artifact_id
@@ -1221,9 +1218,9 @@ class GenerationService(GenerationHistoryReader):
                 segment.optimized_text == old_optimized_text
                 and take_words_match(metadata, segment) is True
             )
-        audio_stale = (
-            text_changed_from_effective and not spoken_still_current
-        ) or any(key in changes for key in ("voice_id", "voice", "language"))
+        audio_stale = (text_changed_from_effective and not spoken_still_current) or any(
+            key in changes for key in ("voice_id", "voice", "language")
+        )
         if audio_stale:
             segment.status = "stale"
             takes = completed_takes
@@ -1290,13 +1287,8 @@ class GenerationService(GenerationHistoryReader):
         segment = plan_blocks.block_by_id(session, segment_id)
         if segment is None:
             raise KeyError(segment_id)
-        if (
-            viewed_revision_id is not None
-            and segment.plan_revision_id != viewed_revision_id
-        ):
-            segment = plan_blocks.block_in_revision(
-                session, viewed_revision_id, segment_id
-            )
+        if viewed_revision_id is not None and segment.plan_revision_id != viewed_revision_id:
+            segment = plan_blocks.block_in_revision(session, viewed_revision_id, segment_id)
             if segment is None:
                 raise RevisionConflict(SEGMENT_CHANGED_MESSAGE)
         if segment.revision != expected_revision:
@@ -1323,8 +1315,7 @@ class GenerationService(GenerationHistoryReader):
             # Another revision may list this block; its content is written on a
             # successor this revision alone lists.
             targets = {
-                key: block_successors.own_block(session, value)
-                for key, value in targets.items()
+                key: block_successors.own_block(session, value) for key, value in targets.items()
             }
         # Whether the plan fitted is read before the write: the edit changes
         # the revision's signature, and only a plan that fitted just before the
@@ -1435,15 +1426,12 @@ class GenerationService(GenerationHistoryReader):
             if plan is None or plan.session_id != session_id:
                 raise KeyError(segment_id)
         if viewed_revision_id is not None and any(
-            segment.plan_revision_id != viewed_revision_id
-            for segment in segments.values()
+            segment.plan_revision_id != viewed_revision_id for segment in segments.values()
         ):
             # The blocks are the ones the viewed revision lists. One it no
             # longer lists was replaced there, so nothing of the batch is
             # written.
-            segments = plan_blocks.blocks_in_revision(
-                session, viewed_revision_id, segment_ids
-            )
+            segments = plan_blocks.blocks_in_revision(session, viewed_revision_id, segment_ids)
             if len(segments) != len(segment_ids):
                 raise RevisionConflict(SEGMENTS_CHANGED_MESSAGE)
 
@@ -1462,9 +1450,7 @@ class GenerationService(GenerationHistoryReader):
         # an edit copy. An edit copy another item makes still moves every block
         # of the batch, as before.
         pause_only = {
-            str(item["id"])
-            for item in updates
-            if self._pause_only(dict(item["changes"]))
+            str(item["id"]) for item in updates if self._pause_only(dict(item["changes"]))
         }
         if pause_only:
             self._require_active_listing(
@@ -1493,17 +1479,14 @@ class GenerationService(GenerationHistoryReader):
             succeeded = block_successors.own_blocks(session, revision_id, block_ids)
             if not succeeded:
                 continue
-            successors = plan_blocks.blocks_in_revision(
-                session, revision_id, succeeded.values()
-            )
+            successors = plan_blocks.blocks_in_revision(session, revision_id, succeeded.values())
             for old_id, successor_id in succeeded.items():
                 segments[old_id] = successors[successor_id]
         # Whether each revision's plan fitted is read before the write: the
         # edit changes that revision's signature, and only a plan that fitted
         # just before the edit follows the blocks it changed.
         fitted_before = {
-            revision_id: adopted_plan_fits(session, revision_id)
-            for revision_id in by_revision
+            revision_id: adopted_plan_fits(session, revision_id) for revision_id in by_revision
         }
         active_revision_id = next(
             (segments[block_id].plan_revision_id for block_id in sorted(pause_only)), None
@@ -1533,9 +1516,7 @@ class GenerationService(GenerationHistoryReader):
         for item in updates:
             segment = segments[str(item["id"])]
             changes = dict(item["changes"])
-            assembly_changed = assembly_changed or bool(
-                _ASSEMBLY_CHANGE_KEYS.intersection(changes)
-            )
+            assembly_changed = assembly_changed or bool(_ASSEMBLY_CHANGE_KEYS.intersection(changes))
             results.append(
                 self._apply_segment_changes(
                     session,
@@ -1557,9 +1538,7 @@ class GenerationService(GenerationHistoryReader):
         edited_by_revision: dict[str, list[str]] = {}
         for block_id in replaced:
             segment = segments[block_id]
-            edited_by_revision.setdefault(segment.plan_revision_id, []).append(
-                segment.id
-            )
+            edited_by_revision.setdefault(segment.plan_revision_id, []).append(segment.id)
         # Only these blocks have new words; a pause edit moves no sound.
         reworded = {revision: tuple(ids) for revision, ids in edited_by_revision.items()}
         if edited_by_revision:
@@ -1588,9 +1567,15 @@ class GenerationService(GenerationHistoryReader):
     _provenance_source_refs = staticmethod(GenerationTopologyService._provenance_source_refs)
     _speech_plan_ids = staticmethod(GenerationTopologyService._speech_plan_ids)
     _merge_provenance = GenerationTopologyService._merge_provenance
-    _clone_available_takes_batch = staticmethod(GenerationTopologyService._clone_available_takes_batch)
-    _recompute_alignment_groups = staticmethod(GenerationTopologyService._recompute_alignment_groups)
-    _recompute_alignment_group_values = staticmethod(GenerationTopologyService._recompute_alignment_group_values)
+    _clone_available_takes_batch = staticmethod(
+        GenerationTopologyService._clone_available_takes_batch
+    )
+    _recompute_alignment_groups = staticmethod(
+        GenerationTopologyService._recompute_alignment_groups
+    )
+    _recompute_alignment_group_values = staticmethod(
+        GenerationTopologyService._recompute_alignment_group_values
+    )
 
     def revise_topology(
         self,
@@ -1602,7 +1587,6 @@ class GenerationService(GenerationHistoryReader):
             return self.revise_topology_in_session(
                 session, session_id, expected_revision_id, operation
             )
-
 
     def topology_batch(
         self,
@@ -1628,13 +1612,9 @@ class GenerationService(GenerationHistoryReader):
             session, session_id, expected_revision_id, operation, activate=activate
         )
 
-    def select_take(
-        self, segment_id: str, take_id: str, expected_revision: int
-    ) -> dict[str, Any]:
+    def select_take(self, segment_id: str, take_id: str, expected_revision: int) -> dict[str, Any]:
         with self.database.immediate_session() as session:
-            return self.select_take_in_session(
-                session, segment_id, take_id, expected_revision
-            )
+            return self.select_take_in_session(session, segment_id, take_id, expected_revision)
 
     def select_take_in_session(
         self, session: Session, segment_id: str, take_id: str | None, expected_revision: int
@@ -1643,7 +1623,9 @@ class GenerationService(GenerationHistoryReader):
         require_generation_content_write(session, "segment", segment_id)
         segment = plan_blocks.block_by_id(session, segment_id)
         take = session.get(AudioTake, take_id) if take_id else None
-        if segment is None or (take_id is not None and (take is None or take.generation_segment_id != segment_id)):
+        if segment is None or (
+            take_id is not None and (take is None or take.generation_segment_id != segment_id)
+        ):
             raise KeyError(take_id)
         if segment.revision != expected_revision:
             raise RevisionConflict("The generation segment changed in another client.")
@@ -1655,9 +1637,7 @@ class GenerationService(GenerationHistoryReader):
                 revision=segment.revision,
                 ordinal=segment.ordinal,
                 source_segment_ids_json=list(segment.source_segment_ids_json or []),
-                speech_block_provenance_json=dict(
-                    segment.speech_block_provenance_json or {}
-                ),
+                speech_block_provenance_json=dict(segment.speech_block_provenance_json or {}),
                 alignment_group=segment.alignment_group,
                 node_kind=segment.node_kind,
                 paragraph_break_after=segment.paragraph_break_after,
@@ -1682,11 +1662,7 @@ class GenerationService(GenerationHistoryReader):
             item.revision += 1
         segment.revision += 1
         plan_revision = session.get(GenerationPlanRevision, segment.plan_revision_id)
-        plan = (
-            session.get(GenerationPlan, plan_revision.plan_id)
-            if plan_revision
-            else None
-        )
+        plan = session.get(GenerationPlan, plan_revision.plan_id) if plan_revision else None
         if take is None:
             segment.status = "ready"
         else:
@@ -1734,7 +1710,8 @@ class GenerationService(GenerationHistoryReader):
         with self.database.snapshot_session() as session:
             require_current_session_access(session, session_id, ProjectAction.RUN)
             validate_project_speech_preferences(
-                session, session_id,
+                session,
+                session_id,
                 (run_override or {}).get("tts"),
                 (selected_segment_override or {}).get("tts"),
             )
@@ -1748,24 +1725,40 @@ class GenerationService(GenerationHistoryReader):
                 generation_run_id=generation_run_id,
                 operation=operation,
             )
-        requested_segment_ids = list(dict.fromkeys(str(value) for value in (segment_ids or []) if str(value)))
+        requested_segment_ids = list(
+            dict.fromkeys(str(value) for value in (segment_ids or []) if str(value))
+        )
         explicit_segment_ids = list(requested_segment_ids)
         run_override = dict(run_override or {})
         selected_segment_override = _secret_free(deepcopy(selected_segment_override or {}))
         settings_source_run_id = str(settings_source_run_id) if settings_source_run_id else None
-        settings_source_mode = _settings_source_mode(
-            settings_source, settings_source_run_id
-        )
+        settings_source_mode = _settings_source_mode(settings_source, settings_source_run_id)
         if stale_only and missing_only:
             raise ValueError("Stale-only and missing-only generation are mutually exclusive.")
         automatic = stale_only or missing_only
-        if automatic and (requested_segment_ids or generation_run_id or operation != "generate" or selected_segment_override):
+        if automatic and (
+            requested_segment_ids
+            or generation_run_id
+            or operation != "generate"
+            or selected_segment_override
+        ):
             label = "Missing-only" if missing_only else "Stale-only"
-            raise ValueError(f"{label} generation cannot be combined with selected segments, an older run, or alternate segment settings.")
-        if expected_selection_hash and (requested_segment_ids or generation_run_id or operation != "generate" or selected_segment_override):
-            raise ValueError("A selection hash cannot be combined with selected segments, an older run, alternate segment settings, or a non-generate operation.")
+            raise ValueError(
+                f"{label} generation cannot be combined with selected segments, an older run, or alternate segment settings."
+            )
+        if expected_selection_hash and (
+            requested_segment_ids
+            or generation_run_id
+            or operation != "generate"
+            or selected_segment_override
+        ):
+            raise ValueError(
+                "A selection hash cannot be combined with selected segments, an older run, alternate segment settings, or a non-generate operation."
+            )
         if selected_segment_override and not requested_segment_ids:
-            raise ValueError("An alternate segment setting set requires one or more selected segments.")
+            raise ValueError(
+                "An alternate segment setting set requires one or more selected segments."
+            )
         if selected_segment_override:
             selected_tts = selected_segment_override.get("tts")
             if isinstance(selected_tts, dict):
@@ -1787,49 +1780,47 @@ class GenerationService(GenerationHistoryReader):
         settings_source_run = None
         with self.database.session() as session:
             require_current_session_access(session, session_id, ProjectAction.RUN)
-            plan = session.scalar(select(GenerationPlan).where(GenerationPlan.session_id == session_id))
+            plan = session.scalar(
+                select(GenerationPlan).where(GenerationPlan.session_id == session_id)
+            )
             current_id = plan.active_revision_id if plan else None
             current = session.get(GenerationPlanRevision, current_id) if current_id else None
             settings_revision_id = speech_plan_revision_id or current_id
             if requested_segment_ids and not speech_plan_revision_id:
                 listed = plan_blocks.listing_revisions(session, requested_segment_ids)
                 selected_revisions = set(listed.values())
-                if (
-                    len(listed) != len(set(requested_segment_ids))
-                    or len(selected_revisions) != 1
-                ):
+                if len(listed) != len(set(requested_segment_ids)) or len(selected_revisions) != 1:
                     raise ValueError(
                         "Selected generation segments must belong to one available plan revision."
                     )
                 settings_revision_id = next(iter(selected_revisions))
-                selected_revision = session.get(
-                    GenerationPlanRevision, settings_revision_id
-                )
+                selected_revision = session.get(GenerationPlanRevision, settings_revision_id)
                 if (
                     plan is None
                     or selected_revision is None
                     or selected_revision.plan_id != plan.id
                 ):
-                    raise ValueError(
-                        "Selected generation segments do not belong to this session."
-                    )
+                    raise ValueError("Selected generation segments do not belong to this session.")
             if settings_source_run_id:
                 settings_source_run = session.get(GenerationRun, settings_source_run_id)
-                if (
-                    settings_source_run is None
-                    or settings_source_run.session_id != session_id
-                ):
-                    raise ValueError("The selected settings source generation run is not available in this session.")
+                if settings_source_run is None or settings_source_run.session_id != session_id:
+                    raise ValueError(
+                        "The selected settings source generation run is not available in this session."
+                    )
                 if settings_source_run.operation == "rvc":
                     raise ValueError("An RVC run cannot be used as a generation settings source.")
                 source_revision = session.get(
                     GenerationPlanRevision, settings_source_run.plan_revision_id
                 )
                 if plan is None or source_revision is None or source_revision.plan_id != plan.id:
-                    raise ValueError("The selected settings source generation run does not match this session's speech plan.")
+                    raise ValueError(
+                        "The selected settings source generation run does not match this session's speech plan."
+                    )
                 source_snapshot = deepcopy(settings_source_run.settings_snapshot_json or {})
                 if not isinstance(source_snapshot, dict):
-                    raise ValueError("The selected settings source generation run has an invalid settings snapshot.")
+                    raise ValueError(
+                        "The selected settings source generation run has an invalid settings snapshot."
+                    )
                 prepared_source["settings_source_snapshot"] = source_snapshot
                 prepared_source["settings_source_identity"] = {
                     "id": settings_source_run.id,
@@ -1873,13 +1864,10 @@ class GenerationService(GenerationHistoryReader):
                 prepared_source["settings_source_snapshot"] = source_snapshot
                 prepared_source["settings_source_identity"] = source_identity
             reviewed = bool(
-                current
-                and (plan_is_reviewed(session, current) or plan_has_edits(session, current))
+                current and (plan_is_reviewed(session, current) or plan_has_edits(session, current))
             )
             if speech_plan_revision_id and speech_plan_revision_id != current_id:
-                historical_revision = session.get(
-                    GenerationPlanRevision, speech_plan_revision_id
-                )
+                historical_revision = session.get(GenerationPlanRevision, speech_plan_revision_id)
                 if (
                     settings_source_run is None
                     or settings_source_run.plan_revision_id != speech_plan_revision_id
@@ -1888,7 +1876,9 @@ class GenerationService(GenerationHistoryReader):
                     or plan is None
                     or historical_revision.plan_id != plan.id
                 ):
-                    raise RevisionConflict("The selected speech plan changed. Refresh the revision list before generating.")
+                    raise RevisionConflict(
+                        "The selected speech plan changed. Refresh the revision list before generating."
+                    )
         if settings_source_mode in {"run", "matching_run", "legacy_run"}:
             if resolved_snapshot is not None:
                 raise ValueError(
@@ -1905,7 +1895,15 @@ class GenerationService(GenerationHistoryReader):
             resolved_for_new = (snapshot_copy, stable_hash(snapshot_copy))
         else:
             resolved_for_new = self.settings.resolve(session_id, run_override=run_override)
-        if operation == "generate" and not requested_segment_ids and not speech_plan_revision_id and not automatic and not expected_selection_hash and not reviewed and self.plan_refresher is not None:
+        if (
+            operation == "generate"
+            and not requested_segment_ids
+            and not speech_plan_revision_id
+            and not automatic
+            and not expected_selection_hash
+            and not reviewed
+            and self.plan_refresher is not None
+        ):
             self.plan_refresher(session_id, resolved_for_new[0])
             resolved_for_new = (resolved_for_new[0], stable_hash(resolved_for_new[0]))
         reusable_take_ids: dict[str, str] = {}
@@ -1920,13 +1918,17 @@ class GenerationService(GenerationHistoryReader):
 
         with self.database.session() as session:
             require_current_session_access(session, session_id, ProjectAction.RUN)
-            plan = session.scalar(select(GenerationPlan).where(GenerationPlan.session_id == session_id))
+            plan = session.scalar(
+                select(GenerationPlan).where(GenerationPlan.session_id == session_id)
+            )
             bound_revision_id = plan.active_revision_id if plan else None
             if speech_plan_revision_id and speech_plan_revision_id != bound_revision_id:
-                source_run = session.get(GenerationRun, settings_source_run_id) if settings_source_run_id else None
-                historical_revision = session.get(
-                    GenerationPlanRevision, speech_plan_revision_id
+                source_run = (
+                    session.get(GenerationRun, settings_source_run_id)
+                    if settings_source_run_id
+                    else None
                 )
+                historical_revision = session.get(GenerationPlanRevision, speech_plan_revision_id)
                 if (
                     source_run is None
                     or source_run.session_id != session_id
@@ -1937,7 +1939,9 @@ class GenerationService(GenerationHistoryReader):
                     or plan is None
                     or historical_revision.plan_id != plan.id
                 ):
-                    raise RevisionConflict("The selected speech plan changed while generation was being prepared.")
+                    raise RevisionConflict(
+                        "The selected speech plan changed while generation was being prepared."
+                    )
                 bound_revision_id = speech_plan_revision_id
             if automatic or expected_selection_hash:
                 from .generation_selection import compute_selection, resolve_mode
@@ -1949,25 +1953,31 @@ class GenerationService(GenerationHistoryReader):
                     # selection reads, and the freeze session reads the cast
                     # and the voices later still.
                     selection_guard = snapshot_guard(session, session_id, bound_revision_id)
-                selection = compute_selection(session, bound_revision_id, resolved_for_new[0], selection_mode)
+                selection = compute_selection(
+                    session, bound_revision_id, resolved_for_new[0], selection_mode
+                )
                 selection_hash = selection["selection_hash"]
                 selection_state = selection["row_state"]
                 selection_settings_hash = stable_hash(resolved_for_new[0])
                 if expected_selection_hash and expected_selection_hash != selection_hash:
-                    raise RevisionConflict("The speech plan, audio selection, or settings changed. Refresh the preview before generating.")
+                    raise RevisionConflict(
+                        "The speech plan, audio selection, or settings changed. Refresh the preview before generating."
+                    )
                 if automatic:
                     if not selection["generate_segment_ids"]:
-                        raise ValueError(selection["blocked_reason"] or "There are no speech blocks to generate.")
+                        raise ValueError(
+                            selection["blocked_reason"] or "There are no speech blocks to generate."
+                        )
                     requested_segment_ids.extend(selection["generate_segment_ids"])
                     if selection_mode == "stale":
                         reusable_take_ids = dict(selection["preserve_take_ids"])
-                        reusable_take_identities = dict(
-                            selection["preserve_identity_fingerprints"]
-                        )
+                        reusable_take_identities = dict(selection["preserve_identity_fingerprints"])
                     else:
                         preserved_take_ids = dict(selection["preserve_take_ids"])
                 elif selection["total_count"] == 0:
-                    raise ValueError(selection["blocked_reason"] or "There are no speech blocks to generate.")
+                    raise ValueError(
+                        selection["blocked_reason"] or "There are no speech blocks to generate."
+                    )
         prepared = {
             "requested_segment_ids": requested_segment_ids,
             "explicit_segment_ids": explicit_segment_ids,
@@ -2033,32 +2043,45 @@ class GenerationService(GenerationHistoryReader):
                     # else compares the two.
                     raise RevisionConflict(SNAPSHOT_GUARD_CONFLICT)
                 snapshot["speech_plan_revision_id"] = revision_id
+
                 def carrier(current: Session) -> GenerationSpeechPreparation:
                     nonlocal speech_preparation
                     if speech_preparation is None:
                         speech_preparation = GenerationSpeechPreparation(
                             self.database,
-                            self.artifacts.paths if self.artifacts else DataPaths(self.database.path.parent),
-                            _current_owner(current, session_id), revision_id,
-                            operation=operation, selected_override=selected_segment_override or {},
-                            before_io=before_io, reference_identity=audio_cpp_reference_identity,
+                            self.artifacts.paths
+                            if self.artifacts
+                            else DataPaths(self.database.path.parent),
+                            _current_owner(current, session_id),
+                            revision_id,
+                            operation=operation,
+                            selected_override=selected_segment_override or {},
+                            before_io=before_io,
+                            reference_identity=audio_cpp_reference_identity,
                             reference_item_hash=stable_hash,
                             project_settings=lambda unit: self.settings.resolve_in_session(
-                                unit, session_id, ["tts"], _check_host_fields=False,
+                                unit,
+                                session_id,
+                                ["tts"],
+                                _check_host_fields=False,
                             )[0]["tts"],
                         )
                         prepared["_speech_preparation"] = speech_preparation
                     return speech_preparation
 
                 def missing_narrator_selection(
-                    current: Session, selector: dict[str, Any], selected: dict[str, Any],
+                    current: Session,
+                    selector: dict[str, Any],
+                    selected: dict[str, Any],
                 ) -> PreparedSpeechSelection | None:
                     if "audio_cpp_voice_ref" in selected or operation == "rvc":
                         return None
                     return carrier(current).missing_selection(current, selector, selected)
 
                 def missing_audible_selection(
-                    current: Session, selector: dict[str, Any], selected: dict[str, Any],
+                    current: Session,
+                    selector: dict[str, Any],
+                    selected: dict[str, Any],
                 ) -> PreparedSpeechSelection | None:
                     if "audio_cpp_voice_ref" in selected or operation == "rvc":
                         return None
@@ -2066,8 +2089,11 @@ class GenerationService(GenerationHistoryReader):
 
                 carried_cast = None
                 if prepared.get("settings_source_mode") in {"run", "matching_run", "legacy_run"}:
-                    candidate = (snapshot.get("generation_control_snapshot") or {})
-                    if candidate.get("schema_version") == 2 and candidate.get("plan_revision_id") == revision_id:
+                    candidate = snapshot.get("generation_control_snapshot") or {}
+                    if (
+                        candidate.get("schema_version") == 2
+                        and candidate.get("plan_revision_id") == revision_id
+                    ):
                         from .project_segment_speech import has_selected_voice_override
                         from .speech_input_contracts import PROJECT_SPEECH_BINDING_KEY
 
@@ -2077,9 +2103,9 @@ class GenerationService(GenerationHistoryReader):
                             resolutions.extend((entry.get("resolved_bindings") or {}).values())
                         retained = any(PROJECT_SPEECH_BINDING_KEY in item for item in resolutions)
                         retained = retained or any(
-                            PROJECT_SPEECH_BINDING_KEY in (
-                                (entry.get("controls") or {}).get("_base_voice_settings") or {}
-                            ) for entry in entries
+                            PROJECT_SPEECH_BINDING_KEY
+                            in ((entry.get("controls") or {}).get("_base_voice_settings") or {})
+                            for entry in entries
                         )
                         if retained and not has_selected_voice_override(snapshot):
                             carried_cast = candidate
@@ -2105,9 +2131,7 @@ class GenerationService(GenerationHistoryReader):
                 # search back through the history; without a key map there,
                 # every block is parsed.
                 known_boundaries = (
-                    latest_run_boundaries(session, session_id)
-                    if requested_segment_ids
-                    else None
+                    latest_run_boundaries(session, session_id) if requested_segment_ids else None
                 )
                 freeze_speech_snapshot(
                     session,
@@ -2122,14 +2146,18 @@ class GenerationService(GenerationHistoryReader):
                             and speech_plan_revision_id != plan.active_revision_id
                         )
                     ),
-                    allow_without_speaker_plan=(
-                        allow_without_speaker_plan or operation == "rvc"
-                    ),
+                    allow_without_speaker_plan=(allow_without_speaker_plan or operation == "rvc"),
                     segment_ids=requested_segment_ids or None,
-                    cast_segment_ids=(requested_segment_ids or None) if retain_speech_inputs else None,
-                    _missing_audible_selection=(missing_audible_selection if retain_speech_inputs else None),
+                    cast_segment_ids=(requested_segment_ids or None)
+                    if retain_speech_inputs
+                    else None,
+                    _missing_audible_selection=(
+                        missing_audible_selection if retain_speech_inputs else None
+                    ),
                     _carried_cast_snapshot=carried_cast,
-                    _missing_narrator_selection=(missing_narrator_selection if retain_speech_inputs else None),
+                    _missing_narrator_selection=(
+                        missing_narrator_selection if retain_speech_inputs else None
+                    ),
                     _parsed_markup=parsed_markup,
                     _known_boundaries=known_boundaries,
                     _plan_signature=shared_plan_signature,
@@ -2138,9 +2166,13 @@ class GenerationService(GenerationHistoryReader):
                 # resume of it requests the same blocks), and no other reader
                 # of a stored run indexes a block the run did not render.
                 snapshot["generation_audio_identities"] = plan_audio_identities(
-                    session, revision_id, snapshot,
+                    session,
+                    revision_id,
+                    snapshot,
                     segment_ids=requested_segment_ids or None,
-                    _pending_proof=speech_preparation.pending_proof if speech_preparation is not None else None,
+                    _pending_proof=speech_preparation.pending_proof
+                    if speech_preparation is not None
+                    else None,
                     _parsed_markup=parsed_markup,
                 )
                 prepared["frozen_snapshot"] = snapshot
@@ -2151,11 +2183,11 @@ class GenerationService(GenerationHistoryReader):
             prepared["provider_preflight"] = (
                 generation_provider_preflight(
                     self.database, prepared["frozen_snapshot"], session_id=session_id
-                ) if operation != "rvc" else {}
+                )
+                if operation != "rvc"
+                else {}
             )
-            configuration_warning = prepared["provider_preflight"].get(
-                "configuration_warning"
-            )
+            configuration_warning = prepared["provider_preflight"].get("configuration_warning")
             if configuration_warning:
                 raise ValueError(str(configuration_warning))
             return prepared
@@ -2239,13 +2271,13 @@ class GenerationService(GenerationHistoryReader):
         requested = [str(value) for value in (segment_ids or []) if str(value)]
         selected_override = dict(selected_segment_override or {})
         settings_source_run_id = str(settings_source_run_id) if settings_source_run_id else None
-        settings_source_mode = _settings_source_mode(
-            settings_source, settings_source_run_id
-        )
+        settings_source_mode = _settings_source_mode(settings_source, settings_source_run_id)
         if stale_only and missing_only:
             raise ValueError("Stale-only and missing-only generation are mutually exclusive.")
         if requested or generation_run_id or operation != "generate" or selected_override:
-            raise ValueError("Selection preview supports only automatic generate modes, not selected segments, an older run, or alternate segment settings.")
+            raise ValueError(
+                "Selection preview supports only automatic generate modes, not selected segments, an older run, or alternate segment settings."
+            )
         mode = resolve_mode(stale_only=stale_only, missing_only=missing_only)
         if resolved_snapshot is None:
             self.keep_installed_model(
@@ -2268,7 +2300,9 @@ class GenerationService(GenerationHistoryReader):
             validate_project_speech_preferences(
                 session, session_id, run_override.get("tts"), selected_override.get("tts")
             )
-            plan = session.scalar(select(GenerationPlan).where(GenerationPlan.session_id == session_id))
+            plan = session.scalar(
+                select(GenerationPlan).where(GenerationPlan.session_id == session_id)
+            )
             bound_revision_id = plan.active_revision_id if plan else None
             if bound_revision_id is None:
                 raise ValueError("Create generation segments before starting audio generation.")
@@ -2277,14 +2311,18 @@ class GenerationService(GenerationHistoryReader):
             if settings_source_run_id:
                 settings_source_run = session.get(GenerationRun, settings_source_run_id)
                 if settings_source_run is None or settings_source_run.session_id != session_id:
-                    raise ValueError("The selected settings source generation run is not available in this session.")
+                    raise ValueError(
+                        "The selected settings source generation run is not available in this session."
+                    )
                 if settings_source_run.operation == "rvc":
                     raise ValueError("An RVC run cannot be used as a generation settings source.")
                 source_revision = session.get(
                     GenerationPlanRevision, settings_source_run.plan_revision_id
                 )
                 if source_revision is None or source_revision.plan_id != plan.id:
-                    raise ValueError("The selected settings source generation run does not match this session's speech plan.")
+                    raise ValueError(
+                        "The selected settings source generation run does not match this session's speech plan."
+                    )
                 if settings_source_mode == "run" and (
                     settings_source_run.plan_revision_id != bound_revision_id
                     and settings_source_run.plan_revision_id
@@ -2296,25 +2334,25 @@ class GenerationService(GenerationHistoryReader):
                     )
                 source_snapshot = deepcopy(settings_source_run.settings_snapshot_json or {})
                 if not isinstance(source_snapshot, dict):
-                    raise ValueError("The selected settings source generation run has an invalid settings snapshot.")
+                    raise ValueError(
+                        "The selected settings source generation run has an invalid settings snapshot."
+                    )
                 prepared_source["settings_source_snapshot"] = source_snapshot
             if speech_plan_revision_id and speech_plan_revision_id != bound_revision_id:
-                historical_revision = session.get(
-                    GenerationPlanRevision, speech_plan_revision_id
-                )
+                historical_revision = session.get(GenerationPlanRevision, speech_plan_revision_id)
                 if (
                     settings_source_run is None
                     or settings_source_run.plan_revision_id != speech_plan_revision_id
                     or historical_revision is None
                     or historical_revision.plan_id != plan.id
                 ):
-                    raise RevisionConflict("The selected speech plan changed. Refresh the revision list before generating.")
+                    raise RevisionConflict(
+                        "The selected speech plan changed. Refresh the revision list before generating."
+                    )
                 bound_revision_id = speech_plan_revision_id
             if settings_source_mode == "matching_run":
                 settings_source_run, source_snapshot, source_identity = (
-                    _resolve_matching_settings_run(
-                        session, session_id, bound_revision_id
-                    )
+                    _resolve_matching_settings_run(session, session_id, bound_revision_id)
                 )
                 prepared_source["settings_source_snapshot"] = source_snapshot
                 prepared_source["settings_source_identity"] = source_identity
@@ -2341,9 +2379,7 @@ class GenerationService(GenerationHistoryReader):
                     session,
                     session_id,
                     {
-                        "settings_source_snapshot": prepared_source[
-                            "settings_source_snapshot"
-                        ],
+                        "settings_source_snapshot": prepared_source["settings_source_snapshot"],
                         "run_override": run_override,
                     },
                 )
@@ -2397,25 +2433,32 @@ class GenerationService(GenerationHistoryReader):
         settings_source_mode = prepared.get("settings_source_mode") or _settings_source_mode(
             prepared.get("settings_source_selector"), settings_source_run_id
         )
-        plan = session.scalar(
-            select(GenerationPlan).where(GenerationPlan.session_id == session_id)
-        )
+        plan = session.scalar(select(GenerationPlan).where(GenerationPlan.session_id == session_id))
         if plan is None or not plan.active_revision_id:
-            raise ValueError(
-                "Create generation segments before starting audio generation."
-            )
+            raise ValueError("Create generation segments before starting audio generation.")
         settings_source_run = None
         if settings_source_run_id:
             settings_source_run = session.get(GenerationRun, settings_source_run_id)
             expected_identity = prepared.get("settings_source_identity")
             if settings_source_run is None:
                 if expected_identity is not None:
-                    raise RevisionConflict("The settings source generation run changed while generation was being prepared.")
-                raise ValueError("The selected settings source generation run is not available in this session.")
-            if settings_source_run.session_id != session_id or settings_source_run.operation == "rvc":
+                    raise RevisionConflict(
+                        "The settings source generation run changed while generation was being prepared."
+                    )
+                raise ValueError(
+                    "The selected settings source generation run is not available in this session."
+                )
+            if (
+                settings_source_run.session_id != session_id
+                or settings_source_run.operation == "rvc"
+            ):
                 if expected_identity is not None:
-                    raise RevisionConflict("The settings source generation run changed while generation was being prepared.")
-                raise ValueError("The selected settings source generation run is not available for synthesis in this session.")
+                    raise RevisionConflict(
+                        "The settings source generation run changed while generation was being prepared."
+                    )
+                raise ValueError(
+                    "The selected settings source generation run is not available for synthesis in this session."
+                )
             source_revision = session.get(
                 GenerationPlanRevision, settings_source_run.plan_revision_id
             )
@@ -2426,8 +2469,12 @@ class GenerationService(GenerationHistoryReader):
                 or not isinstance(source_snapshot, dict)
             ):
                 if expected_identity is not None:
-                    raise RevisionConflict("The settings source generation run changed while generation was being prepared.")
-                raise ValueError("The selected settings source generation run does not match this session's speech plan.")
+                    raise RevisionConflict(
+                        "The settings source generation run changed while generation was being prepared."
+                    )
+                raise ValueError(
+                    "The selected settings source generation run does not match this session's speech plan."
+                )
             source_identity = {
                 "id": settings_source_run.id,
                 "session_id": settings_source_run.session_id,
@@ -2438,16 +2485,16 @@ class GenerationService(GenerationHistoryReader):
                 "settings_snapshot_hash": stable_hash(source_snapshot),
             }
             if expected_identity is not None and source_identity != expected_identity:
-                raise RevisionConflict("The settings source generation run changed while generation was being prepared.")
+                raise RevisionConflict(
+                    "The settings source generation run changed while generation was being prepared."
+                )
             prepared["settings_source_identity"] = source_identity
             prepared["settings_source_snapshot"] = source_snapshot
         plan_revision_id = plan.active_revision_id
         bound_revision_id = prepared.get("speech_plan_revision_id")
         if bound_revision_id and bound_revision_id != plan.active_revision_id:
             explicit_revision_id = prepared.get("explicit_speech_plan_revision_id")
-            explicitly_selected_ids = prepared.get(
-                "explicit_segment_ids", requested_segment_ids
-            )
+            explicitly_selected_ids = prepared.get("explicit_segment_ids", requested_segment_ids)
             if (
                 explicit_revision_id != bound_revision_id
                 or settings_source_run is None
@@ -2460,23 +2507,21 @@ class GenerationService(GenerationHistoryReader):
             unique_requested_ids = set(requested_segment_ids)
             listed = plan_blocks.listing_revisions(session, requested_segment_ids)
             requested_revisions = set(listed.values())
-            if (
-                len(listed) != len(unique_requested_ids)
-                or len(requested_revisions) != 1
-            ):
+            if len(listed) != len(unique_requested_ids) or len(requested_revisions) != 1:
                 raise ValueError(
                     "Selected generation segments must belong to one available plan revision."
                 )
             requested_revision_id = next(iter(requested_revisions))
-            requested_revision = session.get(
-                GenerationPlanRevision, requested_revision_id
-            )
+            requested_revision = session.get(GenerationPlanRevision, requested_revision_id)
             if requested_revision is None or requested_revision.plan_id != plan.id:
-                raise ValueError(
-                    "Selected generation segments do not belong to this session."
+                raise ValueError("Selected generation segments do not belong to this session.")
+            if (
+                prepared.get("explicit_speech_plan_revision_id")
+                and requested_revision_id != bound_revision_id
+            ):
+                raise RevisionConflict(
+                    "Selected segments do not belong to the selected speech-plan revision."
                 )
-            if prepared.get("explicit_speech_plan_revision_id") and requested_revision_id != bound_revision_id:
-                raise RevisionConflict("Selected segments do not belong to the selected speech-plan revision.")
             plan_revision_id = requested_revision_id
         source_run = None
         if requested_segment_ids and generation_run_id:
@@ -2491,9 +2536,7 @@ class GenerationService(GenerationHistoryReader):
                     "The selected source generation run does not match these segments."
                 )
             if source_run.output_generation_run_id:
-                output_run = session.get(
-                    GenerationRun, source_run.output_generation_run_id
-                )
+                output_run = session.get(GenerationRun, source_run.output_generation_run_id)
                 if (
                     output_run is None
                     or output_run.session_id != session_id
@@ -2504,7 +2547,12 @@ class GenerationService(GenerationHistoryReader):
                         "The selected output generation run does not match this session and plan."
                     )
                 source_run = output_run
-        elif requested_segment_ids and operation != "rvc" and not prepared.get("stale_only") and not prepared.get("missing_only"):
+        elif (
+            requested_segment_ids
+            and operation != "rvc"
+            and not prepared.get("stale_only")
+            and not prepared.get("missing_only")
+        ):
             source_run = session.scalar(
                 select(GenerationRun)
                 .where(
@@ -2623,20 +2671,21 @@ class GenerationService(GenerationHistoryReader):
                     snapshot.get("tts"), selected_tts
                 )
             snapshot = merge_over(snapshot, selected_segment_override)
-            snapshot["selected_segment_override"] = deepcopy(
-                selected_segment_override
-            )
+            snapshot["selected_segment_override"] = deepcopy(selected_segment_override)
         return snapshot
 
-    def require_live_inline_job_lease(
-        self, session: Session, session_id: str, job_id: str
-    ) -> None:
+    def require_live_inline_job_lease(self, session: Session, session_id: str, job_id: str) -> None:
         """Expose the inline-parent fence to a caller's own writer unit."""
         _require_live_inline_job_lease(session, session_id, job_id)
 
     def start_in_session(
-        self, session: Session, session_id: str, *, prepared: dict[str, Any],
-        include_history: bool = True, existing_job_id: str | None = None,
+        self,
+        session: Session,
+        session_id: str,
+        *,
+        prepared: dict[str, Any],
+        include_history: bool = True,
+        existing_job_id: str | None = None,
     ) -> dict[str, Any]:
         """Create the durable run and its queued job in one caller transaction.
 
@@ -2655,9 +2704,11 @@ class GenerationService(GenerationHistoryReader):
         snapshot = self._start_snapshot(prepared, source_run)
         from .generation_start_preparation import SNAPSHOT_GUARD_CONFLICT, snapshot_guard
 
-        if ((source_run.id if source_run else None) != prepared["snapshot_source_run_id"]
-                or stable_hash(snapshot) != prepared["snapshot_input_hash"]
-                or snapshot_guard(session, session_id, plan_revision_id) != prepared["snapshot_guard"]):
+        if (
+            (source_run.id if source_run else None) != prepared["snapshot_source_run_id"]
+            or stable_hash(snapshot) != prepared["snapshot_input_hash"]
+            or snapshot_guard(session, session_id, plan_revision_id) != prepared["snapshot_guard"]
+        ):
             raise RevisionConflict(SNAPSHOT_GUARD_CONFLICT)
         if prepared.get("speaker_plan_waiver"):
             # Only a start that creates a run stores the choice: a preview or a
@@ -2683,11 +2734,20 @@ class GenerationService(GenerationHistoryReader):
                     session, session_id, run_override=dict(prepared["run_override"])
                 )
             if stable_hash(fresh_resolved) != prepared["selection_settings_hash"]:
-                raise RevisionConflict("The speech plan, audio selection, or settings changed while generation was being prepared. Refresh and try again.")
+                raise RevisionConflict(
+                    "The speech plan, audio selection, or settings changed while generation was being prepared. Refresh and try again."
+                )
             if collect_row_state(session, plan_revision_id) != prepared["selection_state"]:
-                raise RevisionConflict("The speech plan, audio selection, or settings changed while generation was being prepared. Refresh and try again.")
-            if prepared.get("expected_selection_hash") and prepared["expected_selection_hash"] != prepared["selection_hash"]:
-                raise RevisionConflict("The speech plan, audio selection, or settings changed since the preview. Refresh the preview before generating.")
+                raise RevisionConflict(
+                    "The speech plan, audio selection, or settings changed while generation was being prepared. Refresh and try again."
+                )
+            if (
+                prepared.get("expected_selection_hash")
+                and prepared["expected_selection_hash"] != prepared["selection_hash"]
+            ):
+                raise RevisionConflict(
+                    "The speech plan, audio selection, or settings changed since the preview. Refresh the preview before generating."
+                )
         snapshot = deepcopy(prepared["frozen_snapshot"])
         from .generation_speech_preparation import GenerationSpeechPreparation
 
@@ -2716,7 +2776,9 @@ class GenerationService(GenerationHistoryReader):
         )
 
         inherit_edit_copy_audio(session, plan_revision_id)
-        snapshot["generation_selection_guards"] = capture_selection_guards(session, plan_revision_id)
+        snapshot["generation_selection_guards"] = capture_selection_guards(
+            session, plan_revision_id
+        )
         snapshot["generation_request_segment_ids"] = list(requested_segment_ids)
         # Recorded once, when the run is created, whether it renders the whole
         # plan or only some of it: named blocks, or an automatic selection
@@ -2739,9 +2801,8 @@ class GenerationService(GenerationHistoryReader):
             snapshot["generation_selection_scope"] = "completion" if completes else "blocks"
             if completes:
                 snapshot["completes_generation_run_id"] = completes
-        elif (
-            prepared.get("explicit_segment_ids")
-            or (prepared.get("stale_only") and prepared.get("reusable_take_ids"))
+        elif prepared.get("explicit_segment_ids") or (
+            prepared.get("stale_only") and prepared.get("reusable_take_ids")
         ):
             snapshot["generation_selection_scope"] = "blocks"
         else:
@@ -2847,14 +2908,10 @@ class GenerationService(GenerationHistoryReader):
         result["settings_source_diff"] = dict(prepared.get("settings_source_diff") or {})
         return result
 
-    def request_timing_repair(
-        self, run_id: str, *, preview: bool = False
-    ) -> dict[str, Any]:
+    def request_timing_repair(self, run_id: str, *, preview: bool = False) -> dict[str, Any]:
         """Queue or preview a timing-only pass for a completed voiceover."""
         with self.database.immediate_session() as session:
-            return self.request_timing_repair_in_session(
-                session, run_id, preview=preview
-            )
+            return self.request_timing_repair_in_session(session, run_id, preview=preview)
 
     def request_timing_repair_in_session(
         self, session: Session, run_id: str, *, preview: bool = False
@@ -2866,9 +2923,7 @@ class GenerationService(GenerationHistoryReader):
         )
         from .settings_policy import repair_thresholds
 
-        require_generation_resource_access(
-            session, "run", run_id, ProjectAction.RUN
-        )
+        require_generation_resource_access(session, "run", run_id, ProjectAction.RUN)
         run = session.get(GenerationRun, run_id)
         if run is None:
             raise KeyError(run_id)
@@ -2904,7 +2959,9 @@ class GenerationService(GenerationHistoryReader):
                     "Timing repair requires a completed voiceover on its active speech plan."
                 )
         elif (
-            plan is None or source is None or source.workflow_kind != "voiceover"
+            plan is None
+            or source is None
+            or source.workflow_kind != "voiceover"
             or run.status != "completed"
             or plan.active_revision_id != run.plan_revision_id
             or run.audio_version_json is not None
@@ -2914,8 +2971,7 @@ class GenerationService(GenerationHistoryReader):
             )
         snapshot = dict(run.settings_snapshot_json or {})
         if continuation is None and (
-            snapshot.get(EARLY_REPAIR_MARKER_KEY)
-            or snapshot.get(REGROUP_MARKER_KEY)
+            snapshot.get(EARLY_REPAIR_MARKER_KEY) or snapshot.get(REGROUP_MARKER_KEY)
         ):
             # The optional second pass is intentionally single-pass. A staged
             # child must not start another automatic repair/regroup cycle.
@@ -2957,9 +3013,7 @@ class GenerationService(GenerationHistoryReader):
             # Measuring 480 blocks costs about a minute of placement work, so
             # the preview is a CPU-only job rather than an HTTP response.
             if self.artifacts is None:
-                raise ValueError(
-                    "Timing repair preview requires managed audio access."
-                )
+                raise ValueError("Timing repair preview requires managed audio access.")
             for previous in session.scalars(
                 select(Job)
                 .where(
@@ -3033,14 +3087,8 @@ class GenerationService(GenerationHistoryReader):
                 # Reusing it would promise work it will never run, while
                 # enqueueing now would race its worker. Start a fresh attempt
                 # only after the cancellation becomes terminal.
-                raise ValueError(
-                    "A timing repair for this generation is still stopping."
-                )
-            result = (
-                previous.result_json
-                if isinstance(previous.result_json, dict)
-                else {}
-            )
+                raise ValueError("A timing repair for this generation is still stopping.")
+            result = previous.result_json if isinstance(previous.result_json, dict) else {}
             if previous.status == "succeeded" and not (
                 int(result.get("repair_checked_blocks") or 0) > 0
                 or int(result.get("repaired_blocks") or 0) > 0
@@ -3049,15 +3097,11 @@ class GenerationService(GenerationHistoryReader):
                 # skip, not proof that this run has nothing to repair.
                 continue
             rejections = result.get("repair_rejection_reasons")
-            rejection_keys = (
-                set(rejections) if isinstance(rejections, dict) else set()
-            )
+            rejection_keys = set(rejections) if isinstance(rejections, dict) else set()
             if previous.status == "succeeded" and (
                 result.get("repair_completed") is False
                 or bool(result.get("repair_inspection_failed"))
-                or bool(
-                    rejection_keys & {"timing_inspection_failed", "generation_stopped"}
-                )
+                or bool(rejection_keys & {"timing_inspection_failed", "generation_stopped"})
             ):
                 # A stop or a failed timing inspection can leave some blocks
                 # checked without proving the rest are unaffected, so this
@@ -3111,17 +3155,13 @@ class GenerationService(GenerationHistoryReader):
         without touching another session or an unrelated root.
         """
         snapshot = (
-            run.settings_snapshot_json
-            if isinstance(run.settings_snapshot_json, dict)
-            else {}
+            run.settings_snapshot_json if isinstance(run.settings_snapshot_json, dict) else {}
         )
         from .repair_continuation import on_active_chain
 
         parent = snapshot.get(EARLY_REPAIR_MARKER_KEY)
         root_id = parent if isinstance(parent, str) and parent else run.id
-        if run.id != root_id and (
-            run.job_id is None or run.source_generation_run_id is None
-        ):
+        if run.id != root_id and (run.job_id is None or run.source_generation_run_id is None):
             return None
         root = run if run.id == root_id else session.get(GenerationRun, root_id)
         if root is None or root.session_id != run.session_id:
@@ -3134,11 +3174,7 @@ class GenerationService(GenerationHistoryReader):
         root_job = session.get(Job, root.job_id) if root.job_id else None
         newer_generation_job = None
         if root_job is not None and root_job.kind == "generation.run":
-            root_payload = (
-                root_job.payload_json
-                if isinstance(root_job.payload_json, dict)
-                else {}
-            )
+            root_payload = root_job.payload_json if isinstance(root_job.payload_json, dict) else {}
             if str(root_payload.get("generation_run_id") or "") == str(root.id):
                 newer_generation_job = root_job
         candidates = session.scalars(
@@ -3167,10 +3203,7 @@ class GenerationService(GenerationHistoryReader):
             if (
                 run.id != root_id
                 and run.job_id != job.id
-                and (
-                    run.status != "completed"
-                    or not on_active_chain(session, root, run.id)
-                )
+                and (run.status != "completed" or not on_active_chain(session, root, run.id))
             ):
                 # A continuation drives the pass through the completed
                 # children its earlier part accepted; those name this pass
@@ -3198,9 +3231,7 @@ class GenerationService(GenerationHistoryReader):
         if run.status != "completed":
             return None
         snapshot = (
-            run.settings_snapshot_json
-            if isinstance(run.settings_snapshot_json, dict)
-            else {}
+            run.settings_snapshot_json if isinstance(run.settings_snapshot_json, dict) else {}
         )
         root_id = snapshot.get(EARLY_REPAIR_MARKER_KEY)
         if not isinstance(root_id, str) or not root_id or root_id == run.id:
@@ -3220,9 +3251,7 @@ class GenerationService(GenerationHistoryReader):
 
     def request_pause(self, run_id: str) -> dict[str, Any]:
         with self.database.immediate_session() as session:
-            require_generation_resource_access(
-                session, "run", run_id, ProjectAction.CANCEL_ANY
-            )
+            require_generation_resource_access(session, "run", run_id, ProjectAction.CANCEL_ANY)
             run = session.get(GenerationRun, run_id)
             if run is None:
                 raise KeyError(run_id)
@@ -3272,9 +3301,7 @@ class GenerationService(GenerationHistoryReader):
 
     def cancel_in_session(self, session: Session, run_id: str) -> dict[str, Any]:
         """Request cancellation inside a caller's existing write transaction."""
-        require_generation_resource_access(
-            session, "run", run_id, ProjectAction.CANCEL_ANY
-        )
+        require_generation_resource_access(session, "run", run_id, ProjectAction.CANCEL_ANY)
         run = session.get(GenerationRun, run_id)
         if run is None:
             raise KeyError(run_id)
@@ -3284,11 +3311,7 @@ class GenerationService(GenerationHistoryReader):
             # Canceling the optional pass must not cancel the completed
             # generation it was derived from. A staged child can still show
             # its own immediate stop; the finished root stays completed.
-            if (
-                run.id != root.id
-                and run.job_id == job.id
-                and run.status != "completed"
-            ):
+            if run.id != root.id and run.job_id == job.id and run.status != "completed":
                 # Only an unfinished child this job staged is stopped; a
                 # completed child, accepted by this part or an earlier one,
                 # keeps its audio and its status, so the pass stays
@@ -3296,11 +3319,7 @@ class GenerationService(GenerationHistoryReader):
                 run.cancel_requested = True
                 run.status = "cancel_requested"
                 run.updated_at = utcnow()
-            if (
-                root.status != "completed"
-                or root.pause_requested
-                or root.cancel_requested
-            ):
+            if root.status != "completed" or root.pause_requested or root.cancel_requested:
                 # The completed source run's audio is always retained. Only
                 # its optional post-run repair is being canceled.
                 root.pause_requested = False
@@ -3325,16 +3344,12 @@ class GenerationService(GenerationHistoryReader):
             return {"id": run.id, "job_id": run.job_id, "status": run.status}
         job_id = run.job_id
         job = session.get(Job, job_id) if job_id else None
-        if run.status == "paused" and (
-            job is None or job.status not in ACTIVE_JOB_STATUSES
-        ):
+        if run.status == "paused" and (job is None or job.status not in ACTIVE_JOB_STATUSES):
             # The job that paused the run has finished, and the queue would
             # read its success as that of the run. Only a pause of the optional
             # pass after the last block left the voiceover whole.
             run.status = (
-                "completed"
-                if job is not None and _job_voiced_every_block(job)
-                else "canceled"
+                "completed" if job is not None and _job_voiced_every_block(job) else "canceled"
             )
             run.pause_requested = False
             run.cancel_requested = False
@@ -3346,8 +3361,7 @@ class GenerationService(GenerationHistoryReader):
         run.status = "cancel_requested"
         run.updated_at = utcnow()
         if job is not None and (
-            job.session_id != run.session_id
-            or job.kind == "generation.repair-existing"
+            job.session_id != run.session_id or job.kind == "generation.repair-existing"
         ):
             # A stale or crafted link cannot authorize touching another
             # session's job or a repair job whose same-root ownership was
@@ -3366,9 +3380,7 @@ class GenerationService(GenerationHistoryReader):
         """The usable takes on blocks that a revision newer than their run's lists."""
 
         usable = [
-            take
-            for take in takes
-            if take.status in ("completed", "stale") and take.artifact_id
+            take for take in takes if take.status in ("completed", "stale") and take.artifact_id
         ]
         if not usable:
             return set()
@@ -3379,11 +3391,8 @@ class GenerationService(GenerationHistoryReader):
                     GenerationPlanRevision,
                     GenerationPlanRevision.id == GenerationRun.plan_revision_id,
                 )
-                .where(
-                    GenerationRun.id.in_({take.generation_run_id for take in usable})
-                )
-            )
-            .all()
+                .where(GenerationRun.id.in_({take.generation_run_id for take in usable}))
+            ).all()
         )
         newest = plan_blocks.newest_listing_numbers(
             session, {take.generation_segment_id for take in usable}
@@ -3392,8 +3401,7 @@ class GenerationService(GenerationHistoryReader):
             take.id
             for take in usable
             if take.generation_run_id in run_numbers
-            and newest.get(take.generation_segment_id, -1)
-            > run_numbers[take.generation_run_id]
+            and newest.get(take.generation_segment_id, -1) > run_numbers[take.generation_run_id]
         }
 
     @staticmethod
@@ -3423,9 +3431,7 @@ class GenerationService(GenerationHistoryReader):
         """Refuse while queued or running work names these runs or their audio."""
 
         names = {*run_ids, *(assembly.id for assembly in assemblies)}
-        assembly_job_ids = {
-            assembly.job_id for assembly in assemblies if assembly.job_id
-        }
+        assembly_job_ids = {assembly.job_id for assembly in assemblies if assembly.job_id}
         for job in session.scalars(
             select(Job).where(
                 Job.session_id == session_id,
@@ -3555,15 +3561,11 @@ class GenerationService(GenerationHistoryReader):
             for take in takes:
                 if take.id in carried:
                     take.generation_run_id = None
-            carried_artifact_ids = {
-                take.artifact_id for take in takes if take.id in carried
-            }
+            carried_artifact_ids = {take.artifact_id for take in takes if take.id in carried}
             takes = [take for take in takes if take.id not in carried]
             assemblies = list(
                 session.scalars(
-                    select(OutputAssembly).where(
-                        OutputAssembly.generation_run_id.in_(run_ids)
-                    )
+                    select(OutputAssembly).where(OutputAssembly.generation_run_id.in_(run_ids))
                 ).all()
             )
             self._require_no_work_on_runs(session, run.session_id, run_ids, assemblies)
@@ -3572,9 +3574,7 @@ class GenerationService(GenerationHistoryReader):
                 take.generation_segment_id for take in takes if take.is_active
             }
             artifact_ids = {take.artifact_id for take in takes if take.artifact_id}
-            artifact_ids.update(
-                item.artifact_id for item in assemblies if item.artifact_id
-            )
+            artifact_ids.update(item.artifact_id for item in assemblies if item.artifact_id)
             artifact_ids.difference_update(carried_artifact_ids)
             # Repair versions clone takes and share their audio artifacts. A
             # later independent run may still use one of those same files.
@@ -3596,11 +3596,7 @@ class GenerationService(GenerationHistoryReader):
                 artifact_ids.difference_update(shared_take_artifacts)
                 artifact_ids.difference_update(shared_assembly_artifacts)
             artifacts = (
-                list(
-                    session.scalars(
-                        select(Artifact).where(Artifact.id.in_(artifact_ids))
-                    ).all()
-                )
+                list(session.scalars(select(Artifact).where(Artifact.id.in_(artifact_ids))).all())
                 if artifact_ids
                 else []
             )
@@ -3627,15 +3623,18 @@ class GenerationService(GenerationHistoryReader):
             for artifact in artifacts:
                 session.delete(artifact)
             child_job_ids = {
-                child.job_id for child in grouped_children
+                child.job_id
+                for child in grouped_children
                 if child.job_id and child.job_id != run.job_id
             }
             for job_id in child_job_ids:
                 outside_group = session.scalar(
-                    select(GenerationRun.id).where(
+                    select(GenerationRun.id)
+                    .where(
                         GenerationRun.job_id == job_id,
                         GenerationRun.id.not_in(run_ids),
-                    ).limit(1)
+                    )
+                    .limit(1)
                 )
                 child_job = session.get(Job, job_id)
                 if outside_group is None and child_job is not None:
@@ -3681,13 +3680,18 @@ class GenerationService(GenerationHistoryReader):
             run = session.get(GenerationRun, generation_run_id) if generation_run_id else None
             if generation_run_id and (run is None or run.session_id != session_id):
                 raise KeyError(generation_run_id)
-            selection, rows = audio_version_assembly_selection(session, session_id, run, audio_version_side)
+            selection, rows = audio_version_assembly_selection(
+                session, session_id, run, audio_version_side
+            )
         if selection is not None:
             from pandrator.runtime import DataPaths
+
             paths = self.artifacts.paths if self.artifacts else DataPaths(self.database.path.parent)
             for segment, _take, artifact in rows:
                 if not paths.managed_path(artifact.relative_path).is_file():
-                    raise ValueError(f"Audio take file is missing for segment {segment.ordinal + 1}.")
+                    raise ValueError(
+                        f"Audio take file is missing for segment {segment.ordinal + 1}."
+                    )
         if resolved_snapshot is not None:
             if run_override:
                 raise ValueError(
@@ -3703,16 +3707,18 @@ class GenerationService(GenerationHistoryReader):
         include_sounds = (snapshot.get("output") or {}).get("include_sounds", True)
         snapshot = output_assembly_settings_snapshot(snapshot, session_name=session_name)
         settings_hash = stable_hash(snapshot)
-        output_format = str(
-            (snapshot.get("output") or {}).get("format") or "wav"
-        ).lower()
+        output_format = str((snapshot.get("output") or {}).get("format") or "wav").lower()
         from .audio_assembly import OUTPUT_FORMATS
 
         if output_format not in OUTPUT_FORMATS:
             raise ValueError(f"Unsupported audio output format: {output_format}")
-        result = {"snapshot": snapshot, "settings_hash": settings_hash,
-                "include_sounds": include_sounds,
-                "audio_version_side": audio_version_side, "audio_version_selection": selection}
+        result = {
+            "snapshot": snapshot,
+            "settings_hash": settings_hash,
+            "include_sounds": include_sounds,
+            "audio_version_side": audio_version_side,
+            "audio_version_selection": selection,
+        }
         if source_translation_lineage is not None:
             result["source_translation_lineage"] = {
                 "artifact_id": str(source_translation_lineage[0]),
@@ -3731,8 +3737,10 @@ class GenerationService(GenerationHistoryReader):
         run_override: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         prepared = self.prepare_assembly(
-            session_id, generation_run_id=generation_run_id,
-            audio_version_side=audio_version_side, run_override=run_override,
+            session_id,
+            generation_run_id=generation_run_id,
+            audio_version_side=audio_version_side,
+            run_override=run_override,
         )
         with self.database.immediate_session() as session:
             return self.create_assembly_in_session(
@@ -3765,46 +3773,53 @@ class GenerationService(GenerationHistoryReader):
         settings_hash = str(prepared["settings_hash"])
         if session.get(SessionRecord, session_id) is None:
             raise KeyError(session_id)
-        run = (
-            session.get(GenerationRun, generation_run_id) if generation_run_id else None
-        )
+        run = session.get(GenerationRun, generation_run_id) if generation_run_id else None
         if generation_run_id and (run is None or run.session_id != session_id):
             raise KeyError(generation_run_id)
         from .generation_audio_version_assembly import (
             audio_version_assembly_selection,
             revalidate_audio_version_assembly,
         )
+
         side = prepared.get("audio_version_side", "after")
         frozen_selection = prepared.get("audio_version_selection")
         if frozen_selection is not None:
             revalidate_audio_version_assembly(session, session_id, run, frozen_selection)
             if side != frozen_selection.get("audio_version_side"):
-                raise RevisionConflict("The requested audio version side changed after preparation.")
+                raise RevisionConflict(
+                    "The requested audio version side changed after preparation."
+                )
         else:
             selection, _rows = audio_version_assembly_selection(session, session_id, run, side)
             if selection is not None:
-                raise RevisionConflict("Prepare the selected recast audio version before assembling it.")
+                raise RevisionConflict(
+                    "Prepare the selected recast audio version before assembling it."
+                )
             if run is not None and run.status != "completed":
                 raise ValueError("Only a completed generation run can be assembled.")
-        plan = session.scalar(
-            select(GenerationPlan).where(GenerationPlan.session_id == session_id)
-        )
+        plan = session.scalar(select(GenerationPlan).where(GenerationPlan.session_id == session_id))
         plan_revision_id = (
             run.plan_revision_id if run else plan.active_revision_id if plan else None
         )
         if not plan_revision_id:
             raise ValueError("Create generation segments before assembling audio.")
         from .speech_boundaries import freeze_current_boundaries, resolve_run_boundaries
+
         if run:
             # The run's boundary facts with the current pause settings. A block
             # a run started before 0.16 did not freeze is read from its markup.
             snapshot["speech_boundaries"] = resolve_run_boundaries(
-                session, plan_revision_id, run.settings_snapshot_json or {},
-                snapshot.get("audio") or {}, run_id=run.id,
+                session,
+                plan_revision_id,
+                run.settings_snapshot_json or {},
+                snapshot.get("audio") or {},
+                run_id=run.id,
             )
         else:
             snapshot["speech_boundaries"] = freeze_current_boundaries(
-                session, plan_revision_id, snapshot.get("audio") or {},
+                session,
+                plan_revision_id,
+                snapshot.get("audio") or {},
                 # With the connection and provider defaults, as the playlist reads it.
                 self.settings.resolve_in_session(session, session_id, ["tts"])[0]["tts"],
             )
@@ -3857,13 +3872,8 @@ class GenerationService(GenerationHistoryReader):
                 .where(OutputAssembly.session_id == session_id)
                 .order_by(OutputAssembly.created_at.desc())
             )
-            job = (
-                session.get(Job, record.job_id)
-                if record is not None and record.job_id
-                else None
-            )
+            job = session.get(Job, record.job_id) if record is not None and record.job_id else None
             return self._assembly_payload(record, job) if record is not None else None
-
 
 
 _ARTIFACT_READ_CHUNK = 500
@@ -3952,18 +3962,24 @@ def _list_preserved_takes(
             (take for take in row_state["actives"].get(segment_id, ()) if take["id"] == take_id),
             None,
         )
-        artifact = artifacts.get(source.artifact_id) if source is not None and source.artifact_id else None
-        if (source is None or active is None or artifact is None
-                or source.segment_status != "completed"
-                or source.generation_segment_id != segment_id
-                or source.status != "completed" or not source.is_active
-                or source.artifact_id != active["artifact_id"]
-                or artifact["state"] == "deleted"):
+        artifact = (
+            artifacts.get(source.artifact_id) if source is not None and source.artifact_id else None
+        )
+        if (
+            source is None
+            or active is None
+            or artifact is None
+            or source.segment_status != "completed"
+            or source.generation_segment_id != segment_id
+            or source.status != "completed"
+            or not source.is_active
+            or source.artifact_id != active["artifact_id"]
+            or artifact["state"] == "deleted"
+        ):
             raise RevisionConflict(conflict)
         if not missing_only and (
             segment_id not in judged
-            or judged[segment_id]
-            != stored_identity_fingerprint(metadata.get(source.artifact_id))
+            or judged[segment_id] != stored_identity_fingerprint(metadata.get(source.artifact_id))
         ):
             raise RevisionConflict(conflict)
         listed.append({"run_id": run_id, "block_id": segment_id, "take_id": take_id})

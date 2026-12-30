@@ -714,7 +714,8 @@ def test_what_a_first_recording_needs_is_open_for_this_project_alone(case: Case,
             select(SessionRecord.id).where(SessionRecord.project_id == case.other_project_id)
         )
         for project_id, source in [
-            (case.project_id, case.source_id), (case.other_project_id, foreign),
+            (case.project_id, case.source_id),
+            (case.other_project_id, foreign),
         ]:
             plan = m.GenerationPlan(session_id=source)
             session.add(plan)
@@ -728,8 +729,12 @@ def test_what_a_first_recording_needs_is_open_for_this_project_alone(case: Case,
             run = m.GenerationRun(session_id=source, plan_revision_id=revision.id)
             agent_run = m.AgentRun(session_id=source, kind="clean_source")
             text = Artifact(
-                workspace_id=case.workspace_id, project_id=project_id, session_id=source,
-                kind="text", role="source", relative_path=f"{source}.txt",
+                workspace_id=case.workspace_id,
+                project_id=project_id,
+                session_id=source,
+                kind="text",
+                role="source",
+                relative_path=f"{source}.txt",
             )
             session.add_all([segment, run, agent_run, text])
             session.flush()
@@ -737,8 +742,10 @@ def test_what_a_first_recording_needs_is_open_for_this_project_alone(case: Case,
     good, bad = items
     words = {"revision_id": 0, "segment_id": 1}
     requests = [
-        ("/audiobook-generation-preparation",
-         {"speech_plan_revision_id": 0, "settings_source_run_id": 2}),
+        (
+            "/audiobook-generation-preparation",
+            {"speech_plan_revision_id": 0, "settings_source_run_id": 2},
+        ),
         ("/speech-plan/preview", words | {"generation_run_id": 2}),
         ("/speech-plan/selection", words),
         ("/speech-plan/selection-preview", words),

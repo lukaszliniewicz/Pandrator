@@ -55,9 +55,7 @@ class ManagerProviderPolicyTests(unittest.TestCase):
         )
         for component_id, replacement in expected.items():
             self.assertEqual("compatibility", definitions[component_id].catalogue_role)
-            self.assertEqual(
-                replacement, definitions[component_id].replacement_component_id
-            )
+            self.assertEqual(replacement, definitions[component_id].replacement_component_id)
 
     def test_unknown_component_metadata_defaults_to_primary_without_replacement(self):
         self.assertEqual(ProviderMetadata(), provider_metadata_for("pandrator"))

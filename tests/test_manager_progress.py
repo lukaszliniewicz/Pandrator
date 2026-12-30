@@ -164,10 +164,7 @@ def test_a_stall_through_the_engine_reaches_the_stored_operation(tmp_path):
             execution.report_progress(0.1, "Downloading a file")
             deadline = time.monotonic() + 5
             while time.monotonic() < deadline:
-                if (
-                    execution.operation.detail
-                    == "Nothing received for 20 seconds. Trying again."
-                ):
+                if execution.operation.detail == "Nothing received for 20 seconds. Trying again.":
                     stalled.set()
                     break
                 time.sleep(0.02)
@@ -203,8 +200,7 @@ def test_a_stall_through_the_engine_reaches_the_stored_operation(tmp_path):
         assert stalled.is_set()
         assert operation.detail is None
         assert any(
-            item.detail == "Nothing received for 20 seconds. Trying again."
-            for item in updates
+            item.detail == "Nothing received for 20 seconds. Trying again." for item in updates
         )
         assert updates[-1].detail == "Downloading the next file" or updates[-1].detail is None
     finally:

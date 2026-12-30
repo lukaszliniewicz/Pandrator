@@ -950,9 +950,10 @@ def test_passive_capabilities_solo_full_detail_and_compact_need_no_refresh(case,
     assert detail["expressive_capabilities"] == expected["expressive_capabilities"]
     assert detail["generation_prompt_models"] == expected["generation_prompt_models"]
     assert detail["expressive_capabilities"][NATIVE_MODEL]["instructions"] != "none"
-    assert detail["model_catalog"][0]["recommended_chunk_characters"] == canonical[
-        "recommended_chunk_characters"
-    ]
+    assert (
+        detail["model_catalog"][0]["recommended_chunk_characters"]
+        == canonical["recommended_chunk_characters"]
+    )
     compact = body(
         case.client.get(
             "/api/v1/services/tts", query_string={"view": "compact", "service_id": "audio_cpp"}
@@ -1024,9 +1025,10 @@ def test_passive_capabilities_member_selected_detail_uses_only_canonical_models(
     assert detail["generation_prompt_models"] == expected["generation_prompt_models"]
     assert set(detail["expressive_capabilities"]) == {NATIVE_MODEL}
     assert "PRIVATE" not in json.dumps(detail["expressive_capabilities"])
-    assert detail["model_catalog"][0]["recommended_chunk_characters"] == canonical[
-        NATIVE_MODEL
-    ]["recommended_chunk_characters"]
+    assert (
+        detail["model_catalog"][0]["recommended_chunk_characters"]
+        == canonical[NATIVE_MODEL]["recommended_chunk_characters"]
+    )
     assert calls == [([NATIVE_MODEL], [NATIVE_MODEL])]
     custom = body(
         members.alice.get(
@@ -1115,10 +1117,7 @@ def test_summary_payload_get_is_safe_for_manager_and_member_and_bounded(
         else:
             from pandrator.logic import tts_service_catalogue as logic_catalogue
 
-            fresh = {
-                service["id"]: service
-                for service in logic_catalogue.get_service_configs({})
-            }
+            fresh = {service["id"]: service for service in logic_catalogue.get_service_configs({})}
             assert value["workspace_id"] != members.workspace_id
             row = next(v for v in value["services"] if v["id"] == "openai")
             assert "alice-home-model" in row["models"]

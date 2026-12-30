@@ -39,7 +39,9 @@ def execution_policy_json_schema(schema: dict[str, Any]) -> None:
                 "required": ["execution_mode"],
             },
             "then": {
-                "properties": {"max_parallel_batches": {"minimum": 2, "maximum": MAX_PARALLEL_BATCHES}},
+                "properties": {
+                    "max_parallel_batches": {"minimum": 2, "maximum": MAX_PARALLEL_BATCHES}
+                },
                 "required": ["max_parallel_batches"],
             },
         },

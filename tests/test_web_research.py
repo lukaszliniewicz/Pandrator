@@ -95,9 +95,7 @@ class WebResearchTests(unittest.TestCase):
         self.assertEqual([], provider.search_calls)
         self.assertEqual([], provider.read_calls)
         self.assertIn("provider retry budget", result.summary)
-        self.assertTrue(
-            any("provider retry budget" in warning for warning in result.warnings)
-        )
+        self.assertTrue(any("provider retry budget" in warning for warning in result.warnings))
 
     def test_failed_completion_records_spent_usage_before_raising(self):
         from pandrator.logic.llm_handler import ChatCompletionResult, LLMRequestError
@@ -130,9 +128,7 @@ class WebResearchTests(unittest.TestCase):
                 llm_settings=SimpleNamespace(),
                 config=ResearchAgentConfig(stage="correction"),
                 completion_func=completion,
-                on_checkpoint=lambda state: checkpoints.append(
-                    json.loads(json.dumps(state))
-                ),
+                on_checkpoint=lambda state: checkpoints.append(json.loads(json.dumps(state))),
             )
 
         self.assertEqual(1, len(checkpoints))
@@ -172,9 +168,7 @@ class WebResearchTests(unittest.TestCase):
                 config=ResearchAgentConfig(stage="correction"),
                 cancel_event=cancelled,
                 completion_func=completion,
-                on_checkpoint=lambda state: checkpoints.append(
-                    json.loads(json.dumps(state))
-                ),
+                on_checkpoint=lambda state: checkpoints.append(json.loads(json.dumps(state))),
             )
 
         self.assertEqual(1, len(checkpoints))
@@ -260,9 +254,7 @@ class WebResearchTests(unittest.TestCase):
         tool_turn = calls[1]["messages"][-1]
         self.assertEqual(
             signature,
-            assistant_turn["tool_calls"][0]["extra_content"]["google"][
-                "thought_signature"
-            ],
+            assistant_turn["tool_calls"][0]["extra_content"]["google"]["thought_signature"],
         )
         self.assertEqual("tool", tool_turn["role"])
         self.assertEqual("call-search", tool_turn["tool_call_id"])

@@ -9,9 +9,7 @@ from .results import ToolOutcome
 from .schemas.common import WarningMessage
 
 
-def _confirmation_sentence(
-    code: str, plan: dict[str, Any]
-) -> UserConsentRequirement:
+def _confirmation_sentence(code: str, plan: dict[str, Any]) -> UserConsentRequirement:
     """Say what a confirmation would send where or why the cost is unknown."""
     if code == "external_provider":
         services: list[str] = []
@@ -31,11 +29,14 @@ def _confirmation_sentence(
                 parts.append(base_url)
             services.append(" / ".join(parts))
         where = "; ".join(services[:8]) or "an external provider"
-        sent = ", ".join(
-            str(value).replace("_", " ")
-            for value in (plan.get("data_categories") or [])[:8]
-            if str(value).strip()
-        ) or "text or audio"
+        sent = (
+            ", ".join(
+                str(value).replace("_", " ")
+                for value in (plan.get("data_categories") or [])[:8]
+                if str(value).strip()
+            )
+            or "text or audio"
+        )
         return UserConsentRequirement(
             code=code,
             message=f"It sends {sent} to {where}.",
@@ -79,9 +80,7 @@ def workflow_plan_outcome(plan: dict[str, Any], *, view: str = "summary") -> Too
         for value in (plan.get("required_confirmations") or [])
         if str(value).strip()
     ]
-    consent = [
-        _confirmation_sentence(code, plan) for code in open_confirmations
-    ]
+    consent = [_confirmation_sentence(code, plan) for code in open_confirmations]
     reason = (
         "Ask the person to approve each open confirmation before executing the "
         "exact unexpired plan; only then pass their values in accepted_confirmations."

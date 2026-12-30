@@ -99,11 +99,13 @@ def test_lost_response_retry_replays_original_edit_copy(generation_case):
             )
         )
 
-    updates = [{
-        "id": original_id,
-        "revision": 1,
-        "changes": {"text": "Edited once."},
-    }]
+    updates = [
+        {
+            "id": original_id,
+            "revision": 1,
+            "changes": {"text": "Edited once."},
+        }
+    ]
     first = _batch(case, updates, key="generation-batch-retry-01")
     assert first.status_code == 200, first.get_json()
     first_body = first.get_json()
@@ -118,22 +120,26 @@ def test_lost_response_retry_replays_original_edit_copy(generation_case):
 
     with case["database"].session() as session:
         plan = session.scalar(
-            select(GenerationPlan).where(
-                GenerationPlan.session_id == case["session_id"]
-            )
+            select(GenerationPlan).where(GenerationPlan.session_id == case["session_id"])
         )
         assert plan.active_revision_id == first_body["items"][0]["plan_revision_id"]
-        assert session.scalar(
-            select(func.count(GenerationPlanRevision.id)).where(
-                GenerationPlanRevision.plan_id == plan.id
+        assert (
+            session.scalar(
+                select(func.count(GenerationPlanRevision.id)).where(
+                    GenerationPlanRevision.plan_id == plan.id
+                )
             )
-        ) == 2
-        assert session.scalar(
-            select(func.count(ApiIdempotency.id)).where(
-                ApiIdempotency.operation_id == "updateGenerationSegments",
-                ApiIdempotency.idempotency_key == "generation-batch-retry-01",
+            == 2
+        )
+        assert (
+            session.scalar(
+                select(func.count(ApiIdempotency.id)).where(
+                    ApiIdempotency.operation_id == "updateGenerationSegments",
+                    ApiIdempotency.idempotency_key == "generation-batch-retry-01",
+                )
             )
-        ) == 1
+            == 1
+        )
     assert _segment_state(case, [original_id, edited_id]) == {
         original_id: ("Original first.", 1, case["plan_revision_id"]),
         edited_id: (
@@ -168,18 +174,19 @@ def test_stale_row_rejects_whole_batch_and_does_not_consume_key(generation_case)
     assert stale.status_code == 409, stale.get_json()
     assert _segment_state(case, [first_id, second_id]) == before
     with case["database"].session() as session:
-        assert session.scalar(
-            select(func.count(ApiIdempotency.id)).where(
-                ApiIdempotency.operation_id == "updateGenerationSegments",
-                ApiIdempotency.idempotency_key == "generation-batch-stale-01",
+        assert (
+            session.scalar(
+                select(func.count(ApiIdempotency.id)).where(
+                    ApiIdempotency.operation_id == "updateGenerationSegments",
+                    ApiIdempotency.idempotency_key == "generation-batch-stale-01",
+                )
             )
-        ) == 0
+            == 0
+        )
 
 
 @pytest.mark.parametrize("foreign_kind", ["missing", "cross_session"])
-def test_invalid_or_cross_session_id_does_not_partially_update(
-    generation_case, foreign_kind
-):
+def test_invalid_or_cross_session_id_does_not_partially_update(generation_case, foreign_kind):
     case = generation_case
     first_id, second_id = case["segment_ids"]
     foreign_id = "missing-segment-id"
@@ -196,9 +203,9 @@ def test_invalid_or_cross_session_id_does_not_partially_update(
             settings={},
             segments=[{"text": "Foreign segment."}],
         )
-        foreign_id = case["generation"].list_segments(
-            foreign_session.get_json()["id"]
-        )["items"][0]["id"]
+        foreign_id = case["generation"].list_segments(foreign_session.get_json()["id"])["items"][0][
+            "id"
+        ]
         assert foreign_plan["active_revision_id"]
 
     before = _segment_state(case, [first_id, second_id])
@@ -213,9 +220,7 @@ def test_invalid_or_cross_session_id_does_not_partially_update(
     assert _segment_state(case, [first_id, second_id]) == before
 
 
-def test_receipt_completion_failure_rolls_back_batch_and_receipt(
-    generation_case, monkeypatch
-):
+def test_receipt_completion_failure_rolls_back_batch_and_receipt(generation_case, monkeypatch):
     case = generation_case
     segment_id = case["segment_ids"][0]
     before = _segment_state(case, [segment_id])
@@ -233,12 +238,15 @@ def test_receipt_completion_failure_rolls_back_batch_and_receipt(
 
     assert _segment_state(case, [segment_id]) == before
     with case["database"].session() as session:
-        assert session.scalar(
-            select(func.count(ApiIdempotency.id)).where(
-                ApiIdempotency.operation_id == "updateGenerationSegments",
-                ApiIdempotency.idempotency_key == "generation-batch-rollback-01",
+        assert (
+            session.scalar(
+                select(func.count(ApiIdempotency.id)).where(
+                    ApiIdempotency.operation_id == "updateGenerationSegments",
+                    ApiIdempotency.idempotency_key == "generation-batch-rollback-01",
+                )
             )
-        ) == 0
+            == 0
+        )
 
 
 def test_same_key_is_scoped_to_authenticated_principal(generation_case):
@@ -248,7 +256,8 @@ def test_same_key_is_scoped_to_authenticated_principal(generation_case):
     other_headers = _bootstrap(
         other_client,
         case["bootstrap"].issue(
-            subject="separate-principal", user_id=account.user_id,
+            subject="separate-principal",
+            user_id=account.user_id,
             auth_revision=account.auth_revision,
         ),
     )
@@ -289,11 +298,13 @@ def test_manual_optimized_text_readback_is_preserved(generation_case):
     exact_speech = "Café, spoken exactly 🙂 — punctuation stays."
     response = _batch(
         case,
-        [{
-            "id": case["segment_ids"][0],
-            "revision": 1,
-            "changes": {"text": "Updated display text.", "optimized_text": exact_speech},
-        }],
+        [
+            {
+                "id": case["segment_ids"][0],
+                "revision": 1,
+                "changes": {"text": "Updated display text.", "optimized_text": exact_speech},
+            }
+        ],
         key="generation-batch-speech-01",
     )
     assert response.status_code == 200, response.get_json()
@@ -307,11 +318,13 @@ def test_browser_no_key_works_and_manager_bootstrap_requires_key(generation_case
     case = generation_case
     browser = _batch(
         case,
-        [{
-            "id": case["segment_ids"][0],
-            "revision": 1,
-            "changes": {"text": "Browser update."},
-        }],
+        [
+            {
+                "id": case["segment_ids"][0],
+                "revision": 1,
+                "changes": {"text": "Browser update."},
+            }
+        ],
     )
     assert browser.status_code == 200, browser.get_json()
 
@@ -329,11 +342,13 @@ def test_browser_no_key_works_and_manager_bootstrap_requires_key(generation_case
     )
     missing_key = _batch(
         case,
-        [{
-            "id": case["segment_ids"][1],
-            "revision": 1,
-            "changes": {"text": "Must require retry identity."},
-        }],
+        [
+            {
+                "id": case["segment_ids"][1],
+                "revision": 1,
+                "changes": {"text": "Must require retry identity."},
+            }
+        ],
         client=manager_client,
         headers=manager_headers,
     )

@@ -18,9 +18,7 @@ class IdentityInspectionFailed(RuntimeError):
 
 
 def normalized_executable(value: str | os.PathLike[str]) -> str:
-    return os.path.normcase(
-        os.path.realpath(os.path.abspath(os.fspath(value)))
-    )
+    return os.path.normcase(os.path.realpath(os.path.abspath(os.fspath(value))))
 
 
 def capture_identity(
@@ -59,15 +57,9 @@ def validate_identity(identity: ProcessIdentity) -> psutil.Process | None:
     except psutil.NoSuchProcess:
         return None
     except (psutil.AccessDenied, OSError) as error:
-        raise IdentityInspectionFailed(
-            f"Could not inspect process PID {identity.pid}."
-        ) from error
-    if (
-        abs(create_time - identity.create_time) > 0.01
-        or normalized_executable(executable)
-        != normalized_executable(identity.executable)
-    ):
-        raise IdentityMismatch(
-            f"PID {identity.pid} no longer identifies the recorded process."
-        )
+        raise IdentityInspectionFailed(f"Could not inspect process PID {identity.pid}.") from error
+    if abs(create_time - identity.create_time) > 0.01 or normalized_executable(
+        executable
+    ) != normalized_executable(identity.executable):
+        raise IdentityMismatch(f"PID {identity.pid} no longer identifies the recorded process.")
     return process

@@ -97,8 +97,7 @@ def test_transcription_workspace_inputs_are_optional_strict_trimmed_and_bounded(
         assert model.model_validate(base_values).workspace_id is None
         assert model.model_validate(base_values | {"workspace_id": None}).workspace_id is None
         assert (
-            model.model_validate(base_values | {"workspace_id": "  workspace-1  "})
-            .workspace_id
+            model.model_validate(base_values | {"workspace_id": "  workspace-1  "}).workspace_id
             == "workspace-1"
         )
         for invalid in ("", "   ", True, 7, ["workspace"], "w" * 81):
@@ -287,9 +286,7 @@ def test_tool_scope_results_and_sample_followups_use_backend_then_request_then_o
             _runtime(application), _transcribe_input(requested_workspace)
         )
     else:
-        outcome = review_voice_transcript(
-            _runtime(application), _review_input(requested_workspace)
-        )
+        outcome = review_voice_transcript(_runtime(application), _review_input(requested_workspace))
     assert len(application.calls) == 1
     _, request = application.calls[0]
     if requested_workspace is None:

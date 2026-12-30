@@ -44,9 +44,7 @@ def upgrade() -> None:
     # columns: it also repairs nullable columns left by a partial migration.
     for name in _MODALITY_COLUMNS:
         connection.execute(
-            sa.text(
-                f"UPDATE provider_models SET {name} = :default WHERE {name} IS NULL"
-            ),
+            sa.text(f"UPDATE provider_models SET {name} = :default WHERE {name} IS NULL"),
             {"default": _DEFAULT_MODALITIES},
         )
 

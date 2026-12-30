@@ -62,7 +62,14 @@ def _take_payload(
         key = (part.get("voice"), tuple(part.get("speaker_ids") or []), part.get("source"))
         if key not in seen:
             seen.add(key)
-            rendered_voices.append({"voice": key[0], "speaker_ids": list(key[1]), "speaker_labels": list(part.get("speaker_labels") or []), "source": key[2]})
+            rendered_voices.append(
+                {
+                    "voice": key[0],
+                    "speaker_ids": list(key[1]),
+                    "speaker_labels": list(part.get("speaker_labels") or []),
+                    "source": key[2],
+                }
+            )
     insertions = ()
     if allow_assembly_silences and isinstance(metadata, Mapping):
         try:
@@ -98,7 +105,10 @@ def _take_payload(
         "audio_verification": metadata.get("audio_verification"),
         "rendered_voices": rendered_voices,
         "assembly_silences": assembly_silences,
-        "is_reused": bool(metadata.get("generation_run_id") and metadata["generation_run_id"] != take.generation_run_id),
+        "is_reused": bool(
+            metadata.get("generation_run_id")
+            and metadata["generation_run_id"] != take.generation_run_id
+        ),
         "is_current": is_current,
     }
 
@@ -154,19 +164,18 @@ class GenerationSegmentReader:
             if around_ordinal is not None or source_cue_id is not None:
                 raise ValueError("Choose explicit segment IDs or contextual inspection.")
         requested_plan_revision_id = plan_revision_id
-        audio_snapshot, _ = self.settings.resolve(
-            session_id, sections=["tts", "audio", "text"]
-        )
+        audio_snapshot, _ = self.settings.resolve(session_id, sections=["tts", "audio", "text"])
         # The words depend on these too, the audio identity does not.
         text_settings = audio_snapshot.pop("text", {})
-        project_assembly_pause = (
-            (fields is None and view == "full")
-            or (fields is not None and "assembly_silence_after_ms" in fields)
+        project_assembly_pause = (fields is None and view == "full") or (
+            fields is not None and "assembly_silence_after_ms" in fields
         )
         if radius < 0 or radius > 25:
             raise ValueError("Inspection radius must be between 0 and 25 blocks.")
         if around_ordinal is not None and source_cue_id is not None:
-            raise ValueError("Choose either a block ordinal or a source cue for contextual inspection.")
+            raise ValueError(
+                "Choose either a block ordinal or a source cue for contextual inspection."
+            )
         limit = max(1, min(int(limit), REVIEW_PAGE_LIMIT if view == "review" else 250))
         if verification not in {None, "issues"}:
             raise ValueError("verification must be 'issues' when supplied.")
@@ -188,7 +197,9 @@ class GenerationSegmentReader:
 
             if audio_version_side not in {"before", "after"}:
                 raise ValueError("Audio version side must be before or after.")
-            pinned = audio_version_take_ids(selected_run, audio_version_side) if selected_run else None
+            pinned = (
+                audio_version_take_ids(selected_run, audio_version_side) if selected_run else None
+            )
             if audio_version_side == "before" and pinned is None:
                 raise ValueError("A before view requires a recast audio version.")
             plan = session.scalar(
@@ -209,16 +220,19 @@ class GenerationSegmentReader:
                 }
             plan_revision_id = requested_plan_revision_id or plan.active_revision_id
             if selected_run is not None:
-                if requested_plan_revision_id and selected_run.plan_revision_id != requested_plan_revision_id:
-                    raise ValueError("The selected run does not use the requested speech-plan revision.")
+                if (
+                    requested_plan_revision_id
+                    and selected_run.plan_revision_id != requested_plan_revision_id
+                ):
+                    raise ValueError(
+                        "The selected run does not use the requested speech-plan revision."
+                    )
                 plan_revision_id = selected_run.plan_revision_id
             plan_revision = session.get(GenerationPlanRevision, plan_revision_id)
             if plan_revision is None or plan_revision.plan_id != plan.id:
                 raise KeyError(plan_revision_id)
             revision_settings = (
-                dict(plan_revision.settings_json or {})
-                if plan_revision is not None
-                else {}
+                dict(plan_revision.settings_json or {}) if plan_revision is not None else {}
             )
             speech_block_settings = {
                 key: value
@@ -229,12 +243,18 @@ class GenerationSegmentReader:
                 GenerationSegment.plan_revision_id == plan_revision_id
             ]
             if segment_ids is not None:
-                found_ids = set(session.scalars(select(GenerationSegment.id).where(
-                    GenerationSegment.plan_revision_id == plan_revision_id,
-                    GenerationSegment.id.in_(segment_ids),
-                )))
+                found_ids = set(
+                    session.scalars(
+                        select(GenerationSegment.id).where(
+                            GenerationSegment.plan_revision_id == plan_revision_id,
+                            GenerationSegment.id.in_(segment_ids),
+                        )
+                    )
+                )
                 if found_ids != set(segment_ids):
-                    raise ValueError("Some segment IDs do not belong to the selected speech revision.")
+                    raise ValueError(
+                        "Some segment IDs do not belong to the selected speech revision."
+                    )
                 filters.append(GenerationSegment.id.in_(segment_ids))
             search_matches_by_id: dict[str, list[dict[str, int]]] = {}
             if q:
@@ -263,8 +283,7 @@ class GenerationSegmentReader:
                         search_matches_by_id[row.id] = matches
                 filters.append(
                     sql_text(
-                        "generation_segments.id IN "
-                        "(SELECT value FROM json_each(:matched_ids_json))"
+                        "generation_segments.id IN (SELECT value FROM json_each(:matched_ids_json))"
                     ).bindparams(matched_ids_json=json.dumps(matched_ids))
                 )
             if status:
@@ -306,17 +325,22 @@ class GenerationSegmentReader:
                 cursor = max(0, around_ordinal - radius)
                 end_ordinal = around_ordinal + radius
             if source_cue_id is not None:
-                evidence_rows = session.execute(select(
-                    GenerationSegment.ordinal, GenerationSegment.source_segment_ids_json,
-                    GenerationSegment.speech_block_provenance_json,
-                ).where(GenerationSegment.plan_revision_id == plan_revision_id))
+                evidence_rows = session.execute(
+                    select(
+                        GenerationSegment.ordinal,
+                        GenerationSegment.source_segment_ids_json,
+                        GenerationSegment.speech_block_provenance_json,
+                    ).where(GenerationSegment.plan_revision_id == plan_revision_id)
+                )
                 matching = [
                     ordinal
                     for ordinal, source_ids, provenance in evidence_rows
                     if str(source_cue_id) in source_reference_values(provenance, source_ids)
                 ]
                 if not matching:
-                    raise ValueError("No speech blocks reference the requested source cue in this revision.")
+                    raise ValueError(
+                        "No speech blocks reference the requested source cue in this revision."
+                    )
                 cursor = max(0, min(matching) - radius)
                 end_ordinal = max(matching) + radius
             page_filters = [*filters, GenerationSegment.ordinal >= max(0, cursor)]
@@ -329,9 +353,15 @@ class GenerationSegmentReader:
                 page_filters.append(GenerationSegment.ordinal <= end_ordinal)
             if view == "review":
                 return self._review_page(
-                    session, plan, plan_revision, speech_block_settings,
-                    filters=filters, page_filters=page_filters, limit=limit,
-                    doubtful_only=doubtful_only, operation=operation,
+                    session,
+                    plan,
+                    plan_revision,
+                    speech_block_settings,
+                    filters=filters,
+                    page_filters=page_filters,
+                    limit=limit,
+                    doubtful_only=doubtful_only,
+                    operation=operation,
                 )
             rows = list(
                 session.scalars(
@@ -363,7 +393,10 @@ class GenerationSegmentReader:
                 elif rows:
                     boundary_rows = [row for row in rows if not row.removed]
                     audio_settings_now = audio_snapshot.get("audio") or {}
-                    if boundary_rows and int(audio_settings_now.get("voice_change_silence_ms") or 0) > 0:
+                    if (
+                        boundary_rows
+                        and int(audio_settings_now.get("voice_change_silence_ms") or 0) > 0
+                    ):
                         # The voice-change minimum needs each row's next block.
                         next_ordinals = [
                             select(func.min(GenerationSegment.ordinal))
@@ -445,19 +478,13 @@ class GenerationSegmentReader:
                     takes = list(
                         session.scalars(
                             select(AudioTake)
-                            .where(
-                                AudioTake.generation_segment_id.in_(page_segment_ids)
-                            )
+                            .where(AudioTake.generation_segment_id.in_(page_segment_ids))
                             .order_by(AudioTake.created_at.desc())
                         ).all()
                     )
                     for take in takes:
-                        takes_by_segment.setdefault(
-                            take.generation_segment_id, []
-                        ).append(take)
-                    artifact_ids = [
-                        take.artifact_id for take in takes if take.artifact_id
-                    ]
+                        takes_by_segment.setdefault(take.generation_segment_id, []).append(take)
+                    artifact_ids = [take.artifact_id for take in takes if take.artifact_id]
                 else:
                     take_metadata_by_segment: dict[str, list[Any]] = {}
                     metadata_rows = session.execute(
@@ -483,11 +510,7 @@ class GenerationSegmentReader:
                             pinned.get(row.id)
                             if pinned is not None
                             else next(
-                                (
-                                    take.id
-                                    for take in metadata
-                                    if take.is_active
-                                ),
+                                (take.id for take in metadata if take.is_active),
                                 None,
                             )
                         )
@@ -520,20 +543,15 @@ class GenerationSegmentReader:
                     if selected_take_ids:
                         takes = list(
                             session.scalars(
-                                select(AudioTake).where(
-                                    AudioTake.id.in_(selected_take_ids)
-                                )
+                                select(AudioTake).where(AudioTake.id.in_(selected_take_ids))
                             ).all()
                         )
                         for take in takes:
-                            takes_by_segment.setdefault(
-                                take.generation_segment_id, []
-                            ).append(take)
+                            takes_by_segment.setdefault(take.generation_segment_id, []).append(take)
                         for row in rows:
                             stats = take_stats_by_segment[row.id]
                             stats["take_history_loaded"] = (
-                                len(takes_by_segment.get(row.id, []))
-                                == stats["take_count"]
+                                len(takes_by_segment.get(row.id, [])) == stats["take_count"]
                             )
                     artifact_ids = [
                         take.artifact_id
@@ -542,9 +560,7 @@ class GenerationSegmentReader:
                         if take.artifact_id
                     ]
                 if artifact_ids:
-                    artifact_query = select(Artifact).where(
-                        Artifact.id.in_(artifact_ids)
-                    )
+                    artifact_query = select(Artifact).where(Artifact.id.in_(artifact_ids))
                     if take_history == "selected":
                         artifact_query = artifact_query.options(
                             load_only(
@@ -555,17 +571,16 @@ class GenerationSegmentReader:
                             )
                         )
                     artifacts_by_id = {
-                        artifact.id: artifact
-                        for artifact in session.scalars(
-                            artifact_query
-                        ).all()
+                        artifact.id: artifact for artifact in session.scalars(artifact_query).all()
                     }
             from .passage_markers import describe_passages
             from .speech_annotation_view import annotation_view_by_segment
 
-            annotation_view = annotation_view_by_segment(
-                session, plan_revision_id, rows, selected_run
-            ) if view == "full" and fields is None else {}
+            annotation_view = (
+                annotation_view_by_segment(session, plan_revision_id, rows, selected_run)
+                if view == "full" and fields is None
+                else {}
+            )
 
             from .generation_audio_identity import reuse_identity_basis
             from .generation_performance_snapshot import performance_runtime_settings
@@ -577,42 +592,51 @@ class GenerationSegmentReader:
 
             # One basis helper keeps these rows and the revision review counters
             # comparing against the same settings for the same request.
-            identity_snapshot, _reuse_basis = reuse_identity_basis(
-                selected_run, audio_snapshot
-            )
+            identity_snapshot, _reuse_basis = reuse_identity_basis(selected_run, audio_snapshot)
             segment_reference_index = SegmentSpeechReferenceIndex(session)
             project_saved_voice = (view == "full" and fields is None) or (
                 fields is not None and "retained_voice" in fields
             )
             saved_voices = (
                 segment_reference_index.for_revision(session_id, plan_revision_id)
-                if project_saved_voice and uses_segment_speech_references(
-                    performance_runtime_settings(identity_snapshot)
-                ) else {}
+                if project_saved_voice
+                and uses_segment_speech_references(performance_runtime_settings(identity_snapshot))
+                else {}
             )
-            if project_saved_voice and any(row.removed for row in rows) and uses_segment_speech_references(
-                performance_runtime_settings(identity_snapshot)
+            if (
+                project_saved_voice
+                and any(row.removed for row in rows)
+                and uses_segment_speech_references(performance_runtime_settings(identity_snapshot))
             ):
                 from .generation_rendering import _canonical_segment_slot
                 from .project_speech_references import list_project_speech_references
 
-                removed_slots = [slot for row in rows if row.removed
-                    and (slot := _canonical_segment_slot(row.id)) is not None]
-                saved_voices.update({
-                    value.slot_key: value
-                    for value in list_project_speech_references(
-                        session, session_id, slot_keys=removed_slots,
-                        authorization_guard=lambda current: require_current_session_access(current, session_id),
-                    )
-                })
+                removed_slots = [
+                    slot
+                    for row in rows
+                    if row.removed and (slot := _canonical_segment_slot(row.id)) is not None
+                ]
+                saved_voices.update(
+                    {
+                        value.slot_key: value
+                        for value in list_project_speech_references(
+                            session,
+                            session_id,
+                            slot_keys=removed_slots,
+                            authorization_guard=lambda current: require_current_session_access(
+                                current, session_id
+                            ),
+                        )
+                    }
+                )
 
             from .generation_failure_reads import standing_failures_for_segments
+
             failures = standing_failures_for_segments(
                 session,
                 session_id,
                 [item.id for item in rows],
-                plan_revision_id=plan_revision_id
-                or (rows[0].plan_revision_id if rows else None),
+                plan_revision_id=plan_revision_id or (rows[0].plan_revision_id if rows else None),
             )
             items = [
                 {
@@ -620,19 +644,19 @@ class GenerationSegmentReader:
                     "ordinal": item.ordinal,
                     "node_kind": item.node_kind,
                     "merge_blocked_reason": (
-                        HEADING_MERGE_REASON
-                        if item.node_kind in HEADING_NODE_KINDS
-                        else None
+                        HEADING_MERGE_REASON if item.node_kind in HEADING_NODE_KINDS else None
                     ),
                     "paragraph_break_after": item.paragraph_break_after,
                     "speaker": item.speaker,
                     "text": item.text,
                     "source_segment_ids": list(item.source_segment_ids_json or []),
-                    "speech_block_provenance": dict(
-                        item.speech_block_provenance_json or {}
+                    "speech_block_provenance": dict(item.speech_block_provenance_json or {}),
+                    **(
+                        {"passage_structure": describe_passages(item)}
+                        if (view == "full" and fields is None)
+                        or (fields and "passage_structure" in fields)
+                        else {}
                     ),
-                    **({"passage_structure": describe_passages(item)}
-                       if (view == "full" and fields is None) or (fields and "passage_structure" in fields) else {}),
                     "alignment_group": item.alignment_group,
                     "optimized_text": item.optimized_text,
                     "speech_plan": dict(item.speech_plan_json or {}),
@@ -642,8 +666,15 @@ class GenerationSegmentReader:
                     "optimization_model": item.optimization_model,
                     "voice_id": item.voice_id,
                     "voice": item.voice,
-                    **({"retained_voice": retained_voice_projection(saved_voices[f"segment:{item.id}"])}
-                       if f"segment:{item.id}" in saved_voices else {}),
+                    **(
+                        {
+                            "retained_voice": retained_voice_projection(
+                                saved_voices[f"segment:{item.id}"]
+                            )
+                        }
+                        if f"segment:{item.id}" in saved_voices
+                        else {}
+                    ),
                     "language": item.language,
                     "silence_after_ms": item.silence_after_ms,
                     **(
@@ -660,8 +691,7 @@ class GenerationSegmentReader:
                     "takes": [
                         _take_payload(
                             take,
-                            artifacts_by_id.get(take.artifact_id)
-                            if take.artifact_id else None,
+                            artifacts_by_id.get(take.artifact_id) if take.artifact_id else None,
                             audio_settings=take_audio_settings,
                             allow_assembly_silences=(
                                 session_record.workflow_kind == "audiobook"
@@ -692,9 +722,7 @@ class GenerationSegmentReader:
             # Only a response that carries a reuse field pays for the identity
             # pass; project_segments drops the fields otherwise. The pass freezes
             # the cast for this page's segments, not the whole plan.
-            needs_reuse = (
-                fields is None and view in {"full", "compact"}
-            ) or (
+            needs_reuse = (fields is None and view in {"full", "compact"}) or (
                 fields is not None
                 and bool({"audio_reuse_reason", "has_reusable_take"} & set(fields))
             )
@@ -703,9 +731,7 @@ class GenerationSegmentReader:
             # is judged under the run's settings with the cast and the speaker
             # plan as they are now, by a context of its own, as a stale-only
             # start from the run's saved settings judges it.
-            run_scope = (
-                frozen_block_scope(identity_snapshot) if selected_run is not None else None
-            )
+            run_scope = frozen_block_scope(identity_snapshot) if selected_run is not None else None
             inside: list[str] = []
             outside: list[str] = []
             for row in rows:
@@ -713,15 +739,26 @@ class GenerationSegmentReader:
                     inside.append(row.id)
                 else:
                     outside.append(row.id)
-            audio_identity = AudioIdentityContext(
-                session, identity_snapshot, _segment_references=segment_reference_index,
-                _cast_segment_ids=inside,
-            ) if needs_reuse and inside else None
-            live_identity = AudioIdentityContext(
-                session, settings_beyond_scope(identity_snapshot),
-                _segment_references=segment_reference_index,
-                _cast_segment_ids=outside,
-            ) if needs_reuse and outside else None
+            audio_identity = (
+                AudioIdentityContext(
+                    session,
+                    identity_snapshot,
+                    _segment_references=segment_reference_index,
+                    _cast_segment_ids=inside,
+                )
+                if needs_reuse and inside
+                else None
+            )
+            live_identity = (
+                AudioIdentityContext(
+                    session,
+                    settings_beyond_scope(identity_snapshot),
+                    _segment_references=segment_reference_index,
+                    _cast_segment_ids=outside,
+                )
+                if needs_reuse and outside
+                else None
+            )
             outside_ids = set(outside)
             pronunciations = live_pronunciations = None
             if needs_reuse:
@@ -741,11 +778,25 @@ class GenerationSegmentReader:
 
             reuse_inputs: list[tuple[GenerationSegment, dict[str, Any], Any, Any]] = []
             for row, item in zip(rows, items, strict=True):
-                active_take = next((take for take in takes_by_segment.get(row.id, [])
-                                    if take.id == pinned.get(row.id)), None) if pinned is not None else next(
-                    (take for take in takes_by_segment.get(row.id, []) if take.is_active), None
+                active_take = (
+                    next(
+                        (
+                            take
+                            for take in takes_by_segment.get(row.id, [])
+                            if take.id == pinned.get(row.id)
+                        ),
+                        None,
+                    )
+                    if pinned is not None
+                    else next(
+                        (take for take in takes_by_segment.get(row.id, []) if take.is_active), None
+                    )
                 )
-                artifact = artifacts_by_id.get(active_take.artifact_id) if active_take and active_take.artifact_id else None
+                artifact = (
+                    artifacts_by_id.get(active_take.artifact_id)
+                    if active_take and active_take.artifact_id
+                    else None
+                )
                 item["effective_take"] = (
                     {
                         "id": active_take.id,
@@ -755,7 +806,9 @@ class GenerationSegmentReader:
                         "duration_ms": active_take.duration_ms,
                         "status": active_take.status,
                     }
-                    if active_take and artifact and artifact.state != "deleted"
+                    if active_take
+                    and artifact
+                    and artifact.state != "deleted"
                     and active_take.status in {"completed", "stale"}
                     else None
                 )
@@ -765,7 +818,8 @@ class GenerationSegmentReader:
                 # the context keeps a failure after the freeze with its own row.
                 # Removed rows are worked out last all the same.
                 for row, item, active_take, artifact in sorted(
-                    reuse_inputs, key=lambda inputs: bool(inputs[0].removed),
+                    reuse_inputs,
+                    key=lambda inputs: bool(inputs[0].removed),
                 ):
                     context = (
                         live_identity
@@ -774,15 +828,16 @@ class GenerationSegmentReader:
                     )
                     assert context is not None
                     reason = take_reuse_reason(
-                        row, active_take, artifact, context.for_segment(row),
+                        row,
+                        active_take,
+                        artifact,
+                        context.for_segment(row),
                         live_pronunciations if row.id in outside_ids else pronunciations,
                     )
                     item["audio_reuse_reason"] = reason
                     item["has_reusable_take"] = reason == "reusable"
             total = int(
-                session.scalar(
-                    select(func.count()).select_from(GenerationSegment).where(*filters)
-                )
+                session.scalar(select(func.count()).select_from(GenerationSegment).where(*filters))
                 or 0
             )
             boundary_flag_count = int(
@@ -801,26 +856,28 @@ class GenerationSegmentReader:
                 plan_revision.operation_json if plan_revision is not None else None,
                 full=operation == "full",
             )
-            return project_segments({
-                "items": items,
-                "next_cursor": rows[-1].ordinal + 1 if rows and has_more else None,
-                "total": total,
-                "boundary_flag_count": boundary_flag_count,
-                "plan_revision_id": plan_revision_id,
-                "active_plan_revision_id": plan.active_revision_id,
-                "is_active_revision": plan_revision_id == plan.active_revision_id,
-                "plan_revision_number": (
-                    plan_revision.revision_number if plan_revision is not None else None
-                ),
-                "parent_revision_id": (
-                    plan_revision.parent_revision_id
-                    if plan_revision is not None
-                    else None
-                ),
-                "operation_json": operation_json,
-                "operation_json_omitted": operation_json_omitted,
-                "speech_block_settings": speech_block_settings,
-            }, view=view, fields=fields)
+            return project_segments(
+                {
+                    "items": items,
+                    "next_cursor": rows[-1].ordinal + 1 if rows and has_more else None,
+                    "total": total,
+                    "boundary_flag_count": boundary_flag_count,
+                    "plan_revision_id": plan_revision_id,
+                    "active_plan_revision_id": plan.active_revision_id,
+                    "is_active_revision": plan_revision_id == plan.active_revision_id,
+                    "plan_revision_number": (
+                        plan_revision.revision_number if plan_revision is not None else None
+                    ),
+                    "parent_revision_id": (
+                        plan_revision.parent_revision_id if plan_revision is not None else None
+                    ),
+                    "operation_json": operation_json,
+                    "operation_json_omitted": operation_json_omitted,
+                    "speech_block_settings": speech_block_settings,
+                },
+                view=view,
+                fields=fields,
+            )
 
     @staticmethod
     def _review_page(
@@ -862,9 +919,7 @@ class GenerationSegmentReader:
 
         def matching(conditions) -> list[dict[str, Any]]:
             ids = session.scalars(
-                select(GenerationSegment.id)
-                .where(*conditions)
-                .order_by(GenerationSegment.ordinal)
+                select(GenerationSegment.id).where(*conditions).order_by(GenerationSegment.ordinal)
             )
             return [blocks[item] for item in ids if item in blocks]
 
@@ -924,9 +979,7 @@ def updated_segment_payload(segment: GenerationSegment) -> dict[str, Any]:
         "ordinal": segment.ordinal,
         "node_kind": segment.node_kind,
         "merge_blocked_reason": (
-            HEADING_MERGE_REASON
-            if segment.node_kind in HEADING_NODE_KINDS
-            else None
+            HEADING_MERGE_REASON if segment.node_kind in HEADING_NODE_KINDS else None
         ),
         "paragraph_break_after": segment.paragraph_break_after,
         "speaker": segment.speaker,

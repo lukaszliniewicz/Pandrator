@@ -47,7 +47,12 @@ _TURBO_EVENTS = {
     "gasp": "gasp",
     "clear_throat": "clear throat",
 }
-_BREEZE_EVENTS = {"laugh": "laugh", "cough": "cough", "clear_throat": "clears throat", "sigh": "sigh"}
+_BREEZE_EVENTS = {
+    "laugh": "laugh",
+    "cough": "cough",
+    "clear_throat": "clears throat",
+    "sigh": "sigh",
+}
 _BREEZE_ZH_EVENTS = {"laugh": "笑", "cough": "咳嗽", "clear_throat": "清嗓子", "sigh": "叹气"}
 _ELEVEN_V3_EVENTS = {
     "laugh": "laughs",
@@ -85,10 +90,15 @@ _GEMINI_LEGACY_MODELS = {
     )
 }
 _GEMINI_31_MODELS = {
-    prefix + "gemini_3_1_flash_tts_preview"
-    for prefix in ("", "models_", "gemini_", "vertex_ai_")
+    prefix + "gemini_3_1_flash_tts_preview" for prefix in ("", "models_", "gemini_", "vertex_ai_")
 }
-_MAYA_EVENTS = {"laugh": "laugh", "sigh": "sigh", "chuckle": "chuckle", "gasp": "gasp", "exhale": "exhale"}
+_MAYA_EVENTS = {
+    "laugh": "laugh",
+    "sigh": "sigh",
+    "chuckle": "chuckle",
+    "gasp": "gasp",
+    "exhale": "exhale",
+}
 _MAYA_MODELS = {"maya1_orig", "maya1_q8_0"}
 _AUK_MODELS = {
     "auk_base_f16",
@@ -304,7 +314,8 @@ def capabilities_for_model(
             native_instruction_scope=["request"],
             phrase_instruction_transport="quoted_hint",
             instruction_transport=(
-                "speechMetadata.style" if route in {"vertex_ai", "google_vertex_ai"}
+                "speechMetadata.style"
+                if route in {"vertex_ai", "google_vertex_ai"}
                 else "speech_metadata.style"
             ),
             semantic_context="prompt",
@@ -342,9 +353,13 @@ def capabilities_for_model(
         )
     elif audio_cpp and family == "ming3_tts":
         profile.update(
-            status="documented", dialect="instructions", instructions="field",
-            instruction_scope=["request"], instruction_transport="options.instruct",
-            instruction_kind="voice_and_delivery", voice_design=True,
+            status="documented",
+            dialect="instructions",
+            instructions="field",
+            instruction_scope=["request"],
+            instruction_transport="options.instruct",
+            instruction_kind="voice_and_delivery",
+            voice_design=True,
             emotion={"mode": "open_description", "tags": []},
         )
         profile["notes"].append(
@@ -363,9 +378,7 @@ def capabilities_for_model(
             "Voxtral uses its embedded preset voices; cloning, voice design, "
             "delivery instructions and speed controls are unavailable in this runtime."
         )
-    elif audio_cpp and (
-        family == "fish_drama3" or normalized.startswith("fish_drama3_")
-    ):
+    elif audio_cpp and (family == "fish_drama3" or normalized.startswith("fish_drama3_")):
         profile.update(
             status="documented",
             dialect="fish_drama3",
@@ -380,8 +393,7 @@ def capabilities_for_model(
             "separate parts; native multi-speaker dialogue, take history and infill are unavailable."
         )
     elif (
-        audio_cpp
-        and (family in {"fish_audio", "fish_audio_s2"} or "fish_audio_s2" in normalized)
+        audio_cpp and (family in {"fish_audio", "fish_audio_s2"} or "fish_audio_s2" in normalized)
     ) or route == "fishs2":
         profile.update(
             status="documented",
@@ -443,7 +455,9 @@ def capabilities_for_model(
     elif route in {"openai", "openai_audio"} and normalized in {"tts_1", "tts_1_hd"}:
         profile["status"] = "documented"
         profile["notes"].append("Classic OpenAI TTS models do not receive delivery instructions.")
-    elif (route == "chatterbox" and normalized in {"chatterbox_turbo", "turbo"}) or (audio_cpp and family == "chatterbox_turbo"):
+    elif (route == "chatterbox" and normalized in {"chatterbox_turbo", "turbo"}) or (
+        audio_cpp and family == "chatterbox_turbo"
+    ):
         profile.update(
             status="documented",
             dialect="chatterbox_tags",
@@ -478,29 +492,45 @@ def capabilities_for_model(
         )
     elif audio_cpp and family == "supertonic":
         profile.update(
-            status="documented", dialect="none",
+            status="documented",
+            dialect="none",
         )
     elif audio_cpp and family == "omnivoice":
         profile.update(
-            status="documented", dialect="instructions", instructions="field",
-            instruction_scope=["request"], voice_design=True,
+            status="documented",
+            dialect="instructions",
+            instructions="field",
+            instruction_scope=["request"],
+            voice_design=True,
             emotion={"mode": "open_description", "tags": []},
             event_tags={"laugh": "laughter", "sigh": "sigh"},
             instruction_kind="voice_and_delivery",
         )
     elif audio_cpp and family == "fireredtts3" and "instruct" in normalized:
         profile.update(
-            status="documented", dialect="instructions", instructions="field",
-            instruction_scope=["request"], voice_design=True,
+            status="documented",
+            dialect="instructions",
+            instructions="field",
+            instruction_scope=["request"],
+            voice_design=True,
             emotion={"mode": "open_description", "tags": []},
             instruction_kind="voice_description",
         )
         if reference_audio:
-            profile.update(instructions="none", instruction_kind="none", instruction_scope=[],
-                voice_design=False, emotion={"mode": "none", "tags": []})
-            profile["notes"].append("FireRed cloning uses the instruction slot for the reference transcript; directions are unavailable in this mode.")
+            profile.update(
+                instructions="none",
+                instruction_kind="none",
+                instruction_scope=[],
+                voice_design=False,
+                emotion={"mode": "none", "tags": []},
+            )
+            profile["notes"].append(
+                "FireRed cloning uses the instruction slot for the reference transcript; directions are unavailable in this mode."
+            )
         else:
-            profile["notes"].append("The description changes voice identity; phrase delivery is not controlled.")
+            profile["notes"].append(
+                "The description changes voice identity; phrase delivery is not controlled."
+            )
     elif audio_cpp and normalized in _AUK_MODELS:
         profile.update(
             status="documented",
@@ -521,34 +551,71 @@ def capabilities_for_model(
             instruction_transport="options.instruct",
         )
     elif audio_cpp and normalized in _MAYA_MODELS:
-        profile.update(status="documented", dialect="instructions", instructions="field",
-            instruction_scope=["request"], voice_design=True, requires_instruction=True,
-            instruction_kind="voice_and_delivery", instruction_transport="options.instruct",
-            emotion={"mode": "open_description", "tags": []},
-            event_tags=dict(_MAYA_EVENTS), event_format="angle_brackets")
-    elif audio_cpp and normalized in _MOSS_TTS_MODELS:
-        profile.update(status="documented", dialect="instructions", instructions="field",
-            instruction_scope=["request"], instruction_kind="voice_description",
+        profile.update(
+            status="documented",
+            dialect="instructions",
+            instructions="field",
+            instruction_scope=["request"],
+            voice_design=True,
+            requires_instruction=True,
+            instruction_kind="voice_and_delivery",
             instruction_transport="options.instruct",
-            emotion={"mode": "open_description", "tags": []})
-        profile["notes"].append("Voice descriptions and speaker attributes are loosely followed; phrase delivery is not controlled.")
+            emotion={"mode": "open_description", "tags": []},
+            event_tags=dict(_MAYA_EVENTS),
+            event_format="angle_brackets",
+        )
+    elif audio_cpp and normalized in _MOSS_TTS_MODELS:
+        profile.update(
+            status="documented",
+            dialect="instructions",
+            instructions="field",
+            instruction_scope=["request"],
+            instruction_kind="voice_description",
+            instruction_transport="options.instruct",
+            emotion={"mode": "open_description", "tags": []},
+        )
+        profile["notes"].append(
+            "Voice descriptions and speaker attributes are loosely followed; phrase delivery is not controlled."
+        )
     elif audio_cpp and normalized == "moss_voicegen_bf16_codec_f16_decode":
-        profile.update(status="documented", dialect="instructions", instructions="field",
-            instruction_scope=["request"], voice_design=True,
-            instruction_kind="voice_description", instruction_transport="options.instruct",
-            emotion={"mode": "open_description", "tags": []})
-        profile["notes"].append("Description and seed do not ensure the same stable voice across different text; phrase delivery is not controlled.")
+        profile.update(
+            status="documented",
+            dialect="instructions",
+            instructions="field",
+            instruction_scope=["request"],
+            voice_design=True,
+            instruction_kind="voice_description",
+            instruction_transport="options.instruct",
+            emotion={"mode": "open_description", "tags": []},
+        )
+        profile["notes"].append(
+            "Description and seed do not ensure the same stable voice across different text; phrase delivery is not controlled."
+        )
     elif audio_cpp and normalized in _IRODORI_DESIGN_MODELS:
-        profile.update(status="documented", dialect="instructions", instructions="field",
-            instruction_scope=["request"], voice_design=True,
-            instruction_kind="voice_description", instruction_transport="options.instruct",
-            emotion={"mode": "open_description", "tags": []})
-        profile["notes"].append("The description changes voice identity; linked reference remains available; phrase delivery is not controlled.")
+        profile.update(
+            status="documented",
+            dialect="instructions",
+            instructions="field",
+            instruction_scope=["request"],
+            voice_design=True,
+            instruction_kind="voice_description",
+            instruction_transport="options.instruct",
+            emotion={"mode": "open_description", "tags": []},
+        )
+        profile["notes"].append(
+            "The description changes voice identity; linked reference remains available; phrase delivery is not controlled."
+        )
     elif audio_cpp and normalized in _IRODORI_500_MODELS:
         profile["status"] = "documented"
     elif audio_cpp and family == "neutts":
-        profile.update(status="documented", dialect="neutts",
-            emotion={"mode": "enum", "tags": ["angry", "disgusted", "sad", "happy", "fearful", "neutral", "surprised"]})
+        profile.update(
+            status="documented",
+            dialect="neutts",
+            emotion={
+                "mode": "enum",
+                "tags": ["angry", "disgusted", "sad", "happy", "fearful", "neutral", "surprised"],
+            },
+        )
     elif audio_cpp and family == "index_tts2":
         profile.update(
             status="documented",
@@ -570,10 +637,14 @@ def capabilities_for_model(
                 },
             },
         )
-        profile["notes"].append("Emotion descriptions use a whole-request native option; general instructions and phrase emotion scope are unavailable.")
+        profile["notes"].append(
+            "Emotion descriptions use a whole-request native option; general instructions and phrase emotion scope are unavailable."
+        )
     elif audio_cpp and family == "cosyvoice3":
         profile.update(
-            status="documented", dialect="instructions", instructions="field",
+            status="documented",
+            dialect="instructions",
+            instructions="field",
             instruction_scope=["request"],
             emotion={"mode": "open_description", "tags": []},
         )
@@ -585,12 +656,17 @@ def capabilities_for_model(
         )
     elif audio_cpp and family == "voxcpm2":
         profile.update(
-            status="documented", dialect="voxcpm2", instructions="inline",
-            instruction_scope=["request"], voice_design=True,
+            status="documented",
+            dialect="voxcpm2",
+            instructions="inline",
+            instruction_scope=["request"],
+            voice_design=True,
             emotion={"mode": "open_description", "tags": []},
             instruction_kind="voice_and_delivery",
         )
-        profile["notes"].append("Voice/style descriptions are parenthesized input prefixes; phrase scope is not established.")
+        profile["notes"].append(
+            "Voice/style descriptions are parenthesized input prefixes; phrase scope is not established."
+        )
     if profile["instructions"] != "none" and profile["instruction_kind"] == "none":
         profile["instruction_kind"] = "delivery"
     if profile["instructions"] != "none":
@@ -611,7 +687,9 @@ def capabilities_for_model(
         )
     if profile["dialect"] == "fish_s2":
         profile["recommended_instruction_scope"] = "request"
-        profile["notes"].append("Whole-segment directions are recommended. Phrase cues are best effort and can be ignored or continue beyond the marked words; reset cues are not closing tags.")
+        profile["notes"].append(
+            "Whole-segment directions are recommended. Phrase cues are best effort and can be ignored or continue beyond the marked words; reset cues are not closing tags."
+        )
     if profile["dialect"] == "fish_drama3":
         profile.update(
             native_instruction_scope=["request", "span"],
@@ -712,9 +790,7 @@ def decorate_service_capabilities(service: dict[str, Any]) -> None:
     """Expose one backend-authoritative capability view to UI and MCP clients."""
     catalog = service.get("model_catalog") or []
     metadata = {
-        str(item["id"]): item
-        for item in catalog
-        if isinstance(item, dict) and item.get("id")
+        str(item["id"]): item for item in catalog if isinstance(item, dict) and item.get("id")
     }
     model_ids = list(dict.fromkeys([*service.get("models", []), *metadata]))
     profiles = {
@@ -734,7 +810,5 @@ def decorate_service_capabilities(service: dict[str, Any]) -> None:
             item["expressive_capabilities"] = profiles[item["id"]]
     # Keep the legacy UI field as a projection, not a competing capability model.
     service["generation_prompt_models"] = [
-        model
-        for model, profile in profiles.items()
-        if profile["instructions"] != "none"
+        model for model, profile in profiles.items() if profile["instructions"] != "none"
     ]

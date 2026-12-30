@@ -54,9 +54,7 @@ class SoundCatalogueInput(_StrictInput):
 
 class GenerateSoundInput(_StrictInput):
     prompt: StrictStr = Field(max_length=8000)
-    model_id: StrictStr = Field(
-        default=DEFAULT_SOUND_MODEL_ID, min_length=1, max_length=255
-    )
+    model_id: StrictStr = Field(default=DEFAULT_SOUND_MODEL_ID, min_length=1, max_length=255)
     candidate_count: StrictInt = Field(
         default=1,
         ge=1,
@@ -70,10 +68,13 @@ class GenerateSoundInput(_StrictInput):
     kind: Literal["sound", "music"] | None = None
     backend: Literal["cpu", "vulkan", "cuda"] | None = None
     lyrics: Annotated[StrictStr, Field(max_length=16000)] | None = None
-    parameters: dict[
-        Annotated[StrictStr, Field(max_length=64)],
-        Annotated[StrictStr, Field(max_length=2000)] | StrictBool | StrictInt | StrictFloat,
-    ] | None = Field(default=None, max_length=32)
+    parameters: (
+        dict[
+            Annotated[StrictStr, Field(max_length=64)],
+            Annotated[StrictStr, Field(max_length=2000)] | StrictBool | StrictInt | StrictFloat,
+        ]
+        | None
+    ) = Field(default=None, max_length=32)
     seed: StrictInt | None = Field(default=None, ge=0, le=_UINT32_MAX)
     threads: StrictInt | None = Field(default=None, ge=1)
     idempotency_key: _IdempotencyKey

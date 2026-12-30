@@ -49,7 +49,9 @@ class STTLanguagePolicyTests(unittest.TestCase):
     def test_validation_rejects_only_known_local_coverage(self):
         self.assertEqual(validate_stt_language("parakeet", "pt-BR"), "pt")
         self.assertEqual(validate_stt_language("whisper", "nn"), "nn")
-        self.assertEqual(validate_stt_language("moss", "language-without-a-table"), "language-without-a-table")
+        self.assertEqual(
+            validate_stt_language("moss", "language-without-a-table"), "language-without-a-table"
+        )
         self.assertEqual(
             validate_stt_language("azure_mai_transcribe_2", "ja"),
             "ja",
@@ -66,9 +68,7 @@ class STTLanguagePolicyTests(unittest.TestCase):
             {"stt_engine": "moss", "stt_language": "language-without-a-table"},
             executable="crispasr-test",
         )
-        self.assertEqual(
-            command[command.index("-l") + 1], "language-without-a-table"
-        )
+        self.assertEqual(command[command.index("-l") + 1], "language-without-a-table")
         self.assertNotIn("-dtw", command)
         self.assertEqual(
             validate_stt_language("moss", "language-without-a-table"),
@@ -153,7 +153,9 @@ if __name__ == "__main__":
 
 def test_qwen_runtime_requires_strict_pipeline_version():
     def runtime(version):
-        return stt_backends.CrispASRRuntimeStatus(True, "crispasr", version, ("cpu", "vulkan"), "ready")
+        return stt_backends.CrispASRRuntimeStatus(
+            True, "crispasr", version, ("cpu", "vulkan"), "ready"
+        )
 
     assert stt_backends.qwen_runtime_problem(runtime("0.8.32"))
     assert stt_backends.qwen_runtime_problem(runtime("unknown"))

@@ -111,9 +111,7 @@ def _audio_plan(application, **keywords):
 
 @pytest.fixture
 def application(tmp_path):
-    with mock.patch(
-        "pandrator_manager.components.host.host_glibc_version", return_value=(2, 43)
-    ):
+    with mock.patch("pandrator_manager.components.host.host_glibc_version", return_value=(2, 43)):
         yield create_application(tmp_path / "workspace")
 
 
@@ -186,9 +184,7 @@ def test_the_command_line_shows_a_plan_in_words(application):
         with (
             redirect_stdout(output),
             redirect_stderr(StringIO()),
-            mock.patch(
-                "pandrator_manager.cli.ManagerClient.ensure_running", return_value=client
-            ),
+            mock.patch("pandrator_manager.cli.ManagerClient.ensure_running", return_value=client),
         ):
             assert cli.main(["--workspace", workspace, *arguments]) == 0
         return output.getvalue()
@@ -255,9 +251,7 @@ def test_a_command_that_waited_ends_like_its_operation(tmp_path, state, code):
 
 
 @pytest.mark.parametrize("as_json", [False, True])
-def test_a_waited_install_whose_start_failed_says_so_and_exits_one(
-    tmp_path, capsys, as_json
-):
+def test_a_waited_install_whose_start_failed_says_so_and_exits_one(tmp_path, capsys, as_json):
     failed = {
         "code": "port_in_use",
         "message": "Port 8097 is in use.",
@@ -296,9 +290,7 @@ def test_a_waited_install_whose_start_failed_says_so_and_exits_one(
     captured = capsys.readouterr()
     assert "pandrator-manager start" in captured.err
     assert "recovery page" in captured.err
-    assert json.loads(captured.out)["recovery"] == {
-        "failed_start": failed
-    }
+    assert json.loads(captured.out)["recovery"] == {"failed_start": failed}
 
 
 def test_an_older_program_can_read_an_operation(application):
@@ -318,8 +310,18 @@ def test_an_older_program_can_read_an_operation(application):
     answered = record.model_dump(mode="json")
     assert json.loads(record.model_dump_json()) == answered
     assert set(answered) == {
-        "id", "plan_id", "kind", "state", "progress", "current_task_id", "error_code",
-        "error_message", "recovery", "created_at", "updated_at", "finished_at",
+        "id",
+        "plan_id",
+        "kind",
+        "state",
+        "progress",
+        "current_task_id",
+        "error_code",
+        "error_message",
+        "recovery",
+        "created_at",
+        "updated_at",
+        "finished_at",
     }
     assert answered["recovery"]["detail"] == "Downloading model 1 of 1"
     assert OperationRecord.model_validate(answered) == record
@@ -368,9 +370,7 @@ def test_a_slow_probe_is_not_waited_for_longer_than_five_seconds(tmp_path):
 
 
 def test_measured_figures_travel_with_the_model(application):
-    models = {
-        item.id: item for item in application.registry.definition("audio_cpp").models
-    }
+    models = {item.id: item for item in application.registry.definition("audio_cpp").models}
     figures = models[KOKORO].model_info["measured"]
     assert figures["graphics_speed"] > 1 and figures["processor_speed"] > 1
     assert "measured" not in models["xtts_v2_gguf_q8_0"].model_info
@@ -425,9 +425,8 @@ def test_a_plan_of_an_older_manager_still_says_that_data_goes(application):
     plan = application.uninstall_plan(purge_data=True).model_dump(mode="json")
     assert "Deletes all your projects and all recordings in " in describe_plan(plan)
     del plan["impacts"]["uninstall"]["user_data"]
-    assert (
-        "Deletes all your projects and all recordings. This cannot be undone."
-        in describe_plan(plan)
+    assert "Deletes all your projects and all recordings. This cannot be undone." in describe_plan(
+        plan
     )
     kept = application.uninstall_plan(purge_data=False).model_dump(mode="json")
     assert "Your projects, voices and recordings are kept." in describe_plan(kept)
@@ -461,7 +460,11 @@ def test_updates_are_kept_and_survive_a_lost_connection(application):
     nothing = client.get("/v1/updates", headers=headers).get_json()
     assert nothing["manager"]["available"] is None and nothing["manager"]["newer"] is False
     assert nothing["pandrator"] == {
-        "installed": None, "available": None, "newer": False, "checked_at": None, "recent": False
+        "installed": None,
+        "available": None,
+        "newer": False,
+        "checked_at": None,
+        "recent": False,
     }
     assert nothing["components"] == {}
 
@@ -553,9 +556,7 @@ def test_release_tags_of_the_repository_are_read(application):
         b"refs/tags/v.0.21.0": b"c",
         b"refs/tags/v.0.22.0+fork.1": b"d",
     }
-    with mock.patch.object(
-        updates.porcelain, "ls_remote", return_value=SimpleNamespace(refs=refs)
-    ):
+    with mock.patch.object(updates.porcelain, "ls_remote", return_value=SimpleNamespace(refs=refs)):
         assert updates.newest_tag(application.context, "https://example.invalid") == "0.21.0"
 
 

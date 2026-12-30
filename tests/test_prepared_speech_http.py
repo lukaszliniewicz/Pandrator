@@ -399,7 +399,7 @@ def test_prepared_callable_resolves_before_url_and_options_stay_late(
 
 
 def configure_candidate(
-    monkeypatch: pytest.MonkeyPatch
+    monkeypatch: pytest.MonkeyPatch,
 ) -> tuple[dict[str, object], dict[str, object]]:
     settings: dict[str, object] = {}
     endpoint: dict[str, object] = {

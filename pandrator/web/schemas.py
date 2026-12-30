@@ -66,9 +66,7 @@ class ErrorBody(StrictModel):
 
 class SessionCreate(StrictModel):
     name: str = Field(min_length=1, max_length=255)
-    workflow_kind: Literal["audiobook", "subtitles", "voiceover", "media_edit"] = (
-        "audiobook"
-    )
+    workflow_kind: Literal["audiobook", "subtitles", "voiceover", "media_edit"] = "audiobook"
     interface_mode: Literal["simple", "advanced"] = "simple"
     source_language: str = Field(default="auto", min_length=2, max_length=40)
     target_language: str | None = Field(default=None, min_length=2, max_length=40)
@@ -100,14 +98,10 @@ class SessionCreate(StrictModel):
 
 class SessionUpdate(StrictModel):
     name: str | None = Field(default=None, min_length=1, max_length=255)
-    workflow_kind: (
-        Literal["audiobook", "subtitles", "voiceover", "media_edit"] | None
-    ) = None
+    workflow_kind: Literal["audiobook", "subtitles", "voiceover", "media_edit"] | None = None
     interface_mode: Literal["simple", "advanced"] | None = Field(
         default=None,
-        json_schema_extra={
-            "anyOf": [{"type": "string", "enum": ["simple", "advanced"]}]
-        },
+        json_schema_extra={"anyOf": [{"type": "string", "enum": ["simple", "advanced"]}]},
     )
     source_language: str | None = Field(default=None, min_length=2, max_length=40)
     target_language: str | None = Field(default=None, min_length=2, max_length=40)
@@ -271,9 +265,7 @@ ModelOutputModality = Literal["text", "image", "audio"]
 
 def _normalize_modalities(value: Any) -> Any:
     if value is None:
-        raise PydanticCustomError(
-            "modalities_list", "Modalities must be provided as a list."
-        )
+        raise PydanticCustomError("modalities_list", "Modalities must be provided as a list.")
     if not isinstance(value, list):
         return value
     return [item.strip().lower() if isinstance(item, str) else item for item in value]
@@ -310,12 +302,8 @@ class ModelCreate(StrictModel):
     _normalize_output_modalities = field_validator("output_modalities", mode="before")(
         _normalize_modalities
     )
-    _unique_input_modalities = field_validator("input_modalities")(
-        _validate_unique_modalities
-    )
-    _unique_output_modalities = field_validator("output_modalities")(
-        _validate_unique_modalities
-    )
+    _unique_input_modalities = field_validator("input_modalities")(_validate_unique_modalities)
+    _unique_output_modalities = field_validator("output_modalities")(_validate_unique_modalities)
 
 
 class ModelUpdate(StrictModel):
@@ -343,12 +331,8 @@ class ModelUpdate(StrictModel):
     _normalize_output_modalities = field_validator("output_modalities", mode="before")(
         _normalize_modalities
     )
-    _unique_input_modalities = field_validator("input_modalities")(
-        _validate_unique_modalities
-    )
-    _unique_output_modalities = field_validator("output_modalities")(
-        _validate_unique_modalities
-    )
+    _unique_input_modalities = field_validator("input_modalities")(_validate_unique_modalities)
+    _unique_output_modalities = field_validator("output_modalities")(_validate_unique_modalities)
 
 
 class PdfRectInput(StrictModel):
@@ -364,9 +348,7 @@ class PdfCropInput(StrictModel):
 
 
 class PdfWhiteoutInput(PdfCropInput):
-    color: list[float] = Field(
-        default_factory=lambda: [1.0, 1.0, 1.0], min_length=3, max_length=3
-    )
+    color: list[float] = Field(default_factory=lambda: [1.0, 1.0, 1.0], min_length=3, max_length=3)
 
 
 class PdfEditRequest(StrictModel):
@@ -380,7 +362,9 @@ class PdfEditRequest(StrictModel):
 class SubtitleSegmentInput(StrictModel):
     id: str | None = Field(default=None, max_length=80)
     turn_id: str | None = Field(default=None, max_length=120)
-    source_passage_ids: list[Annotated[str, Field(min_length=1, max_length=120)]] = Field(default_factory=list, max_length=500)
+    source_passage_ids: list[Annotated[str, Field(min_length=1, max_length=120)]] = Field(
+        default_factory=list, max_length=500
+    )
     starts_new_turn: bool = Field(default=False, strict=True)
     origin_segment_id: str | None = Field(default=None, max_length=80)
     split_boundary_id: str | None = Field(default=None, max_length=120)
@@ -508,8 +492,12 @@ class SubtitleEvidenceResolveRequest(StrictModel):
     candidate_id: str | None = Field(default=None, max_length=120)
     text: str | None = Field(default=None, max_length=16000)
     note: str = Field(default="", max_length=4000)
-    expected_revision: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$", strict=True,
-        description="Latest record.revision token; required for a new decision when collaboration is enabled.")
+    expected_revision: str | None = Field(
+        default=None,
+        pattern=r"^[0-9a-f]{64}$",
+        strict=True,
+        description="Latest record.revision token; required for a new decision when collaboration is enabled.",
+    )
 
     @model_validator(mode="after")
     def _validate_resolution(self) -> SubtitleEvidenceResolveRequest:
@@ -532,9 +520,7 @@ class VoiceCreate(StrictModel):
     name: str = Field(min_length=1, max_length=255)
     language: str | None = Field(default=None, max_length=40)
     description: str | None = None
-    voice_category: Literal["male", "female", "androgynous", "unspecified"] = (
-        "unspecified"
-    )
+    voice_category: Literal["male", "female", "androgynous", "unspecified"] = "unspecified"
     profile: VoiceProfile | None = None
 
 
@@ -726,9 +712,7 @@ class ChunkUploadInitialize(StrictModel):
     session_id: str | None = None
     workspace_id: str | None = Field(default=None, min_length=1, max_length=80)
     sha256: str | None = Field(default=None, min_length=64, max_length=64)
-    chunk_size: int = Field(
-        default=8 * 1024 * 1024, ge=1024 * 1024, le=16 * 1024 * 1024
-    )
+    chunk_size: int = Field(default=8 * 1024 * 1024, ge=1024 * 1024, le=16 * 1024 * 1024)
 
     @model_validator(mode="after")
     def staged_upload_requires_session(self):
@@ -747,9 +731,7 @@ class GenerationSegmentCreate(StrictModel):
     text: str = Field(min_length=1)
     source_segment_ids: list[str | int] = Field(default_factory=list)
     alignment_group: str | None = Field(default=None, max_length=64)
-    node_kind: Literal["paragraph", "heading", "chapter_marker", "subtitle_cue"] = (
-        "paragraph"
-    )
+    node_kind: Literal["paragraph", "heading", "chapter_marker", "subtitle_cue"] = "paragraph"
     paragraph_break_after: bool = False
     speaker: str | None = Field(default=None, max_length=160)
     voice_id: str | None = None
@@ -774,13 +756,21 @@ class GenerationPlanCreate(StrictModel):
 
 class GenerationSegmentSelector(StrictModel):
     segment_id: str | None = Field(default=None, min_length=1, max_length=80)
-    source_cue_ids: list[str | StrictInt] | None = Field(default=None, min_length=1, max_length=1000)
+    source_cue_ids: list[str | StrictInt] | None = Field(
+        default=None, min_length=1, max_length=1000
+    )
     ordinal: StrictInt | None = Field(default=None, ge=0)
     result_ref: str | None = Field(default=None, min_length=1, max_length=80)
 
     @model_validator(mode="after")
     def exactly_one_selector(self) -> GenerationSegmentSelector:
-        if sum(value is not None for value in (self.segment_id, self.source_cue_ids, self.ordinal, self.result_ref)) != 1:
+        if (
+            sum(
+                value is not None
+                for value in (self.segment_id, self.source_cue_ids, self.ordinal, self.result_ref)
+            )
+            != 1
+        ):
             raise ValueError("Choose exactly one segment selector.")
         return self
 
@@ -816,14 +806,29 @@ class GenerationTopologyEdit(StrictModel):
     @model_validator(mode="after")
     def validate_edit_shape(self) -> GenerationTopologyEdit:
         if self.action == "split":
-            if (self.segment_id is None) == (self.segment is None) or (self.cursor is None) == (self.boundary is None):
-                raise ValueError("A split needs exactly one segment selector and one boundary selector.")
-            if any(value is not None for value in (self.left_segment_id, self.right_segment_id, self.left, self.right)):
+            if (self.segment_id is None) == (self.segment is None) or (self.cursor is None) == (
+                self.boundary is None
+            ):
+                raise ValueError(
+                    "A split needs exactly one segment selector and one boundary selector."
+                )
+            if any(
+                value is not None
+                for value in (self.left_segment_id, self.right_segment_id, self.left, self.right)
+            ):
                 raise ValueError("A split cannot contain merge selectors.")
         else:
-            if (self.left_segment_id is None) == (self.left is None) or (self.right_segment_id is None) == (self.right is None):
+            if (self.left_segment_id is None) == (self.left is None) or (
+                self.right_segment_id is None
+            ) == (self.right is None):
                 raise ValueError("A merge needs exactly one left selector and one right selector.")
-            if any(value is not None for value in (self.segment_id, self.segment, self.cursor, self.boundary)) or self.text_layer != "display":
+            if (
+                any(
+                    value is not None
+                    for value in (self.segment_id, self.segment, self.cursor, self.boundary)
+                )
+                or self.text_layer != "display"
+            ):
                 raise ValueError("A merge cannot contain split selectors.")
         return self
 
@@ -846,7 +851,9 @@ class GenerationPlanTopologyRequest(StrictModel):
     right_segment_id: str | None = Field(default=None, min_length=1, max_length=80)
     target_revision_id: str | None = Field(default=None, min_length=1, max_length=80)
 
-    segment_ids: list[Annotated[str, Field(min_length=1, max_length=80)]] | None = Field(default=None, min_length=1, max_length=100)
+    segment_ids: list[Annotated[str, Field(min_length=1, max_length=80)]] | None = Field(
+        default=None, min_length=1, max_length=100
+    )
     boundaries: list[StrictInt] | None = Field(default=None, max_length=199)
     max_chars: StrictInt | None = Field(default=None, ge=40, le=4000)
 
@@ -877,7 +884,8 @@ class GenerationPlanTopologyRequest(StrictModel):
         forbidden = sorted(
             key
             for key, value in fields.items()
-            if key not in required and value is not None
+            if key not in required
+            and value is not None
             and not (self.action == "split" and key == "passage_boundary_id")
             and not (self.action == "resegment" and key in {"boundaries", "max_chars"})
         )
@@ -887,14 +895,8 @@ class GenerationPlanTopologyRequest(StrictModel):
                 details.append(f"missing {', '.join(missing)}")
             if forbidden:
                 details.append(f"forbidden {', '.join(forbidden)}")
-            raise ValueError(
-                f"Invalid {self.action} topology operation ({'; '.join(details)})."
-            )
-        if (
-            self.action == "split"
-            and self.cursor is not None
-            and not isinstance(self.cursor, int)
-        ):
+            raise ValueError(f"Invalid {self.action} topology operation ({'; '.join(details)}).")
+        if self.action == "split" and self.cursor is not None and not isinstance(self.cursor, int):
             raise ValueError("Split cursor must be an integer.")
         if self.boundaries is not None and self.max_chars is not None:
             raise ValueError("Choose explicit boundaries or max_chars, not both.")
@@ -904,9 +906,7 @@ class GenerationPlanTopologyRequest(StrictModel):
 class GenerationSegmentUpdate(StrictModel):
     text: str | None = Field(default=None, min_length=1)
     optimized_text: str | None = None
-    node_kind: (
-        Literal["paragraph", "heading", "chapter_marker", "subtitle_cue"] | None
-    ) = None
+    node_kind: Literal["paragraph", "heading", "chapter_marker", "subtitle_cue"] | None = None
     paragraph_break_after: bool | None = None
     voice_id: str | None = None
     voice: str | None = Field(default=None, max_length=255)
@@ -1044,7 +1044,9 @@ class TtsVoicePreviewRequest(StrictModel):
     model: str = Field(default="", max_length=300)
     voice: str = Field(default="", max_length=300)
     voice_id: StrictStr | None = Field(
-        default=None, min_length=1, max_length=80,
+        default=None,
+        min_length=1,
+        max_length=80,
         description="Managed voice to select. Linked audio.cpp samples are retained for this audition.",
     )
     language: str = Field(default="", max_length=40)
@@ -1231,18 +1233,14 @@ class DispatchExecutionMixin(StrictModel):
     )
     execution_mode: Literal["serial", "parallel"] = "serial"
     max_parallel_batches: int = Field(default=1, ge=1, le=MAX_PARALLEL_BATCHES)
-    context_capsule: DispatchContextCapsule = Field(
-        default_factory=DispatchContextCapsule
-    )
+    context_capsule: DispatchContextCapsule = Field(default_factory=DispatchContextCapsule)
 
     @model_validator(mode="after")
     def validate_execution_width(self):
         if self.execution_mode == "serial" and self.max_parallel_batches != 1:
             raise ValueError("Serial execution requires max_parallel_batches=1.")
         if self.execution_mode == "parallel" and self.max_parallel_batches < 2:
-            raise ValueError(
-                "Parallel execution requires max_parallel_batches from 2 to 8."
-            )
+            raise ValueError("Parallel execution requires max_parallel_batches from 2 to 8.")
         return self
 
 
@@ -1342,9 +1340,7 @@ class DispatchRunCreateRequest(DispatchExecutionMixin):
         requested = "full" if legacy_enabled else "none"
         canonical = migrated.get("timing_context_mode")
         if canonical is not None and canonical != requested:
-            raise ValueError(
-                "include_timing_context conflicts with timing_context_mode."
-            )
+            raise ValueError("include_timing_context conflicts with timing_context_mode.")
         migrated["timing_context_mode"] = requested
         return migrated
 
@@ -1380,7 +1376,9 @@ class DispatchSplitBoundariesRequest(StrictModel):
 
 
 class DispatchCorrectionOperation(StrictModel):
-    split_boundary_ids: list[Annotated[str, Field(min_length=1, max_length=120)]] = Field(default_factory=list, max_length=499)
+    split_boundary_ids: list[Annotated[str, Field(min_length=1, max_length=120)]] = Field(
+        default_factory=list, max_length=499
+    )
     new_turn_boundary_ids: list[Annotated[str, Field(min_length=1, max_length=120)]] = Field(
         default_factory=list,
         max_length=499,
@@ -1403,7 +1401,9 @@ class DispatchCorrectionOperation(StrictModel):
 
     @model_validator(mode="after")
     def validate_operation_shape(self) -> DispatchCorrectionOperation:
-        if self.split_boundary_ids and (self.action != "split" or len(self.split_boundary_ids) != len(self.texts) - 1):
+        if self.split_boundary_ids and (
+            self.action != "split" or len(self.split_boundary_ids) != len(self.texts) - 1
+        ):
             raise ValueError("split_boundary_ids must match the boundaries between split texts.")
         if set(self.new_turn_boundary_ids) - set(self.split_boundary_ids):
             raise ValueError("new_turn_boundary_ids must be among split_boundary_ids.")
@@ -1467,9 +1467,7 @@ class DispatchTranslationItem(StrictModel):
     @model_validator(mode="after")
     def validate_passage_identity(self):
         if (self.cue_id is None) == (self.cue_ids is None):
-            raise ValueError(
-                "Provide cue_id for one passage or cue_ids for an adjacent merge."
-            )
+            raise ValueError("Provide cue_id for one passage or cue_ids for an adjacent merge.")
         return self
 
 
@@ -1669,9 +1667,13 @@ class SpeechOptimizationDispatchItem(StrictModel):
     unit_id: int = Field(ge=1)
     text: str | None = Field(default=None, min_length=1, max_length=4 * 1024 * 1024)
     speech_xml: str | None = Field(default=None, max_length=256 * 1024)
-    annotations: list[SpeechOptimizationDispatchAnnotationInput] | None = Field(default=None, max_length=500)
+    annotations: list[SpeechOptimizationDispatchAnnotationInput] | None = Field(
+        default=None, max_length=500
+    )
     source_sha256: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
-    boundary_after: Literal["continuation", "dialogue_turn", "paragraph", "scene", "chapter"] | None = None
+    boundary_after: (
+        Literal["continuation", "dialogue_turn", "paragraph", "scene", "chapter"] | None
+    ) = None
 
     @model_validator(mode="after")
     def validate_annotation_payload(self):
@@ -1816,9 +1818,7 @@ class MediaEditDispatchCut(StrictModel):
                 "Exactly one of start_cue_id or start_at_media_start=true is required."
             )
         if (self.end_cue_id is not None) == self.end_at_media_end:
-            raise ValueError(
-                "Exactly one of end_cue_id or end_at_media_end=true is required."
-            )
+            raise ValueError("Exactly one of end_cue_id or end_at_media_end=true is required.")
         return self
 
 

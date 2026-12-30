@@ -44,11 +44,7 @@ class _Supervisor:
                     component_id=spec.component_id,
                     service_key=service_id,
                     desired_running=running,
-                    endpoint=(
-                        f"http://127.0.0.1:{spec.ports[0]}"
-                        if spec.ports
-                        else None
-                    ),
+                    endpoint=(f"http://127.0.0.1:{spec.ports[0]}" if spec.ports else None),
                     port=spec.ports[0] if spec.ports else None,
                     process=(
                         ProcessIdentity(
@@ -85,9 +81,7 @@ class _Supervisor:
             raise self.fail_start
         spec = self.specs[service_id]
         for dependency in spec.dependencies:
-            self.start(
-                dependency, cancellation=cancellation, stoppable=stoppable
-            )
+            self.start(dependency, cancellation=cancellation, stoppable=stoppable)
         self.started.append(service_id)
         self.running.add(service_id)
         return self.snapshot()[0]
@@ -160,9 +154,7 @@ class ApplicationRuntimeTests(unittest.TestCase):
         )
 
     def _running_supervisor(self) -> _Supervisor:
-        supervisor = _Supervisor(
-            running={PANDRATOR_API_SERVICE, PANDRATOR_WORKER_SERVICE}
-        )
+        supervisor = _Supervisor(running={PANDRATOR_API_SERVICE, PANDRATOR_WORKER_SERVICE})
         for spec in _specs(self.layout, exposure=EndpointExposure(port=18097)):
             supervisor.replace_spec(spec)
         return supervisor
@@ -197,9 +189,7 @@ class ApplicationRuntimeTests(unittest.TestCase):
             answer = session.return_value.__enter__.return_value.post.return_value
             answer.status_code = 200
             answer.json.return_value = {"token": "sign-in"}
-            self.assertEqual(
-                "http://127.0.0.1:18097/#bootstrap=sign-in", runtime.launch_url()
-            )
+            self.assertEqual("http://127.0.0.1:18097/#bootstrap=sign-in", runtime.launch_url())
             stopped = self._runtime(_Supervisor())
             with self.assertRaises(ManagerError) as refused:
                 stopped.launch_url()

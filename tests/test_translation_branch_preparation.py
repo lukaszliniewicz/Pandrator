@@ -1,4 +1,5 @@
 """Branch file preparation keeps media IO outside the SQLite writer lease."""
+
 from __future__ import annotations
 
 import errno
@@ -60,14 +61,23 @@ def _project(case, *, planned=False):
     source_id = getattr(case, "source_id", case.source.id)
     if planned:
         with case.database.session() as db:
-            db.add(SessionSetting(session_id=source_id, section="multilingual_setup", value_json={
-                "target_languages": ["de", "fr", "it", "es"],
-                "generate_voiceover": False,
-            }))
+            db.add(
+                SessionSetting(
+                    session_id=source_id,
+                    section="multilingual_setup",
+                    value_json={
+                        "target_languages": ["de", "fr", "it", "es"],
+                        "generate_voiceover": False,
+                    },
+                )
+            )
     with case.database.snapshot_session() as db:
         revision = db.get(SessionRecord, source_id).revision
-    payload = {"checkpoint_artifact_id": case.checkpoint.id, "expected_revision": revision,
-               "create_planned_branches": planned}
+    payload = {
+        "checkpoint_artifact_id": case.checkpoint.id,
+        "expected_revision": revision,
+        "create_planned_branches": planned,
+    }
     url = f"/api/v1/sessions/{source_id}/translation-project"
     headers = {**case.headers, "Idempotency-Key": "prepared-project-key"}
     if planned:
@@ -75,10 +85,14 @@ def _project(case, *, planned=False):
     response = case.client.post(url, json=payload, headers=headers)
     assert response.status_code == 200, response.get_json()
     project = response.get_json()["project"]
-    return (f"/api/v1/translation-projects/{project['id']}/branches",
-            {"expected_revision": project["revision"],
-             "targets": [{"target_language": value} for value in ("de", "fr", "it", "es")]},
-            {**case.headers, "Idempotency-Key": "prepared-branches-key"})
+    return (
+        f"/api/v1/translation-projects/{project['id']}/branches",
+        {
+            "expected_revision": project["revision"],
+            "targets": [{"target_language": value} for value in ("de", "fr", "it", "es")],
+        },
+        {**case.headers, "Idempotency-Key": "prepared-branches-key"},
+    )
 
 
 def _without_hard_links(monkeypatch):
@@ -148,7 +162,9 @@ def _io_guard(case, monkeypatch):
 
 @pytest.mark.parametrize("links", [True, False], ids=["hard_links", "copies"])
 @pytest.mark.parametrize("planned", [False, True])
-def test_edited_four_branch_http_has_no_writer_file_io_and_replays(edited_case, monkeypatch, planned, links):
+def test_edited_four_branch_http_has_no_writer_file_io_and_replays(
+    edited_case, monkeypatch, planned, links
+):
     case = edited_case
     url, payload, headers = _project(case, planned=planned)
     if not links:
@@ -163,14 +179,33 @@ def test_edited_four_branch_http_has_no_writer_file_io_and_replays(edited_case, 
     assert case.paths.managed_path(case.source.relative_path) in hashes
     with case.database.snapshot_session() as db:
         assert len(list(db.scalars(select(TranslationProjectBranch)))) == 4
-        assert len(list(db.scalars(select(ApiIdempotency).where(
-            ApiIdempotency.idempotency_key == headers["Idempotency-Key"])))) == 1
+        assert (
+            len(
+                list(
+                    db.scalars(
+                        select(ApiIdempotency).where(
+                            ApiIdempotency.idempotency_key == headers["Idempotency-Key"]
+                        )
+                    )
+                )
+            )
+            == 1
+        )
         child_paths = []
         originals = {}
         for branch in branches:
             child_id = branch["session_id"]
             assert db.scalar(select(MediaEditPlan).where(MediaEditPlan.session_id == child_id))
-            assert len(list(db.scalars(select(SubtitleEvidence).where(SubtitleEvidence.session_id == child_id)))) == 1
+            assert (
+                len(
+                    list(
+                        db.scalars(
+                            select(SubtitleEvidence).where(SubtitleEvidence.session_id == child_id)
+                        )
+                    )
+                )
+                == 1
+            )
             children = list(db.scalars(select(Artifact).where(Artifact.session_id == child_id)))
             assert len([item for item in children if item.role.startswith("media_edit_")]) == 3
             assert not any(item.role in {"assembled_audio", "translation"} for item in children)
@@ -188,7 +223,9 @@ def test_edited_four_branch_http_has_no_writer_file_io_and_replays(edited_case, 
             assert shared == []
             assert len({path.stat().st_ino for path in child_paths}) == len(child_paths)
     with monkeypatch.context() as retry_patch:
-        retry_patch.setattr(_PreparedForkFiles, "materialize", lambda self: pytest.fail("replay prepared files"))
+        retry_patch.setattr(
+            _PreparedForkFiles, "materialize", lambda self: pytest.fail("replay prepared files")
+        )
         replay = case.client.post(url, json=payload, headers=headers)
     assert replay.status_code == 200
     assert replay.headers["Idempotency-Replayed"] == "true"
@@ -240,8 +277,13 @@ def test_copy_gate_allows_actual_queue_heartbeat(simple_case, monkeypatch):
     thread.start()
     try:
         assert entered.wait(10)
-        assert queue.heartbeat(job.id, "prepared-branch-worker", lease_generation=job.lease_generation,
-                               progress=0.5, detail="copy is still gated")
+        assert queue.heartbeat(
+            job.id,
+            "prepared-branch-worker",
+            lease_generation=job.lease_generation,
+            progress=0.5,
+            detail="copy is still gated",
+        )
     finally:
         release.set()
         thread.join(15)
@@ -252,7 +294,9 @@ def test_copy_gate_allows_actual_queue_heartbeat(simple_case, monkeypatch):
 
 
 @pytest.mark.parametrize("change", ["source", "artifact", "revision", "active_revision", "file"])
-def test_stale_preparation_conflicts_without_children_or_directories(simple_case, monkeypatch, change):
+def test_stale_preparation_conflicts_without_children_or_directories(
+    simple_case, monkeypatch, change
+):
     case = simple_case
     url, payload, headers = _project(case)
     before = {path.name for path in case.paths.sessions.iterdir()}
@@ -269,15 +313,21 @@ def test_stale_preparation_conflicts_without_children_or_directories(simple_case
                 document = Document(session_id=case.source.id, stage="correction", language="en")
                 db.add(document)
                 db.flush()
-                revision = DocumentRevision(document_id=document.id, revision_number=1,
-                                            content_hash="changed", reviewed=True)
+                revision = DocumentRevision(
+                    document_id=document.id,
+                    revision_number=1,
+                    content_hash="changed",
+                    reviewed=True,
+                )
                 db.add(revision)
                 db.flush()
                 document.active_revision_id = revision.id if change == "revision" else None
                 checkpoint = db.get(Artifact, case.checkpoint.id)
                 checkpoint.metadata_json = {**checkpoint.metadata_json, "revision_id": revision.id}
             else:
-                case.paths.managed_path(case.checkpoint.relative_path).write_text("changed", encoding="utf-8")
+                case.paths.managed_path(case.checkpoint.relative_path).write_text(
+                    "changed", encoding="utf-8"
+                )
 
     monkeypatch.setattr(_PreparedForkFiles, "materialize", stale)
     response = case.client.post(url, json=payload, headers=headers)
@@ -286,8 +336,16 @@ def test_stale_preparation_conflicts_without_children_or_directories(simple_case
     with case.database.snapshot_session() as db:
         assert list(db.scalars(select(TranslationProjectBranch))) == []
         assert len(list(db.scalars(select(SessionRecord)))) == 1
-        assert list(db.scalars(select(ApiIdempotency).where(
-            ApiIdempotency.idempotency_key == headers["Idempotency-Key"]))) == []
+        assert (
+            list(
+                db.scalars(
+                    select(ApiIdempotency).where(
+                        ApiIdempotency.idempotency_key == headers["Idempotency-Key"]
+                    )
+                )
+            )
+            == []
+        )
 
 
 @pytest.mark.parametrize("failure", ["copy", "missing", "corrupt"])
@@ -334,8 +392,12 @@ def test_srt_fallback_is_parsed_before_writer(simple_case, monkeypatch):
     assert response.status_code == 200, response.get_json()
     for branch in response.get_json()["project"]["branches"]:
         with case.database.snapshot_session() as db:
-            document = db.scalar(select(Document).where(Document.session_id == branch["session_id"]))
-            segment = db.scalar(select(Segment).where(Segment.revision_id == document.active_revision_id))
+            document = db.scalar(
+                select(Document).where(Document.session_id == branch["session_id"])
+            )
+            segment = db.scalar(
+                select(Segment).where(Segment.revision_id == document.active_revision_id)
+            )
             assert segment.text == "Hello."
     assert not list(case.paths.sessions.glob(".fork-preparation-*"))
 
@@ -364,34 +426,60 @@ def test_planned_failure_rolls_back_project_and_owned_files(simple_case, monkeyp
         assert list(db.scalars(select(ApiIdempotency))) == []
 
 
-def test_evidence_closure_includes_references_introduced_by_candidate_revision(edited_case, monkeypatch):
+def test_evidence_closure_includes_references_introduced_by_candidate_revision(
+    edited_case, monkeypatch
+):
     case = edited_case
     with case.database.session() as db:
-        first_evidence = db.scalar(select(SubtitleEvidence).where(SubtitleEvidence.session_id == case.source_id))
+        first_evidence = db.scalar(
+            select(SubtitleEvidence).where(SubtitleEvidence.session_id == case.source_id)
+        )
         candidate_id = first_evidence.candidates_json[0]["transcript_artifact_id"]
         candidate = db.get(Artifact, candidate_id)
         document = Document(session_id=case.source_id, stage="transcription", language="en")
         db.add(document)
         db.flush()
-        revision = DocumentRevision(document_id=document.id, revision_number=1,
-                                    content_hash="auxiliary-revision", reviewed=True)
+        revision = DocumentRevision(
+            document_id=document.id,
+            revision_number=1,
+            content_hash="auxiliary-revision",
+            reviewed=True,
+        )
         db.add(revision)
         db.flush()
-        segment = Segment(revision_id=revision.id, ordinal=0, node_kind="subtitle_cue",
-                          start_ms=0, end_ms=1000, text="Auxiliary", metadata_json={})
+        segment = Segment(
+            revision_id=revision.id,
+            ordinal=0,
+            node_kind="subtitle_cue",
+            start_ms=0,
+            end_ms=1000,
+            text="Auxiliary",
+            metadata_json={},
+        )
         db.add(segment)
         db.flush()
         extra = SubtitleEvidence(
-            session_id=case.source_id, source_artifact_id=candidate.id,
-            source_revision_id=revision.id, source_segment_id=segment.id,
-            cue_id=1, start_ms=0, end_ms=1000, clip_start_ms=0, clip_end_ms=1000,
-            reason="Nested evidence", status="completed", candidates_json=[],
+            session_id=case.source_id,
+            source_artifact_id=candidate.id,
+            source_revision_id=revision.id,
+            source_segment_id=segment.id,
+            cue_id=1,
+            start_ms=0,
+            end_ms=1000,
+            clip_start_ms=0,
+            clip_end_ms=1000,
+            reason="Nested evidence",
+            status="completed",
+            candidates_json=[],
         )
         db.add(extra)
         db.flush()
         segment.metadata_json = {"evidence_ids": [extra.id]}
-        candidate.metadata_json = {**candidate.metadata_json, "revision_id": revision.id,
-                                   "document_id": document.id}
+        candidate.metadata_json = {
+            **candidate.metadata_json,
+            "revision_id": revision.id,
+            "document_id": document.id,
+        }
     url, payload, headers = _project(case)
     _io_guard(case, monkeypatch)
     response = case.client.post(url, json=payload, headers=headers)
@@ -399,14 +487,18 @@ def test_evidence_closure_includes_references_introduced_by_candidate_revision(e
     with case.database.snapshot_session() as db:
         for branch in response.get_json()["project"]["branches"]:
             child_id = branch["session_id"]
-            evidence = list(db.scalars(select(SubtitleEvidence).where(SubtitleEvidence.session_id == child_id)))
+            evidence = list(
+                db.scalars(select(SubtitleEvidence).where(SubtitleEvidence.session_id == child_id))
+            )
             assert len(evidence) == 2
             copied_extra = next(item for item in evidence if item.reason == "Nested evidence")
             copied_segment = db.get(Segment, copied_extra.source_segment_id)
             assert copied_segment.metadata_json["evidence_ids"] == [copied_extra.id]
 
 
-def test_concurrent_same_key_keeps_one_receipt_and_four_independent_branches(simple_case, monkeypatch):
+def test_concurrent_same_key_keeps_one_receipt_and_four_independent_branches(
+    simple_case, monkeypatch
+):
     case = simple_case
     url, payload, headers = _project(case)
     before = {path.name for path in case.paths.sessions.iterdir()}
@@ -436,14 +528,26 @@ def test_concurrent_same_key_keeps_one_receipt_and_four_independent_branches(sim
     assert not errors
     assert len(responses) == 2
     assert [response.status_code for response in responses] == [200, 200]
-    assert sum(response.headers.get("Idempotency-Replayed") == "true" for response in responses) == 1
+    assert (
+        sum(response.headers.get("Idempotency-Replayed") == "true" for response in responses) == 1
+    )
     assert responses[0].get_json() == responses[1].get_json()
     assert len({path.name for path in case.paths.sessions.iterdir()} - before) == 4
     assert not list(case.paths.sessions.glob(".fork-preparation-*"))
     with case.database.snapshot_session() as db:
         assert len(list(db.scalars(select(TranslationProjectBranch)))) == 4
-        assert len(list(db.scalars(select(ApiIdempotency).where(
-            ApiIdempotency.idempotency_key == headers["Idempotency-Key"])))) == 1
+        assert (
+            len(
+                list(
+                    db.scalars(
+                        select(ApiIdempotency).where(
+                            ApiIdempotency.idempotency_key == headers["Idempotency-Key"]
+                        )
+                    )
+                )
+            )
+            == 1
+        )
 
 
 def test_empty_srt_retains_existing_success_semantics(simple_case, monkeypatch):
@@ -451,7 +555,11 @@ def test_empty_srt_retains_existing_success_semantics(simple_case, monkeypatch):
     path = case.paths.managed_path(case.checkpoint.relative_path)
     path.write_bytes(b"")
     case.checkpoint = case.artifacts.register(
-        path, kind="srt", role="correction", session_id=case.source.id, metadata={"language": "en"},
+        path,
+        kind="srt",
+        role="correction",
+        session_id=case.source.id,
+        metadata={"language": "en"},
     )
     url, payload, headers = _project(case)
     _io_guard(case, monkeypatch)
@@ -546,7 +654,12 @@ def _persisted_ids(case):
     with case.database.snapshot_session() as db:
         return tuple(
             tuple(sorted(db.scalars(select(model.id))))
-            for model in (SessionRecord, TranslationProject, TranslationProjectBranch, ApiIdempotency)
+            for model in (
+                SessionRecord,
+                TranslationProject,
+                TranslationProjectBranch,
+                ApiIdempotency,
+            )
         )
 
 
@@ -555,8 +668,11 @@ def test_invalid_branch_target_fails_before_preparation_io(simple_case, monkeypa
     case = simple_case
     url, payload, headers = _project(case)
     if duplicate == "existing":
-        created = case.client.post(url, json={**payload, "targets": [{"target_language": "de"}]},
-                                   headers={**headers, "Idempotency-Key": "seed-existing-language"})
+        created = case.client.post(
+            url,
+            json={**payload, "targets": [{"target_language": "de"}]},
+            headers={**headers, "Idempotency-Key": "seed-existing-language"},
+        )
         assert created.status_code == 200, created.get_json()
         payload["expected_revision"] = created.get_json()["project"]["revision"]
         payload["targets"] = [{"target_language": "de"}]
@@ -594,7 +710,9 @@ def test_invalid_planned_project_fails_before_preparation_io(simple_case, monkey
     before_ids = _persisted_ids(case)
     _forbid_preparation_io(monkeypatch)
     response = case.client.post(url, json=payload, headers=headers)
-    assert response.status_code == (409 if invalid == "existing_project" else 422), response.get_json()
+    assert response.status_code == (409 if invalid == "existing_project" else 422), (
+        response.get_json()
+    )
     assert {path.name for path in case.paths.sessions.iterdir()} == before
     assert _persisted_ids(case) == before_ids
 

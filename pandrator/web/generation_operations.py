@@ -544,8 +544,7 @@ def get_generation_operation(
         result_coverage = None
         result_run_id: str | None = None
         ended = run is not None and (
-            (child_view.state if child_view is not None else root_view.state)
-            in TERMINAL_STATES
+            (child_view.state if child_view is not None else root_view.state) in TERMINAL_STATES
         )
         history = GenerationHistoryReader(database)
         if run is not None and ended:
@@ -555,9 +554,7 @@ def get_generation_operation(
                     session, database, run, audio_version_side="after"
                 )
                 result_run = (
-                    session.scalar(
-                        _run_statement().where(GenerationRun.id == result_run_id)
-                    )
+                    session.scalar(_run_statement().where(GenerationRun.id == result_run_id))
                     if result_run_id != run.id
                     else None
                 )

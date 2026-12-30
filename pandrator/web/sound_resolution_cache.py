@@ -38,8 +38,12 @@ def cache_key(item: WorkItem) -> str:
 
 
 def find_cache(
-    session: Session, paths: DataPaths, session_id: str, item: WorkItem,
-    *, before_io: Callable[[], None] | None = None,
+    session: Session,
+    paths: DataPaths,
+    session_id: str,
+    item: WorkItem,
+    *,
+    before_io: Callable[[], None] | None = None,
 ) -> AlignedBookText | None:
     assert item.artifact_id is not None and item.transcript is not None
     candidates = session.scalars(
@@ -93,8 +97,12 @@ def find_cache(
 
 
 def stage_cache(
-    paths: DataPaths, item: WorkItem, aligned: AlignedBookText, workdir: Path,
-    *, before_io: Callable[[], None] | None = None,
+    paths: DataPaths,
+    item: WorkItem,
+    aligned: AlignedBookText,
+    workdir: Path,
+    *,
+    before_io: Callable[[], None] | None = None,
 ) -> Path:
     content = {"schema_version": 1, "cache_key": cache_key(item), "alignment": aligned.as_dict()}
     path = workdir / f"alignment-{uuid.uuid4()}.json"
@@ -113,7 +121,8 @@ def publish_cache(
     item: WorkItem,
     staged: Path,
     prepared: PreparedArtifactRegistration,
-    *, before_io: Callable[[], None] | None = None,
+    *,
+    before_io: Callable[[], None] | None = None,
 ) -> str:
     assert item.artifact_id is not None
     if before_io is not None:

@@ -30,7 +30,9 @@ class WebSecurityBoundaryTests(unittest.TestCase):
             app = create_app(data_root=directory, testing=True, bootstrap_tokens=bootstrap)
             try:
                 client = app.test_client()
-                csrf = client.post("/api/v1/auth/bootstrap", json={"token": token}).get_json()["csrf_token"]
+                csrf = client.post("/api/v1/auth/bootstrap", json={"token": token}).get_json()[
+                    "csrf_token"
+                ]
                 session_id = client.post(
                     "/api/v1/sessions",
                     json={"name": "Source lifecycle", "workflow_kind": "audiobook"},
@@ -85,7 +87,9 @@ class WebSecurityBoundaryTests(unittest.TestCase):
             app = create_app(data_root=directory, testing=True, bootstrap_tokens=bootstrap)
             try:
                 client = app.test_client()
-                csrf = client.post("/api/v1/auth/bootstrap", json={"token": token}).get_json()["csrf_token"]
+                csrf = client.post("/api/v1/auth/bootstrap", json={"token": token}).get_json()[
+                    "csrf_token"
+                ]
                 session_id = client.post(
                     "/api/v1/sessions",
                     json={"name": "Cover test", "workflow_kind": "audiobook"},
@@ -110,9 +114,7 @@ class WebSecurityBoundaryTests(unittest.TestCase):
                             headers={"X-CSRF-Token": csrf},
                         )
                         self.assertEqual(rejected.status_code, 422)
-                        self.assertEqual(
-                            rejected.get_json()["error"]["code"], "invalid_cover"
-                        )
+                        self.assertEqual(rejected.get_json()["error"]["code"], "invalid_cover")
                         with app.extensions["pandrator"]["database"].session() as session:
                             self.assertEqual(
                                 session.scalar(select(func.count()).select_from(Artifact)), 0
@@ -122,7 +124,11 @@ class WebSecurityBoundaryTests(unittest.TestCase):
                             )
                 response = client.post(
                     "/api/v1/uploads",
-                    data={"session_id": session_id, "purpose": "cover", "file": (cover, "cover.png")},
+                    data={
+                        "session_id": session_id,
+                        "purpose": "cover",
+                        "file": (cover, "cover.png"),
+                    },
                     content_type="multipart/form-data",
                     headers={"X-CSRF-Token": csrf},
                 )
@@ -131,7 +137,9 @@ class WebSecurityBoundaryTests(unittest.TestCase):
                 with app.extensions["pandrator"]["database"].session() as session:
                     artifact = session.get(Artifact, response.get_json()["artifact_id"])
                     self.assertEqual((artifact.kind, artifact.role), ("image", "cover"))
-                    self.assertEqual(session.scalar(select(func.count()).select_from(SourceAsset)), 0)
+                    self.assertEqual(
+                        session.scalar(select(func.count()).select_from(SourceAsset)), 0
+                    )
             finally:
                 app.extensions["pandrator"]["database"].dispose()
 
@@ -152,8 +160,13 @@ class WebSecurityBoundaryTests(unittest.TestCase):
             app = create_app(data_root=directory, testing=True, trusted_hosts=["trusted.example"])
             try:
                 client = app.test_client()
-                self.assertEqual(client.get("/api/v1/health", headers={"Host": "trusted.example"}).status_code, 200)
-                self.assertEqual(client.get("/api/v1/health", headers={"Host": "evil.example"}).status_code, 400)
+                self.assertEqual(
+                    client.get("/api/v1/health", headers={"Host": "trusted.example"}).status_code,
+                    200,
+                )
+                self.assertEqual(
+                    client.get("/api/v1/health", headers={"Host": "evil.example"}).status_code, 400
+                )
             finally:
                 app.extensions["pandrator"]["database"].dispose()
 
@@ -167,7 +180,9 @@ class WebSecurityBoundaryTests(unittest.TestCase):
             app = create_app(data_root=directory, testing=True, bootstrap_tokens=bootstrap)
             try:
                 client = app.test_client()
-                csrf = client.post("/api/v1/auth/bootstrap", json={"token": token}).get_json()["csrf_token"]
+                csrf = client.post("/api/v1/auth/bootstrap", json={"token": token}).get_json()[
+                    "csrf_token"
+                ]
                 response = client.post(
                     "/api/v1/uploads",
                     data={"file": (io.BytesIO(b"safe"), "../../escaped.txt")},
@@ -200,7 +215,8 @@ class WebSecurityBoundaryTests(unittest.TestCase):
                 client = app.test_client()
                 client.set_cookie("session", "another-local-app", secure=True)
                 response = client.post(
-                    "/api/v1/auth/bootstrap", json={"token": bootstrap.issue()},
+                    "/api/v1/auth/bootstrap",
+                    json={"token": bootstrap.issue()},
                 )
                 self.assertEqual(response.status_code, 200)
                 self.assertTrue(response.headers["Set-Cookie"].startswith("pandrator_session="))
@@ -336,13 +352,18 @@ class PrincipalContractTests(unittest.TestCase):
 
     def test_network_zone_handles_ipv4_ipv6_and_invalid_addresses(self):
         for address, expected in (
-            ("127.0.0.1", "loopback"), ("::1", "loopback"),
-            ("192.168.1.2", "private"), ("fd00::1", "private"),
-            ("8.8.8.8", "public"), ("2001:4860:4860::8888", "public"),
-            ("invalid", "public"), ("", "public"),
+            ("127.0.0.1", "loopback"),
+            ("::1", "loopback"),
+            ("192.168.1.2", "private"),
+            ("fd00::1", "private"),
+            ("8.8.8.8", "public"),
+            ("2001:4860:4860::8888", "public"),
+            ("invalid", "public"),
+            ("", "public"),
         ):
-            with self.subTest(address=address), self.app.test_request_context(
-                environ_overrides={"REMOTE_ADDR": address}
+            with (
+                self.subTest(address=address),
+                self.app.test_request_context(environ_overrides={"REMOTE_ADDR": address}),
             ):
                 self.assertEqual(expected, self.guards._network_zone())
 
@@ -355,8 +376,10 @@ class PrincipalContractTests(unittest.TestCase):
                 self.auth.solo_access_allowed.reset_mock()
                 self.session_store.resolve.return_value = self._resolved_session(kind)
                 session.update(
-                    authenticated=True, auth_session="synthetic-opaque-session",
-                    principal_kind="unknown-kind", principal_scopes=["invalid-scope"],
+                    authenticated=True,
+                    auth_session="synthetic-opaque-session",
+                    principal_kind="unknown-kind",
+                    principal_scopes=["invalid-scope"],
                 )
                 principal = self.guards.principal()
                 self.assertIsNotNone(principal)
@@ -368,37 +391,30 @@ class PrincipalContractTests(unittest.TestCase):
                 self.assertEqual("server-session-id", principal.browser_session_id)
                 self.assertIsNone(principal.token_id)
                 self.assertEqual("fixture-instance", principal.target_instance_id)
-                self.assertEqual(
-                    actor_from_principal(principal), current_execution_actor.get()
-                )
-                self.session_store.resolve.assert_called_once_with(
-                    "synthetic-opaque-session"
-                )
+                self.assertEqual(actor_from_principal(principal), current_execution_actor.get())
+                self.session_store.resolve.assert_called_once_with("synthetic-opaque-session")
                 self.auth.solo_access_allowed.assert_called_once_with("server-user-id", 7)
                 # The request cache outlives later cookie mutation and reuses
                 # the single server resolution.
                 session.update(
-                    authenticated=False, principal_kind="service",
+                    authenticated=False,
+                    principal_kind="service",
                     principal_scopes=["app.admin"],
                 )
                 self.assertIs(principal, self.guards.principal())
-                self.assertEqual(
-                    actor_from_principal(principal), current_execution_actor.get()
-                )
-                self.session_store.resolve.assert_called_once_with(
-                    "synthetic-opaque-session"
-                )
+                self.assertEqual(actor_from_principal(principal), current_execution_actor.get())
+                self.session_store.resolve.assert_called_once_with("synthetic-opaque-session")
 
     def test_session_principal_rejects_project_link_kind_from_login_cookie(self):
         # Shared-link guests authenticate through their own cookie path; a
         # resolved record with that kind must never ride the login session.
         with self.app.test_request_context():
-            self.session_store.resolve.return_value = self._resolved_session(
-                "project_link"
-            )
+            self.session_store.resolve.return_value = self._resolved_session("project_link")
             session.update(
-                authenticated=True, auth_session="link-kind-session",
-                principal_kind="owner_session", principal_scopes=["app.read"],
+                authenticated=True,
+                auth_session="link-kind-session",
+                principal_kind="owner_session",
+                principal_scopes=["app.read"],
             )
             self.assertIsNone(self.guards.principal())
             self.assertIsNone(self.guards.principal())
@@ -408,11 +424,10 @@ class PrincipalContractTests(unittest.TestCase):
     def test_session_cookie_claims_cannot_synthesize_a_principal(self):
         with self.app.test_request_context():
             self.session_store.resolve.reset_mock()
-            self.session_store.resolve.return_value = self._resolved_session(
-                "owner_session"
-            )
+            self.session_store.resolve.return_value = self._resolved_session("owner_session")
             session.update(
-                authenticated=True, principal_kind="service",
+                authenticated=True,
+                principal_kind="service",
                 principal_scopes=["app.admin"],
             )
             self.assertIsNone(self.guards.principal())
@@ -422,14 +437,13 @@ class PrincipalContractTests(unittest.TestCase):
             self.session_store.resolve.reset_mock()
             self.session_store.resolve.return_value = None
             session.update(
-                authenticated=True, auth_session="revoked-opaque-session",
+                authenticated=True,
+                auth_session="revoked-opaque-session",
                 principal_scopes=["invalid-scope"],
             )
             self.assertIsNone(self.guards.principal())
             self.assertIsNone(self.guards.principal())
-            self.session_store.resolve.assert_called_once_with(
-                "revoked-opaque-session"
-            )
+            self.session_store.resolve.assert_called_once_with("revoked-opaque-session")
         with self.app.test_request_context():
             self.session_store.resolve.reset_mock()
             session.update(authenticated=True, auth_session=42)
@@ -441,9 +455,7 @@ class PrincipalContractTests(unittest.TestCase):
             self.assertIsNone(self.guards.principal())
             self.session_store.resolve.assert_not_called()
         with self.app.test_request_context():
-            self.session_store.resolve.return_value = self._resolved_session(
-                "owner_session"
-            )
+            self.session_store.resolve.return_value = self._resolved_session("owner_session")
             self.auth.solo_access_allowed.return_value = False
             session.update(authenticated=True, auth_session="revoked-account")
             self.assertIsNone(self.guards.principal())
@@ -473,14 +485,10 @@ class PrincipalContractTests(unittest.TestCase):
         token = current_execution_actor.set(prior)
         try:
             with self.app.test_request_context():
-                self.session_store.resolve.return_value = self._resolved_session(
-                    "owner_session"
-                )
+                self.session_store.resolve.return_value = self._resolved_session("owner_session")
                 session.update(authenticated=True, auth_session="outer-session")
                 outer = self.guards.principal()
-                self.assertEqual(
-                    actor_from_principal(outer), current_execution_actor.get()
-                )
+                self.assertEqual(actor_from_principal(outer), current_execution_actor.get())
                 # A second app gets its own app context and ``g``, so this
                 # nests a real second principal binding over the first.
                 inner_app = Flask("principal-contract-inner")
@@ -512,15 +520,9 @@ class PrincipalContractTests(unittest.TestCase):
                 with inner_app.test_request_context():
                     session.update(authenticated=True, auth_session="inner-session")
                     inner = inner_guards.principal()
-                    self.assertEqual(
-                        actor_from_principal(inner), current_execution_actor.get()
-                    )
-                    self.assertNotEqual(
-                        actor_from_principal(outer), current_execution_actor.get()
-                    )
-                self.assertEqual(
-                    actor_from_principal(outer), current_execution_actor.get()
-                )
+                    self.assertEqual(actor_from_principal(inner), current_execution_actor.get())
+                    self.assertNotEqual(actor_from_principal(outer), current_execution_actor.get())
+                self.assertEqual(actor_from_principal(outer), current_execution_actor.get())
                 self.assertIs(outer, self.guards.principal())
             self.assertIs(prior, current_execution_actor.get())
         finally:

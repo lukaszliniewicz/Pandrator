@@ -317,13 +317,9 @@ class ManagerStore:
                 version = str(release_activation["version"])
                 channel = str(release_activation["channel"])
                 sequence = int(release_activation["sequence"])
-                manifest_digest = str(
-                    release_activation["manifest_digest"]
-                )
+                manifest_digest = str(release_activation["manifest_digest"])
                 slot_path = str(
-                    Path(release_activation["slot_path"])
-                    .expanduser()
-                    .resolve(strict=False)
+                    Path(release_activation["slot_path"]).expanduser().resolve(strict=False)
                 )
                 existing_sequence = connection.execute(
                     """
@@ -419,11 +415,7 @@ class ManagerStore:
                     operation.state.value,
                     operation.model_dump_json(),
                     now,
-                    (
-                        _timestamp(operation.finished_at)
-                        if operation.finished_at
-                        else None
-                    ),
+                    (_timestamp(operation.finished_at) if operation.finished_at else None),
                     operation.id,
                 ),
             )
@@ -505,24 +497,16 @@ class ManagerStore:
             ).fetchone()
             if existing is not None:
                 if existing["request_digest"] != request_digest:
-                    raise ConflictError(
-                        "Idempotency key was already used for a different request."
-                    )
+                    raise ConflictError("Idempotency key was already used for a different request.")
                 operation = connection.execute(
                     "SELECT record_json FROM operations WHERE operation_id=?",
                     (existing["operation_id"],),
                 ).fetchone()
                 if operation is None:
-                    raise RuntimeError(
-                        "Idempotency record references a missing operation."
-                    )
-                return OperationRecord.model_validate_json(
-                    operation["record_json"]
-                ), False
+                    raise RuntimeError("Idempotency record references a missing operation.")
+                return OperationRecord.model_validate_json(operation["record_json"]), False
 
-            terminal_states = sorted(
-                state.value for state in TERMINAL_OPERATION_STATES
-            )
+            terminal_states = sorted(state.value for state in TERMINAL_OPERATION_STATES)
             placeholders = ",".join("?" for _ in terminal_states)
             active = connection.execute(
                 f"""
@@ -668,16 +652,8 @@ class ManagerStore:
                 ordinal=int(row["ordinal"]),
                 state=TaskState(row["state"]),
                 attempt=int(row["attempt"]),
-                result=(
-                    json.loads(row["result_json"])
-                    if row["result_json"]
-                    else {}
-                ),
-                error=(
-                    json.loads(row["error_json"])
-                    if row["error_json"]
-                    else {}
-                ),
+                result=(json.loads(row["result_json"]) if row["result_json"] else {}),
+                error=(json.loads(row["error_json"]) if row["error_json"] else {}),
                 started_at=(
                     datetime.fromtimestamp(row["started_at"], timezone.utc)
                     if row["started_at"] is not None
@@ -752,10 +728,7 @@ class ManagerStore:
         parameters.append(max(1, min(int(limit), 500)))
         with self.transaction() as connection:
             rows = connection.execute(query, parameters).fetchall()
-        return [
-            OperationRecord.model_validate_json(row["record_json"])
-            for row in rows
-        ]
+        return [OperationRecord.model_validate_json(row["record_json"]) for row in rows]
 
     def request_cancellation(self, operation_id: str) -> bool:
         with self.transaction(write=True) as connection:
@@ -920,9 +893,7 @@ class ManagerStore:
             for row in rows
         ]
 
-    def latest_service_events(
-        self, event_type: str, *, since: datetime
-    ) -> dict[str, ManagerEvent]:
+    def latest_service_events(self, event_type: str, *, since: datetime) -> dict[str, ManagerEvent]:
         """Return each service's newest event of one type from a recent period."""
 
         with self.transaction() as connection:
@@ -970,9 +941,7 @@ class ManagerStore:
         idempotency_key: str,
         request_payload: Mapping[str, Any],
     ) -> tuple[dict[str, Any], int] | None:
-        request_digest = hashlib.sha256(
-            _json(request_payload).encode("utf-8")
-        ).hexdigest()
+        request_digest = hashlib.sha256(_json(request_payload).encode("utf-8")).hexdigest()
         with self.transaction() as connection:
             row = connection.execute(
                 """
@@ -984,9 +953,7 @@ class ManagerStore:
         if row is None:
             return None
         if row["request_digest"] != request_digest:
-            raise ConflictError(
-                "Idempotency key was already used for a different request."
-            )
+            raise ConflictError("Idempotency key was already used for a different request.")
         return json.loads(row["response_json"]), int(row["status_code"])
 
     def record_api_idempotency(
@@ -996,9 +963,7 @@ class ManagerStore:
         response_payload: Mapping[str, Any],
         status_code: int,
     ) -> None:
-        request_digest = hashlib.sha256(
-            _json(request_payload).encode("utf-8")
-        ).hexdigest()
+        request_digest = hashlib.sha256(_json(request_payload).encode("utf-8")).hexdigest()
         with self.transaction(write=True) as connection:
             connection.execute(
                 """
@@ -1287,9 +1252,7 @@ class ManagerStore:
             "manifest_digest": row["manifest_digest"],
             "envelope": json.loads(row["envelope_json"]),
             "artifact": json.loads(row["artifact_json"]),
-            "verified_key_ids": tuple(
-                json.loads(row["verified_key_ids_json"])
-            ),
+            "verified_key_ids": tuple(json.loads(row["verified_key_ids_json"])),
             "accepted_at": row["accepted_at"],
         }
 
@@ -1366,15 +1329,9 @@ class ManagerStore:
                 "client_name": row["client_name"],
                 "subject": row["subject"],
                 "manager_instance_id": row["manager_instance_id"],
-                "application_instance_id": row[
-                    "application_instance_id"
-                ],
-                "canonical_application_origin": row[
-                    "canonical_application_origin"
-                ],
-                "canonical_recovery_origin": row[
-                    "canonical_recovery_origin"
-                ],
+                "application_instance_id": row["application_instance_id"],
+                "canonical_application_origin": row["canonical_application_origin"],
+                "canonical_recovery_origin": row["canonical_recovery_origin"],
                 "scopes": tuple(json.loads(row["scopes_json"])),
                 "code_challenge": row["code_challenge"],
                 "created_at": float(row["created_at"]),
@@ -1459,12 +1416,8 @@ class ManagerStore:
             "client_name": row["client_name"],
             "manager_instance_id": row["manager_instance_id"],
             "application_instance_id": row["application_instance_id"],
-            "canonical_application_origin": row[
-                "canonical_application_origin"
-            ],
-            "canonical_recovery_origin": row[
-                "canonical_recovery_origin"
-            ],
+            "canonical_application_origin": row["canonical_application_origin"],
+            "canonical_recovery_origin": row["canonical_recovery_origin"],
             "scopes": tuple(json.loads(row["scopes_json"])),
             "expires_at": float(row["expires_at"]),
             "created_at": float(row["created_at"]),
@@ -1513,9 +1466,7 @@ class ManagerStore:
                 return None
             if (
                 row["effective_last_used_at"] is None
-                or float(now)
-                - float(row["effective_last_used_at"])
-                >= 60
+                or float(now) - float(row["effective_last_used_at"]) >= 60
             ):
                 connection.execute(
                     """
@@ -1566,15 +1517,9 @@ class ManagerStore:
         for row in rows:
             payload = self._automation_principal_payload(row)
             payload["expires_at"] = (
-                float(row["expires_at"])
-                if row["expires_at"] is not None
-                else 0.0
+                float(row["expires_at"]) if row["expires_at"] is not None else 0.0
             )
-            payload["token_id"] = (
-                str(row["token_id"])
-                if row["token_id"] is not None
-                else None
-            )
+            payload["token_id"] = str(row["token_id"]) if row["token_id"] is not None else None
             payloads.append(payload)
         return payloads
 

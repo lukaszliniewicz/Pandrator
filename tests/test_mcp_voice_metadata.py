@@ -187,12 +187,8 @@ def test_tool_is_exposed_over_mcp_2_2_in_memory_transport():
         application = Mock()
         application.voice_metadata_request.return_value = _response()
         runtime = cast(McpRuntime, SimpleNamespace(require_application=lambda: application))
-        async with Client(
-            build_server(runtime), mode="auto", raise_exceptions=True
-        ) as client:
-            tools = {
-                tool.name: tool for tool in (await client.list_tools()).tools
-            }
+        async with Client(build_server(runtime), mode="auto", raise_exceptions=True) as client:
+            tools = {tool.name: tool for tool in (await client.list_tools()).tools}
             voice_tool = tools["pandrator_update_voice_metadata"]
             assert voice_tool.title == "Update managed voice details"
             assert voice_tool.annotations is not None
@@ -217,9 +213,7 @@ def test_tool_is_exposed_over_mcp_2_2_in_memory_transport():
             assert not result.is_error
             assert application.voice_metadata_request.call_args.args[0] == "update"
             assert (
-                application.voice_metadata_request.call_args.args[1]["changes"][
-                    "voice_category"
-                ]
+                application.voice_metadata_request.call_args.args[1]["changes"]["voice_category"]
                 is None
             )
 

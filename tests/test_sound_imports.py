@@ -156,7 +156,9 @@ def test_shared_audio_publisher_limits_roles_and_does_not_make_sound_candidates(
         audio_imports.cleanup_prepared_audio_import(rejected)
 
 
-def test_failed_probe_leaves_no_internal_stage_and_preserves_upload(domain, tmp_path: Path, monkeypatch):
+def test_failed_probe_leaves_no_internal_stage_and_preserves_upload(
+    domain, tmp_path: Path, monkeypatch
+):
     _database, paths, artifacts = domain
     source = tmp_path / "invalid.wav"
     source.write_bytes(b"not a waveform")

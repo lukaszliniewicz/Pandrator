@@ -85,16 +85,13 @@ def merge_identity_pin(
     if (
         stored.canonical_application_origin
         and observed.canonical_application_origin
-        and observed.canonical_application_origin
-        != stored.canonical_application_origin
+        and observed.canonical_application_origin != stored.canonical_application_origin
     ):
         raise PandratorMcpError(
             "target_identity_mismatch",
             "The Pandrator canonical public origin has changed.",
         )
-    if stored.manager_instance_id and (
-        observed.manager_instance_id != stored.manager_instance_id
-    ):
+    if stored.manager_instance_id and (observed.manager_instance_id != stored.manager_instance_id):
         raise PandratorMcpError(
             "target_identity_mismatch",
             "The linked Pandrator Manager instance has changed.",
@@ -102,12 +99,9 @@ def merge_identity_pin(
     return TargetIdentityExpectation(
         application_instance_id=stored.application_instance_id,
         canonical_application_origin=(
-            observed.canonical_application_origin
-            or stored.canonical_application_origin
+            observed.canonical_application_origin or stored.canonical_application_origin
         ),
-        manager_instance_id=(
-            stored.manager_instance_id or observed.manager_instance_id
-        ),
+        manager_instance_id=(stored.manager_instance_id or observed.manager_instance_id),
     )
 
 
@@ -622,9 +616,7 @@ class TargetStore:
                     "This target already has an enrolled Manager recovery "
                     "credential. Revoke it before changing recovery identity."
                 )
-            identity = current.expected_identity.model_copy(
-                update={"manager_instance_id": None}
-            )
+            identity = current.expected_identity.model_copy(update={"manager_instance_id": None})
             return {
                 "manager_recovery_origin": origin,
                 "manager_automation_client_id": str(

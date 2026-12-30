@@ -109,9 +109,7 @@ class WorkerLiveness:
             os.replace(temporary, self.path)
             self._sweep()
         except OSError as error:
-            logger.warning(
-                "Could not write worker liveness record %s: %s", self.path, error
-            )
+            logger.warning("Could not write worker liveness record %s: %s", self.path, error)
             if temporary:
                 try:
                     os.unlink(temporary)
@@ -149,9 +147,7 @@ class WorkerLiveness:
             except FileNotFoundError:
                 pass
             except OSError as error:
-                logger.warning(
-                    "Could not remove worker liveness record %s: %s", self.path, error
-                )
+                logger.warning("Could not remove worker liveness record %s: %s", self.path, error)
         self.acquired = False
 
     def __enter__(self) -> "WorkerLiveness":
@@ -234,8 +230,7 @@ def _liveness_process_is_current(payload: dict[str, Any]) -> bool:
             since_boot is not None
             and boot_id is not None
             and recorded_boot == boot_id
-            and abs(float(since_boot) - (created - psutil.boot_time()))
-            <= _START_TOLERANCE_SECONDS
+            and abs(float(since_boot) - (created - psutil.boot_time())) <= _START_TOLERANCE_SECONDS
         )
     except (OSError, TypeError, ValueError, psutil.Error):
         return False

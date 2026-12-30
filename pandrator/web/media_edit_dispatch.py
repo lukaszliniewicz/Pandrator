@@ -74,9 +74,7 @@ class MediaEditDispatchRunService:
 
     @staticmethod
     def _run_payload(run: MediaEditDispatchRun) -> dict[str, Any]:
-        result_revision = (
-            run.source_revision_number + 1 if run.result_revision_id else None
-        )
+        result_revision = run.source_revision_number + 1 if run.result_revision_id else None
         return {
             "id": run.id,
             "run_id": run.id,
@@ -94,9 +92,7 @@ class MediaEditDispatchRunService:
             "completed_batch_count": run.completed_batch_count,
             "completed_batches": run.completed_batch_count,
             "accepted_batch_count": run.completed_batch_count,
-            "remaining_batch_count": max(
-                0, run.batch_count - run.completed_batch_count
-            ),
+            "remaining_batch_count": max(0, run.batch_count - run.completed_batch_count),
             "result_revision_id": run.result_revision_id,
             "result_revision": result_revision,
             "error_code": run.error_code,
@@ -164,9 +160,7 @@ class MediaEditDispatchRunService:
         if run is None:
             raise DispatchError("not_found", "Media-edit dispatch run not found.", 404)
         batch = db_session.scalar(
-            select(MediaEditDispatchBatch).where(
-                MediaEditDispatchBatch.dispatch_run_id == run.id
-            )
+            select(MediaEditDispatchBatch).where(MediaEditDispatchBatch.dispatch_run_id == run.id)
         )
         return self._detail_payload(run, batch)
 
@@ -254,9 +248,7 @@ class MediaEditDispatchRunService:
                 "Media-edit dispatch requires a media-editing project.",
                 422,
             )
-        plan = session.scalar(
-            select(MediaEditPlan).where(MediaEditPlan.session_id == session_id)
-        )
+        plan = session.scalar(select(MediaEditPlan).where(MediaEditPlan.session_id == session_id))
         active = (
             session.get(MediaEditPlanRevision, plan.active_revision_id)
             if plan and plan.active_revision_id
@@ -353,11 +345,7 @@ class MediaEditDispatchRunService:
                     "start_at_media_start=true for captionless material before the "
                     "first cue, and end_at_media_end=true for trailing material after "
                     "the last cue. Empty cuts is valid when no removal is warranted."
-                    + (
-                        f"\n\nUser instructions:\n{run.instructions}"
-                        if run.instructions
-                        else ""
-                    )
+                    + (f"\n\nUser instructions:\n{run.instructions}" if run.instructions else "")
                 ),
                 "result_contract": {
                     "kind": "media_edit",
@@ -397,14 +385,10 @@ class MediaEditDispatchRunService:
         if run is None:
             raise DispatchError("not_found", "Media-edit dispatch run not found.", 404)
         batch = session.scalar(
-            select(MediaEditDispatchBatch).where(
-                MediaEditDispatchBatch.dispatch_run_id == run.id
-            )
+            select(MediaEditDispatchBatch).where(MediaEditDispatchBatch.dispatch_run_id == run.id)
         )
         if batch is None:
-            raise DispatchError(
-                "batch_not_ready", "The dispatch batch is missing.", 409
-            )
+            raise DispatchError("batch_not_ready", "The dispatch batch is missing.", 409)
         if run.status == "superseded":
             raise DispatchError(
                 "run_terminated",
@@ -448,15 +432,11 @@ class MediaEditDispatchRunService:
                 retryable=True,
                 details={
                     "batch_id": batch.id,
-                    "retry_after_seconds": max(
-                        1, int((expires_at - now).total_seconds())
-                    ),
+                    "retry_after_seconds": max(1, int((expires_at - now).total_seconds())),
                 },
             )
         if batch.status == "completed":
-            raise DispatchError(
-                "run_finalizing", "The dispatch run is finalizing.", 409
-            )
+            raise DispatchError("run_finalizing", "The dispatch run is finalizing.", 409)
         batch.status = "leased"
         batch.lease_token = secrets.token_urlsafe(32)
         batch.claim_key = claim_key
@@ -482,9 +462,7 @@ class MediaEditDispatchRunService:
         require_active_editing_run(run, "media-edit")
         now = utcnow()
         if batch.status != "leased" or batch.lease_token != lease_token:
-            raise DispatchError(
-                "lease_conflict", "The lease token is not current.", 409
-            )
+            raise DispatchError("lease_conflict", "The lease token is not current.", 409)
         if not _active_lease(batch.lease_expires_at, now):
             raise DispatchError(
                 "lease_expired", "The dispatch lease has expired.", 409, retryable=True
@@ -511,13 +489,9 @@ class MediaEditDispatchRunService:
         run = session.get(MediaEditDispatchRun, batch.dispatch_run_id)
         require_active_editing_run(run, "media-edit")
         if batch.lease_token != lease_token:
-            raise DispatchError(
-                "lease_conflict", "The lease token is not current.", 409
-            )
+            raise DispatchError("lease_conflict", "The lease token is not current.", 409)
         if batch.status == "completed":
-            raise DispatchError(
-                "batch_completed", "The dispatch batch is already completed.", 409
-            )
+            raise DispatchError("batch_completed", "The dispatch batch is already completed.", 409)
         batch.status = "ready"
         batch.lease_token = None
         batch.claim_key = None
@@ -538,9 +512,7 @@ class MediaEditDispatchRunService:
         run: MediaEditDispatchRun,
         batch: MediaEditDispatchBatch,
     ) -> dict[str, Any]:
-        result_revision = (
-            run.source_revision_number + 1 if run.result_revision_id else None
-        )
+        result_revision = run.source_revision_number + 1 if run.result_revision_id else None
         return {
             "run_id": run.id,
             "batch_id": batch.id,
@@ -682,9 +654,9 @@ class MediaEditDispatchRunService:
         if run is None:
             raise DispatchError("not_found", "Media-edit dispatch run not found.", 404)
         require_no_live_review_holds(session, run.session_id)
-        raw = json.dumps(
-            result, ensure_ascii=False, separators=(",", ":"), default=str
-        ).encode("utf-8")
+        raw = json.dumps(result, ensure_ascii=False, separators=(",", ":"), default=str).encode(
+            "utf-8"
+        )
         if len(raw) > _MAX_RESPONSE_BYTES:
             raise DispatchError(
                 "response_too_large",
@@ -697,9 +669,7 @@ class MediaEditDispatchRunService:
                 if run.status == "finalizing":
                     self._retry_finalize(session, run, batch)
                     session.flush()
-                return self._submit_payload(
-                    run, batch
-                ), 200 if run.status == "completed" else 202
+                return self._submit_payload(run, batch), 200 if run.status == "completed" else 202
             raise DispatchError(
                 "batch_completed",
                 "The dispatch batch already has a different accepted submission.",
@@ -708,9 +678,7 @@ class MediaEditDispatchRunService:
         require_run_not_withdrawn(run, "media-edit")
         now = utcnow()
         if batch.status != "leased" or batch.lease_token != lease_token:
-            raise DispatchError(
-                "lease_conflict", "The lease token is not current.", 409
-            )
+            raise DispatchError("lease_conflict", "The lease token is not current.", 409)
         if not _active_lease(batch.lease_expires_at, now):
             raise DispatchError(
                 "lease_expired", "The dispatch lease has expired.", 409, retryable=True
@@ -730,6 +698,4 @@ class MediaEditDispatchRunService:
         run.updated_at = now
         self._retry_finalize(session, run, batch)
         session.flush()
-        return self._submit_payload(
-            run, batch
-        ), 200 if run.status == "completed" else 202
+        return self._submit_payload(run, batch), 200 if run.status == "completed" else 202

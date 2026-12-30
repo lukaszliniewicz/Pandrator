@@ -32,7 +32,9 @@ def _base_geometry(
     if timeline is not None:
         if not isinstance(timeline, dict) or timeline.get("version") != 1:
             raise ValueError("Sound mixing requires an audio_timeline version 1 base artifact.")
-        rate = _integer(timeline.get("sample_rate_hz"), "audio_timeline.sample_rate_hz", minimum=8000)
+        rate = _integer(
+            timeline.get("sample_rate_hz"), "audio_timeline.sample_rate_hz", minimum=8000
+        )
         frames = _integer(timeline.get("total_frames"), "audio_timeline.total_frames", minimum=1)
         if rate > 192000:
             raise ValueError("audio_timeline.sample_rate_hz must not exceed 192000 Hz.")

@@ -35,30 +35,39 @@ def resolve_speech_model(
 ) -> str:
     """Resolve a default before enqueue, without making an inference request."""
     if bool(settings.get("llm_tts_document_optimization")):
-        raise ValueError("Document and final-unit speech optimization cannot both run for one preparation. Review the document optimization first, then prepare the speech plan without final-unit optimization.")
+        raise ValueError(
+            "Document and final-unit speech optimization cannot both run for one preparation. Review the document optimization first, then prepare the speech plan without final-unit optimization."
+        )
     if str(settings.get("llm_tts_annotation_mode") or "off").strip().lower() != "off":
-        raise ValueError("Dialogue or speaker annotation must be completed and reviewed before final-unit speech optimization.")
-    requested = str(settings.get("tts_optimization_model") or settings.get("llm_model") or "").strip()
+        raise ValueError(
+            "Dialogue or speaker annotation must be completed and reviewed before final-unit speech optimization."
+        )
+    requested = str(
+        settings.get("tts_optimization_model") or settings.get("llm_model") or ""
+    ).strip()
     if requested == "default":
         requested = ""
     _llm_settings, model = build_llm_settings(
-        services.database, services.paths, requested_model=requested,
+        services.database,
+        services.paths,
+        requested_model=requested,
         request_timeout_seconds=int(settings.get("request_timeout_seconds") or 600),
         session_id=session_id,
     )
     return model
 
 
-def speech_preparation_resource_keys(
-    services, session_id: str, model: str
-) -> list[str]:
+def speech_preparation_resource_keys(services, session_id: str, model: str) -> list[str]:
     """What the job holds: its project, the language model and maybe the card.
 
     It runs beside voice generation, so a model served by this machine claims
     the card as local speech does.
     """
     llm_settings, _model = build_llm_settings(
-        services.database, services.paths, requested_model=model, session_id=session_id,
+        services.database,
+        services.paths,
+        requested_model=model,
+        session_id=session_id,
     )
     keys = [f"session:{session_id}", "service:llm"]
     if _model_runs_here(llm_settings, model):
@@ -102,20 +111,28 @@ def enqueue_speech_preparation(
     if record.revision != expected_revision or preparation_guard(session, session_id) != guard:
         raise RevisionConflict("The selected text or settings changed. Refresh and try again.")
     if selected_artifact_id != source_artifact_id:
-        raise RevisionConflict("The selected text changed. Review its version before preparing a plan.")
+        raise RevisionConflict(
+            "The selected text changed. Review its version before preparing a plan."
+        )
     source = session.get(m.Artifact, source_artifact_id)
     if source is None or source.session_id != session_id:
         raise ValueError("The planning input must belong to this session.")
     if source.role == "tts_optimized":
-        raise ValueError("The selected text has already been optimized at document level. Review that text and prepare without final-unit optimization.")
+        raise ValueError(
+            "The selected text has already been optimized at document level. Review that text and prepare without final-unit optimization."
+        )
     assert_session_idle(session, session_id)
     plan = session.scalar(select(m.GenerationPlan).where(m.GenerationPlan.session_id == session_id))
     if (plan.active_revision_id if plan else None) != expected_plan_revision_id:
         raise RevisionConflict("The selected speech plan changed. Refresh before rebuilding it.")
     if bool(settings.get("llm_tts_document_optimization")):
-        raise ValueError("Document and final-unit speech optimization cannot both run for one preparation. Review the document optimization first, then prepare the speech plan without final-unit optimization.")
+        raise ValueError(
+            "Document and final-unit speech optimization cannot both run for one preparation. Review the document optimization first, then prepare the speech plan without final-unit optimization."
+        )
     if str(settings.get("llm_tts_annotation_mode") or "off").strip().lower() != "off":
-        raise ValueError("Dialogue or speaker annotation must be completed and reviewed before final-unit speech optimization.")
+        raise ValueError(
+            "Dialogue or speaker annotation must be completed and reviewed before final-unit speech optimization."
+        )
     frozen = _job_settings(settings)
     frozen["tts_optimization_model"] = model
     job = services.jobs.enqueue_in_session(
@@ -138,7 +155,9 @@ def enqueue_speech_preparation(
     return {"job_id": job.id, "status": "queued", "synthesis_started": False}
 
 
-def run_speech_preparation(handlers, payload: dict[str, Any], progress, cancel_event) -> dict[str, Any]:
+def run_speech_preparation(
+    handlers, payload: dict[str, Any], progress, cancel_event
+) -> dict[str, Any]:
     """Compute outside the write lock, then atomically select a validated plan."""
     from .pronunciations import ReviewedPronunciationCache, normalize_backend
     from .tts_optimization import (
@@ -162,7 +181,11 @@ def run_speech_preparation(handlers, payload: dict[str, Any], progress, cancel_e
     job_id = str(payload["job_id"])
     settings = dict(payload["settings"])
     model = str(payload["model"])
-    if not model or settings.get("tts_optimization_model") != model or not settings.get("llm_tts_optimization"):
+    if (
+        not model
+        or settings.get("tts_optimization_model") != model
+        or not settings.get("llm_tts_optimization")
+    ):
         raise ValueError("The queued speech optimization configuration is invalid.")
     if cancel_event.is_set():
         return {}
@@ -171,14 +194,20 @@ def run_speech_preparation(handlers, payload: dict[str, Any], progress, cancel_e
         raise RevisionConflict("The selected text changed before speech preparation.")
     with handlers.database.session() as session:
         if preparation_guard(session, session_id) != payload["guard"]:
-            raise RevisionConflict("The selected text or settings changed before speech preparation.")
+            raise RevisionConflict(
+                "The selected text or settings changed before speech preparation."
+            )
     prepared = prepare_speech_plan_data(
-        services, session_id, str(payload["source_artifact_id"]),
-        frozen_settings=settings, expected_guard=str(payload["guard"]),
+        services,
+        session_id,
+        str(payload["source_artifact_id"]),
+        frozen_settings=settings,
+        expected_guard=str(payload["guard"]),
     )
     records = prepared["records"]
     positions = [
-        index for index, row in enumerate(records)
+        index
+        for index, row in enumerate(records)
         if str(row.get("text") or row.get("original_sentence") or "").strip()
     ]
     if not positions:
@@ -191,12 +220,24 @@ def run_speech_preparation(handlers, payload: dict[str, Any], progress, cancel_e
     ):
         raise ValueError(MARKED_TEXT_REFUSAL)
     texts = [
-        str(records[index].get("tts_optimized_sentence") or records[index].get("text") or records[index].get("original_sentence") or "").strip()
+        str(
+            records[index].get("tts_optimized_sentence")
+            or records[index].get("text")
+            or records[index].get("original_sentence")
+            or ""
+        ).strip()
         for index in positions
     ]
-    languages = [str(records[index].get("language") or settings.get("language") or "en") for index in positions]
+    languages = [
+        str(records[index].get("language") or settings.get("language") or "en")
+        for index in positions
+    ]
     voice_languages = [
-        str(records[index].get("voice_language") or settings.get("voice_language") or languages[local_index])
+        str(
+            records[index].get("voice_language")
+            or settings.get("voice_language")
+            or languages[local_index]
+        )
         for local_index, index in enumerate(positions)
     ]
     apply_reviewed = settings.get("apply_reviewed_pronunciations", True) is not False
@@ -218,7 +259,9 @@ def run_speech_preparation(handlers, payload: dict[str, Any], progress, cancel_e
         return deepcopy(known_by_key.get((text, language), []))
 
     llm_settings, resolved_model = build_llm_settings(
-        handlers.database, handlers.paths, requested_model=model,
+        handlers.database,
+        handlers.paths,
+        requested_model=model,
         request_timeout_seconds=int(settings.get("request_timeout_seconds") or 600),
         session_id=session_id,
     )
@@ -247,17 +290,24 @@ def run_speech_preparation(handlers, payload: dict[str, Any], progress, cancel_e
     prior_fallbacks = sum(
         1
         for index in positions
-        if str((records[index].get("speech_plan") or {}).get("status") or "")
-        == "safe_fallback"
+        if str((records[index].get("speech_plan") or {}).get("status") or "") == "safe_fallback"
     )
     if prior_fallbacks:
         progress(0.04, replan_passages_message(prior_fallbacks))
     progress(0.05, "Optimizing final speech units")
-    usage_settings = {**settings, "tts_optimization_model": model, "llm_provider_configs": llm_settings.provider_configs}
+    usage_settings = {
+        **settings,
+        "tts_optimization_model": model,
+        "llm_provider_configs": llm_settings.provider_configs,
+    }
     try:
         try:
             optimized, usage = optimize_texts(
-                texts, settings, llm_settings, model, cancel_event,
+                texts,
+                settings,
+                llm_settings,
+                model,
+                cancel_event,
                 lambda fraction, detail: progress(0.05 + 0.85 * fraction, detail),
                 on_plan_batch=save_plans,
                 known_pronunciation_resolver=resolve_known if apply_reviewed else None,
@@ -281,7 +331,9 @@ def run_speech_preparation(handlers, payload: dict[str, Any], progress, cancel_e
     finally:
         for key, raw in captured_usage.items():
             handlers._record_usage(
-                session_id, "tts_optimization", usage_settings,
+                session_id,
+                "tts_optimization",
+                usage_settings,
                 OptimizationUsage(
                     cost=float(raw.get("cost") or 0),
                     response_count=int(raw.get("response_count") or 0),
@@ -298,14 +350,20 @@ def run_speech_preparation(handlers, payload: dict[str, Any], progress, cancel_e
     updated = deepcopy(records)
     for local_index, (index, revised) in enumerate(zip(positions, optimized, strict=True)):
         if not isinstance(revised, str) or not revised.strip():
-            raise ValueError(f"The optimizer returned an empty speech unit at position {index + 1}.")
+            raise ValueError(
+                f"The optimizer returned an empty speech unit at position {index + 1}."
+            )
         row = updated[index]
         source_markup = row.get("speech_xml") or (row.get("speech_plan") or {}).get("speech_xml")
         if source_markup and revised.strip() != texts[local_index]:
             raise ValueError(MARKED_TEXT_REFUSAL)
         row["tts_optimized_sentence"] = revised.strip()
         if local_index in plans:
-            row["speech_plan"] = {**dict(row.get("speech_plan") or {}), **plans[local_index], "model": model}
+            row["speech_plan"] = {
+                **dict(row.get("speech_plan") or {}),
+                **plans[local_index],
+                "model": model,
+            }
     prepared["records"] = updated
     prepared["settings"] = {
         **settings,
@@ -313,10 +371,13 @@ def run_speech_preparation(handlers, payload: dict[str, Any], progress, cancel_e
         "_prepared_for_review": True,
         "_final_unit_optimization_model": model,
         "_final_unit_optimization_settings": {
-            key: value for key, value in settings.items()
+            key: value
+            for key, value in settings.items()
             if key.startswith(("llm_tts_", "speech_optimization_", "speech_plan_"))
-            or key in {
-                "tts_optimization_model", "llm_concurrent_calls",
+            or key
+            in {
+                "tts_optimization_model",
+                "llm_concurrent_calls",
                 "apply_reviewed_pronunciations",
             }
         },
@@ -328,10 +389,13 @@ def run_speech_preparation(handlers, payload: dict[str, Any], progress, cancel_e
         if cancel_event.is_set():
             raise InterruptedError("Speech preparation was canceled.")
         result = prepare_speech_plan(
-            services, session, session_id,
+            services,
+            session,
+            session_id,
             expected_revision=int(payload["expected_revision"]),
             expected_plan_revision_id=payload.get("expected_plan_revision_id"),
-            prepared=prepared, owning_job_id=job_id,
+            prepared=prepared,
+            owning_job_id=job_id,
         )
     fallback_count = sum(
         1
@@ -341,8 +405,7 @@ def run_speech_preparation(handlers, payload: dict[str, Any], progress, cancel_e
     if fallback_count:
         progress(
             1.0,
-            "Optimized speech plan ready for review "
-            f"({own_words_message(fallback_count)})",
+            f"Optimized speech plan ready for review ({own_words_message(fallback_count)})",
         )
     else:
         progress(1.0, "Optimized speech plan ready for review")

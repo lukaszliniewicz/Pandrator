@@ -68,9 +68,7 @@ def test_workflow_direct_mode_and_canonical_execution_action():
         "accepted_confirmations": [],
         "idempotency_key": "workflow-plan:p",
     }
-    assert [
-        item.code for item in outcome.next_actions[0].needs_your_users_consent
-    ] == ["provider"]
+    assert [item.code for item in outcome.next_actions[0].needs_your_users_consent] == ["provider"]
 
 
 def test_workflow_plan_passes_reuse_and_rerun_stages():
@@ -144,7 +142,9 @@ def test_regeneration_timeout_keeps_operation_and_exact_retry_inputs():
         regenerate_segments(SimpleNamespace(require_application=lambda: app), arguments)
     assert error.next_actions[0].tool == "pandrator_get_generation_operation"
     assert error.next_actions[0].arguments == {
-        "operation_id": "admission-1", "wait_seconds": 25, "include_coverage": True
+        "operation_id": "admission-1",
+        "wait_seconds": 25,
+        "include_coverage": True,
     }
     assert error.next_actions[1].arguments == arguments.model_dump(mode="json", exclude_unset=True)
 

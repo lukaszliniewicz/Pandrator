@@ -86,16 +86,14 @@ def plan_content(case, plan_id):
 
     with case["services"]["database"].session() as session:
         plan = session.get(m.PerformancePlan, plan_id)
-        return performance_entries.unit_map(
+        return performance_entries.unit_map(session, plan), performance_entries.annotations(
             session, plan
-        ), performance_entries.annotations(session, plan)
+        )
 
 
 def entry_count(case) -> int:
     with case["services"]["database"].session() as session:
-        return int(
-            session.execute(text("SELECT COUNT(*) FROM performance_entries")).scalar_one()
-        )
+        return int(session.execute(text("SELECT COUNT(*) FROM performance_entries")).scalar_one())
 
 
 def listings(case, plan_id) -> dict[str, str]:
@@ -105,8 +103,7 @@ def listings(case, plan_id) -> dict[str, str]:
         return dict(
             session.execute(
                 text(
-                    "SELECT block_id, entry_id FROM performance_plan_entries "
-                    "WHERE plan_id = :plan"
+                    "SELECT block_id, entry_id FROM performance_plan_entries WHERE plan_id = :plan"
                 ),
                 {"plan": plan_id},
             ).all()
@@ -141,9 +138,7 @@ def test_a_carried_plan_lists_the_entries_it_keeps(case, operation):
         )
     kept = set(ids) - replaced
     # The carry's premise: a block both revisions list is carried as itself.
-    assert {block: result["lineage"][block] for block in kept} == {
-        block: [block] for block in kept
-    }
+    assert {block: result["lineage"][block] for block in kept} == {block: [block] for block in kept}
     source_rows = listings(case, adopted["id"])
     carried_rows = listings(case, result["carried_performance_plan_id"])
     # The kept blocks list the source plan's own entry rows, and only the
@@ -195,8 +190,7 @@ def test_a_plan_made_before_block_hashes_is_rewritten_once(case):
                 {
                     key: value
                     for key, value in unit.items()
-                    if key
-                    not in {"source_hash", "speaker", "language", "node_kind", "section_id"}
+                    if key not in {"source_hash", "speaker", "language", "node_kind", "section_id"}
                 }
                 for unit in performance_entries.unit_map(session, plan).values()
             ],
@@ -241,9 +235,7 @@ def test_non_canonical_markup_is_rewritten_once(case, stale):
     with case["services"]["database"].session() as session:
         plan = session.get(m.PerformancePlan, adopted["id"])
         unit = performance_entries.unit_map(session, plan)[ids[0]]
-        performance_entries.set_units(
-            session, plan, [{**unit, "speech_xml": elsewhere}]
-        )
+        performance_entries.set_units(session, plan, [{**unit, "speech_xml": elsewhere}])
         record = performance_entries.annotations(session, plan)[ids[0]]
         performance_entries.set_annotations(
             session, plan, {ids[0]: {**record, "_speech_xml": elsewhere}}, manual=True
@@ -315,9 +307,7 @@ def test_a_stale_source_is_listed_and_judged_as_it_was(case):
     assert carried.entries == {
         block: entry for block, entry in source.entries.items() if block in kept
     }
-    assert carried.changed_ids == tuple(
-        block for block in source.changed_ids if block in kept
-    )
+    assert carried.changed_ids == tuple(block for block in source.changed_ids if block in kept)
     assert carried.review == tuple(item for item in source.review if item[1] in kept)
 
 
@@ -331,8 +321,7 @@ def test_an_edit_reads_only_the_blocks_it_touches(case, monkeypatch):
     parts_reads: dict[str, int] = {}
     signature_reads: dict[str, int] = {}
     real = {
-        name: getattr(performance_entries, name)
-        for name in ("units", "unit_map", "annotations")
+        name: getattr(performance_entries, name) for name in ("units", "unit_map", "annotations")
     }
 
     def recording(name):
@@ -356,14 +345,10 @@ def test_an_edit_reads_only_the_blocks_it_touches(case, monkeypatch):
             stack.enter_context(patch.object(performance_entries, name, recording(name)))
         for module in (speech_plan_context, performance_plans):
             stack.enter_context(
-                patch.object(
-                    module, "plan_signature_parts", counting(real_parts, parts_reads)
-                )
+                patch.object(module, "plan_signature_parts", counting(real_parts, parts_reads))
             )
             stack.enter_context(
-                patch.object(
-                    module, "plan_signature", counting(real_signature, signature_reads)
-                )
+                patch.object(module, "plan_signature", counting(real_signature, signature_reads))
             )
         split = revise(
             case,
@@ -408,16 +393,12 @@ def test_a_restricted_judgement_matches_the_whole_one(case, subset):
     with case["services"]["database"].session() as session:
         plan = session.get(m.PerformancePlan, adopted["id"])
         full = plan_validity(session, plan, case["revision_id"])
-        part = plan_validity(
-            session, plan, case["revision_id"], block_ids=chosen
-        )
+        part = plan_validity(session, plan, case["revision_id"], block_ids=chosen)
     assert full.changed_ids and full.review
     assert part.entries == {
         block: entry for block, entry in full.entries.items() if block in chosen
     }
-    assert part.changed_ids == tuple(
-        block for block in full.changed_ids if block in chosen
-    )
+    assert part.changed_ids == tuple(block for block in full.changed_ids if block in chosen)
     assert part.review == tuple(item for item in full.review if item[1] in chosen)
 
 
@@ -520,9 +501,7 @@ def test_a_handed_down_signature_is_checked_under_verify(case, monkeypatch):
     with case["services"]["database"].session() as session:
         plan = session.get_one(m.PerformancePlan, adopted["id"])
         with pytest.raises(AssertionError, match="handed-down signature"):
-            performance_plans.has_review_blocks(
-                session, plan, live="v2:not-this-revision"
-            )
+            performance_plans.has_review_blocks(session, plan, live="v2:not-this-revision")
         live = speech_plan_context.plan_signature(session, case["revision_id"])
         # The right signature is trusted, and a fitting plan still needs no
         # review.

@@ -231,7 +231,8 @@ def build_sound_mix_plan(
                 clip["cue_id"],
                 "would start where the recording ends. Place it earlier"
                 + (
-                    "." if fixed_timeline
+                    "."
+                    if fixed_timeline
                     else ", or choose Insert so that the recording waits for it."
                 ),
             )
@@ -282,9 +283,7 @@ def _ended_with_recording(clip: dict[str, Any], room: int, rate: int) -> dict[st
 
 def shortened_cues(plan: dict[str, Any], clips: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The sounds that ended with the recording, and how much of each was left out."""
-    wanted = {
-        clip["cue_id"]: clip.get("trim_end_frame") or clip["source_frames"] for clip in clips
-    }
+    wanted = {clip["cue_id"]: clip.get("trim_end_frame") or clip["source_frames"] for clip in clips}
     return [
         {"cue_id": clip["cue_id"], "cut_frames": wanted[clip["cue_id"]] - clip["trim_end_frame"]}
         for clip in plan["clips"]

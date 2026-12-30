@@ -509,9 +509,7 @@ def design_google_voice(
 
     def has_samples(session: Session) -> bool:
         return (
-            session.scalar(
-                select(VoiceSample.id).where(VoiceSample.voice_id == voice_id).limit(1)
-            )
+            session.scalar(select(VoiceSample.id).where(VoiceSample.voice_id == voice_id).limit(1))
             is not None
         )
 

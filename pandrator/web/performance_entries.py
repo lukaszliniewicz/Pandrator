@@ -88,9 +88,7 @@ def _unit_json(unit: Mapping[str, Any] | None) -> dict[str, Any] | None:
 
     if unit is None:
         return None
-    return {
-        key: value for key, value in dict(unit).items() if key not in _UNIT_JSON_KEYS
-    }
+    return {key: value for key, value in dict(unit).items() if key not in _UNIT_JSON_KEYS}
 
 
 def _entry_row(
@@ -156,9 +154,7 @@ def _rows(
         return []
     found: list[dict[str, Any]] = []
     for chunk in [None] if ids is None else list(_chunks(ids)):
-        query = statement if chunk is None else statement.where(
-            plans.c.block_id.in_(chunk)
-        )
+        query = statement if chunk is None else statement.where(plans.c.block_id.in_(chunk))
         found.extend(dict(row) for row in session.execute(query).mappings())
     found.sort(
         key=lambda row: (
@@ -278,9 +274,7 @@ def _detach(
     old: dict[str, dict[str, Any]] = {}
     ids = list(dict.fromkeys(item[0] for item in wanted))
     for chunk in _chunks(ids):
-        for row in session.execute(
-            select(entries).where(entries.c.id.in_(chunk))
-        ).mappings():
+        for row in session.execute(select(entries).where(entries.c.id.in_(chunk))).mappings():
             old[row["id"]] = dict(row)
     rows: list[dict[str, Any]] = []
     points: list[dict[str, Any]] = []
@@ -553,10 +547,7 @@ def _state_expressions(listings: Any, entries: Any) -> list[Any]:
         # Present, as ``judge_block`` asks: ``json_type`` is NULL only for a
         # missing key, and a block without a node kind stores JSON null.
         and_(
-            *(
-                func.json_type(entries.c.unit_json, f"$.{name}").is_not(None)
-                for name in _STRUCTURE
-            )
+            *(func.json_type(entries.c.unit_json, f"$.{name}").is_not(None) for name in _STRUCTURE)
         ),
     ]
 
@@ -626,30 +617,26 @@ def states(
     entries = m.performance_entries_table
     unit_xml = func.json_extract(entries.c.unit_json, "$.speech_xml")
     record_xml = func.json_extract(entries.c.annotation_json, f"$.{SPEECH_XML_KEY}")
-    statement: Select[*tuple[Any, ...]] = select(
-        listings.c.block_id,
-        *_state_expressions(listings, entries),
-        # Both present and equal: NULL on either side is not equality.
-        and_(
-            unit_xml.is_not(None),
-            record_xml.is_not(None),
-            unit_xml == record_xml,
-        ),
-    ).select_from(listings.join(entries, entries.c.id == listings.c.entry_id)).where(
-        listings.c.plan_id == plan.id
+    statement: Select[*tuple[Any, ...]] = (
+        select(
+            listings.c.block_id,
+            *_state_expressions(listings, entries),
+            # Both present and equal: NULL on either side is not equality.
+            and_(
+                unit_xml.is_not(None),
+                record_xml.is_not(None),
+                unit_xml == record_xml,
+            ),
+        )
+        .select_from(listings.join(entries, entries.c.id == listings.c.entry_id))
+        .where(listings.c.plan_id == plan.id)
     )
-    ids = (
-        None
-        if block_ids is None
-        else list(dict.fromkeys(str(value) for value in block_ids))
-    )
+    ids = None if block_ids is None else list(dict.fromkeys(str(value) for value in block_ids))
     if ids is not None and not ids:
         return {}
     found: dict[str, EntryState] = {}
     for chunk in [None] if ids is None else list(_chunks(ids)):
-        query = statement if chunk is None else statement.where(
-            listings.c.block_id.in_(chunk)
-        )
+        query = statement if chunk is None else statement.where(listings.c.block_id.in_(chunk))
         for (
             block_id,
             has_unit,
@@ -690,9 +677,7 @@ class UnitScalars:
         return {"text_hash": self.text_hash, **self.structure}
 
 
-def unit_scalars(
-    session: Session, plan: m.PerformancePlan
-) -> dict[str, UnitScalars]:
+def unit_scalars(session: Session, plan: m.PerformancePlan) -> dict[str, UnitScalars]:
     """For each block :func:`unit_map` returns, its unit as scalar values.
 
     One select, with no JSON decoded in Python: whether the entry holds a
@@ -712,10 +697,7 @@ def unit_scalars(
             func.json_extract(entries.c.unit_json, "$.text_hash"),
             # Present, as ``judge_block`` asks and ``states`` reads it:
             # ``json_type`` is NULL only for a missing key.
-            *(
-                func.json_type(entries.c.unit_json, f"$.{name}").is_not(None)
-                for name in _STRUCTURE
-            ),
+            *(func.json_type(entries.c.unit_json, f"$.{name}").is_not(None) for name in _STRUCTURE),
             *(func.json_extract(entries.c.unit_json, f"$.{name}") for name in _STRUCTURE),
         )
         .select_from(
@@ -783,9 +765,7 @@ def unit_map(
     return {str(unit["id"]): unit for unit in units(session, plan, block_ids)}
 
 
-def unit(
-    session: Session, plan: m.PerformancePlan, block_id: str
-) -> dict[str, Any] | None:
+def unit(session: Session, plan: m.PerformancePlan, block_id: str) -> dict[str, Any] | None:
     """The plan's unit for one block, whether or not the revision lists it.
 
     ``rename_blocks`` needs this: it runs after a successor has taken the
@@ -836,18 +816,12 @@ def unit_page(
         entries.c.unit_json.is_not(None),
         _unit_filter(filter),
     ]
-    ids = (
-        None
-        if block_ids is None
-        else list(dict.fromkeys(str(value) for value in block_ids))
-    )
+    ids = None if block_ids is None else list(dict.fromkeys(str(value) for value in block_ids))
     if ids is not None:
         if not ids:
             return 0, []
         conditions.append(plans.c.block_id.in_(ids))
-    total = int(
-        session.scalar(select(func.count()).select_from(joined).where(*conditions)) or 0
-    )
+    total = int(session.scalar(select(func.count()).select_from(joined).where(*conditions)) or 0)
     if limit is None:
         return total, []
     rows = session.execute(
@@ -910,15 +884,11 @@ def neighbour_units(
             ):
                 found.setdefault(row["block_id"], row)
         if after > 0:
-            for row in read(
-                listings.c.ordinal > ordinal, order=listings.c.ordinal, count=after
-            ):
+            for row in read(listings.c.ordinal > ordinal, order=listings.c.ordinal, count=after):
                 found.setdefault(row["block_id"], row)
     return [
         _unit_row(row)
-        for row in sorted(
-            found.values(), key=lambda row: (row["ordinal"], row["block_id"])
-        )
+        for row in sorted(found.values(), key=lambda row: (row["ordinal"], row["block_id"]))
     ]
 
 
@@ -1191,9 +1161,7 @@ def _write_entry(
         _detach(session, plan, [(entry_id, old_id, changes, new_id)])
         return
     entries = m.performance_entries_table
-    session.execute(
-        update(entries).where(entries.c.id == entry_id).values(**changes)
-    )
+    session.execute(update(entries).where(entries.c.id == entry_id).values(**changes))
     if new_id != old_id:
         listings = m.performance_plan_entries_table
         session.execute(
@@ -1217,17 +1185,13 @@ def drop(session: Session, plan: m.PerformancePlan, block_ids: Iterable[str]) ->
     entries = m.performance_entries_table
     for chunk in _chunks(ids):
         session.execute(
-            delete(plans).where(
-                plans.c.plan_id == plan.id, plans.c.block_id.in_(chunk)
-            )
+            delete(plans).where(plans.c.plan_id == plan.id, plans.c.block_id.in_(chunk))
         )
     for chunk in _chunks(entry_ids):
         session.execute(
             delete(entries).where(
                 entries.c.id.in_(chunk),
-                ~select(plans.c.entry_id)
-                .where(plans.c.entry_id == entries.c.id)
-                .exists(),
+                ~select(plans.c.entry_id).where(plans.c.entry_id == entries.c.id).exists(),
             )
         )
 
@@ -1243,9 +1207,7 @@ def delete_plans(session: Session, plan_ids: Iterable[str]) -> None:
     entry_ids: list[str] = []
     for chunk in _chunks(ids):
         entry_ids.extend(
-            session.scalars(
-                select(plans.c.entry_id).where(plans.c.plan_id.in_(chunk))
-            )
+            session.scalars(select(plans.c.entry_id).where(plans.c.plan_id.in_(chunk)))
         )
     for chunk in _chunks(ids):
         session.execute(delete(plans).where(plans.c.plan_id.in_(chunk)))
@@ -1253,8 +1215,6 @@ def delete_plans(session: Session, plan_ids: Iterable[str]) -> None:
         session.execute(
             delete(entries).where(
                 entries.c.id.in_(chunk),
-                ~select(plans.c.entry_id)
-                .where(plans.c.entry_id == entries.c.id)
-                .exists(),
+                ~select(plans.c.entry_id).where(plans.c.entry_id == entries.c.id).exists(),
             )
         )

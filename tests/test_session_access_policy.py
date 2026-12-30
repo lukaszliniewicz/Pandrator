@@ -183,7 +183,9 @@ def test_source_and_languages_share_visibility_before_pagination(case: Case) -> 
 def test_stale_session_and_membership_objects_cannot_preserve_access(case: Case) -> None:
     # Preserve defense against stale pre-contract roots without bypassing current constraints.
     config = Config()
-    config.set_main_option("script_location", str(Path(__file__).parents[1] / "pandrator/web/migrations"))
+    config.set_main_option(
+        "script_location", str(Path(__file__).parents[1] / "pandrator/web/migrations")
+    )
     config.set_main_option("sqlalchemy.url", sqlite_url(case.database.path))
     command.downgrade(config, "0075_mandatory_ownership")
     # This one deliberately corrupted policy fixture restores only the two

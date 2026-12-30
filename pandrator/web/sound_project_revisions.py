@@ -91,8 +91,7 @@ def _return_words(
     waiting = {
         cue["logical_id"]: cue
         for cue in cues
-        if cue["anchor_json"]["kind"] in WORD_KINDS
-        and cue["placement_status"] == "needs_placement"
+        if cue["anchor_json"]["kind"] in WORD_KINDS and cue["placement_status"] == "needs_placement"
     }
     if not waiting:
         return
@@ -203,11 +202,7 @@ def _place_cues(
                 # The word can be looked for again in the block that has it now.
                 anchor["segment_id"] = start
             continue
-        mapped = (
-            None
-            if old_segment is None
-            else boundary_mapping.get((old_segment, kind))
-        )
+        mapped = None if old_segment is None else boundary_mapping.get((old_segment, kind))
         if mapped is None:
             cue["placement_status"] = "needs_placement"
             continue
@@ -353,7 +348,8 @@ def follow_blocks(
     if not moved:
         return
     measured = [
-        anchor for anchor in moved
+        anchor
+        for anchor in moved
         if isinstance(anchor.get("resolution"), dict) and anchor["resolution"].get("take_id")
     ]
     if measured:

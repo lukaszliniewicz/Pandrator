@@ -57,8 +57,12 @@ def _original_rate(path: Path) -> tuple[int, int]:
 
 
 def normalize_take(
-    item: WorkItem, destination: Path, settings: dict[str, Any], cancel_event: threading.Event,
-    *, before_io: Callable[[], None] | None = None,
+    item: WorkItem,
+    destination: Path,
+    settings: dict[str, Any],
+    cancel_event: threading.Event,
+    *,
+    before_io: Callable[[], None] | None = None,
 ) -> None:
     assert item.path is not None
     if before_io is not None:
@@ -74,8 +78,12 @@ def normalize_take(
 
 
 def align_take(
-    item: WorkItem, settings: dict[str, Any], workdir: Path, cancel_event: threading.Event,
-    *, before_io: Callable[[], None] | None = None,
+    item: WorkItem,
+    settings: dict[str, Any],
+    workdir: Path,
+    cancel_event: threading.Event,
+    *,
+    before_io: Callable[[], None] | None = None,
 ) -> AlignedBookText:
     assert item.path is not None and item.transcript is not None and item.identity is not None
     if before_io is not None:
@@ -88,12 +96,20 @@ def align_take(
             if before_io is not None:
                 before_io()
             return align_book_text(
-                item.path, item.transcript, runtime, workdir, cancel_event,
+                item.path,
+                item.transcript,
+                runtime,
+                workdir,
+                cancel_event,
                 **({"before_io": before_io} if before_io is not None else {}),
             )
     # Qwen's native invocation owns the reentrant audio.cpp guard.
     return align_book_text(
-        item.path, item.transcript, runtime, workdir, cancel_event,
+        item.path,
+        item.transcript,
+        runtime,
+        workdir,
+        cancel_event,
         **({"before_io": before_io} if before_io is not None else {}),
     )
 
@@ -105,7 +121,8 @@ def resolve_boundary(
     workdir: Path,
     settings: dict[str, Any],
     cancel_event: threading.Event,
-    *, before_io: Callable[[], None] | None = None,
+    *,
+    before_io: Callable[[], None] | None = None,
 ) -> dict[str, Any]:
     assert item.transcript is not None and item.path is not None
     anchor = item.anchor
@@ -172,7 +189,11 @@ def resolve_boundary(
         if before_io is not None:
             before_io()
         result_path = crispasr.run_vad_export(
-            crop_path, vad_path, vad_settings, executable=executable, cancel_event=cancel_event,
+            crop_path,
+            vad_path,
+            vad_settings,
+            executable=executable,
+            cancel_event=cancel_event,
             **({"before_io": before_io} if before_io is not None else {}),
         )
     if before_io is not None:

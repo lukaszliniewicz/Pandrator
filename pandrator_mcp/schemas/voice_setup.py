@@ -48,7 +48,8 @@ class SetupDesignedVoiceInput(ToolInput):
     service_id: StrictStr = Field(min_length=1, max_length=160)
     expected_voice_revision: StrictInt = Field(ge=1)
     idempotency_key: StrictStr = Field(
-        min_length=8, max_length=200,
+        min_length=8,
+        max_length=200,
         pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{7,199}$",
     )
 
@@ -61,7 +62,9 @@ class SetupDesignedVoiceInput(ToolInput):
 
 
 VOICE_SETUP_INPUT_MODELS = (
-    GetVoiceSetupInput, ConfigureVoiceSetupInput, SetupDesignedVoiceInput,
+    GetVoiceSetupInput,
+    ConfigureVoiceSetupInput,
+    SetupDesignedVoiceInput,
 )
 
 

@@ -65,11 +65,7 @@ def _take_data_in_session(
 
     if not take_ids:
         return {}
-    listed = (
-        [GenerationSegment.plan_revision_id == revision_id]
-        if revision_id is not None
-        else []
-    )
+    listed = [GenerationSegment.plan_revision_id == revision_id] if revision_id is not None else []
     if authorize_input is not None:
         headers = session.execute(
             select(AudioTake.id, AudioTake.artifact_id)
@@ -241,11 +237,15 @@ def _load_snapshot(
     else:
         require_sound_processing_session(session, session_id)
     if authorize_input is None and current_execution_actor.get() is not None:
+
         def default_input(unit: Session, identifier: str) -> None:
             require_sound_input_access(
-                unit, session_id, identifier,
+                unit,
+                session_id,
+                identifier,
                 session_bound=identifier in {base_artifact_id, timeline_artifact_id},
             )
+
         authorize_input = default_input
     authorized: set[str] = set()
 
@@ -306,9 +306,7 @@ def _load_snapshot(
             for variant, artifact, item in rows
         }
     take_ids = _manifest_take_ids(anchor_metadata, included)
-    speech_plan_revision_id = (
-        plan.speech_plan_revision_id if plan else active_speech_revision
-    )
+    speech_plan_revision_id = plan.speech_plan_revision_id if plan else active_speech_revision
     take_data = _take_data_in_session(
         session,
         take_ids,

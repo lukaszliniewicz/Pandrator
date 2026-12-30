@@ -157,7 +157,9 @@ def test_normalization_rejects_missing_archived_and_mismatched_owners_before_ffm
     case = execution_case
     # NULL ownership is retained legacy data, forbidden since revision 0075.
     config = Config()
-    config.set_main_option("script_location", str(Path(__file__).parents[1] / "pandrator/web/migrations"))
+    config.set_main_option(
+        "script_location", str(Path(__file__).parents[1] / "pandrator/web/migrations")
+    )
     config.set_main_option("sqlalchemy.url", sqlite_url(case.database.path))
     command.downgrade(config, "0074_actor_attribution")
     prepare_read_only_pinned_schema(

@@ -311,7 +311,9 @@ def test_current_sql_rejects_a_retargeted_session_after_orm_preload(
     )
     # A session can only be retargeted on the genuine pre-immutability schema.
     config = Config()
-    config.set_main_option("script_location", str(Path(__file__).parents[1] / "pandrator/web/migrations"))
+    config.set_main_option(
+        "script_location", str(Path(__file__).parents[1] / "pandrator/web/migrations")
+    )
     config.set_main_option("sqlalchemy.url", sqlite_url(case.database.path))
     command.downgrade(config, "0075_mandatory_ownership")
     with case.database.immediate_session() as session:
@@ -334,7 +336,9 @@ def test_corrupt_stored_owner_is_not_projected_or_repaired(dictionary_case: Dict
     result = case.create("alpha", scoped=True)
     # Keep the legacy corrupt-row defense without bypassing the new scope guards.
     config = Config()
-    config.set_main_option("script_location", str(Path(__file__).parents[1] / "pandrator/web/migrations"))
+    config.set_main_option(
+        "script_location", str(Path(__file__).parents[1] / "pandrator/web/migrations")
+    )
     config.set_main_option("sqlalchemy.url", sqlite_url(case.database.path))
     command.downgrade(config, "0079_execution_scope_consistency")
     with case.database.immediate_session() as session:

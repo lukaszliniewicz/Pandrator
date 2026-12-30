@@ -95,7 +95,9 @@ def test_rolled_back_reference_removes_only_its_unpublished_files(retained, monk
     with pytest.raises(RuntimeError, match="before retained-input commit"):
         submit(r, key="rolled-back-retained-input")
     with r.f.case.database.snapshot_session() as session:
-        assert session.scalar(select(m.Artifact.id).where(m.Artifact.role == "speech_input")) is None
+        assert (
+            session.scalar(select(m.Artifact.id).where(m.Artifact.role == "speech_input")) is None
+        )
         assert session.scalar(select(m.Job.id).where(m.Job.kind == "tts.preview")) is None
     assert created and all(not r.f.services.paths.managed_path(path).exists() for path in created)
     assert r.path.is_file(), "Rollback removed the original reusable library sample"

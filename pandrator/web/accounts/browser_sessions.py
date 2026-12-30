@@ -122,7 +122,9 @@ class BrowserSessionStore:
             raise ValueError("Manager bootstrap sessions cannot include app.admin.")
         interactive = principal_kind == "owner_session" and client_id is None
         if interactive and resource_grants is not None:
-            raise ValueError("Interactive browser sessions do not accept delegated resource grants.")
+            raise ValueError(
+                "Interactive browser sessions do not accept delegated resource grants."
+            )
 
         raw_token = secrets.token_urlsafe(32)
         token_hash = _token_hash(raw_token)
@@ -175,11 +177,20 @@ class BrowserSessionStore:
                 if principal_kind == "project_link":
                     from ..public_links.authorization import require_project_link_governance
 
-                    if (client_id is not None or resource_grants is None
-                            or resource_grants.workspace_ids or len(resource_grants.project_ids) != 1):
-                        raise ValueError("Project link sessions require exactly one explicit project.")
+                    if (
+                        client_id is not None
+                        or resource_grants is None
+                        or resource_grants.workspace_ids
+                        or len(resource_grants.project_ids) != 1
+                    ):
+                        raise ValueError(
+                            "Project link sessions require exactly one explicit project."
+                        )
                     require_project_link_governance(
-                        session, actor_id, auth_revision, next(iter(resource_grants.project_ids)),
+                        session,
+                        actor_id,
+                        auth_revision,
+                        next(iter(resource_grants.project_ids)),
                     )
                     ceiling = resource_grants
                 selected_resources = ceiling if resource_grants is None else resource_grants

@@ -155,9 +155,16 @@ PendingSpeechProof = Callable[
 
 
 BASE_VOICE_SETTING_KEYS = (
-    "voice", "speaker", "voice_id", "model", "xtts_model", "_cast_voice_id",
-    PROJECT_SPEECH_INPUT_KEY, PROJECT_SPEECH_BINDING_KEY,
-    PROJECT_SPEECH_SELECTOR_KEY, PROJECT_SPEECH_SOURCE_KEY,
+    "voice",
+    "speaker",
+    "voice_id",
+    "model",
+    "xtts_model",
+    "_cast_voice_id",
+    PROJECT_SPEECH_INPUT_KEY,
+    PROJECT_SPEECH_BINDING_KEY,
+    PROJECT_SPEECH_SELECTOR_KEY,
+    PROJECT_SPEECH_SOURCE_KEY,
 )
 
 
@@ -184,7 +191,9 @@ def apply_base_voice_settings(settings: dict[str, Any], controls: Mapping[str, A
 
 
 def retained_speech_selection(
-    settings: dict[str, Any], adapter: str, capability: dict[str, Any],
+    settings: dict[str, Any],
+    adapter: str,
+    capability: dict[str, Any],
 ) -> tuple[dict[str, Any], dict[str, Any]] | None:
     """Pure eligibility and raw-selector vocabulary shared by run and saved inputs."""
     if adapter != "audio_cpp" or capability.get("voice_mode") in {"prebuilt", "design"}:
@@ -198,7 +207,8 @@ def retained_speech_selection(
     selected.update(model=model, xtts_model=model, voice=voice, speaker=voice)
     service = str(settings.get("service") or settings.get("tts_service") or "audio_cpp")
     return {
-        "voice": "" if voice_id else voice, "voice_id": voice_id,
+        "voice": "" if voice_id else voice,
+        "voice_id": voice_id,
         # A run speaks of the service by its display name, the settings by its id.
         "service": "audio_cpp" if normalize_service_id(service) == "audio_cpp" else service,
         "model": model,
@@ -206,30 +216,51 @@ def retained_speech_selection(
 
 
 def validate_speech_source_reference(
-    value: object, pin: dict[str, Any] | None, binding: dict[str, Any],
+    value: object,
+    pin: dict[str, Any] | None,
+    binding: dict[str, Any],
 ) -> dict[str, str] | None:
     """Copy finite v2 compatibility facts only for the supplied exact pin/binding."""
     fields = {"version", "pin", "binding", "reference_identity"}
-    if (type(value) is not dict or set(value) not in (fields, fields | {"cast_reference_hashes"})
-            or type(value["version"]) is not int or value["version"] != 2
-            or pin is None or value["pin"] != pin or value["binding"] != binding):
+    if (
+        type(value) is not dict
+        or set(value) not in (fields, fields | {"cast_reference_hashes"})
+        or type(value["version"]) is not int
+        or value["version"] != 2
+        or pin is None
+        or value["pin"] != pin
+        or value["binding"] != binding
+    ):
         return None
     if "cast_reference_hashes" in value:
         hashes = value["cast_reference_hashes"]
-        if (type(hashes) is not list or not hashes or len(hashes) > JSON_LIMIT // 64
-                or any(type(item) is not str or SHA256.fullmatch(item) is None for item in hashes)
-                or hashes != sorted(set(hashes))):
+        if (
+            type(hashes) is not list
+            or not hashes
+            or len(hashes) > JSON_LIMIT // 64
+            or any(type(item) is not str or SHA256.fullmatch(item) is None for item in hashes)
+            or hashes != sorted(set(hashes))
+        ):
             return None
     reference = value["reference_identity"]
     if type(reference) is not dict or set(reference) != {
-        "sample_id", "artifact_id", "content_hash", "transcript_hash",
+        "sample_id",
+        "artifact_id",
+        "content_hash",
+        "transcript_hash",
     }:
         return None
-    if any(type(reference[name]) is not str or not reference[name]
-           or len(reference[name]) > 512 or reference[name] != reference[name].strip()
-           for name in ("sample_id", "artifact_id")):
+    if any(
+        type(reference[name]) is not str
+        or not reference[name]
+        or len(reference[name]) > 512
+        or reference[name] != reference[name].strip()
+        for name in ("sample_id", "artifact_id")
+    ):
         return None
-    if any(type(reference[name]) is not str or SHA256.fullmatch(reference[name]) is None
-           for name in ("content_hash", "transcript_hash")):
+    if any(
+        type(reference[name]) is not str or SHA256.fullmatch(reference[name]) is None
+        for name in ("content_hash", "transcript_hash")
+    ):
         return None
     return dict(reference)

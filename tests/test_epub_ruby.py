@@ -45,8 +45,7 @@ class EpubRubyTests(unittest.TestCase):
 
     def test_ruby_reading_and_fallback_parentheses_are_suppressed(self):
         blocks = self._parse(
-            "<p><ruby>山路<rp>（</rp><rt>やまみち</rt><rp>）</rp>"
-            "</ruby>を登る。</p>"
+            "<p><ruby>山路<rp>（</rp><rt>やまみち</rt><rp>）</rp></ruby>を登る。</p>"
         )
 
         self.assertEqual([block["text"] for block in blocks], ["山路を登る。"])
@@ -62,8 +61,7 @@ class EpubRubyTests(unittest.TestCase):
 
     def test_ruby_inside_anchor_keeps_link_content_without_reading(self):
         blocks = self._parse(
-            '<p>前<a href="/place"><ruby><rb>山路</rb><rt>やまみち</rt>'
-            "</ruby>駅</a>後。</p>"
+            '<p>前<a href="/place"><ruby><rb>山路</rb><rt>やまみち</rt></ruby>駅</a>後。</p>'
         )
 
         self.assertEqual(len(blocks), 1)

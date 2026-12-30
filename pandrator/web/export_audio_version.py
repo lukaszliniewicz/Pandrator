@@ -213,9 +213,7 @@ def active_plan_assemblies(
     if len(candidates) < 2:
         return candidates
     active_revision_id = session.scalar(
-        select(GenerationPlan.active_revision_id).where(
-            GenerationPlan.session_id == session_id
-        )
+        select(GenerationPlan.active_revision_id).where(GenerationPlan.session_id == session_id)
     )
     if not active_revision_id:
         return candidates
@@ -268,12 +266,16 @@ def describe_assemblies(
         for assembly in assemblies.values()
         if assembly.generation_run_id
     }
-    runs = {
-        run.id: run
-        for run in db_session.scalars(
-            select(GenerationRun).where(GenerationRun.id.in_(run_ids))
-        )
-    } if run_ids else {}
+    runs = (
+        {
+            run.id: run
+            for run in db_session.scalars(
+                select(GenerationRun).where(GenerationRun.id.in_(run_ids))
+            )
+        }
+        if run_ids
+        else {}
+    )
     revision_ids: set[str] = set()
     stored_revisions: dict[str, str] = {}
     # What active_plan_assemblies counts: only the revision the assembly stored.
@@ -289,17 +291,20 @@ def describe_assemblies(
         if revision_id:
             stored_revisions[artifact_id] = revision_id
             revision_ids.add(revision_id)
-    revision_numbers = {
-        revision_id: number
-        for revision_id, number in db_session.execute(
-            select(GenerationPlanRevision.id, GenerationPlanRevision.revision_number)
-            .where(GenerationPlanRevision.id.in_(revision_ids))
-        )
-    } if revision_ids else {}
+    revision_numbers = (
+        {
+            revision_id: number
+            for revision_id, number in db_session.execute(
+                select(GenerationPlanRevision.id, GenerationPlanRevision.revision_number).where(
+                    GenerationPlanRevision.id.in_(revision_ids)
+                )
+            )
+        }
+        if revision_ids
+        else {}
+    )
     active_revision_id = db_session.scalar(
-        select(GenerationPlan.active_revision_id).where(
-            GenerationPlan.session_id == session_id
-        )
+        select(GenerationPlan.active_revision_id).where(GenerationPlan.session_id == session_id)
     )
     described: list[tuple[datetime, dict[str, Any]]] = []
     for artifact in artifact_list:
@@ -314,21 +319,28 @@ def describe_assemblies(
             else {}
         )
         side = settings.get("audio_version_side") if run is not None else None
-        described.append((utc_aware(moment), {
-            "assembly_id": assembly.id if assembly is not None else None,
-            "artifact_id": artifact.id,
-            "generation_run_id": run.id if run is not None else None,
-            "run_sequence_number": run.sequence_number if run is not None else None,
-            "run_status": run.status if run is not None else None,
-            "run_exportable": run_can_be_exported(run) if run is not None else None,
-            "audio_version_side": side if side in {"before", "after"} else None,
-            "plan_revision_id": revision_id,
-            "plan_revision_number": revision_numbers.get(revision_id) if revision_id else None,
-            "active_revision": bool(
-                counted_id and active_revision_id and counted_id == active_revision_id
-            ),
-            "assembled_at": utc_iso(moment),
-        }))
+        described.append(
+            (
+                utc_aware(moment),
+                {
+                    "assembly_id": assembly.id if assembly is not None else None,
+                    "artifact_id": artifact.id,
+                    "generation_run_id": run.id if run is not None else None,
+                    "run_sequence_number": run.sequence_number if run is not None else None,
+                    "run_status": run.status if run is not None else None,
+                    "run_exportable": run_can_be_exported(run) if run is not None else None,
+                    "audio_version_side": side if side in {"before", "after"} else None,
+                    "plan_revision_id": revision_id,
+                    "plan_revision_number": revision_numbers.get(revision_id)
+                    if revision_id
+                    else None,
+                    "active_revision": bool(
+                        counted_id and active_revision_id and counted_id == active_revision_id
+                    ),
+                    "assembled_at": utc_iso(moment),
+                },
+            )
+        )
     described.sort(key=lambda item: (item[0], item[1]["artifact_id"]), reverse=True)
     return [item for _, item in described]
 
@@ -349,9 +361,7 @@ def ambiguous_versions_message(candidates: Sequence[Mapping[str, Any]]) -> str:
     )
     remaining = len(candidates) - len(listed)
     if remaining:
-        message += (
-            f"; and {remaining} more, which the export plan and the Output page list"
-        )
+        message += f"; and {remaining} more, which the export plan and the Output page list"
     return message + "."
 
 

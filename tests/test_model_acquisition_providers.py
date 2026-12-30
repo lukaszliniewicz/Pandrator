@@ -320,5 +320,3 @@ def test_read_ahead_copies_actor_and_authorizer_and_propagates_retry_denial(
     assert callback_context_values == ["parent", "worker"]
     assert len(set(callback_threads)) == 1
     assert callback_threads[0] != parent_thread
-
-

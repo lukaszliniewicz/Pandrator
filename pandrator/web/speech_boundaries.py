@@ -49,9 +49,7 @@ def boundary_key(xml: str, block_id: str, text: str, characters_key: str) -> str
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
 
 
-def latest_run_boundaries(
-    session, session_id: str
-) -> tuple[dict[str, Any], dict[str, Any]] | None:
+def latest_run_boundaries(session, session_id: str) -> tuple[dict[str, Any], dict[str, Any]] | None:
     """A session's latest run's key map and pause map, if it holds both.
 
     Both values are read with ``json_extract`` so that the run's snapshot is
@@ -63,12 +61,8 @@ def latest_run_boundaries(
     """
     row = session.execute(
         select(
-            func.json_extract(
-                m.GenerationRun.settings_snapshot_json, "$.speech_boundary_keys"
-            ),
-            func.json_extract(
-                m.GenerationRun.settings_snapshot_json, "$.speech_boundaries"
-            ),
+            func.json_extract(m.GenerationRun.settings_snapshot_json, "$.speech_boundary_keys"),
+            func.json_extract(m.GenerationRun.settings_snapshot_json, "$.speech_boundaries"),
         )
         .where(m.GenerationRun.session_id == session_id)
         .order_by(m.GenerationRun.sequence_number.desc())
@@ -327,9 +321,7 @@ def blocks_before_chapter_marker(
     ).all()
     return {
         block_id
-        for (block_id, _kind), (_next_id, next_kind) in zip(
-            following, following[1:], strict=False
-        )
+        for (block_id, _kind), (_next_id, next_kind) in zip(following, following[1:], strict=False)
         if next_kind == "chapter_marker"
     }
 
@@ -454,12 +446,18 @@ def _block_voices(
         # Every block would otherwise rebuild every block's windows.
         caches.contexts = frozen_semantic_contexts(snapshot)
     settings = segment_performance_settings(
-        settings, snapshot, block.id, block.text,
+        settings,
+        snapshot,
+        block.id,
+        block.text,
         contexts=caches.contexts if caches.contexts is not None else {},
         _service_config_cache=caches.service_config,
     )
     parts = segment_render_parts(
-        settings, snapshot, block.id, block.text,
+        settings,
+        snapshot,
+        block.id,
+        block.text,
         _service_config_cache=caches.service_config,
         # The snapshot is shared by every block and only read here, as in the
         # identity pass.
@@ -539,9 +537,7 @@ def _raise_voice_changes(
             and right_voices is not None
             and left_voices[1] != right_voices[0]
         ):
-            result[left.id]["silence_after_ms"] = max(
-                result[left.id]["silence_after_ms"], gap
-            )
+            result[left.id]["silence_after_ms"] = max(result[left.id]["silence_after_ms"], gap)
 
 
 def _block_markup(block: BoundaryBlock, annotations: Mapping) -> str | None:
@@ -630,9 +626,7 @@ def freeze_boundaries(
     voices: dict[str, list[str]] = {}
     # One catalogue, parse memo and context build for this freeze; cast spans
     # would otherwise each rebuild them.
-    caches = _RenderCaches(
-        parsed_markup=_parsed_markup if _parsed_markup is not None else {}
-    )
+    caches = _RenderCaches(parsed_markup=_parsed_markup if _parsed_markup is not None else {})
     audio = snapshot.get("audio") or {}
     voice_gap = _setting_ms(audio, "voice_change_silence_ms")
     strict_wanted = None if strict_ids is None else set(strict_ids)
@@ -957,9 +951,7 @@ def resolve_run_boundaries(
             if earlier_run and block.pause_kind is None:
                 # Up to 0.21.2, speech optimisation during a run took the pause
                 # kind off the block. The run still has the length it stood for.
-                block = replace(
-                    block, stored_ms=int(frozen.get("silence_after_ms") or 0)
-                )
+                block = replace(block, stored_ms=int(frozen.get("silence_after_ms") or 0))
             boundary = frozen.get("boundary_after")
             text_hash = frozen.get("text_hash")
             known_voices = frozen.get("voices")
@@ -985,9 +977,7 @@ def resolve_run_boundaries(
         if isinstance(known_voices, list) and len(known_voices) == 2:
             voices[block.id] = entry["voices"] = [str(value) for value in known_voices]
         elif voice_gap and block.node_kind != "subtitle_cue":
-            rendered = _cached_block_voices(
-                run_id, render_snapshot, block, review_ids, caches
-            )
+            rendered = _cached_block_voices(run_id, render_snapshot, block, review_ids, caches)
             # None: its voices cannot be rendered from the run (text changed since,
             # which assembly refuses on its own), so no voice-change minimum here.
             if rendered is not None:

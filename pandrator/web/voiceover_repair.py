@@ -82,9 +82,7 @@ def _inputs_changed(
 ) -> bool:
     """Whether the plan an attempt was staged from has moved on since."""
 
-    plan = session.scalar(
-        select(GenerationPlan).where(GenerationPlan.session_id == session_id)
-    )
+    plan = session.scalar(select(GenerationPlan).where(GenerationPlan.session_id == session_id))
     return (
         plan is None
         or plan.active_revision_id != revision_id
@@ -237,9 +235,7 @@ def _load_groups(
                 groups[-1].segments.append(segment)
                 groups[-1].paths.append(path)
                 groups[-1].end_ms = max(groups[-1].end_ms, refs[-1][1])
-                groups[-1].references = sorted(
-                    {*groups[-1].references, *(ref[2] for ref in refs)}
-                )
+                groups[-1].references = sorted({*groups[-1].references, *(ref[2] for ref in refs)})
                 groups[-1].cues = sorted({*groups[-1].cues, *((ref[0], ref[1]) for ref in refs)})
             else:
                 groups.append(
@@ -255,9 +251,7 @@ def _load_groups(
             previous_group = explicit_group
         if len(takes) != count:
             return [], {}
-        groups.sort(
-            key=lambda group: (group.start_ms, group.end_ms, group.segments[0].ordinal)
-        )
+        groups.sort(key=lambda group: (group.start_ms, group.end_ms, group.segments[0].ordinal))
         return groups, takes
 
 
@@ -284,9 +278,7 @@ def advance_timing(
     This preview uses the fitter's shared adjustment and tempo implementation.
     It retains the next-start catch-up window and the own-cue slowdown window.
     """
-    sample_rate, channels = preferred_pcm_format(
-        group.paths[0], cancel_event=cancel_event
-    )
+    sample_rate, channels = preferred_pcm_format(group.paths[0], cancel_event=cancel_event)
     gap = sentence_gap_ms_from_settings(settings)
     parts = [
         AudioAssemblyPart(
@@ -350,9 +342,7 @@ def advance_timing(
                 break
             if processed <= adjustment.available_ms or factor >= maximum - 0.0001:
                 break
-            factor = min(
-                maximum, factor * processed / max(1, adjustment.available_ms - 1)
-            )
+            factor = min(maximum, factor * processed / max(1, adjustment.available_ms - 1))
     if diagnostics is not None:
         diagnostics.update(original_audio_ms=duration, processed_audio_ms=processed)
     return (
@@ -374,9 +364,7 @@ class GroupInspection:
     start_delay_ms: int
 
 
-def _take_speech_spans(
-    path: Path, work: Path, cancel_event: Any
-) -> tuple[int, int, int]:
+def _take_speech_spans(path: Path, work: Path, cancel_event: Any) -> tuple[int, int, int]:
     """Duration, leading and trailing silence of one take, as placement trims them.
 
     The take is decoded the way ``advance_timing`` assembles a block and its
@@ -405,15 +393,11 @@ def _take_speech_spans(
             work_dir=directory,
             cancel_event=cancel_event,
         ).duration_ms
-        _trimmed, lead_ms, tail_ms = _trim_block_wav(
-            decoded, directory / "trimmed.wav"
-        )
+        _trimmed, lead_ms, tail_ms = _trim_block_wav(decoded, directory / "trimmed.wav")
     return duration, lead_ms, tail_ms
 
 
-def _may_have_grown(
-    original: tuple[int, int, int], refreshed: tuple[int, int, int]
-) -> bool:
+def _may_have_grown(original: tuple[int, int, int], refreshed: tuple[int, int, int]) -> bool:
     """Whether a refreshed take can place longer than the take it replaced.
 
     Trimming removes only a block's outer silence, so a take keeps its
@@ -427,8 +411,7 @@ def _may_have_grown(
         return duration, duration - lead, duration - tail, duration - lead - tail
 
     return any(
-        after > before
-        for before, after in zip(placed(original), placed(refreshed), strict=True)
+        after > before for before, after in zip(placed(original), placed(refreshed), strict=True)
     )
 
 
@@ -521,8 +504,7 @@ def _refreshed_neighbour_groups(
     """
 
     descendant_by_parent = {
-        old_id: descendant_id
-        for descendant_id, old_id in refreshed_context_parents.items()
+        old_id: descendant_id for descendant_id, old_id in refreshed_context_parents.items()
     }
     index_by_current = {
         current_ids.get(segment.id, segment.id): index
@@ -530,9 +512,7 @@ def _refreshed_neighbour_groups(
         for segment in group.segments
         if segment.id not in split_originals
     }
-    staged_by_segment = {
-        segment.id: group for group in staged_groups for segment in group.segments
-    }
+    staged_by_segment = {segment.id: group for group in staged_groups for segment in group.segments}
     located: dict[str, tuple[int, TimingGroup]] = {}
     for old_id, descendant_id in descendant_by_parent.items():
         index = index_by_current.get(old_id)
@@ -598,9 +578,7 @@ def _place_group_run(
         if entries is not None:
             entries[index] = cursor
         group = overrides.get(index, groups[index])
-        slot_end = (
-            groups[index + 1].start_ms if index + 1 < len(groups) else group.end_ms
-        )
+        slot_end = groups[index + 1].start_ms if index + 1 < len(groups) else group.end_ms
         children = splits.get(index)
         if children:
             for position, child in enumerate(children):
@@ -654,9 +632,7 @@ def _lineage_descendants(
         if not isinstance(lineage, dict):
             raise ValueError("A repair revision has no lineage to continue from.")
         descendants = {
-            original: [
-                child for block in blocks for child in (lineage.get(block) or [block])
-            ]
+            original: [child for block in blocks for child in (lineage.get(block) or [block])]
             for original, blocks in descendants.items()
         }
     return descendants
@@ -677,9 +653,7 @@ def _accepted_split_groups(
     split is left out and the replay keeps placing its original take.
     """
 
-    active_by_block = {
-        segment.id: group for group in active_groups for segment in group.segments
-    }
+    active_by_block = {segment.id: group for group in active_groups for segment in group.segments}
     splits: dict[int, list[TimingGroup]] = {}
     for index, group in enumerate(groups):
         # Only a one-block group is ever split.
@@ -694,17 +668,13 @@ def _accepted_split_groups(
             continue
         unique = list({id(item): item for item in child_groups}.values())
         owned = set(children)
-        if any(
-            segment.id not in owned for item in unique for segment in item.segments
-        ):
+        if any(segment.id not in owned for item in unique for segment in item.segments):
             continue
         splits[index] = sorted(unique, key=lambda item: item.start_ms)
     return splits
 
 
-def _resume_index(
-    groups: list[TimingGroup], resume_after_source_id: str
-) -> int | None:
+def _resume_index(groups: list[TimingGroup], resume_after_source_id: str) -> int | None:
     """The loop index after the block an interrupted pass last attempted."""
 
     for index, group in enumerate(groups):
@@ -753,18 +723,12 @@ def _continuation_state(
             continuation.active_run_id,
             [segment.id for group in groups for segment in group.segments],
         )
-    active_groups, active_takes = _load_groups(
-        handler, continuation.active_run_id, own_takes=True
-    )
+    active_groups, active_takes = _load_groups(handler, continuation.active_run_id, own_takes=True)
     index = _resume_index(groups, continuation.resume_after_source_id)
     if not active_groups or index is None:
         return None
-    current_ids = {
-        original: ids[0] for original, ids in descendants.items() if ids
-    }
-    split_originals = {
-        original for original, ids in descendants.items() if len(ids) > 1
-    }
+    current_ids = {original: ids[0] for original, ids in descendants.items() if ids}
+    split_originals = {original for original, ids in descendants.items() if len(ids) > 1}
     # A group holds one take path per block, in block order. Map each active
     # block to its own path: two blocks of one group must not bring the whole
     # group twice.
@@ -777,9 +741,7 @@ def _continuation_state(
     for group in groups:
         if any(len(descendants.get(segment.id) or ()) != 1 for segment in group.segments):
             continue
-        paths = [
-            path_by_block.get(current_ids.get(segment.id, "")) for segment in group.segments
-        ]
+        paths = [path_by_block.get(current_ids.get(segment.id, "")) for segment in group.segments]
         if len(paths) == len(group.paths) and all(path is not None for path in paths):
             group.paths = [path for path in paths if path is not None]
     entry_cursors: dict[int, int] = {}
@@ -919,13 +881,10 @@ def _inspect_group(
     segment = group.segments[0]
     boundary = None
     provenance = dict(segment.speech_block_provenance_json or {})
-    if (
-        len(group.segments) == 1
-        and not {
-            "estimated_internal_timing",
-            "shared_passage_timing",
-        }.intersection(provenance.get("risk_flags") or [])
-    ):
+    if len(group.segments) == 1 and not {
+        "estimated_internal_timing",
+        "shared_passage_timing",
+    }.intersection(provenance.get("risk_flags") or []):
         gap = min_block_gap_ms_from_settings(audio_settings) if index + 1 < len(groups) else 0
         boundary = find_repair_boundary(
             segment.text,
@@ -956,15 +915,9 @@ def _inspect_group(
     )
 
 
-def _inspected_late_cues(
-    inspection: GroupInspection, group: TimingGroup
-) -> dict[str, int]:
+def _inspected_late_cues(inspection: GroupInspection, group: TimingGroup) -> dict[str, int]:
     return late_cue_metrics(
-        [
-            PlacedSpeechBlock(
-                inspection.speech_start_ms, inspection.speech_end_ms, group.cues
-            )
-        ]
+        [PlacedSpeechBlock(inspection.speech_start_ms, inspection.speech_end_ms, group.cues)]
     )
 
 
@@ -994,10 +947,7 @@ def _source_context_available(
         # neighbours. Optional repair must refuse it without failing the
         # completed source generation job.
         context_units = {}
-    return (
-        frozen.get("plan_revision_id") == revision_id
-        and set(take_ids).issubset(context_units)
-    )
+    return frozen.get("plan_revision_id") == revision_id and set(take_ids).issubset(context_units)
 
 
 def _coerced_thresholds(value: Any) -> dict[str, int] | None:
@@ -1032,9 +982,7 @@ class RepairCancellation:
         return self.is_set() or self.event.wait(timeout) or self.is_set()
 
 
-def _skipped_repair_result(
-    reason: str, run_id: str, plan_revision_id: str
-) -> dict[str, Any]:
+def _skipped_repair_result(reason: str, run_id: str, plan_revision_id: str) -> dict[str, Any]:
     """Return the same durable envelope for every fail-closed skip path."""
 
     return {
@@ -1053,7 +1001,6 @@ def _skipped_repair_result(
             "blocks": 0,
         },
     }
-
 
 
 def repair_early_blocks(
@@ -1093,20 +1040,14 @@ def repair_early_blocks(
         if active is None or (
             active.active_revision_id != source_revision_id and continuation is None
         ):
-            return _skipped_repair_result(
-                "active_plan_changed", run_id, source_revision_id
-            )
+            return _skipped_repair_result("active_plan_changed", run_id, source_revision_id)
         batch_snapshot = capture_repair_base(session, source_revision_id)
     groups, take_ids = _load_groups(handler, run_id)
     if not groups:
-        return _skipped_repair_result(
-            "no_speech_blocks", run_id, source_revision_id
-        )
+        return _skipped_repair_result("no_speech_blocks", run_id, source_revision_id)
     service = GenerationTopologyService(handler.database, handler.jobs)
     stop = RepairCancellation(handler, run_id, cancel_event)
-    current_ids = {
-        segment.id: segment.id for group in groups for segment in group.segments
-    }
+    current_ids = {segment.id: segment.id for group in groups for segment in group.segments}
     current_run_id = run_id
     current_revision_id = source_revision_id
     repaired = 0
@@ -1129,9 +1070,7 @@ def repair_early_blocks(
     tts_settings = performance_runtime_settings(snapshot)
     context_mode = str(tts_settings.get("tts_context_mode") or "off")
     if not _source_context_available(snapshot, source_revision_id, take_ids):
-        return _skipped_repair_result(
-            "missing_source_semantic_context", run_id, source_revision_id
-        )
+        return _skipped_repair_result("missing_source_semantic_context", run_id, source_revision_id)
     frozen_thresholds = _resolve_thresholds(tts_settings)
     thresholds = thresholds or frozen_thresholds
     with tempfile.TemporaryDirectory(prefix="voiceover-repair-") as directory:
@@ -1173,9 +1112,7 @@ def repair_early_blocks(
             if rebuilt is None:
                 # The accepted child cannot be rebuilt from its rows; keep the
                 # ordinary skip rather than guess a start state.
-                return _skipped_repair_result(
-                    "active_plan_changed", run_id, source_revision_id
-                )
+                return _skipped_repair_result("active_plan_changed", run_id, source_revision_id)
             current_ids = rebuilt.current_ids
             split_originals = rebuilt.split_originals
             take_ids = rebuilt.take_ids
@@ -1218,9 +1155,7 @@ def repair_early_blocks(
                 break
             checked += 1
             segment = group.segments[0]
-            slot_end = (
-                groups[index + 1].start_ms if index + 1 < len(groups) else group.end_ms
-            )
+            slot_end = groups[index + 1].start_ms if index + 1 < len(groups) else group.end_ms
             baseline_cursor = inspection.baseline_cursor
             boundary = inspection.boundary
             before_effect = _inspected_late_cues(inspection, group)
@@ -1248,16 +1183,12 @@ def repair_early_blocks(
             repair_reason: str | None = "generation_failed"
             try:
                 with handler.database.immediate_session() as session:
-                    choices, source_take_signature = _selection_state(
-                        session, current_revision_id
-                    )
+                    choices, source_take_signature = _selection_state(session, current_revision_id)
                     if choices != take_ids:
                         # A choice made before staging also wins over the run
                         # audio used to measure the proposed repair. Preserve
                         # its provenance as a user selection, not a TTS error.
-                        repair_status, repair_reason = (
-                            "not_applied", "selection_changed"
-                        )
+                        repair_status, repair_reason = ("not_applied", "selection_changed")
                         break
                     # The public split semantics are reused, but activation waits for audio.
                     proposal = service.revise_topology_in_session(
@@ -1289,21 +1220,15 @@ def repair_early_blocks(
                         for child_id in proposal["affected_segment_ids"]
                     ]
                     expected_speech = [
-                        (segment.optimized_text or segment.text)[
-                            : boundary.speech_cursor
-                        ].strip(),
-                        (segment.optimized_text or segment.text)[
-                            boundary.speech_cursor :
-                        ].strip(),
+                        (segment.optimized_text or segment.text)[: boundary.speech_cursor].strip(),
+                        (segment.optimized_text or segment.text)[boundary.speech_cursor :].strip(),
                     ]
                     if (
                         len(children) != 2
                         or [(child.optimized_text or child.text) for child in children]
                         != expected_speech
                     ):
-                        raise ValueError(
-                            "Cue boundary no longer maps to the spoken text."
-                        )
+                        raise ValueError("Cue boundary no longer maps to the spoken text.")
                     source_signature = plan_signature(session, current_revision_id)
                 # The staged split is committed; if anything below fails it stays
                 # in history unapplied, like a repair whose audio adds delay.
@@ -1314,9 +1239,7 @@ def repair_early_blocks(
                 with handler.database.session() as session:
                     guard = snapshot_guard(session, session_id, staged_revision_id)
                     child_snapshot = deepcopy(snapshot)
-                    child_snapshot["speech_plan_revision_id"] = proposal[
-                        "plan_revision_id"
-                    ]
+                    child_snapshot["speech_plan_revision_id"] = proposal["plan_revision_id"]
                     child_snapshot[EARLY_REPAIR_MARKER_KEY] = run_id
                     freeze_speech_snapshot(
                         session,
@@ -1337,9 +1260,8 @@ def repair_early_blocks(
                     # The TTS-only value can disagree with the frozen context
                     # and would otherwise silently reuse stale neighbour takes.
                     context_mode = str(
-                        performance_runtime_settings(child_snapshot).get(
-                            "tts_context_mode"
-                        ) or "off"
+                        performance_runtime_settings(child_snapshot).get("tts_context_mode")
+                        or "off"
                     )
                     if context_mode != "off":
                         frozen = child_snapshot.get("semantic_context_snapshot") or {}
@@ -1350,12 +1272,9 @@ def repair_early_blocks(
                             if isinstance(item, dict)
                         }
                         if (
-                            frozen.get("plan_revision_id")
-                            != proposal["plan_revision_id"]
+                            frozen.get("plan_revision_id") != proposal["plan_revision_id"]
                             or not child_ids.issubset(frozen_ids)
-                            or not child_ids.issubset(
-                                frozen_semantic_contexts(child_snapshot)
-                            )
+                            or not child_ids.issubset(frozen_semantic_contexts(child_snapshot))
                         ):
                             raise ValueError(
                                 "Split speech blocks have no revision-matched "
@@ -1388,30 +1307,24 @@ def repair_early_blocks(
                             raise _RepairNotApplied("missing_source_semantic_context")
                         new_contexts = frozen_semantic_contexts(child_snapshot)
                         for old_id, descendants in proposal["lineage"].items():
-                            if (
-                                len(descendants) == 1
-                                and old_contexts.get(old_id)
-                                != new_contexts.get(descendants[0])
-                            ):
+                            if len(descendants) == 1 and old_contexts.get(
+                                old_id
+                            ) != new_contexts.get(descendants[0]):
                                 changed_context_clones.add(descendants[0])
                                 refreshed_context_parents[descendants[0]] = old_id
                         # The active-take check above (choices != take_ids)
                         # is the source-of-truth guard for manually selected
                         # alternatives. Historical inactive takes may coexist
                         # with valid accepted repairs and do not block them.
-                    child_snapshot["generation_audio_identities"] = (
-                        plan_audio_identities(
-                            session, proposal["plan_revision_id"], child_snapshot
-                        )
+                    child_snapshot["generation_audio_identities"] = plan_audio_identities(
+                        session, proposal["plan_revision_id"], child_snapshot
                     )
                 if stop.is_set():
                     repair_status, repair_reason = "stopped", "generation_stopped"
                     break
                 with handler.database.immediate_session() as session:
                     plan = session.scalar(
-                        select(GenerationPlan).where(
-                            GenerationPlan.session_id == session_id
-                        )
+                        select(GenerationPlan).where(GenerationPlan.session_id == session_id)
                     )
                     if (
                         # Staging checked the active revision; recheck it, since
@@ -1423,9 +1336,7 @@ def repair_early_blocks(
                         or plan_signature(session, current_revision_id) != source_signature
                         or snapshot_guard(session, session_id, staged_revision_id) != guard
                     ):
-                        repair_status, repair_reason = (
-                            "not_applied", "selection_changed"
-                        )
+                        repair_status, repair_reason = ("not_applied", "selection_changed")
                         break
                     sequence = (
                         int(
@@ -1455,10 +1366,12 @@ def repair_early_blocks(
                     preserved_clones = {
                         (take.generation_segment_id, take.parent_take_id): take
                         for take in session.scalars(
-                            select(AudioTake).join(
+                            select(AudioTake)
+                            .join(
                                 GenerationSegment,
                                 GenerationSegment.id == AudioTake.generation_segment_id,
-                            ).where(GenerationSegment.plan_revision_id == staged_revision_id)
+                            )
+                            .where(GenerationSegment.plan_revision_id == staged_revision_id)
                         )
                     }
                     for old_id, descendants in proposal["lineage"].items():
@@ -1466,14 +1379,10 @@ def repair_early_blocks(
                             continue
                         original_take_id = take_ids.get(old_id)
                         if original_take_id is None:
-                            raise ValueError(
-                                "The original audio selection changed during repair."
-                            )
+                            raise ValueError("The original audio selection changed during repair.")
                         clone = preserved_clones.get((descendants[0], original_take_id))
                         if clone is None:
-                            raise ValueError(
-                                "The original audio take cannot be preserved."
-                            )
+                            raise ValueError("The original audio take cannot be preserved.")
                         if descendants[0] in changed_context_clones:
                             # The cloned audio was generated with a different
                             # semantic window.  Leave it outside this run so
@@ -1511,22 +1420,15 @@ def repair_early_blocks(
                 # placement proves it does not push later speech: window
                 # slack alone proves nothing, because a fresh take may come
                 # out longer regardless of the room it had.
-                staged_groups, staged_takes = _load_groups(
-                    handler, staged_run_id, own_takes=True
-                )
+                staged_groups, staged_takes = _load_groups(handler, staged_run_id, own_takes=True)
                 child_ids = set(proposal["affected_segment_ids"])
                 replacement = [
                     item
                     for item in staged_groups
                     if any(child.id in child_ids for child in item.segments)
                 ]
-                if (
-                    len(replacement) != 2
-                    or replacement[1].start_ms != boundary.boundary_ms
-                ):
-                    raise ValueError(
-                        "Repair did not preserve separate cue timing anchors."
-                    )
+                if len(replacement) != 2 or replacement[1].start_ms != boundary.boundary_ms:
+                    raise ValueError("Repair did not preserve separate cue timing anchors.")
                 staged_neighbours: dict[int, TimingGroup] = {}
                 following_growth: list[int] = []
                 located: dict[str, tuple[int, TimingGroup]] = {}
@@ -1542,8 +1444,7 @@ def repair_early_blocks(
                         split_originals,
                     )
                     staged_neighbours = {
-                        block_index: staged_group
-                        for block_index, staged_group in located.values()
+                        block_index: staged_group for block_index, staged_group in located.values()
                     }
                     grown = _grown_refreshed_neighbours(
                         handler,
@@ -1569,9 +1470,7 @@ def repair_early_blocks(
                         block_index for block_index in grown_blocks if block_index > index
                     )
                     preceding = sorted(
-                        block_index
-                        for block_index in staged_neighbours
-                        if block_index < index
+                        block_index for block_index in staged_neighbours if block_index < index
                     )
                     if preceding:
                         # The recorded entry cursor was measured with the old
@@ -1582,9 +1481,7 @@ def repair_early_blocks(
                             for block_index in range(preceding[0], index)
                             for segment in groups[block_index].segments
                         }
-                        if not refreshed_range & (
-                            refreshed_by_earlier_repairs | split_originals
-                        ):
+                        if not refreshed_range & (refreshed_by_earlier_repairs | split_originals):
                             # A shorter take counts too: the split may start
                             # as soon as the speech before it really ends.
                             split_cursor = _place_group_run(
@@ -1600,9 +1497,7 @@ def repair_early_blocks(
                             )
                             replayed_entries[index] = split_cursor
                             if _starts_later(groups, replayed_entries, entry_cursors):
-                                raise _RepairNotApplied(
-                                    "context_neighbour_added_delay"
-                                )
+                                raise _RepairNotApplied("context_neighbour_added_delay")
                         elif grown_blocks & set(preceding):
                             raise _RepairNotApplied("context_neighbour_added_delay")
                 first_diagnostics: dict[str, int] = {}
@@ -1666,14 +1561,14 @@ def repair_early_blocks(
                     # Every block in the run, not only the last cursor: a
                     # refreshed block can push its neighbour late while a
                     # later block still finishes on time.
-                    if new_cursor > old_cursor or _starts_later(
-                        groups, new_entries, old_entries
-                    ):
+                    if new_cursor > old_cursor or _starts_later(groups, new_entries, old_entries):
                         raise _RepairNotApplied("context_neighbour_added_delay")
                 anchor_tolerance = min(
                     NATURAL_OVERRUN_TOLERANCE_MS,
-                    int((replacement[1].start_ms - replacement[0].start_ms)
-                        * NATURAL_OVERRUN_TOLERANCE_RATIO),
+                    int(
+                        (replacement[1].start_ms - replacement[0].start_ms)
+                        * NATURAL_OVERRUN_TOLERANCE_RATIO
+                    ),
                 )
                 if first_child_drift > anchor_tolerance:
                     # Final catch-up is not enough: the new internal cue
@@ -1683,17 +1578,14 @@ def repair_early_blocks(
                     continue
                 with handler.database.immediate_session() as session:
                     active = session.scalar(
-                        select(GenerationPlan).where(
-                            GenerationPlan.session_id == session_id
-                        )
+                        select(GenerationPlan).where(GenerationPlan.session_id == session_id)
                     )
                     lease_lost = not job_lease_held(session)
                     if (
                         stop.is_set()
                         or lease_lost
                         or active.active_revision_id != current_revision_id
-                        or plan_signature(session, current_revision_id)
-                        != source_signature
+                        or plan_signature(session, current_revision_id) != source_signature
                         or _selection_state(session, current_revision_id)[1]
                         != source_take_signature
                     ):
@@ -1703,9 +1595,7 @@ def repair_early_blocks(
                             else ("not_applied", "selection_changed")
                         )
                         break
-                    activate_speech_revision(
-                        session, active, proposal["plan_revision_id"]
-                    )
+                    activate_speech_revision(session, active, proposal["plan_revision_id"])
                     mark_output_assemblies_stale(
                         session, session_id, cancel_active=True, jobs=handler.jobs
                     )
@@ -1715,8 +1605,7 @@ def repair_early_blocks(
                 after_effect = late_cue_metrics(
                     [
                         PlacedSpeechBlock(
-                            max(split_cursor, max(0, replacement[0].start_ms))
-                            + first_delay,
+                            max(split_cursor, max(0, replacement[0].start_ms)) + first_delay,
                             max(split_cursor, max(0, replacement[0].start_ms))
                             + first_delay
                             + first_diagnostics.get("processed_audio_ms", first_duration),
@@ -1727,9 +1616,7 @@ def repair_early_blocks(
                             + second_delay,
                             max(second_cursor_start, max(0, replacement[1].start_ms))
                             + second_delay
-                            + second_diagnostics.get(
-                                "processed_audio_ms", second_duration
-                            ),
+                            + second_diagnostics.get("processed_audio_ms", second_duration),
                             replacement[1].cues,
                         ),
                     ]
@@ -1837,9 +1724,7 @@ def repair_early_blocks(
                         ):
                             # A worker that lost its lease decided nothing a
                             # successor may build on: the block stays open.
-                            repair_status, repair_reason = (
-                                "stopped", "generation_stopped"
-                            )
+                            repair_status, repair_reason = ("stopped", "generation_stopped")
                             decision_invalidated = True
                         elif (
                             repair_status == "not_applied"
@@ -1856,9 +1741,7 @@ def repair_early_blocks(
                             # The plan or a take changed after staging, so the
                             # rejection judged audio the plan no longer holds:
                             # the block stays open for a continuation.
-                            repair_status, repair_reason = (
-                                "not_applied", "selection_changed"
-                            )
+                            repair_status, repair_reason = ("not_applied", "selection_changed")
                             decision_invalidated = True
                         _record_repair_outcome(
                             session, staged_revision_id, repair_status, repair_reason
@@ -1873,9 +1756,7 @@ def repair_early_blocks(
         # The whole voiceover as it now stands. A pass that stopped, or that
         # continued one, has not placed every block and says nothing.
         effect["remaining_late_cues"] = sum(item["late_cues"] for item in left.values())
-        effect["remaining_worst_lag_ms"] = max(
-            item["worst_lag_ms"] for item in left.values()
-        )
+        effect["remaining_worst_lag_ms"] = max(item["worst_lag_ms"] for item in left.values())
     result: dict[str, Any] = {
         "repair_checked_blocks": checked,
         "repair_candidate_blocks": repair_candidates,
@@ -1983,12 +1864,8 @@ def preview_early_blocks(
                 resolved_thresholds,
                 skipped_reason="audio_version",
             )
-        plan = session.scalar(
-            select(GenerationPlan).where(GenerationPlan.session_id == session_id)
-        )
-        if plan is None or (
-            plan.active_revision_id != source_revision_id and continuation is None
-        ):
+        plan = session.scalar(select(GenerationPlan).where(GenerationPlan.session_id == session_id))
+        if plan is None or (plan.active_revision_id != source_revision_id and continuation is None):
             return _preview_envelope(
                 run_id,
                 session_id,

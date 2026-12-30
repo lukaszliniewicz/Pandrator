@@ -30,9 +30,7 @@ from pandrator.web.settings_policy import RevisionConflict, stable_hash
 from pandrator.web.workspace import GenerationService
 
 
-def written_values(
-    session: Session, parent_revision_id: str, revision_id: str
-) -> list[dict]:
+def written_values(session: Session, parent_revision_id: str, revision_id: str) -> list[dict]:
     """The values a revision stored for the blocks it wrote, in ordinal order.
 
     A revision that lists blocks from its parent writes only the blocks its
@@ -73,9 +71,7 @@ def split_hash(session: Session, revision: GenerationPlanRevision) -> str:
                 for key, value in (revision.operation_json or {}).items()
                 if key != "lineage"
             },
-            "written": written_values(
-                session, str(revision.parent_revision_id), revision.id
-            ),
+            "written": written_values(session, str(revision.parent_revision_id), revision.id),
         }
     )
 
@@ -130,9 +126,7 @@ class GenerationTopologyTests(unittest.TestCase):
             segments = list(
                 session.scalars(
                     select(GenerationSegment)
-                    .where(
-                        GenerationSegment.plan_revision_id == self.initial_revision_id
-                    )
+                    .where(GenerationSegment.plan_revision_id == self.initial_revision_id)
                     .order_by(GenerationSegment.ordinal)
                 ).all()
             )
@@ -165,9 +159,7 @@ class GenerationTopologyTests(unittest.TestCase):
                 "risk_flags": [],
             }
             segments[1].status = "completed"
-            artifact_ownership = resolve_artifact_ownership(
-                session, session_id=self.session_id
-            )
+            artifact_ownership = resolve_artifact_ownership(session, session_id=self.session_id)
             first_artifact = Artifact(
                 session_id=self.session_id,
                 workspace_id=artifact_ownership.workspace_id,
@@ -226,9 +218,7 @@ class GenerationTopologyTests(unittest.TestCase):
                 generation_run_id=run.id,
                 status="completed",
             )
-            job_ownership = job_creation_ownership(
-                session, session_id=self.session_id
-            )
+            job_ownership = job_creation_ownership(session, session_id=self.session_id)
             queued_job = Job(
                 kind="generation.assemble",
                 session_id=self.session_id,
@@ -280,23 +270,31 @@ class GenerationTopologyTests(unittest.TestCase):
         database, jobs, caller_session = object(), object(), object()
         segments, settings = [{"text": "Forward these words."}], {"speech_block_max_chars": 200}
         operation = {"action": "split", "segment_id": "segment", "cursor": 2}
-        with patch.object(generation, "database", database), patch.object(
-            generation, "jobs", jobs
-        ), patch("pandrator.web.workspace.GenerationTopologyService") as owner_class:
+        with (
+            patch.object(generation, "database", database),
+            patch.object(generation, "jobs", jobs),
+            patch("pandrator.web.workspace.GenerationTopologyService") as owner_class,
+        ):
             expected = {"forwarded": True}
             owner_class.return_value.create_plan.return_value = expected
-            self.assertIs(expected, generation.create_plan(
-                "session", source_revision_id="source", segments=segments, settings=settings
-            ))
+            self.assertIs(
+                expected,
+                generation.create_plan(
+                    "session", source_revision_id="source", segments=segments, settings=settings
+                ),
+            )
             owner_class.assert_called_once_with(database, jobs)
             owner_class.return_value.create_plan.assert_called_once_with(
                 "session", source_revision_id="source", segments=segments, settings=settings
             )
             owner_class.reset_mock()
             owner_class.return_value.revise_topology_in_session.return_value = expected
-            self.assertIs(expected, generation.revise_topology_in_session(
-                caller_session, "session", "revision", operation, activate=False
-            ))
+            self.assertIs(
+                expected,
+                generation.revise_topology_in_session(
+                    caller_session, "session", "revision", operation, activate=False
+                ),
+            )
             owner_class.assert_called_once_with(database, jobs)
             owner_class.return_value.revise_topology_in_session.assert_called_once_with(
                 caller_session, "session", "revision", operation, activate=False
@@ -313,17 +311,32 @@ class GenerationTopologyTests(unittest.TestCase):
                 ("_segment_copy_values", (segment,), {}),
                 ("_provenance_source_refs", (segment.speech_block_provenance_json,), {}),
                 ("_speech_plan_ids", ({"id": "speech-plan"},), {}),
-                ("_merge_provenance", ({}, {}), {"display_offset": 5, "speech_offset": 5, "event": {}}),
+                (
+                    "_merge_provenance",
+                    ({}, {}),
+                    {"display_offset": 5, "speech_offset": 5, "event": {}},
+                ),
                 ("_clone_available_takes_batch", (session, []), {}),
                 ("_recompute_alignment_groups", ([],), {}),
                 ("_recompute_alignment_group_values", ([],), {}),
             )
             for name, args, kwargs in examples:
                 with self.subTest(helper=name):
-                    methods = [getattr(target, name) for target in (
-                        GenerationService, generation, GenerationTopologyService, owner
-                    )]
-                    self.assertTrue(all(inspect.signature(method) == inspect.signature(methods[0]) for method in methods))
+                    methods = [
+                        getattr(target, name)
+                        for target in (
+                            GenerationService,
+                            generation,
+                            GenerationTopologyService,
+                            owner,
+                        )
+                    ]
+                    self.assertTrue(
+                        all(
+                            inspect.signature(method) == inspect.signature(methods[0])
+                            for method in methods
+                        )
+                    )
                     results = [method(*args, **kwargs) for method in methods]
                     self.assertTrue(all(result == results[0] for result in results))
 
@@ -335,30 +348,50 @@ class GenerationTopologyTests(unittest.TestCase):
         owner = GenerationTopologyService(self.database, services["generation"].jobs)
         plan = owner.create_plan(record.id, source_revision_id=None, segments=[{"text": "A🙂 B"}])
         with self.database.session() as session:
-            segment_id = session.scalar(select(GenerationSegment.id).where(
-                GenerationSegment.plan_revision_id == plan["active_revision_id"]
-            ))
-        result = owner.revise_topology(record.id, plan["active_revision_id"], {
-            "action": "split", "segment_id": segment_id, "cursor": 2, "text_layer": "display"
-        })
+            segment_id = session.scalar(
+                select(GenerationSegment.id).where(
+                    GenerationSegment.plan_revision_id == plan["active_revision_id"]
+                )
+            )
+        result = owner.revise_topology(
+            record.id,
+            plan["active_revision_id"],
+            {"action": "split", "segment_id": segment_id, "cursor": 2, "text_layer": "display"},
+        )
         self.assertEqual(result["segment_ids"], result["lineage"][segment_id])
         with self.database.session() as session:
             persisted = session.get(GenerationPlan, plan["id"])
             self.assertEqual(result["plan_revision_id"], persisted.active_revision_id)
-            revisions = list(session.scalars(select(GenerationPlanRevision).where(
-                GenerationPlanRevision.plan_id == plan["id"]
-            ).order_by(GenerationPlanRevision.revision_number)))
+            revisions = list(
+                session.scalars(
+                    select(GenerationPlanRevision)
+                    .where(GenerationPlanRevision.plan_id == plan["id"])
+                    .order_by(GenerationPlanRevision.revision_number)
+                )
+            )
             self.assertEqual([1, 2], [revision.revision_number for revision in revisions])
             self.assertEqual(plan["active_revision_id"], revisions[1].parent_revision_id)
-            rows = list(session.scalars(select(GenerationSegment).where(
-                GenerationSegment.plan_revision_id == result["plan_revision_id"]
-            ).order_by(GenerationSegment.ordinal)))
+            rows = list(
+                session.scalars(
+                    select(GenerationSegment)
+                    .where(GenerationSegment.plan_revision_id == result["plan_revision_id"])
+                    .order_by(GenerationSegment.ordinal)
+                )
+            )
             self.assertEqual(["A🙂", "B"], [row.text for row in rows])
 
     @staticmethod
     def _topology_persisted_state(session):
         state = {}
-        for model in (GenerationPlan, GenerationPlanRevision, GenerationSegment, AudioTake, Artifact, Job, OutputAssembly):
+        for model in (
+            GenerationPlan,
+            GenerationPlanRevision,
+            GenerationSegment,
+            AudioTake,
+            Artifact,
+            Job,
+            OutputAssembly,
+        ):
             names = (
                 (*plan_blocks.STATE_FIELDS, *plan_blocks.TIMESTAMP_FIELDS)
                 if model is GenerationSegment
@@ -379,26 +412,54 @@ class GenerationTopologyTests(unittest.TestCase):
         with self.database.session() as session:
             before = self._topology_persisted_state(session)
         with self.assertRaises(RollbackSentinel), self.database.immediate_session() as session:
-            with patch.object(self.database, "session", side_effect=AssertionError("nested session")), patch.object(
-                self.database, "immediate_session", side_effect=AssertionError("nested transaction")
+            with (
+                patch.object(
+                    self.database, "session", side_effect=AssertionError("nested session")
+                ),
+                patch.object(
+                    self.database,
+                    "immediate_session",
+                    side_effect=AssertionError("nested transaction"),
+                ),
             ):
                 result = generation.revise_topology_in_session(
-                    session, self.session_id, self.initial_revision_id,
-                    {"action": "split", "segment_id": self.initial_segment_ids[0], "cursor": 2, "text_layer": "display"},
+                    session,
+                    self.session_id,
+                    self.initial_revision_id,
+                    {
+                        "action": "split",
+                        "segment_id": self.initial_segment_ids[0],
+                        "cursor": 2,
+                        "text_layer": "display",
+                    },
                     activate=False,
                 )
             self.assertTrue(result["is_draft"])
-            self.assertEqual(self.initial_revision_id, session.get(GenerationPlan, result["id"]).active_revision_id)
+            self.assertEqual(
+                self.initial_revision_id,
+                session.get(GenerationPlan, result["id"]).active_revision_id,
+            )
             self.assertIsNotNone(session.get(GenerationPlanRevision, result["plan_revision_id"]))
-            staged = list(session.scalars(select(GenerationSegment).where(
-                GenerationSegment.plan_revision_id == result["plan_revision_id"]
-            )))
+            staged = list(
+                session.scalars(
+                    select(GenerationSegment).where(
+                        GenerationSegment.plan_revision_id == result["plan_revision_id"]
+                    )
+                )
+            )
             self.assertEqual(3, len(staged))
-            clones = list(session.scalars(select(AudioTake).where(
-                AudioTake.generation_segment_id.in_(result["segment_ids"])
-            )))
+            clones = list(
+                session.scalars(
+                    select(AudioTake).where(
+                        AudioTake.generation_segment_id.in_(result["segment_ids"])
+                    )
+                )
+            )
             self.assertEqual(2, len(clones))
-            self.assertEqual({self.initial_take_ids[1], self.stale_take_id}, {take.parent_take_id for take in clones})
+            self.assertEqual(
+                {self.initial_take_ids[1], self.stale_take_id},
+                {take.parent_take_id for take in clones},
+            )
             raise RollbackSentinel()
         with self.database.session() as session:
             self.assertEqual(before, self._topology_persisted_state(session))
@@ -407,20 +468,33 @@ class GenerationTopologyTests(unittest.TestCase):
         services = self.app.extensions["pandrator"]
         generation = services["generation"]
         record = services["sessions"].create("Concurrent topology", workflow_kind="audiobook")
-        plan = generation.create_plan(record.id, source_revision_id=None, segments=[{"text": "A🙂 B"}])
+        plan = generation.create_plan(
+            record.id, source_revision_id=None, segments=[{"text": "A🙂 B"}]
+        )
         with self.database.session() as session:
-            segment_id = session.scalar(select(GenerationSegment.id).where(
-                GenerationSegment.plan_revision_id == plan["active_revision_id"]
-            ))
+            segment_id = session.scalar(
+                select(GenerationSegment.id).where(
+                    GenerationSegment.plan_revision_id == plan["active_revision_id"]
+                )
+            )
         barrier = threading.Barrier(2)
         outcomes = []
 
         def mutate():
             try:
                 barrier.wait(timeout=5)
-                outcomes.append(generation.revise_topology(record.id, plan["active_revision_id"], {
-                    "action": "split", "segment_id": segment_id, "cursor": 2, "text_layer": "display"
-                }))
+                outcomes.append(
+                    generation.revise_topology(
+                        record.id,
+                        plan["active_revision_id"],
+                        {
+                            "action": "split",
+                            "segment_id": segment_id,
+                            "cursor": 2,
+                            "text_layer": "display",
+                        },
+                    )
+                )
             except BaseException as error:
                 outcomes.append(error)
 
@@ -430,7 +504,9 @@ class GenerationTopologyTests(unittest.TestCase):
                 thread.start()
             for thread in threads:
                 thread.join(timeout=30)
-            self.assertTrue(all(not thread.is_alive() for thread in threads), "topology writers did not finish")
+            self.assertTrue(
+                all(not thread.is_alive() for thread in threads), "topology writers did not finish"
+            )
         finally:
             barrier.abort()
             for thread in threads:
@@ -441,11 +517,18 @@ class GenerationTopologyTests(unittest.TestCase):
         self.assertEqual(1, len(successes), outcomes)
         self.assertEqual(1, len(conflicts), outcomes)
         with self.database.session() as session:
-            revisions = list(session.scalars(select(GenerationPlanRevision).where(
-                GenerationPlanRevision.plan_id == plan["id"]
-            )))
+            revisions = list(
+                session.scalars(
+                    select(GenerationPlanRevision).where(
+                        GenerationPlanRevision.plan_id == plan["id"]
+                    )
+                )
+            )
             self.assertEqual(2, len(revisions))
-            self.assertEqual(successes[0]["plan_revision_id"], session.get(GenerationPlan, plan["id"]).active_revision_id)
+            self.assertEqual(
+                successes[0]["plan_revision_id"],
+                session.get(GenerationPlan, plan["id"]).active_revision_id,
+            )
 
     def test_large_inactive_repair_batches_unchanged_audio_copies(self):
         import time
@@ -454,45 +537,83 @@ class GenerationTopologyTests(unittest.TestCase):
 
         with self.database.session() as session:
             artifact_id = session.get(AudioTake, self.initial_take_ids[1]).artifact_id
-            extras = [GenerationSegment(
-                plan_revision_id=self.initial_revision_id, ordinal=i,
-                text=f"A complete unchanged sentence number {i}.",
-                source_segment_ids_json=[f"source-{i}"], status="completed",
-            ) for i in range(2, 542)]
+            extras = [
+                GenerationSegment(
+                    plan_revision_id=self.initial_revision_id,
+                    ordinal=i,
+                    text=f"A complete unchanged sentence number {i}.",
+                    source_segment_ids_json=[f"source-{i}"],
+                    status="completed",
+                )
+                for i in range(2, 542)
+            ]
             session.add_all(extras)
             session.flush()
-            session.add_all([AudioTake(
-                generation_segment_id=segment.id, artifact_id=artifact_id,
-                status="completed", is_active=True,
-            ) for segment in extras])
+            session.add_all(
+                [
+                    AudioTake(
+                        generation_segment_id=segment.id,
+                        artifact_id=artifact_id,
+                        status="completed",
+                        is_active=True,
+                    )
+                    for segment in extras
+                ]
+            )
         reads = []
+
         def inspect_sql(_connection, _cursor, statement, _params, _context, _many):
             if statement.lstrip().upper().startswith("SELECT") and "FROM audio_takes" in statement:
                 reads.append(statement)
+
         event.listen(self.database.engine, "before_cursor_execute", inspect_sql)
         started = time.monotonic()
         try:
             service = self.app.extensions["pandrator"]["generation"]
             with self.database.immediate_session() as session:
                 result = service.revise_topology_in_session(
-                    session, self.session_id, self.initial_revision_id,
-                    {"action": "split", "segment_id": self.initial_segment_ids[0],
-                     "cursor": 2, "text_layer": "display"}, activate=False,
+                    session,
+                    self.session_id,
+                    self.initial_revision_id,
+                    {
+                        "action": "split",
+                        "segment_id": self.initial_segment_ids[0],
+                        "cursor": 2,
+                        "text_layer": "display",
+                    },
+                    activate=False,
                 )
         finally:
             event.remove(self.database.engine, "before_cursor_execute", inspect_sql)
-        print(f"542-block topology staging: {time.monotonic() - started:.3f}s; {len(reads)} take reads")
+        print(
+            f"542-block topology staging: {time.monotonic() - started:.3f}s; {len(reads)} take reads"
+        )
         self.assertLessEqual(len(reads), 2)
         self.assertEqual(543, len(result["segment_ids"]))
         with self.database.session() as session:
-            active = session.scalar(select(GenerationPlan.active_revision_id).where(GenerationPlan.session_id == self.session_id))
-            clones = list(session.scalars(select(AudioTake).where(AudioTake.generation_segment_id.in_(result["segment_ids"]))))
+            active = session.scalar(
+                select(GenerationPlan.active_revision_id).where(
+                    GenerationPlan.session_id == self.session_id
+                )
+            )
+            clones = list(
+                session.scalars(
+                    select(AudioTake).where(
+                        AudioTake.generation_segment_id.in_(result["segment_ids"])
+                    )
+                )
+            )
             self.assertEqual(self.initial_revision_id, active)
             self.assertEqual(542, len(clones))
             self.assertTrue(all(take.parent_take_id for take in clones))
             self.assertEqual(541, sum(take.is_active for take in clones))
             self.assertEqual(1, sum(take.status == "stale" for take in clones))
-            self.assertTrue(all(take.generation_segment_id not in result["affected_segment_ids"] for take in clones))
+            self.assertTrue(
+                all(
+                    take.generation_segment_id not in result["affected_segment_ids"]
+                    for take in clones
+                )
+            )
             self.assertEqual(542, len({take.parent_take_id for take in clones}))
 
     def test_heading_merge_is_refused_in_both_orders_and_reported_in_passage_list(self):
@@ -507,8 +628,11 @@ class GenerationTopologyTests(unittest.TestCase):
 
         heading_left = self._topology(
             self.initial_revision_id,
-            {"action": "merge", "left_segment_id": self.initial_segment_ids[0],
-             "right_segment_id": self.initial_segment_ids[1]},
+            {
+                "action": "merge",
+                "left_segment_id": self.initial_segment_ids[0],
+                "right_segment_id": self.initial_segment_ids[1],
+            },
             "heading-left-merge",
         )
         self.assertEqual(422, heading_left.status_code, heading_left.get_json())
@@ -526,8 +650,11 @@ class GenerationTopologyTests(unittest.TestCase):
 
         heading_right = self._topology(
             self.initial_revision_id,
-            {"action": "merge", "left_segment_id": self.initial_segment_ids[0],
-             "right_segment_id": self.initial_segment_ids[1]},
+            {
+                "action": "merge",
+                "left_segment_id": self.initial_segment_ids[0],
+                "right_segment_id": self.initial_segment_ids[1],
+            },
             "heading-right-merge",
         )
         self.assertEqual(422, heading_right.status_code, heading_right.get_json())
@@ -539,8 +666,11 @@ class GenerationTopologyTests(unittest.TestCase):
             json={
                 "expected_revision_id": self.initial_revision_id,
                 "operations": [
-                    {"action": "merge", "left": {"segment_id": self.initial_segment_ids[0]},
-                     "right": {"segment_id": self.initial_segment_ids[1]}},
+                    {
+                        "action": "merge",
+                        "left": {"segment_id": self.initial_segment_ids[0]},
+                        "right": {"segment_id": self.initial_segment_ids[1]},
+                    },
                 ],
             },
             headers={
@@ -563,14 +693,19 @@ class GenerationTopologyTests(unittest.TestCase):
         )
         response = self._topology(
             self.initial_revision_id,
-            {"action": "split", "segment_id": self.initial_segment_ids[0],
-             "cursor": 2, "text_layer": "display"},
+            {
+                "action": "split",
+                "segment_id": self.initial_segment_ids[0],
+                "cursor": 2,
+                "text_layer": "display",
+            },
             "heading-split",
         )
         self.assertEqual(201, response.status_code, response.get_json())
         items = self._segments()["items"]
-        self.assertEqual(["chapter_marker", "paragraph", "paragraph"],
-                         [item["node_kind"] for item in items])
+        self.assertEqual(
+            ["chapter_marker", "paragraph", "paragraph"], [item["node_kind"] for item in items]
+        )
         # The prose cut off the title does not end a chapter.
         self.assertEqual("paragraph", self._parse_markup(items[1]).boundary_after)
 
@@ -676,9 +811,7 @@ class GenerationTopologyTests(unittest.TestCase):
                 )
                 for item in session.scalars(
                     select(GenerationSegmentRevision)
-                    .where(
-                        GenerationSegmentRevision.generation_segment_id.in_(segment_ids)
-                    )
+                    .where(GenerationSegmentRevision.generation_segment_id.in_(segment_ids))
                     .order_by(
                         GenerationSegmentRevision.generation_segment_id,
                         GenerationSegmentRevision.revision,
@@ -747,16 +880,12 @@ class GenerationTopologyTests(unittest.TestCase):
         )
 
         self.assertEqual(400, response.status_code, response.get_json())
-        self.assertEqual(
-            "idempotency_key_required", response.get_json()["error"]["code"]
-        )
+        self.assertEqual("idempotency_key_required", response.get_json()["error"]["code"])
 
     def _assert_standalone_mutation_serializes_revision_guard(self, mutation):
         services = self.app.extensions["pandrator"]
         generation = services["generation"]
-        record = services["sessions"].create(
-            f"Concurrent {mutation}", workflow_kind="audiobook"
-        )
+        record = services["sessions"].create(f"Concurrent {mutation}", workflow_kind="audiobook")
         segment_count = 2 if mutation == "update_segments" else 1
         plan = generation.create_plan(
             record.id,
@@ -764,11 +893,13 @@ class GenerationTopologyTests(unittest.TestCase):
             segments=[{"text": f"Original {index}."} for index in range(segment_count)],
         )
         with self.database.session() as session:
-            segments = list(session.scalars(
-                select(GenerationSegment)
-                .where(GenerationSegment.plan_revision_id == plan["active_revision_id"])
-                .order_by(GenerationSegment.ordinal)
-            ))
+            segments = list(
+                session.scalars(
+                    select(GenerationSegment)
+                    .where(GenerationSegment.plan_revision_id == plan["active_revision_id"])
+                    .order_by(GenerationSegment.ordinal)
+                )
+            )
             segment_ids = [segment.id for segment in segments]
             self.assertEqual([1] * segment_count, [segment.revision for segment in segments])
         wav_path = services["paths"].uploads / f"{mutation}.wav"
@@ -783,10 +914,15 @@ class GenerationTopologyTests(unittest.TestCase):
         take_ids = {}
         with self.database.session() as session:
             for segment_id in segment_ids:
-                takes = [AudioTake(
-                    generation_segment_id=segment_id, artifact_id=artifact.id,
-                    status="completed", is_active=(index == 0),
-                ) for index in range(2)]
+                takes = [
+                    AudioTake(
+                        generation_segment_id=segment_id,
+                        artifact_id=artifact.id,
+                        status="completed",
+                        is_active=(index == 0),
+                    )
+                    for index in range(2)
+                ]
                 session.add_all(takes)
                 session.flush()
                 take_ids[segment_id] = [take.id for take in takes]
@@ -830,10 +966,17 @@ class GenerationTopologyTests(unittest.TestCase):
                         segment_ids[0], 1, {"text": f"Writer {index + 1} segment 0."}
                     )
                 elif mutation == "update_segments":
-                    result = generation.update_segments(record.id, [{
-                        "id": segment_id, "revision": 1,
-                        "changes": {"text": f"Writer {index + 1} segment {ordinal}."},
-                    } for ordinal, segment_id in enumerate(segment_ids)])
+                    result = generation.update_segments(
+                        record.id,
+                        [
+                            {
+                                "id": segment_id,
+                                "revision": 1,
+                                "changes": {"text": f"Writer {index + 1} segment {ordinal}."},
+                            }
+                            for ordinal, segment_id in enumerate(segment_ids)
+                        ],
+                    )
                 else:
                     result = generation.select_take(
                         segment_ids[0], take_ids[segment_ids[0]][1 - index], 1
@@ -874,8 +1017,10 @@ class GenerationTopologyTests(unittest.TestCase):
                 event.remove(Session, "before_attach", before_attach)
             else:
                 apply_patch.stop()
-            self.assertFalse(any(thread.is_alive() for thread in started_threads),
-                             "A mutation thread survived cleanup")
+            self.assertFalse(
+                any(thread.is_alive() for thread in started_threads),
+                "A mutation thread survived cleanup",
+            )
 
         self.assertEqual(1, observed_revisions[0])
         self.assertIsInstance(outcomes[0], dict, outcomes)
@@ -887,17 +1032,27 @@ class GenerationTopologyTests(unittest.TestCase):
                 segment = plan_blocks.block_by_id(session, segment_id)
                 self.assertEqual(2, segment.revision)
                 self.assertEqual(
-                    f"Original {ordinal}." if mutation == "select_take"
-                    else f"Writer 1 segment {ordinal}.", segment.text,
+                    f"Original {ordinal}."
+                    if mutation == "select_take"
+                    else f"Writer 1 segment {ordinal}.",
+                    segment.text,
                 )
-                history = list(session.scalars(select(GenerationSegmentRevision).where(
-                    GenerationSegmentRevision.generation_segment_id == segment_id
-                )))
+                history = list(
+                    session.scalars(
+                        select(GenerationSegmentRevision).where(
+                            GenerationSegmentRevision.generation_segment_id == segment_id
+                        )
+                    )
+                )
                 self.assertEqual([1], [row.revision for row in history])
-                selected = list(session.scalars(select(AudioTake).where(
-                    AudioTake.generation_segment_id == segment_id,
-                    AudioTake.is_active.is_(True),
-                )))
+                selected = list(
+                    session.scalars(
+                        select(AudioTake).where(
+                            AudioTake.generation_segment_id == segment_id,
+                            AudioTake.is_active.is_(True),
+                        )
+                    )
+                )
                 expected_take = take_ids[segment_id][1 if mutation == "select_take" else 0]
                 self.assertEqual([expected_take], [take.id for take in selected])
 
@@ -1091,9 +1246,12 @@ class GenerationTopologyTests(unittest.TestCase):
         self.assertEqual(2, len(unchanged["takes"]))
         selected = next(take for take in unchanged["takes"] if take["is_active"])
         self.assertEqual(self.initial_take_ids[1], selected["id"])
-        self.assertTrue(any(take["id"] == self.stale_take_id
-                            and take["status"] == "stale"
-                            for take in unchanged["takes"]))
+        self.assertTrue(
+            any(
+                take["id"] == self.stale_take_id and take["status"] == "stale"
+                for take in unchanged["takes"]
+            )
+        )
 
         historical = self._segments(generation_run_id=self.run_id)
         self.assertEqual(self.initial_revision_id, historical["plan_revision_id"])
@@ -1101,9 +1259,7 @@ class GenerationTopologyTests(unittest.TestCase):
             ["A🙂 B", "A second block."], [item["text"] for item in historical["items"]]
         )
         with self.database.session() as session:
-            self.assertEqual(
-                "stale", session.get(OutputAssembly, self.assembly_id).status
-            )
+            self.assertEqual("stale", session.get(OutputAssembly, self.assembly_id).status)
             self.assertEqual(
                 self.initial_revision_id,
                 session.get(GenerationRun, self.run_id).plan_revision_id,
@@ -1120,15 +1276,11 @@ class GenerationTopologyTests(unittest.TestCase):
                 "cancel_requested",
                 session.get(OutputAssembly, self.running_assembly_id).status,
             )
-            self.assertEqual(
-                "cancel_requested", session.get(Job, self.running_job_id).status
-            )
+            self.assertEqual("cancel_requested", session.get(Job, self.running_job_id).status)
             split_revision = session.get(GenerationPlanRevision, split_revision_id)
             # A split of the active revision lists the blocks it does not
             # touch, so its hash covers the rows it writes, not the book.
-            self.assertEqual(
-                split_hash(session, split_revision), split_revision.content_hash
-            )
+            self.assertEqual(split_hash(session, split_revision), split_revision.content_hash)
 
         merged = self._topology(
             split_revision_id,
@@ -1169,18 +1321,16 @@ class GenerationTopologyTests(unittest.TestCase):
         )
         self.assertEqual(
             self.initial_take_ids,
-            [next(take for take in item["takes"] if take["is_active"])["id"]
-             for item in restored_page["items"]],
+            [
+                next(take for take in item["takes"] if take["is_active"])["id"]
+                for item in restored_page["items"]
+            ],
         )
-        self.assertEqual(
-            [1, 2], [len(item["takes"]) for item in restored_page["items"]]
-        )
+        self.assertEqual([1, 2], [len(item["takes"]) for item in restored_page["items"]])
         with self.database.session() as session:
             revisions = list(
                 session.scalars(
-                    select(GenerationPlanRevision).order_by(
-                        GenerationPlanRevision.revision_number
-                    )
+                    select(GenerationPlanRevision).order_by(GenerationPlanRevision.revision_number)
                 ).all()
             )
             self.assertEqual([1, 2, 3, 4], [item.revision_number for item in revisions])
@@ -1265,9 +1415,7 @@ class GenerationTopologyTests(unittest.TestCase):
             split_revision = session.get(GenerationPlanRevision, split_revision_id)
             # A split of the active revision lists the blocks it does not
             # touch, so its hash covers the rows it writes, not the book.
-            self.assertEqual(
-                split_hash(session, split_revision), split_revision.content_hash
-            )
+            self.assertEqual(split_hash(session, split_revision), split_revision.content_hash)
 
         merged = self._topology(
             split_revision_id,
@@ -1401,29 +1549,47 @@ class GenerationTopologyTests(unittest.TestCase):
         with self.database.session() as session:
             first = plan_blocks.block_by_id(session, self.initial_segment_ids[0])
             second = plan_blocks.block_by_id(session, self.initial_segment_ids[1])
-            first.speech_plan_json = {"speech_xml": (
-                f'<segment id="{first.id}" boundary_after="scene">'
-                '<dialogue><speaker ref="c-alice">'
-                "<ins>Speak softly.</ins>A🙂 B</speaker></dialogue>"
-                '<event kind="pause" duration_ms="120"/>'
-                "</segment>"
-            )}
-            second.speech_plan_json = {"speech_xml": (
-                f'<segment id="{second.id}" boundary_after="paragraph">'
-                '<dialogue><speaker ref="c-alice">'
-                "<ins>Speak clearly.</ins>A second block.</speaker></dialogue>"
-                '<event kind="laugh"/>'
-                "</segment>"
-            )}
+            first.speech_plan_json = {
+                "speech_xml": (
+                    f'<segment id="{first.id}" boundary_after="scene">'
+                    '<dialogue><speaker ref="c-alice">'
+                    "<ins>Speak softly.</ins>A🙂 B</speaker></dialogue>"
+                    '<event kind="pause" duration_ms="120"/>'
+                    "</segment>"
+                )
+            }
+            second.speech_plan_json = {
+                "speech_xml": (
+                    f'<segment id="{second.id}" boundary_after="paragraph">'
+                    '<dialogue><speaker ref="c-alice">'
+                    "<ins>Speak clearly.</ins>A second block.</speaker></dialogue>"
+                    '<event kind="laugh"/>'
+                    "</segment>"
+                )
+            }
 
         response = self.client.post(
             f"/api/v1/sessions/{self.session_id}/generation-plan/topology/batch",
             json={
                 "expected_revision_id": self.initial_revision_id,
                 "operations": [
-                    {"action": "split", "segment_id": self.initial_segment_ids[0], "boundary": {"cursor": 2}, "label": "first"},
-                    {"action": "merge", "left": {"result_ref": "first.left"}, "right": {"result_ref": "first.right"}, "label": "again"},
-                    {"action": "split", "segment": {"result_ref": "again"}, "boundary": {"cursor": 2}},
+                    {
+                        "action": "split",
+                        "segment_id": self.initial_segment_ids[0],
+                        "boundary": {"cursor": 2},
+                        "label": "first",
+                    },
+                    {
+                        "action": "merge",
+                        "left": {"result_ref": "first.left"},
+                        "right": {"result_ref": "first.right"},
+                        "label": "again",
+                    },
+                    {
+                        "action": "split",
+                        "segment": {"result_ref": "again"},
+                        "boundary": {"cursor": 2},
+                    },
                 ],
             },
             headers={
@@ -1437,7 +1603,10 @@ class GenerationTopologyTests(unittest.TestCase):
         items = self._segments()["items"]
         self.assertEqual(["A🙂", "B", "A second block."], [item["text"] for item in items])
         left, right, untouched = (self._parse_markup(item) for item in items)
-        self.assertEqual([item["id"] for item in items], [left.segment_id, right.segment_id, untouched.segment_id])
+        self.assertEqual(
+            [item["id"] for item in items],
+            [left.segment_id, right.segment_id, untouched.segment_id],
+        )
         self.assertEqual("Speak softly.", left.spans[0].delivery["instruction"])
         self.assertEqual("c-alice", right.spans[0].speaker_id)
         self.assertEqual("scene", right.boundary_after)
@@ -1449,17 +1618,23 @@ class GenerationTopologyTests(unittest.TestCase):
             self._assert_preview(revision_id, item)
         with self.database.session() as session:
             revision = session.get(GenerationPlanRevision, revision_id)
-            persisted = list(session.scalars(
-                select(GenerationSegment)
-                .where(GenerationSegment.plan_revision_id == revision_id)
-                .order_by(GenerationSegment.ordinal)
-            ).all())
+            persisted = list(
+                session.scalars(
+                    select(GenerationSegment)
+                    .where(GenerationSegment.plan_revision_id == revision_id)
+                    .order_by(GenerationSegment.ordinal)
+                ).all()
+            )
             self.assertEqual(
-                stable_hash({
-                    "parent_revision_id": revision.parent_revision_id,
-                    "operation": revision.operation_json,
-                    "segments": [GenerationService._segment_copy_values(row) for row in persisted],
-                }),
+                stable_hash(
+                    {
+                        "parent_revision_id": revision.parent_revision_id,
+                        "operation": revision.operation_json,
+                        "segments": [
+                            GenerationService._segment_copy_values(row) for row in persisted
+                        ],
+                    }
+                ),
                 revision.content_hash,
             )
 
@@ -1658,34 +1833,39 @@ class GenerationTopologyTests(unittest.TestCase):
     def test_merge_preserves_native_zero_start_time_in_persisted_provenance(self):
         blocks = []
         for text, start in (("First words.", 0), ("More words.", None)):
-            blocks.append({
-                "text": text,
-                "source_segment_ids": [0],
-                "speech_block_provenance": {
-                    "schema_version": 1,
-                    "source_reference_namespace": "subtitle_ordinal",
-                    "source_cues": [{
-                        "reference": 0,
-                        "start_ms": start,
-                        "end_ms": 1000,
-                        "display_text": text,
-                        "speech_text": text,
-                        "display_spans": [[0, len(text)]],
-                        "speech_spans": [[0, len(text)]],
-                    }],
-                },
-            })
+            blocks.append(
+                {
+                    "text": text,
+                    "source_segment_ids": [0],
+                    "speech_block_provenance": {
+                        "schema_version": 1,
+                        "source_reference_namespace": "subtitle_ordinal",
+                        "source_cues": [
+                            {
+                                "reference": 0,
+                                "start_ms": start,
+                                "end_ms": 1000,
+                                "display_text": text,
+                                "speech_text": text,
+                                "display_spans": [[0, len(text)]],
+                                "speech_spans": [[0, len(text)]],
+                            }
+                        ],
+                    },
+                }
+            )
         # Native planning supplies provenance; the HTTP plan-create schema
         # intentionally does not accept this server-owned field.
         service = self.app.extensions["pandrator"]["generation"]
-        plan = service.create_plan(
-            self.session_id, source_revision_id=None, segments=blocks
-        )
+        plan = service.create_plan(self.session_id, source_revision_id=None, segments=blocks)
         initial = self._segments()["items"]
         response = self._topology(
             plan["active_revision_id"],
-            {"action": "merge", "left_segment_id": initial[0]["id"],
-             "right_segment_id": initial[1]["id"]},
+            {
+                "action": "merge",
+                "left_segment_id": initial[0]["id"],
+                "right_segment_id": initial[1]["id"],
+            },
             "topology-merge-zero-start",
         )
         self.assertEqual(201, response.status_code, response.get_json())
@@ -1705,32 +1885,37 @@ class GenerationTopologyTests(unittest.TestCase):
     def test_japanese_merge_joins_blocks_without_a_space(self):
         blocks = []
         for index, text in enumerate(("ありがとう。", "ございました！")):
-            blocks.append({
-                "text": text,
-                "source_segment_ids": [index],
-                "speech_block_provenance": {
-                    "schema_version": 1,
-                    "source_reference_namespace": "subtitle_ordinal",
-                    "source_cues": [{
-                        "reference": index,
-                        "start_ms": index * 1000,
-                        "end_ms": index * 1000 + 900,
-                        "display_text": text,
-                        "speech_text": text,
-                        "display_spans": [[0, len(text)]],
-                        "speech_spans": [[0, len(text)]],
-                    }],
-                },
-            })
+            blocks.append(
+                {
+                    "text": text,
+                    "source_segment_ids": [index],
+                    "speech_block_provenance": {
+                        "schema_version": 1,
+                        "source_reference_namespace": "subtitle_ordinal",
+                        "source_cues": [
+                            {
+                                "reference": index,
+                                "start_ms": index * 1000,
+                                "end_ms": index * 1000 + 900,
+                                "display_text": text,
+                                "speech_text": text,
+                                "display_spans": [[0, len(text)]],
+                                "speech_spans": [[0, len(text)]],
+                            }
+                        ],
+                    },
+                }
+            )
         service = self.app.extensions["pandrator"]["generation"]
-        plan = service.create_plan(
-            self.session_id, source_revision_id=None, segments=blocks
-        )
+        plan = service.create_plan(self.session_id, source_revision_id=None, segments=blocks)
         initial = self._segments()["items"]
         response = self._topology(
             plan["active_revision_id"],
-            {"action": "merge", "left_segment_id": initial[0]["id"],
-             "right_segment_id": initial[1]["id"]},
+            {
+                "action": "merge",
+                "left_segment_id": initial[0]["id"],
+                "right_segment_id": initial[1]["id"],
+            },
             "topology-merge-japanese",
         )
         self.assertEqual(201, response.status_code, response.get_json())
@@ -1746,16 +1931,21 @@ class GenerationTopologyTests(unittest.TestCase):
         # positive-duration passage. Both fields use None for missing data.
         for key in ("start_ms", "end_ms"):
             for left, right, expected in (
-                (0, None, 0), (100, None, 100), (None, 0, 0),
-                (100, 250, 100), (None, None, None),
+                (0, None, 0),
+                (100, None, 100),
+                (None, 0, 0),
+                (100, 250, 100),
+                (None, None, None),
             ):
                 with self.subTest(key=key, left=left, right=right):
                     left_provenance = {"source_cues": [{"reference": 0, key: left}]}
                     right_provenance = {"source_cues": [{"reference": 0, key: right}]}
                     before = deepcopy((left_provenance, right_provenance))
                     merged = GenerationService._merge_provenance(
-                        left_provenance, right_provenance,
-                        display_offset=0, speech_offset=0,
+                        left_provenance,
+                        right_provenance,
+                        display_offset=0,
+                        speech_offset=0,
                         event={"source_references": [0]},
                     )
                     self.assertEqual(expected, merged["source_cues"][0][key])

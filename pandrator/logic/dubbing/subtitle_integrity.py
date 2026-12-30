@@ -45,7 +45,7 @@ def _subtitle_bodies(content: str) -> tuple[list[str], bool]:
             valid = False
             bodies.append(block)
             continue
-        body = "\n".join(lines[timing_index + 1:]).strip(_ASCII_SPACE)
+        body = "\n".join(lines[timing_index + 1 :]).strip(_ASCII_SPACE)
         if not body:
             continue
         start, end = lines[timing_index].split("-->", 1)
@@ -144,9 +144,7 @@ def _first_difference(
     index = next(
         (
             position
-            for position, (left, right) in enumerate(
-                zip(source_text, final_text, strict=False)
-            )
+            for position, (left, right) in enumerate(zip(source_text, final_text, strict=False))
             if left != right
         ),
         min(len(source_text), len(final_text)),

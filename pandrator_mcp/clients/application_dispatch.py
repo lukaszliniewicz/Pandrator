@@ -137,17 +137,25 @@ class ApplicationDispatchMethods(ApplicationRequests):
         )
 
     def configure_speech_optimization(
-        self, *, session_id: str, mode: str, expected_outcome_revision: int,
-        expected_text_settings_revision: int, idempotency_key: str,
-        annotation_mode: str = "off", annotation_only: bool = False,
+        self,
+        *,
+        session_id: str,
+        mode: str,
+        expected_outcome_revision: int,
+        expected_text_settings_revision: int,
+        idempotency_key: str,
+        annotation_mode: str = "off",
+        annotation_only: bool = False,
     ) -> dict[str, Any]:
         return self._request_json(
             f"/api/v1/sessions/{quote(session_id, safe='')}/workflow-inputs/speech-optimization",
             method="POST",
             body={
-                "mode": mode, "expected_outcome_revision": expected_outcome_revision,
+                "mode": mode,
+                "expected_outcome_revision": expected_outcome_revision,
                 "expected_text_settings_revision": expected_text_settings_revision,
-                "annotation_mode": annotation_mode, "annotation_only": annotation_only,
+                "annotation_mode": annotation_mode,
+                "annotation_only": annotation_only,
             },
             idempotency_key=idempotency_key,
         )
@@ -186,7 +194,10 @@ class ApplicationDispatchMethods(ApplicationRequests):
         return self._request_json(f"/api/v1/subtitle-evidence/{quote(evidence_id, safe='')}")
 
     def get_subtitle_evidence_routes(
-        self, *, language: str | None = None, include_languages: bool = False,
+        self,
+        *,
+        language: str | None = None,
+        include_languages: bool = False,
         session_id: str | None = None,
     ) -> dict[str, Any]:
         return self._request_json(

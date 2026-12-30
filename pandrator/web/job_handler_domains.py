@@ -43,18 +43,14 @@ def _bind_many(
     handlers: object,
     registrations: dict[str, str],
 ) -> dict[str, JobHandler]:
-    return {
-        kind: _late_bound(handlers, method_name)
-        for kind, method_name in registrations.items()
-    }
+    return {kind: _late_bound(handlers, method_name) for kind, method_name in registrations.items()}
 
 
 def _contracts(
     fields_by_kind: dict[str, tuple[str, ...]],
 ) -> dict[str, JobPayloadContract]:
     return {
-        kind: JobPayloadContract(required_fields=fields)
-        for kind, fields in fields_by_kind.items()
+        kind: JobPayloadContract(required_fields=fields) for kind, fields in fields_by_kind.items()
     }
 
 
@@ -119,7 +115,15 @@ def register_generation_handlers(
                 "generation.run": ("generation_run_id",),
                 "generation.repair-existing": ("generation_run_id", "session_id"),
                 "generation.repair-preview": ("generation_run_id", "session_id"),
-                "generation.admit": ("admission_id", "session_id", "speech_plan_revision_id", "active_revision_id_at_admission", "snapshot_guard", "settings_revision_guard", "request"),
+                "generation.admit": (
+                    "admission_id",
+                    "session_id",
+                    "speech_plan_revision_id",
+                    "active_revision_id_at_admission",
+                    "snapshot_guard",
+                    "settings_revision_guard",
+                    "request",
+                ),
                 "generation.assemble": ("output_assembly_id",),
                 "audio.waveform": ("source_artifact_id",),
                 "audio.preview": ("source_artifact_id",),
@@ -246,10 +250,21 @@ def register_delivery_handlers(
                 "pdf.apply_edits": ("source_artifact_id",),
                 "session.bundle.export": ("session_id",),
                 "session.bundle.import": ("source_artifact_id",),
-                "project.exports.bundle": ("operation_id", "project_id", "manifest_digest", "input_digest", "languages"),
+                "project.exports.bundle": (
+                    "operation_id",
+                    "project_id",
+                    "manifest_digest",
+                    "input_digest",
+                    "languages",
+                ),
                 PROJECT_COPY_JOB_KIND: (
-                    "copy_version", "copy_id", "source_project_id", "source_session_id",
-                    "destination_workspace_id", "source_fingerprint", "snapshot_sha256",
+                    "copy_version",
+                    "copy_id",
+                    "source_project_id",
+                    "source_session_id",
+                    "destination_workspace_id",
+                    "source_fingerprint",
+                    "snapshot_sha256",
                     "snapshot_zlib_b64",
                 ),
             }
@@ -327,9 +342,7 @@ def build_workflow_handler_registry(
 
     database = handlers.database
     paths = handlers.paths
-    comparison_context = ComparisonExportContext(
-        database, paths, handlers.artifacts
-    )
+    comparison_context = ComparisonExportContext(database, paths, handlers.artifacts)
     registry.register(
         COMPARISON_EXPORT_JOB_KIND,
         lambda payload, progress, cancel_event: render_comparison_export(
@@ -341,12 +354,17 @@ def build_workflow_handler_registry(
         ),
     )
     registry.register_many(
-        "maintenance", purge_job_handlers(database, paths),
-        payload_contracts=_contracts({
-            "maintenance.session_purge_preview": ("target_session_id",),
-            "maintenance.session_purge": (
-                "target_session_id", "expected_revision", "impact_fingerprint"
-            ),
-        }),
+        "maintenance",
+        purge_job_handlers(database, paths),
+        payload_contracts=_contracts(
+            {
+                "maintenance.session_purge_preview": ("target_session_id",),
+                "maintenance.session_purge": (
+                    "target_session_id",
+                    "expected_revision",
+                    "impact_fingerprint",
+                ),
+            }
+        ),
     )
     return registry

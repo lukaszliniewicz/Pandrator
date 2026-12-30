@@ -283,9 +283,7 @@ def test_ensure_running_keeps_a_manager_that_is_working_without_its_page(tmp_pat
     broken = mock.Mock()
     broken.status.return_value = {"ready": True}
     broken.recovery_page_ready.return_value = False
-    broken.request.return_value.json.return_value = {
-        "items": [{"state": "running"}]
-    }
+    broken.request.return_value.json.return_value = {"items": [{"state": "running"}]}
     with (
         mock.patch.object(ManagerClient, "discover", return_value=broken),
         mock.patch.object(ManagerClient, "start_daemon") as start,
@@ -337,9 +335,7 @@ def test_windows_temp_variables_are_set_and_restored_together(tmp_path):
     assert temporary.platform_temp_variables("posix") == ("TMPDIR",)
     with (
         mock.patch.object(sys, "frozen", True, create=True),
-        mock.patch.object(
-            temporary, "platform_temp_variables", return_value=("TMP", "TEMP")
-        ),
+        mock.patch.object(temporary, "platform_temp_variables", return_value=("TMP", "TEMP")),
     ):
         environment, folder = temporary.packaged_process_environment(
             layout,
@@ -363,9 +359,7 @@ def test_windows_temp_variables_are_set_and_restored_together(tmp_path):
 
     with (
         mock.patch.object(sys, "frozen", True, create=True),
-        mock.patch.object(
-            temporary, "platform_temp_variables", return_value=("TMP", "TEMP")
-        ),
+        mock.patch.object(temporary, "platform_temp_variables", return_value=("TMP", "TEMP")),
     ):
         environment, folder = temporary.packaged_process_environment(
             layout,
@@ -385,9 +379,7 @@ def test_windows_temp_variables_are_set_and_restored_together(tmp_path):
 
     with (
         mock.patch.object(sys, "frozen", True, create=True),
-        mock.patch.object(
-            temporary, "platform_temp_variables", return_value=("TMP", "TEMP")
-        ),
+        mock.patch.object(temporary, "platform_temp_variables", return_value=("TMP", "TEMP")),
     ):
         environment, folder = temporary.packaged_process_environment(
             layout,
@@ -472,22 +464,16 @@ def test_temp_folders_of_dead_processes_are_cleared_and_live_ones_stay(tmp_path)
     settled.start()
     try:
         with mock.patch.object(sys, "frozen", True, create=True):
-            _environment, live_folder = temporary.packaged_process_environment(
-                layout, base
-            )
+            _environment, live_folder = temporary.packaged_process_environment(layout, base)
             assert live_folder is not None
             temporary.claim_process_temporary(live_folder, live)
-            _environment, dead_folder = temporary.packaged_process_environment(
-                layout, base
-            )
+            _environment, dead_folder = temporary.packaged_process_environment(layout, base)
         assert dead_folder is not None
         short = subprocess.Popen([sys.executable, "-c", "pass"])
         temporary.claim_process_temporary(dead_folder, short)
         short.wait()
         with mock.patch.object(sys, "frozen", True, create=True):
-            _environment, new_folder = temporary.packaged_process_environment(
-                layout, base
-            )
+            _environment, new_folder = temporary.packaged_process_environment(layout, base)
         assert new_folder is not None
         assert live_folder.is_dir()
         assert not dead_folder.exists()

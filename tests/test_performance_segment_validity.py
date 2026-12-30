@@ -66,12 +66,16 @@ def parsed(record: dict, text: str):
 
 
 def test_plain_entry_fits_any_edit():
-    record = xml_record("Hello there.", '<segment id="s" boundary_after="paragraph">Hello there.</segment>')
+    record = xml_record(
+        "Hello there.", '<segment id="s" boundary_after="paragraph">Hello there.</segment>'
+    )
     for new in ("Hello here.", "Oh, hello there.", "Hello there. Again.", "Bye."):
         fitted = fit("Hello there.", record, new)
         assert fitted is not None, new
         assert parsed(fitted, new).boundary_after == "paragraph"
-    narrated = xml_record("Hello there.", '<segment id="s"><narrator>Hello there.</narrator></segment>')
+    narrated = xml_record(
+        "Hello there.", '<segment id="s"><narrator>Hello there.</narrator></segment>'
+    )
     fitted = fit("Hello there.", narrated, "Hello there. Again.")
     assert fitted is not None
     assert all(span.narrator for span in parsed(fitted, "Hello there. Again.").spans)
@@ -104,7 +108,9 @@ def test_insertion_at_a_shared_boundary_is_ambiguous():
     record = xml_record(DIALOGUE_TEXT, DIALOGUE_XML)
     # "!" lands exactly where the dialogue ends and the narration begins.
     assert fit(DIALOGUE_TEXT, record, "He said, “Bah!”! Then left.") is None
-    event = xml_record("Hello there.", '<segment id="s">Hello<event kind="laugh"/> there.</segment>')
+    event = xml_record(
+        "Hello there.", '<segment id="s">Hello<event kind="laugh"/> there.</segment>'
+    )
     assert fit("Hello there.", event, "Hello, there.") is None
     assert fit("Hello there.", event, "Hello there!") is not None
 
@@ -139,7 +145,9 @@ def test_text_at_the_edge_of_a_voiced_span_does_not_fit():
 
 def test_text_at_the_edge_of_a_narrator_with_its_own_voice_does_not_fit():
     text = "Then I remember."
-    record = xml_record(text, '<segment id="s">Then <narrator voice="Puck">I remember.</narrator></segment>')
+    record = xml_record(
+        text, '<segment id="s">Then <narrator voice="Puck">I remember.</narrator></segment>'
+    )
     # A narrator with its own voice is voiced like a span with one.
     assert fit(text, record, "Then I remember. He sighed.") is None
     fitted = fit(text, record, "Then I recall.")
@@ -190,7 +198,9 @@ def test_narration_that_gains_or_loses_a_quotation_mark_needs_review():
     renamed = fit(DIALOGUE_TEXT, record, "She said, “Bah!” Then left.")
     assert renamed is not None
     assert [span.speaker_id for span in parsed(renamed, "She said, “Bah!” Then left.").spans] == [
-        None, "c-scrooge", None,
+        None,
+        "c-scrooge",
+        None,
     ]
     # A block without a spoken line is held to the same rule: narration that
     # gains a quotation mark may now hold dialogue the narrator would read.
@@ -276,7 +286,7 @@ def test_an_edit_that_turns_an_apostrophe_into_a_quotation_mark_or_back_does_not
     assert fit(contraction, contraction_record, "He said, “Bah!” Then you'd go.") is not None
     # So is a block without a spoken line.
     plain = "Then didn't leave."
-    plain_record = xml_record(plain, "<segment id=\"s\">Then didn't leave.</segment>")
+    plain_record = xml_record(plain, '<segment id="s">Then didn\'t leave.</segment>')
     assert fit(plain, plain_record, "Then didn 't leave.") is None
     assert fit(plain, plain_record, "Then couldn't leave.") is not None
 
@@ -288,9 +298,7 @@ def test_an_earlier_insertion_does_not_hide_a_quote_role_change():
     # it gives way to a space.
     assert validity._quote_changed("The plan didn't work", "The planx didn' t work")
     # A contraction that stays one still reads as no role change.
-    assert not validity._quote_changed(
-        "The plan didn't work", "The planx couldn't work"
-    )
+    assert not validity._quote_changed("The plan didn't work", "The planx couldn't work")
 
 
 def test_two_edits_beside_an_unchanged_quotation_mark_keep_the_block():
@@ -308,7 +316,9 @@ def test_two_edits_beside_an_unchanged_quotation_mark_keep_the_block():
 def test_a_block_without_a_spoken_line_that_gains_or_loses_a_quotation_mark_needs_review():
     # The maintainer's example (#167): narration gains its first quote.
     old = "Hello world, she began"
-    narrated = xml_record(old, '<segment id="s"><narrator>Hello world, she began</narrator></segment>')
+    narrated = xml_record(
+        old, '<segment id="s"><narrator>Hello world, she began</narrator></segment>'
+    )
     assert fit(old, narrated, "Hello world, she said “go”") is None
     plain_text = "He said hi, then left."
     plain = xml_record(plain_text, '<segment id="s">He said hi, then left.</segment>')
@@ -322,7 +332,7 @@ def test_a_block_without_a_spoken_line_that_gains_or_loses_a_quotation_mark_need
     # Other edits, an apostrophe that stays one included, still fit.
     assert fit(plain_text, plain, "He said hello, then left.") is not None
     contraction = "Then I'd go."
-    contraction_record = xml_record(contraction, "<segment id=\"s\">Then I'd go.</segment>")
+    contraction_record = xml_record(contraction, '<segment id="s">Then I\'d go.</segment>')
     assert fit(contraction, contraction_record, "Then I'll go.") is not None
     assert fit(quoted_text, quoted, "He said “hi,” then went.") is not None
 
@@ -368,7 +378,9 @@ def test_a_replacement_that_lengthens_the_words_beside_an_event_or_control_does_
     # A shorter edit right beside an event keeps it where it was.
     assert fit(old, trailing, "Hello there") is not None
     longer = "Oh, hello there."
-    shortened = xml_record(longer, '<segment id="s"><event kind="laugh"/>Oh, hello there.</segment>')
+    shortened = xml_record(
+        longer, '<segment id="s"><event kind="laugh"/>Oh, hello there.</segment>'
+    )
     fitted = fit(longer, shortened, "Hello there.")
     assert fitted is not None
     assert record_markup(fitted) == '<segment id="s"><event kind="laugh"/>Hello there.</segment>'
@@ -451,10 +463,13 @@ def test_rebased_markup_that_fails_to_parse_does_not_fit():
 
 def test_legacy_entry_fits_while_it_validates():
     old = "Yet this defeat would be temporary."
-    record = validate_annotation(old, {
-        "decision": "steer",
-        "spans": [{"anchor": {"quote": "defeat"}, "delivery": {"instruction": "Weigh it"}}],
-    })
+    record = validate_annotation(
+        old,
+        {
+            "decision": "steer",
+            "spans": [{"anchor": {"quote": "defeat"}, "delivery": {"instruction": "Weigh it"}}],
+        },
+    )
     fitted = fit(old, record, "Yet this defeat would be brief.")
     assert fitted is not None and fitted["spans"][0]["anchor"]["quote"] == "defeat"
     assert fit(old, record, "Yet this loss would be brief.") is None
@@ -463,26 +478,39 @@ def test_legacy_entry_fits_while_it_validates():
 
 def legacy_record(text: str, quote: str, occurrence: int | None = None) -> dict:
     anchor = {"quote": quote} if occurrence is None else {"quote": quote, "occurrence": occurrence}
-    return validate_annotation(text, {
-        "decision": "steer",
-        "spans": [{"anchor": anchor, "delivery": {"instruction": "Weigh it"}}],
-    })
+    return validate_annotation(
+        text,
+        {
+            "decision": "steer",
+            "spans": [{"anchor": anchor, "delivery": {"instruction": "Weigh it"}}],
+        },
+    )
 
 
 def test_legacy_anchor_moved_by_an_earlier_copy_of_its_quote_does_not_fit():
     old = "He paused. Then the defeat came, and the defeat stayed."
     record = legacy_record(old, "defeat", 2)
     # A new earlier copy makes occurrence 2 the first "defeat" of the old text.
-    assert fit(old, record, "A defeat. He paused. Then the defeat came, and the defeat stayed.") is None
+    assert (
+        fit(old, record, "A defeat. He paused. Then the defeat came, and the defeat stayed.")
+        is None
+    )
     # Removing an earlier copy moves it too.
     assert fit(old, record, "He paused. Then it came, and the defeat stayed.") is None
     # An event's anchor is held to the same rule.
-    event = validate_annotation(old, {
-        "decision": "steer",
-        "events": [{"kind": "sigh", "anchor": {"quote": "defeat", "occurrence": 2}}],
-    })
-    assert fit(old, event, "A defeat. He paused. Then the defeat came, and the defeat stayed.") is None
-    assert fit(old, event, "He paused long. Then the defeat came, and the defeat stayed.") is not None
+    event = validate_annotation(
+        old,
+        {
+            "decision": "steer",
+            "events": [{"kind": "sigh", "anchor": {"quote": "defeat", "occurrence": 2}}],
+        },
+    )
+    assert (
+        fit(old, event, "A defeat. He paused. Then the defeat came, and the defeat stayed.") is None
+    )
+    assert (
+        fit(old, event, "He paused long. Then the defeat came, and the defeat stayed.") is not None
+    )
     # A copy written right beside the anchored words can sit before or after
     # them; placed before, the anchor moves, so the entry does not fit.
     beside = "Then the defeat stayed."
@@ -556,7 +584,10 @@ def test_a_single_quote_between_letters_of_an_unspaced_script_is_a_quotation_mar
 def test_other_quotation_marks_count(mark):
     assert not plain_fit("He said hi, then left.", f"He said {mark}hi, then left.")
     legacy = "He said hi, then the defeat came."
-    assert fit(legacy, legacy_record(legacy, "defeat"), f"He said {mark}hi, then the defeat came.") is None
+    assert (
+        fit(legacy, legacy_record(legacy, "defeat"), f"He said {mark}hi, then the defeat came.")
+        is None
+    )
 
 
 @pytest.mark.parametrize("mark", ["″", "´", "״"])
@@ -613,7 +644,10 @@ def test_legacy_event_does_not_fit_text_added_right_beside_it():
     assert fit(text, anchored, "He waited. Then the defeat came.") is not None
     assert fit(text, trailing, "He paused. Then the defeat came at last.") is not None
     # A shorter edit right beside an event keeps it.
-    assert fit("Oh, hello there.", legacy_event("Oh, hello there.", "before"), "Hello there.") is not None
+    assert (
+        fit("Oh, hello there.", legacy_event("Oh, hello there.", "before"), "Hello there.")
+        is not None
+    )
     assert fit(old, after, "Hello there") is not None
     # An anchored event on a repeated quote sits at the copy it names.
     repeated = "The defeat came, and the defeat stayed."
@@ -643,8 +677,11 @@ def freeze(case) -> dict:
 def test_unchanged_plan_freezes_and_reads_as_before(case):
     adopted = adopt(case, edit(case, create(case)))
     assert adopted["stale"] is False
-    assert (adopted["changed_segment_count"], adopted["review_segment_count"],
-            adopted["review_segments"]) == (0, 0, [])
+    assert (
+        adopted["changed_segment_count"],
+        adopted["review_segment_count"],
+        adopted["review_segments"],
+    ) == (0, 0, [])
     frozen = freeze(case)
     assert "review_segment_ids" not in frozen
     assert list(frozen["annotations"]) == case["segment_ids"]
@@ -653,14 +690,15 @@ def test_unchanged_plan_freezes_and_reads_as_before(case):
 def test_fitting_edit_is_changed_not_review_and_the_plan_stays_immutable(case):
     adopted = adopt(case, edit(case, create(case)))
     with case["services"]["database"].session() as session:
-        before = performance_entries.units(
-            session, session.get(m.PerformancePlan, adopted["id"])
-        )
+        before = performance_entries.units(session, session.get(m.PerformancePlan, adopted["id"]))
     set_text(case, 1, "Yet this defeat would be brief.")
     read = get(case, adopted)
     assert read["stale"] is True
-    assert (read["changed_segment_count"], read["review_segment_count"],
-            read["review_segments"]) == (1, 0, [])
+    assert (
+        read["changed_segment_count"],
+        read["review_segment_count"],
+        read["review_segments"],
+    ) == (1, 0, [])
     frozen = freeze(case)
     assert frozen["review_segment_ids"] == []
     entry = frozen["annotations"][case["segment_ids"][1]]
@@ -668,9 +706,7 @@ def test_fitting_edit_is_changed_not_review_and_the_plan_stays_immutable(case):
     assert entry["annotation"]["delivery"]["instruction"] == "Mark a restrained contrast"
     with case["services"]["database"].session() as session:
         assert (
-            performance_entries.units(
-                session, session.get(m.PerformancePlan, adopted["id"])
-            )
+            performance_entries.units(session, session.get(m.PerformancePlan, adopted["id"]))
             == before
         )
 
@@ -703,8 +739,11 @@ def test_plan_not_on_the_active_revision_is_not_judged(case):
         selected.active_revision_id = None
     read = get(case, adopted)
     assert read["stale"] is True
-    assert (read["changed_segment_count"], read["review_segment_count"],
-            read["review_segments"]) == (None, None, None)
+    assert (
+        read["changed_segment_count"],
+        read["review_segment_count"],
+        read["review_segments"],
+    ) == (None, None, None)
 
 
 def test_a_draft_plan_is_not_judged(case):
@@ -713,8 +752,11 @@ def test_a_draft_plan_is_not_judged(case):
     set_text(case, 1, "Yet this defeat would be brief.")
     read = get(case, draft)
     assert read["status"] == "draft" and read["stale"] is True
-    assert (read["changed_segment_count"], read["review_segment_count"],
-            read["review_segments"]) == (None, None, None)
+    assert (
+        read["changed_segment_count"],
+        read["review_segment_count"],
+        read["review_segments"],
+    ) == (None, None, None)
 
 
 def test_review_lists_are_bounded(case, monkeypatch):
@@ -722,7 +764,8 @@ def test_review_lists_are_bounded(case, monkeypatch):
     set_text(case, 1, "Yet this defeat would be brief.")
     review = tuple((ordinal, f"seg-{ordinal}") for ordinal in range(25))
     monkeypatch.setattr(
-        plans, "plan_validity",
+        plans,
+        "plan_validity",
         lambda *_args, **_kwargs: validity.PlanValidity({}, (), review),
     )
     read = get(case, adopted)
@@ -805,8 +848,7 @@ def stored_book(case, count: int = len(BOOK_TEXTS)) -> tuple[str, str, list[str]
                     "language": block.language or "",
                     "node_kind": block.node_kind,
                     "section_id": str(
-                        (block.speech_block_provenance_json or {}).get("section_id")
-                        or ""
+                        (block.speech_block_provenance_json or {}).get("section_id") or ""
                     ),
                 }
             )
@@ -858,8 +900,15 @@ def reference_judgement(case, plan_id: str, revision_id: str, *, counts_only: bo
     review: list[tuple[int, str]] = []
     seen: set[str] = set()
     for (
-        segment_id, ordinal, text, optimized_text, removed,
-        speaker, language, node_kind, provenance,
+        segment_id,
+        ordinal,
+        text,
+        optimized_text,
+        removed,
+        speaker,
+        language,
+        node_kind,
+        provenance,
     ) in rows:
         unit = units.get(segment_id)
         if unit is not None:
@@ -895,9 +944,7 @@ def assert_same_judgement(case, plan_id: str, revision_id: str) -> None:
     with case["services"]["database"].session() as session:
         plan = session.get(m.PerformancePlan, plan_id)
         for counts_only in (True, False):
-            judged = validity.plan_validity(
-                session, plan, revision_id, counts_only=counts_only
-            )
+            judged = validity.plan_validity(session, plan, revision_id, counts_only=counts_only)
             entries, changed, review = reference_judgement(
                 case, plan_id, revision_id, counts_only=counts_only
             )
@@ -977,9 +1024,7 @@ def test_the_whole_judgement_reads_only_the_changed_blocks(case, monkeypatch):
     monkeypatch.setattr(performance_entries, "annotations", annotations)
     with case["services"]["database"].session() as session:
         plan = session.get(m.PerformancePlan, plan_id)
-        judged = validity.plan_validity(
-            session, plan, revision_id, counts_only=True
-        )
+        judged = validity.plan_validity(session, plan, revision_id, counts_only=True)
     assert judged.changed_ids == (changed_id,)
     assert judged.review == ()
     assert calls["unit_map"] == [[changed_id]]
@@ -988,15 +1033,19 @@ def test_the_whole_judgement_reads_only_the_changed_blocks(case, monkeypatch):
 
 def test_run_refusal_names_five_blocks_from_one(case):
     seeded = case["services"]["generation"].create_plan(
-        case["session_id"], source_revision_id=None, settings={},
+        case["session_id"],
+        source_revision_id=None,
+        settings={},
         segments=[{"text": f"Line {index}.", "speaker": "A"} for index in range(7)],
     )
     with case["services"]["database"].session() as session:
-        ids = list(session.scalars(
-            select(m.GenerationSegment.id)
-            .where(m.GenerationSegment.plan_revision_id == seeded["active_revision_id"])
-            .order_by(m.GenerationSegment.ordinal)
-        ))
+        ids = list(
+            session.scalars(
+                select(m.GenerationSegment.id)
+                .where(m.GenerationSegment.plan_revision_id == seeded["active_revision_id"])
+                .order_by(m.GenerationSegment.ordinal)
+            )
+        )
         snapshot = {"performance_snapshot": {"review_segment_ids": list(reversed(ids))}}
         with pytest.raises(ValueError) as refused:
             refuse_review_segments(session, snapshot, None)
@@ -1032,10 +1081,19 @@ def test_run_refusal_names_five_blocks_from_one(case):
 def cast_settings(case, **extra) -> None:
     service = case["services"]["workspace_settings"]
     current = service.get(case["session_id"], "tts")
-    service.patch(case["session_id"], "tts", current["revision"], {
-        "service": "gemini", "model": "gemini-2.5-flash-tts", "voice": "Kore",
-        "casting_enabled": True, "performance_enabled": True, **extra,
-    })
+    service.patch(
+        case["session_id"],
+        "tts",
+        current["revision"],
+        {
+            "service": "gemini",
+            "model": "gemini-2.5-flash-tts",
+            "voice": "Kore",
+            "casting_enabled": True,
+            "performance_enabled": True,
+            **extra,
+        },
+    )
 
 
 def live_snapshot(case) -> dict:
@@ -1064,18 +1122,27 @@ def complete_every_segment(case) -> None:
         ownership = resolve_artifact_ownership(session, session_id=sid)
         for segment_id in case["segment_ids"]:
             artifact = m.Artifact(
-                session_id=sid, workspace_id=ownership.workspace_id,
-                project_id=ownership.project_id, kind="audio", role="generation_take",
-                relative_path=f"test/{segment_id}.wav", content_hash="a" * 64,
+                session_id=sid,
+                workspace_id=ownership.workspace_id,
+                project_id=ownership.project_id,
+                kind="audio",
+                role="generation_take",
+                relative_path=f"test/{segment_id}.wav",
+                content_hash="a" * 64,
                 metadata_json={IDENTITY_KEY: recorded[segment_id]},
             )
             session.add(artifact)
             session.flush()
             plan_blocks.block_by_id(session, segment_id).status = "completed"
-            session.add(m.AudioTake(
-                generation_segment_id=segment_id, artifact_id=artifact.id,
-                status="completed", is_active=True, duration_ms=100,
-            ))
+            session.add(
+                m.AudioTake(
+                    generation_segment_id=segment_id,
+                    artifact_id=artifact.id,
+                    status="completed",
+                    is_active=True,
+                    duration_ms=100,
+                )
+            )
 
 
 @contextmanager
@@ -1119,7 +1186,8 @@ def start_run(case, segment_ids=None):
     if segment_ids is not None:
         body["segment_ids"] = segment_ids
     return case["client"].post(
-        f"/api/v1/sessions/{case['session_id']}/generation-runs", json=body,
+        f"/api/v1/sessions/{case['session_id']}/generation-runs",
+        json=body,
         headers={**case["headers"], "Idempotency-Key": str(uuid.uuid4())},
     )
 
@@ -1212,7 +1280,9 @@ def test_voice_change_pauses_do_not_refuse_a_run_without_the_flagged_segment(cas
     case, _plan, _before, _work = cast_case
     service = case["services"]["workspace_settings"]
     current = service.get(case["session_id"], "audio")
-    service.patch(case["session_id"], "audio", current["revision"], {"voice_change_silence_ms": 300})
+    service.patch(
+        case["session_id"], "audio", current["revision"], {"voice_change_silence_ms": 300}
+    )
     flagged = case["segment_ids"][0]
     edit_segment(case, 0, "He said, “Bah,” then left.")
     refused = start_run(case, [flagged])
@@ -1234,7 +1304,10 @@ def test_a_review_block_naming_a_new_character_does_not_stop_a_run_without_it(ca
     ]
     with case["services"]["database"].session() as session:
         save_generation_controls(
-            session, case["session_id"], expected_revision=1, characters=characters,
+            session,
+            case["session_id"],
+            expected_revision=1,
+            characters=characters,
             cast={
                 "narrator": {"voice": "Kore"},
                 "characters": {"c-scrooge": {"voice": "Puck"}, "c-marley": {"voice": "Charon"}},
@@ -1265,8 +1338,15 @@ def test_a_selected_freeze_covers_the_book_and_names_its_blocks(cast_case, monke
     calls: list[tuple[list[str] | None, list[str] | None]] = []
 
     def capture(
-        session, revision_id, snapshot, *, segments=None, strict_ids=None,
-        _parsed_markup=None, store_keys=False, _known=None,
+        session,
+        revision_id,
+        snapshot,
+        *,
+        segments=None,
+        strict_ids=None,
+        _parsed_markup=None,
+        store_keys=False,
+        _known=None,
     ):
         calls.append(
             (
@@ -1279,11 +1359,17 @@ def test_a_selected_freeze_covers_the_book_and_names_its_blocks(cast_case, monke
     selected = case["segment_ids"][2]
     with case["services"]["database"].session() as session:
         freeze_speech_snapshot(
-            session, case["revision_id"], live_snapshot(case), preserve_words=True,
+            session,
+            case["revision_id"],
+            live_snapshot(case),
+            preserve_words=True,
             segment_ids=[selected],
         )
         freeze_speech_snapshot(
-            session, case["revision_id"], live_snapshot(case), preserve_words=True,
+            session,
+            case["revision_id"],
+            live_snapshot(case),
+            preserve_words=True,
         )
     # The map covers every block of the book, so assembly gives a kept block
     # the pause the run's settings give it; only the run's own blocks may
@@ -1294,9 +1380,7 @@ def test_a_selected_freeze_covers_the_book_and_names_its_blocks(cast_case, monke
     ]
 
 
-def test_a_kept_block_whose_markup_cannot_be_read_keeps_its_pause_kind(
-    cast_case, monkeypatch
-):
+def test_a_kept_block_whose_markup_cannot_be_read_keeps_its_pause_kind(cast_case, monkeypatch):
     # A lenient row whose markup names a character deleted since is frozen as
     # if it had no boundary, so its pause kind decides and it cannot refuse.
     from pandrator.web import generation_controls
@@ -1308,7 +1392,10 @@ def test_a_kept_block_whose_markup_cannot_be_read_keeps_its_pause_kind(
     )
     with case["services"]["database"].session() as session:
         generation_controls.save_generation_controls(
-            session, case["session_id"], expected_revision=1, characters=[],
+            session,
+            case["session_id"],
+            expected_revision=1,
+            characters=[],
             cast={"narrator": {"voice": "Kore"}, "characters": {}},
         )
     flagged = case["segment_ids"][0]
@@ -1324,18 +1411,21 @@ def test_a_kept_block_whose_markup_cannot_be_read_keeps_its_pause_kind(
                 "</segment>"
             ),
         }
-        rows = [
-            plan_blocks.block_by_id(session, segment_id)
-            for segment_id in case["segment_ids"]
-        ]
+        rows = [plan_blocks.block_by_id(session, segment_id) for segment_id in case["segment_ids"]]
         audio = {"paragraph_silence_ms": 900, "sentence_silence_ms": 250}
         with pytest.raises(ValueError, match="unresolved speaker reference"):
             freeze_boundaries(
-                session, case["revision_id"], {"audio": dict(audio)}, segments=rows,
+                session,
+                case["revision_id"],
+                {"audio": dict(audio)},
+                segments=rows,
             )
         snapshot = {"audio": dict(audio)}
         freeze_boundaries(
-            session, case["revision_id"], snapshot, segments=rows,
+            session,
+            case["revision_id"],
+            snapshot,
+            segments=rows,
             strict_ids=(other,),
         )
     entry = snapshot["speech_boundaries"][flagged]
@@ -1343,9 +1433,7 @@ def test_a_kept_block_whose_markup_cannot_be_read_keeps_its_pause_kind(
     assert entry["silence_after_ms"] == 900
 
 
-def test_a_block_whose_markup_cannot_be_read_still_refuses_its_own_run(
-    cast_case, monkeypatch
-):
+def test_a_block_whose_markup_cannot_be_read_still_refuses_its_own_run(cast_case, monkeypatch):
     # The strict path is unchanged: the block a run renders is read as before.
     from pandrator.web import generation_controls
 
@@ -1355,15 +1443,15 @@ def test_a_block_whose_markup_cannot_be_read_still_refuses_its_own_run(
     )
     with case["services"]["database"].session() as session:
         generation_controls.save_generation_controls(
-            session, case["session_id"], expected_revision=1, characters=[],
+            session,
+            case["session_id"],
+            expected_revision=1,
+            characters=[],
             cast={"narrator": {"voice": "Kore"}, "characters": {}},
         )
     refused = start_run(case, [case["segment_ids"][0]])
     assert refused.status_code == 409, refused.get_json()
-    assert (
-        "unresolved speaker reference: 'c-scrooge'"
-        in refused.get_json()["error"]["message"]
-    )
+    assert "unresolved speaker reference: 'c-scrooge'" in refused.get_json()["error"]["message"]
 
 
 def test_a_character_that_speech_markup_names_cannot_be_deleted(cast_case):
@@ -1384,18 +1472,17 @@ def test_a_character_that_speech_markup_names_cannot_be_deleted(cast_case):
             ),
         }
     with case["services"]["database"].session() as session:
-        with pytest.raises(
-            ValueError, match=r"speech markup still names: Scrooge \(block 1\)"
-        ):
+        with pytest.raises(ValueError, match=r"speech markup still names: Scrooge \(block 1\)"):
             save_generation_controls(
-                session, case["session_id"], expected_revision=1, characters=[],
+                session,
+                case["session_id"],
+                expected_revision=1,
+                characters=[],
                 cast={"narrator": {"voice": "Kore"}, "characters": {}},
             )
 
 
-def test_a_stale_review_block_outside_the_selected_boundaries_does_not_fail(
-    cast_case, monkeypatch
-):
+def test_a_stale_review_block_outside_the_selected_boundaries_does_not_fail(cast_case, monkeypatch):
     # Markup saved before deletion was refused can still name a deleted
     # character. The block fails on its own, but a freeze limited to another
     # block never reads it.
@@ -1408,7 +1495,10 @@ def test_a_stale_review_block_outside_the_selected_boundaries_does_not_fail(
     )
     with case["services"]["database"].session() as session:
         generation_controls.save_generation_controls(
-            session, case["session_id"], expected_revision=1, characters=[],
+            session,
+            case["session_id"],
+            expected_revision=1,
+            characters=[],
             cast={"narrator": {"voice": "Kore"}, "characters": {}},
         )
     flagged = case["segment_ids"][0]
@@ -1436,7 +1526,9 @@ def test_a_stale_review_block_outside_the_selected_boundaries_does_not_fail(
 def test_a_blank_unremoved_block_has_no_performance_settings(case):
     adopt(case, edit(case, create(case)))
     settings = {
-        "service": "gemini", "model": "gemini-2.5-flash-tts", "voice": "Kore",
+        "service": "gemini",
+        "model": "gemini-2.5-flash-tts",
+        "voice": "Kore",
         "performance_enabled": True,
     }
     set_text(case, 1, "   ")
@@ -1451,7 +1543,10 @@ def test_a_blank_unremoved_block_has_no_performance_settings(case):
         settings, snapshot, blank, "   ", contexts=frozen_semantic_contexts(snapshot)
     )
     spoken = segment_performance_settings(
-        settings, snapshot, case["segment_ids"][0], "The request was rejected.",
+        settings,
+        snapshot,
+        case["segment_ids"][0],
+        "The request was rejected.",
         contexts=frozen_semantic_contexts(snapshot),
     )
     assert "_performance" in spoken
@@ -1482,11 +1577,13 @@ def active_ids(case) -> tuple[str, list[str]]:
         )
         assert selected is not None and selected.active_revision_id
         revision_id = selected.active_revision_id
-        return revision_id, list(session.scalars(
-            select(m.GenerationSegment.id)
-            .where(m.GenerationSegment.plan_revision_id == revision_id)
-            .order_by(m.GenerationSegment.ordinal)
-        ))
+        return revision_id, list(
+            session.scalars(
+                select(m.GenerationSegment.id)
+                .where(m.GenerationSegment.plan_revision_id == revision_id)
+                .order_by(m.GenerationSegment.ordinal)
+            )
+        )
 
 
 def identities_of(case, segment_ids) -> dict[str, dict]:
@@ -1508,9 +1605,12 @@ def edit_copy(case, index: int, text: str) -> tuple[str, list[str]]:
     revision_id, ids = active_ids(case)
     with case["services"]["database"].session() as session:
         if session.get(m.SpeechPlanReview, revision_id) is None:
-            session.add(m.SpeechPlanReview(
-                revision_id=revision_id, content_hash=plans.plan_signature(session, revision_id),
-            ))
+            session.add(
+                m.SpeechPlanReview(
+                    revision_id=revision_id,
+                    content_hash=plans.plan_signature(session, revision_id),
+                )
+            )
         revision = plan_blocks.block_by_id(session, ids[index]).revision
     result = case["services"]["generation"].update_segment(ids[index], revision, {"text": text})
     copy_id, copy_ids = active_ids(case)
@@ -1520,10 +1620,12 @@ def edit_copy(case, index: int, text: str) -> tuple[str, list[str]]:
 
 def adopted_read(case, revision_id: str) -> dict:
     with case["services"]["database"].session() as session:
-        plan = session.scalar(select(m.PerformancePlan).where(
-            m.PerformancePlan.plan_revision_id == revision_id,
-            m.PerformancePlan.status == "adopted",
-        ))
+        plan = session.scalar(
+            select(m.PerformancePlan).where(
+                m.PerformancePlan.plan_revision_id == revision_id,
+                m.PerformancePlan.status == "adopted",
+            )
+        )
         assert plan is not None
         plan_id = plan.id
     return get(case, {"id": plan_id})
@@ -1608,16 +1710,15 @@ def test_restore_of_a_stale_plan_reports_the_sources_blocks(cast_case):
     source = get(case, plan)
     assert (source["changed_segment_count"], source["review_segment_count"]) == (2, 1)
     result = case["services"]["generation"].revise_topology(
-        case["session_id"], case["revision_id"],
+        case["session_id"],
+        case["revision_id"],
         {"action": "restore", "target_revision_id": case["revision_id"]},
     )
     assert result["review_required"]["performance"] is True
     lineage = {key: children[0] for key, children in result["lineage"].items()}
     carried = get(case, {"id": result["carried_performance_plan_id"]})
     assert (carried["changed_segment_count"], carried["review_segment_count"]) == (2, 1)
-    assert carried["review_segments"] == [
-        {"ordinal": 0, "id": lineage[case["segment_ids"][0]]}
-    ]
+    assert carried["review_segments"] == [{"ordinal": 0, "id": lineage[case["segment_ids"][0]]}]
     last = case["segment_ids"][2]
     current = identities_of(case, [lineage[sid] for sid in case["segment_ids"]])
     assert current[lineage[case["segment_ids"][0]]]["performance_error"] == REVIEW_MESSAGE
@@ -1630,8 +1731,10 @@ def preview(case, segment_id: str) -> dict:
     from pandrator.web.speech_plan_preview import preview_speech_segment
 
     return preview_speech_segment(
-        case["services"], case["session_id"],
-        revision_id=case["revision_id"], segment_id=segment_id,
+        case["services"],
+        case["session_id"],
+        revision_id=case["revision_id"],
+        segment_id=segment_id,
     )
 
 
@@ -1664,11 +1767,7 @@ def test_units_made_before_structure_fields_need_review_after_an_edit(cast_case)
             session,
             stored,
             [
-                {
-                    key: value
-                    for key, value in unit.items()
-                    if key not in validity.STRUCTURE_FIELDS
-                }
+                {key: value for key, value in unit.items() if key not in validity.STRUCTURE_FIELDS}
                 for unit in units.values()
             ],
         )
@@ -1710,8 +1809,11 @@ def test_a_frozen_run_preview_of_a_review_block_gives_the_review_message(case, p
 
     def frozen_preview(segment_id: str) -> dict:
         return preview_speech_segment(
-            case["services"], case["session_id"], revision_id=case["revision_id"],
-            segment_id=segment_id, generation_run_id=run_id,
+            case["services"],
+            case["session_id"],
+            revision_id=case["revision_id"],
+            segment_id=segment_id,
+            generation_run_id=run_id,
         )
 
     # The run's frozen plan lists the block for review and holds no entry for
@@ -1744,7 +1846,11 @@ def test_a_new_draft_falls_back_to_block_markup_when_characters_changed(cast_cas
         edit_segment(case, 1, "Yet this defeat would be brief.")
     with case["services"]["database"].session() as session:
         save_generation_controls(
-            session, case["session_id"], expected_revision=1, characters=[], cast={},
+            session,
+            case["session_id"],
+            expected_revision=1,
+            characters=[],
+            cast={},
         )
     draft = create(case, annotation_format="xml", mode=mode)
     items = {item["id"]: item for item in draft["items"]}

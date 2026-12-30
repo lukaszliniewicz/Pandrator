@@ -158,9 +158,7 @@ def build_source_timing_offsets(
         end_delta_ms = cue.end_ms - source.end_ms
         start_deltas.append(start_delta_ms)
         end_deltas.append(end_delta_ms)
-        maximum_absolute_delta_ms = max(
-            abs(start_delta_ms), abs(end_delta_ms)
-        )
+        maximum_absolute_delta_ms = max(abs(start_delta_ms), abs(end_delta_ms))
         if maximum_absolute_delta_ms > outlier_threshold_ms:
             outlier_records.append(
                 (
@@ -273,9 +271,7 @@ def normalize_alignment_settings(settings: dict[str, Any] | None) -> dict[str, A
     return {
         **raw,
         "caption_alignment_method": method,
-        "caption_alignment_ctc_model": str(
-            raw.get("caption_alignment_ctc_model") or "auto"
-        ).strip()
+        "caption_alignment_ctc_model": str(raw.get("caption_alignment_ctc_model") or "auto").strip()
         or "auto",
         "caption_alignment_padding_ms": _bounded_int(
             raw.get("caption_alignment_padding_ms"), 2000, 250, 5000
@@ -411,10 +407,7 @@ def build_alignment_batches(
                 duration_ms,
                 max(cue.end_ms for cue in selected) + padding_ms,
             )
-            if (
-                target.id not in {cue.id for cue in selected}
-                or not fits(selected)
-            ):
+            if target.id not in {cue.id for cue in selected} or not fits(selected):
                 continue
             batches.append(
                 AlignmentBatch(
@@ -551,8 +544,12 @@ def parse_vad_export(
     return tuple(merged)
 
 
-def _midpoint_supported(midpoint: float, vad: Sequence[SpeechSpan], tolerance_ms: int = 120) -> bool:
-    return any(span.start_ms - tolerance_ms <= midpoint <= span.end_ms + tolerance_ms for span in vad)
+def _midpoint_supported(
+    midpoint: float, vad: Sequence[SpeechSpan], tolerance_ms: int = 120
+) -> bool:
+    return any(
+        span.start_ms - tolerance_ms <= midpoint <= span.end_ms + tolerance_ms for span in vad
+    )
 
 
 def parse_ctc_words(payload_or_path: Any) -> tuple[dict[str, Any], ...]:
@@ -620,12 +617,20 @@ def validate_cue_words(
         try:
             words = qwen_alignment.restore_surfaces(cue.text, qwen_words)
         except qwen_alignment.QwenAlignmentError:
-            return replace(cue, words=(), timing_confidence=0.0, timing_source="caption"), "wrong_surface", 0.0
+            return (
+                replace(cue, words=(), timing_confidence=0.0, timing_source="caption"),
+                "wrong_surface",
+                0.0,
+            )
         surfaces = tuple(word["word"] for word in words)
     else:
         surfaces = token_surfaces(cue.text)
     if len(words) != len(surfaces):
-        return replace(cue, words=(), timing_confidence=0.0, timing_source="caption"), "wrong_count", 0.0
+        return (
+            replace(cue, words=(), timing_confidence=0.0, timing_source="caption"),
+            "wrong_count",
+            0.0,
+        )
     local_start, local_end = max(0, cue.start_ms - padding_ms), cue.end_ms + padding_ms
     if duration_ms is not None:
         local_end = min(local_end, duration_ms)
@@ -639,16 +644,36 @@ def validate_cue_words(
                 end_ms = round(_number(raw.get("end"), name="word.end") * 1000)
                 observed = str(raw.get("word", raw.get("text", ""))).strip()
             if not observed:
-                return replace(cue, words=(), timing_confidence=0.0, timing_source="caption"), "empty_word", 0.0
+                return (
+                    replace(cue, words=(), timing_confidence=0.0, timing_source="caption"),
+                    "empty_word",
+                    0.0,
+                )
             if token_key(observed) != token_key(surfaces[index]):
-                return replace(cue, words=(), timing_confidence=0.0, timing_source="caption"), "wrong_surface", 0.0
+                return (
+                    replace(cue, words=(), timing_confidence=0.0, timing_source="caption"),
+                    "wrong_surface",
+                    0.0,
+                )
             if end_ms <= start_ms:
-                return replace(cue, words=(), timing_confidence=0.0, timing_source="caption"), "nonmonotonic", 0.0
+                return (
+                    replace(cue, words=(), timing_confidence=0.0, timing_source="caption"),
+                    "nonmonotonic",
+                    0.0,
+                )
         except (AttributeError, TypeError, ValueError):
-            return replace(cue, words=(), timing_confidence=0.0, timing_source="caption"), "malformed_word", 0.0
+            return (
+                replace(cue, words=(), timing_confidence=0.0, timing_source="caption"),
+                "malformed_word",
+                0.0,
+            )
         parsed.append(MediaWord(surfaces[index], start_ms, end_ms))
     if not parsed:
-        return replace(cue, words=(), timing_confidence=0.0, timing_source="caption"), "no_words", 0.0
+        return (
+            replace(cue, words=(), timing_confidence=0.0, timing_source="caption"),
+            "no_words",
+            0.0,
+        )
 
     # Canary's word-granularity CTC path assigns terminal blank frames to the
     # final reference token.  With an isolated target that can stretch its
@@ -656,39 +681,65 @@ def validate_cue_words(
     # Preserve every acoustic onset, but cap that terminal tail by the Zoom
     # cue duration translated by the observed first-word onset shift.
     terminal_tail_is_pathological = (
-        parsed[-1].end_ms > local_end
-        or parsed[-1].end_ms - parsed[-1].start_ms > 2500
+        parsed[-1].end_ms > local_end or parsed[-1].end_ms - parsed[-1].start_ms > 2500
     )
     aligned_duration_cap = cue.end_ms + (parsed[0].start_ms - cue.start_ms)
-    if not qwen_units and terminal_tail_is_pathological and parsed[-1].end_ms > aligned_duration_cap:
+    if (
+        not qwen_units
+        and terminal_tail_is_pathological
+        and parsed[-1].end_ms > aligned_duration_cap
+    ):
         if aligned_duration_cap <= parsed[-1].start_ms:
-            return replace(cue, words=(), timing_confidence=0.0, timing_source="caption"), "caption_duration_conflict", 0.0
+            return (
+                replace(cue, words=(), timing_confidence=0.0, timing_source="caption"),
+                "caption_duration_conflict",
+                0.0,
+            )
         parsed[-1] = replace(parsed[-1], end_ms=aligned_duration_cap)
 
     previous_start = -1
     previous_end = -1
     for word in parsed:
         if word.start_ms < local_start or word.end_ms > local_end:
-            return replace(cue, words=(), timing_confidence=0.0, timing_source="caption"), "out_of_window", 0.0
+            return (
+                replace(cue, words=(), timing_confidence=0.0, timing_source="caption"),
+                "out_of_window",
+                0.0,
+            )
         if word.end_ms - word.start_ms > 2500:
-            return replace(cue, words=(), timing_confidence=0.0, timing_source="caption"), "overlong_word", 0.0
+            return (
+                replace(cue, words=(), timing_confidence=0.0, timing_source="caption"),
+                "overlong_word",
+                0.0,
+            )
         if word.start_ms <= previous_start or word.end_ms <= previous_end:
-            return replace(cue, words=(), timing_confidence=0.0, timing_source="caption"), "nonmonotonic", 0.0
+            return (
+                replace(cue, words=(), timing_confidence=0.0, timing_source="caption"),
+                "nonmonotonic",
+                0.0,
+            )
         previous_start = word.start_ms
         previous_end = word.end_ms
     if vad_enabled:
         support = sum(
-            _midpoint_supported((word.start_ms + word.end_ms) / 2, vad_spans)
-            for word in parsed
+            _midpoint_supported((word.start_ms + word.end_ms) / 2, vad_spans) for word in parsed
         ) / len(parsed)
         if support < 0.5:
-            return replace(cue, words=(), timing_confidence=0.0, timing_source="caption"), "inadequate_speech_support", support
+            return (
+                replace(cue, words=(), timing_confidence=0.0, timing_source="caption"),
+                "inadequate_speech_support",
+                support,
+            )
         quality = support
     else:
         # No VAD is evidence, not permission to call timing a probability.
         quality = 0.75
     if quality < min_confidence:
-        return replace(cue, words=(), timing_confidence=0.0, timing_source="caption"), "below_min_confidence", quality
+        return (
+            replace(cue, words=(), timing_confidence=0.0, timing_source="caption"),
+            "below_min_confidence",
+            quality,
+        )
     accepted = replace(
         cue,
         start_ms=parsed[0].start_ms,
@@ -733,7 +784,9 @@ def map_ctc_words_to_cues(
                 observed += token_key(raw_words[cursor + count]["word"])
                 count += 1
                 if not expected.startswith(observed):
-                    raise CaptionAlignmentError("Qwen units crossed a caption boundary or changed its text")
+                    raise CaptionAlignmentError(
+                        "Qwen units crossed a caption boundary or changed its text"
+                    )
             if observed != expected:
                 raise CaptionAlignmentError("Qwen output omitted caption content")
         segment = []
@@ -784,7 +837,8 @@ def align_caption_cues(
     settings: dict[str, Any] | None = None,
     *,
     vad_spans: Sequence[SpeechSpan] | None = None,
-    ctc_runner: Callable[[Path, Path, str, dict[str, Any], threading.Event | None], Any] | None = None,
+    ctc_runner: Callable[[Path, Path, str, dict[str, Any], threading.Event | None], Any]
+    | None = None,
     cancel_event: threading.Event | None = None,
     progress: Callable[[float, str | None], None] | None = None,
 ) -> CaptionAlignmentResult:
@@ -795,16 +849,29 @@ def align_caption_cues(
     declared_language = qwen_alignment.source_language(options, "")
     resolved_language = qwen_alignment.source_language(options, source_text) or "auto"
     language_resolution = {
-        "requested_language": str(options.get("original_language") or options.get("source_language") or options.get("stt_language") or options.get("whisper_language") or "auto"),
+        "requested_language": str(
+            options.get("original_language")
+            or options.get("source_language")
+            or options.get("stt_language")
+            or options.get("whisper_language")
+            or "auto"
+        ),
         "resolved_language": resolved_language,
-        "source": "explicit" if declared_language else "caption_script_hint" if resolved_language != "auto" else "unresolved",
+        "source": "explicit"
+        if declared_language
+        else "caption_script_hint"
+        if resolved_language != "auto"
+        else "unresolved",
         "is_detection_proof": False,
     }
     qwen = qwen_alignment.uses_qwen(options, source_text)
     if qwen:
         # Freeze script inference once for this track, not independently for
         # each potentially Han-only cue in a Japanese recording.
-        options = {**options, "original_language": qwen_alignment.source_language(options, source_text)}
+        options = {
+            **options,
+            "original_language": qwen_alignment.source_language(options, source_text),
+        }
     duration_ms = validate_normalized_wav(normalized_wav)
     clusters, outside = build_overlap_clusters(cues, duration_ms)
     batches = build_alignment_batches(
@@ -815,10 +882,7 @@ def align_caption_cues(
     )
     planned_cue_ids = {batch.target_cue_id for batch in batches}
     oversized_cues = tuple(
-        cue
-        for cluster in clusters
-        for cue in cluster
-        if cue.id not in planned_cue_ids
+        cue for cluster in clusters for cue in cluster if cue.id not in planned_cue_ids
     )
     diagnostics = AlignmentDiagnostics(
         resolved_language=resolved_language,
@@ -830,7 +894,9 @@ def align_caption_cues(
         outside_media_count=len(outside),
         cue_count=len(cues),
         all_token_count=sum(len(token_surfaces(cue.text)) for cue in cues),
-        eligible_token_count=sum(len(token_surfaces(cue.text)) for cluster in clusters for cue in cluster),
+        eligible_token_count=sum(
+            len(token_surfaces(cue.text)) for cluster in clusters for cue in cluster
+        ),
         vad_enabled=vad_spans is not None,
         timing_quality_basis=(
             "vad_midpoint_support_and_temporal_checks"
@@ -855,7 +921,10 @@ def align_caption_cues(
         diagnostics.ctc_engine = "audio.cpp"
         diagnostics.ctc_model = qwen_alignment.MODEL_ID
         diagnostics.endpoint_strategy = "qwen_native_spans_with_temporal_validation"
-    accepted_by_id: dict[str, MediaCue] = {cue.id: replace(cue, words=(), timing_confidence=0.0, timing_source="caption") for cue in cues}
+    accepted_by_id: dict[str, MediaCue] = {
+        cue.id: replace(cue, words=(), timing_confidence=0.0, timing_source="caption")
+        for cue in cues
+    }
     for cue in outside:
         _record_failure(diagnostics, cue.id, "outside_media")
     for cue in oversized_cues:
@@ -863,7 +932,14 @@ def align_caption_cues(
     vad = tuple(vad_spans or ())
     runner = ctc_runner
     if runner is None:
-        def default_runner(clip_path: Path, text_path: Path, output_path: str, run_settings: dict[str, Any], event: threading.Event | None):
+
+        def default_runner(
+            clip_path: Path,
+            text_path: Path,
+            output_path: str,
+            run_settings: dict[str, Any],
+            event: threading.Event | None,
+        ):
             return crispasr.run_ctc_alignment(
                 clip_path,
                 text_path,
@@ -871,6 +947,7 @@ def align_caption_cues(
                 run_settings,
                 cancel_event=event,
             )
+
         runner = default_runner
     with tempfile.TemporaryDirectory(prefix="pandrator-ctc-") as temporary:
         root = Path(temporary)
@@ -888,7 +965,9 @@ def align_caption_cues(
             batch: AlignmentBatch,
             stem: str,
         ) -> MediaCue:
-            problem = crispasr.ctc_language_problem(options, "".join(cue.text for cue in batch.cues))
+            problem = crispasr.ctc_language_problem(
+                options, "".join(cue.text for cue in batch.cues)
+            )
             if problem:
                 target = next(cue for cue in batch.cues if cue.id == batch.target_cue_id)
                 _record_failure(diagnostics, target.id, problem)
@@ -916,9 +995,7 @@ def align_caption_cues(
                     failure_reasons=failure_reasons,
                     qwen_units=qwen,
                 )
-                candidate = next(
-                    cue for cue in mapped if cue.id == batch.target_cue_id
-                )
+                candidate = next(cue for cue in mapped if cue.id == batch.target_cue_id)
                 if reason := failure_reasons.get(batch.target_cue_id):
                     _record_failure(diagnostics, batch.target_cue_id, reason)
                 return candidate
@@ -933,9 +1010,7 @@ def align_caption_cues(
                 TypeError,
                 subprocess.CalledProcessError,
             ) as error:
-                target = next(
-                    cue for cue in batch.cues if cue.id == batch.target_cue_id
-                )
+                target = next(cue for cue in batch.cues if cue.id == batch.target_cue_id)
                 _record_failure(
                     diagnostics,
                     target.id,
@@ -950,12 +1025,16 @@ def align_caption_cues(
 
         for index, batch in enumerate(batches, start=1):
             if qwen and ctc_runner is None and (index - 1) % qwen_alignment.MAX_BATCH_REQUESTS == 0:
-                group = batches[index - 1:index - 1 + qwen_alignment.MAX_BATCH_REQUESTS]
+                group = batches[index - 1 : index - 1 + qwen_alignment.MAX_BATCH_REQUESTS]
                 if progress:
-                    progress((index - 1) / max(1, len(batches)),
-                             f"Qwen3: preparing model (1.13 GB download on first use) and aligning cues {index}-{index + len(group) - 1}/{len(batches)}")
-                requests = [prepare(item, f"batch-{number:04d}")
-                            for number, item in enumerate(group, start=index)]
+                    progress(
+                        (index - 1) / max(1, len(batches)),
+                        f"Qwen3: preparing model (1.13 GB download on first use) and aligning cues {index}-{index + len(group) - 1}/{len(batches)}",
+                    )
+                requests = [
+                    prepare(item, f"batch-{number:04d}")
+                    for number, item in enumerate(group, start=index)
+                ]
                 prepared_results.clear()
                 try:
                     diagnostics.model_session_count += 1
@@ -986,15 +1065,20 @@ def align_caption_cues(
     diagnostics.accepted_cue_count = sum(bool(cue.words) for cue in accepted_by_id.values())
     diagnostics.accepted_token_count = sum(
         len(token_surfaces(cue.text)) if qwen else len(cue.words)
-        for cue in accepted_by_id.values() if cue.words
+        for cue in accepted_by_id.values()
+        if cue.words
     )
-    diagnostics.alignment_coverage = diagnostics.accepted_token_count / max(1, diagnostics.all_token_count)
-    diagnostics.eligible_alignment_coverage = diagnostics.accepted_token_count / max(1, diagnostics.eligible_token_count)
-    diagnostics.alignment_confidence = sum(float(cue.timing_confidence or 0) for cue in accepted_by_id.values()) / max(1, len(cues))
+    diagnostics.alignment_coverage = diagnostics.accepted_token_count / max(
+        1, diagnostics.all_token_count
+    )
+    diagnostics.eligible_alignment_coverage = diagnostics.accepted_token_count / max(
+        1, diagnostics.eligible_token_count
+    )
+    diagnostics.alignment_confidence = sum(
+        float(cue.timing_confidence or 0) for cue in accepted_by_id.values()
+    ) / max(1, len(cues))
     diagnostics.word_count = sum(len(cue.words) for cue in accepted_by_id.values())
-    final_failed_ids = {
-        cue.id for cue in accepted_by_id.values() if not cue.words
-    }
+    final_failed_ids = {cue.id for cue in accepted_by_id.values() if not cue.words}
     diagnostics.failed_cue_ids = {
         cue_id: reasons
         for cue_id, reasons in diagnostics.failed_cue_ids.items()

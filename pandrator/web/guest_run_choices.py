@@ -67,7 +67,9 @@ def require_guest_run_choices(
         return
     with database.snapshot_session() as session:
         try:
-            resolved = resolved_sections(database, session, session_id, sections) if sections else {}
+            resolved = (
+                resolved_sections(database, session, session_id, sections) if sections else {}
+            )
         except KeyError:
             return  # The route reports an unknown project.
         named: list[tuple[str, str, str]] = []

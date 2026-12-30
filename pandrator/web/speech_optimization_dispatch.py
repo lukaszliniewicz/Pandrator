@@ -123,7 +123,8 @@ def _clean_text(value: object) -> str:
 def _time_bounds(items: Iterable[Any]) -> list[tuple[int, int]]:
     """Times for ``overlap_indexes``; an item without them overlaps nothing."""
     return [
-        (0, 0) if item.start_ms is None or item.end_ms is None
+        (0, 0)
+        if item.start_ms is None or item.end_ms is None
         else (int(item.start_ms), int(item.end_ms))
         for item in items
     ]
@@ -150,8 +151,9 @@ def _speakers_by_time(items: list[Any], segments: list[Any]) -> list[str]:
         if not speaker and indexes:
             closest = max(
                 indexes,
-                key=lambda index: min(end, segment_bounds[index][1])
-                - max(start, segment_bounds[index][0]),
+                key=lambda index: (
+                    min(end, segment_bounds[index][1]) - max(start, segment_bounds[index][0])
+                ),
             )
             speaker = _clean_text(segments[closest].speaker)
         speakers.append(speaker)
@@ -197,9 +199,7 @@ def _partition_units(
     current_chars = 0
     for unit in units:
         unit_chars = len(str(unit.get("text") or ""))
-        if current and (
-            len(current) >= max_units or current_chars + unit_chars > char_limit
-        ):
+        if current and (len(current) >= max_units or current_chars + unit_chars > char_limit):
             batches.append(current)
             current = []
             current_chars = 0
@@ -242,8 +242,12 @@ class SpeechOptimizationDispatchRunService:
             "instructions": str(settings.get("instructions") or ""),
             "char_limit": int(settings.get("char_limit") or 20_000),
             "max_units_per_batch": int(settings.get("max_units_per_batch") or 100),
-            "context_before": int(4 if settings.get("context_before") is None else settings["context_before"]),
-            "context_after": int(2 if settings.get("context_after") is None else settings["context_after"]),
+            "context_before": int(
+                4 if settings.get("context_before") is None else settings["context_before"]
+            ),
+            "context_after": int(
+                2 if settings.get("context_after") is None else settings["context_after"]
+            ),
             "include_timing": bool(settings.get("include_timing", True)),
             "annotation_mode": str(settings.get("annotation_mode") or "off"),
             "annotation_only": bool(settings.get("annotation_only", False)),
@@ -254,9 +258,7 @@ class SpeechOptimizationDispatchRunService:
             "total_batches": run.batch_count,
             "completed_batch_count": run.completed_batch_count,
             "accepted_batch_count": run.completed_batch_count,
-            "remaining_batch_count": max(
-                0, run.batch_count - run.completed_batch_count
-            ),
+            "remaining_batch_count": max(0, run.batch_count - run.completed_batch_count),
             "result_artifact_id": run.result_artifact_id,
             "final_artifact_id": run.result_artifact_id,
             "result_revision_id": run.result_revision_id,
@@ -312,9 +314,7 @@ class SpeechOptimizationDispatchRunService:
         if db_session is not None:
             run = db_session.get(SpeechOptimizationDispatchRun, run_id)
             if run is None:
-                raise DispatchError(
-                    "not_found", "Speech-optimisation dispatch run not found.", 404
-                )
+                raise DispatchError("not_found", "Speech-optimisation dispatch run not found.", 404)
             batches = list(
                 db_session.scalars(
                     select(SpeechOptimizationDispatchBatch)
@@ -392,9 +392,7 @@ class SpeechOptimizationDispatchRunService:
                 ).all()
             )
             known_ids = {candidate.id for candidate in candidates}
-            candidates.extend(
-                candidate for candidate in attached if candidate.id not in known_ids
-            )
+            candidates.extend(candidate for candidate in attached if candidate.id not in known_ids)
             role_priority = {role: index for index, role in enumerate(eligible_roles)}
             candidates.sort(
                 key=lambda candidate: (
@@ -407,8 +405,7 @@ class SpeechOptimizationDispatchRunService:
                 (
                     candidate
                     for candidate in candidates
-                    if Path(candidate.relative_path).suffix.lower()
-                    in _SUPPORTED_SUFFIXES
+                    if Path(candidate.relative_path).suffix.lower() in _SUPPORTED_SUFFIXES
                 ),
                 None,
             )
@@ -421,9 +418,7 @@ class SpeechOptimizationDispatchRunService:
                     422,
                 )
         if artifact.state == "deleted":
-            raise DispatchError(
-                "source_deleted", "The source artifact was deleted.", 409
-            )
+            raise DispatchError("source_deleted", "The source artifact was deleted.", 409)
         if not artifact.content_hash:
             raise DispatchError(
                 "source_hash_missing", "The source artifact has no content hash.", 409
@@ -487,9 +482,7 @@ class SpeechOptimizationDispatchRunService:
             return []
         return list(
             session.scalars(
-                select(Segment)
-                .where(Segment.revision_id == revision_id)
-                .order_by(Segment.ordinal)
+                select(Segment).where(Segment.revision_id == revision_id).order_by(Segment.ordinal)
             ).all()
         )
 
@@ -543,11 +536,7 @@ class SpeechOptimizationDispatchRunService:
                     text = _clean_text(_json_source_text(row))
                     if not text:
                         continue
-                    row_language = (
-                        _clean_text(row.get("language"))
-                        if isinstance(row, dict)
-                        else ""
-                    )
+                    row_language = _clean_text(row.get("language")) if isinstance(row, dict) else ""
                     json_unit: dict[str, Any] = {
                         "unit_id": ordinal,
                         "text": text,
@@ -565,9 +554,7 @@ class SpeechOptimizationDispatchRunService:
                 return units
             text = path.read_text(encoding="utf-8-sig")
             return (
-                [{"unit_id": 1, "text": text.strip(), "language": language}]
-                if text.strip()
-                else []
+                [{"unit_id": 1, "text": text.strip(), "language": language}] if text.strip() else []
             )
         except DispatchError:
             raise
@@ -860,16 +847,13 @@ class SpeechOptimizationDispatchRunService:
                             else {}
                         ),
                     }
-                    for item in list(previous.normalized_output_json or [])[
-                        -context_before:
-                    ]
+                    for item in list(previous.normalized_output_json or [])[-context_before:]
                 ]
         following_source: list[dict[str, Any]] = []
         if context_after and batch.ordinal + 1 < len(batches):
             following = (batches[batch.ordinal + 1].input_json or {}).get("units") or []
             following_source = [
-                self._boundary_unit(dict(item))
-                for item in list(following)[:context_after]
+                self._boundary_unit(dict(item)) for item in list(following)[:context_after]
             ]
         custom_instructions = str(settings.get("instructions") or "").strip()
         instructions = (
@@ -893,14 +877,14 @@ class SpeechOptimizationDispatchRunService:
         instructions += (
             ' XML uses <segment id="UNIT_ID" boundary_after="dialogue_turn">'
             '<dialogue><speaker ref="CHARACTER_ID">spoken words</speaker></dialogue></segment>.'
-            ' Optional boundaries: continuation, dialogue_turn, paragraph, scene, chapter.'
-            ' Narration remains outside dialogue or in <narrator>. Unnamed voices may use'
+            " Optional boundaries: continuation, dialogue_turn, paragraph, scene, chapter."
+            " Narration remains outside dialogue or in <narrator>. Unnamed voices may use"
             ' <speaker g="male|female|androgynous|unspecified">. Names and aliases resolve'
-            ' through the supplied character_dictionary. Do not assign locked/status.'
-            ' <ins>, <em>, <pace>, <cadence>, <emphasis> are nonspoken scope metadata;'
-            ' <span> scopes a phrase. Preserve existing authored controls. Do not indent mixed text,'
-            ' change quotation marks, or add formatting whitespace. Omit the duplicate text field'
-            ' when speech_xml already contains the complete transcript.'
+            " through the supplied character_dictionary. Do not assign locked/status."
+            " <ins>, <em>, <pace>, <cadence>, <emphasis> are nonspoken scope metadata;"
+            " <span> scopes a phrase. Preserve existing authored controls. Do not indent mixed text,"
+            " change quotation marks, or add formatting whitespace. Omit the duplicate text field"
+            " when speech_xml already contains the complete transcript."
         )
         if annotation_mode in {"dialogue", "speakers"}:
             instructions += (
@@ -987,22 +971,26 @@ class SpeechOptimizationDispatchRunService:
                         "required": annotation_mode != "off",
                         **(
                             {"alternative": "annotations for eligible_unit_ids"}
-                            if span_unit_ids else {}
+                            if span_unit_ids
+                            else {}
                         ),
                         "preserve_supplied": True,
                         "annotation_only": annotation_only,
                     },
                     **(
-                        {"annotations": {
-                            "eligible_unit_ids": span_unit_ids,
-                            "source_sha256": "required exact UTF-8 source hash supplied per unit",
-                            "offsets": "Unicode codepoints, zero-based, end-exclusive; never UTF-16",
-                            "spans": "dialogue only; sorted nonoverlapping; gaps are narrator; maximum 500",
-                            "speaker_ref": "known character ID or null for explicitly unknown identity",
-                            "boundary_after": "optional continuation|dialogue_turn|paragraph|scene|chapter",
-                            "exclusive_with": ["text", "speech_xml"],
-                        }}
-                        if span_unit_ids else {}
+                        {
+                            "annotations": {
+                                "eligible_unit_ids": span_unit_ids,
+                                "source_sha256": "required exact UTF-8 source hash supplied per unit",
+                                "offsets": "Unicode codepoints, zero-based, end-exclusive; never UTF-16",
+                                "spans": "dialogue only; sorted nonoverlapping; gaps are narrator; maximum 500",
+                                "speaker_ref": "known character ID or null for explicitly unknown identity",
+                                "boundary_after": "optional continuation|dialogue_turn|paragraph|scene|chapter",
+                                "exclusive_with": ["text", "speech_xml"],
+                            }
+                        }
+                        if span_unit_ids
+                        else {}
                     ),
                 },
                 "annotation_mode": annotation_mode,
@@ -1070,9 +1058,7 @@ class SpeechOptimizationDispatchRunService:
     ) -> dict[str, Any]:
         run = session.get(SpeechOptimizationDispatchRun, run_id)
         if run is None:
-            raise DispatchError(
-                "not_found", "Speech-optimisation dispatch run not found.", 404
-            )
+            raise DispatchError("not_found", "Speech-optimisation dispatch run not found.", 404)
         now = utcnow()
         batches = list(
             session.scalars(
@@ -1088,10 +1074,7 @@ class SpeechOptimizationDispatchRunService:
         replayed = next((item for item in batches if item.claim_key == claim_key), None)
         if replayed is not None and (
             replayed.status == "completed"
-            or (
-                replayed.status == "leased"
-                and _active_lease(replayed.lease_expires_at, now)
-            )
+            or (replayed.status == "leased" and _active_lease(replayed.lease_expires_at, now))
         ):
             return self._claim_response(run, replayed, batches, generation_controls)
         if run.status == "finalizing":
@@ -1111,17 +1094,13 @@ class SpeechOptimizationDispatchRunService:
             )
         require_active_editing_run(run, "speech-optimisation")
         for candidate in batches:
-            if candidate.status == "leased" and _expired_lease(
-                candidate.lease_expires_at, now
-            ):
+            if candidate.status == "leased" and _expired_lease(candidate.lease_expires_at, now):
                 candidate.status = "ready"
                 candidate.lease_token = None
                 candidate.claim_key = None
                 candidate.lease_expires_at = None
                 candidate.updated_at = now
-        first_incomplete = next(
-            (item for item in batches if item.status != "completed"), None
-        )
+        first_incomplete = next((item for item in batches if item.status != "completed"), None)
         if first_incomplete is None:
             raise DispatchError(
                 "run_finalizing",
@@ -1156,9 +1135,7 @@ class SpeechOptimizationDispatchRunService:
                 retryable=True,
                 details={
                     "batch_id": nearest.id,
-                    "retry_after_seconds": max(
-                        1, int((expires_at - now).total_seconds())
-                    ),
+                    "retry_after_seconds": max(1, int((expires_at - now).total_seconds())),
                 },
             )
         batch = ready[0] if ready else None
@@ -1196,9 +1173,7 @@ class SpeechOptimizationDispatchRunService:
         )
         now = utcnow()
         if batch.status != "leased" or batch.lease_token != lease_token:
-            raise DispatchError(
-                "lease_conflict", "The lease token is not current.", 409
-            )
+            raise DispatchError("lease_conflict", "The lease token is not current.", 409)
         if not _active_lease(batch.lease_expires_at, now):
             raise DispatchError(
                 "lease_expired",
@@ -1231,17 +1206,11 @@ class SpeechOptimizationDispatchRunService:
         )
         now = utcnow()
         if batch.lease_token != lease_token:
-            raise DispatchError(
-                "lease_conflict", "The lease token is not current.", 409
-            )
+            raise DispatchError("lease_conflict", "The lease token is not current.", 409)
         if batch.status == "completed":
-            raise DispatchError(
-                "batch_completed", "The dispatch batch is already completed.", 409
-            )
+            raise DispatchError("batch_completed", "The dispatch batch is already completed.", 409)
         if batch.status != "leased":
-            raise DispatchError(
-                "lease_conflict", "The lease token is not current.", 409
-            )
+            raise DispatchError("lease_conflict", "The lease token is not current.", 409)
         if not _active_lease(batch.lease_expires_at, now):
             raise DispatchError(
                 "lease_expired",
@@ -1272,9 +1241,7 @@ class SpeechOptimizationDispatchRunService:
                 "This batch requires a speech_optimization result.",
                 422,
             )
-        source_units = [
-            dict(item) for item in (batch.input_json or {}).get("units") or []
-        ]
+        source_units = [dict(item) for item in (batch.input_json or {}).get("units") or []]
         expected_ids = [int(item["unit_id"]) for item in source_units]
         rows = result.get("items")
         if not isinstance(rows, list):
@@ -1378,7 +1345,9 @@ class SpeechOptimizationDispatchRunService:
             if raw_text is None and isinstance(row.get("speech_xml"), str):
                 try:
                     raw_text = parse_speech_markup(
-                        row["speech_xml"], expected_segment_id=str(unit_id), characters=characters or []
+                        row["speech_xml"],
+                        expected_segment_id=str(unit_id),
+                        characters=characters or [],
                     ).transcript
                 except (TypeError, ValueError) as error:
                     raise DispatchError("invalid_speech_markup", str(error), 422) from error
@@ -1557,9 +1526,7 @@ class SpeechOptimizationDispatchRunService:
             if batch.submission_key == submission_key and batch.output_hash == raw_hash:
                 if run.status == "finalizing":
                     self._retry_finalize(session, run)
-                return self._submit_payload(run, batch), (
-                    200 if run.status == "completed" else 202
-                )
+                return self._submit_payload(run, batch), (200 if run.status == "completed" else 202)
             raise DispatchError(
                 "batch_completed",
                 "The dispatch batch already has a different accepted submission.",
@@ -1568,9 +1535,7 @@ class SpeechOptimizationDispatchRunService:
         require_active_editing_run(run, "speech-optimisation")
         now = utcnow()
         if batch.status != "leased" or batch.lease_token != lease_token:
-            raise DispatchError(
-                "lease_conflict", "The lease token is not current.", 409
-            )
+            raise DispatchError("lease_conflict", "The lease token is not current.", 409)
         if not _active_lease(batch.lease_expires_at, now):
             raise DispatchError(
                 "lease_expired",
@@ -1578,9 +1543,7 @@ class SpeechOptimizationDispatchRunService:
                 409,
                 retryable=True,
             )
-        encoded = json.dumps(result, ensure_ascii=False, separators=(",", ":")).encode(
-            "utf-8"
-        )
+        encoded = json.dumps(result, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
         if len(encoded) > 4 * 1024 * 1024:
             raise DispatchError(
                 "response_too_large",
@@ -1594,9 +1557,9 @@ class SpeechOptimizationDispatchRunService:
                 "character_proposals must be a list of at most 100 objects.",
                 422,
             )
-        annotation_mode = str(
-            (run.settings_json or {}).get("annotation_mode") or "off"
-        ).strip().lower()
+        annotation_mode = (
+            str((run.settings_json or {}).get("annotation_mode") or "off").strip().lower()
+        )
         if annotation_mode == "dialogue" and proposals:
             raise DispatchError(
                 "invalid_character_proposals",
@@ -1614,12 +1577,8 @@ class SpeechOptimizationDispatchRunService:
                 normalized = self._normalize_result(
                     batch,
                     result,
-                    annotation_mode=str(
-                        (run.settings_json or {}).get("annotation_mode") or "off"
-                    ),
-                    annotation_only=bool(
-                        (run.settings_json or {}).get("annotation_only", False)
-                    ),
+                    annotation_mode=str((run.settings_json or {}).get("annotation_mode") or "off"),
+                    annotation_only=bool((run.settings_json or {}).get("annotation_only", False)),
                     characters=list(controls.get("characters") or []),
                 )
         except RevisionConflict as error:
@@ -1652,7 +1611,9 @@ class SpeechOptimizationDispatchRunService:
             for item in (batch.input_json or {}).get("units") or []
         }
         require_guest_markup(
-            self.database, session, run.session_id,
+            self.database,
+            session,
+            run.session_id,
             *((item.get("speech_xml"), sources.get(item["unit_id"])) for item in normalized),
         )
         batch.status = "completed"
@@ -1726,8 +1687,7 @@ class SpeechOptimizationDispatchRunService:
             changed = sorted(
                 key
                 for key in current_selections
-                if current_selections.get(key)
-                != (run.selection_snapshot_json or {}).get(key)
+                if current_selections.get(key) != (run.selection_snapshot_json or {}).get(key)
             )
             raise DispatchError(
                 "finalization_conflict",
@@ -1737,9 +1697,7 @@ class SpeechOptimizationDispatchRunService:
             )
         source = session.get(Artifact, run.source_artifact_id)
         if source is None or source.state == "deleted":
-            raise DispatchError(
-                "source_changed", "The pinned source is no longer available.", 409
-            )
+            raise DispatchError("source_changed", "The pinned source is no longer available.", 409)
         if source.session_id != run.session_id and not self._is_attached_source(
             session,
             session_id=run.session_id,
@@ -1750,19 +1708,12 @@ class SpeechOptimizationDispatchRunService:
                 "The pinned source is no longer attached to this project.",
                 409,
             )
-        if (
-            source.state != run.source_state
-            or source.content_hash != run.source_content_hash
-        ):
-            raise DispatchError(
-                "source_changed", "The pinned source state or hash changed.", 409
-            )
+        if source.state != run.source_state or source.content_hash != run.source_content_hash:
+            raise DispatchError("source_changed", "The pinned source state or hash changed.", 409)
         try:
             path = self.artifacts.paths.managed_path(source.relative_path)
             if sha256_file(path) != run.source_content_hash:
-                raise DispatchError(
-                    "source_changed", "The pinned source content changed.", 409
-                )
+                raise DispatchError("source_changed", "The pinned source content changed.", 409)
         except (OSError, ValueError) as error:
             raise DispatchError(
                 "source_changed",
@@ -1784,9 +1735,7 @@ class SpeechOptimizationDispatchRunService:
                 "A newer speech-optimisation result already exists for this project.",
                 409,
                 details={
-                    "current_output_head_artifact_id": (
-                        current_head.id if current_head else None
-                    )
+                    "current_output_head_artifact_id": (current_head.id if current_head else None)
                 },
             )
         return source, path
@@ -1800,9 +1749,7 @@ class SpeechOptimizationDispatchRunService:
         segments,
         speech_markup: dict[int, str] | None = None,
     ) -> tuple[Document, DocumentRevision]:
-        parent_revision_id = _clean_text(
-            (source.metadata_json or {}).get("revision_id")
-        )
+        parent_revision_id = _clean_text((source.metadata_json or {}).get("revision_id"))
         parents = (
             list(
                 session.scalars(
@@ -1907,9 +1854,7 @@ class SpeechOptimizationDispatchRunService:
                 retryable=True,
             )
         outputs = [
-            dict(item)
-            for batch in batches
-            for item in list(batch.normalized_output_json or [])
+            dict(item) for batch in batches for item in list(batch.normalized_output_json or [])
         ]
         output_by_id = {int(item["unit_id"]): item for item in outputs}
         if len(output_by_id) != len(outputs):
@@ -1994,9 +1939,7 @@ class SpeechOptimizationDispatchRunService:
                         speech_plan = {}
                         row["speech_plan"] = speech_plan
                     speech_plan["speech_xml"] = str(speech_xml)
-            destination.write_text(
-                json.dumps(rows, ensure_ascii=False, indent=2), encoding="utf-8"
-            )
+            destination.write_text(json.dumps(rows, ensure_ascii=False, indent=2), encoding="utf-8")
             kind = "json"
         else:
             if set(output_by_id) != {1}:

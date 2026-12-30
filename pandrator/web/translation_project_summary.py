@@ -348,8 +348,7 @@ def compact_project_payload(session: Session, project: m.TranslationProject) -> 
     branch_translation_ids = sorted(
         artifact_id
         for artifact_id in {
-            selected_translations.get(row["session_id"])
-            or current.get(row["session_id"])
+            selected_translations.get(row["session_id"]) or current.get(row["session_id"])
             for row in branch_rows
         }
         if artifact_id
@@ -370,9 +369,7 @@ def compact_project_payload(session: Session, project: m.TranslationProject) -> 
     )
     revision_ids: set[str] = set()
     for translation_row in translation_rows.values():
-        revision_id = str(
-            (translation_row["metadata_json"] or {}).get("revision_id") or ""
-        )
+        revision_id = str((translation_row["metadata_json"] or {}).get("revision_id") or "")
         if revision_id:
             revision_ids.add(revision_id)
     revision_rows = (
@@ -391,28 +388,19 @@ def compact_project_payload(session: Session, project: m.TranslationProject) -> 
     )
     selected_payloads: dict[str, dict[str, Any]] = {}
     for artifact_id, translation_row in translation_rows.items():
-        revision_id = (
-            str((translation_row["metadata_json"] or {}).get("revision_id") or "")
-            or None
-        )
+        revision_id = str((translation_row["metadata_json"] or {}).get("revision_id") or "") or None
         revision = revision_rows.get(revision_id) if revision_id else None
         selected_payloads[artifact_id] = selected_translation_payload_values(
             artifact_id=artifact_id,
             content_hash=translation_row["content_hash"],
             metadata_json=translation_row["metadata_json"],
-            revision_number=(
-                revision["revision_number"] if revision is not None else None
-            ),
-            revision_settings_hash=(
-                revision["settings_hash"] if revision is not None else None
-            ),
+            revision_number=(revision["revision_number"] if revision is not None else None),
+            revision_settings_hash=(revision["settings_hash"] if revision is not None else None),
         )
     branches = []
     for row in branch_rows:
         sid = row["session_id"]
-        translation_artifact_id = (
-            selected_translations.get(sid) or current.get(sid)
-        )
+        translation_artifact_id = selected_translations.get(sid) or current.get(sid)
         branches.append(
             {
                 "id": row["id"],
@@ -432,10 +420,7 @@ def compact_project_payload(session: Session, project: m.TranslationProject) -> 
                     if translation_artifact_id
                     else None
                 ),
-                "holds": [
-                    hold_summary(hold)
-                    for hold in holds_by_branch.get(row["id"], [])
-                ],
+                "holds": [hold_summary(hold) for hold in holds_by_branch.get(row["id"], [])],
                 "translation_status": (
                     "running"
                     if sid in dispatches or sid in active_jobs

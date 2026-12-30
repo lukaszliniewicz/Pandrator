@@ -132,9 +132,7 @@ def media_edit_render(context: MediaEditRenderContext, payload, progress, cancel
             frame_rate = 0.0
             variable_frame_rate = False
     whole_frames = math.isfinite(frame_rate) and frame_rate > 0
-    retimed_cues = retime_cues(
-        cues, keep_ranges, frame_rate=frame_rate if whole_frames else None
-    )
+    retimed_cues = retime_cues(cues, keep_ranges, frame_rate=frame_rate if whole_frames else None)
     if whole_frames:
         keep_ranges = snap_keep_ranges_to_frames(keep_ranges, frame_rate)
     fallback_ids = [cue.id for cue in retimed_cues if not cue.words]

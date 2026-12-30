@@ -75,9 +75,7 @@ class WriteTiming:
 
 # The label of the write currently in progress, so that callers far from the
 # engine can say what a slow transaction was doing.
-current_write_scope: ContextVar[str | None] = ContextVar(
-    "current_write_scope", default=None
-)
+current_write_scope: ContextVar[str | None] = ContextVar("current_write_scope", default=None)
 # Every finished write transaction is passed to each observer. Observers are a
 # debugging hook, never part of a transaction: one that raises is only logged.
 write_observers: list[Callable[[WriteTiming], None]] = []
@@ -231,9 +229,7 @@ class _LogSync:
 
     def _sync(self) -> None:
         try:
-            descriptor = os.open(
-                f"{self.database}-wal", os.O_RDWR | getattr(os, "O_BINARY", 0)
-            )
+            descriptor = os.open(f"{self.database}-wal", os.O_RDWR | getattr(os, "O_BINARY", 0))
         except FileNotFoundError:
             # The last connection to close moved the log into the database.
             return
@@ -369,15 +365,9 @@ DATABASE_DAMAGED_MESSAGE = (
     "trying again; what was saved is kept."
 )
 _DATABASE_ERROR = DatabaseProblem(DATABASE_ERROR_CODE, DATABASE_ERROR_MESSAGE, 500)
-_DATABASE_DISK_FULL = DatabaseProblem(
-    DATABASE_DISK_FULL_CODE, DATABASE_DISK_FULL_MESSAGE, 507
-)
-_DATABASE_READ_ONLY = DatabaseProblem(
-    DATABASE_READ_ONLY_CODE, DATABASE_READ_ONLY_MESSAGE, 503
-)
-_DATABASE_DAMAGED = DatabaseProblem(
-    DATABASE_DAMAGED_CODE, DATABASE_DAMAGED_MESSAGE, 503
-)
+_DATABASE_DISK_FULL = DatabaseProblem(DATABASE_DISK_FULL_CODE, DATABASE_DISK_FULL_MESSAGE, 507)
+_DATABASE_READ_ONLY = DatabaseProblem(DATABASE_READ_ONLY_CODE, DATABASE_READ_ONLY_MESSAGE, 503)
+_DATABASE_DAMAGED = DatabaseProblem(DATABASE_DAMAGED_CODE, DATABASE_DAMAGED_MESSAGE, 503)
 
 _SQLITE_FULL = getattr(sqlite3, "SQLITE_FULL", 13)
 _SQLITE_READONLY = getattr(sqlite3, "SQLITE_READONLY", 8)
@@ -408,15 +398,11 @@ def database_problem(error: BaseException) -> DatabaseProblem | None:
         return None
     # A plain file error speaks for itself, whatever was handled before it.
     chain = _error_chain(error) if isinstance(error, SQLAlchemyError) else [error]
-    if any(
-        isinstance(item, OSError) and item.errno == errno.ENOSPC for item in chain
-    ):
+    if any(isinstance(item, OSError) and item.errno == errno.ENOSPC for item in chain):
         return _DATABASE_DISK_FULL
     if not isinstance(error, SQLAlchemyError):
         return None
-    sqlite_error = next(
-        (item for item in chain if isinstance(item, sqlite3.Error)), None
-    )
+    sqlite_error = next((item for item in chain if isinstance(item, sqlite3.Error)), None)
     if sqlite_error is not None:
         code = getattr(sqlite_error, "sqlite_errorcode", None)
         base = code & 0xFF if isinstance(code, int) else None
@@ -427,11 +413,7 @@ def database_problem(error: BaseException) -> DatabaseProblem | None:
             or "disk is full" in message
         ):
             return _DATABASE_DISK_FULL
-        if (
-            base == _SQLITE_READONLY
-            or "readonly" in message
-            or "read-only" in message
-        ):
+        if base == _SQLITE_READONLY or "readonly" in message or "read-only" in message:
             return _DATABASE_READ_ONLY
         if (
             base in {_SQLITE_CORRUPT, _SQLITE_NOTADB}
@@ -618,7 +600,8 @@ class Database:
         connection = self.engine.connect() if busy_timeout_ms is not None else None
         session = (
             self._factory(bind=connection, join_transaction_mode="control_fully")
-            if connection is not None else self._factory()
+            if connection is not None
+            else self._factory()
         )
         try:
             if connection is None:
@@ -725,11 +708,7 @@ class Database:
                 return result
             except Exception as error:
                 remaining = deadline - time.monotonic()
-                if (
-                    not is_sqlite_busy(error)
-                    or attempt + 1 >= max_attempts
-                    or remaining <= 0
-                ):
+                if not is_sqlite_busy(error) or attempt + 1 >= max_attempts or remaining <= 0:
                     raise
                 delay = random.uniform(0.0, min(0.025 * 2**attempt, 0.2, remaining))
                 time.sleep(delay)

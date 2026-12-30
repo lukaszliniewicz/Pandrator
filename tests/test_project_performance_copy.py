@@ -43,8 +43,10 @@ def annotation(direction):
 
 
 def command(client, csrf, root, path, values, *, method="post", status=200):
-    return body(getattr(client, method)(root + path, json=values,
-        headers=headers(csrf, str(uuid4()))), status)
+    return body(
+        getattr(client, method)(root + path, json=values, headers=headers(csrf, str(uuid4()))),
+        status,
+    )
 
 
 @pytest.fixture
@@ -54,88 +56,205 @@ def performance(design):
     actor = actor_from_principal(current_browser_principal(replace(f.case, client=u.alice)))
     assert actor is not None
     with execution_actor_scope(actor):
-        speech = f.services.generation.create_plan(source["id"], source_revision_id=None,
-            settings={}, segments=[{"text": text, "language": "en"}
-                for text in ("The first line.", "The second line.", "The final line.")])
+        speech = f.services.generation.create_plan(
+            source["id"],
+            source_revision_id=None,
+            settings={},
+            segments=[
+                {"text": text, "language": "en"}
+                for text in ("The first line.", "The second line.", "The final line.")
+            ],
+        )
     with f.case.database.immediate_session() as unit:
-        segments = list(unit.scalars(select(m.GenerationSegment)
-            .where(m.GenerationSegment.plan_revision_id == speech["active_revision_id"])
-            .order_by(m.GenerationSegment.ordinal)))
-        segments[0].speech_plan_json = {"parent_revision_id": str(uuid4()),
-            "speech_xml": f'<segment id="{segments[0].id}">The first line.</segment>'}
+        segments = list(
+            unit.scalars(
+                select(m.GenerationSegment)
+                .where(m.GenerationSegment.plan_revision_id == speech["active_revision_id"])
+                .order_by(m.GenerationSegment.ordinal)
+            )
+        )
+        segments[0].speech_plan_json = {
+            "parent_revision_id": str(uuid4()),
+            "speech_xml": f'<segment id="{segments[0].id}">The first line.</segment>',
+        }
         ids = [segment.id for segment in segments]
     root = f"/api/v1/sessions/{source['id']}/performance-plans"
-    body(u.alice.put(f"/api/v1/sessions/{source['id']}/generation-controls",
-        json={"expected_revision": 0, "characters": [{"id": "fred", "display_name": "Fred"}]},
-        headers=headers(u.ah, "performance-copy-characters")))
+    body(
+        u.alice.put(
+            f"/api/v1/sessions/{source['id']}/generation-controls",
+            json={"expected_revision": 0, "characters": [{"id": "fred", "display_name": "Fred"}]},
+            headers=headers(u.ah, "performance-copy-characters"),
+        )
+    )
 
     def create(**options):
-        return command(u.alice, u.ah, root, "",
-            {"expected_plan_revision_id": speech["active_revision_id"], **options}, status=201)
+        return command(
+            u.alice,
+            u.ah,
+            root,
+            "",
+            {"expected_plan_revision_id": speech["active_revision_id"], **options},
+            status=201,
+        )
 
     adopted = create(annotation_format="xml", purpose="combined")
-    items = [{"segment_id": key, "speech_xml":
-        f'<segment id="{key}">' + (
-            '<ins>calm</ins><dialogue><speaker ref="fred">The first line.</speaker></dialogue>'
-            if index == 0 else ("The second line." if index == 1 else "The final line."))
-        + '</segment>', "locked": index == 0} for index, key in enumerate(ids)]
-    changed = command(u.alice, u.ah, root, "/" + adopted["id"],
-        {"expected_version": adopted["version"], "items": items}, method="patch")
-    command(u.alice, u.ah, root, "/" + adopted["id"] + "/adopt",
-        {"expected_version": changed["version"], "enable": True})
-    draft = create(mode="passive", annotation_format="pssml", batch_size=1,
-        model_name="private-analysis-model", instructions="private-analysis-instructions")
+    items = [
+        {
+            "segment_id": key,
+            "speech_xml": f'<segment id="{key}">'
+            + (
+                '<ins>calm</ins><dialogue><speaker ref="fred">The first line.</speaker></dialogue>'
+                if index == 0
+                else ("The second line." if index == 1 else "The final line.")
+            )
+            + "</segment>",
+            "locked": index == 0,
+        }
+        for index, key in enumerate(ids)
+    ]
+    changed = command(
+        u.alice,
+        u.ah,
+        root,
+        "/" + adopted["id"],
+        {"expected_version": adopted["version"], "items": items},
+        method="patch",
+    )
+    command(
+        u.alice,
+        u.ah,
+        root,
+        "/" + adopted["id"] + "/adopt",
+        {"expected_version": changed["version"], "enable": True},
+    )
+    draft = create(
+        mode="passive",
+        annotation_format="pssml",
+        batch_size=1,
+        model_name="private-analysis-model",
+        instructions="private-analysis-instructions",
+    )
     lease = command(u.alice, u.ah, root, "/" + draft["id"] + "/claim", {})
-    command(u.alice, u.ah, root, "/" + draft["id"] + "/batches/" + lease["batch_id"] + "/submit",
-        {"lease_token": lease["lease_token"], "items": [{"segment_id": ids[1],
-            "annotation": annotation("automatic direction")} ]})
+    command(
+        u.alice,
+        u.ah,
+        root,
+        "/" + draft["id"] + "/batches/" + lease["batch_id"] + "/submit",
+        {
+            "lease_token": lease["lease_token"],
+            "items": [{"segment_id": ids[1], "annotation": annotation("automatic direction")}],
+        },
+    )
     draft = body(u.alice.get(root + "/" + draft["id"]))
-    command(u.alice, u.ah, root, "/" + draft["id"],
-        {"expected_version": draft["version"], "items": [{"segment_id": ids[1],
-            "annotation": annotation("manual direction")} ]}, method="patch")
+    command(
+        u.alice,
+        u.ah,
+        root,
+        "/" + draft["id"],
+        {
+            "expected_version": draft["version"],
+            "items": [{"segment_id": ids[1], "annotation": annotation("manual direction")}],
+        },
+        method="patch",
+    )
     speakers = create(mode="manual", purpose="speakers", annotation_format="xml")
     with f.case.database.immediate_session() as unit:
-        completed = unit.scalar(select(m.PerformanceBatch).where(
-            m.PerformanceBatch.performance_plan_id == draft["id"],
-            m.PerformanceBatch.status == "completed"))
+        completed = unit.scalar(
+            select(m.PerformanceBatch).where(
+                m.PerformanceBatch.performance_plan_id == draft["id"],
+                m.PerformanceBatch.status == "completed",
+            )
+        )
         assert completed is not None
         completed.usage_json = {"private_usage": "private-analysis-usage"}
         unit.get_one(m.PerformancePlan, draft["id"]).job_id = "private-analysis-job"
-    return SimpleNamespace(f=f, u=u, source=source, speech=speech, ids=ids, root=root,
-        adopted=adopted, draft=draft, speakers=speakers)
+    return SimpleNamespace(
+        f=f,
+        u=u,
+        source=source,
+        speech=speech,
+        ids=ids,
+        root=root,
+        adopted=adopted,
+        draft=draft,
+        speakers=speakers,
+    )
 
 
 def test_registered_copy_member_edit_adopt_recopy_and_generation(performance, monkeypatch):
     p, f, u = performance, performance.f, performance.u
-    body(put(u.owner, u.oh, "services.tts", {"provider_configs": [{
-        "id": "audio_cpp", "enabled": True, "models": [MODEL], "default_model": MODEL,
-        "api_base": "https://speech.invalid", "connection_mode": "external",
-        "api_key": "synthetic-performance-copy-key", "credential_backend": "database",
-    }]}, revision=1, workspace=u.workspace_id))
+    body(
+        put(
+            u.owner,
+            u.oh,
+            "services.tts",
+            {
+                "provider_configs": [
+                    {
+                        "id": "audio_cpp",
+                        "enabled": True,
+                        "models": [MODEL],
+                        "default_model": MODEL,
+                        "api_base": "https://speech.invalid",
+                        "connection_mode": "external",
+                        "api_key": "synthetic-performance-copy-key",
+                        "credential_backend": "database",
+                    }
+                ]
+            },
+            revision=1,
+            workspace=u.workspace_id,
+        )
+    )
     snapshot = capture_source(f, p.source)
     assert snapshot.ready, snapshot.blockers
     frozen = json.loads(snapshot.state_json)["rows"]["performance_plans"]
     assert len(frozen) == 3
     assert all(row["version"] == 1 and row["job_id"] is None for row in frozen)
     assert all(row["settings_json"]["mode"] == "manual" for row in frozen)
-    assert all(marker not in snapshot.state_json for marker in (
-        "private-analysis-", "automatic direction", "performance_batches"))
+    assert all(
+        marker not in snapshot.state_json
+        for marker in ("private-analysis-", "automatic direction", "performance_batches")
+    )
     partial = next(row for row in frozen if row["id"] == p.draft["id"])
     assert set(partial["manual_annotations_json"]) == set(p.ids[:2])
-    assert partial["manual_annotations_json"][p.ids[1]]["delivery"]["instruction"] == "manual direction"
+    assert (
+        partial["manual_annotations_json"][p.ids[1]]["delivery"]["instruction"]
+        == "manual direction"
+    )
     with f.case.database.snapshot_session() as unit:
-        source_rows = deepcopy([dict(row) for row in unit.execute(select(m.PerformancePlan.__table__)
-            .where(m.PerformancePlan.session_id == p.source["id"])).mappings()])
+        source_rows = deepcopy(
+            [
+                dict(row)
+                for row in unit.execute(
+                    select(m.PerformancePlan.__table__).where(
+                        m.PerformancePlan.session_id == p.source["id"]
+                    )
+                ).mappings()
+            ]
+        )
     copied, _preview = _copy(f, p.source, u.alice, u.ah, u.workspace_id, "copy-performance-intent")
     target = copied["source_session_id"]
     with f.case.database.snapshot_session() as unit:
-        plans = list(unit.scalars(select(m.PerformancePlan).where(m.PerformancePlan.session_id == target)))
+        plans = list(
+            unit.scalars(select(m.PerformancePlan).where(m.PerformancePlan.session_id == target))
+        )
         assert len(plans) == 3
-        assert unit.scalar(select(func.count()).select_from(m.PerformanceBatch)
-            .where(m.PerformanceBatch.performance_plan_id.in_([row.id for row in plans]))) == 0
-        segments = list(unit.scalars(select(m.GenerationSegment)
-            .where(m.GenerationSegment.plan_revision_id == plans[0].plan_revision_id)
-            .order_by(m.GenerationSegment.ordinal)))
+        assert (
+            unit.scalar(
+                select(func.count())
+                .select_from(m.PerformanceBatch)
+                .where(m.PerformanceBatch.performance_plan_id.in_([row.id for row in plans]))
+            )
+            == 0
+        )
+        segments = list(
+            unit.scalars(
+                select(m.GenerationSegment)
+                .where(m.GenerationSegment.plan_revision_id == plans[0].plan_revision_id)
+                .order_by(m.GenerationSegment.ordinal)
+            )
+        )
         target_ids = [row.id for row in segments]
         draft = next(row for row in plans if row.settings_json["annotation_format"] == "pssml")
         draft_id, revision_id = draft.id, draft.plan_revision_id
@@ -144,32 +263,58 @@ def test_registered_copy_member_edit_adopt_recopy_and_generation(performance, mo
         assert p.ids[0] not in first_unit["speech_xml"]
         assert target_ids[0] in first_unit["speech_xml"]
         assert 'ref="fred"' in first_unit["speech_xml"]
-        assert not (
-            set(p.ids) & set(performance_entries.annotations(unit, draft))
-        )
+        assert not (set(p.ids) & set(performance_entries.annotations(unit, draft)))
     with f.case.database.immediate_session() as unit:
         unit.delete(unit.get_one(m.WorkspaceMembership, (u.workspace_id, u.alice_id)))
     base = f"/api/v1/sessions/{target}/performance-plans"
     assert u.alice.get(base).status_code == 404
     assert len(body(u.bob.get(base))["items"]) == 3
-    changed = command(u.bob, u.bh, base, "/" + draft_id,
-        {"expected_version": 1, "items": [{"segment_id": target_ids[1],
-            "annotation": annotation("member direction")} ]}, method="patch")
-    command(u.bob, u.bh, base, "/" + draft_id + "/adopt",
-        {"expected_version": changed["version"], "accept_unanalysed": True, "enable": True})
-    second, _ = _copy(f, {"project_id": copied["project_id"]}, u.bob, u.bh,
-        u.workspace_id, "recopy-performance-intent")
+    changed = command(
+        u.bob,
+        u.bh,
+        base,
+        "/" + draft_id,
+        {
+            "expected_version": 1,
+            "items": [{"segment_id": target_ids[1], "annotation": annotation("member direction")}],
+        },
+        method="patch",
+    )
+    command(
+        u.bob,
+        u.bh,
+        base,
+        "/" + draft_id + "/adopt",
+        {"expected_version": changed["version"], "accept_unanalysed": True, "enable": True},
+    )
+    second, _ = _copy(
+        f,
+        {"project_id": copied["project_id"]},
+        u.bob,
+        u.bh,
+        u.workspace_id,
+        "recopy-performance-intent",
+    )
     with f.case.database.snapshot_session() as unit:
         # The earlier adopted row is now historical, and the untouched speaker
         # draft has an old adopted baseline. Only the current adopted intent moves.
-        twice = list(unit.scalars(select(m.PerformancePlan)
-            .where(m.PerformancePlan.session_id == second["source_session_id"])))
+        twice = list(
+            unit.scalars(
+                select(m.PerformancePlan).where(
+                    m.PerformancePlan.session_id == second["source_session_id"]
+                )
+            )
+        )
         assert len(twice) == 1 and twice[0].status == "adopted"
         assert twice[0].base_signature == plan_signature(unit, twice[0].plan_revision_id)
         signature = plan_signature(unit, revision_id)
-    body(u.bob.post(f"/api/v1/sessions/{target}/generation-plan/review",
-        json={"revision_id": revision_id, "content_signature": signature},
-        headers=headers(u.bh, "review-performance-copy")))
+    body(
+        u.bob.post(
+            f"/api/v1/sessions/{target}/generation-plan/review",
+            json={"revision_id": revision_id, "content_signature": signature},
+            headers=headers(u.bh, "review-performance-copy"),
+        )
+    )
     calls = []
 
     def post(url, **options):
@@ -183,9 +328,17 @@ def test_registered_copy_member_edit_adopt_recopy_and_generation(performance, mo
 
     monkeypatch.setattr(requests, "post", post)
     monkeypatch.setattr(requests.Session, "post", lambda _session, url, **kw: post(url, **kw))
-    admission = body(u.bob.post(f"/api/v1/sessions/{target}/generation-admissions", json={},
-        headers=headers(u.bh, "generate-performance-copy")), 202)
-    worker = Worker(f.services.jobs, "performance-copy-worker", f.services.workflow_handlers.handlers())
+    admission = body(
+        u.bob.post(
+            f"/api/v1/sessions/{target}/generation-admissions",
+            json={},
+            headers=headers(u.bh, "generate-performance-copy"),
+        ),
+        202,
+    )
+    worker = Worker(
+        f.services.jobs, "performance-copy-worker", f.services.workflow_handlers.handlers()
+    )
     assert worker.run_once()
     accepted = f.services.jobs.get(admission["id"])
     assert accepted.status == "succeeded", accepted.error_message
@@ -197,30 +350,51 @@ def test_registered_copy_member_edit_adopt_recopy_and_generation(performance, mo
         run = unit.get_one(m.GenerationRun, accepted.result_json["generation_run_id"])
         chosen = run.settings_snapshot_json["performance_snapshot"]
         assert set(chosen["annotations"]) == set(target_ids)
-        assert chosen["annotations"][target_ids[1]]["annotation"]["delivery"]["instruction"] == "member direction"
-        assert source_rows == [dict(row) for row in unit.execute(select(m.PerformancePlan.__table__)
-            .where(m.PerformancePlan.session_id == p.source["id"])).mappings()]
-        audio = unit.scalar(select(m.AudioTake.artifact_id).where(m.AudioTake.generation_run_id == run.id))
+        assert (
+            chosen["annotations"][target_ids[1]]["annotation"]["delivery"]["instruction"]
+            == "member direction"
+        )
+        assert source_rows == [
+            dict(row)
+            for row in unit.execute(
+                select(m.PerformancePlan.__table__).where(
+                    m.PerformancePlan.session_id == p.source["id"]
+                )
+            ).mappings()
+        ]
+        audio = unit.scalar(
+            select(m.AudioTake.artifact_id).where(m.AudioTake.generation_run_id == run.id)
+        )
         assert audio is not None
     assert u.bob.get(f"/api/v1/artifacts/{audio}/content").status_code == 200
 
 
 @pytest.mark.parametrize("kind", ["leased", "limit"])
-def test_unavailable_current_performance_blocks_before_units_or_annotation_bodies(performance, kind):
+def test_unavailable_current_performance_blocks_before_units_or_annotation_bodies(
+    performance, kind
+):
     p, f = performance, performance.f
     with f.case.database.immediate_session() as unit:
         if kind == "leased":
-            batch = unit.scalar(select(m.PerformanceBatch).where(
-                m.PerformanceBatch.performance_plan_id == p.draft["id"],
-                m.PerformanceBatch.status == "pending"))
+            batch = unit.scalar(
+                select(m.PerformanceBatch).where(
+                    m.PerformanceBatch.performance_plan_id == p.draft["id"],
+                    m.PerformanceBatch.status == "pending",
+                )
+            )
             assert batch is not None
             batch.status, batch.lease_expires_at = "leased", m.utcnow() + timedelta(minutes=5)
     snapshot = capture_source(f, p.source) if kind == "limit" else None
-    rows = json.loads(snapshot.state_json)["rows"] if snapshot else {
-        "sessions": [{"id": p.source["id"]}],
-        "generation_plans": [{"session_id": p.source["id"],
-            "active_revision_id": p.speech["active_revision_id"]}],
-    }
+    rows = (
+        json.loads(snapshot.state_json)["rows"]
+        if snapshot
+        else {
+            "sessions": [{"id": p.source["id"]}],
+            "generation_plans": [
+                {"session_id": p.source["id"], "active_revision_id": p.speech["active_revision_id"]}
+            ],
+        }
+    )
     statements = []
 
     def observe(_c, _cu, sql, _p, _ctx, _many):
@@ -240,8 +414,9 @@ def test_unavailable_current_performance_blocks_before_units_or_annotation_bodie
         event.remove(f.case.database.engine, "before_cursor_execute", observe)
     # The plan row's settings and how many units it holds are read; a unit or
     # a record body is not.
-    assert not any("performance_entries.spoken_text" in sql
-        or "annotation_json" in sql for sql in statements)
+    assert not any(
+        "performance_entries.spoken_text" in sql or "annotation_json" in sql for sql in statements
+    )
 
 
 def edit_in_place(p, index, text):
@@ -267,8 +442,9 @@ def test_signature_only_change_is_captured_with_every_entry(performance):
     assert snapshot.ready, snapshot.blockers
     (row,) = adopted_rows(snapshot)
     rows = json.loads(snapshot.state_json)["rows"]
-    current = speech_plan_signature(rows["generation_segments"],
-        references=segment_copy_references(rows))
+    current = speech_plan_signature(
+        rows["generation_segments"], references=segment_copy_references(rows)
+    )
     assert [unit["id"] for unit in row["units_json"]] == p.ids
     assert set(row["manual_annotations_json"]) == set(p.ids)
     assert row["base_signature"] == current
@@ -292,11 +468,7 @@ def test_a_current_plan_with_units_from_before_structure_fields_keeps_every_entr
             unit,
             plan,
             [
-                {
-                    key: value
-                    for key, value in item.items()
-                    if key not in STRUCTURE_FIELDS
-                }
+                {key: value for key, value in item.items() if key not in STRUCTURE_FIELDS}
                 for item in units.values()
             ],
         )
@@ -332,11 +504,18 @@ def entries_by_ordinal(f, session_id, revision_id, ids):
     snapshot: dict = {}
     with f.case.database.snapshot_session() as unit:
         freeze_performance_snapshot(unit, revision_id, snapshot)
-        ordinals = dict(unit.execute(select(m.GenerationSegment.id, m.GenerationSegment.ordinal)
-            .where(m.GenerationSegment.plan_revision_id == revision_id)).all())
+        ordinals = dict(
+            unit.execute(
+                select(m.GenerationSegment.id, m.GenerationSegment.ordinal).where(
+                    m.GenerationSegment.plan_revision_id == revision_id
+                )
+            ).all()
+        )
     frozen = snapshot["performance_snapshot"]
-    return {ordinals[key]: json.loads(json.dumps(entry).replace(key, "<id>"))
-        for key, entry in frozen["annotations"].items()}, frozen.get("review_segment_ids", [])
+    return {
+        ordinals[key]: json.loads(json.dumps(entry).replace(key, "<id>"))
+        for key, entry in frozen["annotations"].items()
+    }, frozen.get("review_segment_ids", [])
 
 
 def test_copy_keeps_an_adopted_plan_with_a_fitted_and_a_review_segment(performance):
@@ -350,7 +529,8 @@ def test_copy_keeps_an_adopted_plan_with_a_fitted_and_a_review_segment(performan
     assert source_plan["stale"] is True and source_plan["review_segment_count"] == 1
     assert [item["id"] for item in source_plan["review_segments"]] == [p.ids[0]]
     source_entries, source_review = entries_by_ordinal(
-        f, p.source["id"], p.speech["active_revision_id"], p.ids)
+        f, p.source["id"], p.speech["active_revision_id"], p.ids
+    )
     assert source_review == [p.ids[0]] and set(source_entries) == {1, 2}
 
     snapshot = capture_source(f, p.source)
@@ -359,25 +539,29 @@ def test_copy_keeps_an_adopted_plan_with_a_fitted_and_a_review_segment(performan
     assert [unit["id"] for unit in frozen["units_json"]] == p.ids[1:]
     assert set(frozen["manual_annotations_json"]) == set(p.ids[1:])
     assert len(json.loads(snapshot.state_json)["rows"]["performance_plans"]) == 1
-    for old in ("The first line.", "The second line.", "fred\">The first"):
+    for old in ("The first line.", "The second line.", 'fred">The first'):
         assert old not in snapshot.state_json, old
 
     copied, _preview = _copy(f, p.source, u.alice, u.ah, u.workspace_id, "copy-judged-performance")
     target = copied["source_session_id"]
     with f.case.database.snapshot_session() as unit:
-        plans = list(unit.scalars(select(m.PerformancePlan)
-            .where(m.PerformancePlan.session_id == target)))
+        plans = list(
+            unit.scalars(select(m.PerformancePlan).where(m.PerformancePlan.session_id == target))
+        )
         assert [plan.status for plan in plans] == ["adopted"]
         plan, revision_id = plans[0], plans[0].plan_revision_id
-        target_ids = [row.id for row in unit.scalars(select(m.GenerationSegment)
-            .where(m.GenerationSegment.plan_revision_id == revision_id)
-            .order_by(m.GenerationSegment.ordinal))]
+        target_ids = [
+            row.id
+            for row in unit.scalars(
+                select(m.GenerationSegment)
+                .where(m.GenerationSegment.plan_revision_id == revision_id)
+                .order_by(m.GenerationSegment.ordinal)
+            )
+        ]
         signature = plan_signature(unit, revision_id)
         plan_id = plan.id
         assert plan.base_signature != signature
-        assert [
-            entry["id"] for entry in performance_entries.units(unit, plan)
-        ] == target_ids[1:]
+        assert [entry["id"] for entry in performance_entries.units(unit, plan)] == target_ids[1:]
     read = body(u.alice.get(f"/api/v1/sessions/{target}/performance-plans/{plan_id}"))
     assert read["status"] == "adopted" and read["stale"] is True
     assert read["review_segment_count"] == 1 and read["changed_segment_count"] == 1
@@ -410,9 +594,20 @@ def edit_segment(f, client, segment_id, text):
 
 
 def plan_copy(client, csrf, session_id, revision_id, source_id):
-    return command(client, csrf, f"/api/v1/sessions/{session_id}/performance-plans", "", {
-        "expected_plan_revision_id": revision_id, "mode": "manual", "purpose": "combined",
-        "annotation_format": "xml", "copy_from_id": source_id}, status=201)
+    return command(
+        client,
+        csrf,
+        f"/api/v1/sessions/{session_id}/performance-plans",
+        "",
+        {
+            "expected_plan_revision_id": revision_id,
+            "mode": "manual",
+            "purpose": "combined",
+            "annotation_format": "xml",
+            "copy_from_id": source_id,
+        },
+        status=201,
+    )
 
 
 def write_text_without_following_the_plan(f, segment_id, text):
@@ -434,17 +629,20 @@ def test_a_speaker_plan_copy_in_the_copied_project_sees_a_fitted_block_as_unchan
     copied, _preview = _copy(f, p.source, u.alice, u.ah, u.workspace_id, "copy-fitted-only")
     target = copied["source_session_id"]
     with f.case.database.snapshot_session() as unit:
-        (plan,) = unit.scalars(select(m.PerformancePlan)
-            .where(m.PerformancePlan.session_id == target))
+        (plan,) = unit.scalars(
+            select(m.PerformancePlan).where(m.PerformancePlan.session_id == target)
+        )
         revision_id, plan_id = plan.plan_revision_id, plan.id
         assert plan.base_signature == plan_signature(unit, revision_id)
-        assert all(
-            "source_hash" not in item
-            for item in performance_entries.units(unit, plan)
-        )
-        target_ids = [row.id for row in unit.scalars(select(m.GenerationSegment)
-            .where(m.GenerationSegment.plan_revision_id == revision_id)
-            .order_by(m.GenerationSegment.ordinal))]
+        assert all("source_hash" not in item for item in performance_entries.units(unit, plan))
+        target_ids = [
+            row.id
+            for row in unit.scalars(
+                select(m.GenerationSegment)
+                .where(m.GenerationSegment.plan_revision_id == revision_id)
+                .order_by(m.GenerationSegment.ordinal)
+            )
+        ]
     read = body(u.alice.get(f"/api/v1/sessions/{target}/performance-plans/{plan_id}"))
     assert read["stale"] is False and read["changed_segment_count"] == 0
     source_read = body(u.alice.get(p.root + "/" + p.adopted["id"]))
@@ -452,8 +650,9 @@ def test_a_speaker_plan_copy_in_the_copied_project_sees_a_fitted_block_as_unchan
 
     # A speaker plan copy in the source still sees the edit: the edited block
     # and its unlocked neighbour are left to review; the locked one is kept.
-    source_copy = plan_copy(u.alice, u.ah, p.source["id"], p.speech["active_revision_id"],
-        p.adopted["id"])
+    source_copy = plan_copy(
+        u.alice, u.ah, p.source["id"], p.speech["active_revision_id"], p.adopted["id"]
+    )
     assert (source_copy["copied_count"], source_copy["skipped_count"]) == (1, 2)
     # In the copied project the fitted block counts as unchanged, so every
     # entry is kept, its neighbours' included.
@@ -463,8 +662,9 @@ def test_a_speaker_plan_copy_in_the_copied_project_sees_a_fitted_block_as_unchan
     # After an edit in the copied project, the copied units (no block hash) are
     # compared field by field: the unchanged locked block keeps its entry.
     write_text_without_following_the_plan(f, target_ids[2], "The final, closing line.")
-    assert body(u.alice.get(f"/api/v1/sessions/{target}/performance-plans/{plan_id}"))[
-        "stale"] is True
+    assert (
+        body(u.alice.get(f"/api/v1/sessions/{target}/performance-plans/{plan_id}"))["stale"] is True
+    )
     edited_copy = plan_copy(u.alice, u.ah, target, revision_id, plan_id)
     assert (edited_copy["copied_count"], edited_copy["skipped_count"]) == (1, 2)
     with f.case.database.snapshot_session() as unit:
@@ -485,17 +685,20 @@ def test_copy_after_a_restore_of_a_stale_plan_judges_the_restored_blocks(perform
     actor = actor_from_principal(current_browser_principal(replace(f.case, client=u.alice)))
     assert actor is not None
     with execution_actor_scope(actor):
-        restored = f.services.generation.revise_topology(p.source["id"],
+        restored = f.services.generation.revise_topology(
+            p.source["id"],
             p.speech["active_revision_id"],
-            {"action": "restore", "target_revision_id": p.speech["active_revision_id"]})
+            {"action": "restore", "target_revision_id": p.speech["active_revision_id"]},
+        )
     carried_id, revision = restored["carried_performance_plan_id"], restored["plan_revision_id"]
     restored_ids = restored["segment_ids"]
     carried = body(u.alice.get(p.root + "/" + carried_id))
     assert carried["status"] == "adopted" and carried["stale"] is True
     assert carried["carried_from_id"] == p.adopted["id"]
     assert [item["id"] for item in carried["review_segments"]] == [restored_ids[0]]
-    restored_entries, restored_review = entries_by_ordinal(f, p.source["id"], revision,
-        restored_ids)
+    restored_entries, restored_review = entries_by_ordinal(
+        f, p.source["id"], revision, restored_ids
+    )
     assert restored_review == [restored_ids[0]] and set(restored_entries) == {1, 2}
 
     snapshot = capture_source(f, p.source)
@@ -504,24 +707,33 @@ def test_copy_after_a_restore_of_a_stale_plan_judges_the_restored_blocks(perform
     assert frozen["id"] == carried_id
     assert [unit["id"] for unit in frozen["units_json"]] == restored_ids[1:]
     assert "source_hash" not in json.dumps(frozen)
-    for old in ("The first line.", "The second line.", "fred\">The first"):
+    for old in ("The first line.", "The second line.", 'fred">The first'):
         assert old not in snapshot.state_json, old
 
-    copied, _preview = _copy(f, p.source, u.alice, u.ah, u.workspace_id, "copy-restored-performance")
+    copied, _preview = _copy(
+        f, p.source, u.alice, u.ah, u.workspace_id, "copy-restored-performance"
+    )
     target = copied["source_session_id"]
     with f.case.database.snapshot_session() as unit:
-        (plan,) = unit.scalars(select(m.PerformancePlan)
-            .where(m.PerformancePlan.session_id == target))
+        (plan,) = unit.scalars(
+            select(m.PerformancePlan).where(m.PerformancePlan.session_id == target)
+        )
         assert plan.status == "adopted"
         target_revision = plan.plan_revision_id
-        target_ids = [row.id for row in unit.scalars(select(m.GenerationSegment)
-            .where(m.GenerationSegment.plan_revision_id == target_revision)
-            .order_by(m.GenerationSegment.ordinal))]
+        target_ids = [
+            row.id
+            for row in unit.scalars(
+                select(m.GenerationSegment)
+                .where(m.GenerationSegment.plan_revision_id == target_revision)
+                .order_by(m.GenerationSegment.ordinal)
+            )
+        ]
         plan_id = plan.id
     read = body(u.alice.get(f"/api/v1/sessions/{target}/performance-plans/{plan_id}"))
     assert read["status"] == "adopted" and read["stale"] is True
     assert [item["ordinal"] for item in read["review_segments"]] == [
-        item["ordinal"] for item in carried["review_segments"]]
+        item["ordinal"] for item in carried["review_segments"]
+    ]
     assert [item["id"] for item in read["review_segments"]] == [target_ids[0]]
     entries, review = entries_by_ordinal(f, target, target_revision, target_ids)
     assert review == [target_ids[0]]
@@ -540,9 +752,19 @@ def test_a_new_draft_on_a_judged_adopted_plan_keeps_its_baseline_in_the_copy(per
     edit_in_place(p, 1, "The second, better line.")
     edit_in_place(p, 0, "The first line!")
     # The review asks for a new speaker plan: a draft on the same revision.
-    review = command(u.alice, u.ah, p.root, "", {
-        "expected_plan_revision_id": p.speech["active_revision_id"], "mode": "manual",
-        "purpose": "speakers", "annotation_format": "xml"}, status=201)
+    review = command(
+        u.alice,
+        u.ah,
+        p.root,
+        "",
+        {
+            "expected_plan_revision_id": p.speech["active_revision_id"],
+            "mode": "manual",
+            "purpose": "speakers",
+            "annotation_format": "xml",
+        },
+        status=201,
+    )
     assert review["settings"]["base_adopted_plan_id"] == p.adopted["id"]
 
     snapshot = capture_source(f, p.source)
@@ -553,8 +775,12 @@ def test_a_new_draft_on_a_judged_adopted_plan_keeps_its_baseline_in_the_copy(per
     copied, _preview = _copy(f, p.source, u.alice, u.ah, u.workspace_id, "copy-judged-draft")
     target = copied["source_session_id"]
     with f.case.database.snapshot_session() as unit:
-        plans = {plan.status: plan for plan in unit.scalars(select(m.PerformancePlan)
-            .where(m.PerformancePlan.session_id == target))}
+        plans = {
+            plan.status: plan
+            for plan in unit.scalars(
+                select(m.PerformancePlan).where(m.PerformancePlan.session_id == target)
+            )
+        }
         assert set(plans) == {"adopted", "draft"}
         draft = plans["draft"]
         assert draft.settings_json["base_adopted_plan_id"] == plans["adopted"].id
@@ -573,18 +799,27 @@ def test_an_adopted_plan_on_a_fully_removed_revision_is_copied_without_units(per
     (row,) = adopted_rows(snapshot)
     assert row["units_json"] == [] and row["manual_annotations_json"] == {}
     assert len(json.loads(snapshot.state_json)["rows"]["performance_plans"]) == 1
-    copied, _preview = _copy(f, p.source, p.u.alice, p.u.ah, p.u.workspace_id,
-        "copy-removed-performance")
+    copied, _preview = _copy(
+        f, p.source, p.u.alice, p.u.ah, p.u.workspace_id, "copy-removed-performance"
+    )
     with f.case.database.snapshot_session() as unit:
-        (plan,) = unit.scalars(select(m.PerformancePlan)
-            .where(m.PerformancePlan.session_id == copied["source_session_id"]))
+        (plan,) = unit.scalars(
+            select(m.PerformancePlan).where(
+                m.PerformancePlan.session_id == copied["source_session_id"]
+            )
+        )
         assert plan.status == "adopted"
         assert performance_entries.units(unit, plan) == []
 
 
 def adopt(p, plan):
-    command(p.u.alice, p.u.ah, p.root, "/" + plan["id"] + "/adopt",
-        {"expected_version": plan["version"], "enable": True})
+    command(
+        p.u.alice,
+        p.u.ah,
+        p.root,
+        "/" + plan["id"] + "/adopt",
+        {"expected_version": plan["version"], "enable": True},
+    )
 
 
 @pytest.mark.parametrize("mode", ["manual", "passive"])
@@ -594,24 +829,55 @@ def test_a_pssml_plan_seeded_from_another_plan_is_copied(performance, mode):
     p, f, u = performance, performance.f, performance.u
     with f.case.database.immediate_session() as unit:
         # A pSSML plan may not take the place of one that says who speaks.
-        for plan in unit.scalars(select(m.PerformancePlan)
-                .where(m.PerformancePlan.status == "adopted")):
+        for plan in unit.scalars(
+            select(m.PerformancePlan).where(m.PerformancePlan.status == "adopted")
+        ):
             plan.status = "superseded"
-    source = command(u.alice, u.ah, p.root, "", {
-        "expected_plan_revision_id": p.speech["active_revision_id"], "mode": "manual",
-        "annotation_format": "pssml"}, status=201)
-    source = command(u.alice, u.ah, p.root, "/" + source["id"], {
-        "expected_version": source["version"], "items": [
-            {"segment_id": key, "annotation": {**annotation(f"direction {index}"),
-                "locked": True}} for index, key in enumerate(p.ids)]}, method="patch")
+    source = command(
+        u.alice,
+        u.ah,
+        p.root,
+        "",
+        {
+            "expected_plan_revision_id": p.speech["active_revision_id"],
+            "mode": "manual",
+            "annotation_format": "pssml",
+        },
+        status=201,
+    )
+    source = command(
+        u.alice,
+        u.ah,
+        p.root,
+        "/" + source["id"],
+        {
+            "expected_version": source["version"],
+            "items": [
+                {
+                    "segment_id": key,
+                    "annotation": {**annotation(f"direction {index}"), "locked": True},
+                }
+                for index, key in enumerate(p.ids)
+            ],
+        },
+        method="patch",
+    )
     adopt(p, source)
-    seeded = command(u.alice, u.ah, p.root, "", {
-        "expected_plan_revision_id": p.speech["active_revision_id"], "mode": mode,
-        "annotation_format": "pssml", "copy_from_id": source["id"]}, status=201)
+    seeded = command(
+        u.alice,
+        u.ah,
+        p.root,
+        "",
+        {
+            "expected_plan_revision_id": p.speech["active_revision_id"],
+            "mode": mode,
+            "annotation_format": "pssml",
+            "copy_from_id": source["id"],
+        },
+        status=201,
+    )
     with f.case.database.snapshot_session() as unit:
-        units = performance_entries.units(
-            unit, unit.get_one(m.PerformancePlan, seeded["id"])
-        )
+        units = performance_entries.units(unit, unit.get_one(m.PerformancePlan, seeded["id"]))
     assert [item.get("legacy_annotation") for item in units] == [True] * 3
     adopt(p, body(u.alice.get(p.root + "/" + seeded["id"])))
 
@@ -622,22 +888,29 @@ def test_a_pssml_plan_seeded_from_another_plan_is_copied(performance, mode):
     assert all("legacy_annotation" not in item for item in frozen["units_json"])
     copied, _preview = _copy(f, p.source, u.alice, u.ah, u.workspace_id, f"copy-pssml-{mode}")
     with f.case.database.snapshot_session() as unit:
-        (plan,) = unit.scalars(select(m.PerformancePlan)
-            .where(m.PerformancePlan.session_id == copied["source_session_id"]))
+        (plan,) = unit.scalars(
+            select(m.PerformancePlan).where(
+                m.PerformancePlan.session_id == copied["source_session_id"]
+            )
+        )
         assert plan.status == "adopted"
         assert plan.base_signature == plan_signature(unit, plan.plan_revision_id)
-        assert [record["delivery"]["instruction"] for record in
-            performance_entries.annotations(unit, plan).values()] == [
-                f"direction {index}" for index in range(3)]
+        assert [
+            record["delivery"]["instruction"]
+            for record in performance_entries.annotations(unit, plan).values()
+        ] == [f"direction {index}" for index in range(3)]
 
 
 def test_stale_draft_and_historical_body_are_not_loaded_or_copied(performance):
     p, f = performance, performance.f
     with f.case.database.immediate_session() as unit:
         for status, signature in (("draft", "stale"), ("superseded", "historical")):
-            plan = m.PerformancePlan(session_id=p.source["id"],
-                plan_revision_id=p.speech["active_revision_id"], base_signature=signature,
-                status=status)
+            plan = m.PerformancePlan(
+                session_id=p.source["id"],
+                plan_revision_id=p.speech["active_revision_id"],
+                base_signature=signature,
+                status=status,
+            )
             unit.add(plan)
             unit.flush()
             performance_entries.write_plan(
@@ -662,20 +935,30 @@ def test_absent_performance_has_one_header_and_zero_bodies(design):
     event.listen(f.case.database.engine, "before_cursor_execute", observe)
     try:
         with f.case.database.snapshot_session() as unit:
-            assert capture_current_performance(unit, rows={"sessions": [source]}, max_rows=0) == ([], 0)
+            assert capture_current_performance(unit, rows={"sessions": [source]}, max_rows=0) == (
+                [],
+                0,
+            )
     finally:
         event.remove(f.case.database.engine, "before_cursor_execute", observe)
     reads = [sql for sql in statements if sql.lstrip().upper().startswith("SELECT")]
     assert len(reads) == 1
     assert not any(key in reads[0] for key in ("units_json", "annotations_json", "settings_json"))
-    assert not any(sql.lstrip().upper().startswith(("INSERT", "UPDATE", "DELETE"))
-        for sql in statements)
+    assert not any(
+        sql.lstrip().upper().startswith(("INSERT", "UPDATE", "DELETE")) for sql in statements
+    )
 
 
 def test_older_snapshot_version_is_refused_with_preview_refresh():
-    state = {"schema_version": 14, "binding_fields": {}, "unsupported_counts": {},
-        "destination_connections": [], "rows": {family: [] for family in copy_publication._FIELDS
-            if family != "performance_plans"}}
+    state = {
+        "schema_version": 14,
+        "binding_fields": {},
+        "unsupported_counts": {},
+        "destination_connections": [],
+        "rows": {
+            family: [] for family in copy_publication._FIELDS if family != "performance_plans"
+        },
+    }
     with pytest.raises(ProjectCopyError) as failure:
         copy_publication._decode(snapshot_for(state))
     assert failure.value.code == "copy_preview_stale"

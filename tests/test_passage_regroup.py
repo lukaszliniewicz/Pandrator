@@ -175,12 +175,8 @@ def test_zero_percent_means_exact_fit_and_eight_passages_cap_at_three():
 @pytest.mark.parametrize("speaker", ["", "SPEAKER_00"])
 def test_regroup_never_crosses_turns_for_unnamed_or_same_speaker(speaker):
     rows = [
-        passage(
-            "a", 0, 0, 3000, 3000, speaker=speaker, turn_id="turn-a", source_refs=[1]
-        ),
-        passage(
-            "b", 1, 3200, 6200, 3000, speaker=speaker, turn_id="turn-b", source_refs=[2]
-        ),
+        passage("a", 0, 0, 3000, 3000, speaker=speaker, turn_id="turn-a", source_refs=[1]),
+        passage("b", 1, 3200, 6200, 3000, speaker=speaker, turn_id="turn-b", source_refs=[2]),
     ]
 
     selection = select_regroup_candidates(rows, max_chars=300)
@@ -190,9 +186,7 @@ def test_regroup_never_crosses_turns_for_unnamed_or_same_speaker(speaker):
 
 
 def test_sparse_validation_ignores_unknown_keys():
-    validate_regroup_settings(
-        {"speech_block_regroup_max_gap_ms": 100, "some_future_key": "x"}
-    )
+    validate_regroup_settings({"speech_block_regroup_max_gap_ms": 100, "some_future_key": "x"})
     validate_regroup_settings({})
 
 
@@ -423,9 +417,7 @@ def test_second_pass_never_combines_repair_and_regroup():
         ),
     ],
 )
-def test_second_pass_stays_idle_outside_first_pass_voiceover(
-    snapshot, operation, selected, kind
-):
+def test_second_pass_stays_idle_outside_first_pass_voiceover(snapshot, operation, selected, kind):
     assert (
         _voiceover_second_pass(
             snapshot,
@@ -523,13 +515,9 @@ First natural clause, followed by more words, which need another chunk.
 
 
 def test_legacy_mode_keeps_packing_as_selectable_old_behavior():
-    blocks = create_speech_blocks(
-        SRT_TWO_THOUGHTS, target_language="en", generation_mode="legacy"
-    )
+    blocks = create_speech_blocks(SRT_TWO_THOUGHTS, target_language="en", generation_mode="legacy")
     assert len(blocks) == 1
-    assert blocks[0]["text"] == (
-        "The first complete thought. The second complete thought."
-    )
+    assert blocks[0]["text"] == ("The first complete thought. The second complete thought.")
     assert "nearby_complete_utterances_packed" in [
         event["reason_code"] for event in blocks[0]["provenance"]["formation_events"]
     ]
@@ -591,21 +579,15 @@ def test_speech_blocks_are_passages_unless_asked_otherwise():
         "The first complete thought.",
         "The second complete thought.",
     ]
-    assert (
-        create_speech_blocks(SRT_TWO_THOUGHTS, generation_mode="passage")
-        == default_blocks
-    )
+    assert create_speech_blocks(SRT_TWO_THOUGHTS, generation_mode="passage") == default_blocks
 
 
 def test_the_older_way_packs_complete_thoughts():
     legacy_blocks = create_speech_blocks(SRT_TWO_THOUGHTS, generation_mode="legacy")
     assert len(legacy_blocks) == 1
-    assert legacy_blocks[0]["text"] == (
-        "The first complete thought. The second complete thought."
-    )
+    assert legacy_blocks[0]["text"] == ("The first complete thought. The second complete thought.")
     assert "nearby_complete_utterances_packed" in [
-        event["reason_code"]
-        for event in legacy_blocks[0]["provenance"]["formation_events"]
+        event["reason_code"] for event in legacy_blocks[0]["provenance"]["formation_events"]
     ]
 
 
@@ -639,9 +621,7 @@ def test_candidate_crossing_rendered_cut_rejected_despite_contiguous_refs():
     left = passage("a", 0, 3000, 6000, 3000, source_refs=(1,))
     right = passage("b", 1, 6000, 9000, 3000, source_refs=(2,))
     assert left.boundary_after_cut is False
-    selection = select_regroup_candidates(
-        [left, right], max_chars=300, source_cut_positions=cuts
-    )
+    selection = select_regroup_candidates([left, right], max_chars=300, source_cut_positions=cuts)
     assert selection.groups == []
     assert {"key": "b", "reason": "source_cut_inside_group"} in selection.rejected
 
@@ -674,21 +654,15 @@ def test_adjacent_contiguous_ranges_produce_no_false_cut():
 
     cuts = output_cut_positions_ms([(0, 5000), (5000, 10000)])
     assert cuts == []
-    selection = select_regroup_candidates(
-        trio(), max_chars=300, source_cut_positions=cuts
-    )
+    selection = select_regroup_candidates(trio(), max_chars=300, source_cut_positions=cuts)
     assert selection.groups == [("a", "b", "c")]
 
 
 def test_known_edited_missing_mapping_skips_conservatively():
-    selection = select_regroup_candidates(
-        trio(), max_chars=300, edited_cuts_unknown=True
-    )
+    selection = select_regroup_candidates(trio(), max_chars=300, edited_cuts_unknown=True)
     assert selection.groups == []
     assert len(selection.rejected) == 3
-    assert {
-        entry["reason"] for entry in selection.rejected
-    } == {"edited_source_cuts_unknown"}
+    assert {entry["reason"] for entry in selection.rejected} == {"edited_source_cuts_unknown"}
 
 
 # --- candidate selection ---------------------------------------------------
@@ -738,9 +712,7 @@ def test_gap_boundary_is_gap_inclusive():
         note["key"] == "c" and note["reason"] == "boundary_shift_too_large"
         for note in selection.rejected
     )
-    assert select_regroup_candidates(trio(gap=200), max_chars=300).groups == [
-        ("a", "b", "c")
-    ]
+    assert select_regroup_candidates(trio(gap=200), max_chars=300).groups == [("a", "b", "c")]
 
 
 def test_overlapping_windows_are_never_eligible():
@@ -748,9 +720,7 @@ def test_overlapping_windows_are_never_eligible():
     rows[1] = passage("b", 1, 2900, 5900, 3000)
     selection = select_regroup_candidates(rows, max_chars=300)
     assert selection.groups == []
-    assert any(
-        note["reason"] == "source_windows_overlap" for note in selection.rejected
-    )
+    assert any(note["reason"] == "source_windows_overlap" for note in selection.rejected)
 
 
 def test_duration_tolerance_is_symmetric_and_capped():
@@ -811,10 +781,7 @@ def test_delivery_identity_mismatch_blocks_candidates(field):
     )
     selection = select_regroup_candidates(rows, max_chars=300)
     assert selection.groups == []
-    assert any(
-        note["reason"] == "speaker_voice_language_mismatch"
-        for note in selection.rejected
-    )
+    assert any(note["reason"] == "speaker_voice_language_mismatch" for note in selection.rejected)
 
 
 @pytest.mark.parametrize(
@@ -825,9 +792,7 @@ def test_uncertain_shared_timing_is_not_independently_timed(flag):
     rows = trio(risk_flags=[flag])
     selection = select_regroup_candidates(rows, max_chars=300)
     assert selection.groups == []
-    assert any(
-        note["reason"] == "uncertain_shared_timing" for note in selection.rejected
-    )
+    assert any(note["reason"] == "uncertain_shared_timing" for note in selection.rejected)
 
 
 def test_user_locks_and_cut_boundaries_are_preserved():
@@ -936,21 +901,15 @@ def test_tight_boundary_shift_has_no_cancellation_hiding():
     rows = trio(duration=3300)
     # Boundary one: 3300 - 3200 = +100 (accepted at the limit).
     # Boundary two: 6600 - 6400 = +200 (rejected).
-    selection = select_regroup_candidates(
-        rows, max_chars=300, max_boundary_shift_ms=100
-    )
+    selection = select_regroup_candidates(rows, max_chars=300, max_boundary_shift_ms=100)
     assert selection.groups == [("a", "b")]
-    assert any(
-        note["reason"] == "boundary_shift_too_large" for note in selection.rejected
-    )
+    assert any(note["reason"] == "boundary_shift_too_large" for note in selection.rejected)
 
 
 def test_mismatch_allowance_edges():
     assert mismatch_allowance_ms(0, max_mismatch_ms=500, max_mismatch_percent=15) == 0
     assert mismatch_allowance_ms(-5, max_mismatch_ms=500, max_mismatch_percent=15) == 0
-    assert (
-        mismatch_allowance_ms(2000, max_mismatch_ms=500, max_mismatch_percent=15) == 300
-    )
+    assert mismatch_allowance_ms(2000, max_mismatch_ms=500, max_mismatch_percent=15) == 300
 
 
 def test_regenerated_group_fit_is_symmetric():

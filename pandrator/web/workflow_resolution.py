@@ -128,9 +128,7 @@ def stage_settings_from_snapshot(
     if not isinstance(resolved_snapshot, dict):
         raise ValueError("A resolved settings snapshot is required.")
     provider_overrides = sorted(
-        section
-        for section in _PROVIDER_RESOLVED_SECTIONS
-        if structured_override.get(section)
+        section for section in _PROVIDER_RESOLVED_SECTIONS if structured_override.get(section)
     )
     if provider_overrides:
         raise ValueError(
@@ -266,22 +264,16 @@ def resolve_workflow_stage_in_session(
     # The server owns this immutable snapshot. Never accept a caller-supplied
     # contract and accidentally make it authoritative.
     run_values.pop("export_contract", None)
-    requested_source_artifact_id = str(
-        run_values.pop("source_artifact_id", "") or ""
-    )
+    requested_source_artifact_id = str(run_values.pop("source_artifact_id", "") or "")
     explicit_requested_source = bool(requested_source_artifact_id)
     provided_stage_settings = run_values.pop("stage_settings", {})
     if isinstance(provided_stage_settings, dict):
         provided_stage_settings = stage_settings_from_input(provided_stage_settings)
     reuse_stages = [
-        str(value)
-        for value in (run_values.pop("reuse_stages", []) or [])
-        if str(value)
+        str(value) for value in (run_values.pop("reuse_stages", []) or []) if str(value)
     ]
     rerun_stages = [
-        str(value)
-        for value in (run_values.pop("rerun_stages", []) or [])
-        if str(value)
+        str(value) for value in (run_values.pop("rerun_stages", []) or []) if str(value)
     ]
     structured_override = {
         section: dict(run_values.get(section) or {})
@@ -298,9 +290,7 @@ def resolve_workflow_stage_in_session(
             resolved_snapshot, requested_sections, structured_override
         )
     else:
-        resolved, settings_hash = WorkspaceSettingsService(
-            database
-        ).resolve_in_session(
+        resolved, settings_hash = WorkspaceSettingsService(database).resolve_in_session(
             session,
             session_id,
             requested_sections,
@@ -312,16 +302,10 @@ def resolve_workflow_stage_in_session(
             continue
         flattened.update(adapt_runtime_settings(section, resolved.get(section, {})))
     if stage_key == "translate" and not requested_source_artifact_id:
-        requested_source_artifact_id = str(
-            flattened.get("source_artifact_id") or ""
-        )
+        requested_source_artifact_id = str(flattened.get("source_artifact_id") or "")
     # Existing stage dialogs submit flat values.  Preserve that contract
     # while accepting the newer section-shaped override form as well.
-    flat_values = {
-        key: value
-        for key, value in run_values.items()
-        if key not in requested_sections
-    }
+    flat_values = {key: value for key, value in run_values.items() if key not in requested_sections}
     if stage_key == "generate_audio":
         flat_values = _flat_speech_values(flat_values, resolved.get("tts", {}))
     # A run uses a host executable or file path only as resolved from
@@ -348,20 +332,17 @@ def resolve_workflow_stage_in_session(
         for section in sections:
             if key == "prepare_text" and section == "tts":
                 continue
-            stage_value.update(
-                adapt_runtime_settings(section, resolved.get(section, {}))
-            )
+            stage_value.update(adapt_runtime_settings(section, resolved.get(section, {})))
         if key == "prepare_text":
-            stage_value["_audiobook_tts_settings"] = deepcopy(
-                resolved.get("tts", {})
-            )
+            stage_value["_audiobook_tts_settings"] = deepcopy(resolved.get("tts", {}))
         supplied = (
             provided_stage_settings.get(key, {})
             if isinstance(provided_stage_settings, dict)
             else {}
         )
         supplied_values = normalize_subtitle_limit_override(
-            supplied if isinstance(supplied, dict) else {}, runtime=True,
+            supplied if isinstance(supplied, dict) else {},
+            runtime=True,
         )
         if key == "generate_audio":
             supplied_values = _flat_speech_values(supplied_values, resolved.get("tts", {}))
@@ -375,9 +356,7 @@ def resolve_workflow_stage_in_session(
             captured_tts = stage_value["_audiobook_tts_settings"]
             for field in captured_tts:
                 resolved_stage_settings[key].pop(field, None)
-            resolved_stage_settings[key]["_audiobook_tts_settings"] = deepcopy(
-                captured_tts
-            )
+            resolved_stage_settings[key]["_audiobook_tts_settings"] = deepcopy(captured_tts)
         if key == "generate_audio":
             resolved_stage_settings[key] = adapt_runtime_settings(
                 "tts", resolved_stage_settings[key]
@@ -396,14 +375,20 @@ def resolve_workflow_stage_in_session(
             translation_source_language_from_settings(flattened, record.source_language),
             str(flattened.get("target_language") or record.target_language or ""),
         )
-    if stage_key == "export" and record.workflow_kind == "audiobook" and flattened.get("export_mode") in {"video_book", "subtitles"}:
+    if (
+        stage_key == "export"
+        and record.workflow_kind == "audiobook"
+        and flattened.get("export_mode") in {"video_book", "subtitles"}
+    ):
         from .settings_policy import BUILTIN_DEFAULTS, stable_hash, validate_output_settings
 
         validate_output_settings(flattened)
         # Text timing is measured against lossless PCM. Preserve the selected
         # audio export format in the stored profile; freeze WAV for this job.
         resolved = deepcopy(resolved)
-        resolved["output"].update({key: flattened[key] for key in BUILTIN_DEFAULTS["output"] if key in flattened})
+        resolved["output"].update(
+            {key: flattened[key] for key in BUILTIN_DEFAULTS["output"] if key in flattened}
+        )
         resolved["output"]["format"] = "wav"
         flattened["format"] = "wav"
         flattened.setdefault("stt_compute_backend", "cpu")
@@ -411,9 +396,7 @@ def resolve_workflow_stage_in_session(
         flattened.setdefault("stt_threads", 4)
         settings_hash = stable_hash(resolved)
     media_edit_plan = (
-        session.scalar(
-            select(MediaEditPlan).where(MediaEditPlan.session_id == session_id)
-        )
+        session.scalar(select(MediaEditPlan).where(MediaEditPlan.session_id == session_id))
         if record.workflow_kind in {"media_edit", "voiceover"}
         else None
     )
@@ -430,37 +413,21 @@ def resolve_workflow_stage_in_session(
         ).all()
     )
     primary_source = _workflow_primary_source(session, session_id)
-    attached_sources = (
-        [primary_source.artifact] if primary_source.artifact else []
-    )
+    attached_sources = [primary_source.artifact] if primary_source.artifact else []
     attached_ids = {artifact.id for artifact in attached_sources}
     attached_source_ids = _attached_source_artifact_ids(session, session_id)
     all_artifacts = [
         *attached_sources,
-        *(
-            artifact
-            for artifact in all_artifacts
-            if artifact.id not in attached_ids
-        ),
+        *(artifact for artifact in all_artifacts if artifact.id not in attached_ids),
     ]
     definition = next(
-        (
-            item
-            for item in definitions(record, all_artifacts)
-            if item.key == stage_key
-        ),
+        (item for item in definitions(record, all_artifacts) if item.key == stage_key),
         None,
     )
-    if (
-        definition is None
-        or not definition.executable
-        or not definition.job_kind
-    ):
+    if definition is None or not definition.executable or not definition.job_kind:
         raise ValueError(f"Stage '{stage_key}' cannot be run directly.")
     prerequisite_roles = definition.prerequisite_roles
-    outcome = session.scalar(
-        select(OutcomePlan).where(OutcomePlan.session_id == session_id)
-    )
+    outcome = session.scalar(select(OutcomePlan).where(OutcomePlan.session_id == session_id))
     transformations = workflow_transformations(session, session_id, outcome, database)
     inputs = resolve_workflow_inputs(
         record,
@@ -468,10 +435,7 @@ def resolve_workflow_stage_in_session(
         if outcome is not None and isinstance(outcome.value_json, dict)
         else None,
     )
-    if (
-        stage_key == "translate"
-        and str(inputs.get("translation") or "source") != "correction"
-    ):
+    if stage_key == "translate" and str(inputs.get("translation") or "source") != "correction":
         prerequisite_roles = (
             ("media_edit_subtitles",)
             if record.workflow_kind == "media_edit"
@@ -497,18 +461,13 @@ def resolve_workflow_stage_in_session(
     selections = selected_artifacts(session, session_id, all_artifacts)
     by_role: dict[str, Artifact] = {}
     for selected in selections.values():
-        if matches_active_media_edit_revision(
-            selected, active_media_edit_revision
-        ):
+        if matches_active_media_edit_revision(selected, active_media_edit_revision):
             by_role.setdefault(selected.role, selected)
     for attached in attached_sources:
         by_role.setdefault("upload", attached)
     for candidate in all_artifacts:
-        if (
-            candidate.state == "current"
-            and matches_active_media_edit_revision(
-                candidate, active_media_edit_revision
-            )
+        if candidate.state == "current" and matches_active_media_edit_revision(
+            candidate, active_media_edit_revision
         ):
             by_role.setdefault(candidate.role, candidate)
     source = None
@@ -528,21 +487,12 @@ def resolve_workflow_stage_in_session(
             requested is None
             or requested.state == "deleted"
             or requested.role not in allowed_requested_roles
-            or (
-                requested.session_id != session_id
-                and requested.id not in attached_source_ids
-            )
-            or not usable_input(
-                definition, requested, record.workflow_kind
-            )
-            or not matches_active_media_edit_revision(
-                requested, active_media_edit_revision
-            )
+            or (requested.session_id != session_id and requested.id not in attached_source_ids)
+            or not usable_input(definition, requested, record.workflow_kind)
+            or not matches_active_media_edit_revision(requested, active_media_edit_revision)
         ):
             if explicit_requested_source:
-                raise ValueError(
-                    f"The selected artifact cannot be used by stage '{stage_key}'."
-                )
+                raise ValueError(f"The selected artifact cannot be used by stage '{stage_key}'.")
         else:
             source = requested
     if source is None:
@@ -550,10 +500,7 @@ def resolve_workflow_stage_in_session(
             (
                 by_role[role]
                 for role in prerequisite_roles
-                if role in by_role
-                and usable_input(
-                    definition, by_role[role], record.workflow_kind
-                )
+                if role in by_role and usable_input(definition, by_role[role], record.workflow_kind)
             ),
             None,
         )
@@ -597,53 +544,33 @@ def resolve_workflow_stage_in_session(
                 else None
             )
         elif deferred_export_assembly:
-            export_generation_run_id = str(
-                flattened.get("generation_run_id") or ""
-            ).strip()
+            export_generation_run_id = str(flattened.get("generation_run_id") or "").strip()
             generation_run = session.get(
                 GenerationRun,
                 export_generation_run_id,
             )
-            if (
-                generation_run is None
-                or generation_run.session_id != session_id
-            ):
-                raise ValueError(
-                    "The selected generation run does not belong to this session."
-                )
+            if generation_run is None or generation_run.session_id != session_id:
+                raise ValueError("The selected generation run does not belong to this session.")
             if generation_run.status != "completed" and generation_run.audio_version_json is None:
-                raise ValueError(
-                    "Only a completed generation run can be exported."
-                )
+                raise ValueError("Only a completed generation run can be exported.")
             from .workspace import find_matching_output_assembly
 
-            matching_assembly, _assembly_snapshot, _assembly_hash = (
-                find_matching_output_assembly(
-                    session,
-                    session_id=session_id,
-                    run=generation_run,
-                    resolved_settings_snapshot=resolved,
-                    audio_version_side=str(flattened.get("audio_version_side") or "after"),
-                )
+            matching_assembly, _assembly_snapshot, _assembly_hash = find_matching_output_assembly(
+                session,
+                session_id=session_id,
+                run=generation_run,
+                resolved_settings_snapshot=resolved,
+                audio_version_side=str(flattened.get("audio_version_side") or "after"),
             )
             source = (
                 session.get(Artifact, matching_assembly.artifact_id)
-                if matching_assembly is not None
-                and matching_assembly.artifact_id
+                if matching_assembly is not None and matching_assembly.artifact_id
                 else None
             )
-    if (
-        prerequisite_roles
-        and source is None
-        and not deferred_export_assembly
-    ):
+    if prerequisite_roles and source is None and not deferred_export_assembly:
         if record.workflow_kind == "media_edit" and stage_key == "export":
-            raise ValueError(
-                "Render and review the active media edit before exporting it."
-            )
-        raise ValueError(
-            f"Stage '{stage_key}' is missing a required input artifact."
-        )
+            raise ValueError("Render and review the active media edit before exporting it.")
+        raise ValueError(f"Stage '{stage_key}' is missing a required input artifact.")
     payload: dict[str, Any] = {
         "session_id": session_id,
         "source_artifact_id": source.id if source else None,
@@ -652,11 +579,21 @@ def resolve_workflow_stage_in_session(
         "settings_hash": settings_hash,
     }
     if stage_key == "generate_audio":
-        generation_plan = session.scalar(select(GenerationPlan).where(GenerationPlan.session_id == session_id))
-        generation_revision = session.get(GenerationPlanRevision, generation_plan.active_revision_id) if generation_plan and generation_plan.active_revision_id else None
-        if generation_input_selected and generation_revision is not None and (
-            plan_is_reviewed(session, generation_revision)
-            or plan_has_edits(session, generation_revision)
+        generation_plan = session.scalar(
+            select(GenerationPlan).where(GenerationPlan.session_id == session_id)
+        )
+        generation_revision = (
+            session.get(GenerationPlanRevision, generation_plan.active_revision_id)
+            if generation_plan and generation_plan.active_revision_id
+            else None
+        )
+        if (
+            generation_input_selected
+            and generation_revision is not None
+            and (
+                plan_is_reviewed(session, generation_revision)
+                or plan_has_edits(session, generation_revision)
+            )
         ):
             payload["speech_plan_revision_id"] = generation_revision.id
     if stage_key == "export":
@@ -669,9 +606,7 @@ def resolve_workflow_stage_in_session(
         subtitle_snapshot = (
             subtitle_settings_snapshot
             if subtitle_settings_snapshot is not None
-            else WorkspaceSettingsService(database).get_in_session(
-                session, session_id, "subtitles"
-            )
+            else WorkspaceSettingsService(database).get_in_session(session, session_id, "subtitles")
         )
         original_run = dict(settings or {})
         structured_subtitles = original_run.get("subtitles")
@@ -683,13 +618,19 @@ def resolve_workflow_stage_in_session(
         payload["subtitle_settings_provenance"] = provenance
         payload["subtitle_profiles"] = {
             "source": subtitle_profile(
-                flattened, provenance, language=str(record.source_language or ""),
+                flattened,
+                provenance,
+                language=str(record.source_language or ""),
                 language_origin="session_source_language",
             ),
             "target": subtitle_profile(
-                flattened, provenance, language=str(record.target_language or ""),
+                flattened,
+                provenance,
+                language=str(record.target_language or ""),
                 language_origin="session_target_language",
-            ) if record.target_language else None,
+            )
+            if record.target_language
+            else None,
         }
         payload["subtitle_profile_scope"] = "source_target_alternatives"
         payload["subtitle_track_snapshot"] = capture_subtitle_track_snapshot(session, session_id)
@@ -730,14 +671,10 @@ def resolve_workflow_stage_in_session(
         export_source = resolve_media_source(session, session_id)
         # Converting an edited recording to voiceover retains its cut
         # timeline. Export must keep using the matching render.
-        voiceover_media_export = (
-            record.workflow_kind == "voiceover"
-            and normalize_export_mode(
-                flattened.get("export_mode"),
-                workflow_kind=record.workflow_kind,
-            )
-            in {"media", "audio"}
-        )
+        voiceover_media_export = record.workflow_kind == "voiceover" and normalize_export_mode(
+            flattened.get("export_mode"),
+            workflow_kind=record.workflow_kind,
+        ) in {"media", "audio"}
         if record.workflow_kind == "media_edit" or (
             voiceover_media_export and media_edit_plan is not None
         ):
@@ -759,9 +696,7 @@ def resolve_workflow_stage_in_session(
             # The audio is timed to the plan of the run being exported, which
             # may be older than the active plan.
             exported_run_id = str(flattened.get("generation_run_id") or "").strip()
-            exported_run = (
-                session.get(GenerationRun, exported_run_id) if exported_run_id else None
-            )
+            exported_run = session.get(GenerationRun, exported_run_id) if exported_run_id else None
             if exported_run is not None and exported_run.session_id == session_id:
                 speech_revision_id = exported_run.plan_revision_id
             else:
@@ -811,9 +746,7 @@ def resolve_workflow_stage_in_session(
         # Validate precisely the frozen roles the worker will consume, plus
         # the attached SRT frozen by the export contract. No file reads or
         # fresh role lookup may replace a missing captured component.
-        track_roles = {
-            track["role"] for track in payload["subtitle_track_snapshot"]["tracks"]
-        }
+        track_roles = {track["role"] for track in payload["subtitle_track_snapshot"]["tracks"]}
         source_available = bool(
             track_roles.intersection({"correction", "media_edit_subtitles", "transcription"})
         ) or bool(
@@ -849,19 +782,11 @@ def resolve_workflow_stage_in_session(
                 translation_source_language_from_settings(
                     translation_values, record.source_language
                 ),
-                str(
-                    translation_values.get("target_language")
-                    or record.target_language
-                    or ""
-                ),
+                str(translation_values.get("target_language") or record.target_language or ""),
             )
-        payload.update(
-            {"target_stage": stage_key, "stage_settings": resolved_stage_settings}
-        )
+        payload.update({"target_stage": stage_key, "stage_settings": resolved_stage_settings})
         if stage_key == "generate_audio":
-            payload["_tts_language_preflight_input_selected"] = (
-                generation_input_selected
-            )
+            payload["_tts_language_preflight_input_selected"] = generation_input_selected
         if reuse_stages:
             payload["reuse_stages"] = reuse_stages
         if rerun_stages:
@@ -885,8 +810,7 @@ def resolve_workflow_stage_in_session(
         )
         if upload is not None and record.workflow_kind != "audiobook":
             filename = str(
-                (upload.metadata_json or {}).get("original_filename")
-                or upload.relative_path
+                (upload.metadata_json or {}).get("original_filename") or upload.relative_path
             ).lower()
             if not filename.endswith((".srt", ".vtt")) and not any(
                 artifact.state == "current" and artifact.role == "transcription"

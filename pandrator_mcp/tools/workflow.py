@@ -293,9 +293,7 @@ def _resolved_passive_packet(
             "glossary": {},
         }
         if stage == "correction":
-            packet["correction_style"] = settings.get(
-                "correction_style", "publishable"
-            )
+            packet["correction_style"] = settings.get("correction_style", "publishable")
         if "source_artifact_id" in settings:
             packet["source_artifact_id"] = settings["source_artifact_id"]
         if stage == "translation":
@@ -371,7 +369,9 @@ def _passive_phase(
 ) -> dict[str, object]:
     execution_mode = str(create_arguments.get("execution_mode") or "serial")
     raw_parallel_batches = create_arguments.get("max_parallel_batches") or 1
-    max_parallel_batches = int(raw_parallel_batches) if isinstance(raw_parallel_batches, (str, int, float)) else 1
+    max_parallel_batches = (
+        int(raw_parallel_batches) if isinstance(raw_parallel_batches, (str, int, float)) else 1
+    )
     if stage in {"correction", "translation"}:
         create_tool = "pandrator_create_dispatch_run"
         get_tool = "pandrator_get_dispatch_run"
@@ -447,19 +447,32 @@ def _subtitle_adoption_needed(workflow: dict[str, object], session_id: str) -> T
         return None
     action = NextAction(
         tool="pandrator_adopt_subtitle_source",
-        arguments={"session_id": session_id, "source_asset_id": asset_id,
-                   "expected_revision": status.get("session_revision"),
-                   "idempotency_key": f"adopt-subtitles:{session_id}:{asset_id}"},
+        arguments={
+            "session_id": session_id,
+            "source_asset_id": asset_id,
+            "expected_revision": status.get("session_revision"),
+            "idempotency_key": f"adopt-subtitles:{session_id}:{asset_id}",
+        },
         reason="The primary SRT/VTT is stored, but has no timed revision. Adopt it without re-uploading, then request the workflow plan again.",
     )
-    return ToolOutcome(result={"session_id": session_id, "status": "source_adoption_required",
-                              "subtitle_source": status, "next_action": action.model_dump(mode="json")},
-                       next_actions=[action])
+    return ToolOutcome(
+        result={
+            "session_id": session_id,
+            "status": "source_adoption_required",
+            "subtitle_source": status,
+            "next_action": action.model_dump(mode="json"),
+        },
+        next_actions=[action],
+    )
 
 
 # MCP's copy of pandrator.web.export_contract's rule (the MCP package cannot
 # import the application); tests/test_mcp_orchestration.py keeps them equal.
-_GENERATED_AUDIO_MODES = {"mixed": "mixed", "dubbing_only": "dubbing_only", "dubbed": "dubbing_only"}
+_GENERATED_AUDIO_MODES = {
+    "mixed": "mixed",
+    "dubbing_only": "dubbing_only",
+    "dubbed": "dubbing_only",
+}
 
 
 def _export_uses_generated_audio(workflow_kind: str, output: Mapping[str, Any]) -> bool:
@@ -598,15 +611,9 @@ def plan_orchestrated_workflow(
         ):
             if isinstance(layer, dict):
                 effective_output.update(
-                    {
-                        key: layer[key]
-                        for key in ("audio_mode", "export_mode")
-                        if key in layer
-                    }
+                    {key: layer[key] for key in ("audio_mode", "export_mode") if key in layer}
                 )
-        _refuse_export_after_regeneration(
-            application, arguments, workflow_kind, effective_output
-        )
+        _refuse_export_after_regeneration(application, arguments, workflow_kind, effective_output)
 
     final_plan_arguments = {
         "session_id": arguments.session_id,
@@ -738,7 +745,11 @@ def plan_orchestrated_workflow(
         for phase in phases:
             if phase["mode"] == "passive":
                 for alias in (
-                    "tool", "arguments", "create", "claim_tool", "submit_tool",
+                    "tool",
+                    "arguments",
+                    "create",
+                    "claim_tool",
+                    "submit_tool",
                     "completion_condition",
                 ):
                     phase.pop(alias)
@@ -756,7 +767,9 @@ def plan_workflow(
     arguments: PlanWorkflowInput,
 ) -> ToolOutcome:
     application = runtime.require_application()
-    recovery = _subtitle_adoption_needed(application.get_workflow(arguments.session_id), arguments.session_id)
+    recovery = _subtitle_adoption_needed(
+        application.get_workflow(arguments.session_id), arguments.session_id
+    )
     if recovery is not None:
         return recovery
     try:

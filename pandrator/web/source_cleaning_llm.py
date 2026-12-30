@@ -17,8 +17,6 @@ from .usage_identity import bind_usage_ownership
 _CONNECTION_CHANGED = "The source-cleaning model connection is no longer available."
 
 
-
-
 def build_source_cleaning_completion(
     database: Database,
     paths: DataPaths,

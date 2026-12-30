@@ -24,9 +24,9 @@ class DispatchLifecycleControlTests(unittest.TestCase):
         )
         self.client = self.app.test_client()
         token = bootstrap.issue()
-        self.csrf = self.client.post(
-            "/api/v1/auth/bootstrap", json={"token": token}
-        ).get_json()["csrf_token"]
+        self.csrf = self.client.post("/api/v1/auth/bootstrap", json={"token": token}).get_json()[
+            "csrf_token"
+        ]
         self.extension = self.app.extensions["pandrator"]
         self.database = self.extension["database"]
         self.source_counter = 0
@@ -180,9 +180,9 @@ class DispatchLifecycleControlTests(unittest.TestCase):
         accepted_replay = self._submit(first_claim, "lifecycle-submit-first")
         self.assertEqual(200, accepted_replay.status_code, accepted_replay.get_json())
         self.assertEqual("true", accepted_replay.headers["Idempotency-Replayed"])
-        self.assertEqual("cancelled", self.client.get(
-            f"/api/v1/dispatch-runs/{run['id']}"
-        ).get_json()["status"])
+        self.assertEqual(
+            "cancelled", self.client.get(f"/api/v1/dispatch-runs/{run['id']}").get_json()["status"]
+        )
 
         with self.database.session() as session:
             stored_run = session.get(DispatchRun, run["id"])
@@ -264,7 +264,10 @@ class DispatchLifecycleControlTests(unittest.TestCase):
         with self.assertRaises(RevisionConflict):
             self._assert_idle(session_id)
 
-        for run, key in ((replacement, "lifecycle-cancel-replacement"), (unrelated, "lifecycle-cancel-unrelated")):
+        for run, key in (
+            (replacement, "lifecycle-cancel-replacement"),
+            (unrelated, "lifecycle-cancel-unrelated"),
+        ):
             response = self._terminate(
                 run["id"],
                 expected_status="ready",

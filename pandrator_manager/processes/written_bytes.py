@@ -24,9 +24,7 @@ class WrittenBytes:
         sample_seconds: float | None = None,
     ) -> None:
         self._process = process
-        self._sample_seconds = (
-            WRITTEN_SAMPLE_SECONDS if sample_seconds is None else sample_seconds
-        )
+        self._sample_seconds = WRITTEN_SAMPLE_SECONDS if sample_seconds is None else sample_seconds
         self._seen: dict[tuple[int, float], int] = {}
         self._pending = 0
         self.total = 0

@@ -38,9 +38,7 @@ def test_overlap_indexes_handle_nested_touching_and_duplicate_intervals():
         (3, 2),
     ]
 
-    assert overlap_indexes(source_bounds, query_bounds) == _brute_force(
-        source_bounds, query_bounds
-    )
+    assert overlap_indexes(source_bounds, query_bounds) == _brute_force(source_bounds, query_bounds)
 
 
 def test_overlap_indexes_handle_empty_source_or_query_sets():
@@ -71,6 +69,4 @@ def test_overlap_indexes_scale_to_disjoint_1000_and_5000_row_sets():
         source_bounds = [(index * 10, index * 10 + 4) for index in range(count)]
         query_bounds = [(index * 10 + 2, index * 10 + 8) for index in range(count)]
 
-        assert overlap_indexes(source_bounds, query_bounds) == [
-            [index] for index in range(count)
-        ]
+        assert overlap_indexes(source_bounds, query_bounds) == [[index] for index in range(count)]

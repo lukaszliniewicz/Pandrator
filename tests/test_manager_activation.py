@@ -514,9 +514,7 @@ class ComponentRepairSlotTests(unittest.TestCase):
             self._write(existing, existing_files)
         stage = self.layout.staging / operation_id / component_id / "source"
         self._write(stage, staged_files)
-        execution = self._execution(
-            component_id, operation_id, kind, stage, revision
-        )
+        execution = self._execution(component_id, operation_id, kind, stage, revision)
         task = TaskSpec(
             id=f"{component_id}:activate",
             kind="activate_component",
@@ -545,9 +543,7 @@ class ComponentRepairSlotTests(unittest.TestCase):
         self.assertEqual(revision, result["revision"])
         self.assertEqual(str(active), result["active_path"])
         self.assertFalse(stage.exists())
-        pointer = json.loads(
-            component_pointer(self.layout, "crispasr").read_text()
-        )
+        pointer = json.loads(component_pointer(self.layout, "crispasr").read_text())
         self.assertEqual(revision, pointer["version"])
         self.assertEqual(str(active), pointer["path"])
 
@@ -680,9 +676,7 @@ class ComponentRepairSlotTests(unittest.TestCase):
         self._write(old_slot, {"run.py": "DAMAGED", "pyproject.toml": "old"})
         stage = self.layout.staging / "repair-resume" / "xtts" / "source"
         self._write(stage, {"run.py": "GOOD", "pyproject.toml": "fresh"})
-        execution = self._execution(
-            "xtts", "repair-resume", OperationKind.REPAIR, stage, revision
-        )
+        execution = self._execution("xtts", "repair-resume", OperationKind.REPAIR, stage, revision)
         task = TaskSpec(
             id="xtts:activate",
             kind="activate_component",

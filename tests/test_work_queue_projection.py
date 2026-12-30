@@ -75,9 +75,7 @@ def case(tmp_path):
 
 
 def running_job(case, session_id: str | None, keys: list[str], kind: str = "generation.run"):
-    job = case.jobs.enqueue(
-        kind, session_id=session_id, resource_keys=keys, max_attempts=2
-    )
+    job = case.jobs.enqueue(kind, session_id=session_id, resource_keys=keys, max_attempts=2)
     claimed = case.jobs.claim("holder", kinds={kind})
     assert claimed is not None and claimed.id == job.id
     assert case.jobs.acquire_resources(
@@ -174,9 +172,7 @@ def test_evidence_beside_a_render_is_not_reported_as_session_busy(case):
 
 def test_queue_reports_a_busy_lane_and_a_scheduled_retry(case):
     holder_session = case.sessions.create("Generating").id
-    running_job(
-        case, holder_session, [f"session:{holder_session}", "service:tts:xtts"]
-    )
+    running_job(case, holder_session, [f"session:{holder_session}", "service:tts:xtts"])
     export_session = case.sessions.create("Exporting").id
     export = case.jobs.enqueue(
         "export.create", session_id=export_session, resource_keys=[f"session:{export_session}"]
@@ -363,9 +359,7 @@ def test_an_expired_retry_detail_is_cleared_with_its_structured_state(case, monk
 
     def handler(payload, progress, _cancel):
         job_id = payload["_job_id"]
-        attempt_starts.append(
-            case.jobs.get(job_id).progress_state_json["attempt_started_at"]
-        )
+        attempt_starts.append(case.jobs.get(job_id).progress_state_json["attempt_started_at"])
         with open_job_progress_state(job_id) as state:
             assert state is not None
             state.retry.record(
@@ -528,9 +522,7 @@ def test_clearing_structured_progress_keeps_the_attempt_start(case):
     )
     # The cleared state drops every count but keeps the claim's attempt start,
     # so a reclaimed job still measures its own pace.
-    assert case.jobs.get(job.id).progress_state_json == {
-        "attempt_started_at": started
-    }
+    assert case.jobs.get(job.id).progress_state_json == {"attempt_started_at": started}
 
 
 def wav_bytes() -> bytes:
@@ -623,9 +615,7 @@ def test_parallel_batch_records_vertex_rate_limit_retries(monkeypatch):
         return vertex_response(audio)
 
     monkeypatch.setattr(tts_handler.requests, "post", post)
-    monkeypatch.setattr(
-        tts_handler, "_vertex_access_token", lambda *_a, **_k: ("token", PROJECT)
-    )
+    monkeypatch.setattr(tts_handler, "_vertex_access_token", lambda *_a, **_k: ("token", PROJECT))
     registry = TtsProviderRegistry()
     tracker = RecordingTracker()
     try:
@@ -647,10 +637,6 @@ def test_parallel_batch_records_vertex_rate_limit_retries(monkeypatch):
     assert first["attempt_limit"] == 4
     assert first["provider"] == "Google Vertex AI"
     assert first["reason"] == "rate_limited"
-
-
-
-
 
 
 def test_running_estimate_needs_ten_blocks_or_two_minutes(case):
@@ -925,12 +911,14 @@ def test_generation_step_carries_the_plan_estimate(case):
     assert "12 takes" in estimate["estimate_basis"]
 
     service = WorkflowExecutionPlanService(
-        case.database, None, None, None, None  # type: ignore[arg-type]
+        case.database,
+        None,
+        None,
+        None,
+        None,  # type: ignore[arg-type]
     )
     steps = [{"order": 1, "stage": "generate_audio", "decision": "run"}]
-    service._apply_generation_estimate(
-        steps, session_id=session_id, speech=SETTINGS["tts"]
-    )
+    service._apply_generation_estimate(steps, session_id=session_id, speech=SETTINGS["tts"])
     assert steps[0]["estimated_seconds"] == estimate["estimated_seconds"]
     assert steps[0]["estimate_basis"] == estimate["estimate_basis"]
 
@@ -959,7 +947,10 @@ def test_queue_positions_follow_quick_work(case):
     views = views_by_id(case)
 
     assert [views[job.id]["queue"]["position"] for job in (old, quick, long, behind_long)] == [
-        1, 2, 3, 4,
+        1,
+        2,
+        3,
+        4,
     ]
     assert case.work.get(quick.id).queue.position == 2
 

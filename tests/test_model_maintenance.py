@@ -131,9 +131,7 @@ class ModelMaintenanceGuardTests(unittest.TestCase):
             database_path = base / "data" / "pandrator.sqlite3"
             _create_application_database(database_path)
             _create_manager_database(base, state="succeeded", component_id="xtts")
-            self.assertFalse(
-                has_active_audio_cpp_maintenance(base / "state" / "manager.sqlite3")
-            )
+            self.assertFalse(has_active_audio_cpp_maintenance(base / "state" / "manager.sqlite3"))
             ensure_app_job_allowed(database_path)
 
     def test_malformed_known_manager_database_fails_closed(self):
@@ -232,16 +230,12 @@ class ModelMaintenanceGuardTests(unittest.TestCase):
             with closing(sqlite3.connect(application_database)) as first, first:
                 with closing(sqlite3.connect(application_database)) as second, second:
                     first.execute("BEGIN IMMEDIATE")
-                    first.execute(
-                        "UPDATE jobs SET status='running' WHERE id='job-1'"
-                    )
+                    first.execute("UPDATE jobs SET status='running' WHERE id='job-1'")
                     first.commit()
                     second.execute("BEGIN")
                     self.assertEqual(
                         "running",
-                        second.execute(
-                            "SELECT status FROM jobs WHERE id='job-1'"
-                        ).fetchone()[0],
+                        second.execute("SELECT status FROM jobs WHERE id='job-1'").fetchone()[0],
                     )
 
     def test_manager_first_and_app_first_orderings_have_deterministic_outcomes(self):

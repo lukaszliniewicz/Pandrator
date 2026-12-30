@@ -3,6 +3,7 @@
 Collection uses an authorized read snapshot. Materialization must run only after
 that snapshot closes; consumption uses stat checks and rename, never file reads.
 """
+
 from __future__ import annotations
 
 import json
@@ -45,18 +46,31 @@ class _ForkService(Protocol):
     paths: DataPaths
 
     def validate_media_checkpoint(
-        self, session: Session, source: SessionRecord, checkpoint: Artifact,
-        *, carry_media_assets: bool = True,
+        self,
+        session: Session,
+        source: SessionRecord,
+        checkpoint: Artifact,
+        *,
+        carry_media_assets: bool = True,
     ) -> tuple[MediaEditPlanRevision | None, list[Artifact], list[Artifact]]: ...
 
     def _revision_records(
-        self, session: Session | None, source_session_id: str,
-        artifact: Artifact, source_path: Path,
+        self,
+        session: Session | None,
+        source_session_id: str,
+        artifact: Artifact,
+        source_path: Path,
     ) -> Any: ...
 
+
 _FORBIDDEN_ROLES = {
-    "assembled_audio", "audiobook_audio", "dubbing_audio", "export",
-    "export_media", "generated_audio", "tts_audio",
+    "assembled_audio",
+    "audiobook_audio",
+    "dubbing_audio",
+    "export",
+    "export_media",
+    "generated_audio",
+    "tts_audio",
 }
 
 
@@ -109,8 +123,14 @@ class _PreparedForkFiles:
 
     @classmethod
     def collect(
-        cls, db: Session, service: _ForkService, source_session_id: str,
-        checkpoint_artifact_id: str, target_count: int, *, project_id: str | None = None,
+        cls,
+        db: Session,
+        service: _ForkService,
+        source_session_id: str,
+        checkpoint_artifact_id: str,
+        target_count: int,
+        *,
+        project_id: str | None = None,
     ) -> _PreparedForkFiles:
         """Collect only database data; never inspect or open source files here."""
         source = db.get(SessionRecord, source_session_id)
@@ -120,7 +140,10 @@ class _PreparedForkFiles:
         if checkpoint is None or checkpoint.session_id != source_session_id:
             raise KeyError(checkpoint_artifact_id)
         active_edit, renders, checkpoints = service.validate_media_checkpoint(
-            db, source, checkpoint, carry_media_assets=True,
+            db,
+            source,
+            checkpoint,
+            carry_media_assets=True,
         )
         rows: dict[str, Any] = {"source": _row(source)}
         if project_id:
@@ -133,10 +156,14 @@ class _PreparedForkFiles:
             rows[model.__name__] = sorted((_row(value) for value in values), key=str)
         outcome = db.get(OutcomePlan, source_session_id)
         rows["outcome"] = _row(outcome) if outcome else None
-        attachments = list(db.scalars(select(SessionSource).where(
-            SessionSource.session_id == source_session_id,
-            SessionSource.is_current.is_(True),
-        )))
+        attachments = list(
+            db.scalars(
+                select(SessionSource).where(
+                    SessionSource.session_id == source_session_id,
+                    SessionSource.is_current.is_(True),
+                )
+            )
+        )
         shared_ids: set[str] = set()
         for attachment in attachments:
             asset = db.get(SourceAsset, attachment.source_asset_id)
@@ -175,9 +202,15 @@ class _PreparedForkFiles:
             rows[f"segments:{revision_id}"] = sorted((_row(item) for item in segments), key=str)
             for segment in segments:
                 add_evidence(segment.metadata_json)
-            rows[f"words:{revision_id}"] = sorted((
-                _row(item) for item in db.scalars(select(TimedWord).where(TimedWord.revision_id == revision_id))
-            ), key=str)
+            rows[f"words:{revision_id}"] = sorted(
+                (
+                    _row(item)
+                    for item in db.scalars(
+                        select(TimedWord).where(TimedWord.revision_id == revision_id)
+                    )
+                ),
+                key=str,
+            )
 
         def artifact(artifact_id: str) -> None:
             if artifact_id in visiting:
@@ -190,7 +223,9 @@ class _PreparedForkFiles:
             if artifact_id not in shared_ids and original.session_id != source_session_id:
                 raise ValueError(f"Referenced artifact belongs to another session: {artifact_id}")
             if artifact_id not in shared_ids and original.role in _FORBIDDEN_ROLES:
-                raise ValueError(f"A generated output cannot be used as a fork dependency: {original.role}")
+                raise ValueError(
+                    f"A generated output cannot be used as a fork dependency: {original.role}"
+                )
             artifacts[artifact_id] = _row(original)
             if artifact_id in shared_ids:
                 return
@@ -204,16 +239,21 @@ class _PreparedForkFiles:
             linked = db.get(DocumentRevision, revision_id) if revision_id else None
             document = db.get(Document, linked.document_id) if linked else None
             if (
-                document is not None and document.session_id == source_session_id
+                document is not None
+                and document.session_id == source_session_id
                 and (artifact_id not in selected_ids or document.stage == original.role)
             ):
                 revision(revision_id)
             if artifact_id in selected_ids:
                 return  # Checkpoint provenance is rebuilt by the clone service.
             visiting.add(artifact_id)
-            parents = sorted(db.scalars(select(ArtifactEdge.parent_artifact_id).where(
-                ArtifactEdge.child_artifact_id == artifact_id,
-            )))
+            parents = sorted(
+                db.scalars(
+                    select(ArtifactEdge.parent_artifact_id).where(
+                        ArtifactEdge.child_artifact_id == artifact_id,
+                    )
+                )
+            )
             rows[f"parents:{artifact_id}"] = parents
             for parent_id in parents:
                 artifact(parent_id)
@@ -228,9 +268,16 @@ class _PreparedForkFiles:
             metadata = item.metadata_json or {}
             linked = db.get(DocumentRevision, str(metadata.get("revision_id") or ""))
             document = db.get(Document, linked.document_id) if linked else None
-            if document and document.session_id == source_session_id and document.stage == item.role:
+            if (
+                document
+                and document.session_id == source_session_id
+                and document.stage == item.role
+            ):
                 revision_records[item.id] = service._revision_records(
-                    db, source_session_id, item, service.paths.managed_path(item.relative_path),
+                    db,
+                    source_session_id,
+                    item,
+                    service.paths.managed_path(item.relative_path),
                 )
             else:
                 fallback_artifacts[item.id] = item
@@ -244,9 +291,13 @@ class _PreparedForkFiles:
                 if artifact_id:
                     artifact(artifact_id)
             for item in checkpoints:
-                parents = set(db.scalars(select(ArtifactEdge.parent_artifact_id).where(
-                    ArtifactEdge.child_artifact_id == item.id,
-                )))
+                parents = set(
+                    db.scalars(
+                        select(ArtifactEdge.parent_artifact_id).where(
+                            ArtifactEdge.child_artifact_id == item.id,
+                        )
+                    )
+                )
                 declared = str((item.metadata_json or {}).get("source_artifact_id") or "")
                 if declared:
                     parents.add(declared)
@@ -266,18 +317,32 @@ class _PreparedForkFiles:
             rows[f"evidence:{evidence_id}"] = _row(evidence)
             revision(evidence.source_revision_id)
             for artifact_id in (
-                evidence.source_artifact_id, evidence.source_media_artifact_id,
+                evidence.source_artifact_id,
+                evidence.source_media_artifact_id,
                 evidence.clip_artifact_id,
-                *(str(item.get("transcript_artifact_id") or "")
-                  for item in evidence.candidates_json or [] if isinstance(item, dict)),
+                *(
+                    str(item.get("transcript_artifact_id") or "")
+                    for item in evidence.candidates_json or []
+                    if isinstance(item, dict)
+                ),
             ):
                 if artifact_id:
                     artifact(artifact_id)
         rows["artifacts"] = artifacts
         fingerprint = json.dumps(rows, sort_keys=True, default=str, separators=(",", ":"))
-        return cls(service, source_session_id, checkpoint_artifact_id, target_count,
-                   project_id, fingerprint, artifacts, shared_ids, selected_ids,
-                   revision_records, fallback_artifacts)
+        return cls(
+            service,
+            source_session_id,
+            checkpoint_artifact_id,
+            target_count,
+            project_id,
+            fingerprint,
+            artifacts,
+            shared_ids,
+            selected_ids,
+            revision_records,
+            fallback_artifacts,
+        )
 
     def materialize(self) -> None:
         """Hash each original once, then link (or copy and verify) it per target."""
@@ -287,28 +352,41 @@ class _PreparedForkFiles:
                 path = self.service.paths.managed_path(row["relative_path"])
                 before = _signature(path)
                 digest = sha256_file(path)
-                if (row["content_hash"] and digest != row["content_hash"]) or before != _signature(path):
+                if (row["content_hash"] and digest != row["content_hash"]) or before != _signature(
+                    path
+                ):
                     raise RevisionConflict(f"Referenced fork artifact hash changed: {artifact_id}")
                 hashes[artifact_id] = digest
                 self.source_signatures[artifact_id] = before
             for artifact_id, original in self.fallback_artifacts.items():
                 # A deliberately metadata-free artifact makes _revision_records
                 # use its existing SRT fallback without querying a closed session.
-                fallback = Artifact(role=original.role, content_hash=original.content_hash,
-                                    settings_hash=original.settings_hash,
-                                    metadata_json={key: value for key, value in (original.metadata_json or {}).items()
-                                                   if key != "revision_id"})
+                fallback = Artifact(
+                    role=original.role,
+                    content_hash=original.content_hash,
+                    settings_hash=original.settings_hash,
+                    metadata_json={
+                        key: value
+                        for key, value in (original.metadata_json or {}).items()
+                        if key != "revision_id"
+                    },
+                )
                 path = self.service.paths.managed_path(original.relative_path)
                 self.revision_records[artifact_id] = self.service._revision_records(
-                    None, self.source_session_id, fallback, path,
+                    None,
+                    self.source_session_id,
+                    fallback,
+                    path,
                 )
                 if self.source_signatures[artifact_id] != _signature(path):
                     raise RevisionConflict("The source checkpoint changed during preparation.")
             for _ in range(self.target_count):
                 storage_key = new_id()
-                target = _TargetFiles(storage_key,
+                target = _TargetFiles(
+                    storage_key,
                     self.service.paths.sessions / f".fork-preparation-{new_id()}",
-                    self.service.paths.sessions / storage_key)
+                    self.service.paths.sessions / storage_key,
+                )
                 self.targets.append(target)
                 target.staging.mkdir(mode=0o700, parents=True, exist_ok=False)
                 target.created = True
@@ -336,11 +414,16 @@ class _PreparedForkFiles:
                             and self.source_signatures[artifact_id] == _signature(source)
                         )
                     if not unchanged:
-                        raise RevisionConflict(f"Referenced fork artifact hash changed: {artifact_id}")
+                        raise RevisionConflict(
+                            f"Referenced fork artifact hash changed: {artifact_id}"
+                        )
                     target.signatures[artifact_id] = staged_signature
                     target.registrations[artifact_id] = PreparedArtifactRegistration(
                         self.service.paths.relative_managed_path(target.destination / relative),
-                        media_type(staged.name), staged.stat().st_size, digest, None,
+                        media_type(staged.name),
+                        staged.stat().st_size,
+                        digest,
+                        None,
                     )
         except BaseException:
             self.cleanup(committed=False)
@@ -348,9 +431,14 @@ class _PreparedForkFiles:
 
     def revalidate(self, db: Session) -> None:
         try:
-            current = self.collect(db, self.service, self.source_session_id,
-                                   self.checkpoint_artifact_id, self.target_count,
-                                   project_id=self.project_id)
+            current = self.collect(
+                db,
+                self.service,
+                self.source_session_id,
+                self.checkpoint_artifact_id,
+                self.target_count,
+                project_id=self.project_id,
+            )
         except (KeyError, ValueError, OSError) as error:
             raise RevisionConflict("The branch source changed during file preparation.") from error
         if current.fingerprint != self.fingerprint:
@@ -367,7 +455,9 @@ class _PreparedForkFiles:
         self.next_target += 1
         for artifact_id, expected in target.signatures.items():
             registration = target.registrations[artifact_id]
-            relative = self.service.paths.managed_path(registration.relative_path).relative_to(target.destination)
+            relative = self.service.paths.managed_path(registration.relative_path).relative_to(
+                target.destination
+            )
             if _signature(target.staging / relative) != expected:
                 raise RevisionConflict("A prepared branch file changed before installation.")
         if target.destination.exists():

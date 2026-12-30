@@ -522,9 +522,7 @@ def test_pinned_speech_input_revocation_denies_before_synthesis(case, monkeypatc
         row = session.get(Job, identifier)
         row.payload_json = {**row.payload_json, "settings": settings, "speech_input": pin}
         session.execute(
-            delete(ApiTokenWorkspaceGrant).where(
-                ApiTokenWorkspaceGrant.token_id == caller.token.id
-            )
+            delete(ApiTokenWorkspaceGrant).where(ApiTokenWorkspaceGrant.token_id == caller.token.id)
         )
     worker, prepare, ensure, synthesize = synthetic_worker(case, monkeypatch)
     before = counts(case)

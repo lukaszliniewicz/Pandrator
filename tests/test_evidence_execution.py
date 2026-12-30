@@ -723,9 +723,7 @@ def test_two_evidence_jobs_in_one_session_still_run_one_after_the_other(case):
     assert second is not None and second.id == other_id
 
 
-def test_cancelled_audio_model_request_ends_the_evidence_job_cancelled(
-    case, monkeypatch
-):
+def test_cancelled_audio_model_request_ends_the_evidence_job_cancelled(case, monkeypatch):
     from tests.test_project_copy_jobs import _token
 
     case.source_workspace = case.workspace_id
@@ -754,13 +752,11 @@ def test_cancelled_audio_model_request_ends_the_evidence_job_cancelled(
         session.add(model)
         session.flush()
         model_id = model.id
-    case.target = case.services.identity.snapshot(
-        observed_origin="http://localhost"
-    ).model_dump(mode="json")
-    case.actor = actor_from_principal(_token(case, client=True))
-    evidence_id, job_id = admit(
-        case, routes=["audio_llm"], audio_model_ids=[model_id]
+    case.target = case.services.identity.snapshot(observed_origin="http://localhost").model_dump(
+        mode="json"
     )
+    case.actor = actor_from_principal(_token(case, client=True))
+    evidence_id, job_id = admit(case, routes=["audio_llm"], audio_model_ids=[model_id])
     runtime = {
         "record_id": model_id,
         "model_id": "synthetic-audio",
@@ -784,9 +780,7 @@ def test_cancelled_audio_model_request_ends_the_evidence_job_cancelled(
         path.write_bytes(b"RIFF synthetic clip")
         return str(path)
 
-    monkeypatch.setattr(
-        "pandrator.web.subtitle_evidence.extract_audio_excerpt", make_clip
-    )
+    monkeypatch.setattr("pandrator.web.subtitle_evidence.extract_audio_excerpt", make_clip)
 
     def cancelled_audio(*_args, **kwargs):
         cancel_event = kwargs.get("cancel_event")
@@ -833,13 +827,11 @@ def test_failed_audio_model_request_keeps_its_spent_usage(case, monkeypatch):
         session.add(model)
         session.flush()
         model_id = model.id
-    case.target = case.services.identity.snapshot(
-        observed_origin="http://localhost"
-    ).model_dump(mode="json")
-    case.actor = actor_from_principal(_token(case, client=True))
-    evidence_id, _job_id = admit(
-        case, routes=["audio_llm"], audio_model_ids=[model_id]
+    case.target = case.services.identity.snapshot(observed_origin="http://localhost").model_dump(
+        mode="json"
     )
+    case.actor = actor_from_principal(_token(case, client=True))
+    evidence_id, _job_id = admit(case, routes=["audio_llm"], audio_model_ids=[model_id])
     runtime = {
         "record_id": model_id,
         "model_id": "synthetic-audio",
@@ -863,9 +855,7 @@ def test_failed_audio_model_request_keeps_its_spent_usage(case, monkeypatch):
         path.write_bytes(b"RIFF synthetic clip")
         return str(path)
 
-    monkeypatch.setattr(
-        "pandrator.web.subtitle_evidence.extract_audio_excerpt", make_clip
-    )
+    monkeypatch.setattr("pandrator.web.subtitle_evidence.extract_audio_excerpt", make_clip)
     partial = ChatCompletionResult(
         model="openai/synthetic-audio",
         usage={
@@ -884,9 +874,7 @@ def test_failed_audio_model_request_keeps_its_spent_usage(case, monkeypatch):
             result=partial,
         )
 
-    monkeypatch.setattr(
-        "pandrator.web.subtitle_evidence.transcribe_audio_evidence", refused
-    )
+    monkeypatch.setattr("pandrator.web.subtitle_evidence.transcribe_audio_evidence", refused)
     work(case)
     failed = record(case, evidence_id).candidates_json[0]
     assert failed["status"] == "failed"
@@ -924,9 +912,9 @@ def test_cancelled_audio_model_request_keeps_its_spent_usage(case, monkeypatch):
         session.add(model)
         session.flush()
         model_id = model.id
-    case.target = case.services.identity.snapshot(
-        observed_origin="http://localhost"
-    ).model_dump(mode="json")
+    case.target = case.services.identity.snapshot(observed_origin="http://localhost").model_dump(
+        mode="json"
+    )
     case.actor = actor_from_principal(_token(case, client=True))
     evidence_id, job_id = admit(case, routes=["audio_llm"], audio_model_ids=[model_id])
     runtime = {
@@ -946,14 +934,13 @@ def test_cancelled_audio_model_request_keeps_its_spent_usage(case, monkeypatch):
         lambda model_record_id, *, session_id: runtime,
         raising=False,
     )
+
     def make_clip(_source, directory, basename, *_args, **_kwargs):
         path = Path(directory) / f"{basename}.wav"
         path.write_bytes(b"RIFF synthetic clip")
         return str(path)
 
-    monkeypatch.setattr(
-        "pandrator.web.subtitle_evidence.extract_audio_excerpt", make_clip
-    )
+    monkeypatch.setattr("pandrator.web.subtitle_evidence.extract_audio_excerpt", make_clip)
     partial = ChatCompletionResult(
         model="openai/synthetic-audio",
         usage={

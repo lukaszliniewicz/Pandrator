@@ -153,7 +153,10 @@ def test_a_source_stored_from_new_text_is_refused_with_the_one_message(case):
     assert "no adopted speaker plan" in message
     assert adopted["id"] in message
     assert "(allow_without_speaker_plan)" in message
-    assert "that choice is kept for this revision and the revisions edited or prepared again from it" in message
+    assert (
+        "that choice is kept for this revision and the revisions edited or prepared again from it"
+        in message
+    )
     # One rule: the message no longer names blocks that would be narrated.
     assert "spoken block" not in message
     assert _count(case, m.AudioTake) == 0
@@ -179,7 +182,12 @@ def test_the_reviewable_stage_refuses_a_split_of_the_adopted_revision(case):
     split = services["generation"].revise_topology(
         case["session_id"],
         adopted["plan_revision_id"],
-        {"action": "split", "segment_id": case["segment_ids"][1], "cursor": 3, "text_layer": "display"},
+        {
+            "action": "split",
+            "segment_id": case["segment_ids"][1],
+            "cursor": 3,
+            "text_layer": "display",
+        },
     )
     split_id = split["plan_revision_id"]
     _drop_carried_plan(case, split_id)
@@ -232,7 +240,12 @@ def test_the_stage_passes_once_the_revision_is_acknowledged(case):
     split = services["generation"].revise_topology(
         case["session_id"],
         adopted["plan_revision_id"],
-        {"action": "split", "segment_id": case["segment_ids"][1], "cursor": 3, "text_layer": "display"},
+        {
+            "action": "split",
+            "segment_id": case["segment_ids"][1],
+            "cursor": 3,
+            "text_layer": "display",
+        },
     )
     split_id = split["plan_revision_id"]
     _drop_carried_plan(case, split_id)
@@ -260,9 +273,7 @@ def test_the_stage_passes_once_the_revision_is_acknowledged(case):
     with pytest.raises(ValueError) as refused:
         run()
     assert "no adopted speaker plan" in str(refused.value)
-    assert '"Generate without the speaker plan" (allow_without_speaker_plan)' in str(
-        refused.value
-    )
+    assert '"Generate without the speaker plan" (allow_without_speaker_plan)' in str(refused.value)
     with services["database"].session() as session:
         plans.waive_speaker_plan(session, split_id, adopted["id"])
     # The same stage now reaches the run.

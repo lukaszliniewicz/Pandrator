@@ -123,18 +123,14 @@ class McpArchitectureTests(unittest.TestCase):
                 else:
                     continue
                 overlap = {
-                    name
-                    for name in names
-                    if name == "pandrator" or name.startswith("pandrator.")
+                    name for name in names if name == "pandrator" or name.startswith("pandrator.")
                 }
                 if overlap:
                     found.append((path.relative_to(ROOT), sorted(overlap)))
         self.assertEqual([], found)
 
     def test_sdk_and_package_versions_are_exactly_pinned(self):
-        payload = tomllib.loads(
-            (MCP_ROOT / "pyproject.toml").read_text(encoding="utf-8")
-        )
+        payload = tomllib.loads((MCP_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
         self.assertEqual(__version__, payload["project"]["version"])
         self.assertIn("mcp==2.4.1", payload["project"]["dependencies"])
         server_source = (MCP_ROOT / "server.py").read_text(encoding="utf-8")
@@ -149,9 +145,7 @@ class McpArchitectureTests(unittest.TestCase):
 
     def test_setuptools_wheels_exclude_cached_bytecode(self):
         for package_root in (MCP_ROOT, ROOT / "pandrator_manager"):
-            payload = tomllib.loads(
-                (package_root / "pyproject.toml").read_text(encoding="utf-8")
-            )
+            payload = tomllib.loads((package_root / "pyproject.toml").read_text(encoding="utf-8"))
             excluded = payload["tool"]["setuptools"]["exclude-package-data"]["*"]
             self.assertIn("__pycache__/*", excluded)
             self.assertIn("*.py[cod]", excluded)
@@ -370,9 +364,7 @@ class McpArchitectureTests(unittest.TestCase):
         )
 
     def test_only_bounded_retry_safe_mutations_are_enabled(self):
-        mutating = [
-            action for action in ACTION_CATALOG.list() if action.risk != RiskClass.READ
-        ]
+        mutating = [action for action in ACTION_CATALOG.list() if action.risk != RiskClass.READ]
         self.assertGreaterEqual(len(mutating), 5)
         self.assertEqual(
             {
@@ -529,7 +521,8 @@ class McpArchitectureTests(unittest.TestCase):
         self.assertTrue(
             all(
                 action.requires_idempotency
-                or action.name in {
+                or action.name
+                in {
                     "pandrator_download_artifact",
                     # These operations are naturally idempotent by resource ID.
                     "pandrator_transcription_cancel",
@@ -592,17 +585,11 @@ class McpArchitectureTests(unittest.TestCase):
                 for action in mutating
             )
         )
-        self.assertTrue(
-            ACTION_CATALOG.get("pandrator_execute_workflow_plan").requires_confirmation
-        )
+        self.assertTrue(ACTION_CATALOG.get("pandrator_execute_workflow_plan").requires_confirmation)
         self.assertTrue(ACTION_CATALOG.get("pandrator_plan_workflow").enabled)
         self.assertTrue(ACTION_CATALOG.get("pandrator_plan_component_change").enabled)
         self.assertTrue(
-            all(
-                action.enabled
-                for action in ACTION_CATALOG.list()
-                if not action.mutating
-            )
+            all(action.enabled for action in ACTION_CATALOG.list() if not action.mutating)
         )
 
     def test_translation_project_export_catalog_matches_authenticated_routes(self):
@@ -775,11 +762,7 @@ class McpTargetPolicyTests(unittest.TestCase):
 
     def test_only_approved_credential_backends_resolve(self):
         resolver = CredentialResolver(
-            (
-                EnvironmentCredentialBackend(
-                    environment={"PANDRATOR_TEST_TOKEN": "sensitive-value"}
-                ),
-            )
+            (EnvironmentCredentialBackend(environment={"PANDRATOR_TEST_TOKEN": "sensitive-value"}),)
         )
         reference = CredentialReference(
             backend="environment",

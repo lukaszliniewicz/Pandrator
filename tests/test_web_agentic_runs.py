@@ -32,9 +32,7 @@ class AgenticRunStoreTests(unittest.TestCase):
             record = SessionRecord(name="Resume me", storage_key="resume-store")
             create_session_project(session, record)
             self.session_id = record.id
-            artifact_ownership = resolve_artifact_ownership(
-                session, session_id=record.id
-            )
+            artifact_ownership = resolve_artifact_ownership(session, session_id=record.id)
             artifact = Artifact(
                 session_id=record.id,
                 workspace_id=artifact_ownership.workspace_id,
@@ -257,37 +255,59 @@ class AgenticRunStoreTests(unittest.TestCase):
         store = KnowledgeLedgerStore(self.database)
         languages = {"source_language": "de", "target_language": "en"}
         first = {
-            "Bund": "Union", "Land": "Land", "Amt": "Office", "Rat": "Council",
-            "Gift": "poison", "Kasse": "cashier",
+            "Bund": "Union",
+            "Land": "Land",
+            "Amt": "Office",
+            "Rat": "Council",
+            "Gift": "poison",
+            "Kasse": "cashier",
         }
         store.merge_glossary(
-            self.session_id, **languages, origin="translation",
+            self.session_id,
+            **languages,
+            origin="translation",
             entries=[{"source": source, "target": target} for source, target in first.items()],
         )
         given = store.learned_glossary(self.session_id, **languages)
         self.assertEqual({item["source"] for item in given}, set(first))
         # While the run works, a person switches one off, corrects one and removes one.
         ledger = store.get(self.session_id, "glossary", **languages)
-        payload = {**ledger["payload"], "entries": [
-            {
-                **item,
-                "status": "disabled" if item["source"] == "Bund" else "active",
-                "target": {"Land": "State", "Kasse": "Cashier"}.get(item["source"], item["target"]),
-            }
-            for item in ledger["payload"]["entries"]
-            if item["source"] != "Amt"
-        ]}
+        payload = {
+            **ledger["payload"],
+            "entries": [
+                {
+                    **item,
+                    "status": "disabled" if item["source"] == "Bund" else "active",
+                    "target": {"Land": "State", "Kasse": "Cashier"}.get(
+                        item["source"], item["target"]
+                    ),
+                }
+                for item in ledger["payload"]["entries"]
+                if item["source"] != "Amt"
+            ],
+        }
         store.replace(ledger["id"], ledger["revision"], payload)
         found = {
-            "Bund": "Federation", "Land": "Country", "Amt": "Office", "Rat": "Board", "Tag": "Day",
-            "Gift": "Poison", "Kasse": "till",
+            "Bund": "Federation",
+            "Land": "Country",
+            "Amt": "Office",
+            "Rat": "Board",
+            "Tag": "Day",
+            "Gift": "Poison",
+            "Kasse": "till",
         }
         merged = store.merge_glossary(
-            self.session_id, **languages, origin="translation", given=given,
+            self.session_id,
+            **languages,
+            origin="translation",
+            given=given,
             entries=[{"source": source, "target": target} for source, target in found.items()],
         )
         self.assertEqual(
-            {(item["source"], item["target"], item["status"]) for item in merged["payload"]["entries"]},
+            {
+                (item["source"], item["target"], item["status"])
+                for item in merged["payload"]["entries"]
+            },
             {
                 ("Bund", "Union", "disabled"),
                 ("Land", "State", "active"),

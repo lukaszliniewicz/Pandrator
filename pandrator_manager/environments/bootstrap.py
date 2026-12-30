@@ -21,9 +21,7 @@ from ..errors import CancellationRequested, ManagerError
 from ..processes import CommandRunner, CommandSpec
 
 PIXI_VERSION = "0.87.0"
-_PIXI_RELEASE_BASE = (
-    f"https://github.com/prefix-dev/pixi/releases/download/v{PIXI_VERSION}"
-)
+_PIXI_RELEASE_BASE = f"https://github.com/prefix-dev/pixi/releases/download/v{PIXI_VERSION}"
 
 
 @dataclass(frozen=True, slots=True)
@@ -291,10 +289,7 @@ class PixiBootstrapper:
             )
 
         cache = layout.require_within(
-            layout.cache
-            / "artifacts"
-            / f"pixi-{PIXI_VERSION}"
-            / self.asset.filename,
+            layout.cache / "artifacts" / f"pixi-{PIXI_VERSION}" / self.asset.filename,
             roots=(layout.cache,),
         )
         archive = self.downloader.download(
@@ -391,16 +386,12 @@ class PixiBootstrapper:
                 return
             if target.exists():
                 if not target.is_file():
-                    raise RuntimeError(
-                        "Cannot restore Pixi over a non-file runtime path."
-                    )
+                    raise RuntimeError("Cannot restore Pixi over a non-file runtime path.")
                 target.unlink()
             target.parent.mkdir(parents=True, exist_ok=True)
             os.replace(backup, target)
             return
         if target.exists():
             if not target.is_file():
-                raise RuntimeError(
-                    "Cannot roll back a non-file Pixi runtime path."
-                )
+                raise RuntimeError("Cannot roll back a non-file Pixi runtime path.")
             target.unlink()

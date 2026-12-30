@@ -44,9 +44,7 @@ def _base(language: object) -> str:
     return "" if tag == "auto" else tag.split("-")[0]
 
 
-def _spoken_language(
-    session: Session, record: m.SessionRecord, payload: Mapping[str, Any]
-) -> str:
+def _spoken_language(session: Session, record: m.SessionRecord, payload: Mapping[str, Any]) -> str:
     """The language a start would speak, also before its text is translated."""
     speech = dict(payload.get("settings") or {})
     source_id = str(payload.get("source_artifact_id") or "")

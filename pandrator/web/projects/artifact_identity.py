@@ -77,12 +77,8 @@ def _requested_ownership(
     workspace_id: str | None,
     reads: OwnershipReads | None = None,
 ) -> ArtifactOwnership:
-    by_session = (
-        _session_ownership(session, session_id, reads) if session_id is not None else None
-    )
-    by_project = (
-        _project_ownership(session, project_id, reads) if project_id is not None else None
-    )
+    by_session = _session_ownership(session, session_id, reads) if session_id is not None else None
+    by_project = _project_ownership(session, project_id, reads) if project_id is not None else None
 
     if (
         by_session is not None

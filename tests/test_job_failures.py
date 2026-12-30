@@ -98,7 +98,9 @@ def test_known_causes(error, code, words):
         ValueError("The chapter has no text."),
         FileNotFoundError(errno.ENOENT, "No such file or directory", "book.epub"),
         # A sentence of its own around FFmpeg's failure is kept.
-        caused("The cut could not be made.", subprocess.CalledProcessError(1, ["ffmpeg"], stderr="x")),
+        caused(
+            "The cut could not be made.", subprocess.CalledProcessError(1, ["ffmpeg"], stderr="x")
+        ),
         # The service answered: what it said is the reason.
         RuntimeError("Speech generation failed (Azure, HTTP 401) after 1 attempt(s): Key refused."),
         # Its answer may quote a connection of its own that failed.
@@ -172,7 +174,11 @@ class Refused(ValueError):
 @pytest.mark.parametrize(
     ("error", "code", "message"),
     [
-        (zipfile.BadZipFile("File is not a zip file"), "document_unreadable", "The file could not be"),
+        (
+            zipfile.BadZipFile("File is not a zip file"),
+            "document_unreadable",
+            "The file could not be",
+        ),
         (Refused("Output file does not contain any stream"), "not_allowed_here", "Output file"),
         (KeyError("chapter"), "KeyError", "'chapter'"),
     ],

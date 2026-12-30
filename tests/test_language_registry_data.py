@@ -95,7 +95,9 @@ def test_model_language_sources_preserve_counts_and_coverage_meaning() -> None:
         assert record["languages"] == sorted(set(record["languages"])), key
         assert set(record["languages"]).issubset(registry_tags), key
         assert set(record["source_ids"]).issubset(registry_source_ids), key
-        assert len(record["native_language_codes"]) == len(set(record["native_language_codes"])), key
+        assert len(record["native_language_codes"]) == len(set(record["native_language_codes"])), (
+            key
+        )
         assert record["revision"], key
         assert isinstance(record["request_aliases"], dict), key
 

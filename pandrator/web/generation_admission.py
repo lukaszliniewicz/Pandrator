@@ -61,7 +61,9 @@ def _settings_revision_guard(session, session_id: str) -> str:
         {
             "workspace_id": workspace_id,
             "global": sorted((str(key), int(revision)) for key, revision in global_revisions),
-            "session": sorted((str(section), int(revision)) for section, revision in session_revisions),
+            "session": sorted(
+                (str(section), int(revision)) for section, revision in session_revisions
+            ),
         }
     )
 
@@ -96,7 +98,8 @@ def admit_generation_in_session(
     """Capture the active database snapshot and enqueue in the caller's transaction."""
     require_current_session_access(session, session_id, ProjectAction.RUN)
     validate_project_speech_preferences(
-        session, session_id,
+        session,
+        session_id,
         (request_fields.get("run_override") or {}).get("tts"),
         (request_fields.get("selected_segment_override") or {}).get("tts"),
     )
@@ -105,7 +108,9 @@ def admit_generation_in_session(
         raise KeyError(session_id)
     plan = session.scalar(select(GenerationPlan).where(GenerationPlan.session_id == session_id))
     active_revision_id = plan.active_revision_id if plan else None
-    revision = session.get(GenerationPlanRevision, active_revision_id) if active_revision_id else None
+    revision = (
+        session.get(GenerationPlanRevision, active_revision_id) if active_revision_id else None
+    )
     if revision is None or revision.plan_id != plan.id:
         raise ValueError("Create generation segments before starting audio generation.")
     assert active_revision_id is not None
@@ -276,14 +281,19 @@ def run_generation_admission(
 
     request_fields = payload.get("request")
     if not isinstance(request_fields, dict):
-        raise ValueError("The generation request could not be prepared. Reload the page and try again.")
+        raise ValueError(
+            "The generation request could not be prepared. Reload the page and try again."
+        )
     request = GenerationStartRequest.model_validate(request_fields)
     if request.speech_plan_revision_id and request.speech_plan_revision_id != revision_id:
-        raise ValueError("The generation plan changed in another client. Reload the page and try again.")
+        raise ValueError(
+            "The generation plan changed in another client. Reload the page and try again."
+        )
     progress(0.05, "Preparing generation")
     generation = GenerationService(
         database, jobs, WorkspaceSettingsService(database), artifacts=artifacts
     )
+
     def before_preparation_io() -> None:
         with database.snapshot_session() as session:
             check_job(session)
@@ -306,12 +316,13 @@ def run_generation_admission(
             admission = check_job(session)
             if result := committed_result(session, admission):
                 return result
-            stale = (
-                prepared_revision_id != revision_id
-                or not _same_snapshot(
-                    session, session_id, revision_id, active_revision_id, guard,
-                    settings_revision_guard,
-                )
+            stale = prepared_revision_id != revision_id or not _same_snapshot(
+                session,
+                session_id,
+                revision_id,
+                active_revision_id,
+                guard,
+                settings_revision_guard,
             )
             if stale:
                 stale_result(admission)
@@ -335,15 +346,13 @@ def run_generation_admission(
                     "settings_source_plan_revision_id": result.get(
                         "settings_source_receipt", {}
                     ).get("settings_source_plan_revision_id"),
-                    "settings_source_settings_hash": result.get(
-                        "settings_source_receipt", {}
-                    ).get("settings_source_settings_hash"),
+                    "settings_source_settings_hash": result.get("settings_source_receipt", {}).get(
+                        "settings_source_settings_hash"
+                    ),
                     "settings_hash": result.get("settings_hash"),
                     "source_generation_run_id": result.get("source_generation_run_id"),
                     "settings_source_receipt": result.get("settings_source_receipt"),
-                    "settings_source_diff": dict(
-                        result.get("settings_source_diff") or {}
-                    ),
+                    "settings_source_diff": dict(result.get("settings_source_diff") or {}),
                 }
                 preflight = prepared.get("provider_preflight")
                 if isinstance(preflight, dict):

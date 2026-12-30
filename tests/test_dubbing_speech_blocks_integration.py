@@ -62,13 +62,9 @@ Third sentence.
             merge_threshold=50,
         )
 
-        self.assertEqual(
-            [block["text"] for block in merged], ["Hello there friend", "Later"]
-        )
+        self.assertEqual([block["text"] for block in merged], ["Hello there friend", "Later"])
         self.assertEqual(merged[0]["subtitles"], [1, 2])
-        self.assertEqual(
-            [block["text"] for block in unmerged], ["Hello there", "friend", "Later"]
-        )
+        self.assertEqual([block["text"] for block in unmerged], ["Hello there", "friend", "Later"])
 
     def test_short_leading_fragment_merges_when_the_timing_rule_allows_it(self):
         content = """1
@@ -147,9 +143,7 @@ Webinarreihe geht heute weiter.
         )
 
         self.assertEqual(
-            [
-                "Und wir sind Mark und diese sehr interessante Webinarreihe geht heute weiter."
-            ],
+            ["Und wir sind Mark und diese sehr interessante Webinarreihe geht heute weiter."],
             [block["text"] for block in blocks],
         )
         self.assertEqual([1, 2, 3], blocks[0]["subtitles"])
@@ -244,12 +238,7 @@ epistemology.
         )
 
         self.assertEqual(
-            [
-                (
-                    "Whereas this is one internal question that raises points about "
-                    "epistemology."
-                )
-            ],
+            [("Whereas this is one internal question that raises points about epistemology.")],
             [block["text"] for block in blocks],
         )
         self.assertEqual("Speaker 3", blocks[0]["speaker"])
@@ -337,9 +326,7 @@ Second sentence.
             merge_threshold=100,
         )
 
-        self.assertEqual(
-            ["First sentence. Second sentence."], [block["text"] for block in merged]
-        )
+        self.assertEqual(["First sentence. Second sentence."], [block["text"] for block in merged])
         self.assertEqual(
             ["First sentence.", "Second sentence."],
             [block["text"] for block in separate],
@@ -541,9 +528,7 @@ First natural clause, followed by more words, which need another chunk.
             provenance = block["provenance"]
             self.assertEqual(1, provenance["schema_version"])
             self.assertEqual("automatic", provenance["origin"])
-            self.assertEqual(
-                "subtitle_ordinal", provenance["source_reference_namespace"]
-            )
+            self.assertEqual("subtitle_ordinal", provenance["source_reference_namespace"])
             cue = provenance["source_cues"][0]
             self.assertEqual(1, cue["reference"])
             self.assertEqual((0, 5000), (cue["start_ms"], cue["end_ms"]))
@@ -580,8 +565,11 @@ This display cue is deliberately much longer than the synthesis limit.
 A single reviewed cue.
 """
         blocks = speech_blocks.create_speech_blocks(
-            display, target_language="en", min_chars=5,
-            max_chars=25, speech_srt_content=reviewed,
+            display,
+            target_language="en",
+            min_chars=5,
+            max_chars=25,
+            speech_srt_content=reviewed,
         )
         self.assertEqual(1, len(blocks))
         self.assertEqual([1], blocks[0]["subtitles"])
@@ -690,6 +678,7 @@ but spoken continuously.
             ["This is visually wrapped but spoken continuously."],
         )
         self.assertNotIn("\n", blocks[0]["text"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -287,7 +287,9 @@ def test_stale_cached_project_root_uses_current_workspace_defaults(
     case = settings_case
     # Retain the defensive reader check on a genuine pre-immutability schema.
     config = Config()
-    config.set_main_option("script_location", str(Path(__file__).parents[1] / "pandrator/web/migrations"))
+    config.set_main_option(
+        "script_location", str(Path(__file__).parents[1] / "pandrator/web/migrations")
+    )
     config.set_main_option("sqlalchemy.url", sqlite_url(case.database.path))
     command.downgrade(config, "0075_mandatory_ownership")
     alpha = case.workspaces["alpha"]

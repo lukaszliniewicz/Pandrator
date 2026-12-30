@@ -11,7 +11,9 @@ from .audio_cpp_segmentation import (
 )
 
 _CHECKED_AT = "2026-10-09"
-_OPENAI_SPEECH = "https://developers.openai.com/api/reference/resources/audio/subresources/speech/methods/create"
+_OPENAI_SPEECH = (
+    "https://developers.openai.com/api/reference/resources/audio/subresources/speech/methods/create"
+)
 _OPENAI_MINI = "https://developers.openai.com/api/docs/models/gpt-4o-mini-tts"
 _AZURE_QUOTAS = "https://learn.microsoft.com/en-us/azure/ai-services/speech-service/speech-services-quotas-and-limits"
 _GEMINI_MODELS = {
@@ -100,11 +102,15 @@ def generation_limit_metadata(
         # request recommendation, including compiled inline tags.
         result["input_characters"] = 2000
         result["model_input_characters"] = 10000 if model_id == "eleven_v4" else None
-        result["input_limit_note"] = "Dialogue requests are limited to 2000 characters including inline directions."
-        sources.extend([
-            "https://elevenlabs.io/docs/api-reference/text-to-dialogue/convert",
-            "https://elevenlabs.io/docs/overview/models",
-        ])
+        result["input_limit_note"] = (
+            "Dialogue requests are limited to 2000 characters including inline directions."
+        )
+        sources.extend(
+            [
+                "https://elevenlabs.io/docs/api-reference/text-to-dialogue/convert",
+                "https://elevenlabs.io/docs/overview/models",
+            ]
+        )
     elif model_id == "eleven_v3":
         result["input_characters"] = 5000
         sources.append("https://elevenlabs.io/docs/overview/models")
@@ -115,7 +121,10 @@ def generation_limit_metadata(
         result["input_characters"] = 40000
         sources.append("https://elevenlabs.io/docs/overview/models")
 
-    audio_cpp = _normalised(service) in {"audio_cpp", "audio.cpp", "audiocpp"} or _normalised(adapter) == "audio_cpp"
+    audio_cpp = (
+        _normalised(service) in {"audio_cpp", "audio.cpp", "audiocpp"}
+        or _normalised(adapter) == "audio_cpp"
+    )
     runtime_family = family.strip().casefold() or profile
     if audio_cpp:
         result["checked_at"] = "2026-11-01"
@@ -134,7 +143,11 @@ def generation_limit_metadata(
             value, unit = _RUNTIME_OUTPUT_BUDGETS[runtime_family]
             result["runtime_output_budget"] = {"value": value, "unit": unit}
         if runtime_family == "qwen3_tts":
-            result["runtime_output_budget"] = {"fallback_value": 2048, "unit": "codec_frames", "source": "checkpoint_generation_config"}
+            result["runtime_output_budget"] = {
+                "fallback_value": 2048,
+                "unit": "codec_frames",
+                "source": "checkpoint_generation_config",
+            }
         if runtime_family == "chatterbox":
             result["runtime_output_budget"]["multilingual_token_duration_ms"] = 40
         if runtime_family == "voxtral_tts":
@@ -146,14 +159,20 @@ def generation_limit_metadata(
             result["runtime_chunk_text_tokens"] = 80
         if runtime_family == "irodori_tts":
             result["input_tokens"] = 256
-            result["input_limit_note"] = "The normalized text and BOS must fit the 256-token checkpoint window. Pandrator applies a conservative UTF-8 byte bound to prevent native truncation."
+            result["input_limit_note"] = (
+                "The normalized text and BOS must fit the 256-token checkpoint window. Pandrator applies a conservative UTF-8 byte bound to prevent native truncation."
+            )
         if runtime_family == "kokoro_tts":
-            result["runtime_chunk_note"] = "audio.cpp defaults to 100 characters for Chinese and Japanese voices, otherwise 240. Pandrator uses a language-specific target and keeps each authored segment whole."
+            result["runtime_chunk_note"] = (
+                "audio.cpp defaults to 100 characters for Chinese and Japanese voices, otherwise 240. Pandrator uses a language-specific target and keeps each authored segment whole."
+            )
         if runtime_family == "ming3_audio":
             result["runtime_chunk_characters"] = 100
         if runtime_family in {"fish_audio", "fish_audio_s2"}:
             result["application_runtime_chunk_characters"] = 300
-            result["runtime_chunk_note"] = "Pandrator supplies at least 300 when unset; audio.cpp's native default is 200. The request budget expands to keep the compiled Pandrator segment whole."
+            result["runtime_chunk_note"] = (
+                "Pandrator supplies at least 300 when unset; audio.cpp's native default is 200. The request budget expands to keep the compiled Pandrator segment whole."
+            )
     result["source_urls"] = sources
     return result
 

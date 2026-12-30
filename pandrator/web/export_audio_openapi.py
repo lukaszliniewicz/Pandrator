@@ -88,7 +88,10 @@ def export_audio_paths() -> dict:
                                         },
                                     },
                                     "required": [
-                                        "status", "version", "candidates", "current_recordings",
+                                        "status",
+                                        "version",
+                                        "candidates",
+                                        "current_recordings",
                                     ],
                                 }
                             }

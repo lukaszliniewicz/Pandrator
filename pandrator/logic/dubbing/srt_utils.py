@@ -42,11 +42,11 @@ _WEBVTT_MARKUP_RE = re.compile(
     re.IGNORECASE,
 )
 # The reading printed over a character says the same word once more.
-_RUBY_READING_RE = re.compile(r"<rt(?:\.[^>]*)?>.*?(?:</rt>|(?=</ruby>)|$)", re.IGNORECASE | re.DOTALL)
-_VOICE_TAG_RE = re.compile(r"<v(?:\.[^\s>]+)?\s+([^>]+)>", re.IGNORECASE)
-_VTT_ALLOWED_TAG_RE = re.compile(
-    r"</?(?:i|b|u|c|v|lang|ruby)(?=[\s./>])[^>]*>", re.IGNORECASE
+_RUBY_READING_RE = re.compile(
+    r"<rt(?:\.[^>]*)?>.*?(?:</rt>|(?=</ruby>)|$)", re.IGNORECASE | re.DOTALL
 )
+_VOICE_TAG_RE = re.compile(r"<v(?:\.[^\s>]+)?\s+([^>]+)>", re.IGNORECASE)
+_VTT_ALLOWED_TAG_RE = re.compile(r"</?(?:i|b|u|c|v|lang|ruby)(?=[\s./>])[^>]*>", re.IGNORECASE)
 
 
 def read_caption_text(path: str | Path) -> str:
@@ -248,9 +248,7 @@ def parse_srt(srt_content: str, *, infer_speakers: bool = False) -> list[Subtitl
             label, _payload = candidate
             key = label.casefold()
             candidate_counts[key] = candidate_counts.get(key, 0) + 1
-    repeated_speakers = {
-        label for label, count in candidate_counts.items() if count >= 2
-    }
+    repeated_speakers = {label for label, count in candidate_counts.items() if count >= 2}
 
     segments: list[SubtitleSegment] = []
     for index, start_ms, end_ms, speaker, text in parsed_segments:
@@ -335,9 +333,7 @@ def compose_vtt(segments: list[SubtitleSegment]) -> str:
 
     blocks = []
     for segment in segments:
-        text = escape_vtt_text(
-            close_empty_lines(split_speaker_label(str(segment.text or ""))[1])
-        )
+        text = escape_vtt_text(close_empty_lines(split_speaker_label(str(segment.text or ""))[1]))
         if not text:
             continue
         blocks.append(
@@ -531,9 +527,7 @@ def create_translation_blocks(
             "end_ms": segment.end_ms,
             "_source_language": source_language,
             "speaker": str(
-                (speaker_by_subtitle or {}).get(segment.index)
-                or segment.speaker
-                or ""
+                (speaker_by_subtitle or {}).get(segment.index) or segment.speaker or ""
             ).strip(),
         }
         if overlap_ms:
@@ -547,30 +541,36 @@ def create_translation_blocks(
         if int(right.get("overlap_with_previous_ms") or 0) > 0:
             return False
         gap = int(right.get("gap_from_previous_ms") or 0)
-        same_speaker = str(left.get("speaker") or "").casefold() == str(right.get("speaker") or "").casefold()
+        same_speaker = (
+            str(left.get("speaker") or "").casefold() == str(right.get("speaker") or "").casefold()
+        )
         # Do not deliberately choose a batch seam that prevents the model
         # from repairing an unfinished phrase. Character/count limits remain
         # hard request-size limits; this is a choice among feasible seams.
-        unfinished_pause = substantial_gap_ms is not None and same_speaker and may_bridge_unfinished_pause(
-            str(left.get("text") or ""), str(right.get("text") or ""), gap,
-            ordinary_gap_ms=max(0, substantial_gap_ms - 1),
-            continuation_gap_ms=DEFAULT_CONTINUATION_GAP_MS,
-            language_code=source_language,
-            combined_span_ms=int(right["end_ms"]) - int(left["start_ms"]),
+        unfinished_pause = (
+            substantial_gap_ms is not None
+            and same_speaker
+            and may_bridge_unfinished_pause(
+                str(left.get("text") or ""),
+                str(right.get("text") or ""),
+                gap,
+                ordinary_gap_ms=max(0, substantial_gap_ms - 1),
+                continuation_gap_ms=DEFAULT_CONTINUATION_GAP_MS,
+                language_code=source_language,
+                combined_span_ms=int(right["end_ms"]) - int(left["start_ms"]),
+            )
         )
         return bool(
             is_sentence_ending(str(left.get("text") or ""))
             or (
                 str(left.get("speaker") or "")
                 and str(right.get("speaker") or "")
-                and str(left.get("speaker")).casefold()
-                != str(right.get("speaker")).casefold()
+                and str(left.get("speaker")).casefold() != str(right.get("speaker")).casefold()
             )
             or (
                 substantial_gap_ms is not None
                 and not unfinished_pause
-                and int(right.get("gap_from_previous_ms") or 0)
-                >= substantial_gap_ms
+                and int(right.get("gap_from_previous_ms") or 0) >= substantial_gap_ms
             )
         )
 
@@ -603,18 +603,13 @@ def create_translation_blocks(
 
     for record in records:
         while current_block and (
-            (
-                max_subtitles_per_block is not None
-                and len(current_block) >= max_subtitles_per_block
-            )
+            (max_subtitles_per_block is not None and len(current_block) >= max_subtitles_per_block)
             or current_char_count + len(str(record["text"])) > char_limit
         ):
             split_at = preferred_split(current_block, record)
             blocks.append(current_block[:split_at])
             current_block = current_block[split_at:]
-            current_char_count = sum(
-                len(str(item.get("text") or "")) for item in current_block
-            )
+            current_char_count = sum(len(str(item.get("text") or "")) for item in current_block)
 
         current_block.append(record)
         current_char_count += len(str(record["text"]))

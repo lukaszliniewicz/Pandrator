@@ -52,10 +52,17 @@ def _validate_claim(
     generation = lease.get("lease_generation")
     if not job_id or not owner_id or type(generation) is not int:
         raise ValueError("The current job lease is incomplete.")
-    job = session.execute(select(
-        Job.id, Job.session_id, Job.kind, Job.status, Job.lease_owner,
-        Job.lease_generation, Job.lease_expires_at,
-    ).where(Job.id == job_id)).one_or_none()
+    job = session.execute(
+        select(
+            Job.id,
+            Job.session_id,
+            Job.kind,
+            Job.status,
+            Job.lease_owner,
+            Job.lease_generation,
+            Job.lease_expires_at,
+        ).where(Job.id == job_id)
+    ).one_or_none()
     if (
         job is None
         or job.session_id != prepared.session_id

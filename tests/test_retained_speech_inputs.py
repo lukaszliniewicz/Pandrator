@@ -819,7 +819,9 @@ def project_owner(h: Harness) -> tuple[SpeechInputOwner, str]:
         return SpeechInputOwner(h.owner.workspace_id, project.id, record.id), project.id
 
 
-def test_one_check_reads_each_owner_root_once(harness: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_one_check_reads_each_owner_root_once(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
     h = harness
     owner, _project_id = project_owner(h)
     capture = h.capture(owner=owner)

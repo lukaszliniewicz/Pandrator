@@ -169,8 +169,7 @@ def _validate_requested_quantization(value: str | None, engine: str) -> None:
             choices = ", ".join(sorted(_SUPPORTED_MODEL_QUANTIZATIONS))
             raise TranscriptionError(
                 "validation_error",
-                f"Unsupported model quantization {value!r} for auto; "
-                f"valid choices are: {choices}.",
+                f"Unsupported model quantization {value!r} for auto; valid choices are: {choices}.",
                 400,
             )
 
@@ -216,16 +215,15 @@ def _selection_for_request(
     }
     resolved = selection["resolved"]
     resolved["engine"] = engine
-    resolved["language"] = _safe_language_token(
-        settings.get("stt_language") or settings.get("whisper_language")
-    ) or "auto"
+    resolved["language"] = (
+        _safe_language_token(settings.get("stt_language") or settings.get("whisper_language"))
+        or "auto"
+    )
     if engine in MODELS:
         quantization = (
             MODELS[engine].default_quantization
             if engine == "qwen3"
-            else normalize_model_quantization(
-                settings.get("stt_model_quantization"), engine
-            )
+            else normalize_model_quantization(settings.get("stt_model_quantization"), engine)
         )
         if engine == "qwen3":
             resolved["model"] = _safe_provenance_token(
@@ -234,11 +232,7 @@ def _selection_for_request(
         else:
             resolved["model"] = MODELS[engine].filename_for(quantization)
         resolved["model_quantization"] = quantization
-        if (
-            not explicit_quantization
-            and engine != "qwen3"
-            and legacy_quantization is not None
-        ):
+        if not explicit_quantization and engine != "qwen3" and legacy_quantization is not None:
             selection["normalization"] = _quantization_normalization(
                 legacy_quantization, quantization
             )
@@ -256,7 +250,11 @@ def _transcription_warnings(metadata: Any) -> list[str]:
 
 def _saved_warnings(settings: Any) -> list[str]:
     saved = settings.get(_WARNINGS_KEY) if isinstance(settings, dict) else None
-    return [warning for warning in saved if isinstance(warning, str)] if isinstance(saved, list) else []
+    return (
+        [warning for warning in saved if isinstance(warning, str)]
+        if isinstance(saved, list)
+        else []
+    )
 
 
 def _selection_after_transcription(
@@ -278,9 +276,7 @@ def _selection_after_transcription(
     language = _safe_language_token(language_value) or "auto"
     selection["resolved"]["language"] = language
 
-    native_metadata = (
-        native_payload.get("metadata") if isinstance(native_payload, dict) else None
-    )
+    native_metadata = native_payload.get("metadata") if isinstance(native_payload, dict) else None
     native_metadata = native_metadata if isinstance(native_metadata, dict) else {}
     if engine in CLOUD_STT_ENGINE_IDS:
         model = _safe_provenance_token(native_metadata.get("model"))
@@ -299,9 +295,7 @@ def _selection_after_transcription(
                 settings.get("stt_model_quantization"), engine
             )
         if not model and engine == "qwen3":
-            model = _safe_provenance_token(
-                settings.get("qwen_asr_model") or "qwen3_asr_0_6b"
-            )
+            model = _safe_provenance_token(settings.get("qwen_asr_model") or "qwen3_asr_0_6b")
         elif not model:
             model = MODELS[engine].filename_for(selected_quantization)
         selection["resolved"]["model_quantization"] = selected_quantization
@@ -317,9 +311,7 @@ def _selection_after_transcription(
     selection["resolved"]["model"] = model
 
     if engine:
-        selection["resolved"]["compute_backend"] = _resolved_compute_backend(
-            settings, engine
-        )
+        selection["resolved"]["compute_backend"] = _resolved_compute_backend(settings, engine)
 
     runtime = selection["runtime"]
     header = native_payload.get("crispasr") if isinstance(native_payload, dict) else None
@@ -327,9 +319,7 @@ def _selection_after_transcription(
     runtime["engine"] = _safe_provenance_token(
         getattr(output, "engine", None) or header.get("backend")
     )
-    runtime["model"] = _safe_provenance_token(
-        getattr(output, "model", None) or header.get("model")
-    )
+    runtime["model"] = _safe_provenance_token(getattr(output, "model", None) or header.get("model"))
     runtime_quantization = getattr(output, "model_quantization", None) or header.get(
         "model_quantization"
     )
@@ -369,8 +359,7 @@ _BASE_TOLD_CODES = frozenset(
     {"disk_full", "ffmpeg_missing", "media_too_long", "no_audio_track", "service_unreachable"}
 )
 _SERVICE_UNREACHABLE_MESSAGE = (
-    "The transcription service does not answer. Start it or choose another engine, "
-    "then try again."
+    "The transcription service does not answer. Start it or choose another engine, then try again."
 )
 # Safe sentences for the new causes. None carries a recording's words, a file
 # name, a path, or a provider's answer.
@@ -389,9 +378,7 @@ _SAFE_FAILURES: dict[str, str] = {
     ),
 }
 _TOLD_FAILURES = _BASE_TOLD_CODES | frozenset(_SAFE_FAILURES)
-_GENERIC_FAILURE_MESSAGE = (
-    "Transcription failed. Check that the media is readable and the selected STT service is available."
-)
+_GENERIC_FAILURE_MESSAGE = "Transcription failed. Check that the media is readable and the selected STT service is available."
 _BASE_GENERIC_FAILURE = "Transcription failed. Check the media and configured STT service."
 _MEDIA_SUFFIXES = frozenset(
     {".wav", ".mp3", ".mp4", ".m4a", ".flac", ".ogg", ".mkv", ".webm", ".mov", ".avi"}
@@ -439,9 +426,7 @@ def _told_failure(error: Exception) -> Exception:
     known = explain_job_failure(error)
     if known is not None and known.code in _BASE_TOLD_CODES:
         message = (
-            _SERVICE_UNREACHABLE_MESSAGE
-            if known.code == "service_unreachable"
-            else known.message
+            _SERVICE_UNREACHABLE_MESSAGE if known.code == "service_unreachable" else known.message
         )
         return TranscriptionError(known.code, message)
     code = _classify_failure(error)
@@ -513,8 +498,13 @@ class QuickTranscriptionService:
             ) from None
 
     def _owned(
-        self, session, identifier: str, context: AccessContext, *,
-        action: PrivateWorkAction = PrivateWorkAction.READ, allow_gone=False,
+        self,
+        session,
+        identifier: str,
+        context: AccessContext,
+        *,
+        action: PrivateWorkAction = PrivateWorkAction.READ,
+        allow_gone=False,
     ):
         try:
             record = get_private_transcription(session, context, identifier, action)
@@ -553,9 +543,7 @@ class QuickTranscriptionService:
             )
             if reservation.response is not None:
                 identifier = reservation.response[0]["id"]
-                record = self._owned(
-                    session, identifier, context, action=PrivateWorkAction.RUN
-                )
+                record = self._owned(session, identifier, context, action=PrivateWorkAction.RUN)
                 return self._snapshot(session, record, include_result=False)
             # Snapshot ordinary non-secret configured defaults, then resolve credentials only in the worker.
             from .settings_policy import BUILTIN_DEFAULTS
@@ -585,9 +573,7 @@ class QuickTranscriptionService:
             canonical_engine = normalize_stt_backend(
                 settings.get("stt_engine") or settings.get("stt_backend")
             )
-            _validate_requested_quantization(
-                payload.model_quantization, canonical_engine
-            )
+            _validate_requested_quantization(payload.model_quantization, canonical_engine)
             if explicit_quantization and canonical_engine in {*MODELS, "auto"}:
                 settings[_STRICT_QUANTIZATION_KEY] = True
             if canonical_engine == "qwen3":
@@ -601,8 +587,7 @@ class QuickTranscriptionService:
 
                 try:
                     requested_language = normalize_qwen_asr_language(
-                        settings.get("stt_language")
-                        or settings.get("whisper_language")
+                        settings.get("stt_language") or settings.get("whisper_language")
                     )
                     validated = validate_transcription_settings(
                         settings,
@@ -611,24 +596,19 @@ class QuickTranscriptionService:
                         ),
                     )
                 except QwenASRError as error:
-                    raise TranscriptionError(
-                        "unsupported_language", str(error), 400
-                    ) from error
+                    raise TranscriptionError("unsupported_language", str(error), 400) from error
                 settings["stt_language"] = validated["language"]
             elif canonical_engine not in CLOUD_STT_ENGINE_IDS:
                 try:
                     settings["stt_language"] = validate_stt_language(
                         canonical_engine,
                         alias_stt_language(
-                            settings.get("stt_language")
-                            or settings.get("whisper_language"),
+                            settings.get("stt_language") or settings.get("whisper_language"),
                             canonical_engine,
                         ),
                     )
                 except ValueError as error:
-                    raise TranscriptionError(
-                        "unsupported_language", str(error), 400
-                    ) from error
+                    raise TranscriptionError("unsupported_language", str(error), 400) from error
             selection = _selection_for_request(
                 payload,
                 settings,
@@ -689,9 +669,7 @@ class QuickTranscriptionService:
 
     def upload_chunk(self, identifier: str, context: AccessContext, index: int, data: bytes):
         if index < 0 or not data or len(data) > CHUNK_SIZE:
-            raise TranscriptionError(
-                "invalid_chunk", "Chunks must contain 1–8 MiB of audio data."
-            )
+            raise TranscriptionError("invalid_chunk", "Chunks must contain 1–8 MiB of audio data.")
         with self.database.immediate_session() as session:
             record = self._owned(session, identifier, context, action=PrivateWorkAction.RUN)
             if record.state != "uploading":
@@ -706,8 +684,7 @@ class QuickTranscriptionService:
             if index < record.next_chunk_index:
                 if (
                     not path.is_file()
-                    or hashlib.sha256(path.read_bytes()).digest()
-                    != hashlib.sha256(data).digest()
+                    or hashlib.sha256(path.read_bytes()).digest() != hashlib.sha256(data).digest()
                 ):
                     raise TranscriptionError(
                         "chunk_conflict",
@@ -739,10 +716,7 @@ class QuickTranscriptionService:
             assert owner is not None
             if record.job_id:
                 return self._snapshot(session, record, include_result=False)
-            if (
-                record.state != "uploading"
-                or record.uploaded_bytes != record.size_bytes
-            ):
+            if record.state != "uploading" or record.uploaded_bytes != record.size_bytes:
                 raise TranscriptionError(
                     "upload_incomplete",
                     "Upload the complete source before transcription.",
@@ -837,7 +811,9 @@ class QuickTranscriptionService:
             "progress": 1.0 if record.state == "finished" else job.progress if job else 0,
             "progress_detail": "Transcript ready"
             if record.state == "finished"
-            else job.progress_detail if job else None,
+            else job.progress_detail
+            if job
+            else None,
             "expires_at": _aware(record.expires_at).isoformat(),
             "format": selected,
             "available_formats": available_formats,
@@ -881,7 +857,12 @@ class QuickTranscriptionService:
         return result
 
     def get(
-        self, identifier: str, context: AccessContext, *, format=None, wait_seconds: float = 0,
+        self,
+        identifier: str,
+        context: AccessContext,
+        *,
+        format=None,
+        wait_seconds: float = 0,
         action: PrivateWorkAction = PrivateWorkAction.READ,
     ):
         if action is not PrivateWorkAction.READ and action is not PrivateWorkAction.RUN:
@@ -891,15 +872,16 @@ class QuickTranscriptionService:
             with self.database.snapshot_session() as session:
                 record = self._owned(session, identifier, context, action=action)
                 result = self._snapshot(session, record, format=format)
-            if (
-                result["status"] in TERMINAL | {"uploading"}
-                or time.monotonic() >= deadline
-            ):
+            if result["status"] in TERMINAL | {"uploading"} or time.monotonic() >= deadline:
                 return result
             time.sleep(min(0.2, max(0, deadline - time.monotonic())))
 
     def result(
-        self, identifier: str, context: AccessContext, format: str, *,
+        self,
+        identifier: str,
+        context: AccessContext,
+        format: str,
+        *,
         action: PrivateWorkAction = PrivateWorkAction.READ,
     ):
         if action is not PrivateWorkAction.READ and action is not PrivateWorkAction.RUN:
@@ -961,7 +943,9 @@ class QuickTranscriptionService:
                 path.unlink(missing_ok=True)
         except OSError as error:
             # Report the class only; nothing about the file's name or contents.
-            logger.warning("Quick transcription cleanup could not remove an item: %s", type(error).__name__)
+            logger.warning(
+                "Quick transcription cleanup could not remove an item: %s", type(error).__name__
+            )
 
     def _remove_inputs(self, identifier: str):
         directory = self._directory(identifier)
@@ -1004,9 +988,7 @@ class QuickTranscriptionService:
                         self.jobs.request_cancel_in_session(session, job.id)
                         record.state = "deleting"
                     else:
-                        self._erase(
-                            session, record, "expired" if expired else "deleted"
-                        )
+                        self._erase(session, record, "expired" if expired else "deleted")
                 elif job and job.status in TERMINAL:
                     self._remove_inputs(record.id)
                     if record.state == "submitted":
@@ -1171,16 +1153,13 @@ class QuickTranscriptionService:
             canonical["engine"] = output.engine
             canonical["compute_backend"] = output.compute_backend
             transcript_text = "\n".join(
-                segment.text.replace("\n", " ").strip()
-                for segment in transcript.segments
+                segment.text.replace("\n", " ").strip() for segment in transcript.segments
             )
             if not require_word_timestamps:
                 transcript_text = _native_transcript_text(native_payload) or transcript_text
             canonical["text"] = transcript_text
             source_metadata = (
-                native_payload.get("metadata")
-                if isinstance(native_payload, dict)
-                else None
+                native_payload.get("metadata") if isinstance(native_payload, dict) else None
             )
             if isinstance(source_metadata, dict):
                 canonical.setdefault("metadata", {}).update(source_metadata)
@@ -1206,10 +1185,7 @@ class QuickTranscriptionService:
                 if cancel_event.is_set():
                     raise ProcessCancelled("Transcription was canceled.")
                 assert record is not None
-                if any(
-                    (directory / f"result.{format}").exists()
-                    for format in available_formats
-                ):
+                if any((directory / f"result.{format}").exists() for format in available_formats):
                     raise FileExistsError("A transcription result already exists.")
                 for format in available_formats:
                     destination = directory / f"result.{format}"
