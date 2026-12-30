@@ -6,6 +6,7 @@ from typing import Any
 
 from ..context import McpRuntime
 from ..errors import NextAction
+from ..next_steps import follow_work
 from ..results import ToolOutcome
 from ..schemas.session_branches import (
     CancelTranslationProjectOperationInput,
@@ -203,17 +204,8 @@ def create_translation_project(
         result={"schema_version": "1", **job},
         work=work,
         next_actions=[
-            NextAction(
-                tool="pandrator_get_work",
-                arguments={
-                    "work_id": work_id,
-                    "wait_seconds": bounded_suggestion(runtime, None),
-                },
-                reason=(
-                    "Poll the durable creation until it succeeds; forking every "
-                    "language session can take a minute or more."
-                ),
-            ),
+            follow_work(work_id, wait_seconds=bounded_suggestion(runtime, None), reason=("Poll the durable creation until it succeeds; forking every "
+                    "language session can take a minute or more.")),
             NextAction(
                 tool="pandrator_get_translation_project",
                 arguments={"session_id": arguments.session_id},

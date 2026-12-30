@@ -41,8 +41,8 @@ class ReviewApplication:
         self.case = case
         self.calls = []
 
-    def get_subtitles(self, session_id):
-        return self.case.service.documents(session_id)
+    def get_subtitles(self, session_id, **options):
+        return self.case.service.documents(session_id, **options)
 
     def get_subtitle_catalog(self, session_id):
         return self.case.service.catalog(session_id)

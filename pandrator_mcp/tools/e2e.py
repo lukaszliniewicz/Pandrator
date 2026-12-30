@@ -8,12 +8,14 @@ import mimetypes
 import os
 import stat
 import unicodedata
+from contextlib import contextmanager
 from pathlib import Path, PurePosixPath
 from typing import Any
 
 from ..context import McpRuntime
 from ..errors import NextAction, PandratorMcpError
 from ..network_policy import TargetMode
+from ..next_steps import missing_input
 from ..results import ToolOutcome
 from ..schemas.e2e import (
     AudioCppCatalogueInput,
@@ -55,14 +57,14 @@ def _named_source_root(runtime: McpRuntime, name: str) -> tuple[str, Path]:
         raise PandratorMcpError(
             "source_unavailable",
             "The configured local source root is currently unavailable.",
-            details={"root": match.name},
+            details={"root_name": match.name},
             retryable=True,
         ) from error
     if not root.is_dir():
         raise PandratorMcpError(
             "source_unavailable",
             "The configured local source root is not a directory.",
-            details={"root": match.name},
+            details={"root_name": match.name},
         )
     return match.name, root
 
@@ -172,7 +174,7 @@ def browse_local_sources(
             "application_unavailable",
             "The selected target profile is unavailable.",
         )
-    if arguments.root is None:
+    if arguments.root_name is None:
         return {
             "schema_version": "1",
             "roots": [
@@ -183,7 +185,7 @@ def browse_local_sources(
                 for item in profile.local_source_roots
             ],
         }
-    root_name, root = _named_source_root(runtime, arguments.root)
+    root_name, root = _named_source_root(runtime, arguments.root_name)
     base_parts = _relative_parts(arguments.directory, allow_empty=True)
     base = _contained(root, base_parts, file_required=False)
     query = str(arguments.query or "").casefold()
@@ -227,7 +229,7 @@ def browse_local_sources(
     )
     return {
         "schema_version": "1",
-        "root": root_name,
+        "root_name": root_name,
         "directory": PurePosixPath(*base_parts).as_posix() if base_parts else "",
         "items": entries[: arguments.limit],
         "truncated": len(entries) > arguments.limit or scanned > 5_000,
@@ -238,7 +240,7 @@ def _derived_upload_key(arguments: ImportLocalSourceInput, digest: str) -> str:
     material = "\x00".join(
         (
             arguments.idempotency_key,
-            arguments.root.casefold(),
+            arguments.root_name.casefold(),
             arguments.relative_path,
             digest,
         )
@@ -270,7 +272,7 @@ def import_local_source(
         workspace_arguments = _source_workspace_arguments(
             application, arguments.session_id, arguments.workspace_id
         )
-    root_name, root = _named_source_root(runtime, arguments.root)
+    root_name, root = _named_source_root(runtime, arguments.root_name)
     parts = _relative_parts(arguments.relative_path, allow_empty=False)
     source_name = parts[-1]
     descriptor = _open_contained_file(root, parts)
@@ -379,7 +381,7 @@ def import_local_source(
     return ToolOutcome(
         result={
             "schema_version": "1",
-            "root": root_name,
+            "root_name": root_name,
             **workspace_arguments,
             "relative_path": PurePosixPath(*parts).as_posix(),
             "artifact_id": artifact_id,
@@ -802,6 +804,31 @@ def _detail_model_for_service(
     return models[0] if models else ""
 
 
+@contextmanager
+def _naming_speech_services(application: Any, service_id: str | None):
+    """Answer a speech service that does not exist with those that do."""
+
+    try:
+        yield
+    except PandratorMcpError as error:
+        if error.code != "not_found" or not service_id:
+            raise
+        listed = application.tts_catalog(refresh=False, view="compact").get("services")
+        names = [
+            str(item.get("id") or item.get("name") or "")[:80]
+            for item in listed or []
+            if isinstance(item, dict)
+        ][:50]
+        if _normalized_id(service_id) in {_normalized_id(name) for name in names}:
+            raise
+        raise PandratorMcpError(
+            "not_found",
+            f"There is no speech service called {service_id[:80]}."
+            + (f" The services are: {', '.join(names)}." if names else ""),
+            details={"services": names},
+        ) from error
+
+
 def tts_catalog(
     runtime: McpRuntime, arguments: TtsCatalogInput, *, _for_configuration: bool = False,
 ) -> dict[str, Any]:
@@ -814,71 +841,74 @@ def tts_catalog(
     application = runtime.require_application()
     requested_service = _normalized_id(arguments.service_id) if arguments.service_id else None
     scope = _catalog_scope_arguments(arguments, requested_service)
-    if arguments.detail == "full":
-        if requested_service and arguments.model:
-            payload = application.tts_catalog(
-                **scope, view="full", model=arguments.model
-            )
-        else:
-            compact = application.tts_catalog(**scope, view="compact")
-            raw_services = compact.get("services") if isinstance(compact, dict) else None
-            compact_services = (
-                raw_services if isinstance(raw_services, list) else []
-            )
-            detail_services: list[dict[str, Any]] = []
-            for item in compact_services:
-                if not isinstance(item, dict):
-                    continue
-                item_id = _normalized_id(item.get("id") or item.get("name"))
-                if requested_service and item_id != requested_service:
-                    continue
-                if arguments.model and not _for_configuration:
-                    advertised = [str(value) for value in item.get("models") or []]
-                    if not any(
-                        value.casefold() == arguments.model.casefold()
-                        for value in advertised
-                    ):
+    with _naming_speech_services(application, arguments.service_id):
+        if arguments.detail == "full":
+            if requested_service and arguments.model:
+                payload = application.tts_catalog(
+                    **scope, view="full", model=arguments.model
+                )
+            else:
+                compact = application.tts_catalog(**scope, view="compact")
+                raw_services = compact.get("services") if isinstance(compact, dict) else None
+                compact_services = (
+                    raw_services if isinstance(raw_services, list) else []
+                )
+                detail_services: list[dict[str, Any]] = []
+                for item in compact_services:
+                    if not isinstance(item, dict):
                         continue
-                detail_model = _detail_model_for_service(
-                    item, arguments.model or "", arguments.query or ""
-                )
-                if not detail_model:
-                    detail_services.append(item)
-                    continue
-                detail_scope = {
-                    "refresh": False,
-                    "service_id": str(item.get("id") or item.get("name") or ""),
-                    "model": detail_model,
-                    "view": "full",
-                }
-                for key in ("workspace_id", "session_id"):
-                    if key in scope:
-                        detail_scope[key] = scope[key]
-                detail_payload = application.tts_catalog(**detail_scope)
-                detail_rows = (
-                    detail_payload.get("services")
-                    if isinstance(detail_payload, dict)
-                    else None
-                )
-                detail_row = None
-                if isinstance(detail_rows, list):
-                    detail_row = next(
-                        (
-                            row
-                            for row in detail_rows
-                            if isinstance(row, dict)
-                            and _normalized_id(row.get("id") or row.get("name")) == item_id
-                        ),
-                        None,
+                    item_id = _normalized_id(item.get("id") or item.get("name"))
+                    if requested_service and item_id != requested_service:
+                        continue
+                    if arguments.model and not _for_configuration:
+                        advertised = [str(value) for value in item.get("models") or []]
+                        if not any(
+                            value.casefold() == arguments.model.casefold()
+                            for value in advertised
+                        ):
+                            continue
+                    detail_model = _detail_model_for_service(
+                        item, arguments.model or "", arguments.query or ""
                     )
-                if detail_row is None and isinstance(detail_payload, dict):
-                    single = detail_payload.get("service")
-                    if isinstance(single, dict):
-                        detail_row = single
-                detail_services.append(detail_row if detail_row is not None else item)
-            payload = {**compact, "services": detail_services}
-    else:
-        payload = application.tts_catalog(**scope)
+                    if not detail_model:
+                        detail_services.append(item)
+                        continue
+                    detail_scope = {
+                        "refresh": False,
+                        "service_id": str(item.get("id") or item.get("name") or ""),
+                        "model": detail_model,
+                        "view": "full",
+                    }
+                    for key in ("workspace_id", "session_id"):
+                        if key in scope:
+                            detail_scope[key] = scope[key]
+                    detail_payload = application.tts_catalog(**detail_scope)
+                    detail_rows = (
+                        detail_payload.get("services")
+                        if isinstance(detail_payload, dict)
+                        else None
+                    )
+                    detail_row = None
+                    if isinstance(detail_rows, list):
+                        detail_row = next(
+                            (
+                                row
+                                for row in detail_rows
+                                if isinstance(row, dict)
+                                and _normalized_id(row.get("id") or row.get("name")) == item_id
+                            ),
+                            None,
+                        )
+                    if detail_row is None and isinstance(detail_payload, dict):
+                        single = detail_payload.get("service")
+                        if isinstance(single, dict):
+                            detail_row = single
+                    detail_services.append(detail_row if detail_row is not None else item)
+                payload = {**compact, "services": detail_services}
+        else:
+            payload = application.tts_catalog(**scope)
+        if requested_service and not arguments.model and not payload.get("services"):
+            raise PandratorMcpError("not_found", "The requested TTS service is not configured.")
     voices: list[dict[str, Any]] = []
     if arguments.include_managed_voices:
         authoritative_workspace = payload.get("workspace_id")
@@ -1076,12 +1106,13 @@ def configure_tts(runtime: McpRuntime, arguments: ConfigureTtsInput) -> ToolOutc
         current_model = str(
             current_override.get("model") or current_override.get("xtts_model") or ""
         ).strip()
-        compact = application.tts_catalog(
-            refresh=False,
-            service_id=requested_service,
-            session_id=arguments.session_id,
-            view="compact",
-        )
+        with _naming_speech_services(application, arguments.service_id):
+            compact = application.tts_catalog(
+                refresh=False,
+                service_id=requested_service,
+                session_id=arguments.session_id,
+                view="compact",
+            )
         raw_services = compact.get("services") if isinstance(compact, dict) else None
         compact_services = raw_services if isinstance(raw_services, list) else []
         compact_item = next(
@@ -1387,13 +1418,17 @@ def plan_export_variant(
         output["generation_run_id"] = arguments.generation_run_id
     if arguments.current_recordings:
         output["current_recordings"] = True
-    plan = runtime.require_application().create_workflow_plan(
-        arguments.session_id,
-        target_stage="export",
-        overrides={"output": output},
-        expires_in_minutes=arguments.expires_in_minutes,
-        continuation=False,
-    )
+    application = runtime.require_application()
+    try:
+        plan = application.create_workflow_plan(
+            arguments.session_id,
+            target_stage="export",
+            overrides={"output": output},
+            expires_in_minutes=arguments.expires_in_minutes,
+            continuation=False,
+        )
+    except PandratorMcpError as error:
+        raise missing_input(error, application, arguments.session_id, "export") from error
     return workflow_plan_outcome(plan, view=arguments.view)
 
 

@@ -1549,8 +1549,8 @@ def test_batch_generation_projection_includes_pending_cache_hits_and_filters_chi
     assert outcome is not None and outcome.work is not None
     assert outcome.work.id == "job-cached"
     assert [action.arguments for action in outcome.next_actions] == [
-        {"work_id": "job-cached", "work_type": "job"},
-        {"work_id": "job-new", "work_type": "job"},
+        {"work_id": "job-cached", "work_type": "job", "wait_seconds": 25},
+        {"work_id": "job-new", "work_type": "job", "wait_seconds": 25},
     ]
     assert "private" not in str(result)
     assert "prompt" not in str(result)
@@ -1625,7 +1625,7 @@ def test_batch_projection_with_cached_ready_first_candidate_tracks_later_pending
     assert outcome is not None and outcome.work is not None
     assert outcome.work.id == "job-new-pending"
     assert [action.arguments for action in outcome.next_actions] == [
-        {"work_id": "job-new-pending", "work_type": "job"}
+        {"work_id": "job-new-pending", "work_type": "job", "wait_seconds": 25}
     ]
 
 

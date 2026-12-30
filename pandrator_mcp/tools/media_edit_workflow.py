@@ -321,7 +321,7 @@ def _source_action(
         reason = f"Attach the supplied {role} source using the inspected session revision."
     else:
         tool = "pandrator_import_local_source"
-        arguments.update({"root": source.root, "relative_path": source.relative_path})
+        arguments.update({"root_name": source.root_name, "relative_path": source.relative_path})
         reason = (
             f"Attach the supplied {role} source using the inspected session revision. "
             "For a source published at a public http(s) URL, use "

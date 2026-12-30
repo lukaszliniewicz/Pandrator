@@ -13,6 +13,7 @@ from ..schemas import (
     PatchSessionSettingsInput,
     UpdateSessionSettingsInput,
 )
+from ..schemas.common import IdempotencyKey
 from ..tools import (
     get_session_settings,
     patch_session_settings,
@@ -88,7 +89,7 @@ def register_session_settings_write_tools(
         ],
         expected_revision: Annotated[int, Field(ge=0)],
         value: dict[str, Any],
-        idempotency_key: str,
+        idempotency_key: IdempotencyKey,
     ) -> dict[str, Any]:
         """Replace the complete settings override using revision-safe idempotency.
 
@@ -129,7 +130,7 @@ def register_session_settings_write_tools(
         ],
         expected_revision: Annotated[int, Field(ge=0)],
         value: dict[str, Any],
-        idempotency_key: str,
+        idempotency_key: IdempotencyKey,
     ) -> dict[str, Any]:
         """Merge top-level fields into the stored override with revision-safe idempotency.
 

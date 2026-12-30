@@ -2070,7 +2070,7 @@ class ApplicationClientTests(unittest.TestCase):
                 "code": "artifact_delete_failed",
                 "message": f"The output file could not be removed: {host_path}",
             }}),
-            FakeResponse(409, {"error": {"code": "new_unaudited_code", "message": host_path}}),
+            FakeResponse(409, {"error": {"code": "new_code", "message": "The run has been replaced."}}),
         ])
         client = ApplicationClient(
             local_registry("http://127.0.0.1:8097").bind("local"),
@@ -2088,7 +2088,7 @@ class ApplicationClientTests(unittest.TestCase):
         )
         with self.assertRaises(PandratorMcpError) as bare:
             client.repair_generation_timing("run-1", preview=True)
-        self.assertEqual("revision_conflict", bare.exception.code)
+        self.assertEqual("state_conflict", bare.exception.code)
         # A known code whose text can carry host paths keeps only its code.
         with self.assertRaises(PandratorMcpError) as opaque:
             client.repair_generation_timing("run-1", preview=True)
@@ -2098,12 +2098,14 @@ class ApplicationClientTests(unittest.TestCase):
             {"status": 409, "downstream_code": "artifact_delete_failed"},
             opaque.exception.details,
         )
-        # An unrecognised code is never trusted with model context.
+        # A code this client has never heard of keeps its reason.
         with self.assertRaises(PandratorMcpError) as unknown:
             client.repair_generation_timing("run-1", preview=True)
-        self.assertEqual("revision_conflict", unknown.exception.code)
-        self.assertNotIn(host_path, str(unknown.exception))
-        self.assertEqual({"status": 409}, unknown.exception.details)
+        self.assertEqual("state_conflict", unknown.exception.code)
+        self.assertEqual("The run has been replaced.", str(unknown.exception))
+        self.assertEqual(
+            {"status": 409, "downstream_code": "new_code"}, unknown.exception.details
+        )
 
     def test_workflow_plan_preflight_conflict_keeps_the_application_reason(self):
         reason = (

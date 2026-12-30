@@ -158,9 +158,11 @@ def test_a_multilingual_session_goal_creates_a_project_not_an_in_session_transla
     steps = result["steps"]
     tools = [step["tool"] for step in steps]
     assert "pandrator_create_translation_project" in tools
-    assert {"session_id": "session-1", "kind": "correction"} in [
-        step.get("arguments") for step in steps
-    ]
+    assert {
+        "session_id": "session-1",
+        "kind": "correction",
+        "idempotency_key": "recommend-correct:session-1",
+    } in [step.get("arguments") for step in steps]
     assert not any(
         step.get("arguments", {}).get("kind") == "translation" for step in steps
     )
@@ -210,7 +212,7 @@ def test_a_translation_branch_plans_its_export_instead_of_a_new_project():
         for step in result["steps"]
         if step["tool"] == "pandrator_plan_export_variant"
     )
-    assert export["arguments"] == {"session_id": "session-1"}
+    assert export["arguments"] == {"session_id": "session-1", "current_recordings": True}
 
 
 def test_a_session_outside_a_project_still_creates_one():

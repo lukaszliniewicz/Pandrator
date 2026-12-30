@@ -6,7 +6,7 @@ from typing import Annotated, Literal
 
 from pydantic import Field, field_validator, model_validator
 
-from .common import ToolInput
+from .common import IdempotencyKey, ToolInput
 from .delegation import (
     DelegationContextDeltaInput,
     DelegationExecutionMixin,
@@ -44,11 +44,7 @@ class CreateDispatchRunInput(DelegationExecutionMixin):
     timing_context_mode: Literal["full", "overlap_only", "none"] = "full"
     substantial_gap_ms: int = Field(default=2_000, ge=0, le=60_000)
     glossary: dict[str, str] = Field(default_factory=dict, max_length=2_000)
-    idempotency_key: str = Field(
-        min_length=8,
-        max_length=200,
-        pattern=_SAFE_KEY,
-    )
+    idempotency_key: IdempotencyKey
 
     @field_validator("glossary")
     @classmethod
@@ -84,11 +80,7 @@ class ClaimDispatchBatchInput(ToolInput):
         default=None,
         pattern=r"^[0-9a-fA-F]{64}$",
     )
-    idempotency_key: str = Field(
-        min_length=8,
-        max_length=200,
-        pattern=_SAFE_KEY,
-    )
+    idempotency_key: IdempotencyKey
 
 
 class InspectDispatchSplitBoundariesInput(ToolInput):
@@ -105,11 +97,7 @@ class RenewDispatchBatchInput(ToolInput):
     batch_id: str = _BATCH_ID
     lease_token: str = Field(min_length=1, max_length=160)
     lease_seconds: int = Field(default=900, ge=30, le=3_600)
-    idempotency_key: str = Field(
-        min_length=8,
-        max_length=200,
-        pattern=_SAFE_KEY,
-    )
+    idempotency_key: IdempotencyKey
 
 
 class ReleaseDispatchBatchInput(ToolInput):
@@ -117,11 +105,7 @@ class ReleaseDispatchBatchInput(ToolInput):
 
     batch_id: str = _BATCH_ID
     lease_token: str = Field(min_length=1, max_length=160)
-    idempotency_key: str = Field(
-        min_length=8,
-        max_length=200,
-        pattern=_SAFE_KEY,
-    )
+    idempotency_key: IdempotencyKey
 
 
 class DispatchCorrectionOperationInput(ToolInput):
@@ -369,11 +353,7 @@ class SubmitDispatchBatchInput(ToolInput):
     result: DispatchStructuredResultInput | None = None
     response_text: str | None = Field(default=None, max_length=524_288)
     context_delta: DelegationContextDeltaInput = Field(default_factory=DelegationContextDeltaInput)
-    idempotency_key: str = Field(
-        min_length=8,
-        max_length=200,
-        pattern=_SAFE_KEY,
-    )
+    idempotency_key: IdempotencyKey
 
     @model_validator(mode="after")
     def validate_exactly_one_result(self):

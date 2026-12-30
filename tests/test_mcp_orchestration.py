@@ -797,7 +797,7 @@ class WaitForWorkTests(unittest.TestCase):
             )
         self.assertEqual(1, completed.result["wait"]["poll_count"])
         self.assertFalse(completed.result["wait"]["timed_out"])
-        self.assertEqual([5.0], clock.sleeps)
+        self.assertEqual([2.0], clock.sleeps)
         self.assertEqual(
             1, len([call for call in application.calls if call[0] == "events"])
         )

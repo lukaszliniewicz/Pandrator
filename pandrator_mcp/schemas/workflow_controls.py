@@ -4,7 +4,7 @@ from typing import Literal
 
 from pydantic import Field, model_validator
 
-from .common import ToolInput
+from .common import IdempotencyKey, ToolInput
 
 
 class TerminateDispatchRunInput(ToolInput):
@@ -13,7 +13,7 @@ class TerminateDispatchRunInput(ToolInput):
     action: Literal["cancelled", "superseded"]
     replacement_run_id: str | None = Field(default=None, min_length=1, max_length=120)
     reason: str = Field(min_length=1, max_length=4000)
-    idempotency_key: str = Field(min_length=8, max_length=200, pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{7,199}$")
+    idempotency_key: IdempotencyKey
 
     @model_validator(mode="after")
     def check_replacement(self):
@@ -34,7 +34,7 @@ class TerminateEditingDispatchRunInput(ToolInput):
     action: Literal["cancelled", "superseded"] = "cancelled"
     reason: str = Field(default="Cancelled.", min_length=1, max_length=4000)
     replacement_run_id: str | None = Field(default=None, min_length=1, max_length=120)
-    idempotency_key: str = Field(min_length=8, max_length=200, pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{7,199}$")
+    idempotency_key: IdempotencyKey
 
     @model_validator(mode="after")
     def check_replacement(self):

@@ -7,7 +7,7 @@ from typing import Any, Literal
 
 from pydantic import ConfigDict, Field, field_validator, model_validator
 
-from .common import ToolInput
+from .common import IdempotencyKey, ToolInput
 
 VoiceCategory = Literal["male", "female", "androgynous", "unspecified"]
 CharacterStatus = Literal["proposed", "accepted"]
@@ -166,11 +166,7 @@ class UpdateGenerationControlsInput(_StrictModel):
     characters: list[CharacterEntry] | None = Field(default=None, max_length=2000)
     cast: CastSettings | None = None
     unlock_ids: list[str] = Field(default_factory=list, max_length=2000)
-    idempotency_key: str = Field(
-        min_length=8,
-        max_length=200,
-        pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{7,199}$",
-    )
+    idempotency_key: IdempotencyKey
 
     @field_validator("unlock_ids", mode="before")
     @classmethod

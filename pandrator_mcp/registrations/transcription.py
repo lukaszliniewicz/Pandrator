@@ -10,6 +10,7 @@ from pydantic import Field
 from ..context import McpRuntime
 from ..native_enums import NativeNullableEnum
 from ..native_text import NativeNullableString
+from ..schemas.common import IdempotencyKey
 from ..schemas.transcription import (
     CancelTranscriptionInput,
     DeleteTranscriptionInput,
@@ -45,14 +46,7 @@ def register_transcription_tools(
     )
     def transcription_tool(
         source: TranscriptionSource,
-        idempotency_key: Annotated[
-            str,
-            Field(
-                min_length=8,
-                max_length=200,
-                pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{7,199}$",
-            ),
-        ],
+        idempotency_key: IdempotencyKey,
         format: Literal["txt", "srt", "json"] = "txt",
         language: Annotated[
             NativeNullableString,

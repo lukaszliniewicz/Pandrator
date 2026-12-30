@@ -2,11 +2,41 @@
 
 from __future__ import annotations
 
-from typing import Any, Generic, Literal, TypeVar
+from typing import Annotated, Any, Generic, Literal, TypeVar
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from ..errors import NextAction
+
+# The one rule for a retry key; the application client holds requests to it too.
+IDEMPOTENCY_KEY_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9._:-]{7,199}$"
+IdempotencyKey = Annotated[
+    str, Field(min_length=8, max_length=200, pattern=IDEMPOTENCY_KEY_PATTERN)
+]
+
+# Names of settings and overrides that hold a path, a command, a secret or an
+# address. No tool takes or repeats them.
+_PRIVATE_SETTING_NAMES = frozenset(
+    {
+        "api_base", "api_key", "application_origin", "authorization", "base_url",
+        "ca_bundle", "command", "connection", "credential", "credential_reference",
+        "endpoint", "external_path", "host", "origin", "password", "path", "port",
+        "private_key", "proxy", "proxy_origin", "qwen_aligner_cache_dir",
+        "qwen_aligner_executable", "secret", "token", "url", "workspace",
+    }
+)
+_PRIVATE_SETTING_ENDINGS = (
+    "_api_key", "_command", "_credential", "_endpoint", "_origin", "_password",
+    "_path", "_private_key", "_proxy", "_secret", "_token", "_url",
+)
+
+
+def is_private_setting_name(key: object) -> bool:
+    name = str(key).strip().lower().replace("-", "_")
+    # A saved speech endpoint is chosen by its ID in the catalogue, not by address.
+    if name == "openai_audio_endpoint":
+        return False
+    return name in _PRIVATE_SETTING_NAMES or name.endswith(_PRIVATE_SETTING_ENDINGS)
 
 
 class ToolInput(BaseModel):

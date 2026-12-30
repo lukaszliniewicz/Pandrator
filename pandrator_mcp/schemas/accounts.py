@@ -6,7 +6,7 @@ from typing import Literal
 
 from pydantic import ConfigDict, Field, field_validator, model_validator
 
-from .common import ToolInput
+from .common import IdempotencyKey, ToolInput
 
 _IDEMPOTENCY_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9._:-]{7,199}$"
 
@@ -25,11 +25,7 @@ class CreateUserInput(_StrictAccountInput):
     login_name: str = Field(max_length=4096)
     display_name: str = Field(max_length=4096)
     role: Literal["user", "administrator"] = "user"
-    idempotency_key: str = Field(
-        min_length=8,
-        max_length=200,
-        pattern=_IDEMPOTENCY_PATTERN,
-    )
+    idempotency_key: IdempotencyKey
 
 
 class UserAccountChanges(_StrictAccountInput):
@@ -54,11 +50,7 @@ class UpdateUserInput(_StrictAccountInput):
     user_id: str = Field(min_length=1, max_length=64)
     expected_auth_revision: int = Field(gt=0, strict=True)
     changes: UserAccountChanges
-    idempotency_key: str = Field(
-        min_length=8,
-        max_length=200,
-        pattern=_IDEMPOTENCY_PATTERN,
-    )
+    idempotency_key: IdempotencyKey
 
     @field_validator("user_id")
     @classmethod

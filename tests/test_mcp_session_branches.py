@@ -345,7 +345,9 @@ def test_create_translation_project_tool_returns_a_bounded_work_handle(tmp_path)
         "pandrator_get_work",
         "pandrator_get_translation_project",
     ]
-    assert outcome.next_actions[0].arguments == {"work_id": "work-1", "wait_seconds": 7}
+    assert outcome.next_actions[0].arguments == {
+        "work_id": "work-1", "work_type": "job", "wait_seconds": 7
+    }
     assert outcome.next_actions[1].arguments == {"session_id": "session-1"}
 
 

@@ -6,7 +6,7 @@ from typing import Literal
 
 from pydantic import ConfigDict, Field, model_validator
 
-from .common import ToolInput
+from .common import IdempotencyKey, ToolInput
 
 
 class ComparisonExportClipInput(ToolInput):
@@ -33,11 +33,7 @@ class ComparisonExportInput(ToolInput):
     )
     gap_ms: int = Field(default=350, ge=0, le=10_000)
     output_format: Literal["wav", "mp3"] = "wav"
-    idempotency_key: str = Field(
-        min_length=8,
-        max_length=200,
-        pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{7,199}$",
-    )
+    idempotency_key: IdempotencyKey
 
     @model_validator(mode="after")
     def validate_clip_selection(self) -> "ComparisonExportInput":

@@ -143,7 +143,9 @@ def test_regeneration_timeout_keeps_operation_and_exact_retry_inputs():
     with pytest.raises(PandratorMcpError):
         regenerate_segments(SimpleNamespace(require_application=lambda: app), arguments)
     assert error.next_actions[0].tool == "pandrator_get_generation_operation"
-    assert error.next_actions[0].arguments == {"operation_id": "admission-1"}
+    assert error.next_actions[0].arguments == {
+        "operation_id": "admission-1", "wait_seconds": 25, "include_coverage": True
+    }
     assert error.next_actions[1].arguments == arguments.model_dump(mode="json", exclude_unset=True)
 
 

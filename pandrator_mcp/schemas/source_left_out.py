@@ -6,7 +6,7 @@ from typing import Literal
 
 from pydantic import Field, model_validator
 
-from .common import ToolInput
+from .common import IdempotencyKey, ToolInput
 
 
 class SourceLeftOutInput(ToolInput):
@@ -19,7 +19,7 @@ class SourceLeftOutInput(ToolInput):
     limit: int = Field(default=100, ge=1, le=500)
     expected_clean_text_artifact_id: str | None = Field(default=None, max_length=80)
     expected_content_hash: str | None = Field(default=None, max_length=256)
-    idempotency_key: str | None = Field(default=None, min_length=8, max_length=200)
+    idempotency_key: IdempotencyKey | None = None
 
     @model_validator(mode="after")
     def validate_action(self) -> SourceLeftOutInput:

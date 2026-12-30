@@ -70,6 +70,7 @@ def test_voice_catalog_forwards_flat_filters_and_projects_safe_items():
             tag="Narrator",
             ready_only=True,
             sort="recently_updated",
+            view="full",
             limit=10,
             cursor="cursor-1",
         ),
@@ -437,7 +438,7 @@ def test_voice_catalog_compact_projection_reduces_synthetic_three_row_json_bytes
         "items": [row(index) for index in range(3)],
     }
 
-    full = voice_catalog(_runtime(application), VoiceCatalogInput())
+    full = voice_catalog(_runtime(application), VoiceCatalogInput(view="full"))
     compact = voice_catalog(_runtime(application), VoiceCatalogInput(view="compact"))
     full_bytes = len(json.dumps(full, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
     compact_bytes = len(

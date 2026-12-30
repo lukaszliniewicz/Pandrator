@@ -1485,13 +1485,24 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
     @app.get("/api/v1/sessions/<session_id>/subtitles")
     @require_auth
     def subtitle_documents(session_id: str):
+        rows = request.args.get("rows", "true").strip().lower()
+        if rows not in {"true", "false"}:
+            return error_response("validation_error", "rows must be true or false.", 422)
         try:
             sessions.get(session_id)
-            return jsonify(subtitle_review.documents(session_id))
+            return jsonify(
+                subtitle_review.documents(
+                    session_id,
+                    stage=request.args.get("stage"),
+                    rows=rows == "true",
+                )
+            )
         except KeyError:
             return error_response(
                 "not_found", "Project or subtitle document not found.", 404
             )
+        except ValueError as error:
+            return error_response("validation_error", str(error), 422)
 
     @app.get("/api/v1/sessions/<session_id>/subtitles/catalog")
     @require_auth

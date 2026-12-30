@@ -424,6 +424,13 @@ class SubtitleReviewRequest(StrictModel):
     expected_revision: int = Field(ge=0)
     segments: list[SubtitleSegmentInput] = Field(min_length=1)
     dry_run: StrictBool = False
+    replace_document: StrictBool = Field(
+        default=False,
+        description=(
+            "These captions come from a file and replace the stage's document as a "
+            "new revision, with passages of their own. Not with source_artifact_id."
+        ),
+    )
 
 
 class SubtitlePassageInput(StrictModel):

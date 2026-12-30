@@ -385,7 +385,16 @@ async def invoke_case(
         assert value["result"] == {**(case.expected_result or {}), **wait_receipt(case)}
         assert value["work"] is None
         assert value["warnings"] == []
-        assert value["next_actions"] == []
+        # An unfinished transcription is waited for, a finished one is read.
+        following = {
+            "queued": ["pandrator_transcription_get"],
+            "running": ["pandrator_transcription_get"],
+            "succeeded": ["pandrator_transcription_result"],
+        }
+        waited = case.tool in {"pandrator_transcribe", "pandrator_transcription_get"}
+        assert [action["tool"] for action in value["next_actions"]] == (
+            following.get(str(value["result"].get("status")), []) if waited else []
+        )
     for item in calls:
         assert item["headers"]["X-Request-ID"] == value["request_id"]
         assert re.fullmatch(r"00-[0-9a-f]{32}-[0-9a-f]{16}-01", item["headers"]["traceparent"])

@@ -6,7 +6,7 @@ from typing import Literal
 
 from pydantic import Field, field_validator, model_validator
 
-from .common import ToolInput
+from .common import IdempotencyKey, ToolInput
 
 _SAFE_KEY = r"^[A-Za-z0-9][A-Za-z0-9._:-]{7,199}$"
 
@@ -15,7 +15,7 @@ class CreateMediaEditDispatchRunInput(ToolInput):
     session_id: str = Field(min_length=1, max_length=80)
     revision: int = Field(ge=1)
     instructions: str = Field(min_length=1, max_length=16_000)
-    idempotency_key: str = Field(min_length=8, max_length=200, pattern=_SAFE_KEY)
+    idempotency_key: IdempotencyKey
 
     @field_validator("instructions")
     @classmethod
@@ -38,20 +38,20 @@ class GetMediaEditDispatchRunInput(ToolInput):
 class ClaimMediaEditDispatchBatchInput(ToolInput):
     run_id: str = Field(min_length=1, max_length=120)
     lease_seconds: int = Field(default=900, ge=30, le=3_600)
-    idempotency_key: str = Field(min_length=8, max_length=200, pattern=_SAFE_KEY)
+    idempotency_key: IdempotencyKey
 
 
 class RenewMediaEditDispatchBatchInput(ToolInput):
     batch_id: str = Field(min_length=1, max_length=120)
     lease_token: str = Field(min_length=1, max_length=160)
     lease_seconds: int = Field(default=900, ge=30, le=3_600)
-    idempotency_key: str = Field(min_length=8, max_length=200, pattern=_SAFE_KEY)
+    idempotency_key: IdempotencyKey
 
 
 class ReleaseMediaEditDispatchBatchInput(ToolInput):
     batch_id: str = Field(min_length=1, max_length=120)
     lease_token: str = Field(min_length=1, max_length=160)
-    idempotency_key: str = Field(min_length=8, max_length=200, pattern=_SAFE_KEY)
+    idempotency_key: IdempotencyKey
 
 
 class MediaEditDispatchCutInput(ToolInput):
@@ -81,4 +81,4 @@ class SubmitMediaEditDispatchBatchInput(ToolInput):
     batch_id: str = Field(min_length=1, max_length=120)
     lease_token: str = Field(min_length=1, max_length=160)
     result: MediaEditDispatchResultInput
-    idempotency_key: str = Field(min_length=8, max_length=200, pattern=_SAFE_KEY)
+    idempotency_key: IdempotencyKey

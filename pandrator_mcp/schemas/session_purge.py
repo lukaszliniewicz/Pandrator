@@ -6,7 +6,7 @@ from typing import Any, Literal
 
 from pydantic import Field, StrictBool, field_validator
 
-from .common import ToolInput
+from .common import IdempotencyKey, ToolInput
 
 
 class SessionPurgeInput(ToolInput):
@@ -25,8 +25,7 @@ class SessionPurgeInput(ToolInput):
 
 class PreviewSessionDeletionInput(SessionPurgeInput):
     admission: StrictBool = True
-    idempotency_key: str | None = Field(default=None, min_length=8, max_length=200,
-                                        pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{7,199}$")
+    idempotency_key: IdempotencyKey | None = None
 
 
 class DeleteSessionPermanentlyInput(SessionPurgeInput):
@@ -34,8 +33,7 @@ class DeleteSessionPermanentlyInput(SessionPurgeInput):
     impact_token: str = Field(min_length=64, max_length=64, pattern=r"^[0-9a-fA-F]{64}$")
     confirm: Literal[True]
     admission: StrictBool = True
-    idempotency_key: str | None = Field(default=None, min_length=8, max_length=200,
-                                        pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{7,199}$")
+    idempotency_key: IdempotencyKey | None = None
 
 
 class GetSessionPurgeInspectionInput(ToolInput):

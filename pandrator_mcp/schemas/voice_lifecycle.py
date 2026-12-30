@@ -7,7 +7,7 @@ from typing import Any, Literal, get_args
 
 from pydantic import Field, StrictFloat, StrictStr, field_validator, model_validator
 
-from .common import ToolInput
+from .common import IdempotencyKey, ToolInput
 
 VoiceCategory = Literal["male", "female", "androgynous", "unspecified"]
 Pitch = Literal["low", "mid", "high"]
@@ -113,7 +113,7 @@ class VoiceCreateInput(ToolInput):
     description: str | None = Field(default=None, max_length=4_000)
     voice_category: VoiceCategory = "unspecified"
     profile: dict[str, Any] | None = Field(default=None)
-    idempotency_key: str = Field(min_length=8, max_length=200, pattern=_SAFE_KEY)
+    idempotency_key: IdempotencyKey
     workspace_id: StrictStr | None = Field(
         default=None, min_length=1, max_length=_SCOPE_ROOT_MAX_LENGTH
     )
@@ -146,7 +146,7 @@ class DesignGoogleVoiceInput(ToolInput):
         pattern=r"^[a-zA-Z]{2,3}(?:-[a-zA-Z0-9]{2,8})*$",
     )
     voice_category: VoiceCategory = "unspecified"
-    idempotency_key: str = Field(min_length=8, max_length=200, pattern=_SAFE_KEY)
+    idempotency_key: IdempotencyKey
     workspace_id: StrictStr | None = Field(
         default=None, min_length=1, max_length=_SCOPE_ROOT_MAX_LENGTH
     )
@@ -165,7 +165,7 @@ class DesignGoogleVoiceInput(ToolInput):
 class VoiceCatalogInput(ToolInput):
     """Flat bounded query for the normalized voice catalog."""
 
-    view: Literal["full", "compact"] = "full"
+    view: Literal["full", "compact"] = "compact"
     fields: VoiceCatalogFields | None = Field(default=None, min_length=1, max_length=20)
     workspace_id: StrictStr | None = Field(
         default=None, min_length=1, max_length=_SCOPE_ROOT_MAX_LENGTH
@@ -250,7 +250,7 @@ class GetVoiceSamplesInput(ToolInput):
 
 
 class _RevisionWriteInput(ToolInput):
-    idempotency_key: str = Field(min_length=8, max_length=200, pattern=_SAFE_KEY)
+    idempotency_key: IdempotencyKey
 
 
 class PromoteVoiceDesignInput(_RevisionWriteInput):

@@ -7,7 +7,7 @@ from typing import Literal
 from pydantic import Field
 
 from ..waits import WAIT_DESCRIPTION
-from .common import ToolInput
+from .common import IdempotencyKey, ToolInput
 
 
 class ListWorkInput(ToolInput):
@@ -42,8 +42,4 @@ class GetWorkLogInput(ToolInput):
 class CancelWorkInput(ToolInput):
     work_type: Literal["job", "manager_operation"] = "job"
     work_id: str = Field(min_length=1, max_length=120)
-    idempotency_key: str = Field(
-        min_length=8,
-        max_length=200,
-        pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{7,199}$",
-    )
+    idempotency_key: IdempotencyKey

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from .common import ToolInput
+from .common import IdempotencyKey, ToolInput
 
 _IDEMPOTENCY_KEY_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9._:-]{7,199}$"
 _UUID = r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
@@ -33,11 +33,7 @@ class CopyCurrentProjectInput(ProjectCopyToolInput):
     destination_connections: list[ProjectCopyConnectionChoice] | None = Field(default=None, max_length=512)
     expected_fingerprint: str = Field(pattern=r"^[0-9a-f]{64}$")
     name: str | None = Field(default=None, min_length=1, max_length=255)
-    idempotency_key: str = Field(
-        min_length=8,
-        max_length=200,
-        pattern=_IDEMPOTENCY_KEY_PATTERN,
-    )
+    idempotency_key: IdempotencyKey
 
 
 class GetProjectCopyInput(ProjectCopyToolInput):

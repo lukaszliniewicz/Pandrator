@@ -99,7 +99,7 @@ TXT contains plain transcript text. SRT uses Pandrator's existing subtitle compo
 
 ```json
 {
-  "source": {"kind":"local_file","root":"recordings","path":"meeting.m4a"},
+  "source": {"kind":"local_file","root_name":"recordings","relative_path":"meeting.m4a"},
   "format":"srt",
   "language":"auto",
   "wait_seconds":30,

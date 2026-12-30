@@ -15995,6 +15995,12 @@
             "default": null,
             "title": "Expected Source Hash"
           },
+          "replace_document": {
+            "default": false,
+            "description": "These captions come from a file and replace the stage's document as a new revision, with passages of their own. Not with source_artifact_id.",
+            "title": "Replace Document",
+            "type": "boolean"
+          },
           "segments": {
             "items": {
               "$ref": "#/components/schemas/SubtitleSegmentInput"
@@ -36564,6 +36570,31 @@
       "get": {
         "operationId": "getSubtitleComparison",
         "parameters": [
+          {
+            "description": "Only this stage; available_stages names the others.",
+            "in": "query",
+            "name": "stage",
+            "required": false,
+            "schema": {
+              "enum": [
+                "transcription",
+                "correction",
+                "translation",
+                "tts_optimization"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "false leaves the comparison rows out.",
+            "in": "query",
+            "name": "rows",
+            "required": false,
+            "schema": {
+              "default": true,
+              "type": "boolean"
+            }
+          },
           {
             "in": "path",
             "name": "sessionId",
