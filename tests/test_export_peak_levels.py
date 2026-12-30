@@ -203,7 +203,7 @@ def _add_sounds(case, monkeypatch, record, directory) -> None:
     """Stand in for a sound plan: a full-scale effect on top of the master."""
 
     def render(_context, audio, **_kwargs):
-        _master, master_path = case.handlers._resolve_input(audio.id)
+        _master, master_path = case.handlers.files.resolve_input(audio.id)
         mixed = directory / "with-sounds.wav"
         _ffmpeg(
             "-i",

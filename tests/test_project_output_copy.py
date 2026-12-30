@@ -741,7 +741,7 @@ def test_registered_saved_output_lifecycle_recopy_and_current_assembly_selection
     handlers = f.case.app.extensions["pandrator"]["workflow_handlers"]
     with execution_actor_scope(actor):
         inputs = resolve_export_inputs(
-            handlers._output_workflow_context(),
+            handlers.delivery.context(),
             {
                 "session_id": target,
                 "settings": {
@@ -789,7 +789,7 @@ def test_registered_saved_output_lifecycle_recopy_and_current_assembly_selection
             assert session.scalar(select(func.count()).select_from(model)) == count
     with execution_actor_scope(actor):
         fresh_inputs = resolve_export_inputs(
-            handlers._output_workflow_context(),
+            handlers.delivery.context(),
             {
                 "session_id": target,
                 "settings": {

@@ -38,6 +38,7 @@ from pandrator.web.db.models import (
 from pandrator.web.jobs.agentic_runs import AgenticRunStore
 from pandrator.web.jobs.jobs import JobQueue
 from pandrator.web.jobs.usage import usage_summary
+from pandrator.web.jobs.usage_records import tts_usage_event
 from pandrator.web.ownership.usage_identity import (
     UsageOwnership,
     bind_usage_ownership,
@@ -77,7 +78,7 @@ class UsageCase:
             return run
 
     def record(self, name: str = "alpha", **kwargs: Any) -> None:
-        self.handlers._record_usage(
+        self.handlers.usage.record(
             self.sessions[name].id,
             "translation",
             {"model_name": "synthetic/model"},
@@ -152,9 +153,7 @@ def test_sessionless_preview_accounting_uses_its_job_and_artifact(
         "pandrator.logic.tts_handler.estimate_tts_usage",
         lambda *_args: {"provider": "synthetic", "model": "test", "cost_usd": 0.02},
     )
-    event = case.handlers._tts_usage_event(
-        "", {}, "Synthetic text", 1000, job_id=job.id, artifact_id=artifact.id
-    )
+    event = tts_usage_event("", {}, "Synthetic text", 1000, job_id=job.id, artifact_id=artifact.id)
     with case.database.immediate_session() as session:
         bind_usage_ownership(session, event)
         session.add(event)

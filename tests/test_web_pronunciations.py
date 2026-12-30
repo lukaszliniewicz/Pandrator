@@ -14,6 +14,7 @@ from pandrator.web.voices.pronunciations import (
     validate_respelling,
 )
 from pandrator.web.workflow.workflow_handlers import WorkflowHandlers
+from tests.support.run_wording import optimize_in_run
 from tests.test_account_authentication_integration import case as case  # noqa: F401
 from tests.test_evidence_access_routes import body, headers, team
 from tests.test_provider_workspace_access import scoped_token
@@ -342,7 +343,8 @@ class ReviewedPronunciationLanguageTests(unittest.TestCase):
             settings={},
         )
 
-        optimized, _model = self.handlers._optimize_generation_texts(
+        optimized, _model = optimize_in_run(
+            self.handlers,
             self.session.id,
             segment_ids,
             [text],

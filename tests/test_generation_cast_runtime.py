@@ -379,14 +379,10 @@ def test_customvoice_requires_a_native_speaker():
     assert resolve_binding(None, {"voice": "Ryan"}, settings)["voice"] == "Ryan"
 
 
-def test_preview_service_override_keeps_cast_and_reports_cached_readiness(case):
+def test_preview_service_override_keeps_cast_without_building_the_catalogue(case):
     plan, _xml = seed_cast(case)
     catalogue = case["services"]["tts_catalogue"]
-    with patch.object(
-        catalogue,
-        "snapshot",
-        return_value=({"services": [{"id": "audio_cpp", "available": True, "models": []}]}, 1),
-    ) as refresh:
+    with patch.object(catalogue, "snapshot", side_effect=AssertionError("catalogue not needed")):
         response = case["post"](
             "/" + plan["id"] + "/preview",
             {
@@ -399,11 +395,11 @@ def test_preview_service_override_keeps_cast_and_reports_cached_readiness(case):
     assert response.status_code == 200, response.get_json()
     result = response.get_json()
     assert len(result["parts"]) == 3
-    assert result["readiness"]["model_available"] is False
-    assert result["readiness"]["compilation_only"] is True
+    assert result["readiness"] == {
+        "compilation_only": True,
+        "acoustic_compliance": "not_tested",
+    }
     assert result["generation_source"]["plan_revision_id"] == case["revision_id"]
-    refresh.assert_called_once()
-    assert refresh.call_args.kwargs["refresh"] is False
 
 
 @pytest.mark.parametrize("cancel_at", ["part", "verification"])
@@ -1251,7 +1247,7 @@ def test_timed_annotated_cues_remain_integral_and_store_document_markup(case):
         session_id=case["session_id"],
         metadata={"speech_markup": {"1": xml}},
     )
-    _doc, revision = handlers._store_srt_document(
+    _doc, revision = handlers.subtitles.store_srt_document(
         case["session_id"], artifact, "tts_optimization", language="en"
     )
     with database.session() as session:

@@ -119,6 +119,20 @@ def test_voice_catalog_forwards_flat_filters_and_projects_safe_items():
     assert "provider_token" not in str(result)
 
 
+def test_voice_catalog_says_when_the_list_starts_again():
+    application = Mock()
+    application.voice_catalog.return_value = {
+        "schema_version": "1",
+        "catalog_revision": "rev-2",
+        "total": 0,
+        "next_cursor": None,
+        "cursor_reset": "The catalog changed; showing the first page.",
+        "items": [],
+    }
+    result = voice_catalog(_runtime(application), VoiceCatalogInput(cursor="older"))
+    assert result["cursor_reset"] == "The catalog changed; showing the first page."
+
+
 def test_voice_catalog_compact_default_projects_safe_rows_and_keeps_page_metadata():
     application = Mock()
     application.voice_catalog.return_value = {

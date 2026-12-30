@@ -409,7 +409,7 @@ def test_matching_and_export_resolution_distinguish_sides_after_manual_selection
         # must honor the requested side, including default AFTER.
         for export_snapshot in (snapshot, None):
             inputs = resolve_export_inputs(
-                handlers._output_workflow_context(), _export_payload(rig, side, export_snapshot)
+                handlers.delivery.context(), _export_payload(rig, side, export_snapshot)
             )
             assert inputs.selected_audio.id == expected_id
             assert inputs.selected_audio.metadata_json["audio_version_take_ids"] == take_ids
@@ -432,7 +432,9 @@ def test_inline_export_variant_carries_exact_side_and_partial_baseline(rig, side
     )
     handlers = WorkflowHandlers(rig.database, rig.paths)
     payload = _export_payload(rig, side, prepared["snapshot"])
-    with mock.patch.object(handlers, "export", return_value={"artifact_ids": []}) as export:
+    with mock.patch.object(
+        handlers.delivery, "export", return_value={"artifact_ids": []}
+    ) as export:
         handlers.handler_registry["export.variant"](payload, lambda *_: None, threading.Event())
     exported_payload = export.call_args.args[0]
     assert exported_payload["settings"]["audio_version_side"] == side
@@ -449,7 +451,7 @@ def test_inline_export_variant_carries_exact_side_and_partial_baseline(rig, side
             expected.values()
         )
         assert expected[rig.segment_ids[1]] == rig.before[rig.segment_ids[1]]
-    inputs = resolve_export_inputs(handlers._output_workflow_context(), exported_payload)
+    inputs = resolve_export_inputs(handlers.delivery.context(), exported_payload)
     assert inputs.selected_audio.id == selected_id
     assert inputs.selected_audio.metadata_json["audio_version_take_ids"] == expected
 
@@ -462,7 +464,7 @@ def test_inline_before_live_and_after_export_rejects_live_run_or_job(rig):
         audio_version_side="before",
         run_override={"output": {"format": "wav"}},
     )["snapshot"]
-    artifact_id = handlers._ensure_export_generation_assembly(
+    artifact_id = handlers.delivery.ensure_assembly(
         session_id=rig.record.id,
         generation_run_id=rig.run_id,
         audio_version_side="before",
@@ -471,7 +473,7 @@ def test_inline_before_live_and_after_export_rejects_live_run_or_job(rig):
         cancel_event=threading.Event(),
     )
     inputs = resolve_export_inputs(
-        handlers._output_workflow_context(), _export_payload(rig, "before", snapshot, artifact_id)
+        handlers.delivery.context(), _export_payload(rig, "before", snapshot, artifact_id)
     )
     assert inputs.selected_audio.metadata_json["audio_version_take_ids"] == rig.before
     for run_status, job_status in (("running", "running"), ("partial", "running")):
@@ -479,7 +481,7 @@ def test_inline_before_live_and_after_export_rejects_live_run_or_job(rig):
             session.get(GenerationRun, rig.run_id).status = run_status
             session.get(Job, rig.job_id).status = job_status
         with pytest.raises(ValueError, match="finish"):
-            handlers._ensure_export_generation_assembly(
+            handlers.delivery.ensure_assembly(
                 session_id=rig.record.id,
                 generation_run_id=rig.run_id,
                 resolved_settings_snapshot=snapshot,
@@ -489,7 +491,7 @@ def test_inline_before_live_and_after_export_rejects_live_run_or_job(rig):
         for export_snapshot in (snapshot, None):
             with pytest.raises(ValueError, match="finish"):
                 resolve_export_inputs(
-                    handlers._output_workflow_context(),
+                    handlers.delivery.context(),
                     _export_payload(rig, "after", export_snapshot),
                 )
 
@@ -522,11 +524,11 @@ def test_export_rejects_unavailable_pinned_take_without_chronological_fallback(r
     for export_snapshot in (snapshot, None):
         with pytest.raises(ValueError, match="pinned recast"):
             resolve_export_inputs(
-                handlers._output_workflow_context(),
+                handlers.delivery.context(),
                 _export_payload(rig, side, export_snapshot, artifact_id),
             )
     with pytest.raises(ValueError, match="pinned recast"):
-        handlers._ensure_export_generation_assembly(
+        handlers.delivery.ensure_assembly(
             session_id=rig.record.id,
             generation_run_id=rig.run_id,
             audio_version_side=side,
@@ -565,6 +567,6 @@ def test_export_rejects_wrong_assembly_pin_without_other_available_side_fallback
     handlers = WorkflowHandlers(rig.database, rig.paths)
     with pytest.raises(ValueError, match="no longer current"):
         resolve_export_inputs(
-            handlers._output_workflow_context(),
+            handlers.delivery.context(),
             _export_payload(rig, "after", snapshot, artifact_id),
         )

@@ -132,7 +132,7 @@ class MediaEditProposalRouteTests(unittest.TestCase):
                 "_with_database_llm_settings",
                 return_value=hydrated,
             ),
-            patch.object(services.workflow_handlers, "_record_usage"),
+            patch.object(services.workflow_handlers.usage, "record"),
             patch(
                 "pandrator.logic.llm_handler.chat_completion_with_metadata",
                 side_effect=completion,

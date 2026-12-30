@@ -52,9 +52,12 @@ from pandrator.web.db.models import (
 )
 from pandrator.web.generation.generation_service import GenerationService
 from pandrator.web.jobs.jobs import JobQueue
+from pandrator.web.jobs.stage_progress import fraction_message_callback, scaled_progress_callback
+from pandrator.web.jobs.usage_records import tts_usage_event
 from pandrator.web.plans.generation_audio_identity import IDENTITY_KEY, AudioIdentityContext
 from pandrator.web.plans.speech_planning import SPEECH_PROMPT_REVISION
 from pandrator.web.projects.artifact_identity import resolve_artifact_ownership
+from pandrator.web.providers.speech_service_urls import speech_service_urls
 from pandrator.web.providers.tts_optimization import OptimizationUsage
 from pandrator.web.providers.tts_providers import TtsBatchResult, TtsCapabilities
 from pandrator.web.sessions.sessions import SessionService
@@ -65,10 +68,10 @@ from pandrator.web.voices.pronunciations import PronunciationLibrary
 from pandrator.web.workflow.workflow_handlers import (
     WorkflowHandlers,
     _apply_selected_segment_tts_override,
-    _fraction_message_callback,
     _secret_free_tts_settings,
     _source_cleaning_progress_callback,
 )
+from tests.support.run_wording import optimize_in_run
 from tests.web_test_support import prepare_web_test_data_root
 
 
@@ -118,7 +121,7 @@ class WebWorkflowHandlerTests(unittest.TestCase):
             response_count=1,
         )
         for result in (first, second):
-            self.handlers._record_usage(
+            self.handlers.usage.record(
                 self.session.id,
                 "tts_optimization",
                 settings,
@@ -207,7 +210,7 @@ class WebWorkflowHandlerTests(unittest.TestCase):
                 "_with_database_llm_settings",
                 return_value=hydrated,
             ),
-            mock.patch.object(self.handlers, "_record_usage"),
+            mock.patch.object(self.handlers.usage, "record"),
             mock.patch(
                 "pandrator.logic.llm_handler.chat_completion_with_metadata",
                 return_value=SimpleNamespace(content='{"cuts":[]}'),
@@ -274,7 +277,7 @@ class WebWorkflowHandlerTests(unittest.TestCase):
         with (
             mock.patch.object(self.handlers.media_edit, "revision", return_value=revision),
             mock.patch.object(self.handlers, "_with_database_llm_settings", return_value=hydrated),
-            mock.patch.object(self.handlers, "_record_usage") as record_usage,
+            mock.patch.object(self.handlers.usage, "record") as record_usage,
             mock.patch(
                 "pandrator.logic.llm_handler.chat_completion_with_metadata",
                 side_effect=refusal,
@@ -335,7 +338,7 @@ class WebWorkflowHandlerTests(unittest.TestCase):
         with (
             mock.patch.object(self.handlers.media_edit, "revision", return_value=revision),
             mock.patch.object(self.handlers, "_with_database_llm_settings", return_value=hydrated),
-            mock.patch.object(self.handlers, "_record_usage") as record_usage,
+            mock.patch.object(self.handlers.usage, "record") as record_usage,
             mock.patch(
                 "pandrator.logic.llm_handler.chat_completion_with_metadata",
                 side_effect=answer,
@@ -420,14 +423,14 @@ class WebWorkflowHandlerTests(unittest.TestCase):
             database=self.database,
             paths=self.paths,
             artifacts=self.artifacts,
-            _resolve_input=self.handlers._resolve_input,
-            _session_dir=self.handlers._session_dir,
-            _operation_dir=self.handlers._operation_dir,
+            _resolve_input=self.handlers.files.resolve_input,
+            _session_dir=self.handlers.files.session_dir,
+            _operation_dir=self.handlers.files.operation_dir,
             _session_record=self.handlers._session_record,
             _store_generation_plan=self.handlers._store_generation_plan,
             _validate_download_url=self.handlers._validate_download_url,
-            _scaled_progress_callback=workflow_handlers._scaled_progress_callback,
-            _fraction_message_callback=workflow_handlers._fraction_message_callback,
+            _scaled_progress_callback=scaled_progress_callback,
+            _fraction_message_callback=fraction_message_callback,
             _source_cleaning_progress_callback=workflow_handlers._source_cleaning_progress_callback,
         )
         result = clean_source(
@@ -469,7 +472,7 @@ class WebWorkflowHandlerTests(unittest.TestCase):
         records = [{"text": "Narration."}]
         with (
             mock.patch(
-                "pandrator.web.workflow.workflow_handlers._scaled_progress_callback",
+                "pandrator.web.workflow.workflow_handlers.scaled_progress_callback",
                 return_value=callback,
             ) as scale,
             mock.patch(
@@ -564,7 +567,7 @@ class WebWorkflowHandlerTests(unittest.TestCase):
         fraction_callback, phase_callback = mock.Mock(), mock.Mock()
         with (
             mock.patch(
-                "pandrator.web.workflow.workflow_handlers._fraction_message_callback",
+                "pandrator.web.workflow.workflow_handlers.fraction_message_callback",
                 return_value=fraction_callback,
             ) as fraction,
             mock.patch(
@@ -735,7 +738,9 @@ class WebWorkflowHandlerTests(unittest.TestCase):
                 "synthesize",
                 return_value=AudioSegment.silent(duration=25),
             ),
-            mock.patch.object(self.handlers, "_tts_usage_event", return_value=None),
+            mock.patch(
+                "pandrator.web.generation.voice_previews.tts_usage_event", return_value=None
+            ),
         ):
             first = self.handlers.preview_tts_voice(
                 {
@@ -809,7 +814,7 @@ class WebWorkflowHandlerTests(unittest.TestCase):
 
     def test_fraction_message_progress_uses_the_primary_work_counter(self):
         updates = []
-        callback = _fraction_message_callback(
+        callback = fraction_message_callback(
             lambda value, detail=None: updates.append((value, detail)),
             0.1,
             0.5,
@@ -1568,7 +1573,7 @@ class WebWorkflowHandlerTests(unittest.TestCase):
                 return_value={"export"},
             ),
             mock.patch.object(
-                self.handlers,
+                self.handlers.delivery,
                 "export_variant",
                 return_value={"artifact_ids": ["fixture-export"]},
             ) as export_variant,
@@ -2288,16 +2293,16 @@ class WebWorkflowHandlerTests(unittest.TestCase):
             manager_bridge=self.handlers.manager_bridge,
             tts_providers=self.handlers.tts_providers,
             _session_record=self.handlers._session_record,
-            _session_dir=self.handlers._session_dir,
+            _session_dir=self.handlers.files.session_dir,
             _usable_language=self.handlers._usable_language,
             _optimize_generation_texts=self.handlers._optimize_generation_texts,
-            _tts_urls=self.handlers._tts_urls,
+            _tts_urls=speech_service_urls,
             _negotiated_tts_batch_size=self.handlers._negotiated_tts_batch_size,
-            prepare_audio_cpp_voice_reference=self.handlers.prepare_audio_cpp_voice_reference,
-            _ensure_qwen_cloned_voice=self.handlers._ensure_qwen_cloned_voice,
+            prepare_audio_cpp_voice_reference=self.handlers.voice_references.prepare_audio_cpp,
+            _ensure_qwen_cloned_voice=self.handlers.voice_references.require_qwen_voice,
             _start_streaming_tts_batch=self.handlers._start_streaming_tts_batch,
             _verification_metadata=self.handlers._verification_metadata,
-            _tts_usage_event=self.handlers._tts_usage_event,
+            _tts_usage_event=tts_usage_event,
             _resume_generation_after_regeneration=self.handlers._resume_generation_after_regeneration,
             _finalize_run_audio_verification=self.handlers._finalize_run_audio_verification,
             _hydrate_tts_settings=workflow_handlers.hydrate_tts_settings,
@@ -2818,7 +2823,6 @@ class WebWorkflowHandlerTests(unittest.TestCase):
         from pandrator.web.generation.workflow_generation_binding import (
             GenerationBindingContext,
             subtitle_generation_records,
-            subtitle_speaker_map,
         )
         from pandrator.web.workflow import workflow_handlers
 
@@ -2841,19 +2845,15 @@ class WebWorkflowHandlerTests(unittest.TestCase):
             _operation_dir=unused,
             _latest_stage_input=unused,
             _usable_language=WorkflowHandlers._usable_language,
-            _subtitle_speaker_map=lambda artifact, path: subtitle_speaker_map(
-                context, artifact, path
-            ),
+            _subtitle_speaker_map=self.handlers.subtitles.speaker_map,
             _subtitle_generation_records=unused,
             _store_generation_plan=unused,
             _generation_source_for_plan_refresh=unused,
             _generation_language=unused,
             _materialize_subtitle_generation_plan=unused,
-            _structured_speaker=workflow_handlers._structured_speaker,
             _speech_block_settings=workflow_handlers._speech_block_settings,
             _speech_block_generation_mode=workflow_handlers._speech_block_generation_mode,
             _generation_segmentation_settings=workflow_handlers._generation_segmentation_settings,
-            _logger=workflow_handlers.logger,
         )
         records, revision_id, display = subtitle_generation_records(
             context, source, source_path, {}, "en"
@@ -2900,7 +2900,7 @@ class WebWorkflowHandlerTests(unittest.TestCase):
                 self.handlers, "_generation_source_for_plan_refresh", return_value=source
             ) as select_source,
             mock.patch.object(
-                self.handlers, "_resolve_input", return_value=(source, source_path)
+                self.handlers.files, "resolve_input", return_value=(source, source_path)
             ) as resolve,
             mock.patch.object(self.handlers, "_generation_language", return_value="pl") as language,
             mock.patch.object(
@@ -2972,7 +2972,7 @@ class WebWorkflowHandlerTests(unittest.TestCase):
             session_id=self.session.id,
             metadata={"speech_markup": {"2": '<segment id="old">Second.</segment>'}},
         )
-        _, revision_id = self.handlers._store_srt_document(
+        _, revision_id = self.handlers.subtitles.store_srt_document(
             self.session.id, artifact, "tts_optimized"
         )
         with self.database.session() as db:
@@ -2996,7 +2996,7 @@ class WebWorkflowHandlerTests(unittest.TestCase):
         with warnings.catch_warnings():
             warnings.simplefilter("error", SAWarning)
             with self.assertRaises(KeyError) as missing:
-                self.handlers._prepare_passage_input(artifact, path, self.session_dir)
+                self.handlers.passages.prepare_input(artifact, path, self.session_dir)
         self.assertEqual((None,), missing.exception.args)
         self.assertEqual(source_bytes, path.read_bytes())
 
@@ -3014,7 +3014,9 @@ class WebWorkflowHandlerTests(unittest.TestCase):
         # The file was resolved just before its registry record disappeared.
         with mock.patch.object(self.handlers.artifacts, "resolve", return_value=(artifact, path)):
             with self.assertRaises(KeyError) as missing:
-                self.handlers._store_srt_document(self.session.id, artifact, "transcription")
+                self.handlers.subtitles.store_srt_document(
+                    self.session.id, artifact, "transcription"
+                )
         self.assertEqual((artifact.id,), missing.exception.args)
         with self.database.session() as db:
             for model in (Document, DocumentRevision, Segment):
@@ -4230,7 +4232,7 @@ A single reviewed cue.
         outcomes.update(self.session.id, current["revision"], value)
 
         def fake_optimize(payload, _progress, _cancel):
-            source, source_path = self.handlers._resolve_input(payload["source_artifact_id"])
+            source, source_path = self.handlers.files.resolve_input(payload["source_artifact_id"])
             destination = self.session_dir / "reviewed-optimization.json"
             rows = json.loads(source_path.read_text(encoding="utf-8"))
             rows[0]["text"] = "Reviewed optimized narration."
@@ -4252,7 +4254,9 @@ A single reviewed cue.
                 return_value=AudioSegment.silent(duration=25),
             ),
             mock.patch.object(
-                self.handlers, "export", side_effect=AssertionError("Export must remain manual")
+                self.handlers.delivery,
+                "export",
+                side_effect=AssertionError("Export must remain manual"),
             ),
         ):
             result = self.handlers.continue_workflow(
@@ -4366,7 +4370,8 @@ A single reviewed cue.
             "pandrator.web.providers.tts_optimization.optimize_texts",
             side_effect=AssertionError("the dictionary-only path must not call an LLM"),
         ):
-            optimized, model = self.handlers._optimize_generation_texts(
+            optimized, model = optimize_in_run(
+                self.handlers,
                 self.session.id,
                 segment_ids,
                 ["An existential threat."],
@@ -4434,7 +4439,8 @@ A single reviewed cue.
             "pandrator.web.providers.tts_optimization.optimize_texts",
             side_effect=AssertionError("the dictionary-only path must not call an LLM"),
         ):
-            optimized, _model = self.handlers._optimize_generation_texts(
+            optimized, _model = optimize_in_run(
+                self.handlers,
                 self.session.id,
                 segment_ids,
                 ["An existential threat."],
@@ -4580,7 +4586,8 @@ A single reviewed cue.
                 "status": "reviewed",
             }
         )
-        optimized, _model = self.handlers._optimize_generation_texts(
+        optimized, _model = optimize_in_run(
+            self.handlers,
             self.session.id,
             segment_ids,
             ["An existential threat."],
@@ -4666,7 +4673,8 @@ A single reviewed cue.
                 side_effect=optimize,
             ),
         ):
-            optimized, _model = self.handlers._optimize_generation_texts(
+            optimized, _model = optimize_in_run(
+                self.handlers,
                 self.session.id,
                 segment_ids,
                 ["An existential threat."],
@@ -4739,7 +4747,8 @@ A single reviewed cue.
             "pandrator.web.providers.tts_optimization.optimize_texts",
             side_effect=AssertionError("matching alternate plan must be reused"),
         ):
-            optimized, _model = self.handlers._optimize_generation_texts(
+            optimized, _model = optimize_in_run(
+                self.handlers,
                 self.session.id,
                 segment_ids,
                 ["An existential threat."],
@@ -4816,7 +4825,8 @@ A single reviewed cue.
                 side_effect=optimize,
             ),
         ):
-            optimized, _model = self.handlers._optimize_generation_texts(
+            optimized, _model = optimize_in_run(
+                self.handlers,
                 self.session.id,
                 segment_ids,
                 ["An existential threat."],
@@ -4871,7 +4881,8 @@ A single reviewed cue.
             "pandrator.web.providers.tts_optimization.optimize_texts",
             side_effect=AssertionError("saved-plan reuse must not call an LLM"),
         ):
-            optimized, _model = self.handlers._optimize_generation_texts(
+            optimized, _model = optimize_in_run(
+                self.handlers,
                 self.session.id,
                 segment_ids,
                 ["An existential threat."],
@@ -4939,7 +4950,8 @@ A single reviewed cue.
                         side_effect=optimize,
                     ),
                 ):
-                    optimized, _model = self.handlers._optimize_generation_texts(
+                    optimized, _model = optimize_in_run(
+                        self.handlers,
                         session.id,
                         segment_ids,
                         ["An existential threat.", "A plain second line."],
@@ -4983,7 +4995,8 @@ A single reviewed cue.
                 {"optimized_text": "Read I A R F aloud."},
             )
 
-        optimized, model = self.handlers._optimize_generation_texts(
+        optimized, model = optimize_in_run(
+            self.handlers,
             self.session.id,
             segment_ids,
             ["Read IARF aloud."],
@@ -5072,7 +5085,8 @@ A single reviewed cue.
                 side_effect=optimize,
             ),
         ):
-            optimized, _model = self.handlers._optimize_generation_texts(
+            optimized, _model = optimize_in_run(
+                self.handlers,
                 self.session.id,
                 segment_ids,
                 ["Imaoka arrived."],

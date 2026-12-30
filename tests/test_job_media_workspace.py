@@ -135,7 +135,7 @@ def test_media_admission_and_generated_artifact_keep_input_owner(
         lambda *_args, **_kwargs: VideoInfo(1, 1280, 720, 24, False, "h264", "yuv420p", None),
     )
     monkeypatch.setattr(
-        "pandrator.web.artifacts.waveform.generate_waveform_peaks",
+        "pandrator.web.artifacts.waveform_jobs.generate_waveform_peaks",
         lambda *_args, **_kwargs: SimpleNamespace(
             duration_ms=1000,
             start_ms=0,

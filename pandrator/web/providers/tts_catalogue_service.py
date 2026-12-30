@@ -967,10 +967,50 @@ class TtsCatalogueService:
             "manager": manager,
         }
         if include_profiles:
-            payload["profiles"] = list_tts_provider_profiles()
+            payload["profiles"] = redact_inline_secrets(list_tts_provider_profiles())
         if before_io is not None:
             before_io()
         return payload, revision
+
+    def internal_catalog(
+        self,
+        *,
+        workspace_id: str | None = None,
+        settings_snapshot: tuple[dict[str, Any], int, dict[str, Any], int] | None = None,
+        approved_only: bool = False,
+        allow_host_adc: bool = True,
+        before_io: Callable[[], None] | None = None,
+    ) -> tuple[dict[str, Any], int]:
+        """Return built services for trusted callers that project before answering.
+
+        This read makes no deep copies and applies no secret redaction. Callers
+        must select named, harmless fields before any value reaches an answer.
+        """
+        (
+            services,
+            _manager,
+            _connection_value,
+            revision,
+            _default_value,
+            _default_revision,
+            _resolved_credentials,
+        ) = self._build_services(
+            refresh=False,
+            selected=None,
+            compact=False,
+            workspace_id=workspace_id,
+            settings_snapshot=settings_snapshot,
+            approved_only=approved_only,
+            allow_host_adc=allow_host_adc,
+            before_io=before_io,
+        )
+        return (
+            {
+                "services": services,
+                "previews": self._previews(workspace_id=workspace_id) if not approved_only else [],
+            },
+            revision,
+        )
 
     def service_detail(
         self,

@@ -368,9 +368,7 @@ class DurableOutputAssemblyTests(unittest.TestCase):
             self.record.id,
             run_override={"output": {"format": "wav"}, "audio": {"chapter_title_silence_ms": 0}},
         )
-        artifact_id = WorkflowHandlers(
-            self.database, self.paths
-        )._ensure_export_generation_assembly(
+        artifact_id = WorkflowHandlers(self.database, self.paths).delivery.ensure_assembly(
             session_id=self.record.id,
             generation_run_id=run_id,
             resolved_settings_snapshot=prepared["snapshot"],

@@ -35,6 +35,7 @@ from ..settings.outcome_plans import (
     resolved_transformations,
 )
 from ..settings.settings_policy import RevisionConflict
+from ..settings.workflow_stages import matches_active_media_edit_revision
 from ..sources.source_management import assert_session_idle
 from ..subtitles.subtitle_media import artifact_accessible_in_session
 
@@ -142,35 +143,6 @@ def _active_media_edit_revision(session: Session, session_id: str) -> MediaEditP
     return session.get(MediaEditPlanRevision, plan.active_revision_id)
 
 
-def _matches_active_media_edit_revision(
-    artifact: Artifact, revision: MediaEditPlanRevision | None
-) -> bool:
-    """Keep a source selection on the media-edit revision the session exposes."""
-    if artifact.role not in {"media_edit_media", "media_edit_subtitles"}:
-        return True
-    if revision is None:
-        return False
-    metadata = artifact.metadata_json if isinstance(artifact.metadata_json, dict) else {}
-    if str(metadata.get("content_hash") or "") != revision.content_hash:
-        return False
-    explicit_revision = str(
-        metadata.get("media_edit_revision_id") or metadata.get("revision_id") or ""
-    )
-    if explicit_revision:
-        return explicit_revision == revision.id
-    revision_value = metadata.get("revision")
-    if revision_value is None:
-        return False
-    try:
-        revision_number = int(revision_value)
-    except (TypeError, ValueError):
-        return False
-    return (
-        str(metadata.get("plan_id") or "") == revision.plan_id
-        and revision_number == revision.revision_number
-    )
-
-
 def _producer_stage(role: str, workflow_kind: str) -> str | None:
     if role == "source":
         return "edit_media" if workflow_kind == "media_edit" else None
@@ -222,7 +194,7 @@ def _resolve_consumer_input(
         elif not artifact_accessible_in_session(session, record.id, artifact):
             reasons.append("The selected artifact is not accessible from this session.")
         elif role == "source" and record.workflow_kind == "media_edit":
-            if not _matches_active_media_edit_revision(
+            if not matches_active_media_edit_revision(
                 artifact, _active_media_edit_revision(session, record.id)
             ):
                 reasons.append(
@@ -573,7 +545,7 @@ def select_workflow_input_in_session(
     if stage_key is not None and artifact.session_id != session_id:
         raise ValueError("A selected producer artifact must belong to this session.")
     if record.workflow_kind == "media_edit" and role == "source":
-        if not _matches_active_media_edit_revision(
+        if not matches_active_media_edit_revision(
             artifact, _active_media_edit_revision(session, session_id)
         ):
             raise ValueError("The selected subtitles do not match the active media-edit revision.")

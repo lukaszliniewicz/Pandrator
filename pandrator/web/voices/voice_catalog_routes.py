@@ -32,6 +32,7 @@ from .voice_catalog import (
     listed_models,
     model_modes,
     query_catalog,
+    safe_catalog_view,
     supported_languages,
 )
 from .voice_catalog_metadata import catalog_overrides, update_catalog_metadata
@@ -164,14 +165,22 @@ def register_voice_catalog_routes(app, context):
                 )
                 collections = list_collections(session, workspace_id=proved.id)
                 overrides = catalog_overrides(session, workspace_id=proved.id)
-        catalog, _ = services.tts_catalogue.snapshot(
-            refresh=False,
-            include_profiles=False,
-            workspace_id=proved.id,
-            settings_snapshot=settings,
-            approved_only=approved,
-            allow_host_adc=legacy and not approved,
-        )
+        if approved:
+            catalog, _ = services.tts_catalogue.snapshot(
+                refresh=False,
+                include_profiles=False,
+                workspace_id=proved.id,
+                settings_snapshot=settings,
+                approved_only=True,
+                allow_host_adc=False,
+            )
+        else:
+            catalog, _ = services.tts_catalogue.internal_catalog(
+                workspace_id=proved.id,
+                settings_snapshot=settings,
+                allow_host_adc=legacy,
+            )
+        catalog = safe_catalog_view(catalog)
         entries = (
             catalog_entries(voices, catalog, collections, overrides) if include_entries else []
         )

@@ -116,7 +116,7 @@ def flow(tmp_path, request):
         session_id=record.id,
         metadata={"language": "en"},
     )
-    services.workflow_handlers._store_srt_document(
+    services.workflow_handlers.subtitles.store_srt_document(
         record.id, correction, "correction", language="en"
     )
     files = tmp_path / "files"

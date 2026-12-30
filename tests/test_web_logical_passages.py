@@ -53,7 +53,7 @@ def register_rows(case, session_id, rows, *, role="transcription", parent=None, 
         session_id=session_id,
         parent_ids=[parent.id] if parent else [],
     )
-    case.extension["workflow_handlers"]._store_srt_document(
+    case.extension["workflow_handlers"].subtitles.store_srt_document(
         session_id,
         artifact,
         role,
@@ -762,7 +762,7 @@ def test_unlabelled_import_translates_whole_sentences(app_case):
         )
 
     settings = {**translation_tests._settings(), "_logical_passages_version": 1}
-    processing_path, passages, _ = handlers._prepare_passage_input(artifact, path, path.parent)
+    processing_path, passages, _ = handlers.passages.prepare_input(artifact, path, path.parent)
     assert len(passages) == 1
     translate_srt_content(
         Path(processing_path).read_text(encoding="utf-8"),
@@ -781,7 +781,7 @@ def test_unlabelled_import_translates_whole_sentences(app_case):
     partly_labelled = [{**row} for row in rows]
     partly_labelled[1]["speaker"] = "SPEAKER_00"
     artifact_two, path_two = register_rows(case, record_two.id, partly_labelled)
-    processing_two, passages_two, _ = handlers._prepare_passage_input(
+    processing_two, passages_two, _ = handlers.passages.prepare_input(
         artifact_two, path_two, path_two.parent
     )
     assert len(passages_two) == 3
@@ -797,7 +797,7 @@ def test_automatic_stage_projection_retains_raw_passages(app_case):
     case = app_case
     _, original, path = source(case)
     handlers = case.extension["workflow_handlers"]
-    processing_path, rows, _ = handlers._prepare_passage_input(original, path, path.parent)
+    processing_path, rows, _ = handlers.passages.prepare_input(original, path, path.parent)
     assert processing_path != path
     output = path.with_name("corrected-model-output.srt")
     result = SimpleNamespace(
@@ -819,7 +819,7 @@ def test_automatic_stage_projection_retains_raw_passages(app_case):
             },
         ],
     )
-    rendered, _ = handlers._render_passage_output(
+    rendered, _ = handlers.passages.render_output(
         original,
         result,
         rows,
@@ -916,7 +916,7 @@ def test_changed_source_file_does_not_silently_use_saved_passages(app_case):
     path.write_text(path.read_text().replace("meaningful", "different"), encoding="utf-8")
     handlers = case.extension["workflow_handlers"]
     with pytest.raises(ValueError, match="subtitle file changed"):
-        handlers._prepare_passage_input(original, path, path.parent)
+        handlers.passages.prepare_input(original, path, path.parent)
     with pytest.raises(ValueError, match="subtitle file changed"):
         handlers._subtitle_generation_records(original, path, {}, "en")
 

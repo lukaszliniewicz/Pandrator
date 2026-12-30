@@ -1180,7 +1180,9 @@ def test_legacy_dry_run_rejects_foreign_evidence_like_a_save(review_case):
         role="correction",
         session_id=foreign_session.id,
     )
-    review_case.handlers._store_srt_document(foreign_session.id, foreign_artifact, "correction")
+    review_case.handlers.subtitles.store_srt_document(
+        foreign_session.id, foreign_artifact, "correction"
+    )
     with review_case.database.session() as session:
         managed = session.get(Artifact, foreign_artifact.id)
         revision_id = managed.metadata_json["revision_id"]
@@ -1391,7 +1393,9 @@ class PassageReviewRouteTests(unittest.TestCase):
             role="correction",
             session_id=self.session.id,
         )
-        self.services.workflow_handlers._store_srt_document(self.session.id, artifact, "correction")
+        self.services.workflow_handlers.subtitles.store_srt_document(
+            self.session.id, artifact, "correction"
+        )
         with self.services.database.session() as session:
             managed = session.get(Artifact, artifact.id)
             segment = session.scalar(

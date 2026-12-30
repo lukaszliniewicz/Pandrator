@@ -17,6 +17,7 @@ from pandrator.web.db import models as m
 from pandrator.web.plans.speech_plan_preparation import run_speech_preparation
 from pandrator.web.providers.tts_optimization import OptimizationUsage
 from pandrator.web.settings.settings_policy import RevisionConflict
+from tests.support.run_wording import optimize_in_run
 
 SRT = (
     "1\n00:00:01,000 --> 00:00:03,000\nHello, world.\n\n"
@@ -519,7 +520,8 @@ class SpeechPlanPreparationTests(unittest.TestCase):
             side_effect=AssertionError("provider must not be resolved"),
         ):
             with self.assertRaisesRegex(ValueError, "Speech XML"):
-                self.services.workflow_handlers._optimize_generation_texts(
+                optimize_in_run(
+                    self.services.workflow_handlers,
                     self.sid,
                     ids,
                     texts,
@@ -563,7 +565,8 @@ class SpeechPlanPreparationTests(unittest.TestCase):
                 return_value=([f"Spoken: {source_text}"], OptimizationUsage()),
             ),
         ):
-            revised, model = self.services.workflow_handlers._optimize_generation_texts(
+            revised, model = optimize_in_run(
+                self.services.workflow_handlers,
                 self.sid,
                 [segment_id],
                 [source_text],
@@ -592,7 +595,8 @@ class SpeechPlanPreparationTests(unittest.TestCase):
             side_effect=AssertionError("provider must not be resolved"),
         ):
             with self.assertRaisesRegex(ValueError, "document-level optimization"):
-                self.services.workflow_handlers._optimize_generation_texts(
+                optimize_in_run(
+                    self.services.workflow_handlers,
                     self.sid,
                     [segment_id],
                     [source_text],
@@ -602,7 +606,8 @@ class SpeechPlanPreparationTests(unittest.TestCase):
                     source_artifact_id=source_id,
                 )
             with self.assertRaisesRegex(ValueError, "Document-level speech optimization"):
-                self.services.workflow_handlers._optimize_generation_texts(
+                optimize_in_run(
+                    self.services.workflow_handlers,
                     self.sid,
                     [segment_id],
                     [source_text],

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import logging
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -19,7 +18,6 @@ from ..db.models import (
     GenerationPlan,
     GenerationPlanRevision,
     OutcomePlan,
-    Segment,
     SessionRecord,
 )
 from ..jobs.workflow_inputs import workflow_transformations
@@ -27,7 +25,6 @@ from ..plans.speech_plan_state import plan_has_edits, plan_is_reviewed
 from ..settings.outcome_plans import resolve_workflow_inputs
 from ..settings.settings_policy import RevisionConflict
 from ..subtitles.logical_passages import materialize_speech_source, passage_srt, stored_passages
-from ..subtitles.subtitle_sources import labels_left_in_text
 
 
 class SubtitleRecordsProtocol(Protocol):
@@ -70,11 +67,9 @@ class GenerationBindingContext:
     _generation_source_for_plan_refresh: Callable[[str], Artifact | None]
     _generation_language: Callable[[str, Artifact, dict[str, Any]], str]
     _materialize_subtitle_generation_plan: Callable[[str, Artifact, Path, dict[str, Any], str], str]
-    _structured_speaker: Callable[[Any], str]
     _speech_block_settings: Callable[[dict[str, Any]], tuple[int, int, int, int, int]]
     _speech_block_generation_mode: Callable[[dict[str, Any]], str]
     _generation_segmentation_settings: Callable[[dict[str, Any]], dict[str, Any]]
-    _logger: logging.Logger
 
 
 def generation_language(
@@ -117,53 +112,6 @@ def generation_language(
             settings.get("language") or settings.get("target_language")
         )
     return language or "en"
-
-
-def subtitle_speaker_map(
-    context: GenerationBindingContext,
-    artifact: Artifact,
-    source_path: Path | None = None,
-) -> dict[int, str]:
-    """Resolve cue speakers without exposing them as subtitle text."""
-
-    mapping: dict[int, str] = {}
-    with context.database.session() as session:
-        managed = session.get(Artifact, artifact.id)
-        revision_id = str(
-            ((managed.metadata_json if managed is not None else artifact.metadata_json) or {}).get(
-                "revision_id"
-            )
-            or ""
-        )
-    if revision_id:
-        with context.database.session() as session:
-            records = list(
-                session.scalars(
-                    select(Segment)
-                    .where(Segment.revision_id == revision_id)
-                    .order_by(Segment.ordinal)
-                ).all()
-            )
-        for record in records:
-            speaker = context._structured_speaker(record)
-            if speaker:
-                mapping[record.ordinal + 1] = speaker
-
-    try:
-        if source_path is None:
-            _record, source_path = context.artifacts.resolve(artifact.id)
-        if source_path.suffix.lower() == ".srt":
-            from pandrator.logic.dubbing.srt_utils import parse_srt
-
-            for segment in parse_srt(
-                source_path.read_text(encoding="utf-8-sig"),
-                infer_speakers=labels_left_in_text(artifact),
-            ):
-                if segment.speaker and segment.index not in mapping:
-                    mapping[segment.index] = segment.speaker
-    except (KeyError, OSError):
-        context._logger.warning("Could not resolve speaker metadata for artifact %s", artifact.id)
-    return mapping
 
 
 def subtitle_generation_records(

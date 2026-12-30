@@ -105,6 +105,63 @@ class XttsModelUploadApiTests(unittest.TestCase):
         self.assertIn("model_id", response.get_json()["error"]["message"])
         post.assert_not_called()
 
+    def test_all_xtts_lifecycle_routes_read_only_xtts_without_profiles(self):
+        wrapper_response = mock.Mock(status_code=200)
+        wrapper_response.json.return_value = {"data": []}
+        deleted_response = mock.Mock(status_code=200)
+        deleted_response.json.return_value = {"id": "narrator-v1", "deleted": True}
+        created_response = mock.Mock(status_code=201)
+        created_response.json.return_value = {
+            "id": "narrator-v1",
+            "object": "model",
+            "owned_by": "user",
+            "bytes": 1234,
+        }
+        with (
+            mock.patch.object(
+                self.catalogue,
+                "snapshot",
+                return_value=self._catalogue(),
+            ) as snapshot,
+            mock.patch(
+                "pandrator.web.providers.service_routes.requests.post",
+                return_value=created_response,
+            ),
+            mock.patch(
+                "pandrator.web.providers.service_routes.requests.get",
+                side_effect=[
+                    wrapper_response,
+                    mock.Mock(status_code=200, json=lambda: {"status": "ok"}),
+                ],
+            ),
+            mock.patch(
+                "pandrator.web.providers.service_routes.requests.delete",
+                return_value=deleted_response,
+            ),
+        ):
+            self.assertEqual(
+                200, self.client.get(XTTS_MODEL_ENDPOINT, headers=self.headers).status_code
+            )
+            self.assertEqual(
+                201,
+                self.client.post(
+                    XTTS_MODEL_ENDPOINT,
+                    data=self._bundle(),
+                    content_type="multipart/form-data",
+                    headers=self.headers,
+                ).status_code,
+            )
+            self.assertEqual(
+                200,
+                self.client.delete(
+                    XTTS_MODEL_ENDPOINT + "/narrator-v1", headers=self.headers
+                ).status_code,
+            )
+        self.assertEqual(3, snapshot.call_count)
+        for call in snapshot.call_args_list:
+            self.assertEqual(["xtts"], call.kwargs["service_ids"])
+            self.assertIs(False, call.kwargs["include_profiles"])
+
     def test_streams_exact_bundle_to_effective_managed_endpoint(self):
         managed_catalogue = self._catalogue("http://stale.invalid:8020")[0]
         managed_catalogue["services"][0].update(

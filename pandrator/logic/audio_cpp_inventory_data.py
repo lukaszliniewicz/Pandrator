@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import copy
 import json
 from collections.abc import Mapping
 from functools import lru_cache
@@ -32,10 +31,15 @@ def inventory() -> dict[str, Any]:
     )
 
 
+@lru_cache(maxsize=1)
+def _families_by_id() -> dict[str, dict[str, Any]]:
+    return {row["id"]: row for row in inventory()["families"]}
+
+
 def family_metadata(family: str) -> dict[str, Any]:
+    """Return the shared pinned family record; callers must not mutate it."""
     family = {"fish_audio_s2": "fish_audio"}.get(family, family)
-    found = next((row for row in inventory()["families"] if row["id"] == family), {})
-    return copy.deepcopy(found)
+    return _families_by_id().get(family, {})
 
 
 def family_takes_reference_text(family: str) -> bool:

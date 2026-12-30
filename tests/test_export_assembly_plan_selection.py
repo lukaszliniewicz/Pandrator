@@ -3,7 +3,7 @@
 Scenario: completed run R1 refers to the ORIGINAL plan revision P1, while the
 newer editable copy P2 is active and the latest assembled audio was built from
 P2. The server-side export chain (export.variant ->
-_ensure_export_generation_assembly -> export) must keep every step scoped to
+WorkflowDelivery.ensure_assembly -> export) must keep every step scoped to
 the run the user selected: selecting R1 assembles/exports P1 audio, selecting
 R2 uses P2 audio. It must never substitute the other run's assembly (older or
 newer text) through settings-hash reuse.
@@ -134,7 +134,7 @@ class ExportAssemblyPlanSelectionTests(unittest.TestCase):
         return row.id
 
     def _ensure(self, run_id, snapshot):
-        return self.handlers._ensure_export_generation_assembly(
+        return self.handlers.delivery.ensure_assembly(
             session_id=self.record.id,
             generation_run_id=run_id,
             resolved_settings_snapshot=snapshot,
@@ -369,7 +369,7 @@ class ExportAssemblyPlanSelectionTests(unittest.TestCase):
             )
 
         with mock.patch.object(
-            self.handlers,
+            self.handlers.delivery,
             "export",
             return_value={"artifact_ids": []},
         ) as export:
@@ -404,10 +404,8 @@ class ExportAssemblyPlanSelectionTests(unittest.TestCase):
             return {}
 
         with (
-            mock.patch.object(
-                self.handlers, "assemble_generation_output", side_effect=cancel_assembly
-            ),
-            mock.patch.object(self.handlers, "export") as export,
+            mock.patch.object(self.handlers.delivery, "assemble", side_effect=cancel_assembly),
+            mock.patch.object(self.handlers.delivery, "export") as export,
         ):
             result = self.handlers.handler_registry["export.variant"](
                 {

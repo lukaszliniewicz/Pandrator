@@ -225,7 +225,7 @@ class ExportInputResolutionTests(unittest.TestCase):
 
     def assert_rejected_before_output(self, payload, message):
         with (
-            mock.patch.object(self.handlers, "_resolve_input") as resolve,
+            mock.patch.object(self.handlers.files, "resolve_input") as resolve,
             mock.patch.object(self.handlers.artifacts, "register") as register,
             mock.patch("pandrator.web.exports.workflow_export.shutil.copy2") as copy,
             mock.patch("pandrator.web.exports.workflow_export.subprocess.run") as render,

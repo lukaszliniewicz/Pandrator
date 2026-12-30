@@ -466,6 +466,8 @@ def register_service_routes(
     def xtts_models_list(*, _speech):
         access, settings, fence, allow_host_adc = _speech
         catalogue, _revision = tts_catalogue.snapshot(
+            service_ids=["xtts"],
+            include_profiles=False,
             workspace_id=access.workspace.id,
             settings_snapshot=settings,
             allow_host_adc=allow_host_adc,
@@ -648,6 +650,8 @@ def register_service_routes(
 
         access, settings, fence, allow_host_adc = _speech
         catalogue, _revision = tts_catalogue.snapshot(
+            service_ids=["xtts"],
+            include_profiles=False,
             workspace_id=access.workspace.id,
             settings_snapshot=settings,
             allow_host_adc=allow_host_adc,
@@ -762,6 +766,8 @@ def register_service_routes(
             return error_response("validation_error", model_id_error, 422)
         access, settings, fence, allow_host_adc = _speech
         catalogue, _revision = tts_catalogue.snapshot(
+            service_ids=["xtts"],
+            include_profiles=False,
             workspace_id=access.workspace.id,
             settings_snapshot=settings,
             allow_host_adc=allow_host_adc,

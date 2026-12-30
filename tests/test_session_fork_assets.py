@@ -464,7 +464,7 @@ def test_historical_evidence_source_stays_addressable_without_hiding_checkpoint(
         session_id=case.record["id"],
         parent_ids=[case.source.id],
     )
-    case.handlers._store_srt_document(
+    case.handlers.subtitles.store_srt_document(
         case.record["id"],
         historical,
         "transcription",

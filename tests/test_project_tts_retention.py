@@ -348,8 +348,8 @@ def test_registered_generation_uses_retained_bytes_after_original_voice_and_file
         session.delete(session.get_one(m.Voice, r.voice["id"]))
     r.path.unlink()
     monkeypatch.setattr(
-        g.handlers,
-        "prepare_audio_cpp_voice_reference",
+        g.handlers.voice_references,
+        "prepare_audio_cpp",
         lambda *_a, **_k: pytest.fail("Retained generation called its legacy library reader"),
     )
     monkeypatch.setattr(

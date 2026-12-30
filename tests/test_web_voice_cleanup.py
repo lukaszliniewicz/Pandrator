@@ -620,8 +620,8 @@ def fake_normalization(command, **_kwargs):
 def test_normalization_owner_runs_with_explicit_standalone_context(
     normalization_case, host_execution_actor
 ):
+    from pandrator.web.jobs.stage_progress import scaled_progress_callback
     from pandrator.web.voices.workflow_voice import VoiceWorkflowContext, normalize_voice_recording
-    from pandrator.web.workflow.workflow_handlers import _scaled_progress_callback
 
     case = normalization_case
     handlers = case.handlers
@@ -631,9 +631,9 @@ def test_normalization_owner_runs_with_explicit_standalone_context(
         artifacts=handlers.artifacts,
         tts_providers=handlers.tts_providers,
         manager_bridge=handlers.manager_bridge,
-        _resolve_input=handlers._resolve_input,
-        _session_dir=handlers._session_dir,
-        _scaled_progress_callback=_scaled_progress_callback,
+        _resolve_input=handlers.files.resolve_input,
+        _session_dir=handlers.files.session_dir,
+        _scaled_progress_callback=scaled_progress_callback,
     )
     raw = case.source.read_bytes()
     with mock.patch("pandrator.web.voices.workflow_voice.run_media_process", fake_normalization):

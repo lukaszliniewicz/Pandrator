@@ -101,6 +101,31 @@ class AudioCppCatalogueApiTests(unittest.TestCase):
                 self.assertEqual(422, response.status_code, response.get_json())
                 self.assertEqual("validation_error", response.get_json()["error"]["code"])
 
+    def test_package_metadata_is_cached_and_catalogue_page_copies_only_the_page(self):
+        from pandrator.logic import audio_cpp_catalogue as catalogue
+        from pandrator.web.providers.tts_catalogue_projection import _speaks
+
+        model_id = catalogue.inventory()["packages"][0]["id"]
+        expected = catalogue.package_metadata(model_id)
+        with mock.patch.object(catalogue.copy, "deepcopy", wraps=catalogue.copy.deepcopy) as copy:
+            assert catalogue.package_metadata(model_id) == expected
+            assert _speaks(model_id) == (
+                not expected
+                or expected.get("entry_role") != "component"
+                and expected.get("voice_mode") not in {"none", "unknown"}
+            )
+            assert copy.call_count == 0
+            first = catalogue.catalogue_page(limit=10)
+            first_copies = copy.call_count
+            second = catalogue.catalogue_page(limit=10)
+            second_copies = copy.call_count - first_copies
+        assert first == second
+        assert second_copies <= 10
+        second["items"][0]["measured"] = {"injected": True}
+        fresh = catalogue.catalogue_page(limit=10)
+        assert fresh == first
+        assert fresh["items"][0].get("measured") != {"injected": True}
+
     def test_openapi_declares_read_scope_and_query_bounds(self):
         document = self.client.get("/api/v1/openapi.json").get_json()
         operation = document["paths"]["/api/v1/services/audio-cpp/catalogue"]["get"]

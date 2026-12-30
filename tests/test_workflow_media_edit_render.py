@@ -107,7 +107,7 @@ def case(tmp_path):
             "srt",
             [value.source.id],
         )
-        _document, previous_revision = value.handlers._store_srt_document(
+        _document, previous_revision = value.handlers.subtitles.store_srt_document(
             value.session.id, value.previous, "media_edit_subtitles", speaker_overrides={1: "Alice"}
         )
         words = {
@@ -130,7 +130,7 @@ def case(tmp_path):
             "json",
             [value.previous.id],
         )
-        value.handlers._store_timed_words(previous_revision, words_path)
+        value.handlers.subtitles.store_timed_words(previous_revision, words_path)
         value.child, child_path = _artifact(
             value,
             "corrected.srt",
@@ -139,7 +139,7 @@ def case(tmp_path):
             "srt",
             [value.previous.id],
         )
-        value.handlers._store_srt_document(
+        value.handlers.subtitles.store_srt_document(
             value.session.id, value.child, "correction", parent_artifact=value.previous
         )
         value.previous_media, media_path = _artifact(
@@ -371,11 +371,11 @@ def test_cancel_at_publication_preparation_preserves_previous_pair(case, subtitl
     assert _snapshot(case) == case.before
 
 
-@pytest.mark.parametrize("port", ["_store_srt_document", "_store_timed_words"])
+@pytest.mark.parametrize("port", ["store_srt_document", "store_timed_words"])
 def test_native_storage_failure_preserves_previous_pair(case, port):
     failure = RuntimeError("native storage failed")
     with (
-        patch.object(case.handlers, port, side_effect=failure),
+        patch.object(case.handlers.subtitles, port, side_effect=failure),
         pytest.raises(RuntimeError) as caught,
     ):
         _run(case, subtitles_only=True)
@@ -387,14 +387,14 @@ def test_native_storage_failure_preserves_previous_pair(case, port):
 @pytest.mark.parametrize("subtitles_only", [False, True])
 def test_cancel_after_native_words_preserves_previous_pair(case, subtitles_only):
     event = threading.Event()
-    native = case.handlers._store_timed_words
+    native = case.handlers.subtitles.store_timed_words
 
     def store(*args, **kwargs):
         result = native(*args, **kwargs)
         event.set()
         return result
 
-    with patch.object(case.handlers, "_store_timed_words", side_effect=store):
+    with patch.object(case.handlers.subtitles, "store_timed_words", side_effect=store):
         assert _run(case, subtitles_only=subtitles_only, event=event) == {}
     case.encode.assert_not_called()
     assert _snapshot(case) == case.before
@@ -630,57 +630,6 @@ def test_changed_source_hash_preserves_previous_pair(case):
         _run(case)
     case.encode.assert_not_called()
     assert _snapshot(case) == before
-
-
-def test_render_facade_recaptures_ports_and_preserves_result_and_error_identity():
-    from pandrator.web.media_edit.workflow_media_edit_render import media_edit_render
-    from pandrator.web.workflow import workflow_handlers as root
-
-    assert root._media_edit_render_impl is media_edit_render
-    handlers = WorkflowHandlers.__new__(WorkflowHandlers)
-    payload, progress, event = {}, Mock(), threading.Event()
-    result, failure, contexts = object(), RuntimeError("owner sentinel"), []
-    instance_ports = (
-        "database",
-        "artifacts",
-        "media_edit",
-        "_resolve_input",
-        "_media_edit_cues",
-        "_operation_dir",
-        "_store_srt_document",
-        "_store_timed_words",
-    )
-
-    def delegate(context, passed_payload, passed_progress, passed_event):
-        assert passed_payload is payload
-        assert passed_progress is progress
-        assert passed_event is event
-        contexts.append(context)
-        if len(contexts) == 3:
-            raise failure
-        return result
-
-    with patch.object(root, "_media_edit_render_impl", side_effect=delegate):
-        for _ in range(2):
-            ports = {name: Mock() for name in instance_ports}
-            for name, value in ports.items():
-                setattr(handlers, name, value)
-            hash_port, endpoint_port, clock_port = Mock(), Mock(), Mock()
-            with (
-                patch.object(root, "sha256_file", hash_port),
-                patch.object(root, "_required_media_edit_time", endpoint_port),
-                patch.object(root.time, "monotonic", clock_port),
-            ):
-                assert handlers.media_edit_render(payload, progress, event) is result
-            captured = contexts[-1]
-            assert all(getattr(captured, name) is value for name, value in ports.items())
-            assert captured._sha256_file is hash_port
-            assert captured._required_media_edit_time is endpoint_port
-            assert captured._monotonic is clock_port
-        with pytest.raises(RuntimeError) as caught:
-            handlers.media_edit_render(payload, progress, event)
-    assert caught.value is failure
-    assert len({id(context) for context in contexts}) == 3
 
 
 def test_a_render_that_finishes_after_new_instructions_belongs_to_them(case):

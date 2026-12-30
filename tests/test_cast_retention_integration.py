@@ -221,8 +221,8 @@ def test_registered_shared_cast_keeps_two_versions_after_source_deletion(
             c.cast["characters"]["wilma"] = {"voice": "replacement-after-admission"}
             body(cast_write(p, c.cast, revision=2, key="new-cast-after-frozen-admission"))
         monkeypatch.setattr(
-            g.handlers,
-            "prepare_audio_cpp_voice_reference",
+            g.handlers.voice_references,
+            "prepare_audio_cpp",
             lambda *_a, **_k: pytest.fail("Saved cast reached the mutable library materializer"),
         )
         monkeypatch.setattr(

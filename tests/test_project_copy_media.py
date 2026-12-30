@@ -666,10 +666,10 @@ def test_materialized_render_and_branch_checkpoint_keep_paired_media_history(pub
         assert revision_hash(
             {key: getattr(copied_revision, key) for key in REVISION_FIELDS}
         ) == MediaEditService._content_hash(MediaEditService._revision_snapshot(copied_revision))
-        from pandrator.web.jobs.workflow_inputs import _matches_active_media_edit_revision
+        from pandrator.web.settings.workflow_stages import matches_active_media_edit_revision
 
-        assert _matches_active_media_edit_revision(media_artifact, copied_revision)
-        assert _matches_active_media_edit_revision(subtitle_artifact, copied_revision)
+        assert matches_active_media_edit_revision(media_artifact, copied_revision)
+        assert matches_active_media_edit_revision(subtitle_artifact, copied_revision)
 
     export_inputs = resolve_export_inputs(
         _output_context(case),

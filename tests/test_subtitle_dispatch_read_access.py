@@ -32,7 +32,7 @@ def _subtitle_artifact(case, session_id: str, marker: str) -> str:
         role="transcription",
         session_id=session_id,
     )
-    case.services.workflow_handlers._store_srt_document(
+    case.services.workflow_handlers.subtitles.store_srt_document(
         session_id, artifact, "transcription", language="en"
     )
     return artifact.id

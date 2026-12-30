@@ -2989,7 +2989,7 @@ def run_analysis(handlers, payload, progress, cancel_event) -> dict[str, Any]:
         finally:
             try:
                 if usage is not None:
-                    handlers._record_usage(
+                    handlers.usage.record(
                         session_id,
                         "performance_planning",
                         {

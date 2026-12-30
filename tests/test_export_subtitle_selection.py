@@ -225,7 +225,7 @@ class ExportSubtitleSelectionTests(unittest.TestCase):
         self.assertIsNone(transcription["content_hash"])
         self.assertIsNone(transcription["revision_id"])
         legacy = {key: value for key, value in payload.items() if key != "subtitle_track_snapshot"}
-        inputs = resolve_export_inputs(self.handlers._output_workflow_context(), legacy)
+        inputs = resolve_export_inputs(self.handlers.delivery.context(), legacy)
         self.assertEqual(
             {track["role"]: track["artifact_id"] for track in tracks},
             {
@@ -485,7 +485,7 @@ class ExportSubtitleSelectionTests(unittest.TestCase):
                         elif change == "missing":
                             session.delete(artifact)
                 with (
-                    patch.object(self.handlers, "_resolve_input") as read,
+                    patch.object(self.handlers.files, "resolve_input") as read,
                     patch.object(self.artifacts, "register") as publish,
                 ):
                     with self.assertRaisesRegex(ValueError, "subtitle track"):
@@ -520,7 +520,7 @@ class ExportSubtitleSelectionTests(unittest.TestCase):
         for snapshot in malformed:
             with self.subTest(snapshot=snapshot):
                 with (
-                    patch.object(self.handlers, "_resolve_input") as read,
+                    patch.object(self.handlers.files, "resolve_input") as read,
                     patch.object(self.artifacts, "register") as publish,
                 ):
                     with self.assertRaisesRegex(ValueError, "snapshot is malformed"):
@@ -538,7 +538,7 @@ class ExportSubtitleSelectionTests(unittest.TestCase):
         guard = Mock()
         authorize = Mock(side_effect=PermissionError("Revoked exact input"))
         context = replace(
-            self.handlers._output_workflow_context(),
+            self.handlers.delivery.context(),
             _authorization_guard=guard,
             _authorize_input=authorize,
         )

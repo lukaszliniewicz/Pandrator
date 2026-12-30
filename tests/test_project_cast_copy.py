@@ -745,7 +745,7 @@ def test_registered_copy_to_team_consumes_both_destination_pins_after_creator_le
             plan_blocks.block_by_id(session, segment_id).speech_plan_json = {
                 "speech_xml": f'<segment id="{segment_id}"><dialogue><speaker ref="fred">Fred speaks.</speaker></dialogue> <dialogue><speaker ref="wilma">Wilma replies.</speaker></dialogue></segment>'
             }
-    monkeypatch.setattr(handlers, "prepare_audio_cpp_voice_reference", no_library)
+    monkeypatch.setattr(handlers.voice_references, "prepare_audio_cpp", no_library)
     monkeypatch.setattr(
         "pandrator.web.plans.generation_audio_identity.voice_reference_index", no_library
     )

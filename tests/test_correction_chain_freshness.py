@@ -75,7 +75,7 @@ class CorrectionChainFreshnessTests(unittest.TestCase):
             session_id=session_id,
             parent_ids=parent_ids,
         )
-        self.extension["workflow_handlers"]._store_srt_document(
+        self.extension["workflow_handlers"].subtitles.store_srt_document(
             session_id,
             artifact,
             role,

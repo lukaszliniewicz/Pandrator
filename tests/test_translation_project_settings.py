@@ -47,7 +47,7 @@ def project(tmp_path, request):
     checkpoint = services.artifacts.register(
         path, kind="srt", role="correction", session_id=source.id, metadata={"language": "en"}
     )
-    services.workflow_handlers._store_srt_document(
+    services.workflow_handlers.subtitles.store_srt_document(
         source.id, checkpoint, "correction", language="en"
     )
     with services.database.immediate_session() as db:

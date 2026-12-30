@@ -71,7 +71,9 @@ def case():
         artifact = artifacts.register(
             source_path, kind="srt", role="translation", session_id=target.id
         )
-        WorkflowHandlers(database, paths)._store_srt_document(target.id, artifact, "translation")
+        WorkflowHandlers(database, paths).subtitles.store_srt_document(
+            target.id, artifact, "translation"
+        )
         auth = AuthService(database)
         with database.immediate_session() as session:
             owner = session.scalar(select(User).where(User.legacy_subject == "owner"))

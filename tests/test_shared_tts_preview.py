@@ -273,7 +273,7 @@ def test_unleased_user_or_missing_actor_fails_before_hydration(design, monkeypat
     f = design
     handlers, _run = worker(f)
     monkeypatch.setattr(
-        "pandrator.web.workflow.workflow_handlers.hydrate_tts_settings",
+        "pandrator.web.generation.voice_previews.hydrate_tts_settings",
         lambda *_a, **_k: pytest.fail("Missing execution authority reached a credential"),
     )
     actor = api_actor(f.case, f.users.alice_id, f.users.workspace_id)[0] if named_user else None

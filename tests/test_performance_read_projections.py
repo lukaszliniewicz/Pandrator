@@ -429,7 +429,7 @@ def test_edit_next_action_reads_only_affected_annotation_units():
     }
 
 
-def test_preview_metadata_uses_cached_catalogue_without_refresh(read_case, monkeypatch):
+def test_a_preview_asks_neither_the_catalogue_nor_a_credential(read_case, monkeypatch):
     plan = create_plan(read_case)
     catalogue = read_case["services"]["tts_catalogue"]
     snapshot = Mock(wraps=catalogue.snapshot)
@@ -453,17 +453,12 @@ def test_preview_metadata_uses_cached_catalogue_without_refresh(read_case, monke
     )
 
     assert response.status_code == 200, response.get_json()
-    snapshot.assert_called_once()
-    with read_case["services"]["database"].snapshot_session() as session:
-        record = session.get_one(m.SessionRecord, read_case["session_id"])
-        workspace_id = session.get_one(m.Project, record.project_id).workspace_id
-    options = snapshot.call_args.kwargs
-    assert options["workspace_id"] == workspace_id
-    assert options["approved_only"] is True and options["allow_host_adc"] is False
-    assert options["refresh"] is False and options["include_profiles"] is False
-    assert options["view"] == "compact"
-    assert len(options["settings_snapshot"]) == 4
+    snapshot.assert_not_called()
     credential_effect.assert_not_called()
+    assert response.get_json()["readiness"] == {
+        "compilation_only": True,
+        "acoustic_compliance": "not_tested",
+    }
 
 
 def test_project_only_viewer_can_preview_without_workspace_or_host_credentials(

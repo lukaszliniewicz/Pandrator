@@ -107,7 +107,7 @@ def test_list_detail_and_event_memberships_match_without_readiness(navigation_ca
         raise AssertionError("Navigation must not inspect project readiness")
 
     monkeypatch.setattr(
-        "pandrator.web.languages.project_readiness.enrich_project_payload", unexpected
+        "pandrator.web.languages.translation_project_routes.enrich_project_payload", unexpected
     )
     listed = client.get("/api/v1/sessions").get_json()["items"]
     assert {row["id"]: row["translation_project"] for row in listed} == expected

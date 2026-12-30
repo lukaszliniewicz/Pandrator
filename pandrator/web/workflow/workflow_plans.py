@@ -1400,7 +1400,7 @@ class WorkflowExecutionPlanService:
         )
 
         try:
-            _artifact, source_path = self.handlers._resolve_input(source_id)
+            _artifact, source_path = self.handlers.files.resolve_input(source_id)
         except Exception:
             return {
                 "checked": False,

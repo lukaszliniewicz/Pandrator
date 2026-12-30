@@ -516,8 +516,14 @@ def _language_support(
     return records[primary_operation], records
 
 
-def package_metadata(model_id: str) -> dict[str, Any]:
-    package = next((row for row in inventory()["packages"] if row["id"] == model_id), None)
+@lru_cache(maxsize=1)
+def _packages_by_id() -> dict[str, dict[str, Any]]:
+    return {row["id"]: row for row in inventory()["packages"]}
+
+
+@lru_cache(maxsize=None)
+def _package_metadata_cached(model_id: str) -> dict[str, Any]:
+    package = _packages_by_id().get(model_id)
     if package is None:
         return {}
     family = family_metadata(package["family"])
@@ -732,6 +738,11 @@ def package_metadata(model_id: str) -> dict[str, Any]:
     return result
 
 
+def package_metadata(model_id: str) -> dict[str, Any]:
+    """Return the shared cached package record; copy it before changing a field."""
+    return _package_metadata_cached(model_id)
+
+
 def speech_model_catalog() -> list[dict[str, Any]]:
     return [
         item
@@ -809,9 +820,12 @@ def catalogue_page(
             continue
         selected.append(row)
     selected.sort(key=lambda row: (not bool(row.get("recommended_for")), row["family"], row["id"]))
-    for row in rows:
-        if figures := measured(row["id"]):
-            row["measured"] = figures
+    items = []
+    for row in selected[offset : offset + limit]:
+        item = copy.deepcopy(row)
+        if figures := measured(item["id"]):
+            item["measured"] = figures
+        items.append(item)
     return {
         "runtime_version": inventory()["runtime_version"],
         "source_url": inventory()["source_url"],
@@ -819,7 +833,7 @@ def catalogue_page(
         "offset": offset,
         "limit": limit,
         "next_offset": offset + limit if offset + limit < len(selected) else None,
-        "items": selected[offset : offset + limit],
+        "items": items,
         "families": [
             {
                 key: value

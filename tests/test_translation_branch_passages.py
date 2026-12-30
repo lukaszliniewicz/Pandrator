@@ -145,7 +145,7 @@ def case(tmp_path, request):
             session_id=source.id,
             metadata={"language": "en"},
         )
-        services.workflow_handlers._store_srt_document(
+        services.workflow_handlers.subtitles.store_srt_document(
             source.id, checkpoint, "correction", language="en"
         )
         with services.database.immediate_session() as db:
@@ -205,7 +205,7 @@ def case(tmp_path, request):
             }
             for row, text in zip(english, TRANSLATION_CUES, strict=True)
         ]
-        services.workflow_handlers._store_srt_document(
+        services.workflow_handlers.subtitles.store_srt_document(
             branch["session_id"],
             translation,
             "translation",
@@ -2181,7 +2181,7 @@ def test_s2_pairs_passages_with_english_from_a_corrected_input(case):
         parent_ids=[case.branch["source_checkpoint_artifact_id"]],
         metadata={"language": "en"},
     )
-    case.services.workflow_handlers._store_srt_document(
+    case.services.workflow_handlers.subtitles.store_srt_document(
         case.branch_session_id, corrected, "correction", language="en"
     )
     with case.database.session() as db:
@@ -2223,7 +2223,7 @@ def test_s2_pairs_passages_with_english_from_a_corrected_input(case):
         }
         for row, text in zip(corrected_rows, new_texts, strict=True)
     ]
-    case.services.workflow_handlers._store_srt_document(
+    case.services.workflow_handlers.subtitles.store_srt_document(
         case.branch_session_id,
         translated,
         "translation",
@@ -2811,7 +2811,7 @@ def test_dub_audio_export_stamps_the_translation_lineage(case):
     )
     from pandrator.web.exports.soundtrack_export import export_soundtrack_file
 
-    handler = case.services.workflow_handlers._output_workflow_context()
+    handler = case.services.workflow_handlers.delivery.context()
     exported = export_soundtrack_file(
         handler,
         session_id=case.branch_session_id,

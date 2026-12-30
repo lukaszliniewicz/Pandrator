@@ -942,7 +942,7 @@ def test_registered_team_copy_current_plan_member_edit_review_and_fresh_generati
         )
     )
     assert reviewed["reviewed"]
-    monkeypatch.setattr(handlers, "prepare_audio_cpp_voice_reference", no_library)
+    monkeypatch.setattr(handlers.voice_references, "prepare_audio_cpp", no_library)
     monkeypatch.setattr(
         "pandrator.web.plans.generation_audio_identity.voice_reference_index", no_library
     )
@@ -1380,7 +1380,7 @@ def test_normal_prepared_routing_is_omitted_and_destination_route_remains_author
         body(users.bob.get(f"/api/v1/sessions/{target}/generation-controls"))["cast"]
         == controls["cast"]
     )
-    monkeypatch.setattr(handlers, "prepare_audio_cpp_voice_reference", no_library)
+    monkeypatch.setattr(handlers.voice_references, "prepare_audio_cpp", no_library)
     monkeypatch.setattr(
         "pandrator.web.plans.generation_audio_identity.voice_reference_index", no_library
     )

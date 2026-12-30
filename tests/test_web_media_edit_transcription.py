@@ -1,4 +1,3 @@
-import inspect
 import json
 import tempfile
 import threading
@@ -91,49 +90,6 @@ class MediaEditTranscriptionHandlerTests(unittest.TestCase):
     @staticmethod
     def progress(_value, _detail=None):
         return None
-
-    def test_caption_facade_recaptures_ports_and_forwards_identity(self):
-        from pandrator.web.transcription.workflow_caption_alignment import (
-            transcribe_media_edit_with_ctc,
-        )
-
-        source, caption = self._source_and_caption()
-        source_path = self.artifacts.resolve(source.id)[1]
-        submitted, runtime, cancel_event = {}, {}, threading.Event()
-        arguments = {
-            "session_id": self.session.id,
-            "source_artifact": source,
-            "source_path": source_path,
-            "caption_artifact": caption,
-            "submitted_settings": submitted,
-            "runtime_settings": runtime,
-            "ffmpeg_executable": "fixture-ffmpeg",
-            "crispasr_executable": "fixture-crispasr",
-            "progress": self.progress,
-            "cancel_event": cancel_event,
-        }
-        contexts = []
-        with patch(
-            "pandrator.web.workflow.workflow_handlers._transcribe_media_edit_with_ctc_impl",
-            autospec=True,
-            return_value={"fixture": True},
-        ) as owner:
-            for _ in range(2):
-                with patch.object(self.handlers, "_store_timed_words") as store_words:
-                    result = self.handlers._transcribe_media_edit_with_ctc(**arguments)
-                    forwarded = (
-                        inspect.signature(transcribe_media_edit_with_ctc)
-                        .bind(*owner.call_args.args, **owner.call_args.kwargs)
-                        .arguments
-                    )
-                    context = forwarded.pop("context")
-                    contexts.append(context)
-                    self.assertIs(context.artifacts, self.handlers.artifacts)
-                    self.assertIs(context._store_timed_words, store_words)
-                    for name, value in arguments.items():
-                        self.assertIs(forwarded[name], value)
-                    self.assertIs(result, owner.return_value)
-        self.assertIsNot(contexts[0], contexts[1])
 
     def _artifact(self, name, role, content, kind):
         path = self.paths.root / name
@@ -673,7 +629,7 @@ class MediaEditTranscriptionHandlerTests(unittest.TestCase):
         previous = self._artifact(
             "previous.srt", "transcription", "1\n00:00:00,000 --> 00:00:01,000\nPrevious\n", "srt"
         )
-        self.handlers._store_srt_document(self.session.id, previous, "transcription")
+        self.handlers.subtitles.store_srt_document(self.session.id, previous, "transcription")
         with self.database.session() as session:
             previous_metadata = dict(session.get(Artifact, previous.id).metadata_json)
         cancel_event = threading.Event()
@@ -1086,8 +1042,8 @@ class MediaEditTranscriptionHandlerTests(unittest.TestCase):
         }
         with (
             patch.object(self.handlers.media_edit, "revision", return_value=revision),
-            patch.object(self.handlers, "_resolve_input") as resolve,
-            patch.object(self.handlers, "_operation_dir") as operation,
+            patch.object(self.handlers.files, "resolve_input") as resolve,
+            patch.object(self.handlers.files, "operation_dir") as operation,
             self.assertRaises(MediaEditWordCoverageError),
         ):
             self.handlers.media_edit_render(
@@ -1205,7 +1161,7 @@ class MediaEditTranscriptionHandlerTests(unittest.TestCase):
                         "srt",
                     )
                     speakers = ["Reviewed Alice", "Reviewed Bob"] if reviewed else ["Alice", "Bob"]
-                    _, revision_id = self.handlers._store_srt_document(
+                    _, revision_id = self.handlers.subtitles.store_srt_document(
                         self.session.id,
                         artifact,
                         "media_edit_subtitles",
@@ -1216,7 +1172,7 @@ class MediaEditTranscriptionHandlerTests(unittest.TestCase):
                         if mapping == "word"
                         else {"segment_by_source_cue_id": {"alice": 0, "bob": 1}}
                     )
-                    self.handlers._store_timed_words(revision_id, metadata, **ownership)
+                    self.handlers.subtitles.store_timed_words(revision_id, metadata, **ownership)
                     with self.database.session() as session:
                         segments = list(
                             session.scalars(
@@ -1246,7 +1202,7 @@ class MediaEditTranscriptionHandlerTests(unittest.TestCase):
             "1\n00:00:00,000 --> 00:00:02,000\nKept word.\n",
             "srt",
         )
-        _, revision_id = self.handlers._store_srt_document(
+        _, revision_id = self.handlers.subtitles.store_srt_document(
             self.session.id, artifact, "media_edit_subtitles"
         )
         metadata = self.paths.root / "unowned.json"
@@ -1266,7 +1222,7 @@ class MediaEditTranscriptionHandlerTests(unittest.TestCase):
             ),
             encoding="utf-8",
         )
-        self.handlers._store_timed_words(revision_id, metadata, segment_by_word_ordinal={})
+        self.handlers.subtitles.store_timed_words(revision_id, metadata, segment_by_word_ordinal={})
         with self.database.session() as session:
             word = session.scalar(select(TimedWord).where(TimedWord.revision_id == revision_id))
             self.assertIsNone(word.segment_id)

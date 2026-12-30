@@ -642,8 +642,8 @@ def test_registered_worker_uses_retained_physical_choice_and_frozen_identity(
     p.r.path.unlink()
     handlers = p.r.f.case.app.extensions["pandrator"]["workflow_handlers"]
     monkeypatch.setattr(
-        handlers,
-        "prepare_audio_cpp_voice_reference",
+        handlers.voice_references,
+        "prepare_audio_cpp",
         lambda *_a, **_k: pytest.fail("legacy source reader"),
     )
     calls = transport(monkeypatch)
@@ -1123,8 +1123,8 @@ def test_shared_cast_metadata_cannot_bypass_requested_capture(
         assert {key: whole[key] for key in stored} == stored
     handlers = p.r.f.case.app.extensions["pandrator"]["workflow_handlers"]
     monkeypatch.setattr(
-        handlers,
-        "prepare_audio_cpp_voice_reference",
+        handlers.voice_references,
+        "prepare_audio_cpp",
         lambda *_a, **_k: pytest.fail("shared cast used live source bytes"),
     )
     calls = transport(monkeypatch)

@@ -302,7 +302,7 @@ class ExportChainingAndTailIntegrationTests(unittest.TestCase):
         self._make_video(video, 2)
         self._attach_upload(sid, video)
         speech = self._register_speech(sid, 2.6)
-        _record, speech_path = self.handlers._resolve_input(speech.id)
+        _record, speech_path = self.handlers.files.resolve_input(speech.id)
         reference = probe_soundtrack_media(video)
         generated = probe_soundtrack_media(speech_path)
         expected_tail = resolve_video_tail_extension_ms(
@@ -339,7 +339,7 @@ class ExportChainingAndTailIntegrationTests(unittest.TestCase):
         self._make_video(video, 2)
         self._attach_upload(sid, video)
         speech = self._register_speech(sid, 2.6)
-        _record, speech_path = self.handlers._resolve_input(speech.id)
+        _record, speech_path = self.handlers.files.resolve_input(speech.id)
         reference = probe_soundtrack_media(video)
         generated = probe_soundtrack_media(speech_path)
         expected_tail = resolve_video_tail_extension_ms(
@@ -402,7 +402,7 @@ class ExportChainingAndTailIntegrationTests(unittest.TestCase):
                 self._make_video(video, 3)
                 self._attach_upload(sid, video)
                 speech = self._register_speech(sid, 3.03)
-                _record, speech_path = self.handlers._resolve_input(speech.id)
+                _record, speech_path = self.handlers.files.resolve_input(speech.id)
                 reference = probe_soundtrack_media(video)
                 generated = probe_soundtrack_media(speech_path)
                 overrun = generated["duration"] - (
@@ -604,7 +604,7 @@ class ExportChainingAndTailIntegrationTests(unittest.TestCase):
 
         with self.assertRaisesRegex(ValueError, "exceeds the recording"):
             ensure_soundtrack_master(
-                self.handlers,
+                self.handlers.delivery.context(),
                 session_id=sid,
                 source=source,
                 speech=speech,

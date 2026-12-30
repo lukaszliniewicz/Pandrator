@@ -85,9 +85,11 @@ class AudioPreviewTests(unittest.TestCase):
             self.assertIs(self.handlers.artifacts, context.artifacts)
         resolved = (object(), self.session_dir / "resolved.wav")
         with (
-            mock.patch.object(self.handlers, "_resolve_input", return_value=resolved) as resolve,
             mock.patch.object(
-                self.handlers, "_session_dir", return_value=self.session_dir
+                self.handlers.files, "resolve_input", return_value=resolved
+            ) as resolve,
+            mock.patch.object(
+                self.handlers.files, "session_dir", return_value=self.session_dir
             ) as directory,
             mock.patch(
                 "pandrator.web.workflow.workflow_handlers.new_id", return_value="late-id"

@@ -277,7 +277,9 @@ class SubtitleReviewTests(unittest.TestCase):
             session_id=self.session.id,
             parent_ids=[parent.id] if parent else [],
         )
-        self.handlers._store_srt_document(self.session.id, artifact, role, parent_artifact=parent)
+        self.handlers.subtitles.store_srt_document(
+            self.session.id, artifact, role, parent_artifact=parent
+        )
         return artifact
 
     def _media(self, name, *, role="upload", metadata=None, parent=None):
@@ -752,7 +754,7 @@ class SubtitleReviewTests(unittest.TestCase):
             encoding="utf-8",
         )
 
-        self.handlers._store_timed_words(revision_id, metadata_path)
+        self.handlers.subtitles.store_timed_words(revision_id, metadata_path)
         payload = self.service.documents(self.session.id)
 
         self.assertEqual(

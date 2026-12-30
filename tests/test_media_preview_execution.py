@@ -17,7 +17,7 @@ from pandrator.web.accounts.execution_actor import (
     execution_actor_scope,
 )
 from pandrator.web.accounts.models import WorkspaceMembership
-from pandrator.web.artifacts import video_previews, waveform
+from pandrator.web.artifacts import video_previews, waveform_jobs
 from pandrator.web.artifacts.video_previews import PREVIEW_VERSION, VideoInfo
 from pandrator.web.artifacts.waveform import WaveformPeaks
 from pandrator.web.db.job_execution import current_job_lease
@@ -114,7 +114,7 @@ def fake_media(case, monkeypatch, after_media=None):
     monkeypatch.setattr(media_process, "run_media_process", transcode)
     monkeypatch.setattr(video_previews, "run_media_process", transcode)
     monkeypatch.setattr(video_previews, "probe_video", lambda *_args, **_kwargs: info)
-    monkeypatch.setattr(waveform, "generate_waveform_peaks", peaks)
+    monkeypatch.setattr(waveform_jobs, "generate_waveform_peaks", peaks)
     return calls
 
 

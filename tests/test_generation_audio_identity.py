@@ -737,7 +737,7 @@ class GenerationAudioIdentityTests(unittest.TestCase):
         )
         self._seed_takes(session_id, segment_ids[:1], override)
         snapshot = self._resolved(session_id, override)
-        before = self.handlers.prepare_audio_cpp_voice_reference(snapshot["tts"])
+        before = self.handlers.voice_references.prepare_audio_cpp(snapshot["tts"])
         # Editing an unused older reference must not discard current audio.
         with self.database.session() as session:
             old = session.get(VoiceSample, samples[0])
@@ -748,7 +748,7 @@ class GenerationAudioIdentityTests(unittest.TestCase):
         prepared = self.generation.prepare_start(session_id, run_override=override, stale_only=True)
         try:
             self.assertEqual(segment_ids[1:], prepared["requested_segment_ids"])
-            after = self.handlers.prepare_audio_cpp_voice_reference(snapshot["tts"])
+            after = self.handlers.voice_references.prepare_audio_cpp(snapshot["tts"])
             self.assertEqual(before["audio_cpp_voice_ref_hash"], after["audio_cpp_voice_ref_hash"])
         finally:
             self.generation.cleanup_prepared_start(prepared)
@@ -1683,8 +1683,8 @@ class GenerationAudioIdentityTests(unittest.TestCase):
                 return_value=TtsCapabilities(batch_synthesis=False, streaming_batch=False),
             ),
             patch.object(
-                self.handlers,
-                "prepare_audio_cpp_voice_reference",
+                self.handlers.voice_references,
+                "prepare_audio_cpp",
                 side_effect=mutate_segment_language,
             ),
             patch.object(

@@ -726,7 +726,7 @@ def prepare_speech_plan_data(
         raise RevisionConflict(
             "The selected text changed. Review its version before preparing a plan."
         )
-    source, path = services.workflow_handlers._resolve_input(source_artifact_id)
+    source, path = services.workflow_handlers.files.resolve_input(source_artifact_id)
     if source.session_id != session_id:
         raise ValueError("The planning input must belong to this session.")
     if path.stat().st_size > 64 * 1024 * 1024:

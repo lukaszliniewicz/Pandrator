@@ -29,6 +29,7 @@ from pandrator.web.providers.tts_optimization import OptimizationUsage
 from pandrator.web.sessions.sessions import SessionService
 from pandrator.web.voices.pronunciations import PronunciationLibrary
 from pandrator.web.workflow.workflow_handlers import WorkflowHandlers
+from tests.support.run_wording import optimize_in_run
 from tests.web_test_support import prepare_web_test_data_root
 
 
@@ -137,7 +138,8 @@ class WorkflowSpeechOptimizationTests(unittest.TestCase):
         self.assertEqual(1, event.raw_usage_json["response_count"])
 
     def _inline(self, ids, settings, event=None):
-        return self.handlers._optimize_generation_texts(
+        return optimize_in_run(
+            self.handlers,
             self.session.id,
             ids,
             ["Dr. Jones" for _ in ids],
@@ -234,10 +236,8 @@ class WorkflowSpeechOptimizationTests(unittest.TestCase):
         self.assertEqual([], self._usage())
 
     def test_speech_facades_recapture_ports_and_forward_identity(self):
-        from pandrator.web.plans.workflow_speech_optimization import (
-            optimize_generation_texts,
-            optimize_tts,
-        )
+        from pandrator.web.plans.run_wording import optimize_generation_texts
+        from pandrator.web.plans.workflow_speech_optimization import optimize_tts
 
         payload = {"session_id": self.session.id}
         progress = mock.Mock()
@@ -250,7 +250,7 @@ class WorkflowSpeechOptimizationTests(unittest.TestCase):
         ) as owner:
             for marker in (mock.sentinel.first_id, mock.sentinel.second_id):
                 with (
-                    mock.patch.object(self.handlers, "_record_usage") as record_usage,
+                    mock.patch.object(self.handlers.usage, "record") as record_usage,
                     mock.patch(
                         "pandrator.web.workflow.workflow_handlers.new_id", return_value=marker
                     ),
@@ -438,7 +438,8 @@ class WorkflowSpeechOptimizationTests(unittest.TestCase):
         return first[0]
 
     def _inline_texts(self, ids, text, settings):
-        return self.handlers._optimize_generation_texts(
+        return optimize_in_run(
+            self.handlers,
             self.session.id,
             ids,
             [text] * len(ids),
@@ -850,7 +851,8 @@ class WorkflowSpeechOptimizationTests(unittest.TestCase):
             "pandrator.web.plans.speech_planning.chat_completion_with_metadata",
             side_effect=invalid,
         ):
-            self.handlers._optimize_generation_texts(
+            optimize_in_run(
+                self.handlers,
                 self.session.id,
                 ids,
                 ["Hello there."],
@@ -889,7 +891,8 @@ class WorkflowSpeechOptimizationTests(unittest.TestCase):
             "pandrator.web.plans.speech_planning.chat_completion_with_metadata",
             side_effect=valid,
         ):
-            output, _model = self.handlers._optimize_generation_texts(
+            output, _model = optimize_in_run(
+                self.handlers,
                 self.session.id,
                 ids,
                 ["Hello there."],
