@@ -1322,6 +1322,12 @@ def build_vad_export_command(
     return command
 
 
+def _written_export(output_path: str | os.PathLike[str]) -> Path:
+    """The file of an export: some CrispASR builds append ``.json`` to the path they are given."""
+    asked, appended = Path(output_path), Path(f"{output_path}.json")
+    return appended if appended.is_file() and not asked.is_file() else asked
+
+
 def run_vad_export(
     audio_path: str | os.PathLike[str],
     output_path: str | os.PathLike[str],
@@ -1362,12 +1368,7 @@ def run_vad_export(
         raise CrispASRError(f"CrispASR VAD export failed: {str(stderr or error).strip()}") from error
     if before_io is not None:
         before_io()
-    generated = Path(output_path)
-    if not generated.is_file():
-        # Some CrispASR builds append ``.json`` to the requested export path.
-        candidate = Path(f"{output_path}.json")
-        if candidate.is_file():
-            generated = candidate
+    generated = _written_export(output_path)
     if not generated.is_file():
         raise CrispASRError("CrispASR did not produce a VAD export.")
     if cancel_event is not None and cancel_event.is_set():
@@ -1403,7 +1404,7 @@ def detect_speech(
         )
         log = getattr(completed, "stderr", b"") or b""
         text = log.decode("utf-8", "replace") if isinstance(log, bytes) else str(log)
-        return detected_speech(text, exported)
+        return detected_speech(text, _written_export(exported))
 
 
 def run_ctc_alignment(

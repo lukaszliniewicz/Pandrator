@@ -85,7 +85,7 @@ selected STT engine. Engine-specific JSON is adapted to
 | `crispasr_vad_min_speech_ms` | `250` | Rejects shorter detected speech islands. |
 | `crispasr_vad_min_silence_ms` | `800` | Pause at which a recording is cut. With the default, Whisper and Parakeet are cut at pauses of 1.5 seconds; any other value is used as it is, from 300 up. |
 | `crispasr_vad_speech_pad_ms` | `30` | Context added around detected speech. |
-| `crispasr_vad_max_speech_seconds` | `300` | Longest piece between two cuts. A longer one is cut at its longest pause, or at its quietest spot where there is no pause. |
+| `crispasr_vad_max_speech_seconds` | `300` | Longest piece between two cuts, at least 5 seconds for Whisper and Parakeet. A longer one is cut at its longest pause, or at its quietest spot where there is no pause. |
 
 Normalization also repairs implausible word spans and removes strong,
 time-aligned MOSS seam duplicates before cue composition.

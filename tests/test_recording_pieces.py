@@ -36,6 +36,14 @@ def test_a_recording_is_cut_at_every_long_pause():
     assert plan_pieces(speech, RULE) == [(0, 9.4), (10.9, 20.8), (22.8, 24.8)]
 
 
+@pytest.mark.parametrize("end", [2.4, 2.43, 2.47, 9.99])
+def test_a_pause_as_long_as_asked_for_is_a_cut_wherever_it_stands(end):
+    after = round(end + 0.7, 2)
+    speech = [(0.1, end), (after, after + 3)]
+    assert plan_pieces(speech, PieceRule(0.7, 28.0)) == speech
+    assert plan_pieces(speech, PieceRule(0.71, 28.0)) == [(0.1, after + 3)]
+
+
 def test_a_long_piece_is_cut_at_its_longest_pause_until_it_fits():
     speech = _speech(*[(4.6, 0.4 if index != 7 else 1.2) for index in range(20)])
     pieces = plan_pieces(speech, RULE)
@@ -184,6 +192,21 @@ def test_the_engine_is_given_the_pieces_and_nothing_that_undoes_them(
         "recording.srt",
         "recording_words.json",
     ]
+
+
+def test_an_export_with_another_ending_is_found(tmp_path, monkeypatch):
+    def run(command, **_options):
+        named = command[command.index("--vad-export-raw") + 1]
+        write_pieces(Path(f"{named}.json"), [(0.5, 9.0)], RULE)
+        return SimpleNamespace(stdout=b"", stderr=b"")
+
+    vad = tmp_path / "vad.bin"
+    vad.write_bytes(b"model")
+    monkeypatch.setattr(crispasr, "resolve_executable", lambda *_a, **_k: "crispasr")
+    found = crispasr.detect_speech(
+        tmp_path / "audio.wav", {}, folder=tmp_path, run_func=run, vad_model_path=vad
+    )
+    assert found == [(0.5, 9.0)]
 
 
 @pytest.mark.parametrize(

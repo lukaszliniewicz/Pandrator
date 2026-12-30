@@ -48,7 +48,8 @@ def plan_pieces(speech: list[Span], rule: PieceRule, audio_path: Path | None = N
     """The pieces to transcribe, in order, each from the start to the end of its speech."""
     groups: list[list[Span]] = []
     for span in speech:
-        if groups and span[0] - groups[-1][-1][1] < rule.pause_seconds:
+        # The detector gives hundredths; their difference as it is would miss a pause by a hair.
+        if groups and round(span[0] - groups[-1][-1][1], 2) < rule.pause_seconds:
             groups[-1].append(span)
         else:
             groups.append([span])

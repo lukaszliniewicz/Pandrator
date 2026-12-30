@@ -9,7 +9,7 @@ Whisper on your own computer was given minutes of a recording at once and got st
 - **Parakeet** is given longer pieces, cut at longer pauses, and finds the ends of sentences better.
 - **The settings for pauses and for the longest piece** now do what they say for both engines.
 
-If a transcript or its subtitles repeat a sentence, transcribe that recording again.
+If a transcript or its subtitles repeat a sentence, transcribe that recording again, with **Voice activity detection** switched on as it is by default.
 
 [Detailed changes](https://github.com/lukaszliniewicz/Pandrator/blob/v.0.22.4/docs/release-changes-0.22.4.md) · [0.22.3](https://github.com/lukaszliniewicz/Pandrator/releases/tag/v.0.22.3), of the same day, has the larger list of news · [Installation guide](https://github.com/lukaszliniewicz/Pandrator/blob/v.0.22.4/docs/getting-started/installation.md)
 
