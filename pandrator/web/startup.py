@@ -12,13 +12,13 @@ from sqlalchemy import select, update
 
 from pandrator.runtime import DataPaths
 
-from .database import Database
-from .maintenance import apply_retention, forget_deleted_text
-from .maintenance_threads import MaintenanceThread
-from .models import AppSetting, Artifact, DispatchBatch, DispatchRun, utcnow
-from .session_purge import SessionPurgeService
-from .source_management import cleanup_reset_files
-from .uploads import ChunkUploadService
+from .artifacts.uploads import ChunkUploadService
+from .db.database import Database
+from .db.maintenance import apply_retention, forget_deleted_text
+from .db.maintenance_threads import MaintenanceThread
+from .db.models import AppSetting, Artifact, DispatchBatch, DispatchRun, utcnow
+from .sessions.session_purge import SessionPurgeService
+from .sources.source_management import cleanup_reset_files
 
 
 @dataclass(slots=True)

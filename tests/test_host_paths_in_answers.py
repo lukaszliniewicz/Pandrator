@@ -6,9 +6,9 @@ import json
 
 import pytest
 
-from pandrator.web import capabilities
-from pandrator.web.host_details import without_host_details
-from pandrator.web.models import SessionRecord, new_id
+from pandrator.web.db.models import SessionRecord, new_id
+from pandrator.web.http.host_details import without_host_details
+from pandrator.web.providers import capabilities
 from tests.test_account_authentication_integration import case as case  # noqa: F401
 from tests.test_collaboration_authentication import PASSWORD, enable, new_account
 

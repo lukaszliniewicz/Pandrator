@@ -1,7 +1,7 @@
 """Effective setting values and the layer that supplied each one."""
 
-from pandrator.web.settings_policy import BUILTIN_DEFAULTS
-from pandrator.web.workspace_settings import settings_provenance
+from pandrator.web.settings.settings_policy import BUILTIN_DEFAULTS
+from pandrator.web.settings.workspace_settings import settings_provenance
 
 
 def _snapshot(*, builtin=None, global_value=None, context=None, override=None, effective=None):

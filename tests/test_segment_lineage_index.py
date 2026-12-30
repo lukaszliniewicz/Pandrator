@@ -11,8 +11,13 @@ from sqlalchemy import MetaData, Table, delete, inspect, select
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 
-from pandrator.web.database import SCHEMA_HEAD, create_database_engine, sqlite_url, upgrade_database
-from pandrator.web.models import (
+from pandrator.web.db.database import (
+    SCHEMA_HEAD,
+    create_database_engine,
+    sqlite_url,
+    upgrade_database,
+)
+from pandrator.web.db.models import (
     Base,
     Document,
     DocumentRevision,

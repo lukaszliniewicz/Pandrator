@@ -10,21 +10,24 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy import func, select
 
-from pandrator.web import generation_speech_preparation as preparation
-from pandrator.web import models as m
-from pandrator.web import plan_blocks
-from pandrator.web.generation_audio_identity import identity_for_storage, plan_audio_identities
-from pandrator.web.generation_cast_runtime import segment_render_parts
-from pandrator.web.generation_controls import get_generation_controls, save_generation_controls
-from pandrator.web.generation_performance_snapshot import performance_runtime_settings
-from pandrator.web.jobs import Worker
-from pandrator.web.speech_input_contracts import (
+from pandrator.web.cast import plan_blocks
+from pandrator.web.cast.generation_cast_runtime import segment_render_parts
+from pandrator.web.cast.generation_controls import get_generation_controls, save_generation_controls
+from pandrator.web.cast.speech_input_contracts import (
     BASE_VOICE_SETTING_KEYS,
     PROJECT_SPEECH_BINDING_KEY,
     PROJECT_SPEECH_INPUT_KEY,
     PROJECT_SPEECH_SELECTOR_KEY,
     PROJECT_SPEECH_SOURCE_KEY,
 )
+from pandrator.web.db import models as m
+from pandrator.web.generation import generation_speech_preparation as preparation
+from pandrator.web.jobs.jobs import Worker
+from pandrator.web.plans.generation_audio_identity import (
+    identity_for_storage,
+    plan_audio_identities,
+)
+from pandrator.web.plans.generation_performance_snapshot import performance_runtime_settings
 from tests.test_evidence_access_routes import body, headers
 from tests.test_generation_run_speech_preparation import run_project as run_project  # noqa: F401
 from tests.test_generation_run_speech_preparation import stages, state
@@ -109,7 +112,7 @@ def test_initial_physical_choice_is_retained_without_saved_row(run_project, mana
 
 @pytest.mark.parametrize("managed", [False, True])
 def test_selected_identity_overrides_saved_segment_without_inheriting_pin(run_project, managed):
-    from pandrator.web.project_speech_references import put_project_speech_reference
+    from pandrator.web.cast.project_speech_references import put_project_speech_reference
     from tests.test_retained_preview_workspace import MODEL
 
     g, p = run_project, run_project.p
@@ -234,7 +237,7 @@ def test_same_material_across_cast_slots_deduplicates_and_fallback_is_local(run_
 def test_narrator_fallback_of_one_segment_never_leaks_into_cast_only_sibling(
     run_project, monkeypatch
 ):
-    from pandrator.web import generation_rendering
+    from pandrator.web.cast import generation_rendering
 
     g, p = run_project, run_project.p
     cast_setup(g)
@@ -312,7 +315,7 @@ def test_all_cast_never_captures_or_reads_unused_narrator(run_project, monkeypat
 
     monkeypatch.setattr(preparation, "capture_speech_selection", capture)
     monkeypatch.setattr(
-        "pandrator.web.voice_library.resolve_audio_cpp_voice_reference",
+        "pandrator.web.voices.voice_library.resolve_audio_cpp_voice_reference",
         lambda *_a, **_k: pytest.fail("unused narrator source read"),
     )
     prepared = freeze(g)
@@ -345,7 +348,7 @@ def narration_entry(snapshot, identifier):
 
 def direct_binding(p, base, *, capture, carrier):
     """Bind one block's own base settings as the freeze would, without the cache."""
-    from pandrator.web.project_tts_settings import bind_project_tts_reference
+    from pandrator.web.cast.project_tts_settings import bind_project_tts_reference
 
     local = {"tts": deepcopy(base)}
     with p.r.f.case.database.snapshot_session() as session:
@@ -360,7 +363,7 @@ def direct_binding(p, base, *, capture, carrier):
 
 
 def test_narrator_reference_is_bound_once_per_distinct_input(run_project, monkeypatch):
-    from pandrator.web import project_tts_settings as binder
+    from pandrator.web.cast import project_tts_settings as binder
 
     g = run_project
     identifiers = narration_plan(g, ["en"] * 6)
@@ -627,7 +630,7 @@ def test_project_only_fresh_denial_and_explicit_run_reuse_after_deletion(
 def test_registered_worker_uses_retained_physical_choice_and_frozen_identity(
     run_project, monkeypatch
 ):
-    from pandrator.web.generation_audio_identity import IDENTITY_KEY
+    from pandrator.web.plans.generation_audio_identity import IDENTITY_KEY
 
     g, p = run_project, run_project.p
     defaults(p, voice_mode_version=0)
@@ -756,13 +759,13 @@ def test_run_source_preserves_choices_while_current_source_uses_edits(run_projec
 def test_v2_source_evidence_cannot_broaden_reuse(change):
     from uuid import uuid4
 
-    from pandrator.web.generation_audio_identity import source_voice_reference_hash
-    from pandrator.web.speech_input_contracts import (
+    from pandrator.web.cast.speech_input_contracts import (
         PROJECT_SPEECH_BINDING_KEY,
         PreparedSpeechSelection,
         SpeechInputError,
         canonical_json,
     )
+    from pandrator.web.plans.generation_audio_identity import source_voice_reference_hash
     from tests.test_generation_run_speech_preparation import source_settings
 
     settings = source_settings()
@@ -891,10 +894,13 @@ def test_v2_separator_optimization_preserves_existing_primary_parts(xml_body, te
     from uuid import uuid4
 
     from pandrator.logic.speech_performance import compile_performance, content_hash
-    from pandrator.web.generation_audio_identity import _material_settings
-    from pandrator.web.generation_cast_runtime import apply_resolved_binding, cast_resolution_key
-    from pandrator.web.generation_rendering import build_render_parts
-    from pandrator.web.settings_policy import stable_hash as _hash
+    from pandrator.web.cast.generation_cast_runtime import (
+        apply_resolved_binding,
+        cast_resolution_key,
+    )
+    from pandrator.web.cast.generation_rendering import build_render_parts
+    from pandrator.web.plans.generation_audio_identity import _material_settings
+    from pandrator.web.settings.settings_policy import stable_hash as _hash
 
     identifier = str(uuid4())
     settings = {
@@ -962,8 +968,8 @@ def test_v2_separator_optimization_preserves_existing_primary_parts(xml_body, te
 
 
 def test_two_cast_voices_and_fallback_preserve_ordered_alternate_reference_hash(run_project):
-    from pandrator.web.generation_audio_identity import source_reference_identity
-    from pandrator.web.settings_policy import stable_hash as _hash
+    from pandrator.web.plans.generation_audio_identity import source_reference_identity
+    from pandrator.web.settings.settings_policy import stable_hash as _hash
 
     g = run_project
     identifier = cast_setup(g, fallback=True, two_sources=True)
@@ -1032,7 +1038,7 @@ def test_current_and_history_physical_reuse_tracks_changed_source(run_project, m
     ],
 )
 def test_selected_raw_voice_precedence_is_finite_and_sparse(alternate, expected):
-    from pandrator.web.generation_cast_runtime import segment_voice_binding
+    from pandrator.web.cast.generation_cast_runtime import segment_voice_binding
 
     segment = m.GenerationSegment(voice_id="persisted", voice="persisted-alias")
     snapshot = {"tts": {"voice_mode_version": 0}, "selected_segment_override": {"tts": alternate}}
@@ -1072,7 +1078,7 @@ def test_metadata_preview_keeps_complete_cast_metadata_without_staging(run_proje
 def test_shared_cast_metadata_cannot_bypass_requested_capture(
     run_project, monkeypatch, requested_index
 ):
-    from pandrator.web.generation_audio_identity import IDENTITY_KEY
+    from pandrator.web.plans.generation_audio_identity import IDENTITY_KEY
 
     g, p = run_project, run_project.p
     cast_setup(g)
@@ -1230,7 +1236,7 @@ def _start_from_current(g):
 
 def _pin_hashes(snapshot, identifier):
     """The content hash of every retained pin a block's resolutions hold."""
-    from pandrator.web.generation_cast_runtime import segment_cast_snapshot
+    from pandrator.web.cast.generation_cast_runtime import segment_cast_snapshot
 
     hashes = []
     for value in (segment_cast_snapshot(snapshot, identifier)["resolved_bindings"] or {}).values():
@@ -1242,7 +1248,7 @@ def _pin_hashes(snapshot, identifier):
 
 def _prepare_from(g, monkeypatch, source_id):
     """Prepare one missing-only start from a run's saved settings, watching the carry."""
-    from pandrator.web import speech_plan_workspace
+    from pandrator.web.plans import speech_plan_workspace
 
     seen = {}
     real = speech_plan_workspace.freeze_speech_snapshot
@@ -1313,8 +1319,8 @@ def test_voices_saved_before_their_transcript_was_reviewed_get_it_when_the_model
     narrator,
     replaced,
 ):
-    from pandrator.web import generation_cast_runtime, project_speech_reference_capture
     from pandrator.web.access.contracts import AccessDenied
+    from pandrator.web.cast import generation_cast_runtime, project_speech_reference_capture
     from tests.test_project_cast_retention import references
     from tests.test_project_cast_retention import save as save_cast
     from tests.test_project_tts_retention import save as save_narrator
@@ -1836,7 +1842,7 @@ def test_a_carried_narration_block_with_a_pin_keeps_it(run_project, monkeypatch)
 
 def test_a_carried_start_raises_no_reference_binding_error(run_project, monkeypatch):
     """Preparing B binds every block it renders without a swallowed error."""
-    from pandrator.web import project_tts_settings
+    from pandrator.web.cast import project_tts_settings
 
     g, _p = run_project, run_project.p
     ids, _first = _narration_book(g, monkeypatch)
@@ -1962,7 +1968,7 @@ def test_a_start_from_a_narrowed_run_renders_a_block_with_a_character_added_sinc
     Carried by slot, the block would take the source's character list, which
     does not know the new character its markup names.
     """
-    from pandrator.web.generation_controls import get_generation_controls
+    from pandrator.web.cast.generation_controls import get_generation_controls
     from tests.web_test_support import narrow_stored_run
 
     g, p = run_project, run_project.p
@@ -2017,7 +2023,7 @@ def test_a_start_from_a_run_of_some_blocks_carries_only_what_it_froze(
     A stale-only preview from B's settings judges blocks 1 and 2 as frozen and
     names the block B did not freeze.
     """
-    from pandrator.web.generation_cast_runtime import segment_cast_snapshot
+    from pandrator.web.cast.generation_cast_runtime import segment_cast_snapshot
 
     def pins(snapshot, identifier):
         resolutions = segment_cast_snapshot(snapshot, identifier)["resolved_bindings"] or {}
@@ -2067,7 +2073,7 @@ def test_a_start_from_a_run_of_some_blocks_carries_only_what_it_froze(
 
 def test_apply_base_voice_settings_follows_a_recorded_entry():
     """One function lays an entry's recorded narrator settings over settings."""
-    from pandrator.web.speech_input_contracts import apply_base_voice_settings
+    from pandrator.web.cast.speech_input_contracts import apply_base_voice_settings
 
     binding = {"adapter": "audio_cpp", "model": "recorded", "voice": "recorded-voice"}
     pin = {"version": 1, "artifact_id": "an-artifact", "content_hash": "0" * 64}
@@ -2157,7 +2163,7 @@ def test_a_cast_job_shares_the_frozen_catalogue_and_cannot_change_it(run_project
     p = run_project.p
     cast_setup(run_project)
     publish(run_project, freeze(run_project))
-    from pandrator.web import workflow_generation_execution as execution
+    from pandrator.web.generation import workflow_generation_execution as execution
 
     shared_fields = ("voice_metadata", "expressive_capabilities", "voice_catalogues")
     received: list[dict] = []
@@ -2202,7 +2208,7 @@ def test_a_cast_job_shares_the_frozen_catalogue_and_cannot_change_it(run_project
 def test_a_take_settings_hash_is_the_hash_of_the_thawed_settings(run_project, monkeypatch):
     p = run_project.p
     cast_setup(run_project)
-    from pandrator.web.artifacts import ArtifactService
+    from pandrator.web.artifacts.artifacts import ArtifactService
 
     original = ArtifactService.prepare_registration
     recorded: list[dict] = []

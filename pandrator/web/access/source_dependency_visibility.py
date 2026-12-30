@@ -9,7 +9,7 @@ from sqlalchemy.sql.elements import ColumnElement
 from ..accounts.credential_resources import credential_project_clause
 from ..accounts.execution_actor import UserActor
 from ..accounts.models import Workspace
-from ..models import Artifact, SessionRecord, SessionSource, SourceAsset
+from ..db.models import Artifact, SessionRecord, SessionSource, SourceAsset
 from ..projects.models import Project
 from .artifact_visibility import artifact_roots_clause
 from .contracts import ProjectAction

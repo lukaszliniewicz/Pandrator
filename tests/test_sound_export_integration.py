@@ -9,15 +9,15 @@ from unittest.mock import patch
 
 import pytest
 
-from pandrator.web import (
+from pandrator.web.db.database import Database
+from pandrator.web.exports import (
     export_video,
-    sound_workflow_outputs,
     soundtrack_export,
     workflow_book_export,
     workflow_export,
 )
-from pandrator.web.database import Database
-from pandrator.web.export_names import export_file_stem
+from pandrator.web.exports.export_names import export_file_stem
+from pandrator.web.sounds import sound_workflow_outputs
 from tests.web_test_support import prepare_web_test_data_root
 
 

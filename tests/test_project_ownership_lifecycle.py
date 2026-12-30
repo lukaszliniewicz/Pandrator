@@ -13,11 +13,9 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
 from pandrator.runtime import DataPaths
-from pandrator.web.artifacts import ArtifactService
-from pandrator.web.bundles import SessionBundleService
-from pandrator.web.database import Database
-from pandrator.web.legacy_migration import import_legacy_data
-from pandrator.web.models import (
+from pandrator.web.artifacts.artifacts import ArtifactService
+from pandrator.web.db.database import Database
+from pandrator.web.db.models import (
     Artifact,
     Project,
     ProjectFolder,
@@ -31,21 +29,23 @@ from pandrator.web.models import (
     Workspace,
     utcnow,
 )
-from pandrator.web.project_folders import (
+from pandrator.web.languages.translation_projects import (
+    create_branches_in_session,
+    create_project_in_session,
+    rename_project_in_session,
+)
+from pandrator.web.legacy_migration import import_legacy_data
+from pandrator.web.ownership.upload_identity import upload_ownership
+from pandrator.web.projects.project_folders import (
     create_project_folder,
     replace_folder_projects,
     set_session_project_folders,
     update_project_folder,
 )
-from pandrator.web.session_forks import SessionForkService
-from pandrator.web.session_purge import PurgeBlocked, SessionPurgeService
-from pandrator.web.sessions import SessionService
-from pandrator.web.translation_projects import (
-    create_branches_in_session,
-    create_project_in_session,
-    rename_project_in_session,
-)
-from pandrator.web.upload_identity import upload_ownership
+from pandrator.web.sessions.bundles import SessionBundleService
+from pandrator.web.sessions.session_forks import SessionForkService
+from pandrator.web.sessions.session_purge import PurgeBlocked, SessionPurgeService
+from pandrator.web.sessions.sessions import SessionService
 from tests.web_test_support import prepare_web_test_data_root
 
 

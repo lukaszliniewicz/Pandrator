@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy import select
 
-from pandrator.web import models as m
+from pandrator.web.db import models as m
 from tests.test_evidence_access_routes import body, headers
 from tests.test_generation_workspace_execution import (
     case as case,
@@ -99,7 +99,7 @@ def test_assembly_membership_loss_denies_before_reading_takes(assembly_case, mon
     # These are real assembler read boundaries; they must never be reached after
     # admission loses its project rights.
     monkeypatch.setattr(
-        "pandrator.web.audio_assembly.preferred_pcm_format",
+        "pandrator.logic.media.audio_assembly.preferred_pcm_format",
         lambda *_a, **_k: pytest.fail("Denied assembly read an audio take"),
     )
     assert a.g.worker.run_once()
@@ -314,11 +314,11 @@ def test_registered_voiceover_assembly_skips_postpublication_sound_processing(
     with g.f.case.database.snapshot_session() as session:
         assert session.get_one(m.SessionRecord, g.source["id"]).workflow_kind == "voiceover"
     monkeypatch.setattr(
-        "pandrator.web.sound_workflow_outputs.finish_sound_assembly",
+        "pandrator.web.sounds.sound_workflow_outputs.finish_sound_assembly",
         lambda *_args, **_kwargs: pytest.fail("Voiceover called the sound assembly helper"),
     )
     monkeypatch.setattr(
-        "pandrator.web.delivery_runtime.DeliveryRuntime.resolve_input",
+        "pandrator.web.exports.delivery_runtime.DeliveryRuntime.resolve_input",
         lambda *_args, **_kwargs: pytest.fail(
             "Voiceover resolved a delivery input after publication"
         ),
@@ -383,11 +383,11 @@ def test_audiobook_assembly_respects_frozen_disabled_sound_setting(
         assert assembly.settings_json["include_sounds"] is False
         assert "include_sounds" not in assembly.settings_json["resolved"]["output"]
     monkeypatch.setattr(
-        "pandrator.web.sound_workflow_outputs.finish_sound_assembly",
+        "pandrator.web.sounds.sound_workflow_outputs.finish_sound_assembly",
         lambda *_args, **_kwargs: pytest.fail("Disabled sounds called the sound assembly helper"),
     )
     monkeypatch.setattr(
-        "pandrator.web.delivery_runtime.DeliveryRuntime.resolve_input",
+        "pandrator.web.exports.delivery_runtime.DeliveryRuntime.resolve_input",
         lambda *_args, **_kwargs: pytest.fail("Disabled sounds resolved a delivery input"),
     )
 

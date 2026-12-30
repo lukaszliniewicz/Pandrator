@@ -3,11 +3,11 @@ import unittest
 
 from sqlalchemy import select
 
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.models import DispatchBatch, DispatchRun
-from pandrator.web.settings_policy import RevisionConflict
-from pandrator.web.source_management import assert_session_idle
+from pandrator.web.db.models import DispatchBatch, DispatchRun
+from pandrator.web.settings.settings_policy import RevisionConflict
+from pandrator.web.sources.source_management import assert_session_idle
 from tests.web_test_support import prepare_web_test_data_root
 
 

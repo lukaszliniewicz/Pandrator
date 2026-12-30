@@ -6,7 +6,7 @@ from collections.abc import Iterable, Mapping
 from types import MappingProxyType
 from typing import cast
 
-from ..database import Database
+from ..db.database import Database
 from .actor_authorization import ActorAuthorizationDenied, require_actor_in_session
 from .auth_contracts import normalize_scopes
 from .auth_state import AccountState

@@ -6,9 +6,15 @@ from pathlib import Path
 
 import pytest
 
-from pandrator.web import plan_disclosures
-from pandrator.web.artifacts import ArtifactService
-from pandrator.web.models import OutcomePlan, Provider, ProviderModel, SessionRecord, SessionSetting
+from pandrator.web.artifacts.artifacts import ArtifactService
+from pandrator.web.db.models import (
+    OutcomePlan,
+    Provider,
+    ProviderModel,
+    SessionRecord,
+    SessionSetting,
+)
+from pandrator.web.workflow import plan_disclosures
 
 
 @pytest.fixture
@@ -36,7 +42,7 @@ def _language_model(
     planning, session_id, *, base_url, key="openai", model="house-model", label="My own server"
 ):
     """Make one language model available and return the name a setting knows it by."""
-    from pandrator.web.settings_identity import settings_workspace_id
+    from pandrator.web.ownership.settings_identity import settings_workspace_id
 
     with planning.extension["database"].session() as session:
         provider = Provider(

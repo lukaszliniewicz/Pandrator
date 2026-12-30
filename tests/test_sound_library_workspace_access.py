@@ -25,15 +25,15 @@ from pandrator.web.accounts.execution_actor import (
     execution_actor_scope,
 )
 from pandrator.web.accounts.models import User, Workspace, WorkspaceMembership
-from pandrator.web.job_execution import JobLease, current_job_lease
-from pandrator.web.models import ApiToken, Job, SoundItem, SoundVariant, utcnow
-from pandrator.web.settings_policy import RevisionConflict
-from pandrator.web.sound_library_commands import (
+from pandrator.web.db.job_execution import JobLease, current_job_lease
+from pandrator.web.db.models import ApiToken, Job, SoundItem, SoundVariant, utcnow
+from pandrator.web.settings.settings_policy import RevisionConflict
+from pandrator.web.sounds.sound_library_commands import (
     discard_in_session,
     save_in_session,
     update_in_session,
 )
-from pandrator.web.sound_library_queries import (
+from pandrator.web.sounds.sound_library_queries import (
     get_candidate,
     get_sound,
     list_candidates,

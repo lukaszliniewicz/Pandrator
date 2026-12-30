@@ -8,12 +8,12 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from pandrator.web.artifacts import ArtifactService
-from pandrator.web.database import Database
-from pandrator.web.models import Artifact
-from pandrator.web.sessions import SessionService
-from pandrator.web.soundtrack_export import MIX_KEYS, ensure_soundtrack_master
-from pandrator.web.workflow_output_context import OutputWorkflowContext
+from pandrator.web.artifacts.artifacts import ArtifactService
+from pandrator.web.db.database import Database
+from pandrator.web.db.models import Artifact
+from pandrator.web.exports.soundtrack_export import MIX_KEYS, ensure_soundtrack_master
+from pandrator.web.jobs.workflow_output_context import OutputWorkflowContext
+from pandrator.web.sessions.sessions import SessionService
 from tests.web_test_support import prepare_web_test_data_root
 
 _DEFAULT = object()
@@ -68,15 +68,15 @@ class SoundtrackCacheApplicabilityTests(unittest.TestCase):
         }
 
         probe_patch = patch(
-            "pandrator.web.soundtrack_export.probe_soundtrack_media",
+            "pandrator.web.exports.soundtrack_export.probe_soundtrack_media",
             side_effect=self._probe,
         )
         render_patch = patch(
-            "pandrator.web.soundtrack_export.run_audio_command",
+            "pandrator.web.exports.soundtrack_export.run_audio_command",
             side_effect=self._render,
         )
         executable_patch = patch(
-            "pandrator.web.soundtrack_export._executable",
+            "pandrator.web.exports.soundtrack_export._executable",
             side_effect=lambda name: name,
         )
         for patcher in (probe_patch, render_patch, executable_patch):

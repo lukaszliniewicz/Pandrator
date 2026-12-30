@@ -13,20 +13,20 @@ import pymupdf as fitz
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from pandrator.web import pdf_editor
-from pandrator.web.artifacts import ArtifactService
-from pandrator.web.database import Database
-from pandrator.web.jobs import JobQueue, Worker
-from pandrator.web.models import Artifact, ArtifactEdge, Job
-from pandrator.web.pdf_editor import (
+from pandrator.web.artifacts.artifacts import ArtifactService
+from pandrator.web.db.database import Database
+from pandrator.web.db.models import Artifact, ArtifactEdge, Job
+from pandrator.web.jobs.jobs import JobQueue, Worker
+from pandrator.web.sessions.sessions import SessionService
+from pandrator.web.sources import pdf_editor
+from pandrator.web.sources.pdf_editor import (
     PdfEditPlan,
     PdfRect,
     apply_pdf_edit_plan,
     inspect_pdf,
     page_side,
 )
-from pandrator.web.sessions import SessionService
-from pandrator.web.workflow_handlers import WorkflowHandlers
+from pandrator.web.workflow.workflow_handlers import WorkflowHandlers
 from tests.web_test_support import prepare_web_test_data_root
 
 

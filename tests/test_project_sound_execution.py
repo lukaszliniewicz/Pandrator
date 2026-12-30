@@ -11,9 +11,9 @@ from sqlalchemy import event, func, select
 
 from pandrator.logic.book_timing import AlignedBookText, BookWord
 from pandrator.logic.model_acquisition import require_model_acquisition
-from pandrator.web import models as m
-from pandrator.web import sound_resolution_worker
-from pandrator.web.jobs import Worker
+from pandrator.web.db import models as m
+from pandrator.web.jobs.jobs import Worker
+from pandrator.web.sounds import sound_resolution_worker
 from tests.test_evidence_access_routes import body, headers
 from tests.test_project_sound_copy import _base
 from tests.test_project_sound_workspace_access import add, cue, source
@@ -237,7 +237,7 @@ def test_mix_rechecks_before_native_work_and_publishes_no_stale_audio(library, m
         touched.append(True)
         pytest.fail("Revoked sound worker reached media preparation")
 
-    monkeypatch.setattr("pandrator.web.sound_mix_snapshot._base_geometry", forbidden)
+    monkeypatch.setattr("pandrator.web.sounds.sound_mix_snapshot._base_geometry", forbidden)
     job = run(f, queued)
     assert job.status != "succeeded" and touched == []
     with f.case.database.snapshot_session() as unit:
@@ -280,7 +280,7 @@ def test_registered_resolution_fences_alignment_and_publication(library, monkeyp
     job = run(f, queued)
     assert len(calls) == 1
     with f.case.database.snapshot_session() as unit:
-        from pandrator.web.sound_project_models import ProjectSoundPlan
+        from pandrator.web.sounds.sound_project_models import ProjectSoundPlan
 
         revision = unit.scalar(
             select(func.max(ProjectSoundPlan.revision)).where(

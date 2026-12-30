@@ -15,16 +15,15 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy import event, func, select, text, update
 
-from pandrator.web import application_services, cli, jobs, storage_admission
+from pandrator.web import application_services, cli
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.accounts.auth_models import BrowserAuthSession
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.database import Database
-from pandrator.web.job_execution import current_job_lease
-from pandrator.web.job_lease_fence import JobLeaseLost
-from pandrator.web.jobs import JobQueue, Worker
-from pandrator.web.model_base import as_utc
-from pandrator.web.models import (
+from pandrator.web.db import storage_admission
+from pandrator.web.db.database import Database
+from pandrator.web.db.job_execution import current_job_lease
+from pandrator.web.db.model_base import as_utc
+from pandrator.web.db.models import (
     AgentRun,
     GenerationPlan,
     GenerationPlanRevision,
@@ -33,9 +32,12 @@ from pandrator.web.models import (
     StorageReservation,
     utcnow,
 )
-from pandrator.web.output_storage import reserve_output_space
-from pandrator.web.sessions import SessionService
-from pandrator.web.workflow_generation_finalization import finalize_generation_run
+from pandrator.web.generation.workflow_generation_finalization import finalize_generation_run
+from pandrator.web.jobs import jobs
+from pandrator.web.jobs.job_lease_fence import JobLeaseLost
+from pandrator.web.jobs.jobs import JobQueue, Worker
+from pandrator.web.jobs.output_storage import reserve_output_space
+from pandrator.web.sessions.sessions import SessionService
 from tests.web_test_support import prepare_web_test_data_root
 
 # Longer than a test's lock is held, or shorter where the wait has to run out.

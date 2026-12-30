@@ -14,8 +14,8 @@ from unittest import mock
 from urllib.parse import parse_qs, urlsplit
 
 from pandrator.runtime import DataPaths
-from pandrator.web.capabilities import crispasr_install_preferences
 from pandrator.web.cli import command_serve, serve_network_profile
+from pandrator.web.providers.capabilities import crispasr_install_preferences
 from pandrator_manager import application_runtime as runtime_module
 from pandrator_manager.api import create_api
 from pandrator_manager.application import create_application

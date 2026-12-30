@@ -6,10 +6,10 @@ from uuid import uuid4
 
 import pytest
 
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.accounts.identity import initial_personal_workspace
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.models import SessionSetting, WorkspaceSetting
+from pandrator.web.db.models import SessionSetting, WorkspaceSetting
 from tests.web_test_support import prepare_web_test_data_root
 
 

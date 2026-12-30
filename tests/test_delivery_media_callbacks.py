@@ -9,8 +9,8 @@ from unittest.mock import Mock
 import pytest
 
 from pandrator.logic import book_timing
-from pandrator.web import export_video_commands
-from pandrator.web.export_video_commands import VideoEncodingOptions
+from pandrator.web.exports import export_video_commands
+from pandrator.web.exports.export_video_commands import VideoEncodingOptions
 
 _WAVE_OPEN = wave.open
 
@@ -86,7 +86,7 @@ def test_video_renderers_gate_each_actual_launch(mode, tmp_path, monkeypatch):
     launch = Mock(side_effect=lambda *_args, **_kwargs: operations.append("launch"))
     monkeypatch.setattr(export_video_commands, "run_cancellable", launch)
     monkeypatch.setattr(
-        "pandrator.web.capabilities.ffmpeg_video_encoder_ids",
+        "pandrator.web.providers.capabilities.ffmpeg_video_encoder_ids",
         lambda _executable: {"libx264"},
     )
     monkeypatch.setattr(
@@ -133,7 +133,9 @@ def test_first_video_guard_denial_does_not_start_or_fallback(monkeypatch, tmp_pa
     launch = Mock()
     encoder_probe = Mock(return_value={"libx264"})
     monkeypatch.setattr(export_video_commands, "run_cancellable", launch)
-    monkeypatch.setattr("pandrator.web.capabilities.ffmpeg_video_encoder_ids", encoder_probe)
+    monkeypatch.setattr(
+        "pandrator.web.providers.capabilities.ffmpeg_video_encoder_ids", encoder_probe
+    )
     denial = subprocess.CalledProcessError(18, ["authority-check"], stderr="denied")
 
     def before_io():
@@ -162,7 +164,7 @@ def test_late_video_guard_denial_prevents_fallback_and_preserves_exception(monke
     launch = Mock(side_effect=launch_error)
     monkeypatch.setattr(export_video_commands, "run_cancellable", launch)
     monkeypatch.setattr(
-        "pandrator.web.capabilities.ffmpeg_video_encoder_ids",
+        "pandrator.web.providers.capabilities.ffmpeg_video_encoder_ids",
         lambda _executable: {"libx264"},
     )
     guard_calls = []

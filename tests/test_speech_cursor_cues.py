@@ -8,15 +8,16 @@ from pandrator.logic.speech_markup import (
     assert_authored_markup_preserved,
     parse_speech_markup,
 )
-from pandrator.web import models as m
-from pandrator.web import performance_entries, plan_blocks
-from pandrator.web.generation_controls import get_generation_controls, save_generation_controls
-from pandrator.web.speech_selection import (
+from pandrator.web.cast import plan_blocks
+from pandrator.web.cast.generation_controls import get_generation_controls, save_generation_controls
+from pandrator.web.db import models as m
+from pandrator.web.plans import performance_entries
+from pandrator.web.plans.speech_selection import (
     apply_speech_selection,
     get_speech_selection_context,
     preview_speech_selection,
 )
-from pandrator.web.speech_selection_schemas import (
+from pandrator.web.plans.speech_selection_schemas import (
     SpeechSelectionApplyRequest,
     SpeechSelectionContextRequest,
     SpeechSelectionRequest,

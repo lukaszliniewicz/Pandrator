@@ -12,7 +12,7 @@ from pydub.generators import Sine
 
 from pandrator.logic.dubbing.audio_sync import align_audio_blocks, alignment_adjustment
 from pandrator.logic.dubbing.models import AudioAlignmentBlock
-from pandrator.web.voiceover_repair import TimingGroup, advance_timing
+from pandrator.web.repair.voiceover_repair import TimingGroup, advance_timing
 
 
 def test_long_gap_cannot_delay_a_brief_reply_beyond_its_own_cue():
@@ -261,7 +261,7 @@ def test_repair_preview_rejects_candidate_past_drift_adjusted_own_cue(monkeypatc
             AudioSegment.silent(duration=1900).export(destination, format="wav").close()
 
         monkeypatch.setattr(
-            "pandrator.web.voiceover_repair._speed_up_wav_streaming",
+            "pandrator.web.repair.voiceover_repair._speed_up_wav_streaming",
             write_oversized_candidate,
         )
         settings = {"synchronization_delay_ms": 0, "synchronization_speed": 1.0}

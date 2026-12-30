@@ -14,19 +14,16 @@ import pytest
 from sqlalchemy import select
 
 from pandrator.logic.ffprobe_answer import read_ffprobe_json
-from pandrator.web import video_previews
-from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.jobs import Worker
-from pandrator.web.media_process import (
+from pandrator.logic.media.media_process import (
     MediaProcessCancelled,
     MediaProcessError,
     MediaProcessResult,
     MediaProcessTimeout,
 )
-from pandrator.web.models import Artifact, ArtifactEdge, Job
-from pandrator.web.session_purge import SessionPurgeService
-from pandrator.web.video_previews import (
+from pandrator.web.accounts.auth import BootstrapTokenStore
+from pandrator.web.api import create_app
+from pandrator.web.artifacts import video_previews
+from pandrator.web.artifacts.video_previews import (
     PREVIEW_ROLE,
     PREVIEW_VERSION,
     VideoInfo,
@@ -34,6 +31,9 @@ from pandrator.web.video_previews import (
     VideoPreviewUnsupported,
     probe_video,
 )
+from pandrator.web.db.models import Artifact, ArtifactEdge, Job
+from pandrator.web.jobs.jobs import Worker
+from pandrator.web.sessions.session_purge import SessionPurgeService
 from tests.web_test_support import prepare_web_test_data_root
 
 

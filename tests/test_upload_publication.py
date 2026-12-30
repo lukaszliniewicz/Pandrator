@@ -12,11 +12,12 @@ from PIL import Image
 from sqlalchemy import event, select
 from sqlalchemy.orm import Session
 
-from pandrator.web import upload_publication
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.artifacts import ArtifactService
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.models import (
+from pandrator.web.artifacts import upload_publication
+from pandrator.web.artifacts.artifacts import ArtifactService
+from pandrator.web.artifacts.upload_activity import upload_activity
+from pandrator.web.db.models import (
     ApiIdempotency,
     Artifact,
     ArtifactEdge,
@@ -27,8 +28,7 @@ from pandrator.web.models import (
     SourceRecord,
     UploadSessionRecord,
 )
-from pandrator.web.source_library import SourceLibraryService
-from pandrator.web.upload_activity import upload_activity
+from pandrator.web.sources.source_library import SourceLibraryService
 from tests.web_test_support import prepare_web_test_data_root
 
 
@@ -431,7 +431,7 @@ def _chunked_upload(workspace, filename, payload):
 def _clean_source(app, session_id, artifact_id):
     import threading
 
-    from pandrator.web import models as m
+    from pandrator.web.db import models as m
 
     handlers = app.extensions["pandrator"]["workflow_handlers"]
     result = handlers.clean_source(
@@ -496,7 +496,7 @@ def test_chunked_non_latin_mp4_is_classified_as_video(workspace):
         assert asset.kind == "mp4"
         assert asset.display_name == "Война.mp4"
         assert artifact.metadata_json["original_filename"] == "Война.mp4"
-    from pandrator.web.source_resolution import resolve_primary_source
+    from pandrator.web.artifacts.source_resolution import resolve_primary_source
 
     with workspace[3].session() as session:
         primary = resolve_primary_source(session, session_id)
@@ -541,7 +541,7 @@ def test_hostile_upload_names_clean_their_path_and_control_characters(workspace,
 
 
 def test_safe_upload_filename_strips_control_characters_and_caps_bytes():
-    from pandrator.web.uploads import safe_upload_filename, upload_display_name
+    from pandrator.web.artifacts.uploads import safe_upload_filename, upload_display_name
 
     assert upload_display_name("dir/\x07file\tname.txt") == "filename.txt"
     mixed = "m\u00e9\u65e5\x00" + "x" * 300 + ".epub"

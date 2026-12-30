@@ -3,9 +3,9 @@
 from copy import deepcopy
 from unittest.mock import patch
 
-from pandrator.web import generation_audio_identity
-from pandrator.web.generation_audio_identity import AudioIdentityContext
-from pandrator.web.generation_rendering import build_render_parts
+from pandrator.web.cast.generation_rendering import build_render_parts
+from pandrator.web.plans import generation_audio_identity
+from pandrator.web.plans.generation_audio_identity import AudioIdentityContext
 
 
 def test_identity_catalogue_copies_are_owned_once_per_source_and_keep_other_fields_detached():

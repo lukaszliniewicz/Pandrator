@@ -8,15 +8,7 @@ import pytest
 from sqlalchemy import select
 
 from pandrator.logic.dubbing.subtitle_projection import project_subtitle_display
-from pandrator.web.logical_passages import (
-    attach_passages,
-    map_output_passages,
-    materialize_speech_source,
-    passage_srt,
-    source_passages,
-    stored_passages,
-)
-from pandrator.web.models import (
+from pandrator.web.db.models import (
     Artifact,
     AudioTake,
     DispatchRun,
@@ -26,7 +18,15 @@ from pandrator.web.models import (
     Segment,
     TimedWord,
 )
-from pandrator.web.voiceover_repair import _load_groups
+from pandrator.web.repair.voiceover_repair import _load_groups
+from pandrator.web.subtitles.logical_passages import (
+    attach_passages,
+    map_output_passages,
+    materialize_speech_source,
+    passage_srt,
+    source_passages,
+    stored_passages,
+)
 from tests import test_dubbing_llm_translation as translation_tests
 from tests import test_web_dispatch as dispatch_tests
 
@@ -615,7 +615,7 @@ def test_source_passages_use_ordered_exact_ownership_without_interval_fallback(a
         attach_passages(managed, [row], source=managed)
 
         with patch(
-            "pandrator.web.logical_passages.overlap_indexes",
+            "pandrator.web.subtitles.logical_passages.overlap_indexes",
             side_effect=AssertionError("Exact cue ownership must skip interval lookup."),
         ):
             prepared = source_passages(session, managed)
@@ -924,7 +924,7 @@ def test_changed_source_file_does_not_silently_use_saved_passages(app_case):
 def test_translation_schemas_reject_ambiguous_and_boolean_ids():
     from pydantic import ValidationError
 
-    from pandrator.web.schemas import DispatchTranslationItem
+    from pandrator.web.http.schemas import DispatchTranslationItem
     from pandrator_mcp.schemas.dispatch import DispatchTranslationItemInput
 
     for schema in (DispatchTranslationItem, DispatchTranslationItemInput):
@@ -940,7 +940,7 @@ def test_translation_schemas_reject_ambiguous_and_boolean_ids():
 
 
 def test_overlapping_passages_keep_uncertainty_and_audio_evidence_ownership(app_case):
-    from pandrator.web.models import SubtitleEvidence
+    from pandrator.web.db.models import SubtitleEvidence
 
     case = app_case
     session_id, original, _ = source(case)
@@ -1115,7 +1115,7 @@ def test_preserved_ledger_is_not_resegmented_by_new_policy(app_case):
         rows = source_passages(session, managed)
         attach_passages(managed, rows, source=managed)
         with patch(
-            "pandrator.web.logical_passages.build_source_passages",
+            "pandrator.web.subtitles.logical_passages.build_source_passages",
             side_effect=AssertionError("Saved passages must stay saved"),
         ):
             assert source_passages(session, managed) == rows

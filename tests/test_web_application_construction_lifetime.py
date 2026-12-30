@@ -15,11 +15,11 @@ import pytest
 
 from pandrator.web import api, application_services
 from pandrator.web.application_services import ApplicationServices
-from pandrator.web.database import Database
-from pandrator.web.manager_proxy import LocalManagerProxy
-from pandrator.web.models import AppSetting
+from pandrator.web.credentials.manager_proxy import LocalManagerProxy
+from pandrator.web.db.database import Database
+from pandrator.web.db.models import AppSetting
+from pandrator.web.providers.tts_providers import TtsProviderRegistry
 from pandrator.web.startup import StartupMaintenance
-from pandrator.web.tts_providers import TtsProviderRegistry
 from tests.web_test_support import prepare_web_test_data_root
 
 

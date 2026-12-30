@@ -10,11 +10,11 @@ from unittest.mock import patch
 from pydub import AudioSegment
 from sqlalchemy import select
 
-from pandrator.web import models as m
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.artifacts import ArtifactService
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.jobs import Worker
+from pandrator.web.artifacts.artifacts import ArtifactService
+from pandrator.web.db import models as m
+from pandrator.web.jobs.jobs import Worker
 
 
 class ExportCurrentRecordingsTests(unittest.TestCase):
@@ -169,7 +169,7 @@ class ExportCurrentRecordingsTests(unittest.TestCase):
         self._speak(300)
         self._speak(700)
         self._post(f"sessions/{self.session_id}/output-assemblies", {}, 202)
-        from pandrator.web import workflow_output_assembly
+        from pandrator.web.exports import workflow_output_assembly
 
         read = workflow_output_assembly._validate_loaded_takes
 

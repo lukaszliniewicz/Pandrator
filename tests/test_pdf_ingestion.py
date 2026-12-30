@@ -2537,9 +2537,9 @@ class SourceWithoutTextTests(unittest.TestCase):
     """A source that gives no text is an error with a reason, through ``clean_source``."""
 
     def setUp(self):
-        from pandrator.web.database import Database
-        from pandrator.web.sessions import SessionService
-        from pandrator.web.workflow_handlers import WorkflowHandlers
+        from pandrator.web.db.database import Database
+        from pandrator.web.sessions.sessions import SessionService
+        from pandrator.web.workflow.workflow_handlers import WorkflowHandlers
         from tests.web_test_support import prepare_web_test_data_root
 
         directory = tempfile.TemporaryDirectory()
@@ -2553,7 +2553,7 @@ class SourceWithoutTextTests(unittest.TestCase):
         self.project_dir.mkdir()
 
     def _register(self, path):
-        from pandrator.web.artifacts import ArtifactService
+        from pandrator.web.artifacts.artifacts import ArtifactService
 
         return ArtifactService(self.database, self.paths).register(
             path, kind="source", role="upload", session_id=self.project.id
@@ -2763,7 +2763,7 @@ class SourceWithoutTextTests(unittest.TestCase):
 
         with (
             patch(
-                "pandrator.web.provider_settings.build_llm_settings",
+                "pandrator.web.providers.provider_settings.build_llm_settings",
                 return_value=(None, "openai/test"),
             ),
             patch("pandrator.logic.source_cleaning.run_cleaning_pipeline", side_effect=remove_all),

@@ -1,6 +1,6 @@
 import { activeProjectLink } from './project-link-context';
 
-// The server refuses these by the same rule (pandrator/web/project_choices.py).
+// The server refuses these by the same rule (pandrator/web/settings/project_choices.py).
 const SERVICE_OR_MODEL =
   /(?:^|_)(?:service|service_id|provider|provider_id|engine|backend|endpoint|adapter|model|model_name|model_id|quantization)$/;
 const NO_SERVICE = new Set([

@@ -9,16 +9,15 @@ from unittest.mock import patch
 from pydub import AudioSegment
 from sqlalchemy import select
 
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.accounts.execution_actor import (
     actor_from_storage,
     execution_actor_scope,
 )
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.job_execution import current_job_lease
-from pandrator.web.jobs import WORKER_LEASE_SECONDS, JobQueue
-from pandrator.web.model_base import utcnow
-from pandrator.web.models import (
+from pandrator.web.db.job_execution import current_job_lease
+from pandrator.web.db.model_base import utcnow
+from pandrator.web.db.models import (
     Artifact,
     AudioTake,
     GenerationPlanRevision,
@@ -28,7 +27,8 @@ from pandrator.web.models import (
     JobEvent,
     SessionRecord,
 )
-from pandrator.web.tts_providers import (
+from pandrator.web.jobs.jobs import WORKER_LEASE_SECONDS, JobQueue
+from pandrator.web.providers.tts_providers import (
     TtsBatchResult,
     TtsCapabilities,
     TtsProviderError,
@@ -1037,7 +1037,7 @@ class GenerationRegenerationTests(unittest.TestCase):
             # Enqueueing work for a trashed session is refused.
             session.get(SessionRecord, self.session_id).trashed_at = utcnow()
 
-        with self.assertLogs("pandrator.web.jobs", level="WARNING") as logs:
+        with self.assertLogs("pandrator.web.jobs.jobs", level="WARNING") as logs:
             queue.reconcile()
 
         self.assertIn(replacement["id"], "\n".join(logs.output))
@@ -1078,8 +1078,8 @@ class GenerationRegenerationTests(unittest.TestCase):
         with self.database.immediate_session() as session:
             session.get(SessionRecord, self.session_id).trashed_at = utcnow()
         clock = [1_000.0]
-        with patch("pandrator.web.jobs.time.monotonic", lambda: clock[0]):
-            with self.assertLogs("pandrator.web.jobs", level="WARNING"):
+        with patch("pandrator.web.jobs.jobs.time.monotonic", lambda: clock[0]):
+            with self.assertLogs("pandrator.web.jobs.jobs", level="WARNING"):
                 queue.list()  # an ordinary read runs the reaper's pass
             with self.database.immediate_session() as session:
                 session.get(SessionRecord, self.session_id).trashed_at = None
@@ -1109,8 +1109,8 @@ class GenerationRegenerationTests(unittest.TestCase):
         with self.database.immediate_session() as session:
             session.get(SessionRecord, self.session_id).trashed_at = utcnow()
         clock = [1_000.0]
-        with patch("pandrator.web.jobs.time.monotonic", lambda: clock[0]):
-            with self.assertLogs("pandrator.web.jobs", level="WARNING"):
+        with patch("pandrator.web.jobs.jobs.time.monotonic", lambda: clock[0]):
+            with self.assertLogs("pandrator.web.jobs.jobs", level="WARNING"):
                 queue.reconcile()
             with self.database.immediate_session() as session:
                 session.get(SessionRecord, self.session_id).trashed_at = None

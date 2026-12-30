@@ -11,15 +11,15 @@ from google.auth.exceptions import DefaultCredentialsError
 from sqlalchemy import select
 
 from pandrator.logic import tts_handler
-from pandrator.web.credentials import ResolvedCredential
-from pandrator.web.database import Database
-from pandrator.web.google_voice_design import google_voice_scope
-from pandrator.web.models import Voice
+from pandrator.web.credentials.credentials import ResolvedCredential
+from pandrator.web.db.database import Database
+from pandrator.web.db.models import Voice
 from pandrator.web.projects.identity import initial_personal_workspace
-from pandrator.web.tts_catalogue_service import TtsCatalogueService
-from pandrator.web.tts_providers import TtsProviderRegistry
-from pandrator.web.voice_catalog import catalog_entries
-from pandrator.web.voice_library import mark_provider_registrations_stale, voice_payload
+from pandrator.web.providers.tts_catalogue_service import TtsCatalogueService
+from pandrator.web.providers.tts_providers import TtsProviderRegistry
+from pandrator.web.voices.google_voice_design import google_voice_scope
+from pandrator.web.voices.voice_catalog import catalog_entries
+from pandrator.web.voices.voice_library import mark_provider_registrations_stale, voice_payload
 from tests.web_test_support import prepare_web_test_data_root
 
 MODELS = ["gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts"]

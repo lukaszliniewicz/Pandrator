@@ -9,8 +9,8 @@ from sqlalchemy import exists, func, select
 from sqlalchemy.orm import Session
 
 from ..access.contracts import AccessContext, AccessDenied
-from ..model_base import utcnow
-from ..models import AppSetting
+from ..db.model_base import utcnow
+from ..db.models import AppSetting
 from .actor_authorization import require_actor_in_session
 from .auth_models import UserCredential
 from .auth_state import initial_user_id

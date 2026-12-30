@@ -14,8 +14,8 @@ import pytest
 from sqlalchemy.pool import Pool
 
 from pandrator.web.application_services import ApplicationServices
-from pandrator.web.maintenance_threads import MaintenanceThread
-from pandrator.web.models import AppSetting
+from pandrator.web.db.maintenance_threads import MaintenanceThread
+from pandrator.web.db.models import AppSetting
 from tests.web_test_support import prepare_web_test_data_root
 
 NAMES = {

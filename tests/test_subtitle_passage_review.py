@@ -14,15 +14,10 @@ import pytest
 from pydantic import ValidationError
 from sqlalchemy import event, select
 
+from pandrator.web.accounts.auth import BootstrapTokenStore, Principal
 from pandrator.web.api import create_app
-from pandrator.web.artifact_selection import choose_artifact
-from pandrator.web.auth import BootstrapTokenStore, Principal
-from pandrator.web.logical_passages import (
-    attach_passages,
-    materialize_speech_source,
-    stored_passages,
-)
-from pandrator.web.models import (
+from pandrator.web.artifacts.artifact_selection import choose_artifact
+from pandrator.web.db.models import (
     Artifact,
     Base,
     Document,
@@ -31,12 +26,17 @@ from pandrator.web.models import (
     SubtitleEvidence,
     TimedWord,
 )
-from pandrator.web.schemas import (
+from pandrator.web.http.schemas import (
     SubtitlePassageReviewRequest,
     SubtitleReviewRequest,
 )
-from pandrator.web.subtitle_review import ReviewedSubtitleSegment
-from pandrator.web.workspace_settings import WorkspaceSettingsService
+from pandrator.web.settings.workspace_settings import WorkspaceSettingsService
+from pandrator.web.subtitles.logical_passages import (
+    attach_passages,
+    materialize_speech_source,
+    stored_passages,
+)
+from pandrator.web.subtitles.subtitle_review import ReviewedSubtitleSegment
 from tests import test_web_subtitle_review as legacy_review_tests
 from tests.web_test_support import prepare_web_test_data_root
 

@@ -8,15 +8,8 @@ import pytest
 from sqlalchemy import event, select
 
 import tests.test_web_audio_assembly as support
-from pandrator.web import plan_blocks
-from pandrator.web.export_inputs import resolve_export_inputs
-from pandrator.web.generation_audio_versions import (
-    audio_version_take_ids,
-    initialize_audio_version,
-    record_audio_version_take,
-)
-from pandrator.web.job_identity import job_creation_ownership
-from pandrator.web.models import (
+from pandrator.web.cast import plan_blocks
+from pandrator.web.db.models import (
     Artifact,
     AudioTake,
     GenerationRun,
@@ -24,11 +17,18 @@ from pandrator.web.models import (
     Job,
     OutputAssembly,
 )
+from pandrator.web.exports.export_inputs import resolve_export_inputs
+from pandrator.web.generation.generation_audio_versions import (
+    audio_version_take_ids,
+    initialize_audio_version,
+    record_audio_version_take,
+)
+from pandrator.web.generation.workspace import find_matching_output_assembly
+from pandrator.web.ownership.job_identity import job_creation_ownership
 from pandrator.web.projects.artifact_identity import resolve_artifact_ownership
-from pandrator.web.sessions import SessionService
-from pandrator.web.settings_policy import RevisionConflict
-from pandrator.web.workflow_handlers import WorkflowHandlers
-from pandrator.web.workspace import find_matching_output_assembly
+from pandrator.web.sessions.sessions import SessionService
+from pandrator.web.settings.settings_policy import RevisionConflict
+from pandrator.web.workflow.workflow_handlers import WorkflowHandlers
 
 
 @pytest.fixture
@@ -209,7 +209,9 @@ def test_terminal_run_requires_an_existing_job(rig):
 
 
 def test_take_lookup_batches_at_500_ids(rig):
-    from pandrator.web.generation_audio_version_assembly import audio_version_assembly_selection
+    from pandrator.web.generation.generation_audio_version_assembly import (
+        audio_version_assembly_selection,
+    )
 
     with rig.database.session() as session:
         run = session.get(GenerationRun, rig.run_id)

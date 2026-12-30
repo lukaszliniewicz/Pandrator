@@ -8,8 +8,8 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy import select
 
-from pandrator.web import models as m
 from pandrator.web.accounts.execution_actor import actor_from_storage, execution_actor_scope
+from pandrator.web.db import models as m
 from tests.test_evidence_access_routes import body, headers
 from tests.test_generation_workspace_execution import case as case
 from tests.test_generation_workspace_execution import design as design

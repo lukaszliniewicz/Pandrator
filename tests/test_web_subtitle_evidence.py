@@ -20,9 +20,10 @@ from pandrator.logic.dubbing.transcription import (
     extract_audio_excerpt,
 )
 from pandrator.logic.timeline_audio import timeline_audio_filter
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.models import (
+from pandrator.web.artifacts.source_resolution import resolve_primary_source
+from pandrator.web.db.models import (
     Artifact,
     Document,
     DocumentRevision,
@@ -31,12 +32,11 @@ from pandrator.web.models import (
     SourceAsset,
     SubtitleEvidence,
 )
-from pandrator.web.schemas import (
+from pandrator.web.http.schemas import (
     SubtitleEvidenceCreateRequest,
     SubtitleEvidenceResolveRequest,
 )
-from pandrator.web.source_resolution import resolve_primary_source
-from pandrator.web.workflow_handlers import WorkflowHandlers
+from pandrator.web.workflow.workflow_handlers import WorkflowHandlers
 from tests.web_test_support import prepare_web_test_data_root
 
 
@@ -683,11 +683,11 @@ class SubtitleEvidenceBackendTests(unittest.TestCase):
 
         with (
             patch(
-                "pandrator.web.subtitle_evidence.extract_audio_excerpt",
+                "pandrator.web.subtitles.subtitle_evidence.extract_audio_excerpt",
                 side_effect=fake_extract,
             ),
             patch(
-                "pandrator.web.subtitle_evidence.transcribe_source_file_with_metadata",
+                "pandrator.web.subtitles.subtitle_evidence.transcribe_source_file_with_metadata",
                 side_effect=fake_transcribe,
             ),
             patch.object(
@@ -696,7 +696,7 @@ class SubtitleEvidenceBackendTests(unittest.TestCase):
                 return_value=({"stt": {"stt_engine": "whisper"}}, "settings-hash"),
             ),
             patch(
-                "pandrator.web.subtitle_evidence.hydrate_stt_settings",
+                "pandrator.web.subtitles.subtitle_evidence.hydrate_stt_settings",
                 return_value={"stt_engine": "whisper"},
             ),
         ):
@@ -804,11 +804,11 @@ class SubtitleEvidenceBackendTests(unittest.TestCase):
 
                 with (
                     patch(
-                        "pandrator.web.subtitle_evidence.extract_audio_excerpt",
+                        "pandrator.web.subtitles.subtitle_evidence.extract_audio_excerpt",
                         side_effect=fake_extract,
                     ),
                     patch(
-                        "pandrator.web.subtitle_evidence.transcribe_source_file_with_metadata",
+                        "pandrator.web.subtitles.subtitle_evidence.transcribe_source_file_with_metadata",
                         side_effect=fake_transcribe,
                     ),
                     patch.object(
@@ -820,7 +820,7 @@ class SubtitleEvidenceBackendTests(unittest.TestCase):
                         ),
                     ),
                     patch(
-                        "pandrator.web.subtitle_evidence.hydrate_stt_settings",
+                        "pandrator.web.subtitles.subtitle_evidence.hydrate_stt_settings",
                         side_effect=lambda _database, _paths, values, *, session_id: (
                             self.assertEqual(self.session.id, session_id) or dict(values)
                         ),
@@ -945,7 +945,7 @@ class SubtitleEvidenceBackendTests(unittest.TestCase):
         }
         with (
             patch(
-                "pandrator.web.subtitle_evidence.extract_audio_excerpt",
+                "pandrator.web.subtitles.subtitle_evidence.extract_audio_excerpt",
                 side_effect=fake_extract,
             ),
             patch.object(
@@ -954,7 +954,7 @@ class SubtitleEvidenceBackendTests(unittest.TestCase):
                 return_value=runtime,
             ),
             patch(
-                "pandrator.web.subtitle_evidence.transcribe_audio_evidence",
+                "pandrator.web.subtitles.subtitle_evidence.transcribe_audio_evidence",
                 return_value=audio_result,
             ),
         ):
@@ -1301,7 +1301,7 @@ class SubtitleEvidenceSchemaAndExcerptTests(unittest.TestCase):
                     self.assertIs(type(cost["amount"]), type(amount))
 
     def test_evidence_route_catalog_reports_language_and_safe_readiness(self):
-        from pandrator.web import subtitle_evidence
+        from pandrator.web.subtitles import subtitle_evidence
 
         catalog = subtitle_evidence.evidence_route_catalog(language="xx")
         self.assertEqual(8, len(catalog))
@@ -1387,7 +1387,7 @@ class SubtitleEvidenceSchemaAndExcerptTests(unittest.TestCase):
 
     @staticmethod
     def _service_class():
-        from pandrator.web.subtitle_evidence import SubtitleEvidenceService
+        from pandrator.web.subtitles.subtitle_evidence import SubtitleEvidenceService
 
         return SubtitleEvidenceService
 
@@ -1411,7 +1411,7 @@ class SubtitleEvidenceSchemaAndExcerptTests(unittest.TestCase):
     def test_all_seven_routes_are_accepted_and_come_from_canonical_registry(self):
         from typing import get_args
 
-        from pandrator.web.subtitle_evidence import EVIDENCE_ROUTES, evidence_stt_routes
+        from pandrator.web.subtitles.subtitle_evidence import EVIDENCE_ROUTES, evidence_stt_routes
 
         expected = set(evidence_stt_routes()) | {"audio_llm"}
         web_routes = get_args(

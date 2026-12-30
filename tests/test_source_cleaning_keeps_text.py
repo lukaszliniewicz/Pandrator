@@ -11,10 +11,10 @@ from uuid import uuid4
 
 import pytest
 
-from pandrator.web.artifacts import ArtifactService
-from pandrator.web.database import Database
-from pandrator.web.sessions import SessionService
-from pandrator.web.workflow_handlers import WorkflowHandlers
+from pandrator.web.artifacts.artifacts import ArtifactService
+from pandrator.web.db.database import Database
+from pandrator.web.sessions.sessions import SessionService
+from pandrator.web.workflow.workflow_handlers import WorkflowHandlers
 from tests.web_test_support import prepare_web_test_data_root
 
 FILL = "<p>This ordinary paragraph is long enough to be read aloud by the narrator.</p>"
@@ -83,7 +83,7 @@ def cleaner(tmp_path_factory):
 
         from pandrator.logic.source_cleaning.deterministic.parser import unpack_epub_structure
         from pandrator.logic.source_cleaning.left_out import read_left_out
-        from pandrator.web.models import Artifact
+        from pandrator.web.db.models import Artifact
         from tests.left_out_assertions import (
             assert_before_matches_cleaned_text,
             assert_each_goes_back_to_its_own_place,

@@ -20,6 +20,8 @@ from sqlalchemy.exc import IntegrityError
 
 from pandrator.web import cli
 from pandrator.web.accounts.actor_models import AuditActorRecord, JobActorRecord
+from pandrator.web.accounts.audit import AuditService
+from pandrator.web.accounts.auth import AuthService, BootstrapTokenStore, Principal
 from pandrator.web.accounts.auth_models import BrowserAuthSession
 from pandrator.web.accounts.execution_actor import (
     HostActor,
@@ -29,11 +31,9 @@ from pandrator.web.accounts.execution_actor import (
     execution_actor_scope,
 )
 from pandrator.web.api import create_app
-from pandrator.web.audit import AuditService
-from pandrator.web.auth import AuthService, BootstrapTokenStore, Principal
-from pandrator.web.database import Database
-from pandrator.web.jobs import JobQueue
-from pandrator.web.models import AuditEvent, Job
+from pandrator.web.db.database import Database
+from pandrator.web.db.models import AuditEvent, Job
+from pandrator.web.jobs.jobs import JobQueue
 from tests.web_test_support import prepare_web_test_data_root
 
 

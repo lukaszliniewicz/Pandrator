@@ -2,18 +2,18 @@ import tempfile
 import threading
 import unittest
 
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.accounts.execution_actor import execution_actor_scope
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.database import Database
-from pandrator.web.pronunciations import (
+from pandrator.web.db.database import Database
+from pandrator.web.sessions.sessions import SessionService
+from pandrator.web.voices.pronunciations import (
     PronunciationLibrary,
     apply_reviewed_pronunciations,
     render_respelling,
     validate_respelling,
 )
-from pandrator.web.sessions import SessionService
-from pandrator.web.workflow_handlers import WorkflowHandlers
+from pandrator.web.workflow.workflow_handlers import WorkflowHandlers
 from tests.test_account_authentication_integration import case as case  # noqa: F401
 from tests.test_evidence_access_routes import body, headers, team
 from tests.test_provider_workspace_access import scoped_token

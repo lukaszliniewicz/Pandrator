@@ -9,11 +9,10 @@ from unittest.mock import patch
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.accounts.identity import initial_personal_workspace
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.job_identity import job_creation_ownership
-from pandrator.web.models import (
+from pandrator.web.db.models import (
     Artifact,
     Job,
     OutcomePlan,
@@ -22,15 +21,16 @@ from pandrator.web.models import (
     TranslationProjectBranch,
     WorkspaceSetting,
 )
-from pandrator.web.settings_policy import RevisionConflict
-from pandrator.web.translation_projects import (
+from pandrator.web.languages.translation_projects import (
     TranslationProjectConflict,
     create_branches_in_session,
     create_project_in_session,
     get_project,
     get_session_project,
 )
-from pandrator.web.workspace_settings import WorkspaceSettingsService
+from pandrator.web.ownership.job_identity import job_creation_ownership
+from pandrator.web.settings.settings_policy import RevisionConflict
+from pandrator.web.settings.workspace_settings import WorkspaceSettingsService
 from tests.web_test_support import prepare_web_test_data_root
 
 

@@ -17,14 +17,10 @@ from unittest.mock import patch
 import pytest
 from sqlalchemy import func, insert, select, text
 
-from pandrator.web import models as m
-from pandrator.web import performance_entries, performance_plans, plan_blocks
-from pandrator.web.audiobook_resegmentation import copy_unchanged_annotations
-from pandrator.web.database import Database
-from pandrator.web.generation_review import revise_topology_batch_in_session
-from pandrator.web.generation_topology import GenerationTopologyService, TopologyBatch
-from pandrator.web.jobs import JobQueue
-from pandrator.web.models import (
+from pandrator.web.cast import plan_blocks
+from pandrator.web.db import models as m
+from pandrator.web.db.database import Database
+from pandrator.web.db.models import (
     Artifact,
     AudioTake,
     GenerationPlan,
@@ -37,14 +33,19 @@ from pandrator.web.models import (
     generation_blocks_table,
     generation_revision_blocks_table,
 )
+from pandrator.web.generation.generation_review import revise_topology_batch_in_session
+from pandrator.web.generation.workspace import GenerationService
+from pandrator.web.jobs.jobs import JobQueue
+from pandrator.web.plans import performance_entries, performance_plans
+from pandrator.web.plans.audiobook_resegmentation import copy_unchanged_annotations
+from pandrator.web.plans.generation_topology import GenerationTopologyService, TopologyBatch
+from pandrator.web.plans.speech_plan_context import plan_signature_parts
 from pandrator.web.projects.identity import initial_personal_workspace, session_project
-from pandrator.web.sessions import SessionService
-from pandrator.web.sound_mix_inputs import _take_data_in_session
-from pandrator.web.sound_project_models import ProjectSoundCue, ProjectSoundPlan
-from pandrator.web.sound_resolution_freshness import active_rows
-from pandrator.web.speech_plan_context import plan_signature_parts
-from pandrator.web.workspace import GenerationService
-from pandrator.web.workspace_settings import WorkspaceSettingsService
+from pandrator.web.sessions.sessions import SessionService
+from pandrator.web.settings.workspace_settings import WorkspaceSettingsService
+from pandrator.web.sounds.sound_mix_inputs import _take_data_in_session
+from pandrator.web.sounds.sound_project_models import ProjectSoundCue, ProjectSoundPlan
+from pandrator.web.sounds.sound_resolution_freshness import active_rows
 from pandrator_mcp.tools.generation import _topology_receipt
 from tests.web_test_support import prepare_web_test_data_root
 
@@ -823,7 +824,7 @@ def test_first_revisions_names_the_revision_that_created_each_block(book) -> Non
 
 
 def test_the_review_refusal_numbers_a_block_as_its_revision_lists_it(book) -> None:
-    from pandrator.web.generation_performance_snapshot import refuse_review_segments
+    from pandrator.web.plans.generation_performance_snapshot import refuse_review_segments
 
     first = book.revision_id
     (split_id, *untouched) = book.block_ids

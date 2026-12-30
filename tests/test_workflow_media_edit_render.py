@@ -15,16 +15,15 @@ import pytest
 from sqlalchemy import inspect, select
 
 from pandrator.logic.dubbing.audio_sync import media_has_audio_stream
-from pandrator.web.artifact_selection import selected_artifacts
-from pandrator.web.artifacts import ArtifactService
-from pandrator.web.database import Database
-from pandrator.web.media_edit_renders import settle_renders
-from pandrator.web.media_process import (
+from pandrator.logic.media.media_process import (
     MediaProcessResult,
     MediaProcessTimeout,
     run_media_process,
 )
-from pandrator.web.models import (
+from pandrator.web.artifacts.artifact_selection import selected_artifacts
+from pandrator.web.artifacts.artifacts import ArtifactService
+from pandrator.web.db.database import Database
+from pandrator.web.db.models import (
     Artifact,
     ArtifactEdge,
     Document,
@@ -35,9 +34,10 @@ from pandrator.web.models import (
     SessionStageSelection,
     TimedWord,
 )
-from pandrator.web.sessions import SessionService
-from pandrator.web.workflow_handlers import WorkflowHandlers
-from pandrator.web.workflow_stages import matches_active_media_edit_revision
+from pandrator.web.media_edit.media_edit_renders import settle_renders
+from pandrator.web.sessions.sessions import SessionService
+from pandrator.web.settings.workflow_stages import matches_active_media_edit_revision
+from pandrator.web.workflow.workflow_handlers import WorkflowHandlers
 from tests.web_test_support import prepare_web_test_data_root
 
 
@@ -302,17 +302,20 @@ def _run(
             patch.object(case.handlers.media_edit, "revision", return_value=case.revision)
         )
         stack.enter_context(
-            patch("pandrator.web.capabilities.ffmpeg_video_encoder_ids", return_value={"libx264"})
+            patch(
+                "pandrator.web.providers.capabilities.ffmpeg_video_encoder_ids",
+                return_value={"libx264"},
+            )
         )
         stack.enter_context(
             patch(
-                "pandrator.web.media_process.resolve_ffmpeg_executable",
+                "pandrator.logic.media.media_process.resolve_ffmpeg_executable",
                 return_value="fixture-ffmpeg",
             )
         )
         stack.enter_context(
             patch(
-                "pandrator.web.media_process.resolve_ffprobe_executable",
+                "pandrator.logic.media.media_process.resolve_ffprobe_executable",
                 return_value="fixture-ffprobe",
             )
         )
@@ -329,7 +332,7 @@ def _run(
             )
         )
         stack.enter_context(
-            patch("pandrator.web.media_process.run_media_process", side_effect=process)
+            patch("pandrator.logic.media.media_process.run_media_process", side_effect=process)
         )
         return case.handlers.media_edit_render(
             {
@@ -565,7 +568,7 @@ def test_audio_probe_cancellation_reaps_native_child_and_retains_published_pair(
 
     before = time.monotonic()
     try:
-        with patch("pandrator.web.media_process.subprocess.Popen", side_effect=launch):
+        with patch("pandrator.logic.media.media_process.subprocess.Popen", side_effect=launch):
             result = _run(case, event=event, predicate=predicate, probe_process=run_media_process)
         elapsed = time.monotonic() - before
     finally:
@@ -630,8 +633,8 @@ def test_changed_source_hash_preserves_previous_pair(case):
 
 
 def test_render_facade_recaptures_ports_and_preserves_result_and_error_identity():
-    from pandrator.web import workflow_handlers as root
-    from pandrator.web.workflow_media_edit_render import media_edit_render
+    from pandrator.web.media_edit.workflow_media_edit_render import media_edit_render
+    from pandrator.web.workflow import workflow_handlers as root
 
     assert root._media_edit_render_impl is media_edit_render
     handlers = WorkflowHandlers.__new__(WorkflowHandlers)

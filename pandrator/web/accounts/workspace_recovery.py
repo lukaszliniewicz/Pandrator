@@ -9,7 +9,7 @@ from sqlalchemy.engine import CursorResult
 from sqlalchemy.orm import Session
 
 from ..access.contracts import AccessContext, AccessDenied, WorkspaceNotFound
-from ..model_base import utcnow
+from ..db.model_base import utcnow
 from .actor_authorization import require_actor_in_session
 from .execution_actor import UserActor
 from .models import User, Workspace, WorkspaceMembership

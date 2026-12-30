@@ -10,10 +10,9 @@ from alembic import command
 from alembic.config import Config
 from sqlalchemy import MetaData, Table
 
-from pandrator.web.artifacts import ArtifactService
-from pandrator.web.database import SCHEMA_HEAD, Database, sqlite_url, upgrade_database
-from pandrator.web.jobs import JobQueue
-from pandrator.web.models import (
+from pandrator.web.artifacts.artifacts import ArtifactService
+from pandrator.web.db.database import SCHEMA_HEAD, Database, sqlite_url, upgrade_database
+from pandrator.web.db.models import (
     Artifact,
     SessionRecord,
     SessionSetting,
@@ -22,10 +21,11 @@ from pandrator.web.models import (
     SourceAsset,
     utcnow,
 )
-from pandrator.web.outcome_plans import OutcomePlanService
-from pandrator.web.sessions import SessionService
-from pandrator.web.workflow_handlers import WorkflowHandlers
-from pandrator.web.workflows import WorkflowService
+from pandrator.web.jobs.jobs import JobQueue
+from pandrator.web.sessions.sessions import SessionService
+from pandrator.web.settings.outcome_plans import OutcomePlanService
+from pandrator.web.workflow.workflow_handlers import WorkflowHandlers
+from pandrator.web.workflow.workflows import WorkflowService
 from tests.web_test_support import prepare_web_test_data_root
 
 SRT = "1\n00:00:00,000 --> 00:00:01,000\n{}\n"

@@ -21,11 +21,11 @@ import pytest
 from sqlalchemy import event, func, select
 
 from pandrator.logic import speech_markup
-from pandrator.web import models as m
-from pandrator.web import plan_blocks
-from pandrator.web.credentials import redact_inline_secrets
-from pandrator.web.generation_controls import save_generation_controls
-from pandrator.web.generation_plan_store import (
+from pandrator.web.cast import plan_blocks
+from pandrator.web.cast.generation_controls import save_generation_controls
+from pandrator.web.credentials.credentials import redact_inline_secrets
+from pandrator.web.db import models as m
+from pandrator.web.plans.generation_plan_store import (
     GenerationPlanStoreContext,
     store_generation_plan,
 )
@@ -42,9 +42,12 @@ def reference_store(
 ) -> tuple[str, list[str]]:
     """The store before the bulk insert: one add, flush and rewrite per segment."""
     from pandrator.logic.speech_markup import parse_speech_markup
-    from pandrator.web.generation_cast_runtime import remap_markup
-    from pandrator.web.generation_controls import get_generation_controls
-    from pandrator.web.speech_boundaries import effective_speech_boundary, record_pause_metadata
+    from pandrator.web.cast.generation_cast_runtime import remap_markup
+    from pandrator.web.cast.generation_controls import get_generation_controls
+    from pandrator.web.plans.speech_boundaries import (
+        effective_speech_boundary,
+        record_pause_metadata,
+    )
 
     clean = [
         item

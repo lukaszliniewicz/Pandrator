@@ -14,8 +14,8 @@ from alembic.migration import MigrationContext
 from alembic.operations import Operations
 from sqlalchemy import Engine, event
 
-from pandrator.web.database import Database, sqlite_url
-from pandrator.web.models import (
+from pandrator.web.db.database import Database, sqlite_url
+from pandrator.web.db.models import (
     AppSettingHistory,
     Artifact,
     Project,

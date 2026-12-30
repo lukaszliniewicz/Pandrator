@@ -10,9 +10,9 @@ from pandrator.logic.dubbing.stt_languages import (
     normalize_stt_language,
     validate_stt_language,
 )
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.models import Job, QuickTranscription
+from pandrator.web.db.models import Job, QuickTranscription
 from tests.web_test_support import prepare_web_test_data_root
 
 

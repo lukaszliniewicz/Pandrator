@@ -13,15 +13,17 @@ from pathlib import Path
 from sqlalchemy.exc import IntegrityError
 
 from pandrator.runtime import DataPaths
-from pandrator.web import models as m
 from pandrator.web.accounts.commands import (
     AccountCommandError,
 )
 from pandrator.web.accounts.commands import (
     AccountCommands as _BaseAccountCommands,
 )
-from pandrator.web.database import upgrade_database
-from pandrator.web.subtitle_review import SubtitleReviewService as _BaseSubtitleReviewService
+from pandrator.web.db import models as m
+from pandrator.web.db.database import upgrade_database
+from pandrator.web.subtitles.subtitle_review import (
+    SubtitleReviewService as _BaseSubtitleReviewService,
+)
 
 _TEMPLATE_DIRECTORY = tempfile.TemporaryDirectory(prefix="pandrator-web-test-schema-")
 atexit.register(_TEMPLATE_DIRECTORY.cleanup)
@@ -81,7 +83,7 @@ def place_test_sounds(
     mixes it; without one the bell has no file.
     """
     from pandrator.web.projects.identity import initial_personal_workspace
-    from pandrator.web.sound_project_commands import new_cue, write_version
+    from pandrator.web.sounds.sound_project_commands import new_cue, write_version
 
     with database.immediate_session() as session:
         artifact = session.get(m.Artifact, artifact_id) if artifact_id else None
@@ -113,8 +115,8 @@ def place_test_sounds(
 
 def placed_test_sounds(database, session_id: str, cue_ids) -> list[tuple[str, str | None]]:
     """Each cue's status and block, after checking that the plans agree."""
-    from pandrator.web.sound_project_commands import latest_cues
-    from pandrator.web.sound_project_queries import current_header
+    from pandrator.web.sounds.sound_project_commands import latest_cues
+    from pandrator.web.sounds.sound_project_queries import current_header
 
     with database.snapshot_session() as session:
         _record, sounds, active = current_header(session, session_id)
@@ -180,7 +182,7 @@ def save_review(
     _prepared_composition_settings=None,
     _prepared_composition_hash=None,
 ):
-    from pandrator.web.subtitle_review import (
+    from pandrator.web.subtitles.subtitle_review import (
         _SessionContext,
         cleanup_review_publications,
     )
@@ -234,7 +236,7 @@ def save_passage_review(
     attribution=None,
     reviewed_override=None,
 ):
-    from pandrator.web.subtitle_review import cleanup_review_publications
+    from pandrator.web.subtitles.subtitle_review import cleanup_review_publications
 
     prepared = service.prepare_passage_review(
         session_id,
@@ -382,7 +384,7 @@ class AccountCommands(_BaseAccountCommands):
 
 
 def import_sound(services_or_domain, path, display_name, *, workspace_id=None):
-    from pandrator.web import sound_imports
+    from pandrator.web.sounds import sound_imports
 
     owner = services_or_domain.sounds
     prepared = sound_imports.prepare_import(owner.paths, owner.artifacts, path, display_name)

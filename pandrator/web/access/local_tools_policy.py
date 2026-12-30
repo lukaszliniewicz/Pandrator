@@ -19,9 +19,9 @@ from ..accounts.execution_actor import (
 from ..accounts.identity import active_workspace, initial_personal_workspace
 from ..accounts.job_authorization import require_execution_actor_in_session
 from ..accounts.models import User, Workspace, WorkspaceMembership
-from ..job_execution import current_job_lease
-from ..models import Artifact, JobActorRecord, Voice
-from ..voice_execution_identity import voice_execution_workspace
+from ..db.job_execution import current_job_lease
+from ..db.models import Artifact, JobActorRecord, Voice
+from ..ownership.voice_execution_identity import voice_execution_workspace
 from .artifact_policy import ArtifactNotFound
 from .artifact_visibility import resource_visibility_clause
 from .contracts import AccessDenied, ProjectAction, WorkspaceNotFound

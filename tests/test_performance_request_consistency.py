@@ -6,11 +6,12 @@ import pytest
 from pydantic import ValidationError
 
 from pandrator.logic.speech_performance import compile_performance
-from pandrator.web import models, performance_plans
-from pandrator.web.database import Database, upgrade_database
-from pandrator.web.performance_schemas import PerformancePreviewRequest
+from pandrator.web.db import models
+from pandrator.web.db.database import Database, upgrade_database
+from pandrator.web.plans import performance_plans
+from pandrator.web.plans.performance_schemas import PerformancePreviewRequest
+from pandrator.web.plans.speech_plan_context import semantic_context_window
 from pandrator.web.projects.identity import create_session_project
-from pandrator.web.speech_plan_context import semantic_context_window
 from pandrator_mcp.schemas.performance import PreviewPerformancePlanInput
 
 

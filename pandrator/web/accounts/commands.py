@@ -12,9 +12,9 @@ from typing import Callable, NoReturn
 from sqlalchemy import or_, select, update
 from sqlalchemy.orm import Session
 
-from ..database import Database
-from ..model_base import utcnow
-from ..models import ApiToken, AutomationClient, AutomationEnrollmentGrant
+from ..db.database import Database
+from ..db.model_base import utcnow
+from ..db.models import ApiToken, AutomationClient, AutomationEnrollmentGrant
 from .auth_models import BrowserAuthSession, PasswordResetGrant, UserCredential
 from .models import User, Workspace, WorkspaceMembership
 from .passwords import hash_password, mirror_initial_owner_password

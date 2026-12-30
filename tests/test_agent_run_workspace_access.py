@@ -9,14 +9,14 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import delete, event, func, select, text
 
-from pandrator.web import models as m
 from pandrator.web.access.agent_run_policy import require_current_agent_run_access
 from pandrator.web.access.contracts import AccessDenied, ProjectAction
 from pandrator.web.access.session_policy import SessionNotFound
 from pandrator.web.accounts.actor_models import JobActorRecord
 from pandrator.web.accounts.execution_actor import HostActor, execution_actor_scope
 from pandrator.web.accounts.models import WorkspaceMembership
-from pandrator.web.agentic_runs import AgenticRunStore
+from pandrator.web.db import models as m
+from pandrator.web.jobs.agentic_runs import AgenticRunStore
 from tests.test_account_authentication_integration import case as case  # noqa: F401
 from tests.test_provider_workspace_access import no_network as no_network  # noqa: F401
 from tests.test_source_library_workspace_http import library as library  # noqa: F401

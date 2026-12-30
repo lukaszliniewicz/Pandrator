@@ -8,7 +8,7 @@ import pytest
 from sqlalchemy import func, select, text
 
 from pandrator.web.access.contracts import AccessContext
-from pandrator.web.models import JobEvent, User, new_id
+from pandrator.web.db.models import JobEvent, User, new_id
 from tests.test_job_access_routes import case as case
 from tests.test_job_access_routes import credential, job
 from tests.test_job_access_routes import no_network as no_network

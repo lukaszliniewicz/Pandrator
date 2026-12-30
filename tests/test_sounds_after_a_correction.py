@@ -15,7 +15,7 @@ import pytest
 from pydub import AudioSegment
 from sqlalchemy import select
 
-from pandrator.web.models import Artifact, AudioTake, Job
+from pandrator.web.db.models import Artifact, AudioTake, Job
 from tests.web_test_support import place_test_sounds, placed_test_sounds
 
 RATE = 24000

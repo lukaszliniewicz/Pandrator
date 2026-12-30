@@ -27,15 +27,15 @@ from unittest import mock
 import pytest
 from sqlalchemy import event, select
 
+from pandrator.logic.media.media_process import MediaProcessCancelled, run_media_process
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.accounts.execution_actor import HostActor, execution_actor_scope
 from pandrator.web.accounts.identity import initial_personal_workspace
 from pandrator.web.api import create_app
-from pandrator.web.artifacts import ArtifactService, sha256_file
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.database import Database
-from pandrator.web.media_process import MediaProcessCancelled, run_media_process
-from pandrator.web.models import Artifact, ArtifactEdge, Job, Voice, VoiceSample
-from pandrator.web.workflow_handlers import WorkflowHandlers
+from pandrator.web.artifacts.artifacts import ArtifactService, sha256_file
+from pandrator.web.db.database import Database
+from pandrator.web.db.models import Artifact, ArtifactEdge, Job, Voice, VoiceSample
+from pandrator.web.workflow.workflow_handlers import WorkflowHandlers
 from tests.web_test_support import prepare_web_test_data_root
 
 
@@ -620,8 +620,8 @@ def fake_normalization(command, **_kwargs):
 def test_normalization_owner_runs_with_explicit_standalone_context(
     normalization_case, host_execution_actor
 ):
-    from pandrator.web.workflow_handlers import _scaled_progress_callback
-    from pandrator.web.workflow_voice import VoiceWorkflowContext, normalize_voice_recording
+    from pandrator.web.voices.workflow_voice import VoiceWorkflowContext, normalize_voice_recording
+    from pandrator.web.workflow.workflow_handlers import _scaled_progress_callback
 
     case = normalization_case
     handlers = case.handlers
@@ -636,7 +636,7 @@ def test_normalization_owner_runs_with_explicit_standalone_context(
         _scaled_progress_callback=_scaled_progress_callback,
     )
     raw = case.source.read_bytes()
-    with mock.patch("pandrator.web.workflow_voice.run_media_process", fake_normalization):
+    with mock.patch("pandrator.web.voices.workflow_voice.run_media_process", fake_normalization):
         result = normalize_voice_recording(
             context, case.payload, lambda *_args: None, threading.Event()
         )
@@ -692,7 +692,9 @@ def test_normalization_failure_removes_only_uncommitted_output(
             raise RuntimeError("S2 commit rejected")
 
     with ExitStack() as stack:
-        stack.enter_context(mock.patch("pandrator.web.workflow_voice.run_media_process", ffmpeg))
+        stack.enter_context(
+            mock.patch("pandrator.web.voices.workflow_voice.run_media_process", ffmpeg)
+        )
         stack.enter_context(
             mock.patch.dict(
                 sys.modules, {"pandrator.logic.audio_cpp_processing": stub_cleanup_module({})}
@@ -720,7 +722,7 @@ def test_normalization_failure_removes_only_uncommitted_output(
 @pytest.mark.parametrize("failure", ["retirement", "progress"])
 def test_postcommit_failure_preserves_new_normalized_sample(normalization_case, failure):
     case = normalization_case
-    from pandrator.web.voice_library import remove_managed_files
+    from pandrator.web.voices.voice_library import remove_managed_files
 
     def remove(paths):
         if failure == "retirement" and case.old_path in paths:
@@ -733,8 +735,8 @@ def test_postcommit_failure_preserves_new_normalized_sample(normalization_case, 
 
     raw = case.source.read_bytes()
     with (
-        mock.patch("pandrator.web.workflow_voice.run_media_process", fake_normalization),
-        mock.patch("pandrator.web.workflow_voice.remove_managed_files", remove),
+        mock.patch("pandrator.web.voices.workflow_voice.run_media_process", fake_normalization),
+        mock.patch("pandrator.web.voices.workflow_voice.remove_managed_files", remove),
         pytest.raises(OSError, match=f"S2 {failure} failed"),
     ):
         case.handlers.normalize_voice_recording(
@@ -772,7 +774,7 @@ def test_canceled_normalization_preserves_existing_reference(normalization_case,
         return result
 
     with (
-        mock.patch("pandrator.web.workflow_voice.run_media_process", ffmpeg),
+        mock.patch("pandrator.web.voices.workflow_voice.run_media_process", ffmpeg),
         mock.patch.dict(
             sys.modules, {"pandrator.logic.audio_cpp_processing": stub_cleanup_module({})}
         ),
@@ -822,7 +824,7 @@ def test_preparing_a_recording_can_be_cancelled(normalization_case, host_executi
     waiting.start()
     began = time.monotonic()
     with (
-        mock.patch("pandrator.web.workflow_voice.run_media_process", ffmpeg),
+        mock.patch("pandrator.web.voices.workflow_voice.run_media_process", ffmpeg),
         pytest.raises(MediaProcessCancelled),
     ):
         case.handlers.normalize_voice_recording(case.payload, lambda *_args: None, cancelled)

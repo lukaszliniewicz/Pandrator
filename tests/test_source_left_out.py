@@ -12,17 +12,17 @@ import pytest
 from sqlalchemy import select
 
 from pandrator.logic.source_cleaning.left_out import LeftOut, read_left_out, write_left_out
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.models import (
+from pandrator.web.db.models import (
     Artifact,
     ArtifactEdge,
     Job,
     SessionSetting,
     SessionStageSelection,
 )
-from pandrator.web.source_left_out import choice_key, insert_passages
-from pandrator.web.workflow_handlers import WorkflowHandlers
+from pandrator.web.sources.source_left_out import choice_key, insert_passages
+from pandrator.web.workflow.workflow_handlers import WorkflowHandlers
 
 
 @pytest.fixture
@@ -519,7 +519,7 @@ def test_access_denies_another_workspace_and_allows_a_shared_link(app_case):
     from pandrator.web.accounts.auth_models import UserCredential
     from pandrator.web.accounts.models import User, Workspace
     from pandrator.web.accounts.passwords import hash_password
-    from pandrator.web.public_link_http import cookie_name
+    from pandrator.web.public_links.public_link_http import cookie_name
     from pandrator.web.public_links.service import PublicLinkService
 
     app, client, headers = app_case
@@ -593,7 +593,7 @@ def test_access_denies_another_workspace_and_allows_a_shared_link(app_case):
     )
     with services.database.session() as db_session:
         project_id = db_session.get(
-            __import__("pandrator.web.models", fromlist=["SessionRecord"]).SessionRecord,
+            __import__("pandrator.web.db.models", fromlist=["SessionRecord"]).SessionRecord,
             session_id,
         ).project_id
     links.configure(admin, expected_revision=0, enabled=True, public_origin="https://share.example")

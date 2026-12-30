@@ -7,12 +7,12 @@ from unittest import mock
 
 from sqlalchemy import func, select
 
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.accounts.execution_actor import HostActor, execution_actor_scope
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.models import Artifact, Job, Voice, VoiceSample
-from pandrator.web.voice_reference_reuse import REFERENCE_PREPARATION_PROFILE
-from pandrator.web.workflow_handlers import WorkflowHandlers
+from pandrator.web.db.models import Artifact, Job, Voice, VoiceSample
+from pandrator.web.voices.voice_reference_reuse import REFERENCE_PREPARATION_PROFILE
+from pandrator.web.workflow.workflow_handlers import WorkflowHandlers
 from tests.test_web_voice_library import silent_wav
 from tests.web_test_support import prepare_web_test_data_root
 
@@ -205,7 +205,7 @@ class VoiceReferenceSetupTests(unittest.TestCase):
             "api_base": "http://local/a",
         }
         with (
-            mock.patch("pandrator.web.workflow_voice.hydrate_tts_settings", return_value={}),
+            mock.patch("pandrator.web.voices.workflow_voice.hydrate_tts_settings", return_value={}),
             mock.patch(
                 "pandrator.logic.tts_handler.get_service_config", side_effect=lambda *_: settings
             ),
@@ -356,7 +356,7 @@ class VoiceReferenceSetupTests(unittest.TestCase):
         )
         self.assertEqual(202, response.status_code, response.get_json())
         with (
-            mock.patch("pandrator.web.workflow_voice.hydrate_tts_settings", return_value={}),
+            mock.patch("pandrator.web.voices.workflow_voice.hydrate_tts_settings", return_value={}),
             mock.patch(
                 "pandrator.logic.tts_handler.get_service_config",
                 return_value={
@@ -423,7 +423,7 @@ class VoiceReferenceSetupTests(unittest.TestCase):
             return {"id": "kobold_qwen", "adapter": "kobold_qwen"}
 
         with (
-            mock.patch("pandrator.web.workflow_voice.hydrate_tts_settings", return_value={}),
+            mock.patch("pandrator.web.voices.workflow_voice.hydrate_tts_settings", return_value={}),
             mock.patch("pandrator.logic.tts_handler.get_service_config", side_effect=configure),
             mock.patch.object(handler.tts_providers, "upload_voice") as upload,
             self.assertRaises(ValueError),
@@ -462,7 +462,7 @@ class VoiceReferenceSetupTests(unittest.TestCase):
         self.assertEqual(409, response.status_code)
         self.assertEqual("current_reference_required", response.get_json()["error"]["code"])
         with (
-            mock.patch("pandrator.web.workflow_voice.hydrate_tts_settings", return_value={}),
+            mock.patch("pandrator.web.voices.workflow_voice.hydrate_tts_settings", return_value={}),
             mock.patch(
                 "pandrator.logic.tts_handler.get_service_config",
                 return_value={"id": "audio_cpp", "adapter": "audio_cpp"},

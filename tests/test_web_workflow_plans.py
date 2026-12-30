@@ -13,15 +13,12 @@ from pandrator.logic.dubbing.repair_markers import (
     EARLY_REPAIR_REASON,
 )
 from pandrator.logic.source_cleaning.left_out import LeftOut
-from pandrator.web import plan_disclosures
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.accounts.identity import initial_personal_workspace
 from pandrator.web.api import create_app
-from pandrator.web.artifact_selection import choose_artifact
-from pandrator.web.artifacts import ArtifactService
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.generation_history_reads import GenerationHistoryReader
-from pandrator.web.jobs import Worker
-from pandrator.web.models import (
+from pandrator.web.artifacts.artifact_selection import choose_artifact
+from pandrator.web.artifacts.artifacts import ArtifactService
+from pandrator.web.db.models import (
     Artifact,
     GenerationPlan,
     GenerationPlanRevision,
@@ -39,18 +36,21 @@ from pandrator.web.models import (
     WorkspaceSetting,
     utcnow,
 )
+from pandrator.web.generation.generation_history_reads import GenerationHistoryReader
+from pandrator.web.generation.workspace import output_assembly_settings_hash
+from pandrator.web.jobs.jobs import Worker
 from pandrator.web.projects.artifact_identity import resolve_artifact_ownership
-from pandrator.web.subtitle_sources import adopt_subtitle_source_in_session
-from pandrator.web.workflow_plans import (
+from pandrator.web.settings.workspace_settings import WorkspaceSettingsService
+from pandrator.web.subtitles.subtitle_sources import adopt_subtitle_source_in_session
+from pandrator.web.workflow import plan_disclosures
+from pandrator.web.workflow.workflow_plans import (
     FINGERPRINT_EXPORT,
     WorkflowExecutionPlanService,
     _flat_speech_override_of,
     canonical_digest,
 )
-from pandrator.web.workflow_prerequisites import WorkflowPrerequisiteService
-from pandrator.web.workflows import ResolvedWorkflowStage, WorkflowService
-from pandrator.web.workspace import output_assembly_settings_hash
-from pandrator.web.workspace_settings import WorkspaceSettingsService
+from pandrator.web.workflow.workflow_prerequisites import WorkflowPrerequisiteService
+from pandrator.web.workflow.workflows import ResolvedWorkflowStage, WorkflowService
 from tests.web_test_support import prepare_web_test_data_root
 
 
@@ -632,7 +632,7 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
         )
 
     def test_what_was_put_back_binds_only_a_plan_that_cleans(self):
-        from pandrator.web.source_left_out import choice_for, set_choices
+        from pandrator.web.sources.source_left_out import choice_for, set_choices
 
         session_id, _artifact_id, _asset_id = self._ready_session()
 
@@ -1439,7 +1439,9 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
             return history
 
         def warnings_for(reusable, overrides=None):
-            with patch("pandrator.web.generation_review.revision_history", tally(reusable)):
+            with patch(
+                "pandrator.web.generation.generation_review.revision_history", tally(reusable)
+            ):
                 plan = self._plan(session_id, target_stage="generate_audio", overrides=overrides)
             self.assertEqual("run", plan["ordered_steps"][-1]["decision"])
             return [item for item in plan["warnings"] if "reusable take" in item]
@@ -1830,7 +1832,7 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
     ):
         """Create a completed run plus the assembly an export plan will reuse."""
 
-        from pandrator.web.workspace import expected_output_assembly_snapshot
+        from pandrator.web.generation.workspace import expected_output_assembly_snapshot
 
         database = self.extension["database"]
         with database.session() as db_session:
@@ -2025,7 +2027,7 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
                     duration_ms=duration_ms,
                 )
                 with patch(
-                    "pandrator.web.soundtrack_export.probe_soundtrack_media",
+                    "pandrator.web.exports.soundtrack_export.probe_soundtrack_media",
                     return_value={
                         "video_duration": 2.0,
                         "duration": 2.0,
@@ -2115,7 +2117,7 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
         }
         run_id = self._assembly_for_plan(session_id, output, duration_ms=2_600)
         with patch(
-            "pandrator.web.soundtrack_export.probe_soundtrack_media",
+            "pandrator.web.exports.soundtrack_export.probe_soundtrack_media",
             return_value={
                 "duration": 2.0,
                 "video_duration": None,
@@ -2152,7 +2154,7 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
     def test_export_plan_measures_the_tail_against_the_rendered_recording(self):
         """A cut session renders its edited media, which is shorter than the source."""
 
-        from pandrator.web import workflow_resolution as resolution_module
+        from pandrator.web.workflow import workflow_resolution as resolution_module
 
         session_id, source_id, _asset_id = self._ready_session(
             workflow_kind="voiceover",
@@ -2188,7 +2190,7 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
         with patch.object(resolution_module, "build_export_contract", contract_for_the_render):
             run_id = self._assembly_for_plan(session_id, output, duration_ms=1_900)
             with patch(
-                "pandrator.web.soundtrack_export.probe_soundtrack_media",
+                "pandrator.web.exports.soundtrack_export.probe_soundtrack_media",
                 side_effect=probe,
             ):
                 plan = self._plan(
@@ -2722,7 +2724,7 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
     def _finalized_regenerate_into(self, output_run_id, *, sequence_number, declined=0):
         """A regenerate settled by the real finalization, as 0.16 writes it."""
 
-        from pandrator.web.workflow_generation_finalization import (
+        from pandrator.web.generation.workflow_generation_finalization import (
             finalize_generation_run,
         )
 
@@ -2823,7 +2825,7 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
                 # Reading a recast side needs its pinned takes; the choice of
                 # side is what is under test, so the assembly lookup is stubbed.
                 with patch(
-                    "pandrator.web.workspace.find_matching_output_assembly",
+                    "pandrator.web.generation.workspace.find_matching_output_assembly",
                     return_value=(None, {}, ""),
                 ):
                     plan = self._plan(
@@ -2947,7 +2949,7 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
             duration_ms=30_000,
         )
         with patch(
-            "pandrator.web.soundtrack_export.probe_soundtrack_media",
+            "pandrator.web.exports.soundtrack_export.probe_soundtrack_media",
             side_effect=AssertionError("an unmatched timeline is not measured"),
         ):
             plan = self._plan(
@@ -2978,7 +2980,7 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
             duration_ms=30_000,
         )
         with patch(
-            "pandrator.web.soundtrack_export.probe_soundtrack_media",
+            "pandrator.web.exports.soundtrack_export.probe_soundtrack_media",
             side_effect=ValueError("The recording duration could not be determined."),
         ):
             plan = self._plan(

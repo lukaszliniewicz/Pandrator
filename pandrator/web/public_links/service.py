@@ -19,11 +19,11 @@ from ..accounts.actor_authorization import require_actor_in_session
 from ..accounts.auth_models import BrowserAuthSession
 from ..accounts.credential_resources import CredentialResources, require_delegation_resources
 from ..accounts.execution_actor import UserActor, execution_actor_scope
-from ..artifact_selection import selected_artifacts
-from ..database import Database
-from ..model_base import utcnow
-from ..models import AppSetting, Artifact, Document, DocumentRevision
-from ..workspace_settings import WorkspaceSettingsService
+from ..artifacts.artifact_selection import selected_artifacts
+from ..db.database import Database
+from ..db.model_base import utcnow
+from ..db.models import AppSetting, Artifact, Document, DocumentRevision
+from ..settings.workspace_settings import WorkspaceSettingsService
 from .authorization import (
     aware,
     link_ended,
@@ -41,8 +41,8 @@ from .models import ProjectLink, ProjectLinkSession
 from .withdrawal import revoke_link_sessions
 
 if TYPE_CHECKING:
-    from ..audit import AuditService
-    from ..auth import AuthService
+    from ..accounts.audit import AuditService
+    from ..accounts.auth import AuthService
 
 
 def digest(value: str) -> str:

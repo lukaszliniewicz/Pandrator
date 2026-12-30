@@ -13,18 +13,19 @@ import pytest
 import requests
 from sqlalchemy import event, func, select
 
-from pandrator.web import models as m
-from pandrator.web import performance_entries, plan_blocks
 from pandrator.web.accounts.execution_actor import actor_from_principal, execution_actor_scope
-from pandrator.web.generation_audio_identity import AudioIdentityContext
-from pandrator.web.jobs import Worker
-from pandrator.web.performance_validity import STRUCTURE_FIELDS
-from pandrator.web.projects import copy_publication
+from pandrator.web.cast import plan_blocks
+from pandrator.web.db import models as m
+from pandrator.web.jobs.jobs import Worker
+from pandrator.web.plans import performance_entries
+from pandrator.web.plans.generation_audio_identity import AudioIdentityContext
+from pandrator.web.plans.performance_validity import STRUCTURE_FIELDS
+from pandrator.web.plans.speech_plan_context import plan_signature
+from pandrator.web.project_copy import copy_publication
+from pandrator.web.project_copy.copy_performance_capture import capture_current_performance
+from pandrator.web.project_copy.copy_speech import segment_copy_references
+from pandrator.web.project_copy.copy_speech_plan import speech_plan_signature
 from pandrator.web.projects.copy_contracts import ProjectCopyError
-from pandrator.web.projects.copy_performance_capture import capture_current_performance
-from pandrator.web.projects.copy_speech import segment_copy_references
-from pandrator.web.projects.copy_speech_plan import speech_plan_signature
-from pandrator.web.speech_plan_context import plan_signature
 from tests.test_account_authentication_integration import current_browser_principal
 from tests.test_evidence_access_routes import body, headers
 from tests.test_google_design_workspace_http import case as case  # noqa: F401
@@ -499,7 +500,7 @@ def segment_identities(f, session_id, ids):
 
 def entries_by_ordinal(f, session_id, revision_id, ids):
     """The frozen speaker plan entries of a revision, keyed by ordinal, ids blanked."""
-    from pandrator.web.performance_plans import freeze_performance_snapshot
+    from pandrator.web.plans.performance_plans import freeze_performance_snapshot
 
     snapshot: dict = {}
     with f.case.database.snapshot_session() as unit:

@@ -13,7 +13,7 @@ from alembic.config import Config
 from sqlalchemy import event
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
-from pandrator.web.database import create_database_engine, sqlite_url
+from pandrator.web.db.database import create_database_engine, sqlite_url
 
 ROOT = Path(__file__).resolve().parents[1]
 MIGRATIONS = ROOT / "pandrator" / "web" / "migrations"

@@ -9,10 +9,10 @@ import pytest
 from pydub import AudioSegment
 
 from pandrator.logic import tts_handler
-from pandrator.web import plan_blocks
-from pandrator.web.jobs import Worker
-from pandrator.web.models import Job
-from pandrator.web.tts_providers import TtsCapabilities
+from pandrator.web.cast import plan_blocks
+from pandrator.web.db.models import Job
+from pandrator.web.jobs.jobs import Worker
+from pandrator.web.providers.tts_providers import TtsCapabilities
 from tests import test_generation_missing_only as missing_only
 
 

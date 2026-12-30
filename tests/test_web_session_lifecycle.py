@@ -15,12 +15,12 @@ from flask.testing import FlaskClient
 from sqlalchemy import Connection, event, select
 from werkzeug.test import TestResponse
 
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
 from pandrator.web.application_services import ApplicationServices
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.database import Database
-from pandrator.web.job_identity import job_creation_ownership
-from pandrator.web.models import Artifact, Job, SessionRecord
+from pandrator.web.db.database import Database
+from pandrator.web.db.models import Artifact, Job, SessionRecord
+from pandrator.web.ownership.job_identity import job_creation_ownership
 from pandrator.web.projects.artifact_identity import resolve_artifact_ownership
 from tests.web_test_support import prepare_web_test_data_root
 

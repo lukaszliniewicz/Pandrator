@@ -8,18 +8,18 @@ from pathlib import Path
 from flask import Flask
 from werkzeug.middleware.proxy_fix import ProxyFix
 
+from .accounts.auth import BootstrapTokenStore
 from .api_routes import register_routes
 from .api_server import MAX_REQUEST_BODY_BYTES
 from .application_services import ApplicationServices
-from .auth import BootstrapTokenStore
+from .http.route_context import RouteContext
 from .http_compression import register_compression
 from .http_lifecycle import (
     ApiGuards,
     frontend_script_policy,
     load_or_create_flask_secret,
 )
-from .repair_batch_routes import register_repair_batch_routes
-from .route_context import RouteContext
+from .repair.repair_batch_routes import register_repair_batch_routes
 
 # The hosts a loopback request may name when the caller configures none. The
 # holding application applies the same rule before the app exists.
@@ -89,7 +89,7 @@ def create_app(
             )
 
         app.extensions["pandrator"] = services.extension_mapping()
-        from .security_events import SecurityEventSink
+        from .accounts.security_events import SecurityEventSink
 
         security_event_sink = SecurityEventSink(os.environ.get("PANDRATOR_SECURITY_LOG"))
         app.extensions["pandrator_security_events"] = security_event_sink

@@ -11,7 +11,7 @@ from typing import Any, Callable
 
 import pytest
 
-from pandrator.web import video_tail_fast
+from pandrator.web.exports import video_tail_fast
 
 
 def _stream(**overrides: object) -> dict[str, object]:

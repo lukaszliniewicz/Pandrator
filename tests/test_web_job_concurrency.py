@@ -14,16 +14,16 @@ from sqlalchemy import select
 from sqlalchemy.exc import OperationalError
 
 from pandrator.logic import tts_handler
-from pandrator.web.database import Database
-from pandrator.web.job_execution import current_job_lease
-from pandrator.web.jobs import (
+from pandrator.web.db.database import Database
+from pandrator.web.db.job_execution import current_job_lease
+from pandrator.web.db.models import Job, ResourceClaim, utcnow
+from pandrator.web.jobs.jobs import (
     WORKER_LEASE_SAFETY_SECONDS,
     WORKER_LEASE_SECONDS,
     JobQueue,
     Worker,
     noop_handler,
 )
-from pandrator.web.models import Job, ResourceClaim, utcnow
 from tests.web_test_support import prepare_web_test_data_root
 
 
@@ -526,9 +526,9 @@ class WorkerResilienceTests(unittest.TestCase):
             {"resource_contention": hold_resource_claim, "noop": noop_handler},
         )
         with (
-            patch("pandrator.web.jobs.time", clock),
-            patch("pandrator.web.jobs.utcnow", side_effect=clock.utcnow),
-            patch("pandrator.web.jobs.threading.Thread"),
+            patch("pandrator.web.jobs.jobs.time", clock),
+            patch("pandrator.web.jobs.jobs.utcnow", side_effect=clock.utcnow),
+            patch("pandrator.web.jobs.jobs.threading.Thread"),
             patch.object(
                 self.queue,
                 "heartbeat",
@@ -584,9 +584,9 @@ class WorkerResilienceTests(unittest.TestCase):
             {"resource_recovery": finish_after_recovery},
         )
         with (
-            patch("pandrator.web.jobs.time", clock),
-            patch("pandrator.web.jobs.utcnow", side_effect=clock.utcnow),
-            patch("pandrator.web.jobs.threading.Thread"),
+            patch("pandrator.web.jobs.jobs.time", clock),
+            patch("pandrator.web.jobs.jobs.utcnow", side_effect=clock.utcnow),
+            patch("pandrator.web.jobs.jobs.threading.Thread"),
             patch.object(
                 self.queue,
                 "heartbeat_resources",

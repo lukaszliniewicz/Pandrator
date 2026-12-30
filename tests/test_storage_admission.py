@@ -16,10 +16,16 @@ from alembic.config import Config
 from sqlalchemy import MetaData, Table, event, insert, inspect, select, text
 from sqlalchemy.exc import IntegrityError
 
-from pandrator.web import storage_admission as core
-from pandrator.web.database import MIGRATIONS, SCHEMA_HEAD, Database, sqlite_url, upgrade_database
-from pandrator.web.models import Base, Job, StorageReservation, Workspace
-from pandrator.web.storage_admission import (
+from pandrator.web.db import storage_admission as core
+from pandrator.web.db.database import (
+    MIGRATIONS,
+    SCHEMA_HEAD,
+    Database,
+    sqlite_url,
+    upgrade_database,
+)
+from pandrator.web.db.models import Base, Job, StorageReservation, Workspace
+from pandrator.web.db.storage_admission import (
     StorageAdmission,
     StorageJobLease,
     StorageLeaseLost,

@@ -6,12 +6,12 @@ import pytest
 from sqlalchemy import select
 
 from pandrator.logic.speech_markup import parse_speech_markup
-from pandrator.web import models as m
-from pandrator.web import plan_blocks
-from pandrator.web.audiobook_resegmentation import _automatic_boundaries
-from pandrator.web.generation_cast_runtime import remap_markup
+from pandrator.web.cast import plan_blocks
+from pandrator.web.cast.generation_cast_runtime import remap_markup
+from pandrator.web.db import models as m
+from pandrator.web.plans.audiobook_resegmentation import _automatic_boundaries
+from pandrator.web.plans.speech_boundaries import assembly_pause, freeze_boundaries
 from pandrator.web.projects.identity import session_project
-from pandrator.web.speech_boundaries import assembly_pause, freeze_boundaries
 from tests.test_performance_plans import adopt, create, edit
 from tests.test_performance_plans import case as case
 
@@ -197,11 +197,11 @@ def test_frozen_continuation_overrides_stored_pause_and_detects_text_drift(case)
 
 
 def test_draft_cannot_be_selected_or_generated_without_adoption(case):
-    from pandrator.web.settings_policy import RevisionConflict
-    from pandrator.web.speech_plan_workspace import (
+    from pandrator.web.plans.speech_plan_workspace import (
         freeze_speech_snapshot,
         select_speech_plan,
     )
+    from pandrator.web.settings.settings_policy import RevisionConflict
 
     result = topology(
         case,

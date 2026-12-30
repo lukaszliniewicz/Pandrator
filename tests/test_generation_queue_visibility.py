@@ -4,8 +4,8 @@ from datetime import timedelta
 
 from sqlalchemy import event, select
 
-from pandrator.web.job_identity import job_creation_ownership
-from pandrator.web.models import Job, QuickTranscription, ResourceClaim, utcnow
+from pandrator.web.db.models import Job, QuickTranscription, ResourceClaim, utcnow
+from pandrator.web.ownership.job_identity import job_creation_ownership
 from tests.web_test_support import waiting_for_jobs as waiting_for_jobs_in_test
 
 

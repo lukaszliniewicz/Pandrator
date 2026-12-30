@@ -10,7 +10,7 @@ from argon2.exceptions import InvalidHashError, VerificationError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ..models import OwnerAccount
+from ..db.models import OwnerAccount
 from .models import User
 
 MINIMUM_PASSWORD_LENGTH = 15

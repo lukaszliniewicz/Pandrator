@@ -6,16 +6,16 @@ import time
 
 import pytest
 
-from pandrator.web.artifacts import ArtifactService
-from pandrator.web.database import Database
-from pandrator.web.generation_scheduling import generation_resource_keys
-from pandrator.web.jobs import JobQueue
-from pandrator.web.models import Artifact, SessionSource, SourceAsset
-from pandrator.web.resource_keys import canonical_resource_key, tts_resource_keys
-from pandrator.web.sessions import SessionService
-from pandrator.web.stt_resources import stt_resource_keys
-from pandrator.web.workflow_stages import resource_keys
-from pandrator.web.workflows import WorkflowService
+from pandrator.web.artifacts.artifacts import ArtifactService
+from pandrator.web.db.database import Database
+from pandrator.web.db.models import Artifact, SessionSource, SourceAsset
+from pandrator.web.jobs.generation_scheduling import generation_resource_keys
+from pandrator.web.jobs.jobs import JobQueue
+from pandrator.web.jobs.resource_keys import canonical_resource_key, tts_resource_keys
+from pandrator.web.jobs.stt_resources import stt_resource_keys
+from pandrator.web.sessions.sessions import SessionService
+from pandrator.web.settings.workflow_stages import resource_keys
+from pandrator.web.workflow.workflows import WorkflowService
 from tests.web_test_support import prepare_web_test_data_root
 
 

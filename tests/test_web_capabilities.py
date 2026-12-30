@@ -9,9 +9,9 @@ from typing import ClassVar
 from unittest import mock
 
 from pandrator.logic import graphics_card
-from pandrator.web import capabilities
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
+from pandrator.web.providers import capabilities
 from tests.web_test_support import prepare_web_test_data_root
 
 
@@ -304,7 +304,7 @@ class CapabilityCacheTests(unittest.TestCase):
                 database.dispose()
 
     def test_capabilities_table_is_never_read_or_written_and_restarts_probe_afresh(self):
-        from pandrator.web.models import CapabilitySnapshot
+        from pandrator.web.db.models import CapabilitySnapshot
 
         with tempfile.TemporaryDirectory() as directory:
             prepare_web_test_data_root(directory)

@@ -5,7 +5,7 @@ import wave
 from pathlib import Path
 from unittest import mock
 
-from pandrator.web.audio_assembly import (
+from pandrator.logic.media.audio_assembly import (
     STREAMING_BACKEND,
     AudioAssemblyCancelled,
     AudioAssemblyPart,
@@ -119,7 +119,9 @@ class BookAssemblyTimelineTests(unittest.TestCase):
             def normalize(_part, destination, _encoding, **_kwargs):
                 write_pcm(destination, 33)
 
-            with mock.patch("pandrator.web.audio_assembly._normalize_part", side_effect=normalize):
+            with mock.patch(
+                "pandrator.logic.media.audio_assembly._normalize_part", side_effect=normalize
+            ):
                 result = assemble_audio_plan(plan, root / "output.wav")
             self.assertEqual((0,), result.part_start_frames)
             self.assertEqual((33,), result.part_end_frames)

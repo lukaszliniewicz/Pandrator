@@ -23,6 +23,7 @@ from pandrator.web.access.generation_execution_policy import (
     generation_child_scope,
     require_generation_execution,
 )
+from pandrator.web.accounts.auth import AuthService
 from pandrator.web.accounts.auth_models import BrowserAuthSession, UserCredential
 from pandrator.web.accounts.browser_sessions import BrowserSessionStore
 from pandrator.web.accounts.credential_resources import CredentialResources
@@ -38,12 +39,10 @@ from pandrator.web.accounts.resource_grant_models import (
     AutomationClientProjectGrant,
     BrowserAuthProjectGrant,
 )
-from pandrator.web.auth import AuthService
-from pandrator.web.database import Database, upgrade_database
-from pandrator.web.job_execution import current_job_lease
-from pandrator.web.jobs import JobQueue
-from pandrator.web.model_base import new_id, utcnow
-from pandrator.web.models import (
+from pandrator.web.db.database import Database, upgrade_database
+from pandrator.web.db.job_execution import current_job_lease
+from pandrator.web.db.model_base import new_id, utcnow
+from pandrator.web.db.models import (
     ApiToken,
     AutomationClient,
     GenerationPlan,
@@ -54,8 +53,9 @@ from pandrator.web.models import (
     SessionRecord,
     WorkflowRun,
 )
+from pandrator.web.jobs.jobs import JobQueue
 from pandrator.web.projects.models import ProjectMembership
-from pandrator.web.sessions import SessionService
+from pandrator.web.sessions.sessions import SessionService
 
 SCOPES = frozenset({"app.read", "app.write", "app.run", "app.cancel"})
 

@@ -8,8 +8,8 @@ from typing import Any
 import pytest
 from sqlalchemy import func, select
 
-from pandrator.web import audio_import_routes as routes
-from pandrator.web import models as m
+from pandrator.web.db import models as m
+from pandrator.web.voices import audio_import_routes as routes
 from pandrator_mcp.clients.application_sounds import ApplicationSoundMethods
 from tests.test_account_authentication_integration import case as case  # noqa: F401
 from tests.test_evidence_access_routes import body, headers, team

@@ -15,7 +15,7 @@ from pandrator.logic.dubbing.pause_policy import (
 )
 from pandrator.logic.dubbing.speech_blocks import create_speech_blocks
 from pandrator.logic.dubbing.srt_utils import create_translation_blocks
-from pandrator.web.logical_passages import passage_srt
+from pandrator.web.subtitles.logical_passages import passage_srt
 
 PASCAL = [
     (

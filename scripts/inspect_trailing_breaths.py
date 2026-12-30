@@ -5,7 +5,7 @@ import json
 import wave
 from pathlib import Path
 
-from pandrator.web.trailing_breath import apply_tail, detect_tail
+from pandrator.logic.media.trailing_breath import apply_tail, detect_tail
 
 
 def inspect_take(path: Path, previews: Path | None, index: int) -> dict:

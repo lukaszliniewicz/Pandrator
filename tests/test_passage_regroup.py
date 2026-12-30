@@ -18,7 +18,7 @@ from pandrator.logic.dubbing.passage_regroup import (
     validate_regroup_settings,
 )
 from pandrator.logic.dubbing.speech_blocks import create_speech_blocks
-from pandrator.web.workflow_handlers import _voiceover_second_pass
+from pandrator.web.workflow.workflow_handlers import _voiceover_second_pass
 
 
 def passage(
@@ -219,7 +219,7 @@ def test_migrate_dubbing_payload_repairs_invalid_stored_values():
 
 
 def test_workspace_validator_accepts_and_rejects_new_keys():
-    from pandrator.web.settings_policy import validate_voiceover_repair_settings
+    from pandrator.web.settings.settings_policy import validate_voiceover_repair_settings
 
     validate_voiceover_repair_settings(
         {
@@ -241,7 +241,7 @@ def test_workspace_validator_accepts_and_rejects_new_keys():
 
 
 def test_regroup_settings_are_planning_only_for_audio_identity():
-    from pandrator.web.generation_audio_identity import _material_settings
+    from pandrator.web.plans.generation_audio_identity import _material_settings
 
     base = {"tts": {"service": "XTTS"}, "audio": {}}
     assert _material_settings(base) == _material_settings(
@@ -524,7 +524,7 @@ def test_legacy_mode_keeps_packing_as_selectable_old_behavior():
 
 
 def test_passage_mode_keeps_logical_passages_independent():
-    from pandrator.web.logical_passages import passage_srt
+    from pandrator.web.subtitles.logical_passages import passage_srt
 
     content = passage_srt(
         [
@@ -556,7 +556,7 @@ def test_mode_does_not_change_segmentation_identity():
     changes newly prepared topologies.
     """
 
-    from pandrator.web.workflow_stages import _generation_segmentation_settings
+    from pandrator.web.settings.workflow_stages import _generation_segmentation_settings
 
     assert _generation_segmentation_settings(
         {"speech_block_generation_mode": "passage"}

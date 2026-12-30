@@ -230,7 +230,7 @@ def test_worker_presence_advisory_distinguishes_expected_companion(
 
     from pandrator.runtime import DataPaths
     from pandrator.web.cli import command_worker
-    from pandrator.web.process_guard import worker_liveness_dir
+    from pandrator.web.jobs.process_guard import worker_liveness_dir
 
     paths = DataPaths.from_value(tmp_path).ensure()
     directory = worker_liveness_dir(paths.database)

@@ -11,7 +11,6 @@ import pytest
 from pydub import AudioSegment
 from sqlalchemy import delete, event, func, select
 
-from pandrator.web import speech_inputs
 from pandrator.web.access.contracts import AccessContext, AccessDenied
 from pandrator.web.access.job_policy import JobNotFound
 from pandrator.web.access.speech_preview_policy import require_preview_replay
@@ -20,14 +19,14 @@ from pandrator.web.accounts.auth_models import BrowserAuthSession, UserCredentia
 from pandrator.web.accounts.execution_actor import HostActor, UserActor, execution_actor_scope
 from pandrator.web.accounts.models import User, WorkspaceMembership
 from pandrator.web.accounts.resource_grant_models import ApiTokenWorkspaceGrant
-from pandrator.web.credentials import (
+from pandrator.web.cast import speech_inputs
+from pandrator.web.cast.speech_input_contracts import SpeechInputOwner
+from pandrator.web.credentials.credentials import (
     database_reference,
     tts_service_credential_key,
     upsert_credential,
 )
-from pandrator.web.http_lifecycle import ApiGuards
-from pandrator.web.jobs import Worker
-from pandrator.web.models import (
+from pandrator.web.db.models import (
     ApiIdempotency,
     ApiToken,
     Artifact,
@@ -40,9 +39,10 @@ from pandrator.web.models import (
     new_id,
     utcnow,
 )
+from pandrator.web.http_lifecycle import ApiGuards
+from pandrator.web.jobs.jobs import Worker
 from pandrator.web.projects.models import ProjectMembership
-from pandrator.web.speech_input_contracts import SpeechInputOwner
-from pandrator.web.voice_provider_settings import capture_voice_provider_settings
+from pandrator.web.providers.voice_provider_settings import capture_voice_provider_settings
 from tests.test_job_access_routes import case as case
 from tests.test_job_access_routes import credential, grant_workspace_content_access
 from tests.test_job_access_routes import no_network as no_network
@@ -435,7 +435,7 @@ def test_revocation_before_worker_prevents_credential_and_provider_work(case, mo
     response = caller.client.post(PREVIEW, headers=headers, json=BODY)
     assert response.status_code == (404 if loss == "grant" else 401), response.get_json()
     assert counts(case) == before
-    import pandrator.web.workflow_handlers as module
+    import pandrator.web.workflow.workflow_handlers as module
 
     hydrate = Mock(side_effect=AssertionError("Revoked worker loaded credentials"))
     monkeypatch.setattr(module, "hydrate_tts_settings", hydrate)
@@ -729,7 +729,7 @@ def test_preview_worker_rejects_payload_workspace_before_loading_credentials(cas
     with case.database.immediate_session() as session:
         row = session.get(Job, identifier)
         row.payload_json = {**row.payload_json, "workspace_id": case.personal[case.users["owner"]]}
-    import pandrator.web.workflow_handlers as module
+    import pandrator.web.workflow.workflow_handlers as module
 
     hydrate = Mock(side_effect=AssertionError("Misrooted work loaded credentials"))
     monkeypatch.setattr(module, "hydrate_tts_settings", hydrate)

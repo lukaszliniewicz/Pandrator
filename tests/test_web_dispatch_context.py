@@ -4,7 +4,7 @@ import pytest
 from jsonschema import Draft202012Validator
 from pydantic import ValidationError
 
-from pandrator.web.dispatch_context import (
+from pandrator.web.dispatch.dispatch_context import (
     context_capsule_for_wave,
     execution_policy,
     merge_context_capsule,
@@ -13,7 +13,7 @@ from pandrator.web.dispatch_context import (
     store_context_delta,
     wave_bounds,
 )
-from pandrator.web.schemas import (
+from pandrator.web.http.schemas import (
     DispatchContextCapsule,
     DispatchContextDelta,
     DispatchRunCreateRequest,

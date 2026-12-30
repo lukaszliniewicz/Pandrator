@@ -5,10 +5,10 @@ import unittest
 from sqlalchemy import select
 
 from pandrator.runtime import DataPaths
+from pandrator.web.accounts.auth import AuthService, BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.auth import AuthService, BootstrapTokenStore
-from pandrator.web.database import Database
-from pandrator.web.models import Artifact, ArtifactEdge, Job, SessionStageSelection
+from pandrator.web.db.database import Database
+from pandrator.web.db.models import Artifact, ArtifactEdge, Job, SessionStageSelection
 from pandrator.web.openapi import build_openapi_document
 from tests.web_test_support import prepare_web_test_data_root
 
@@ -127,7 +127,7 @@ class WebArtifactSelectionTests(unittest.TestCase):
     @staticmethod
     def _full_graph_walk(session, start, *, upward):
         """The walk over every edge in the database that the selection save used to make."""
-        from pandrator.web import artifact_selection
+        from pandrator.web.artifacts import artifact_selection
 
         parents, children = artifact_selection._edges(session)
         graph = parents if upward else children
@@ -137,7 +137,7 @@ class WebArtifactSelectionTests(unittest.TestCase):
         from contextlib import nullcontext
         from unittest import mock
 
-        from pandrator.web import artifact_selection
+        from pandrator.web.artifacts import artifact_selection
 
         database = self.app.extensions["pandrator"]["database"]
         walk = (
@@ -259,7 +259,7 @@ class WebArtifactSelectionTests(unittest.TestCase):
         self.assertNotIn("translate", result["cleared"])
 
     def test_selection_walk_passes_through_a_session_less_ancestor(self):
-        from pandrator.web import artifact_selection
+        from pandrator.web.artifacts import artifact_selection
 
         source = self.artifact("through-source.mp4", "upload", "media")
         transcript = self.artifact("through-transcript.srt", "transcription", "one", [source.id])

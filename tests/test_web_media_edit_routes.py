@@ -4,11 +4,11 @@ from unittest.mock import patch
 
 from sqlalchemy import select
 
+from pandrator.logic.media.media_process import MediaProcessError
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.media_process import MediaProcessError
-from pandrator.web.models import ApiIdempotency, Job, SessionSource, SourceAsset
-from pandrator.web.settings_policy import stable_hash
+from pandrator.web.db.models import ApiIdempotency, Job, SessionSource, SourceAsset
+from pandrator.web.settings.settings_policy import stable_hash
 
 
 class MediaEditProposalRouteTests(unittest.TestCase):
@@ -73,7 +73,7 @@ class MediaEditProposalRouteTests(unittest.TestCase):
 
     def test_propose_job_cancelled_during_model_request_ends_cancelled(self):
         from pandrator.logic.llm_handler import ChatCompletionResult
-        from pandrator.web.jobs import Worker
+        from pandrator.web.jobs.jobs import Worker
 
         services = self.extension["services"]
         job = services.jobs.enqueue(
@@ -479,7 +479,7 @@ class MediaEditProposalRouteTests(unittest.TestCase):
                     "duration_probe",
                     side_effect=RuntimeError("probe exploded"),
                 ),
-                patch("pandrator.web.media_edit_routes.logger.exception") as logged,
+                patch("pandrator.web.media_edit.media_edit_routes.logger.exception") as logged,
             ):
                 unexpected = client.post(endpoint, json={}, headers={"X-CSRF-Token": csrf})
             self.assertEqual(500, unexpected.status_code)

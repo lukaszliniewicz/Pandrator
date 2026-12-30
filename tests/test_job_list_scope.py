@@ -6,12 +6,12 @@ from datetime import timedelta
 
 import pytest
 
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.accounts.private_work_models import QuickTranscriptionOwner
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.job_identity import job_creation_ownership
-from pandrator.web.models import Job, QuickTranscription, Workspace, utcnow
+from pandrator.web.db.models import Job, QuickTranscription, Workspace, utcnow
 from pandrator.web.openapi import build_openapi_document
+from pandrator.web.ownership.job_identity import job_creation_ownership
 from tests.web_test_support import prepare_web_test_data_root
 
 

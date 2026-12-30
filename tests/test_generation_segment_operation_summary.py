@@ -9,8 +9,8 @@ from __future__ import annotations
 import json
 import uuid
 
-from pandrator.web import models as m
-from pandrator.web.generation_segment_reads import summarize_operation
+from pandrator.web.db import models as m
+from pandrator.web.generation.generation_segment_reads import summarize_operation
 from tests.test_performance_plans import case as case  # noqa: F401
 
 

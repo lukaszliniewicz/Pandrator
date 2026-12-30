@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from pandrator.web.passage_markers import describe_passages, validate_passage_split
+from pandrator.web.subtitles.passage_markers import describe_passages, validate_passage_split
 
 
 def block(texts=None, speech=None, gap=160, **changes):

@@ -5,11 +5,10 @@ import wave
 import pytest
 from sqlalchemy import func, select
 
-from pandrator.web import plan_blocks
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.job_identity import job_creation_ownership
-from pandrator.web.models import (
+from pandrator.web.cast import plan_blocks
+from pandrator.web.db.models import (
     ApiIdempotency,
     AudioTake,
     GenerationPlan,
@@ -18,7 +17,8 @@ from pandrator.web.models import (
     GenerationSegment,
     Job,
 )
-from pandrator.web.repair_batches import (
+from pandrator.web.ownership.job_identity import job_creation_ownership
+from pandrator.web.repair.repair_batches import (
     GUARD_KEY,
     capture_repair_base,
     record_accepted_repair,

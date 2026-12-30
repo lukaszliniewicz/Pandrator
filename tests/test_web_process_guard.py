@@ -17,7 +17,7 @@ import psutil
 
 from pandrator.runtime import DataPaths
 from pandrator.web.cli import command_worker
-from pandrator.web.process_guard import (
+from pandrator.web.jobs.process_guard import (
     WorkerLiveness,
     worker_is_alive,
     worker_liveness_dir,
@@ -205,7 +205,7 @@ class WorkerLivenessTests(unittest.TestCase):
     def test_a_clock_step_does_not_disprove_a_live_worker(self):
         with (
             tempfile.TemporaryDirectory() as directory,
-            mock.patch("pandrator.web.process_guard._boot_id", return_value="boot-a"),
+            mock.patch("pandrator.web.jobs.process_guard._boot_id", return_value="boot-a"),
         ):
             liveness = Path(directory) / "worker-liveness"
             with WorkerLiveness(liveness, "stepped") as record:
@@ -223,7 +223,7 @@ class WorkerLivenessTests(unittest.TestCase):
     def test_a_record_from_an_earlier_boot_is_not_proof_of_life(self):
         with tempfile.TemporaryDirectory() as directory:
             liveness = Path(directory) / "worker-liveness"
-            with mock.patch("pandrator.web.process_guard._boot_id", return_value="boot-a"):
+            with mock.patch("pandrator.web.jobs.process_guard._boot_id", return_value="boot-a"):
                 record = WorkerLiveness(liveness, "rebooted")
                 self.assertTrue(record.acquire())
             try:
@@ -231,21 +231,21 @@ class WorkerLivenessTests(unittest.TestCase):
                 self.assertEqual("boot-a", payload["boot_id"])
                 # A record of an earlier boot is refused even when the pid's
                 # start time happens to match it.
-                with mock.patch("pandrator.web.process_guard._boot_id", return_value="boot-b"):
+                with mock.patch("pandrator.web.jobs.process_guard._boot_id", return_value="boot-b"):
                     self.assertFalse(worker_is_alive(liveness, "rebooted"))
-                with mock.patch("pandrator.web.process_guard._boot_id", return_value="boot-a"):
+                with mock.patch("pandrator.web.jobs.process_guard._boot_id", return_value="boot-a"):
                     self.assertTrue(worker_is_alive(liveness, "rebooted"))
                 # After a restart another process got the pid and started at
                 # the same offset from boot; only its absolute start differs.
                 payload["process_create_time"] += 86_400
                 record.path.write_text(json.dumps(payload), encoding="utf-8")
-                with mock.patch("pandrator.web.process_guard._boot_id", return_value="boot-b"):
+                with mock.patch("pandrator.web.jobs.process_guard._boot_id", return_value="boot-b"):
                     self.assertFalse(worker_is_alive(liveness, "rebooted"))
-                with mock.patch("pandrator.web.process_guard._boot_id", return_value=None):
+                with mock.patch("pandrator.web.jobs.process_guard._boot_id", return_value=None):
                     self.assertFalse(worker_is_alive(liveness, "rebooted"))
                 del payload["boot_id"]
                 record.path.write_text(json.dumps(payload), encoding="utf-8")
-                with mock.patch("pandrator.web.process_guard._boot_id", return_value="boot-a"):
+                with mock.patch("pandrator.web.jobs.process_guard._boot_id", return_value="boot-a"):
                     self.assertFalse(worker_is_alive(liveness, "rebooted"))
             finally:
                 record.release()

@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from pandrator.logic.dubbing.video_muxing import build_removal_only_video_command
+from pandrator.logic.media.media_process import probe_media_timeline
 from pandrator.logic.media_edit import (
     KeepRange,
     MediaCue,
@@ -19,7 +20,6 @@ from pandrator.logic.media_edit import (
     retime_cues,
     snap_keep_ranges_to_frames,
 )
-from pandrator.web.media_process import probe_media_timeline
 
 ffmpeg = pytest.mark.skipif(not shutil.which("ffmpeg"), reason="FFmpeg required")
 ffprobe = pytest.mark.skipif(not shutil.which("ffprobe"), reason="FFprobe required")
@@ -252,7 +252,7 @@ def test_variable_frame_rate_render_keeps_captions_in_step(tmp_path: Path) -> No
 def test_unknown_frame_grid_keeps_millisecond_behaviour(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from pandrator.web import media_process
+    from pandrator.logic.media import media_process
 
     payload = (
         '{"streams": [{"duration": "5.0", "avg_frame_rate": "0/0",'

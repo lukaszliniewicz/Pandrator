@@ -14,7 +14,7 @@ import pytest
 
 from pandrator.logic.dubbing import audio_sync
 from pandrator.logic.dubbing.models import AudioAlignmentBlock
-from pandrator.web.workflow_output_assembly import _place_takes_in_speech_frames
+from pandrator.web.exports.workflow_output_assembly import _place_takes_in_speech_frames
 
 ffmpeg = pytest.mark.skipif(not shutil.which("ffmpeg"), reason="FFmpeg required")
 
@@ -89,7 +89,7 @@ def test_two_thousand_trimmed_blocks_keep_their_start_and_diagnostics(tmp_path: 
 
 
 def test_takes_get_spoken_frames_and_old_rows_still_export() -> None:
-    from pandrator.web.sound_mix_anchors import _frame_bounds
+    from pandrator.web.sounds.sound_mix_anchors import _frame_bounds
 
     rate = 24000
     manifest = [
@@ -159,7 +159,7 @@ def test_tempo_change_uses_configured_ffmpeg_and_a_deadline(
         captured["command"] = command
         captured["kwargs"] = kwargs
 
-    with patch("pandrator.web.media_process.run_media_process", side_effect=capture):
+    with patch("pandrator.logic.media.media_process.run_media_process", side_effect=capture):
         audio_sync._speed_up_wav_streaming(
             source,
             destination,

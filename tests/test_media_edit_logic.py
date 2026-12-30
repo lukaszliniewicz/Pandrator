@@ -31,7 +31,7 @@ from pandrator.logic.media_edit import (
     retime_cues,
     validate_retime_word_coverage,
 )
-from pandrator.web.subtitle_sources import parse_subtitle_source
+from pandrator.web.subtitles.subtitle_sources import parse_subtitle_source
 
 
 def test_parse_vtt_sniffs_content_and_preserves_overlap_and_speakers():

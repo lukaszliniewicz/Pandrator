@@ -14,9 +14,9 @@ from sqlalchemy import event, func, select
 from sqlalchemy.engine import Connection
 
 from pandrator.web.accounts.actor_models import AuditActorRecord
+from pandrator.web.accounts.audit import AUDIT_WRITE_TIMEOUT_MS
 from pandrator.web.accounts.execution_actor import UserActor, actor_from_storage
-from pandrator.web.audit import AUDIT_WRITE_TIMEOUT_MS
-from pandrator.web.models import AuditEvent
+from pandrator.web.db.models import AuditEvent
 from tests.test_actor_attribution_integration import (
     ActorCase,
     api_principal,

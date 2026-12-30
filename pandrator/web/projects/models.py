@@ -14,7 +14,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
-from ..model_base import Base, new_id, utcnow
+from ..db.model_base import Base, new_id, utcnow
 
 
 class Project(Base):

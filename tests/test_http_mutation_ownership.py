@@ -8,7 +8,7 @@ import pytest
 from sqlalchemy import event, func, select
 
 from pandrator.web.accounts.identity import initial_personal_workspace
-from pandrator.web.models import (
+from pandrator.web.db.models import (
     AgentRun,
     AgentStep,
     ApiIdempotency,

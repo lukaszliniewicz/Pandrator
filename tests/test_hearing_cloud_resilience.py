@@ -21,7 +21,7 @@ from pandrator.logic.dubbing.stt_provider_profiles import (
     CLOUD_STT_ENGINE_IDS,
     get_stt_provider_profile,
 )
-from pandrator.web.stt_resources import stt_resource_keys
+from pandrator.web.jobs.stt_resources import stt_resource_keys
 
 _AZURE_SETTINGS = {
     "stt_engine": "azure_mai_transcribe_2",

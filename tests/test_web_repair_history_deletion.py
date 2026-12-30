@@ -4,8 +4,7 @@ import unittest
 
 from sqlalchemy import select
 
-from pandrator.web.job_identity import job_creation_ownership
-from pandrator.web.models import (
+from pandrator.web.db.models import (
     Artifact,
     AudioTake,
     GenerationPlanRevision,
@@ -13,9 +12,10 @@ from pandrator.web.models import (
     Job,
     UsageEvent,
 )
-from pandrator.web.usage_identity import bind_usage_ownership
-from pandrator.web.workspace import GenerationService
-from pandrator.web.workspace_settings import WorkspaceSettingsService
+from pandrator.web.generation.workspace import GenerationService
+from pandrator.web.ownership.job_identity import job_creation_ownership
+from pandrator.web.ownership.usage_identity import bind_usage_ownership
+from pandrator.web.settings.workspace_settings import WorkspaceSettingsService
 from tests import test_web_voiceover_repair as repair_fixtures
 
 

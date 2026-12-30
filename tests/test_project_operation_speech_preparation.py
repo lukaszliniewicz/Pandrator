@@ -11,12 +11,12 @@ from unittest.mock import patch
 import pytest
 from sqlalchemy import select
 
-from pandrator.web import models as m
 from pandrator.web.accounts.execution_actor import (
     actor_from_principal,
     current_execution_actor,
     execution_actor_scope,
 )
+from pandrator.web.db import models as m
 from tests.test_translation_project_operations import case as case  # noqa: F401
 from tests.test_translation_project_operations import (
     execute,

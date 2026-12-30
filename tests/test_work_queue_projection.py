@@ -17,15 +17,9 @@ import pytest
 import requests
 
 from pandrator.logic import tts_handler
-from pandrator.web.credentials import SecretRedactor
-from pandrator.web.database import Database
-from pandrator.web.generation_estimates import block_count, plan_time_estimate
-from pandrator.web.generation_progress import (
-    RetryTracker,
-    open_job_progress_state,
-)
-from pandrator.web.jobs import JobQueue, Worker
-from pandrator.web.models import (
+from pandrator.web.credentials.credentials import SecretRedactor
+from pandrator.web.db.database import Database
+from pandrator.web.db.models import (
     AudioTake,
     GenerationPlan,
     GenerationPlanRevision,
@@ -35,14 +29,20 @@ from pandrator.web.models import (
     JobEvent,
     utcnow,
 )
-from pandrator.web.sessions import SessionService
-from pandrator.web.settings_identity import settings_workspace_id
-from pandrator.web.tts_providers import (
+from pandrator.web.generation.generation_estimates import block_count, plan_time_estimate
+from pandrator.web.jobs.generation_progress import (
+    RetryTracker,
+    open_job_progress_state,
+)
+from pandrator.web.jobs.jobs import JobQueue, Worker
+from pandrator.web.jobs.work import WorkService
+from pandrator.web.ownership.settings_identity import settings_workspace_id
+from pandrator.web.providers.tts_providers import (
     TtsBatchItem,
     TtsProviderRegistry,
 )
-from pandrator.web.work import WorkService
-from pandrator.web.workflow_plans import WorkflowExecutionPlanService
+from pandrator.web.sessions.sessions import SessionService
+from pandrator.web.workflow.workflow_plans import WorkflowExecutionPlanService
 from pandrator_mcp.schemas.work import GetWorkInput, ListWorkInput
 from pandrator_mcp.tools import work as work_tools
 from tests.web_test_support import prepare_web_test_data_root
@@ -312,7 +312,7 @@ def test_retry_detail_is_written_when_its_progress_value_does_not_move(case):
 def test_a_late_progress_value_keeps_the_detail_of_the_value_shown(case, monkeypatch):
     # Only this handler drives heartbeats.
     monkeypatch.setattr(
-        "pandrator.web.jobs.threading.Thread",
+        "pandrator.web.jobs.jobs.threading.Thread",
         lambda *_args, **_kwargs: SimpleNamespace(start=lambda: None),
     )
     seen: list[tuple[float, str | None]] = []
@@ -351,7 +351,7 @@ def test_a_late_progress_value_keeps_the_detail_of_the_value_shown(case, monkeyp
 def test_an_expired_retry_detail_is_cleared_with_its_structured_state(case, monkeypatch):
     # Only this handler drives heartbeats, so the expiry below is unambiguous.
     monkeypatch.setattr(
-        "pandrator.web.jobs.threading.Thread",
+        "pandrator.web.jobs.jobs.threading.Thread",
         lambda *_args, **_kwargs: SimpleNamespace(start=lambda: None),
     )
     seen: list[Any] = []
@@ -392,7 +392,7 @@ def test_an_expired_retry_detail_is_cleared_with_its_structured_state(case, monk
 
 def test_a_busy_heartbeat_keeps_the_pending_progress_state(case, monkeypatch):
     monkeypatch.setattr(
-        "pandrator.web.jobs.threading.Thread",
+        "pandrator.web.jobs.jobs.threading.Thread",
         lambda *_args, **_kwargs: SimpleNamespace(start=lambda: None),
     )
     original = case.jobs.heartbeat
@@ -438,7 +438,7 @@ def test_a_second_heartbeat_waits_for_the_first_to_acknowledge(case, monkeypatch
     # otherwise add a heartbeat of its own.
     real_thread = threading.Thread
     monkeypatch.setattr(
-        "pandrator.web.jobs.threading.Thread",
+        "pandrator.web.jobs.jobs.threading.Thread",
         lambda *_args, **_kwargs: SimpleNamespace(start=lambda: None),
     )
     original = case.jobs.heartbeat
@@ -713,7 +713,7 @@ def test_a_reclaimed_job_estimates_from_its_current_attempt(case):
 def test_plan_pace_measures_parallel_waves_not_single_gaps():
     from datetime import UTC, datetime
 
-    from pandrator.web.generation_estimates import _seconds_per_block
+    from pandrator.web.generation.generation_estimates import _seconds_per_block
 
     start = datetime(2026, 11, 17, 14, 0, tzinfo=UTC)
     # Three requests at a time: each wave commits three takes within 20 ms,

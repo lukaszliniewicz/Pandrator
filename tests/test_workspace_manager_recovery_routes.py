@@ -10,7 +10,7 @@ from sqlalchemy import func, select
 from werkzeug.test import TestResponse
 
 from pandrator.web.accounts.models import WorkspaceMembership
-from pandrator.web.models import AuditEvent
+from pandrator.web.db.models import AuditEvent
 from tests.test_account_authentication_integration import AuthCase
 from tests.test_account_authentication_integration import case as case  # noqa: F401
 from tests.test_collaboration_authentication import enable, new_account

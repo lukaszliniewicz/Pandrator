@@ -8,7 +8,7 @@ import pytest
 import requests
 
 from pandrator.logic import tts_handler
-from pandrator.web.tts_providers import LegacyTtsAdapter, TtsProviderRegistry
+from pandrator.web.providers.tts_providers import LegacyTtsAdapter, TtsProviderRegistry
 
 BASE_URL = "http://provider.invalid/v1"
 HOST_KEY_SENTINEL = "host-environment-sentinel"

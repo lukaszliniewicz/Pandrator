@@ -12,22 +12,22 @@ from sqlalchemy import select
 
 from pandrator.logic.speech_markup import parse_speech_markup
 from pandrator.logic.speech_performance import compile_performance
-from pandrator.web import models as m
-from pandrator.web import plan_blocks
-from pandrator.web.generation_audio_identity import AudioIdentityContext
-from pandrator.web.generation_cast_runtime import combine_source_markup
-from pandrator.web.generation_controls import (
+from pandrator.web.cast import plan_blocks
+from pandrator.web.cast.generation_cast_runtime import combine_source_markup
+from pandrator.web.cast.generation_controls import (
     get_generation_controls,
     save_generation_controls,
 )
+from pandrator.web.db import models as m
+from pandrator.web.plans.generation_audio_identity import AudioIdentityContext
 from pandrator.web.projects.identity import session_project
-from pandrator.web.tts_providers import TtsBatchResult, TtsCapabilities
+from pandrator.web.providers.tts_providers import TtsBatchResult, TtsCapabilities
 from tests.test_performance_plans import adopt, create, get
 from tests.test_performance_plans import case as case
 
 
 def test_cast_design_description_keeps_general_delivery_direction(monkeypatch):
-    from pandrator.web import generation_cast_runtime as runtime
+    from pandrator.web.cast import generation_cast_runtime as runtime
 
     monkeypatch.setattr(
         runtime,
@@ -49,7 +49,7 @@ def test_cast_design_description_keeps_general_delivery_direction(monkeypatch):
 
 
 def test_cast_voice_replaces_legacy_provider_id_and_narrator_reference():
-    from pandrator.web import generation_cast_runtime as runtime
+    from pandrator.web.cast import generation_cast_runtime as runtime
 
     binding = {"voice": "character-provider-id"}
     settings = {
@@ -73,7 +73,7 @@ def test_cast_voice_replaces_legacy_provider_id_and_narrator_reference():
 
 
 def test_strict_single_voice_skips_inactive_binding_and_alternate_voice():
-    from pandrator.web.generation_cast_runtime import apply_segment_voice
+    from pandrator.web.cast.generation_cast_runtime import apply_segment_voice
 
     base_tts = {
         "voice_mode_version": 1,
@@ -117,7 +117,7 @@ def test_strict_single_voice_skips_inactive_binding_and_alternate_voice():
 
 
 def test_legacy_and_multivoice_segment_bindings_keep_existing_precedence():
-    from pandrator.web.generation_cast_runtime import (
+    from pandrator.web.cast.generation_cast_runtime import (
         _binding_key,
         apply_segment_voice,
     )
@@ -156,7 +156,7 @@ def test_legacy_and_multivoice_segment_bindings_keep_existing_precedence():
 def test_strict_single_voice_restores_complete_session_identity(
     session_identity_present, selected_tts
 ):
-    from pandrator.web.generation_cast_runtime import apply_segment_voice
+    from pandrator.web.cast.generation_cast_runtime import apply_segment_voice
 
     identity_keys = (
         "voice",
@@ -217,7 +217,7 @@ def test_strict_single_voice_restores_complete_session_identity(
 
 def test_strict_single_alternate_start_freezes_without_resolving_inactive_cast(case):
     """Starting an alternate take does not resolve a stored strict-mode cast."""
-    from pandrator.web.generation_rendering import is_strict_single_voice
+    from pandrator.web.cast.generation_rendering import is_strict_single_voice
 
     sid = case["segment_ids"][0]
     with case["services"]["database"].session() as session:
@@ -362,7 +362,7 @@ def test_legacy_and_multivoice_alternate_start_keeps_alternate_voice(
     "model", ["qwen3_tts_1_7b_customvoice_q8_0", "qwen3_tts_1_7b_voicedesign_q8_0"]
 )
 def test_prebuilt_and_design_models_reject_cloned_cast(model):
-    from pandrator.web.generation_cast_runtime import resolve_binding
+    from pandrator.web.cast.generation_cast_runtime import resolve_binding
 
     with pytest.raises(ValueError, match="cloned cast"):
         resolve_binding(
@@ -371,7 +371,7 @@ def test_prebuilt_and_design_models_reject_cloned_cast(model):
 
 
 def test_customvoice_requires_a_native_speaker():
-    from pandrator.web.generation_cast_runtime import resolve_binding
+    from pandrator.web.cast.generation_cast_runtime import resolve_binding
 
     settings = {"service": "audio_cpp", "model": "qwen3_tts_1_7b_customvoice_q8_0"}
     with pytest.raises(ValueError, match="built-in speaker"):
@@ -492,7 +492,7 @@ def overrides(**extra):
 
 @pytest.mark.parametrize("batch_size", [1, 4])
 def test_strict_single_stored_voice_matches_requests_preview_and_identity(case, batch_size):
-    from pandrator.web.speech_plan_preview import preview_speech_segment
+    from pandrator.web.plans.speech_plan_preview import preview_speech_segment
 
     services = case["services"]
     database = services["database"]
@@ -669,11 +669,11 @@ def test_managed_block_voices_reach_provider_and_invalidate_narrator_takes(
 
 
 def test_block_binding_overrides_cast_markup_and_is_frozen(case):
-    from pandrator.web.generation_cast_runtime import (
+    from pandrator.web.cast.generation_cast_runtime import (
         freeze_cast_snapshot,
         segment_render_parts,
     )
-    from pandrator.web.generation_rendering import build_render_parts
+    from pandrator.web.cast.generation_rendering import build_render_parts
 
     settings = overrides(performance_enabled=False)["tts"]
     with case["services"]["database"].session() as session:
@@ -729,7 +729,7 @@ def test_missing_managed_block_voice_blocks_generation(case):
 def test_generation_snapshot_compilation_does_not_hold_sqlite_writer(case):
     import sqlite3
 
-    from pandrator.web import generation_audio_identity, speech_plan_workspace
+    from pandrator.web.plans import generation_audio_identity, speech_plan_workspace
 
     services = case["services"]
     checked = []
@@ -767,7 +767,7 @@ def test_generation_snapshot_compilation_does_not_hold_sqlite_writer(case):
 
 @pytest.mark.parametrize("change", ["text", "cast", "voice"])
 def test_generation_commit_rejects_changed_prepared_inputs(case, change):
-    from pandrator.web.settings_policy import RevisionConflict
+    from pandrator.web.settings.settings_policy import RevisionConflict
 
     services = case["services"]
     with services["database"].session() as session:
@@ -812,7 +812,7 @@ def test_generation_commit_rejects_changed_prepared_inputs(case, change):
 
 
 def test_repeated_cast_binding_is_resolved_once(case):
-    from pandrator.web import generation_cast_runtime as runtime
+    from pandrator.web.cast import generation_cast_runtime as runtime
 
     with case["services"]["database"].session() as session:
         save_generation_controls(
@@ -826,7 +826,7 @@ def test_repeated_cast_binding_is_resolved_once(case):
 
 def test_distinct_cast_bindings_share_one_catalogue_build(case):
     from pandrator.logic import tts_service_catalogue
-    from pandrator.web import generation_cast_runtime as runtime
+    from pandrator.web.cast import generation_cast_runtime as runtime
 
     with case["services"]["database"].session() as session:
         plan_blocks.block_by_id(session, case["segment_ids"][0]).voice = "Kore"
@@ -842,7 +842,7 @@ def test_distinct_cast_bindings_share_one_catalogue_build(case):
 
 
 def test_generation_commit_rejects_source_run_swap_with_identical_settings(case):
-    from pandrator.web.settings_policy import RevisionConflict
+    from pandrator.web.settings.settings_policy import RevisionConflict
 
     services = case["services"]
     snapshot = overrides(performance_enabled=False)
@@ -1341,11 +1341,11 @@ def test_configured_annotation_only_skips_word_rewriting_and_retains_srt_markup(
     with (
         patch.object(handlers, "_with_database_llm_settings", return_value=settings),
         patch(
-            "pandrator.web.tts_optimization.optimize_texts",
+            "pandrator.web.providers.tts_optimization.optimize_texts",
             side_effect=AssertionError("No rewriting during annotation-only"),
         ),
         patch(
-            "pandrator.web.speech_structure_analysis.chat_completion_with_metadata",
+            "pandrator.web.plans.speech_structure_analysis.chat_completion_with_metadata",
             return_value=ChatCompletionResult(
                 content=json.dumps({"items": [{"unit_id": 1, "speech_xml": xml}]})
             ),
@@ -1398,7 +1398,7 @@ def _remap_twice(xml: str, segment_id: str, text: str, characters: list[dict]) -
 
 
 def test_remap_markup_matches_the_two_parse_round_trip():
-    from pandrator.web.generation_cast_runtime import remap_markup
+    from pandrator.web.cast.generation_cast_runtime import remap_markup
     from tests.test_speech_markup import (
         REMAP_CHARACTERS,
         REMAP_DOCUMENTS,
@@ -1419,7 +1419,7 @@ def test_remap_markup_matches_the_two_parse_round_trip():
 
 
 def test_a_carriage_return_now_remaps_where_the_round_trip_lost_it():
-    from pandrator.web.generation_cast_runtime import remap_markup
+    from pandrator.web.cast.generation_cast_runtime import remap_markup
 
     xml = '<segment id="a">one&#13;two</segment>'
     text = "one\rtwo"
@@ -1429,8 +1429,8 @@ def test_a_carriage_return_now_remaps_where_the_round_trip_lost_it():
 
 
 def test_the_remap_memo_reuses_a_parse_for_the_same_inputs(monkeypatch):
-    from pandrator.web import generation_cast_runtime, generation_rendering
-    from pandrator.web.generation_cast_runtime import remapped_markup
+    from pandrator.web.cast import generation_cast_runtime, generation_rendering
+    from pandrator.web.cast.generation_cast_runtime import remapped_markup
     from tests.test_speech_markup import REMAP_CHARACTERS
 
     parses: list[str] = []
@@ -1481,7 +1481,7 @@ def test_the_remap_memo_reuses_a_parse_for_the_same_inputs(monkeypatch):
             )
     assert parses == ["a", "a", "b", "b", "b"]
     # A render planning that receives the canonical XML finds the same record.
-    from pandrator.web.generation_rendering import build_render_parts
+    from pandrator.web.cast.generation_rendering import build_render_parts
 
     build_render_parts(
         text,
@@ -1497,10 +1497,10 @@ def test_the_remap_memo_reuses_a_parse_for_the_same_inputs(monkeypatch):
 
 def test_a_stored_scope_says_a_block_was_not_frozen_rather_than_changed(case):
     """A block a run's scope leaves out is absent from its snapshot, not changed."""
-    from pandrator.web.frozen_scope import OUTSIDE_FROZEN_SCOPE
-    from pandrator.web.generation_cast_runtime import segment_render_parts
-    from pandrator.web.generation_performance_snapshot import performance_runtime_settings
-    from pandrator.web.performance_plans import (
+    from pandrator.web.cast.generation_cast_runtime import segment_render_parts
+    from pandrator.web.db.frozen_scope import OUTSIDE_FROZEN_SCOPE
+    from pandrator.web.plans.generation_performance_snapshot import performance_runtime_settings
+    from pandrator.web.plans.performance_plans import (
         performance_for_segment,
         speech_markup_for_segment,
     )

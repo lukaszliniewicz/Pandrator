@@ -16,8 +16,8 @@ from pandrator.runtime.windows_paths import (
     warn_if_data_root_too_long,
 )
 from pandrator.web import cli
-from pandrator.web.database import Database
-from pandrator.web.jobs import JobQueue, Worker
+from pandrator.web.db.database import Database
+from pandrator.web.jobs.jobs import JobQueue, Worker
 from tests import web_test_support
 
 ROOT_OK = "C:\\" + "r" * (LONGEST_DATA_ROOT - 3)
@@ -297,7 +297,7 @@ def test_worker_without_data_root_keeps_message(job_runtime, monkeypatch) -> Non
 
 
 def test_worker_survives_a_failing_explainer(job_runtime, monkeypatch) -> None:
-    import pandrator.web.jobs as jobs_module
+    import pandrator.web.jobs.jobs as jobs_module
 
     _, queue = job_runtime
     _limited(monkeypatch)
@@ -314,7 +314,7 @@ def test_worker_survives_a_failing_explainer(job_runtime, monkeypatch) -> None:
 
 
 def test_delivery_lane_passes_data_root(tmp_path: Path, monkeypatch) -> None:
-    from pandrator.web.job_handler_domains import DELIVERY_LANE_JOB_KINDS
+    from pandrator.web.workflow.job_handler_domains import DELIVERY_LANE_JOB_KINDS
 
     paths = web_test_support.prepare_web_test_data_root(tmp_path)
     kind = sorted(DELIVERY_LANE_JOB_KINDS)[0]

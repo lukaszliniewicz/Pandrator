@@ -3,15 +3,15 @@ from unittest.mock import Mock
 import pytest
 
 from pandrator.logic.tts_provider_profiles import AUDIO_CPP_MODEL_CATALOG
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.accounts.identity import initial_personal_workspace
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.credentials import ResolvedCredential
-from pandrator.web.models import WorkspaceSetting
-from pandrator.web.tts_catalogue_projection import _project_compact_service
-from pandrator.web.tts_catalogue_service import TtsCatalogueService
-from pandrator.web.tts_provider_contracts import TtsHealth, TtsProviderError
-from pandrator.web.voice_catalog import catalog_entries
+from pandrator.web.credentials.credentials import ResolvedCredential
+from pandrator.web.db.models import WorkspaceSetting
+from pandrator.web.providers.tts_catalogue_projection import _project_compact_service
+from pandrator.web.providers.tts_catalogue_service import TtsCatalogueService
+from pandrator.web.providers.tts_provider_contracts import TtsHealth, TtsProviderError
+from pandrator.web.voices.voice_catalog import catalog_entries
 from tests.web_test_support import prepare_web_test_data_root
 
 
@@ -65,7 +65,7 @@ def test_health_refresh_is_reused_without_probe_until_expiry(catalogue_case, mon
     catalogue, services = catalogue_case
     _configure_audio_cpp(services)
     clock = [100.0]
-    monkeypatch.setattr("pandrator.web.tts_catalogue_service.monotonic", lambda: clock[0])
+    monkeypatch.setattr("pandrator.web.providers.tts_catalogue_service.monotonic", lambda: clock[0])
     health = Mock(return_value=TtsHealth(True, True))
     monkeypatch.setattr(catalogue.providers, "health", health)
     monkeypatch.setattr(
@@ -408,12 +408,12 @@ def test_credential_origin_uses_resolver_metadata_only(catalogue_case, source, c
 
 
 def test_commercial_health_does_not_open_a_socket(monkeypatch):
-    from pandrator.web.tts_providers import LegacyTtsAdapter
+    from pandrator.web.providers.tts_providers import LegacyTtsAdapter
 
     def forbidden(*_args, **_kwargs):
         raise AssertionError("commercial health must not probe a socket")
 
-    monkeypatch.setattr("pandrator.web.tts_providers.socket.create_connection", forbidden)
+    monkeypatch.setattr("pandrator.web.providers.tts_providers.socket.create_connection", forbidden)
     adapter = LegacyTtsAdapter("elevenlabs")
     health = adapter.health(
         {

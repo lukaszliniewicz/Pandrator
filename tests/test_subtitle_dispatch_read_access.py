@@ -8,8 +8,8 @@ from pandrator.web.access.contracts import AccessDenied
 from pandrator.web.access.session_policy import SessionNotFound
 from pandrator.web.accounts.execution_actor import execution_actor_scope
 from pandrator.web.accounts.resource_grant_models import ApiTokenProjectGrant
-from pandrator.web.dispatch_preview import get_dispatch_preview
-from pandrator.web.models import ApiToken, DispatchBatch, DispatchRun, utcnow
+from pandrator.web.db.models import ApiToken, DispatchBatch, DispatchRun, utcnow
+from pandrator.web.dispatch.dispatch_preview import get_dispatch_preview
 from pandrator.web.projects.models import ProjectMembership
 from tests.test_job_access_routes import case as case
 from tests.test_job_access_routes import credential

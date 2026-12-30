@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 import pytest
 
-from pandrator.web import audio_assembly as a
+from pandrator.logic.media import audio_assembly as a
 
 
 def _wav(path, rate=48000, channels=1):

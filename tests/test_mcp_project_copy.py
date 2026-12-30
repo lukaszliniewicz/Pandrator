@@ -406,7 +406,7 @@ def test_preview_and_copy_forward_the_same_strict_destination_choices() -> None:
     ],
 )
 def test_destination_choice_schema_matches_http_and_rejects_before_transport(field, value) -> None:
-    from pandrator.web.project_copy_schemas import ProjectCopyPreviewRequest
+    from pandrator.web.project_copy.project_copy_schemas import ProjectCopyPreviewRequest
 
     client = Recorder()
     arguments = {

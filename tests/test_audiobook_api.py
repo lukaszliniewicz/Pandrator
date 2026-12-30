@@ -8,14 +8,14 @@ import pytest
 from flask import Flask
 from pydantic import ValidationError
 
-from pandrator.web import audiobook_routes
-from pandrator.web.audiobook_openapi import AUDIOBOOK_SCHEMAS, audiobook_paths
-from pandrator.web.audiobook_routes import register_audiobook_routes
-from pandrator.web.audiobook_schemas import (
+from pandrator.web.generation import audiobook_routes
+from pandrator.web.generation.audiobook_openapi import AUDIOBOOK_SCHEMAS, audiobook_paths
+from pandrator.web.generation.audiobook_routes import register_audiobook_routes
+from pandrator.web.generation.audiobook_schemas import (
     AudiobookSetupConfigureRequest,
     SpeechPlanPreviewRequest,
 )
-from pandrator.web.idempotency import IdempotencyConflict
+from pandrator.web.http.idempotency import IdempotencyConflict
 
 REVISION = "a" * 64
 

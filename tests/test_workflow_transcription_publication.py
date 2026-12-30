@@ -13,10 +13,10 @@ from sqlalchemy import inspect, select
 
 from pandrator.logic.cancellable_process import ProcessCancelled
 from pandrator.logic.dubbing.transcript_normalization import normalize_transcript
-from pandrator.web.artifact_selection import selected_artifacts
-from pandrator.web.artifacts import ArtifactService
-from pandrator.web.database import Database
-from pandrator.web.models import (
+from pandrator.web.artifacts.artifact_selection import selected_artifacts
+from pandrator.web.artifacts.artifacts import ArtifactService
+from pandrator.web.db.database import Database
+from pandrator.web.db.models import (
     Artifact,
     ArtifactEdge,
     Document,
@@ -27,8 +27,8 @@ from pandrator.web.models import (
     SourceAsset,
     TimedWord,
 )
-from pandrator.web.sessions import SessionService
-from pandrator.web.workflow_handlers import WorkflowHandlers
+from pandrator.web.sessions.sessions import SessionService
+from pandrator.web.workflow.workflow_handlers import WorkflowHandlers
 from tests.web_test_support import prepare_web_test_data_root
 
 
@@ -321,7 +321,9 @@ def test_caption_asr_success_retains_native_revision_receipt(case):
 
 
 def test_caption_asr_facade_recaptures_ports_and_forwards_identity(case):
-    from pandrator.web.workflow_caption_alignment import transcribe_media_edit_with_caption
+    from pandrator.web.transcription.workflow_caption_alignment import (
+        transcribe_media_edit_with_caption,
+    )
 
     arguments = {
         "session_id": case.session.id,
@@ -336,14 +338,16 @@ def test_caption_asr_facade_recaptures_ports_and_forwards_identity(case):
         token_counter = Mock(return_value=2)
         with (
             patch(
-                "pandrator.web.workflow_handlers._transcribe_media_edit_with_caption_impl",
+                "pandrator.web.workflow.workflow_handlers._transcribe_media_edit_with_caption_impl",
                 autospec=True,
                 return_value={"fixture": True},
             ) as owner,
             patch.object(case.handlers, "_operation_dir") as operation_dir,
             patch.object(case.handlers, "_store_srt_document") as store_document,
             patch.object(case.handlers, "_store_timed_words") as store_words,
-            patch("pandrator.web.workflow_handlers._media_edit_token_count", token_counter),
+            patch(
+                "pandrator.web.workflow.workflow_handlers._media_edit_token_count", token_counter
+            ),
         ):
             supplied = dict(arguments)
             if cancel_event is not None:

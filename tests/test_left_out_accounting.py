@@ -28,11 +28,11 @@ from pandrator.logic.source_cleaning.left_out import (
     reason_code,
 )
 from pandrator.logic.source_cleaning.models import PhaseResult, PipelineResult
-from pandrator.web.artifacts import ArtifactService
-from pandrator.web.database import Database
-from pandrator.web.models import Artifact
-from pandrator.web.sessions import SessionService
-from pandrator.web.workflow_handlers import WorkflowHandlers
+from pandrator.web.artifacts.artifacts import ArtifactService
+from pandrator.web.db.database import Database
+from pandrator.web.db.models import Artifact
+from pandrator.web.sessions.sessions import SessionService
+from pandrator.web.workflow.workflow_handlers import WorkflowHandlers
 from tests.left_out_assertions import (
     assert_before_matches_cleaned_text,
     assert_words_accounted_for,
@@ -499,7 +499,7 @@ def test_full_model_trace_stays_out_of_the_artifact_and_job_result(tmp_path_fact
     with (
         patch("pandrator.logic.source_cleaning.run_cleaning_pipeline", side_effect=fake_pipeline),
         patch(
-            "pandrator.web.provider_settings.build_llm_settings",
+            "pandrator.web.providers.provider_settings.build_llm_settings",
             return_value=(None, "openai/test"),
         ),
     ):

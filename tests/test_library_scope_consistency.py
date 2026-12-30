@@ -15,8 +15,8 @@ from sqlalchemy.orm import Session
 from pandrator.runtime import DataPaths
 from pandrator.web.accounts.identity import initial_personal_workspace
 from pandrator.web.accounts.models import Workspace
-from pandrator.web.database import Database, sqlite_url
-from pandrator.web.models import (
+from pandrator.web.db.database import Database, sqlite_url
+from pandrator.web.db.models import (
     Artifact,
     ResearchCacheEntry,
     SoundItem,
@@ -28,8 +28,8 @@ from pandrator.web.models import (
     VoiceSample,
 )
 from pandrator.web.projects.models import Project
-from pandrator.web.settings_policy import RevisionConflict
-from pandrator.web.sound_library_commands import save_in_session
+from pandrator.web.settings.settings_policy import RevisionConflict
+from pandrator.web.sounds.sound_library_commands import save_in_session
 from tests.legacy_schema_support import insert_job
 
 MIGRATIONS = Path(__file__).parents[1] / "pandrator" / "web" / "migrations"

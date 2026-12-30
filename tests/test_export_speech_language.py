@@ -18,8 +18,8 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from pandrator.logic.ffprobe_answer import read_ffprobe_json
-from pandrator.web.export_subtitles import speech_track_language
-from pandrator.web.models import SessionRecord
+from pandrator.web.db.models import SessionRecord
+from pandrator.web.subtitles.export_subtitles import speech_track_language
 
 
 class SpeechTrackLanguageTests(unittest.TestCase):
@@ -88,8 +88,8 @@ class DubbedTrackTaggingTests(unittest.TestCase):
     """One tiny real export per language source, asserting the stream tag."""
 
     def setUp(self):
+        from pandrator.web.accounts.auth import BootstrapTokenStore
         from pandrator.web.api import create_app
-        from pandrator.web.auth import BootstrapTokenStore
 
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
@@ -171,7 +171,7 @@ class DubbedTrackTaggingTests(unittest.TestCase):
         )
 
     def _export(self, session_id):
-        from pandrator.web.models import Artifact
+        from pandrator.web.db.models import Artifact
 
         result = self.handlers.export(
             {

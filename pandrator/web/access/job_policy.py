@@ -16,7 +16,7 @@ from ..accounts.credential_resources import (
 )
 from ..accounts.execution_actor import UserActor
 from ..accounts.models import User, Workspace, WorkspaceMembership
-from ..models import Job, QuickTranscription, SessionRecord
+from ..db.models import Job, QuickTranscription, SessionRecord
 from ..projects.models import Project
 from .contracts import AccessContext, AccessDenied, ProjectAction
 from .not_found import NotFound

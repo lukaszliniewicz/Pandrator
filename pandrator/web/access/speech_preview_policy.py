@@ -9,8 +9,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..accounts.actor_authorization import require_actor_in_session
-from ..models import Job
-from ..speech_input_contracts import validate_speech_input_pin
+from ..cast.speech_input_contracts import validate_speech_input_pin
+from ..db.models import Job
 from .contracts import AccessContext, AccessDenied
 from .job_policy import JobAction, JobNotFound, require_job_access
 from .voice_sample_execution_policy import require_voice_sample_execution_workspace

@@ -11,19 +11,20 @@ from sqlalchemy import select
 
 from pandrator.logic.speech_markup import parse_speech_markup
 from pandrator.logic.speech_performance import compile_performance, content_hash
-from pandrator.web import models as m
-from pandrator.web import performance_entries, plan_blocks
-from pandrator.web import performance_plans as plans
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.generation_audio_identity import AudioIdentityContext
-from pandrator.web.generation_performance_snapshot import (
+from pandrator.web.cast import plan_blocks
+from pandrator.web.cast.speech_annotation_records import record_markup
+from pandrator.web.db import models as m
+from pandrator.web.plans import performance_entries
+from pandrator.web.plans import performance_plans as plans
+from pandrator.web.plans.generation_audio_identity import AudioIdentityContext
+from pandrator.web.plans.generation_performance_snapshot import (
     frozen_semantic_contexts,
     segment_performance_settings,
 )
-from pandrator.web.speech_annotation_records import record_markup
-from pandrator.web.speech_plan_preview import preview_speech_segment
-from pandrator.web.speech_plan_workspace import freeze_speech_snapshot
+from pandrator.web.plans.speech_plan_preview import preview_speech_segment
+from pandrator.web.plans.speech_plan_workspace import freeze_speech_snapshot
 from pandrator_mcp.schemas.performance import CreatePerformancePlanInput
 
 
@@ -522,7 +523,7 @@ def test_preview_pause_answers_when_the_successors_stored_markup_cannot_be_read(
     _set_plan(case, 1, {"speech_xml": "<segment id=", "pause_kind": "paragraph"})
     _set_plan(case, 2, {})
     plan = create(case)
-    from pandrator.web.speech_boundaries import freeze_current_boundaries
+    from pandrator.web.plans.speech_boundaries import freeze_current_boundaries
 
     with case["services"]["database"].session() as session:
         rows = [plan_blocks.block_by_id(session, sid) for sid in case["segment_ids"][:2]]
@@ -603,7 +604,7 @@ def test_llm_runner_checkpoints_and_resumes_without_replaying_completed_work(cas
 
     with (
         patch(
-            "pandrator.web.provider_settings.build_llm_settings",
+            "pandrator.web.providers.provider_settings.build_llm_settings",
             return_value=(SimpleNamespace(provider_configs=[]), "local/test"),
         ),
         patch(
@@ -622,7 +623,7 @@ def test_llm_runner_checkpoints_and_resumes_without_replaying_completed_work(cas
     ]
     with (
         patch(
-            "pandrator.web.provider_settings.build_llm_settings",
+            "pandrator.web.providers.provider_settings.build_llm_settings",
             return_value=(SimpleNamespace(provider_configs=[]), "local/test"),
         ),
         patch(
@@ -648,7 +649,7 @@ def test_cancelled_performance_job_ends_cancelled_through_the_queue(case):
     from types import SimpleNamespace
 
     from pandrator.logic.llm_handler import ChatCompletionResult
-    from pandrator.web.jobs import Worker
+    from pandrator.web.jobs.jobs import Worker
 
     plan = create(case, mode="llm", model_name="local/test")
     job_id = plan["job_id"]
@@ -670,7 +671,7 @@ def test_cancelled_performance_job_ends_cancelled_through_the_queue(case):
 
     with (
         patch(
-            "pandrator.web.provider_settings.build_llm_settings",
+            "pandrator.web.providers.provider_settings.build_llm_settings",
             return_value=(SimpleNamespace(provider_configs=[]), "local/test"),
         ),
         patch(
@@ -724,7 +725,7 @@ def test_failed_model_request_keeps_its_spent_usage(case):
 
     with (
         patch(
-            "pandrator.web.provider_settings.build_llm_settings",
+            "pandrator.web.providers.provider_settings.build_llm_settings",
             return_value=(SimpleNamespace(provider_configs=[]), "local/test"),
         ),
         patch(
@@ -769,8 +770,8 @@ def test_missing_performance_is_inspectable_but_generation_still_rejects_it(case
 def test_real_generation_runner_applies_frozen_performance_to_each_short_request(case, batch_size):
     from pydub import AudioSegment
 
-    from pandrator.web.pronunciations import PronunciationLibrary
-    from pandrator.web.tts_providers import TtsBatchResult, TtsCapabilities
+    from pandrator.web.providers.tts_providers import TtsBatchResult, TtsCapabilities
+    from pandrator.web.voices.pronunciations import PronunciationLibrary
 
     adopt(case, edit(case, create(case)))
     # The performance directs the words it was adopted for: a respelling waits.
@@ -910,7 +911,7 @@ def test_missing_lease_expiry_is_invalid_and_recoverable(case, action):
 def test_usage_initialization_failure_preserves_error_and_releases_lease(case, failure_batch):
     from types import SimpleNamespace
 
-    from pandrator.web.tts_optimization import OptimizationUsage
+    from pandrator.web.providers.tts_optimization import OptimizationUsage
 
     plan = create(case, mode="passive", batch_size=1)
     handlers = case["services"]["workflow_handlers"]
@@ -919,10 +920,12 @@ def test_usage_initialization_failure_preserves_error_and_releases_lease(case, f
     allocations.append(RuntimeError("Usage initialization failed"))
     with (
         patch(
-            "pandrator.web.provider_settings.build_llm_settings",
+            "pandrator.web.providers.provider_settings.build_llm_settings",
             return_value=(SimpleNamespace(provider_configs=[]), "local/test"),
         ),
-        patch("pandrator.web.tts_optimization.OptimizationUsage", side_effect=allocations),
+        patch(
+            "pandrator.web.providers.tts_optimization.OptimizationUsage", side_effect=allocations
+        ),
         patch(
             "pandrator.logic.llm_handler.chat_completion_with_metadata",
             side_effect=_llm_response,
@@ -975,7 +978,7 @@ def test_progress_failure_releases_only_its_owned_analysis_lease(case, replaceme
 
     with (
         patch(
-            "pandrator.web.provider_settings.build_llm_settings",
+            "pandrator.web.providers.provider_settings.build_llm_settings",
             return_value=(SimpleNamespace(provider_configs=[]), "local/test"),
         ),
         patch("pandrator.logic.llm_handler.chat_completion_with_metadata") as provider,
@@ -1133,7 +1136,7 @@ def test_a_stored_performance_snapshot_can_be_narrowed_after_its_pause_map(case)
     """A run of some blocks cuts the annotations it stores and names them."""
     from copy import deepcopy
 
-    from pandrator.web.generation_performance_snapshot import (
+    from pandrator.web.plans.generation_performance_snapshot import (
         freeze_generation_performance_snapshot,
     )
 
@@ -1772,7 +1775,7 @@ def test_restoring_an_unacknowledged_revision_is_not_acknowledged(case):
 
 
 def test_storing_the_choice_keeps_the_snapshot_guard(case):
-    from pandrator.web.generation_start_preparation import snapshot_guard
+    from pandrator.web.generation.generation_start_preparation import snapshot_guard
 
     adopted = _adopted(case)
     revision_id = _lost_plan_revision(case)
@@ -1858,7 +1861,7 @@ def test_performance_on_error_names_the_lineage_plan(case):
         )
     assert str(previewed.value) == named
     # And the selection inspector, whose preview reuses the plan it has read.
-    from pandrator.web.speech_selection import get_speech_selection_context
+    from pandrator.web.plans.speech_selection import get_speech_selection_context
 
     with services["database"].session() as session:
         revision = plan_blocks.block_by_id(session, segment_id).revision
@@ -2517,7 +2520,7 @@ def test_a_staged_revision_carries_the_plan(case):
 
 
 def test_frozen_block_scope_reads_each_per_block_map_and_its_intersection():
-    from pandrator.web.frozen_scope import frozen_block_scope, outside_frozen_scope
+    from pandrator.web.db.frozen_scope import frozen_block_scope, outside_frozen_scope
 
     # Neither map: the snapshot speaks for every block, as stored snapshots do.
     assert frozen_block_scope({}) is None
@@ -2566,7 +2569,7 @@ def test_frozen_block_scope_reads_each_per_block_map_and_its_intersection():
 
 
 def _characters(case, characters):
-    from pandrator.web.generation_controls import save_generation_controls
+    from pandrator.web.cast.generation_controls import save_generation_controls
 
     with case["services"]["database"].session() as session:
         return save_generation_controls(
@@ -2578,7 +2581,7 @@ def _characters(case, characters):
 
 
 def _add_characters(case, characters, *, expected_revision=0):
-    from pandrator.web.generation_controls import save_generation_controls
+    from pandrator.web.cast.generation_controls import save_generation_controls
 
     with case["services"]["database"].session() as session:
         save_generation_controls(
@@ -2608,7 +2611,7 @@ def _give_block_dialogue_markup(case, index=0, *, character="fred", by_name=None
 
 
 def _project_characters(case):
-    from pandrator.web.generation_controls import get_generation_controls
+    from pandrator.web.cast.generation_controls import get_generation_controls
 
     with case["services"]["database"].session() as session:
         controls = get_generation_controls(session, case["session_id"])
@@ -2765,7 +2768,7 @@ def _planned_book(case, *, locked_index=None, reviewed=False):
 
     Block 0 carries dialogue markup for a character, the others narration.
     """
-    from pandrator.web.generation_controls import save_generation_controls
+    from pandrator.web.cast.generation_controls import save_generation_controls
 
     with case["services"]["database"].session() as session:
         save_generation_controls(
@@ -2816,7 +2819,7 @@ def _active_plan(case):
 
 def _text_edit(case, block, text: str):
     """One plain text edit through the function the PATCH route calls."""
-    from pandrator.web.project_segment_settings import write_project_segment_settings
+    from pandrator.web.cast.project_segment_settings import write_project_segment_settings
 
     return write_project_segment_settings(
         case["services"]["database"],
@@ -2849,7 +2852,7 @@ def _fits(case, revision_id: str):
 
 def _inspector_works(case, revision_id: str, block, end: int, *, apply=True, unlock_locked=False):
     """The inspector's context, preview and apply for one block's range."""
-    from pandrator.web.speech_selection import (
+    from pandrator.web.plans.speech_selection import (
         apply_speech_selection,
         get_speech_selection_context,
         preview_speech_selection,
@@ -3015,7 +3018,7 @@ def test_an_edit_that_fits_keeps_a_locked_entry_locked(case):
 
 
 def test_a_later_edit_heals_a_plan_an_earlier_edit_left_stale(case):
-    from pandrator.web import workspace
+    from pandrator.web.generation import workspace
 
     _planned_book(case)
     revision = case["revision_id"]
@@ -3060,7 +3063,7 @@ def test_a_batch_edit_that_fits_keeps_the_plan_current(case):
 
 
 def test_a_pause_only_edit_keeps_the_plan_current_with_the_new_block_hash(case):
-    from pandrator.web.speech_plan_context import block_hashes
+    from pandrator.web.plans.speech_plan_context import block_hashes
 
     _planned_book(case)
     blocks = _active_plan(case)[1]

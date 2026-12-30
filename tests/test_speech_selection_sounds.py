@@ -8,18 +8,19 @@ import xml.etree.ElementTree as ET
 import pytest
 from sqlalchemy import select
 
-from pandrator.web import models as m
-from pandrator.web import performance_entries, plan_blocks
-from pandrator.web import speech_selection_sounds as adapter
-from pandrator.web.settings_policy import RevisionConflict
-from pandrator.web.sound_project_commands import write_version
-from pandrator.web.sound_project_models import ProjectSoundCue, ProjectSoundPlan
-from pandrator.web.speech_plan_context import plan_signature
-from pandrator.web.speech_selection_sounds import (
+from pandrator.web.cast import plan_blocks
+from pandrator.web.db import models as m
+from pandrator.web.plans import performance_entries
+from pandrator.web.plans import speech_selection_sounds as adapter
+from pandrator.web.plans.speech_plan_context import plan_signature
+from pandrator.web.plans.speech_selection_sounds import (
     apply_speech_selection,
     get_speech_selection_context,
     preview_speech_selection,
 )
+from pandrator.web.settings.settings_policy import RevisionConflict
+from pandrator.web.sounds.sound_project_commands import write_version
+from pandrator.web.sounds.sound_project_models import ProjectSoundCue, ProjectSoundPlan
 from tests.test_performance_plans import case as case  # noqa: PLC0414
 
 

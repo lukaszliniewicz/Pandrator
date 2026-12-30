@@ -377,7 +377,7 @@ def enroll_workspace_resources(session: Session, actor: UserActor, workspace_id:
 
 def remove_user_workspace_resources(session: Session, user_id: str, workspace_id: str) -> None:
     """Remove one user's current and stale grants for one workspace, in bulk."""
-    from ..models import ApiToken, AutomationClient, AutomationEnrollmentGrant
+    from ..db.models import ApiToken, AutomationClient, AutomationEnrollmentGrant
     from .auth_models import BrowserAuthSession
 
     _identifier(user_id)
@@ -416,7 +416,7 @@ def remove_user_workspace_resources(session: Session, user_id: str, workspace_id
 
 def remove_user_project_resources(session: Session, user_id: str, project_id: str) -> bool:
     """Remove all current and stale project grants owned by one user's credentials."""
-    from ..models import ApiToken, AutomationClient, AutomationEnrollmentGrant
+    from ..db.models import ApiToken, AutomationClient, AutomationEnrollmentGrant
     from .auth_models import BrowserAuthSession
 
     _identifier(user_id)

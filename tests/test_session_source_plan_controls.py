@@ -10,10 +10,10 @@ from unittest.mock import patch
 
 from sqlalchemy import func, select
 
-from pandrator.web import models as m
-from pandrator.web import plan_blocks
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
+from pandrator.web.cast import plan_blocks
+from pandrator.web.db import models as m
 
 SRT = "1\n00:00:01,000 --> 00:00:03,000\nHello, world.\n\n2\n00:00:04,000 --> 00:00:06,000\nA second complete thought.\n"
 
@@ -313,7 +313,7 @@ class SessionSourcePlanControlTests(unittest.TestCase):
             )
             segment.text = "Changed after queueing."
         with patch(
-            "pandrator.web.workflow_handlers.hydrate_tts_settings",
+            "pandrator.web.workflow.workflow_handlers.hydrate_tts_settings",
             side_effect=AssertionError("must stop before inference"),
         ):
             with self.assertRaisesRegex(ValueError, "changed after generation was queued"):
@@ -371,7 +371,7 @@ class SessionSourcePlanControlTests(unittest.TestCase):
             )
 
     def test_replacement_timing_requires_explicit_confirmation(self):
-        from pandrator.web.source_management import require_recording_timing_review
+        from pandrator.web.sources.source_management import require_recording_timing_review
 
         first = self.upload(self.wav_data(100), "first.wav")
         second = self.upload(self.wav_data(200), "second.wav")
@@ -468,7 +468,7 @@ class SessionSourcePlanControlTests(unittest.TestCase):
         import zipfile
         from pathlib import Path
 
-        from pandrator.web.bundles import SessionBundleService
+        from pandrator.web.sessions.bundles import SessionBundleService
 
         replacement = self.upload(SRT.replace("Hello", "Goodbye").encode(), "replacement.srt")
         self.assertEqual(self.change(replacement["source_asset_id"]).status_code, 200)

@@ -11,9 +11,9 @@ import pytest
 import requests
 from sqlalchemy import select
 
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.models import ApiIdempotency, utcnow
+from pandrator.web.db.models import ApiIdempotency, utcnow
 from pandrator_mcp.clients.application import ApplicationClient
 from pandrator_mcp.credentials import CredentialResolver
 from pandrator_mcp.errors import PandratorMcpError

@@ -9,15 +9,15 @@ from dataclasses import replace
 import pytest
 from sqlalchemy import event, select
 
-from pandrator.web import models as m
-from pandrator.web.export_inputs import resolve_export_inputs, select_media_export
-from pandrator.web.media_edit import MediaEditService
-from pandrator.web.model_base import new_id
-from pandrator.web.projects import copy_snapshot as capture_module
+from pandrator.web.db import models as m
+from pandrator.web.db.model_base import new_id
+from pandrator.web.exports.export_inputs import resolve_export_inputs, select_media_export
+from pandrator.web.jobs.workflow_output_context import OutputWorkflowContext
+from pandrator.web.media_edit.media_edit import MediaEditService
+from pandrator.web.project_copy import copy_snapshot as capture_module
+from pandrator.web.project_copy.copy_media import REVISION_FIELDS, remap_revision, revision_hash
+from pandrator.web.project_copy.copy_publication import copy_identity
 from pandrator.web.projects.copy_contracts import COPY_STATE_VERSION, ProjectCopyError
-from pandrator.web.projects.copy_media import REVISION_FIELDS, remap_revision, revision_hash
-from pandrator.web.projects.copy_publication import copy_identity
-from pandrator.web.workflow_output_context import OutputWorkflowContext
 from tests.project_copy_test_support import (
     capture_with_connections,
     snapshot_destination_connections,
@@ -666,7 +666,7 @@ def test_materialized_render_and_branch_checkpoint_keep_paired_media_history(pub
         assert revision_hash(
             {key: getattr(copied_revision, key) for key in REVISION_FIELDS}
         ) == MediaEditService._content_hash(MediaEditService._revision_snapshot(copied_revision))
-        from pandrator.web.workflow_inputs import _matches_active_media_edit_revision
+        from pandrator.web.jobs.workflow_inputs import _matches_active_media_edit_revision
 
         assert _matches_active_media_edit_revision(media_artifact, copied_revision)
         assert _matches_active_media_edit_revision(subtitle_artifact, copied_revision)

@@ -13,7 +13,7 @@ from sqlalchemy import event, text
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
-from pandrator.web.database import Database, is_sqlite_busy
+from pandrator.web.db.database import Database, is_sqlite_busy
 
 
 def _error(code: int) -> OperationalError:

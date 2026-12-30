@@ -10,9 +10,9 @@ import pytest
 from flask.wrappers import Request
 from sqlalchemy import delete, func, select
 
-from pandrator.web import models as m
-from pandrator.web import source_management
 from pandrator.web.accounts.resource_grant_models import ApiTokenWorkspaceGrant
+from pandrator.web.db import models as m
+from pandrator.web.sources import source_management
 from tests.test_account_authentication_integration import case as case  # noqa: F401
 from tests.test_evidence_access_routes import body, headers
 from tests.test_provider_workspace_access import no_network as no_network  # noqa: F401
@@ -61,7 +61,7 @@ def test_source_and_plan_mutations_reject_before_json_or_cleanup(library, monkey
 
     cleanup = Mock(side_effect=AssertionError("A denied manual cleanup reached files"))
     monkeypatch.setattr(Request, "get_json", forbidden)
-    monkeypatch.setattr("pandrator.web.session_flow_routes.cleanup_reset_files", cleanup)
+    monkeypatch.setattr("pandrator.web.workflow.session_flow_routes.cleanup_reset_files", cleanup)
     for suffix in (
         "sources/change-preview",
         "sources/change",
@@ -261,11 +261,11 @@ def test_llm_plan_receipt_rechecks_run_after_model_resolution(library, monkeypat
     client, url = f.case.app.test_client(), root + "/generation-plan/prepare"
     request_headers = headers(bearer, "speech-plan-current-run")
     monkeypatch.setattr(
-        "pandrator.web.speech_plan_preparation.resolve_speech_model",
+        "pandrator.web.plans.speech_plan_preparation.resolve_speech_model",
         lambda *_a, **_kw: "synthetic/model",
     )
     monkeypatch.setattr(
-        "pandrator.web.speech_plan_preparation.speech_preparation_resource_keys",
+        "pandrator.web.plans.speech_plan_preparation.speech_preparation_resource_keys",
         lambda *_a, **_kw: [f"session:{sid}", "service:llm"],
     )
     accepted = body(client.post(url, json=values, headers=request_headers))
@@ -277,7 +277,7 @@ def test_llm_plan_receipt_rechecks_run_after_model_resolution(library, monkeypat
         return "synthetic/model"
 
     monkeypatch.setattr(
-        "pandrator.web.speech_plan_preparation.resolve_speech_model", resolve_then_reduce
+        "pandrator.web.plans.speech_plan_preparation.resolve_speech_model", resolve_then_reduce
     )
     response = client.post(url, json=values, headers=request_headers)
     assert response.status_code == 403, response.get_json()

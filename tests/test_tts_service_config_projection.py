@@ -9,9 +9,9 @@ from pandrator.logic import speech_performance, tts_handler
 from pandrator.logic import tts_service_catalogue as catalogue
 from pandrator.logic.speech_performance import compile_performance, resolve_capabilities
 from pandrator.logic.tts_language_preflight import resolve_tts_language_support
-from pandrator.web.generation_audio_identity import _material_settings
-from pandrator.web.settings_policy import adapt_runtime_settings
-from pandrator.web.tts_catalogue_projection import _slim_model_catalog
+from pandrator.web.plans.generation_audio_identity import _material_settings
+from pandrator.web.providers.tts_catalogue_projection import _slim_model_catalog
+from pandrator.web.settings.settings_policy import adapt_runtime_settings
 
 
 def native_settings(

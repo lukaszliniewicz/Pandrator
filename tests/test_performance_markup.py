@@ -4,16 +4,16 @@ import pytest
 from pydantic import ValidationError
 
 from pandrator.logic.speech_markup import plain_speech_markup
-from pandrator.web import performance_plans as plans
-from pandrator.web import plan_blocks
-from pandrator.web.performance_schemas import (
-    PerformanceItem,
-    PerformancePreviewRequest,
-)
-from pandrator.web.speech_annotation_records import (
+from pandrator.web.cast import plan_blocks
+from pandrator.web.cast.speech_annotation_records import (
     normalized_record,
     record_annotation,
     record_markup,
+)
+from pandrator.web.plans import performance_plans as plans
+from pandrator.web.plans.performance_schemas import (
+    PerformanceItem,
+    PerformancePreviewRequest,
 )
 from pandrator_mcp.schemas.performance import (
     GetPerformancePlanInput,

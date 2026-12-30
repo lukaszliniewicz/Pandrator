@@ -6,17 +6,17 @@ import pytest
 from sqlalchemy import event, select
 from sqlalchemy.orm import Session
 
-from pandrator.web import models as m
-from pandrator.web import plan_blocks
 from pandrator.web.accounts.execution_actor import execution_actor_scope
-from pandrator.web.generation_audio_identity import AudioIdentityContext
-from pandrator.web.project_speech_reference_capture import (
+from pandrator.web.cast import plan_blocks
+from pandrator.web.cast.project_speech_reference_capture import (
     capture_project_speech_reference,
     prepare_project_speech_reference,
     publish_project_speech_reference,
 )
+from pandrator.web.cast.speech_input_contracts import SpeechInputError, SpeechInputOwner
+from pandrator.web.db import models as m
+from pandrator.web.plans.generation_audio_identity import AudioIdentityContext
 from pandrator.web.projects.identity import create_session_project
-from pandrator.web.speech_input_contracts import SpeechInputError, SpeechInputOwner
 from tests.test_evidence_access_routes import body, headers
 from tests.test_project_tts_retention import case as case  # noqa: F401
 from tests.test_project_tts_retention import design as design  # noqa: F401

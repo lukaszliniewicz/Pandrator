@@ -8,7 +8,7 @@ import pytest
 from jsonschema import Draft202012Validator
 from mcp import Client
 
-from pandrator.web.jobs import Worker
+from pandrator.web.jobs.jobs import Worker
 from pandrator_mcp.catalog import ACTION_CATALOG
 from pandrator_mcp.clients.application import ApplicationClient
 from pandrator_mcp.context import build_runtime
@@ -436,8 +436,8 @@ def test_client_preserves_fork_revision_and_batch_idempotency():
 def test_carry_subtitle_settings_is_strict_across_api_and_mcp(value):
     from pydantic import ValidationError
 
-    from pandrator.web.multilingual_setup import MultilingualSetup
-    from pandrator.web.translation_project_routes import TranslationBranchTarget
+    from pandrator.web.languages.multilingual_setup import MultilingualSetup
+    from pandrator.web.languages.translation_project_routes import TranslationBranchTarget
     from pandrator_mcp.schemas.session_branches import TranslationBranchTargetInput
     from pandrator_mcp.schemas.sessions import MultilingualSetup as McpMultilingualSetup
 
@@ -470,7 +470,9 @@ def test_carry_subtitle_settings_is_strict_across_api_and_mcp(value):
     ],
 )
 def test_mcp_multilingual_dto_matches_backend_wire_shape(payload):
-    from pandrator.web.multilingual_setup import MultilingualSetup as BackendMultilingualSetup
+    from pandrator.web.languages.multilingual_setup import (
+        MultilingualSetup as BackendMultilingualSetup,
+    )
     from pandrator_mcp.schemas import MultilingualSetup
 
     assert MultilingualSetup is not BackendMultilingualSetup
@@ -517,7 +519,9 @@ def test_mcp_multilingual_dto_matches_backend_wire_shape(payload):
 def test_mcp_multilingual_dto_rejects_backend_invalid_inputs(payload):
     from pydantic import ValidationError
 
-    from pandrator.web.multilingual_setup import MultilingualSetup as BackendMultilingualSetup
+    from pandrator.web.languages.multilingual_setup import (
+        MultilingualSetup as BackendMultilingualSetup,
+    )
     from pandrator_mcp.schemas import MultilingualSetup
 
     for model in (MultilingualSetup, BackendMultilingualSetup):

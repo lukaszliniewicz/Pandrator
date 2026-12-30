@@ -19,12 +19,13 @@ from sqlalchemy import event, select
 from sqlalchemy.orm.attributes import flag_modified
 
 from pandrator.runtime import DataPaths
+from pandrator.web.accounts.auth import ALL_SCOPES, AuthService, Principal
 from pandrator.web.accounts.identity import initial_personal_workspace
-from pandrator.web.artifacts import ArtifactService
-from pandrator.web.auth import ALL_SCOPES, AuthService, Principal
-from pandrator.web.database import Database, upgrade_database
-from pandrator.web.job_identity import job_creation_ownership
-from pandrator.web.models import (
+from pandrator.web.artifacts.artifacts import ArtifactService
+from pandrator.web.artifacts.upload_activity import UploadBusy, upload_activity
+from pandrator.web.artifacts.uploads import ChunkUploadService
+from pandrator.web.db.database import Database, upgrade_database
+from pandrator.web.db.models import (
     ApiIdempotency,
     Artifact,
     ArtifactEdge,
@@ -58,18 +59,17 @@ from pandrator.web.models import (
     VoiceSample,
     utcnow,
 )
-from pandrator.web.project_operations import (
+from pandrator.web.languages.project_operations import (
     ProjectOperationError,
     TranslationProjectOperationService,
 )
+from pandrator.web.ownership.job_identity import job_creation_ownership
 from pandrator.web.projects.artifact_identity import resolve_artifact_ownership
-from pandrator.web.session_purge import PurgeBlocked, SessionPurgeService
-from pandrator.web.sessions import RevisionConflict, SessionService
-from pandrator.web.settings_policy import stable_hash
-from pandrator.web.source_library import SourceLibraryService
-from pandrator.web.upload_activity import UploadBusy, upload_activity
-from pandrator.web.uploads import ChunkUploadService
-from pandrator.web.workspace_settings import WorkspaceSettingsService
+from pandrator.web.sessions.session_purge import PurgeBlocked, SessionPurgeService
+from pandrator.web.sessions.sessions import RevisionConflict, SessionService
+from pandrator.web.settings.settings_policy import stable_hash
+from pandrator.web.settings.workspace_settings import WorkspaceSettingsService
+from pandrator.web.sources.source_library import SourceLibraryService
 
 
 def _project_operation(harness, *, status="running"):
@@ -1895,7 +1895,12 @@ def test_retention_cutoff_is_inclusive_and_does_not_delete_early(harness):
 
 
 def test_stopped_partial_generation_and_interrupted_agent_can_be_purged(harness):
-    from pandrator.web.models import AgentRun, GenerationPlan, GenerationPlanRevision, GenerationRun
+    from pandrator.web.db.models import (
+        AgentRun,
+        GenerationPlan,
+        GenerationPlanRevision,
+        GenerationRun,
+    )
 
     database, _paths, _sessions, purge = harness
     record, _folder = _session(harness)
@@ -1926,7 +1931,7 @@ def test_upgrade_keeps_existing_trash_without_a_deletion_deadline(tmp_path):
     from alembic import command
     from alembic.config import Config
 
-    from pandrator.web.database import sqlite_url
+    from pandrator.web.db.database import sqlite_url
 
     paths = DataPaths(tmp_path).ensure()
     config = Config()
@@ -1960,8 +1965,8 @@ def test_upgrade_keeps_existing_trash_without_a_deletion_deadline(tmp_path):
 
 
 def test_http_policy_preview_and_confirmed_purge_contract(tmp_path):
+    from pandrator.web.accounts.auth import BootstrapTokenStore
     from pandrator.web.api import create_app
-    from pandrator.web.auth import BootstrapTokenStore
 
     bootstrap = BootstrapTokenStore()
     app = create_app(data_root=tmp_path, testing=True, bootstrap_tokens=bootstrap)
@@ -2269,7 +2274,7 @@ def test_expired_upload_cleanup_retries_failure_and_preserves_trashed_owner(harn
         for identifier in (expired["id"], trashed["id"]):
             session.get(UploadSessionRecord, identifier).expires_at = utcnow() - timedelta(hours=1)
     _trashed(harness, record)
-    import pandrator.web.uploads as upload_module
+    import pandrator.web.artifacts.uploads as upload_module
 
     remove = upload_module.shutil.rmtree
     monkeypatch.setattr(
@@ -2342,7 +2347,7 @@ def test_activity_lock_allows_settings_and_trash_but_blocks_purge_during_stream(
                 service.cancel(upload["id"])
         code = """import sys
 from pandrator.runtime import DataPaths
-from pandrator.web.upload_activity import UploadBusy, upload_activity
+from pandrator.web.artifacts.upload_activity import UploadBusy, upload_activity
 try:
     with upload_activity(DataPaths.from_value(sys.argv[1]), session_id=sys.argv[2]):
         raise AssertionError('cross-process exclusion failed')
@@ -2479,7 +2484,7 @@ def test_post_commit_cleanup_failure_preserves_registered_artifact_and_replay(ha
     record, _ = _session(harness)
     uploads, upload, directory = _upload(harness, record)
     uploads.write_chunk(upload["id"], 0, io.BytesIO(b"1234567890"))
-    import pandrator.web.uploads as upload_module
+    import pandrator.web.artifacts.uploads as upload_module
 
     def fail_cleanup(_directory, **_kwargs):
         raise OSError("post-commit cleanup interrupted")

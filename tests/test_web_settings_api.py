@@ -9,10 +9,10 @@ from unittest import mock
 
 from sqlalchemy import event, func, select
 
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.accounts.identity import initial_personal_workspace
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.credentials import (
+from pandrator.web.credentials.credentials import (
     database_reference,
     hydrate_tts_settings,
     resolve_provider_credentials,
@@ -20,7 +20,7 @@ from pandrator.web.credentials import (
     tts_credential_key,
     upsert_credential,
 )
-from pandrator.web.models import (
+from pandrator.web.db.models import (
     Job,
     SessionSetting,
     SessionSettingHistory,
@@ -29,9 +29,9 @@ from pandrator.web.models import (
     WorkspaceSetting,
     WorkspaceSettingHistory,
 )
-from pandrator.web.settings_policy import RevisionConflict
-from pandrator.web.tts_providers import TtsHealth, TtsProviderError
-from pandrator.web.workspace_settings import WorkspaceSettingsService
+from pandrator.web.providers.tts_providers import TtsHealth, TtsProviderError
+from pandrator.web.settings.settings_policy import RevisionConflict
+from pandrator.web.settings.workspace_settings import WorkspaceSettingsService
 from tests.web_test_support import prepare_web_test_data_root
 
 

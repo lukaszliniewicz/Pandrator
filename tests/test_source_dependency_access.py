@@ -9,7 +9,6 @@ import pytest
 from sqlalchemy import event, select
 from sqlalchemy.dialects import sqlite
 
-from pandrator.web import models as m
 from pandrator.web.access.source_dependency_visibility import (
     current_source_dependency_clause,
 )
@@ -19,12 +18,13 @@ from pandrator.web.accounts.execution_actor import (
     actor_from_principal,
     execution_actor_scope,
 )
-from pandrator.web.models import (
+from pandrator.web.db import models as m
+from pandrator.web.db.models import (
     Document,
     DocumentRevision,
 )
 from pandrator.web.projects.models import ProjectMembership
-from pandrator.web.source_document_reads import list_session_documents
+from pandrator.web.sources.source_document_reads import list_session_documents
 from tests.test_account_authentication_integration import current_browser_principal
 from tests.test_evidence_access_routes import body, headers
 from tests.test_provider_workspace_access import scoped_token

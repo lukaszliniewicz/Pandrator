@@ -13,11 +13,11 @@ from urllib.parse import parse_qs, urlsplit
 from authlib.common.security import generate_token
 from authlib.oauth2.rfc7636 import create_s256_code_challenge
 
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.accounts.identity import initial_personal_workspace
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
 from pandrator.web.cli import main as cli_main
-from pandrator.web.models import (
+from pandrator.web.db.models import (
     ApiIdempotency,
     ApiToken,
     AudioTake,

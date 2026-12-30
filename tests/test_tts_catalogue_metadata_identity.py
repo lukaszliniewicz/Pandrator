@@ -7,11 +7,11 @@ import pytest
 
 from pandrator.logic import tts_model_lifecycle
 from pandrator.logic.tts_model_lifecycle import model_lifecycle
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.accounts.identity import initial_personal_workspace
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.models import WorkspaceSetting
-from pandrator.web.tts_catalogue_projection import (
+from pandrator.web.db.models import WorkspaceSetting
+from pandrator.web.providers.tts_catalogue_projection import (
     TtsCatalogueModelNotFoundError,
     _decorate_model_language_support,
     _filter_service_models,

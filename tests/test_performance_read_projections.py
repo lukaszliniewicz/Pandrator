@@ -8,12 +8,13 @@ import google.auth
 import pytest
 from sqlalchemy import event, select
 
-from pandrator.web import models as m
-from pandrator.web import performance_entries, tts_catalogue_service
-from pandrator.web import performance_plans as plans
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.performance_read_projections import capability_profile_id
+from pandrator.web.db import models as m
+from pandrator.web.plans import performance_entries
+from pandrator.web.plans import performance_plans as plans
+from pandrator.web.plans.performance_read_projections import capability_profile_id
+from pandrator.web.providers import tts_catalogue_service
 from pandrator_mcp.schemas.performance import (
     GetPerformancePlanInput,
     ListPerformancePlansInput,
@@ -468,11 +469,11 @@ def test_preview_metadata_uses_cached_catalogue_without_refresh(read_case, monke
 def test_project_only_viewer_can_preview_without_workspace_or_host_credentials(
     read_case, monkeypatch
 ):
+    from pandrator.web.accounts.auth import ALL_SCOPES
     from pandrator.web.accounts.commands import AccountActor
     from pandrator.web.accounts.credential_resources import CredentialResources
     from pandrator.web.accounts.models import WorkspaceMembership
     from pandrator.web.accounts.resource_grant_models import ApiTokenWorkspaceGrant
-    from pandrator.web.auth import ALL_SCOPES
     from pandrator.web.projects.models import ProjectMembership
     from tests.test_collaboration_authentication import enable, new_account
 

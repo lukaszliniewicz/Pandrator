@@ -12,8 +12,8 @@ from pandrator.logic.dubbing.caption_alignment import (
     build_source_timing_offsets,
 )
 from pandrator.logic.media_edit import MediaCue, MediaWord
-from pandrator.web.artifacts import ArtifactService
-from pandrator.web.models import Artifact
+from pandrator.web.artifacts.artifacts import ArtifactService
+from pandrator.web.db.models import Artifact
 
 
 def _cue(cue_id, start_ms, end_ms, text=None):
@@ -271,7 +271,7 @@ def test_mocked_alignment_exposes_offsets_without_changing_timing_metrics(tmp_pa
 
 
 def test_mocked_workflow_aggregates_offsets_after_asr_fallback(tmp_path):
-    from pandrator.web.workflow_caption_alignment import (
+    from pandrator.web.transcription.workflow_caption_alignment import (
         CaptionAlignmentContext,
         transcribe_media_edit_with_ctc,
     )

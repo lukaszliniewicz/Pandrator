@@ -21,22 +21,22 @@ from unittest import mock
 
 from sqlalchemy import select
 
-from pandrator.web.database import Database
-from pandrator.web.models import (
+from pandrator.web.db.database import Database
+from pandrator.web.db.models import (
     Artifact,
     GenerationPlan,
     GenerationRun,
     OutputAssembly,
 )
-from pandrator.web.projects.artifact_identity import resolve_artifact_ownership
-from pandrator.web.sessions import SessionService
-from pandrator.web.settings_policy import stable_hash
-from pandrator.web.workflow_handlers import WorkflowHandlers
-from pandrator.web.workspace import (
+from pandrator.web.generation.workspace import (
     LEGACY_OUTPUT_ASSEMBLY_ALGORITHM_VERSION,
     OUTPUT_ASSEMBLY_ALGORITHM_VERSION,
     output_assembly_settings_hash,
 )
+from pandrator.web.projects.artifact_identity import resolve_artifact_ownership
+from pandrator.web.sessions.sessions import SessionService
+from pandrator.web.settings.settings_policy import stable_hash
+from pandrator.web.workflow.workflow_handlers import WorkflowHandlers
 from tests.web_test_support import prepare_web_test_data_root
 
 
@@ -202,8 +202,8 @@ class ExportAssemblyPlanSelectionTests(unittest.TestCase):
             )
 
     def test_resolved_title_makes_a_project_rename_produce_new_audio(self):
-        from pandrator.web.models import SessionRecord
-        from pandrator.web.workspace import expected_output_assembly_snapshot
+        from pandrator.web.db.models import SessionRecord
+        from pandrator.web.generation.workspace import expected_output_assembly_snapshot
 
         snapshot = {"audio": {}, "output": {"format": "m4b"}}
         with self.database.session() as session:
@@ -251,7 +251,7 @@ class ExportAssemblyPlanSelectionTests(unittest.TestCase):
         self.assertEqual(self._ensure(self.run_new_id, snapshot), self.artifact_new_id)
 
     def test_assembly_snapshot_records_the_algorithm_version(self):
-        from pandrator.web.workspace import (
+        from pandrator.web.generation.workspace import (
             OUTPUT_ASSEMBLY_ALGORITHM_VERSION,
             output_assembly_settings_snapshot,
         )

@@ -15,18 +15,21 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import event, func, select, text
 
-from pandrator.web import models as m
 from pandrator.web.accounts.execution_actor import (
     UserActor,
     actor_from_principal,
     current_execution_actor,
     execution_actor_scope,
 )
-from pandrator.web.jobs import Worker
-from pandrator.web.project_export_bundles import ProjectExportBundleService
-from pandrator.web.project_operations import TranslationProjectOperationService
+from pandrator.web.db import models as m
+from pandrator.web.jobs.jobs import Worker
+from pandrator.web.languages.project_export_bundles import ProjectExportBundleService
+from pandrator.web.languages.project_operations import TranslationProjectOperationService
+from pandrator.web.languages.translation_projects import (
+    create_branches_in_session,
+    create_project_in_session,
+)
 from pandrator.web.projects.models import ProjectMembership
-from pandrator.web.translation_projects import create_branches_in_session, create_project_in_session
 from pandrator_mcp.clients.application import ApplicationClient
 from pandrator_mcp.context import McpRuntime
 from pandrator_mcp.errors import PandratorMcpError

@@ -7,10 +7,10 @@ from threading import Event
 import pytest
 from sqlalchemy import event
 
-from pandrator.web.database import Database
-from pandrator.web.jobs import JobQueue, Worker
-from pandrator.web.models import Job, ResourceClaim, utcnow
-from pandrator.web.sessions import SessionService
+from pandrator.web.db.database import Database
+from pandrator.web.db.models import Job, ResourceClaim, utcnow
+from pandrator.web.jobs.jobs import JobQueue, Worker
+from pandrator.web.sessions.sessions import SessionService
 from tests.web_test_support import prepare_web_test_data_root
 
 
@@ -300,7 +300,7 @@ def test_delivery_lane_never_overtakes_older_work_in_its_session(queue):
 
 
 def test_a_timing_preview_waits_only_for_its_own_project(queue):
-    from pandrator.web.job_lane_kinds import DELIVERY_LANE_JOB_KINDS
+    from pandrator.web.jobs.job_lane_kinds import DELIVERY_LANE_JOB_KINDS
 
     jobs, database = queue
     sessions = SessionService(database)
@@ -368,9 +368,9 @@ def test_delivery_lane_waits_for_older_work_with_a_lapsed_lease(queue):
 
 def test_worker_delivery_lane_handles_every_delivery_kind(tmp_path):
     from pandrator.web.cli import _delivery_lane
-    from pandrator.web.comparison_exports import COMPARISON_EXPORT_JOB_KIND
-    from pandrator.web.job_handler_domains import DELIVERY_LANE_JOB_KINDS
-    from pandrator.web.tts_providers import TtsProviderRegistry
+    from pandrator.web.exports.comparison_exports import COMPARISON_EXPORT_JOB_KIND
+    from pandrator.web.providers.tts_providers import TtsProviderRegistry
+    from pandrator.web.workflow.job_handler_domains import DELIVERY_LANE_JOB_KINDS
 
     paths = prepare_web_test_data_root(tmp_path)
     database = Database(paths.database)
@@ -450,7 +450,7 @@ def test_a_deferred_claim_does_not_claim_to_have_started(queue):
 
 def test_service_display_name_and_alias_share_one_resource_key(queue):
     jobs, database = queue
-    from pandrator.web.resource_keys import canonical_resource_key
+    from pandrator.web.jobs.resource_keys import canonical_resource_key
 
     assert (
         canonical_resource_key("service:tts:Google Vertex AI")
@@ -613,7 +613,7 @@ def test_quick_work_waits_for_an_occupied_card_without_blocking_others(queue):
 
 
 def test_speech_preparation_runs_beside_a_voice_run(queue):
-    from pandrator.web.job_lane_kinds import DELIVERY_LANE_JOB_KINDS
+    from pandrator.web.jobs.job_lane_kinds import DELIVERY_LANE_JOB_KINDS
 
     jobs, database = queue
     dutch, german, french = _projects(database, "Voicing", "Cloud model", "Local model")

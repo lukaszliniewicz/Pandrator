@@ -3,9 +3,10 @@ from __future__ import annotations
 import pytest
 from sqlalchemy import select
 
-from pandrator.web import models as m
-from pandrator.web import performance_entries, plan_blocks, speech_selection
-from pandrator.web.generation_controls import save_generation_controls
+from pandrator.web.cast import plan_blocks
+from pandrator.web.cast.generation_controls import save_generation_controls
+from pandrator.web.db import models as m
+from pandrator.web.plans import performance_entries, speech_selection
 from tests.test_performance_plans import case as case  # noqa: PLC0414
 from tests.test_performance_plans import create
 
@@ -219,7 +220,7 @@ def test_selection_preview_guard_rejects_changed_state_without_new_plan(case, mu
 
 
 def test_locked_selection_requires_unlock_then_preserves_plan_audio_and_other_markup(case):
-    from pandrator.web.speech_selection_sounds import preview_speech_selection
+    from pandrator.web.plans.speech_selection_sounds import preview_speech_selection
 
     prepared = _prepare_locked_xml_plan(case)
     body = _request(

@@ -22,7 +22,6 @@ from flask.testing import FlaskClient
 from sqlalchemy import func, select
 
 from pandrator.logic.dubbing.repair_markers import EARLY_REPAIR_REASON
-from pandrator.web import models as m
 from pandrator.web.access.contracts import ProjectAction
 from pandrator.web.access.route_resources import (
     ITEM_RULES,
@@ -30,17 +29,18 @@ from pandrator.web.access.route_resources import (
     is_project_route,
     route_action,
 )
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.accounts.auth_contracts import ALL_SCOPES
 from pandrator.web.accounts.auth_models import BrowserAuthSession, UserCredential
 from pandrator.web.accounts.commands import AccountActor
 from pandrator.web.accounts.credential_resources import CredentialResources
 from pandrator.web.accounts.models import WorkspaceMembership
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
+from pandrator.web.db import models as m
 from pandrator.web.http_lifecycle import ApiGuards
 from pandrator.web.projects.models import Project, ProjectMembership
-from pandrator.web.public_link_http import _SESSION_RULES
-from pandrator.web.sound_project_models import ProjectSoundCue, ProjectSoundPlan
+from pandrator.web.public_links.public_link_http import _SESSION_RULES
+from pandrator.web.sounds.sound_project_models import ProjectSoundCue, ProjectSoundPlan
 from tests.test_collaboration_authentication import PASSWORD, new_account
 from tests.web_test_support import prepare_web_test_data_root
 

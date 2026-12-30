@@ -14,11 +14,11 @@ from sqlalchemy import select, update
 
 from pandrator.logic import tts_service_catalogue
 from pandrator.runtime import DataPaths
-from pandrator.web import credentials
 from pandrator.web.accounts.identity import initial_personal_workspace
 from pandrator.web.accounts.models import User, Workspace
-from pandrator.web.database import Database
-from pandrator.web.models import (
+from pandrator.web.credentials import credentials
+from pandrator.web.db.database import Database
+from pandrator.web.db.models import (
     AppSetting,
     SessionRecord,
     StoredCredential,
@@ -785,7 +785,7 @@ def test_noninitial_managed_local_paths_are_gated_before_manager_io(
     def fail_manager_construction() -> Any:
         raise AssertionError("Manager bridge construction attempted")
 
-    from pandrator.web import manager_proxy
+    from pandrator.web.credentials import manager_proxy
 
     monkeypatch.setattr(manager_proxy, "LocalManagerProxy", fail_manager_construction)
     with pytest.raises(ValueError, match="host-approved binding"):

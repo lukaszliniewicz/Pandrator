@@ -12,15 +12,15 @@ import pytest
 from sqlalchemy import select
 
 from pandrator.logic.dubbing.srt_utils import compose_srt, parse_srt
-from pandrator.web import models as m
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.jobs import JobQueue
-from pandrator.web.subtitle_translation_import import (
+from pandrator.web.db import models as m
+from pandrator.web.jobs.jobs import JobQueue
+from pandrator.web.subtitles.subtitle_translation_import import (
     prepare_translation_import,
     publish_translation_import,
 )
-from pandrator.web.workflows import WorkflowService
+from pandrator.web.workflow.workflows import WorkflowService
 from pandrator_mcp.errors import PandratorMcpError
 from pandrator_mcp.schemas import ImportSubtitlesInput
 from pandrator_mcp.tools.sessions import import_subtitles
@@ -296,7 +296,7 @@ SPACED = (
 def test_an_empty_line_inside_an_approved_caption_is_closed_up():
     from pandrator.logic.dubbing.models import SubtitleSegment
     from pandrator.logic.dubbing.srt_utils import compose_exact_srt, parse_exact_srt
-    from pandrator.web.subtitle_translation_import import _exact_captions
+    from pandrator.web.subtitles.subtitle_translation_import import _exact_captions
 
     captions = _exact_captions(
         [

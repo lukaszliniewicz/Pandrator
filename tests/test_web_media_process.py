@@ -11,7 +11,7 @@ from unittest.mock import patch
 import pytest
 
 from pandrator.logic.dubbing.video_muxing import build_removal_only_video_command
-from pandrator.web.media_process import (
+from pandrator.logic.media.media_process import (
     MediaProcessCancelled,
     MediaProcessError,
     run_media_process,
@@ -150,7 +150,7 @@ def test_real_synthetic_ffmpeg_progress_timestamps_are_monotonic(tmp_path):
 
 
 def test_watchdog_stops_process_and_progress_reader(tmp_path):
-    from pandrator.web.media_process import MediaProcessTimeout
+    from pandrator.logic.media.media_process import MediaProcessTimeout
 
     marker = tmp_path / "finished"
     command = _python_command(
@@ -174,8 +174,8 @@ def test_watchdog_stops_process_and_progress_reader(tmp_path):
 def test_never_exiting_child_is_stopped_at_the_deadline(monkeypatch):
     import psutil
 
-    from pandrator.web import media_process
-    from pandrator.web.media_process import MediaProcessTimeout
+    from pandrator.logic.media import media_process
+    from pandrator.logic.media.media_process import MediaProcessTimeout
 
     spawned = []
     real_popen = subprocess.Popen
@@ -204,8 +204,8 @@ def test_never_exiting_child_is_stopped_at_the_deadline(monkeypatch):
 
 
 def test_stuck_child_still_surfaces_the_timeout(monkeypatch):
-    from pandrator.web import media_process
-    from pandrator.web.media_process import MediaProcessTimeout
+    from pandrator.logic.media import media_process
+    from pandrator.logic.media.media_process import MediaProcessTimeout
 
     class StuckProcess:
         returncode = None
@@ -244,7 +244,7 @@ def test_media_work_timeout_scales_with_duration():
 
 
 def test_probe_and_audible_scan_pass_their_deadlines(tmp_path):
-    from pandrator.web import media_process
+    from pandrator.logic.media import media_process
 
     calls = []
 
@@ -269,7 +269,8 @@ def test_probe_and_audible_scan_pass_their_deadlines(tmp_path):
 
 
 def test_waveform_window_passes_a_duration_scaled_deadline(tmp_path):
-    from pandrator.web import media_process, waveform
+    from pandrator.logic.media import media_process
+    from pandrator.web.artifacts import waveform
 
     calls = []
 
@@ -304,18 +305,18 @@ def test_watchdog_default_and_explicit_deadline_allow_success():
 @pytest.mark.parametrize("field", ["duration", "sample_rate", "channels"])
 @pytest.mark.parametrize("value", [None, "N/A", "inf", "-inf", "nan", 10**400, -(10**400)])
 def test_probe_rejects_unusable_metadata_with_controlled_errors(field, value):
-    from pandrator.web.media_process import MediaProcessResult, probe_audio_stream
+    from pandrator.logic.media.media_process import MediaProcessResult, probe_audio_stream
 
     stream = {"duration": "1.25", "sample_rate": "24000", "channels": 2}
     stream[field] = value
     result = MediaProcessResult(0, json.dumps({"streams": [stream]}))
-    with patch("pandrator.web.media_process.run_media_process", return_value=result):
+    with patch("pandrator.logic.media.media_process.run_media_process", return_value=result):
         with pytest.raises(MediaProcessError, match="metadata"):
             probe_audio_stream("fixture.wav")
 
 
 def test_probe_rejects_finite_duration_that_overflows_milliseconds():
-    from pandrator.web.media_process import MediaProcessResult, probe_audio_stream
+    from pandrator.logic.media.media_process import MediaProcessResult, probe_audio_stream
 
     result = MediaProcessResult(
         0,
@@ -331,14 +332,14 @@ def test_probe_rejects_finite_duration_that_overflows_milliseconds():
             }
         ),
     )
-    with patch("pandrator.web.media_process.run_media_process", return_value=result):
+    with patch("pandrator.logic.media.media_process.run_media_process", return_value=result):
         with pytest.raises(MediaProcessError, match="invalid audio metadata"):
             probe_audio_stream("fixture.wav")
 
 
 @pytest.mark.parametrize("value", [None, "N/A", "inf", 10**400])
 def test_probe_uses_valid_container_duration_when_stream_duration_is_unusable(value):
-    from pandrator.web.media_process import MediaProcessResult, probe_audio_stream
+    from pandrator.logic.media.media_process import MediaProcessResult, probe_audio_stream
 
     result = MediaProcessResult(
         0,
@@ -349,7 +350,7 @@ def test_probe_uses_valid_container_duration_when_stream_duration_is_unusable(va
             }
         ),
     )
-    with patch("pandrator.web.media_process.run_media_process", return_value=result):
+    with patch("pandrator.logic.media.media_process.run_media_process", return_value=result):
         info = probe_audio_stream("fixture.wav")
     assert (info.duration_ms, info.sample_rate_hz, info.channels) == (1250, 24000, 2)
 
@@ -382,7 +383,7 @@ def test_inherited_progress_handle_does_not_block_completion_or_watchdog(exit_ea
     )
     wrapper = textwrap.dedent(f"""
         import json,sys
-        from pandrator.web.media_process import run_media_process,MediaProcessTimeout
+        from pandrator.logic.media.media_process import run_media_process,MediaProcessTimeout
         records=[]
         try:
             result=run_media_process([sys.executable,'-c',{child_code!r}],
@@ -416,7 +417,7 @@ def test_inherited_progress_handle_does_not_block_completion_or_watchdog(exit_ea
 
 
 def test_progress_callback_failure_preserves_error_and_reaps_direct_child():
-    from pandrator.web import media_process
+    from pandrator.logic.media import media_process
 
     native_popen = subprocess.Popen
     children = []

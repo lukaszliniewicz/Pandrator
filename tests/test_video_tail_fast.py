@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 
 from pandrator.logic.ffprobe_answer import read_ffprobe_json
-from pandrator.web.video_tail_fast import (
+from pandrator.web.exports.video_tail_fast import (
     _eligible_info,
     _level_name,
     _parse_ratio,
@@ -74,7 +74,7 @@ class EligibilityTests(unittest.TestCase):
         self.assertEqual(info["timescale"], 12800)
 
     def test_rejections_fall_back(self):
-        from pandrator.web.video_tail_fast import _Ineligible
+        from pandrator.web.exports.video_tail_fast import _Ineligible
 
         cases = [
             {"codec_name": "hevc"},
@@ -96,7 +96,7 @@ class EligibilityTests(unittest.TestCase):
                 _eligible_info(_base_stream(**overrides))
 
     def test_rotation_and_hdr_side_data_rejected(self):
-        from pandrator.web.video_tail_fast import _Ineligible
+        from pandrator.web.exports.video_tail_fast import _Ineligible
 
         rotated = _base_stream()
         rotated["tags"] = {"rotate": "90"}

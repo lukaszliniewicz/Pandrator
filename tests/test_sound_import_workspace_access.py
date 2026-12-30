@@ -8,9 +8,9 @@ from typing import Any
 import pytest
 from sqlalchemy import func, select
 
-from pandrator.web import audio_import_routes as routes
-from pandrator.web import models as m
 from pandrator.web.accounts.identity import initial_personal_workspace
+from pandrator.web.db import models as m
+from pandrator.web.voices import audio_import_routes as routes
 from tests.test_account_authentication_integration import case as case  # noqa: F401
 from tests.test_collaboration_authentication import enable, new_account
 from tests.test_evidence_access_routes import body

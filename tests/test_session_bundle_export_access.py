@@ -16,8 +16,6 @@ import pytest
 from sqlalchemy import event, func, select
 from sqlalchemy.orm import Session
 
-from pandrator.web import bundles
-from pandrator.web import models as m
 from pandrator.web.access.contracts import AccessDenied
 from pandrator.web.access.session_bundle_policy import (
     BundleExportInput,
@@ -30,7 +28,9 @@ from pandrator.web.accounts.resource_grant_models import (
     ApiTokenProjectGrant,
     ApiTokenWorkspaceGrant,
 )
-from pandrator.web.workflow_handlers import WorkflowHandlers
+from pandrator.web.db import models as m
+from pandrator.web.sessions import bundles
+from pandrator.web.workflow.workflow_handlers import WorkflowHandlers
 from tests.test_account_authentication_integration import case as case  # noqa: F401
 from tests.test_provider_workspace_access import no_network as no_network  # noqa: F401
 from tests.test_source_library_workspace_http import library as library  # noqa: F401

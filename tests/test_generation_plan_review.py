@@ -10,12 +10,10 @@ from unittest.mock import patch
 
 from sqlalchemy import func, select
 
-from pandrator.web import plan_blocks
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.generation_audio_identity import IDENTITY_KEY, AudioIdentityContext
-from pandrator.web.generation_run_selection import resolve_generation_run_take_ids
-from pandrator.web.models import (
+from pandrator.web.cast import plan_blocks
+from pandrator.web.db.models import (
     Artifact,
     AudioTake,
     GenerationPlan,
@@ -26,9 +24,11 @@ from pandrator.web.models import (
     OutcomePlan,
     generation_run_takes_table,
 )
-from pandrator.web.settings_policy import RevisionConflict, stable_hash
-from pandrator.web.speech_plan_context import plan_signature
-from pandrator.web.workspace import GenerationService
+from pandrator.web.generation.generation_run_selection import resolve_generation_run_take_ids
+from pandrator.web.generation.workspace import GenerationService
+from pandrator.web.plans.generation_audio_identity import IDENTITY_KEY, AudioIdentityContext
+from pandrator.web.plans.speech_plan_context import plan_signature
+from pandrator.web.settings.settings_policy import RevisionConflict, stable_hash
 
 
 class GenerationPlanReviewTests(unittest.TestCase):
@@ -342,7 +342,9 @@ class GenerationPlanReviewTests(unittest.TestCase):
             captured.update(revision_id=revision_id, mapping=dict(mapping))
 
         first, second, third = self.segment_ids
-        with patch("pandrator.web.sound_project_revisions.rebase_sound_plan", side_effect=capture):
+        with patch(
+            "pandrator.web.sounds.sound_project_revisions.rebase_sound_plan", side_effect=capture
+        ):
             response = self.batch(
                 [
                     {

@@ -11,7 +11,6 @@ from unittest.mock import MagicMock, Mock
 import pytest
 from sqlalchemy import delete, event, select
 
-from pandrator.web import session_purge as service_module
 from pandrator.web.access import purge_policy as policy
 from pandrator.web.access.contracts import AccessDenied
 from pandrator.web.access.job_policy import JobNotFound, job_visibility_clause, require_job_access
@@ -27,10 +26,11 @@ from pandrator.web.accounts.execution_actor import (
     execution_actor_scope,
 )
 from pandrator.web.accounts.models import User, WorkspaceMembership
-from pandrator.web.job_execution import current_job_lease
-from pandrator.web.models import ApiToken, Job, SessionPurge, SessionRecord, new_id, utcnow
+from pandrator.web.db.job_execution import current_job_lease
+from pandrator.web.db.models import ApiToken, Job, SessionPurge, SessionRecord, new_id, utcnow
 from pandrator.web.projects.models import Project, ProjectMembership
-from pandrator.web.session_purge import PurgeBlocked, SessionPurgeService
+from pandrator.web.sessions import session_purge as service_module
+from pandrator.web.sessions.session_purge import PurgeBlocked, SessionPurgeService
 from tests.test_job_access_policy import _context, _job
 from tests.test_job_access_policy import block_network_attempts as block_network_attempts
 from tests.test_job_access_policy import case as case

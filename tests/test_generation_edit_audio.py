@@ -8,17 +8,9 @@ from pydub import AudioSegment
 from sqlalchemy import event, func, insert, select, text, update
 
 from pandrator.logic.tts_retry import TtsNoAudioError
-from pandrator.web import plan_blocks
-from pandrator.web.comparison_exports import (
-    prepare_comparison_export,
-    revalidate_comparison_export_in_session,
-)
-from pandrator.web.generation_edit_audio import capture_selection_guards
-from pandrator.web.generation_operations import get_generation_run_coverage
-from pandrator.web.generation_run_selection import resolve_generation_run_take_ids
-from pandrator.web.jobs import Worker
-from pandrator.web.model_base import new_id
-from pandrator.web.models import (
+from pandrator.web.cast import plan_blocks
+from pandrator.web.db.model_base import new_id
+from pandrator.web.db.models import (
     Artifact,
     AudioTake,
     GenerationPlanRevision,
@@ -29,8 +21,16 @@ from pandrator.web.models import (
     generation_blocks_table,
     generation_revision_blocks_table,
 )
+from pandrator.web.exports.comparison_exports import (
+    prepare_comparison_export,
+    revalidate_comparison_export_in_session,
+)
+from pandrator.web.generation.generation_operations import get_generation_run_coverage
+from pandrator.web.generation.generation_run_selection import resolve_generation_run_take_ids
+from pandrator.web.generation.workflow_generation_finalization import finalize_generation_run
+from pandrator.web.jobs.jobs import Worker
+from pandrator.web.plans.generation_edit_audio import capture_selection_guards
 from pandrator.web.projects.artifact_identity import resolve_artifact_ownership
-from pandrator.web.workflow_generation_finalization import finalize_generation_run
 
 
 @pytest.fixture
@@ -348,7 +348,7 @@ def test_manual_take_selection_after_queuing_is_not_overwritten(case):
 
 
 def test_inheritance_is_idempotent_and_does_not_cross_real_restore(case):
-    from pandrator.web.generation_edit_audio import inherit_edit_copy_audio
+    from pandrator.web.plans.generation_edit_audio import inherit_edit_copy_audio
 
     original = case._start()
     execute(case, original)
@@ -1083,7 +1083,7 @@ def test_a_regenerate_written_into_a_full_run_still_finalizes_by_its_list(case):
     )
     assert regenerate["output_generation_run_id"] == original["id"]
     with patch(
-        "pandrator.web.workflow_generation_finalization.resolve_generation_run_take_ids"
+        "pandrator.web.generation.workflow_generation_finalization.resolve_generation_run_take_ids"
     ) as resolver:
         result, calls = execute(case, regenerate, [row["id"]], "regenerate")
     assert resolver.call_count == 0
@@ -1305,7 +1305,7 @@ def test_partial_run_ignores_cross_plan_and_unguarded_clones(case):
 
 def _reference_inherit_edit_copy_audio(session, revision_id):
     """The reconcile as it was before candidates were selected in SQL."""
-    from pandrator.web.generation_edit_audio import _copy_take, edit_copy_ancestors
+    from pandrator.web.plans.generation_edit_audio import _copy_take, edit_copy_ancestors
 
     revision = session.get(GenerationPlanRevision, revision_id)
     if revision is None:
@@ -1539,8 +1539,8 @@ def _reconcile_outcome(case, reconcile, revision_id, *, keep=False):
 
 @pytest.mark.usefixtures("host_execution_actor")
 def test_reconcile_copies_the_same_takes_as_the_full_scan(case, monkeypatch):
-    from pandrator.web import generation_edit_audio
-    from pandrator.web.generation_edit_audio import inherit_edit_copy_audio
+    from pandrator.web.plans import generation_edit_audio
+    from pandrator.web.plans.generation_edit_audio import inherit_edit_copy_audio
 
     revision_id = _build_edit_copy_with_two_ancestors(case)
     expected = _reconcile_outcome(case, _reference_inherit_edit_copy_audio, revision_id)
@@ -1561,8 +1561,8 @@ def test_reconcile_copies_the_same_takes_as_the_full_scan(case, monkeypatch):
 
 @pytest.mark.usefixtures("host_execution_actor")
 def test_a_reconcile_after_the_run_ended_keeps_its_pronunciation_setting(case):
-    from pandrator.web.generation_edit_audio import inherit_edit_copy_audio
-    from pandrator.web.pronunciations import PronunciationLibrary
+    from pandrator.web.plans.generation_edit_audio import inherit_edit_copy_audio
+    from pandrator.web.voices.pronunciations import PronunciationLibrary
 
     revision_id = _build_edit_copy_with_two_ancestors(case)
     with case.database.immediate_session() as session:
@@ -1584,7 +1584,7 @@ def test_a_reconcile_after_the_run_ended_keeps_its_pronunciation_setting(case):
 
 @pytest.mark.usefixtures("host_execution_actor")
 def test_reconcile_candidate_query_avoids_the_global_status_index(case):
-    from pandrator.web.generation_edit_audio import inherit_edit_copy_audio
+    from pandrator.web.plans.generation_edit_audio import inherit_edit_copy_audio
 
     revision_id = _build_edit_copy_with_two_ancestors(case)
     captured = []
@@ -1619,7 +1619,10 @@ def test_reconcile_candidate_query_avoids_the_global_status_index(case):
 
 @pytest.mark.usefixtures("host_execution_actor")
 def test_reconcile_with_nothing_to_copy_hydrates_no_segment_or_take(case):
-    from pandrator.web.generation_edit_audio import edit_copy_ancestors, inherit_edit_copy_audio
+    from pandrator.web.plans.generation_edit_audio import (
+        edit_copy_ancestors,
+        inherit_edit_copy_audio,
+    )
 
     revision_id = _build_edit_copy_with_two_ancestors(case, declined_targets=False)
     assert _reconcile_outcome(case, inherit_edit_copy_audio, revision_id, keep=True)["changed"] == 9
@@ -1659,7 +1662,7 @@ def test_resume_reports_every_kept_block_from_the_first_estimate(case):
     The kept blocks used to be counted as the loop reached them, so the first
     estimate divided by blocks the attempt had not synthesised yet.
     """
-    from pandrator.web import generation_progress
+    from pandrator.web.jobs import generation_progress
 
     created = case.client.post(
         "/api/v1/sessions",

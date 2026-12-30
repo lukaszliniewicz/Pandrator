@@ -8,16 +8,16 @@ from unittest import mock
 import pytest
 
 from pandrator.logic.llm_handler import ChatCompletionResult
-from pandrator.web.database import Database
-from pandrator.web.generation_controls import (
+from pandrator.web.cast.generation_controls import (
     get_generation_controls,
     save_generation_controls,
 )
-from pandrator.web.sessions import SessionService
-from pandrator.web.speech_structure_analysis import (
+from pandrator.web.db.database import Database
+from pandrator.web.plans.speech_structure_analysis import (
     _batch_units,
     annotate_speech_units,
 )
+from pandrator.web.sessions.sessions import SessionService
 from tests.web_test_support import prepare_web_test_data_root
 
 
@@ -66,7 +66,7 @@ def test_annotation_preserves_order_and_exact_text(database_and_session):
         ]
     )
     with mock.patch(
-        "pandrator.web.speech_structure_analysis.chat_completion_with_metadata",
+        "pandrator.web.plans.speech_structure_analysis.chat_completion_with_metadata",
         side_effect=lambda **_kwargs: next(responses),
     ):
         result = annotate_speech_units(
@@ -118,7 +118,7 @@ def test_annotation_uses_configured_document_batch_size(database_and_session):
         return next(responses)
 
     with mock.patch(
-        "pandrator.web.speech_structure_analysis.chat_completion_with_metadata",
+        "pandrator.web.plans.speech_structure_analysis.chat_completion_with_metadata",
         side_effect=complete,
     ):
         result = annotate_speech_units(
@@ -161,7 +161,7 @@ def test_invalid_markup_retries_with_validation_error(database_and_session):
         return next(responses)
 
     with mock.patch(
-        "pandrator.web.speech_structure_analysis.chat_completion_with_metadata",
+        "pandrator.web.plans.speech_structure_analysis.chat_completion_with_metadata",
         side_effect=complete,
     ):
         result = annotate_speech_units(
@@ -192,7 +192,7 @@ def test_invalid_result_rolls_back_character_proposal(database_and_session):
     )
     with (
         mock.patch(
-            "pandrator.web.speech_structure_analysis.chat_completion_with_metadata",
+            "pandrator.web.plans.speech_structure_analysis.chat_completion_with_metadata",
             return_value=response,
         ),
         pytest.raises(ValueError, match="after two attempts"),
@@ -228,7 +228,7 @@ def test_cancellation_after_model_call_does_not_merge_proposals(database_and_ses
         )
 
     with mock.patch(
-        "pandrator.web.speech_structure_analysis.chat_completion_with_metadata",
+        "pandrator.web.plans.speech_structure_analysis.chat_completion_with_metadata",
         side_effect=complete,
     ):
         with pytest.raises(InterruptedError, match="canceled"):
@@ -267,7 +267,7 @@ def test_failed_model_request_passes_spent_usage_to_the_callback(
         raise LLMRequestError("provider refused", status_code=401, result=partial)
 
     with mock.patch(
-        "pandrator.web.speech_structure_analysis.chat_completion_with_metadata",
+        "pandrator.web.plans.speech_structure_analysis.chat_completion_with_metadata",
         side_effect=refused,
     ):
         with pytest.raises(LLMRequestError):
@@ -304,7 +304,7 @@ def test_authored_voice_is_preserved(database_and_session):
     result_xml = '<segment id="1"><speaker ref="c-alice" voice="voice-a">Hello</speaker></segment>'
     response = _completion([{"unit_id": 1, "text": "Hello", "speech_xml": result_xml}])
     with mock.patch(
-        "pandrator.web.speech_structure_analysis.chat_completion_with_metadata",
+        "pandrator.web.plans.speech_structure_analysis.chat_completion_with_metadata",
         return_value=response,
     ):
         result = annotate_speech_units(
@@ -342,7 +342,7 @@ def test_shared_authored_scope_may_be_subdivided_for_speakers(database_and_sessi
     )
     response = _completion([{"unit_id": 1, "speech_xml": result_xml}])
     with mock.patch(
-        "pandrator.web.speech_structure_analysis.chat_completion_with_metadata",
+        "pandrator.web.plans.speech_structure_analysis.chat_completion_with_metadata",
         return_value=response,
     ):
         result = annotate_speech_units(
@@ -373,7 +373,7 @@ def test_structural_annotation_rejects_new_controls_events_and_voices(
     response = _completion([{"unit_id": 1, "speech_xml": speech_xml}])
     with (
         mock.patch(
-            "pandrator.web.speech_structure_analysis.chat_completion_with_metadata",
+            "pandrator.web.plans.speech_structure_analysis.chat_completion_with_metadata",
             return_value=response,
         ),
         pytest.raises(ValueError, match="after two attempts"),
@@ -417,7 +417,7 @@ def test_dialogue_mode_rejects_new_known_speaker(database_and_session):
     )
     with (
         mock.patch(
-            "pandrator.web.speech_structure_analysis.chat_completion_with_metadata",
+            "pandrator.web.plans.speech_structure_analysis.chat_completion_with_metadata",
             return_value=response,
         ),
         pytest.raises(ValueError, match="after two attempts"),
@@ -462,7 +462,7 @@ def test_dialogue_mode_rejects_new_identity_delivery_event_and_voice(
     response = _completion([{"unit_id": 1, "speech_xml": speech_xml}])
     with (
         mock.patch(
-            "pandrator.web.speech_structure_analysis.chat_completion_with_metadata",
+            "pandrator.web.plans.speech_structure_analysis.chat_completion_with_metadata",
             return_value=response,
         ),
         pytest.raises(ValueError, match="after two attempts"),
@@ -491,7 +491,7 @@ def test_dialogue_mode_rejects_character_proposals_without_merging(database_and_
     )
     with (
         mock.patch(
-            "pandrator.web.speech_structure_analysis.chat_completion_with_metadata",
+            "pandrator.web.plans.speech_structure_analysis.chat_completion_with_metadata",
             return_value=response,
         ),
         pytest.raises(ValueError, match="after two attempts"),
@@ -530,7 +530,7 @@ def test_dialogue_mode_keeps_authored_speaker_identity(database_and_session):
     )
     response = _completion([{"unit_id": 1, "speech_xml": result_xml}])
     with mock.patch(
-        "pandrator.web.speech_structure_analysis.chat_completion_with_metadata",
+        "pandrator.web.plans.speech_structure_analysis.chat_completion_with_metadata",
         return_value=response,
     ):
         result = annotate_speech_units(
@@ -553,7 +553,7 @@ def test_dialogue_mode_allows_category_only_speaker(database_and_session):
     )
     response = _completion([{"unit_id": 1, "speech_xml": result_xml}])
     with mock.patch(
-        "pandrator.web.speech_structure_analysis.chat_completion_with_metadata",
+        "pandrator.web.plans.speech_structure_analysis.chat_completion_with_metadata",
         return_value=response,
     ):
         result = annotate_speech_units(
@@ -607,7 +607,7 @@ def test_authored_markup_removal_or_change_is_rejected(database_and_session, sou
     response = _completion([{"unit_id": 1, "speech_xml": result_xml}])
     with (
         mock.patch(
-            "pandrator.web.speech_structure_analysis.chat_completion_with_metadata",
+            "pandrator.web.plans.speech_structure_analysis.chat_completion_with_metadata",
             return_value=response,
         ),
         pytest.raises(ValueError, match="after two attempts"),
@@ -644,7 +644,7 @@ def test_replayed_proposal_is_idempotent(database_and_session):
         ],
     )
     with mock.patch(
-        "pandrator.web.speech_structure_analysis.chat_completion_with_metadata",
+        "pandrator.web.plans.speech_structure_analysis.chat_completion_with_metadata",
         return_value=response,
     ):
         first = annotate_speech_units(

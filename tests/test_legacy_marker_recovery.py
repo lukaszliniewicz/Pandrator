@@ -17,8 +17,8 @@ from sqlalchemy import select
 
 from pandrator.runtime import DataPaths
 from pandrator.web import legacy_migration
-from pandrator.web.database import MIGRATIONS, SCHEMA_HEAD, Database, upgrade_database
-from pandrator.web.models import SessionRecord
+from pandrator.web.db.database import MIGRATIONS, SCHEMA_HEAD, Database, upgrade_database
+from pandrator.web.db.models import SessionRecord
 from pandrator.web.projects.identity import create_session_project
 
 

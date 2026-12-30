@@ -11,12 +11,12 @@ from authlib.oauth2.rfc7636 import create_s256_code_challenge
 from sqlalchemy import func, select
 
 from pandrator.web.accounts import installation_mode
-from pandrator.web.models import AppSetting, ProjectMembership
-from pandrator.web.workspace_schemas import (
+from pandrator.web.accounts.workspace_schemas import (
     WorkspaceInvitationResponse,
     WorkspaceListResponse,
     WorkspaceMembersResponse,
 )
+from pandrator.web.db.models import AppSetting, ProjectMembership
 from tests.test_account_authentication_integration import case as case  # noqa: F401
 from tests.test_collaboration_authentication import PASSWORD, enable, new_account
 

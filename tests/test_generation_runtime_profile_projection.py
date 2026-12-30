@@ -8,9 +8,9 @@ import pytest
 
 from pandrator.logic.frozen import FrozenDict, freeze
 from pandrator.logic.speech_performance import compile_performance
-from pandrator.web.generation_audio_identity import _material_settings
-from pandrator.web.generation_runtime_speech import GenerationSpeechRuntime
-from pandrator.web.generation_speech_connections import _connection_fingerprint
+from pandrator.web.generation.generation_runtime_speech import GenerationSpeechRuntime
+from pandrator.web.generation.generation_speech_connections import _connection_fingerprint
+from pandrator.web.plans.generation_audio_identity import _material_settings
 
 
 class DeepcopyBomb:

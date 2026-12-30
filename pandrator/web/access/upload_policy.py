@@ -7,8 +7,8 @@ from sqlalchemy.orm import Session
 
 from ..accounts.execution_actor import HostActor, UserActor, current_execution_actor
 from ..accounts.job_authorization import require_execution_actor_in_session
-from ..models import UploadSessionRecord
-from ..upload_identity import UploadOwnership, upload_creation_ownership
+from ..db.models import UploadSessionRecord
+from ..ownership.upload_identity import UploadOwnership, upload_creation_ownership
 from .artifact_visibility import resource_visibility_clause
 from .contracts import AccessDenied, ProjectAction
 from .current_session_policy import require_current_session_access

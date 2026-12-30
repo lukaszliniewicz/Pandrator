@@ -4,7 +4,7 @@ from copy import deepcopy
 
 import pytest
 
-from pandrator.web.tts_catalogue_projection import (
+from pandrator.web.providers.tts_catalogue_projection import (
     TtsCatalogueModelNotFoundError,
     _filter_service_models,
 )

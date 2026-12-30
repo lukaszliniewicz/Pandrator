@@ -32,9 +32,9 @@ from werkzeug.test import Client
 
 from pandrator.runtime import DataPaths, startup_status
 from pandrator.web import cli
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app, static_directory
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.database import SCHEMA_HEAD
+from pandrator.web.db.database import SCHEMA_HEAD
 from pandrator.web.startup_gate import MANAGER_BROWSER_BOOTSTRAP_PATH, StartupGate
 
 ROOT = Path(__file__).resolve().parents[1]

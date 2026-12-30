@@ -359,7 +359,7 @@ def test_oversized_asr_japanese_word_is_display_split_without_fake_word_anchors(
 
 def test_native_and_passive_subtitle_projection_match_for_japanese():
     from pandrator.logic.dubbing.subtitle_projection import project_subtitle_display
-    from pandrator.web.dispatch import _finalize_dispatch_values
+    from pandrator.web.dispatch.dispatch import _finalize_dispatch_values
 
     text = "私たちは信教の自由について考えます。世界の人々と共に学ぶことが大切です。"
     values = [{"start_ms": 0, "end_ms": 14000, "text": text, "speaker": "A"}]
@@ -390,14 +390,14 @@ def test_audio_cpp_and_kokoro_cjk_language_aliases():
     "reading", ["いまおか", "イマオカ", "コーヒー", "한국어", "か\u3099", "zōng-jiào"]
 )
 def test_reviewed_native_readings_are_valid(reading):
-    from pandrator.web.pronunciations import validate_respelling
+    from pandrator.web.voices.pronunciations import validate_respelling
 
     assert validate_respelling(reading)
 
 
 def test_reviewed_japanese_name_can_adjoin_particles_but_latin_words_stay_bounded():
-    from pandrator.web.pronunciations import apply_reviewed_pronunciations
-    from pandrator.web.speech_planning import _bounded_pattern
+    from pandrator.web.plans.speech_planning import _bounded_pattern
+    from pandrator.web.voices.pronunciations import apply_reviewed_pronunciations
 
     entry = {"source_form": "今岡", "phonetic": "いまおか"}
     assert (
@@ -409,7 +409,7 @@ def test_reviewed_japanese_name_can_adjoin_particles_but_latin_words_stay_bounde
 
 
 def test_speech_planning_handles_native_script_and_combining_marks():
-    from pandrator.web.speech_planning import (
+    from pandrator.web.plans.speech_planning import (
         _comparison_key,
         _lexical_tokens,
         speech_pronunciation_guidance,
@@ -430,7 +430,7 @@ def test_speech_planning_handles_native_script_and_combining_marks():
 
 @pytest.mark.parametrize("runtime", [False, True])
 def test_explicit_run_limits_override_inherited_automatic_profiles(runtime):
-    from pandrator.web.settings_policy import normalize_subtitle_limit_override
+    from pandrator.web.settings.settings_policy import normalize_subtitle_limit_override
 
     prefix = "subtitle_" if runtime else ""
     flag = prefix + "language_defaults"
@@ -442,7 +442,7 @@ def test_explicit_run_limits_override_inherited_automatic_profiles(runtime):
 
 
 def test_guarded_speech_compilation_does_not_insert_spaces_around_kana_reading():
-    from pandrator.web.speech_planning import compile_plan
+    from pandrator.web.plans.speech_planning import compile_plan
 
     text = "今岡さんのお話です。"
     result = compile_plan(

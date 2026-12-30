@@ -15,29 +15,12 @@ from flask import Flask, jsonify
 from sqlalchemy import insert, select
 
 from pandrator.runtime import DataPaths
-from pandrator.web.artifacts import ArtifactService, sha256_file
-from pandrator.web.auth import Principal
-from pandrator.web.comparison_export_render import (
-    ComparisonExportContext,
-    render_comparison_export,
-)
-from pandrator.web.comparison_export_routes import register_comparison_export_routes
-from pandrator.web.comparison_exports import (
-    _guarded_origin,
-    prepare_comparison_export,
-)
-from pandrator.web.credentials import SecretRedactor
-from pandrator.web.database import Database
-from pandrator.web.generation_audio_versions import (
-    audio_version_take_ids,
-    initialize_audio_version,
-    record_audio_version_take,
-)
-from pandrator.web.idempotency import IdempotencyService
-from pandrator.web.job_execution import current_job_lease
-from pandrator.web.job_identity import job_creation_ownership
-from pandrator.web.jobs import JobQueue
-from pandrator.web.models import (
+from pandrator.web.accounts.auth import Principal
+from pandrator.web.artifacts.artifacts import ArtifactService, sha256_file
+from pandrator.web.credentials.credentials import SecretRedactor
+from pandrator.web.db.database import Database
+from pandrator.web.db.job_execution import current_job_lease
+from pandrator.web.db.models import (
     Artifact,
     AudioTake,
     GenerationPlan,
@@ -49,8 +32,25 @@ from pandrator.web.models import (
     generation_run_takes_table,
     utcnow,
 )
+from pandrator.web.exports.comparison_export_render import (
+    ComparisonExportContext,
+    render_comparison_export,
+)
+from pandrator.web.exports.comparison_export_routes import register_comparison_export_routes
+from pandrator.web.exports.comparison_exports import (
+    _guarded_origin,
+    prepare_comparison_export,
+)
+from pandrator.web.generation.generation_audio_versions import (
+    audio_version_take_ids,
+    initialize_audio_version,
+    record_audio_version_take,
+)
+from pandrator.web.http.idempotency import IdempotencyService
+from pandrator.web.jobs.jobs import JobQueue
+from pandrator.web.ownership.job_identity import job_creation_ownership
 from pandrator.web.projects.identity import create_session_project
-from pandrator.web.settings_policy import stable_hash
+from pandrator.web.settings.settings_policy import stable_hash
 from tests.web_test_support import prepare_web_test_data_root
 
 

@@ -8,8 +8,8 @@ from pathlib import Path
 import pytest
 from sqlalchemy import func, select
 
-from pandrator.web import models as m
-from pandrator.web import voice_routes as routes
+from pandrator.web.db import models as m
+from pandrator.web.voices import voice_routes as routes
 from tests.test_account_authentication_integration import case as case  # noqa: F401
 from tests.test_evidence_access_routes import body, headers, team
 from tests.test_provider_workspace_access import scoped_token, sql_capture

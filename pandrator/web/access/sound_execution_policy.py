@@ -8,8 +8,8 @@ from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session
 
 from ..accounts.execution_actor import HostActor, UserActor, current_execution_actor
-from ..database import Database
-from ..models import Artifact, SessionRecord
+from ..db.database import Database
+from ..db.models import Artifact, SessionRecord
 from .artifact_policy import ArtifactNotFound
 from .artifact_visibility import resource_visibility_clause
 from .contracts import ProjectAction

@@ -7,8 +7,8 @@ from copy import deepcopy
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
-from pandrator.web.generation_history_reads import project_generation_run
-from pandrator.web.generation_run_history import (
+from pandrator.web.generation.generation_history_reads import project_generation_run
+from pandrator.web.generation.generation_run_history import (
     GenerationRunHistory,
     build_generation_run_history,
 )

@@ -14,13 +14,15 @@ from typing import Any, Iterator
 import pytest
 from sqlalchemy import event, insert
 
-from pandrator.web import models as m
-from pandrator.web import plan_blocks
-from pandrator.web.speech_plan_workspace import (
+from pandrator.web.cast import plan_blocks
+from pandrator.web.db import models as m
+from pandrator.web.generation.workflow_generation_finalization import (
+    finalize_run_audio_verification,
+)
+from pandrator.web.plans.speech_plan_workspace import (
     SEGMENT_CHANGED_MESSAGE,
     SEGMENTS_CHANGED_MESSAGE,
 )
-from pandrator.web.workflow_generation_finalization import finalize_run_audio_verification
 
 
 @pytest.fixture

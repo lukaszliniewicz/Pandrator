@@ -13,7 +13,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from .. import models as m
+from ..db import models as m
 from .artifact_policy import require_artifact_access
 from .contracts import AccessContext, ProjectAction
 from .project_policy import require_project_access

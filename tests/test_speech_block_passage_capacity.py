@@ -5,7 +5,7 @@ import time
 import pytest
 
 from pandrator.logic.dubbing.speech_blocks import create_speech_blocks
-from pandrator.web.logical_passages import passage_srt
+from pandrator.web.subtitles.logical_passages import passage_srt
 
 
 def plan(texts, *, cap, **kwargs):

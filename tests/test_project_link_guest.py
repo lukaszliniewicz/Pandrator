@@ -20,18 +20,18 @@ from uuid import uuid4
 import pytest
 
 from pandrator.logic.tts_service_catalogue import AUDIO_CPP_DEFAULT_MODEL as BASE
-from pandrator.web import models as m
 from pandrator.web.accounts.auth_models import BrowserAuthSession
 from pandrator.web.accounts.execution_actor import UserActor, execution_actor_scope
 from pandrator.web.accounts.models import Workspace
-from pandrator.web.guest_choices import require_guest_recognition
-from pandrator.web.project_choices import (
+from pandrator.web.db import models as m
+from pandrator.web.projects.speech_reference_models import ProjectSpeechReference
+from pandrator.web.settings.guest_choices import require_guest_recognition
+from pandrator.web.settings.project_choices import (
     SERVICES_STAY,
     VOICES_STAY,
     ProjectChoiceDenied,
     refused_choices,
 )
-from pandrator.web.projects.speech_reference_models import ProjectSpeechReference
 from tests.test_first_narration_model import Studio, engine  # noqa: F401
 
 OWNER_KEY = "sk-owner-paid-key"

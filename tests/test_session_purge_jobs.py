@@ -12,15 +12,19 @@ import pytest
 from flask import Flask, jsonify
 
 from pandrator.runtime import DataPaths
-from pandrator.web.credentials import SecretRedactor
-from pandrator.web.database import Database, upgrade_database
-from pandrator.web.idempotency import IdempotencyService
-from pandrator.web.jobs import JobQueue
-from pandrator.web.models import Job, SessionPurge, SessionRecord
-from pandrator.web.session_purge import PurgeBlocked, SessionPurgeService
-from pandrator.web.session_purge_job_routes import register_session_purge_job_routes
-from pandrator.web.session_purge_jobs import INSPECTION_KIND, PURGE_KIND, purge_job_handlers
-from pandrator.web.sessions import RevisionConflict, SessionService
+from pandrator.web.credentials.credentials import SecretRedactor
+from pandrator.web.db.database import Database, upgrade_database
+from pandrator.web.db.models import Job, SessionPurge, SessionRecord
+from pandrator.web.http.idempotency import IdempotencyService
+from pandrator.web.jobs.jobs import JobQueue
+from pandrator.web.sessions.session_purge import PurgeBlocked, SessionPurgeService
+from pandrator.web.sessions.session_purge_job_routes import register_session_purge_job_routes
+from pandrator.web.sessions.session_purge_jobs import (
+    INSPECTION_KIND,
+    PURGE_KIND,
+    purge_job_handlers,
+)
+from pandrator.web.sessions.sessions import RevisionConflict, SessionService
 from pandrator_mcp.clients.application import ApplicationClient
 from pandrator_mcp.schemas.session_purge import (
     DeleteSessionPermanentlyInput,
@@ -77,7 +81,9 @@ def fixture(tmp_path, monkeypatch):
             raise KeyError(identifier)
         return record
 
-    monkeypatch.setattr("pandrator.web.session_purge_job_routes.require_job_access", trusted_job)
+    monkeypatch.setattr(
+        "pandrator.web.sessions.session_purge_job_routes.require_job_access", trusted_job
+    )
     route_context: Any = SimpleNamespace(services=services, guards=Guards())
     register_session_purge_job_routes(app, route_context)
     yield SimpleNamespace(

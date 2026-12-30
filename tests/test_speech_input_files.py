@@ -10,8 +10,8 @@ from pathlib import Path
 import pytest
 
 from pandrator.runtime import DataPaths
-from pandrator.web.speech_input_contracts import SpeechInputError
-from pandrator.web.speech_input_files import (
+from pandrator.web.cast.speech_input_contracts import SpeechInputError
+from pandrator.web.cast.speech_input_files import (
     cleanup_files,
     create_staging_directory,
     file_identity,

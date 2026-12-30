@@ -11,7 +11,7 @@ from contextlib import contextmanager
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
-from pandrator.web.voiceover_regroup import repair_regroup_blocks
+from pandrator.web.repair.voiceover_regroup import repair_regroup_blocks
 
 
 class ActivePlanChangedSkipTests(unittest.TestCase):

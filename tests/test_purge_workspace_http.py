@@ -10,9 +10,9 @@ import pytest
 from flask.wrappers import Request
 from sqlalchemy import func, select
 
-from pandrator.web import models as m
-from pandrator.web.jobs import Worker
-from pandrator.web.session_purge import SessionPurgeService
+from pandrator.web.db import models as m
+from pandrator.web.jobs.jobs import Worker
+from pandrator.web.sessions.session_purge import SessionPurgeService
 from tests.test_account_authentication_integration import case as case  # noqa: F401
 from tests.test_evidence_access_routes import body, headers, team
 from tests.test_provider_workspace_access import scoped_token

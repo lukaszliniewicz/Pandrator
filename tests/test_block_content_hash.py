@@ -20,17 +20,15 @@ from sqlalchemy.engine import URL
 from sqlalchemy.orm import load_only
 
 from pandrator.logic.llm_handler import ChatCompletionResult
-from pandrator.web import models as m
-from pandrator.web import plan_blocks
-from pandrator.web import speech_plan_context as context
-from pandrator.web.database import Database, upgrade_database
-from pandrator.web.project_speech_references import (
+from pandrator.web.cast import plan_blocks
+from pandrator.web.cast.project_speech_references import (
     clear_project_speech_reference,
     put_project_speech_reference,
 )
-from pandrator.web.projects.identity import session_project
-from pandrator.web.sessions import SessionService
-from pandrator.web.speech_plan_context import (
+from pandrator.web.db import models as m
+from pandrator.web.db.database import Database, upgrade_database
+from pandrator.web.plans import speech_plan_context as context
+from pandrator.web.plans.speech_plan_context import (
     CONTENT_FIELDS,
     SIGNATURE_FIELDS,
     SIGNATURE_PREFIX,
@@ -39,8 +37,10 @@ from pandrator.web.speech_plan_context import (
     plan_signature,
     signature_matches,
 )
-from pandrator.web.speech_selection import get_speech_selection_context
-from pandrator.web.workflow_handlers import WorkflowHandlers
+from pandrator.web.plans.speech_selection import get_speech_selection_context
+from pandrator.web.projects.identity import session_project
+from pandrator.web.sessions.sessions import SessionService
+from pandrator.web.workflow.workflow_handlers import WorkflowHandlers
 from tests.test_performance_plans import _adopted, adopt, create, get  # noqa: PLC0414
 from tests.test_performance_plans import case as case
 from tests.web_test_support import prepare_web_test_data_root
@@ -207,7 +207,7 @@ def test_the_old_importer_loads_the_module_that_keeps_block_hashes():
 
     code = (
         "import sys, pandrator.web.legacy_migration; "
-        "assert 'pandrator.web.block_content' in sys.modules"
+        "assert 'pandrator.web.db.block_content' in sys.modules"
     )
     subprocess.run(
         [sys.executable, "-c", code],
@@ -369,7 +369,7 @@ def test_the_optimisation_pass_moves_the_signature_of_every_revision_that_lists_
             }
         from types import SimpleNamespace
 
-        from pandrator.web.speech_planning import SPEECH_PROMPT_REVISION
+        from pandrator.web.plans.speech_planning import SPEECH_PROMPT_REVISION
 
         planned = SimpleNamespace(
             text="Doctor Jones",
@@ -378,7 +378,7 @@ def test_the_optimisation_pass_moves_the_signature_of_every_revision_that_lists_
         )
         with (
             patch(
-                "pandrator.web.speech_planning.plan_speech_text",
+                "pandrator.web.plans.speech_planning.plan_speech_text",
                 return_value=planned,
             ),
             patch.object(pass_.handlers, "_save_speech_plan_proposals", return_value=[]),

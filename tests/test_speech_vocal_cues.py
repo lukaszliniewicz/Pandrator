@@ -16,15 +16,15 @@ from pandrator.logic.speech_markup_edits import (
     insert_speech_markup_event,
     slice_speech_markup,
 )
-from pandrator.web import plan_blocks
-from pandrator.web.generation_rendering import _subset
-from pandrator.web.speech_selection import (
+from pandrator.web.cast import plan_blocks
+from pandrator.web.cast.generation_rendering import _subset
+from pandrator.web.plans.speech_selection import (
     _candidate_markup,
     apply_speech_selection,
     get_speech_selection_context,
     preview_speech_selection,
 )
-from pandrator.web.speech_selection_schemas import SpeechSelectionRequest
+from pandrator.web.plans.speech_selection_schemas import SpeechSelectionRequest
 from tests.test_performance_plans import case as case  # noqa: PLC0414
 
 CHARACTERS = [

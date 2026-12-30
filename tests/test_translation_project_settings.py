@@ -8,10 +8,13 @@ from types import SimpleNamespace
 import pytest
 from pydantic import ValidationError
 
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.translation_project_settings import patch_project_settings
-from pandrator.web.translation_projects import create_branches_in_session, create_project_in_session
+from pandrator.web.languages.translation_project_settings import patch_project_settings
+from pandrator.web.languages.translation_projects import (
+    create_branches_in_session,
+    create_project_in_session,
+)
 from pandrator_mcp.errors import PandratorMcpError
 from pandrator_mcp.schemas import PatchTranslationProjectSettingsInput
 from pandrator_mcp.tools.session_branches import patch_translation_project_settings

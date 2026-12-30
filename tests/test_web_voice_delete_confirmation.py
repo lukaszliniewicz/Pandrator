@@ -15,10 +15,10 @@ from sqlalchemy import Table, select
 from pandrator.logic import tts_handler
 from pandrator.web.accounts.execution_actor import HostActor, execution_actor_scope
 from pandrator.web.accounts.identity import initial_personal_workspace
-from pandrator.web.artifacts import ArtifactService
-from pandrator.web.database import Database
-from pandrator.web.models import Artifact, Voice, VoiceSample
-from pandrator.web.workflow_handlers import WorkflowHandlers
+from pandrator.web.artifacts.artifacts import ArtifactService
+from pandrator.web.db.database import Database
+from pandrator.web.db.models import Artifact, Voice, VoiceSample
+from pandrator.web.workflow.workflow_handlers import WorkflowHandlers
 from tests.test_tts_voice_delete_http import API_KEY, BASE_URL, VOICE_ID, HttpScript, response
 from tests.web_test_support import prepare_web_test_data_root
 

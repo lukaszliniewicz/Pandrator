@@ -8,11 +8,11 @@ from typing import Any
 
 import pytest
 
-from pandrator.web import plan_blocks
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.model_base import utcnow
-from pandrator.web.models import (
+from pandrator.web.cast import plan_blocks
+from pandrator.web.db.model_base import utcnow
+from pandrator.web.db.models import (
     AudioTake,
     GenerationPlan,
     GenerationRun,

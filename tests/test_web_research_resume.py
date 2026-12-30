@@ -1,7 +1,7 @@
 """A resumed web research keeps its costs and respects what people changed."""
 
-from pandrator.web.web_research import WebResearchResult
-from pandrator.web.workflow_web_research import (
+from pandrator.web.sources.web_research import WebResearchResult
+from pandrator.web.sources.workflow_web_research import (
     _research_attempts,
     _without_removed_notes,
 )

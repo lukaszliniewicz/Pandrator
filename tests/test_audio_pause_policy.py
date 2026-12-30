@@ -6,15 +6,15 @@ import pytest
 from pydub import AudioSegment
 from sqlalchemy import select
 
-from pandrator.web import models as m
-from pandrator.web import plan_blocks
-from pandrator.web.generation_audio_identity import AudioIdentityContext
-from pandrator.web.generation_cast_runtime import freeze_cast_snapshot, segment_render_parts
-from pandrator.web.generation_rendering import build_render_parts, execute_render_parts
-from pandrator.web.global_settings import GlobalSettingsService
-from pandrator.web.settings_policy import BUILTIN_DEFAULTS, validate_audio_pause_settings
-from pandrator.web.speech_boundaries import assembly_pause, freeze_boundaries
-from pandrator.web.workflow_handlers import _default_silence_after_ms
+from pandrator.web.cast import plan_blocks
+from pandrator.web.cast.generation_cast_runtime import freeze_cast_snapshot, segment_render_parts
+from pandrator.web.cast.generation_rendering import build_render_parts, execute_render_parts
+from pandrator.web.db import models as m
+from pandrator.web.plans.generation_audio_identity import AudioIdentityContext
+from pandrator.web.plans.speech_boundaries import assembly_pause, freeze_boundaries
+from pandrator.web.settings.global_settings import GlobalSettingsService
+from pandrator.web.settings.settings_policy import BUILTIN_DEFAULTS, validate_audio_pause_settings
+from pandrator.web.workflow.workflow_handlers import _default_silence_after_ms
 from tests.test_audiobook_resegmentation import rows, topology
 from tests.test_generation_rendering import CONTROLS
 from tests.test_performance_plans import case as case
@@ -226,7 +226,9 @@ def test_frozen_empty_character_dictionary_does_not_read_current_controls(case, 
     def fail_if_read(*_args, **_kwargs):
         pytest.fail("frozen character dictionary should avoid current control lookup")
 
-    monkeypatch.setattr("pandrator.web.speech_boundaries.get_generation_controls", fail_if_read)
+    monkeypatch.setattr(
+        "pandrator.web.plans.speech_boundaries.get_generation_controls", fail_if_read
+    )
     with case["services"]["database"].session() as session:
         snapshot = {
             "audio": {},
@@ -641,7 +643,7 @@ def test_consecutive_chapter_markers_each_take_the_longest_pause(case):
 
 
 def test_boundary_pause_gives_the_longer_of_paragraph_and_chapter_pause():
-    from pandrator.web.speech_boundaries import boundary_pause
+    from pandrator.web.plans.speech_boundaries import boundary_pause
 
     audio = CHAPTER_AUDIO | {"chapter_silence_ms": 3000}
     assert boundary_pause("chapter", 700, audio) == 3000
@@ -697,7 +699,7 @@ def test_render_parts_defer_requested_voice_gap_to_assembly(
 
 
 def test_voice_gap_settings_do_not_change_multi_voice_provider_request_identity(case, monkeypatch):
-    from pandrator.web import generation_cast_runtime as casting
+    from pandrator.web.cast import generation_cast_runtime as casting
 
     monkeypatch.setattr(casting, "get_generation_controls", lambda session, sid: deepcopy(CONTROLS))
     monkeypatch.setattr(
@@ -894,7 +896,7 @@ def _voice_gap_book(case, *, voice_gap: int = 300) -> list[str]:
     without one, where a start of some blocks is narrowed and takes the
     boundaries an earlier run found.
     """
-    from pandrator.web.generation_controls import save_generation_controls
+    from pandrator.web.cast.generation_controls import save_generation_controls
     from tests.test_performance_plans import adopt, create, get
     from tests.test_performance_segment_validity import cast_settings
 
@@ -973,7 +975,7 @@ def _paragraph_boundary_book(case) -> list[str]:
     The block rows hold no markup of their own, so only the adopted plan's
     annotation gives the first block its boundary.
     """
-    from pandrator.web.generation_controls import save_generation_controls
+    from pandrator.web.cast.generation_controls import save_generation_controls
     from tests.test_performance_plans import adopt, create, get
     from tests.test_performance_segment_validity import cast_settings
 
@@ -1052,7 +1054,7 @@ def test_a_kept_block_whose_voices_fail_is_left_out_of_the_voice_pairing(case, m
     No voice-change gap is judged on either side of it; the start that renders
     it still refuses.
     """
-    from pandrator.web import generation_cast_runtime
+    from pandrator.web.cast import generation_cast_runtime
     from tests.test_performance_segment_validity import start_run
 
     ids = _voice_gap_book(case)
@@ -1080,8 +1082,8 @@ def test_a_kept_block_whose_voices_fail_is_left_out_of_the_voice_pairing(case, m
 
 def test_a_freeze_with_a_voice_gap_builds_the_context_windows_once(case, monkeypatch):
     """Every block's windows are built once for the freeze, not once per block."""
-    from pandrator.web import generation_performance_snapshot, speech_boundaries
-    from pandrator.web.speech_plan_workspace import freeze_speech_snapshot
+    from pandrator.web.plans import generation_performance_snapshot, speech_boundaries
+    from pandrator.web.plans.speech_plan_workspace import freeze_speech_snapshot
     from tests.test_performance_plans import adopt, create
     from tests.test_performance_segment_validity import cast_settings, live_snapshot
 
@@ -1114,7 +1116,7 @@ def test_a_freeze_with_a_voice_gap_builds_the_context_windows_once(case, monkeyp
 
 
 def test_a_rendered_block_whose_voices_fail_refuses_the_start(case, monkeypatch):
-    from pandrator.web import generation_cast_runtime
+    from pandrator.web.cast import generation_cast_runtime
     from tests.test_performance_segment_validity import start_run
 
     ids = _voice_gap_book(case)
@@ -1133,8 +1135,8 @@ def test_a_rendered_block_whose_voices_fail_refuses_the_start(case, monkeypatch)
 
 def test_a_freeze_builds_the_context_windows_once_whatever_blocks_it_names(case, monkeypatch):
     """The language pass asks once for every block's windows, not once a block."""
-    from pandrator.web import generation_performance_snapshot
-    from pandrator.web.speech_plan_workspace import freeze_speech_snapshot
+    from pandrator.web.plans import generation_performance_snapshot
+    from pandrator.web.plans.speech_plan_workspace import freeze_speech_snapshot
     from tests.test_performance_plans import adopt, create
     from tests.test_performance_segment_validity import cast_settings, live_snapshot
 
@@ -1231,7 +1233,7 @@ def test_a_character_edit_between_plan_and_cast_costs_one_more_parse(case, monke
     block once more; the cast freeze's records still serve the render planning
     and the identity pass, and the pauses an unedited start froze are the same.
     """
-    from pandrator.web.generation_controls import (
+    from pandrator.web.cast.generation_controls import (
         get_generation_controls,
         save_generation_controls,
     )
@@ -1263,7 +1265,7 @@ def test_a_character_edit_between_plan_and_cast_costs_one_more_parse(case, monke
 
 def _finish_run(database, run_id: str) -> None:
     """Make a queued run idle, so a speaker plan can be adopted again."""
-    from pandrator.web.models import GenerationRun, Job
+    from pandrator.web.db.models import GenerationRun, Job
 
     with database.immediate_session() as session:
         run = session.get(GenerationRun, run_id)
@@ -1360,7 +1362,7 @@ def test_a_text_edit_forks_the_book_and_the_kept_blocks_are_still_reused(case, m
     prepares. It has no earlier key and is parsed; the blocks that kept their
     IDs are reused from the earlier run, which belongs to the earlier revision.
     """
-    from pandrator.web import plan_blocks
+    from pandrator.web.cast import plan_blocks
     from tests.test_performance_segment_validity import start_run
 
     ids = _voice_gap_book(case, voice_gap=0)
@@ -1394,7 +1396,7 @@ def test_a_text_edit_forks_the_book_and_the_kept_blocks_are_still_reused(case, m
 
 def test_a_character_edit_and_a_new_plan_parse_every_block_again(case, monkeypatch):
     """Characters are part of the key: another dictionary parses every block."""
-    from pandrator.web.generation_controls import (
+    from pandrator.web.cast.generation_controls import (
         get_generation_controls,
         save_generation_controls,
     )
@@ -1445,8 +1447,8 @@ def test_a_kept_block_whose_markup_cannot_be_read_stores_no_key(case, monkeypatc
     stores no key for it; the next start parses it again and still prepares,
     and its pause is its pause kind's.
     """
-    from pandrator.web import plan_blocks
-    from pandrator.web.generation_controls import save_generation_controls
+    from pandrator.web.cast import plan_blocks
+    from pandrator.web.cast.generation_controls import save_generation_controls
     from tests.test_performance_segment_validity import start_run
 
     ids = case["segment_ids"]
@@ -1574,7 +1576,7 @@ def test_a_pause_entry_that_is_not_a_mapping_is_parsed_again(case, monkeypatch):
 
 
 def test_a_freeze_without_store_keys_leaves_no_key_map_behind(case):
-    from pandrator.web import plan_blocks
+    from pandrator.web.cast import plan_blocks
 
     database = case["services"]["database"]
     with database.session() as session:
@@ -1592,7 +1594,7 @@ def test_a_freeze_without_store_keys_leaves_no_key_map_behind(case):
 
 
 def test_a_start_from_a_runs_saved_settings_begins_without_a_key_map(case):
-    from pandrator.web.workspace import GenerationService
+    from pandrator.web.generation.workspace import GenerationService
 
     prepared = {
         "run_override": {},
@@ -1651,8 +1653,8 @@ _BOUNDARY_CORPUS = (
 )
 def test_the_boundary_of_unchanged_markup_is_pinned(label, xml, text, expected):
     """A change to the parser's rules must raise BOUNDARY_RULES_VERSION."""
-    from pandrator.web.generation_cast_runtime import remapped_markup
-    from pandrator.web.speech_boundaries import effective_speech_boundary
+    from pandrator.web.cast.generation_cast_runtime import remapped_markup
+    from pandrator.web.plans.speech_boundaries import effective_speech_boundary
 
     parsed = remapped_markup(xml, "block", text, [])
     assert effective_speech_boundary(parsed) == expected, (
@@ -1661,8 +1663,8 @@ def test_the_boundary_of_unchanged_markup_is_pinned(label, xml, text, expected):
 
 
 def test_a_boundary_key_changes_with_each_input_and_the_rules_version(monkeypatch):
-    from pandrator.web import speech_boundaries
-    from pandrator.web.speech_boundaries import boundary_key
+    from pandrator.web.plans import speech_boundaries
+    from pandrator.web.plans.speech_boundaries import boundary_key
 
     base = boundary_key("<segment/>", "block", "text", "characters")
     assert len(base) == 16
@@ -1677,7 +1679,7 @@ def test_a_boundary_key_changes_with_each_input_and_the_rules_version(monkeypatc
 
 def test_a_preparation_reads_the_plans_signature_once(case, monkeypatch):
     """The guard, the speaker plan's fit and the snapshot share one read."""
-    from pandrator.web import speech_plan_context
+    from pandrator.web.plans import speech_plan_context
     from tests.test_performance_plans import adopt, create
     from tests.test_performance_segment_validity import cast_settings
 
@@ -1706,12 +1708,12 @@ def test_a_preparation_reads_the_plans_signature_once(case, monkeypatch):
 
 def test_a_plan_edit_between_the_read_and_the_write_refuses_the_start(case):
     """The guard under the writer reads the signature again."""
-    from pandrator.web import plan_blocks
-    from pandrator.web.generation_start_preparation import (
+    from pandrator.web.cast import plan_blocks
+    from pandrator.web.generation.generation_start_preparation import (
         SNAPSHOT_GUARD_CONFLICT,
         snapshot_guard,
     )
-    from pandrator.web.settings_policy import RevisionConflict
+    from pandrator.web.settings.settings_policy import RevisionConflict
 
     generation = case["services"]["generation"]
     database = case["services"]["database"]

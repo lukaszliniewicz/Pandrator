@@ -10,8 +10,8 @@ from sqlalchemy.orm import Session
 from ..accounts.execution_actor import HostActor, UserActor, current_execution_actor
 from ..accounts.job_authorization import require_execution_actor_in_session
 from ..accounts.models import Workspace
-from ..job_execution import current_job_lease
-from ..models import Job, SoundVariant
+from ..db.job_execution import current_job_lease
+from ..db.models import Job, SoundVariant
 from .contracts import AccessDenied, ProjectAction, WorkspaceNotFound
 from .sound_library_policy import _deny_saved_actorless_lease, require_sound_library_workspace
 

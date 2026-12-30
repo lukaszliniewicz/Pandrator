@@ -2,7 +2,10 @@
 
 from copy import deepcopy
 
-from pandrator.web.speech_preview_settings import public_preview_payload, public_preview_settings
+from pandrator.web.providers.speech_preview_settings import (
+    public_preview_payload,
+    public_preview_settings,
+)
 
 
 def test_preview_projection_preserves_choices_and_excludes_connection_credentials_and_inline_audio():

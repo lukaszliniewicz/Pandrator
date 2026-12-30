@@ -74,7 +74,7 @@ def pytest_runtest_setup(item: pytest.Item) -> None:
     module or class are copies too. A test marked ``fresh_database`` builds
     its own, and so does every test with PANDRATOR_TEST_FRESH_DATABASES=1.
     """
-    module = sys.modules.get("pandrator.web.database")
+    module = sys.modules.get("pandrator.web.db.database")
     if module is None:
         return
     fresh = (

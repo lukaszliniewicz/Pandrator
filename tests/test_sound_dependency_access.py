@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from sqlalchemy import event, select, text
 
-from pandrator.web import models as m
+from pandrator.web.db import models as m
 from pandrator.web.projects.models import ProjectMembership
 from tests.test_evidence_access_routes import body, headers
 from tests.test_project_sound_workspace_access import add, cue, source
@@ -84,7 +84,7 @@ def test_latest_cue_removal_closes_bytes_while_history_remains(library):
     )
     assert u.alice.get(path).status_code == 404
     with f.case.database.snapshot_session() as session:
-        from pandrator.web.sound_project_models import ProjectSoundCue
+        from pandrator.web.sounds.sound_project_models import ProjectSoundCue
 
         assert session.scalar(select(ProjectSoundCue.id).limit(1)) is not None
 

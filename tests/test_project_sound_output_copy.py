@@ -4,7 +4,7 @@ from copy import deepcopy
 
 import pytest
 
-from pandrator.web.projects.copy_outputs import (
+from pandrator.web.project_copy.copy_outputs import (
     COPIED_OUTPUT_KEY,
     SAVED_SPEECH_ROLE,
     SOUND_MIX_ROLE,

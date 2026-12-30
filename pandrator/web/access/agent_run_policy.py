@@ -6,7 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..accounts.execution_actor import current_execution_actor
-from ..models import AgentRun
+from ..db.models import AgentRun
 from .contracts import ProjectAction
 from .current_session_policy import require_current_session_access
 from .project_permissions import validate_project_action

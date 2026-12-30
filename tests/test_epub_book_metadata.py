@@ -16,14 +16,14 @@ from pydub.generators import Sine
 from sqlalchemy import select
 
 from pandrator.logic.ffprobe_answer import read_ffprobe_json
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.artifacts import ArtifactService
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.jobs import JobQueue
-from pandrator.web.models import Artifact, ArtifactEdge, GenerationSegment
-from pandrator.web.workflow_handlers import WorkflowHandlers
-from pandrator.web.workspace import GenerationService
-from pandrator.web.workspace_settings import WorkspaceSettingsService
+from pandrator.web.artifacts.artifacts import ArtifactService
+from pandrator.web.db.models import Artifact, ArtifactEdge, GenerationSegment
+from pandrator.web.generation.workspace import GenerationService
+from pandrator.web.jobs.jobs import JobQueue
+from pandrator.web.settings.workspace_settings import WorkspaceSettingsService
+from pandrator.web.workflow.workflow_handlers import WorkflowHandlers
 
 
 def _cover_bytes(*, palette: bool = False, kind: str = "") -> bytes:
@@ -350,7 +350,7 @@ class TestEpubBookMetadata:
             ],
         )
         artifacts = ArtifactService(self.db, self.paths)
-        from pandrator.web.models import SessionRecord
+        from pandrator.web.db.models import SessionRecord
 
         with self.db.session() as db_session:
             storage_key = db_session.get(SessionRecord, session_id).storage_key
@@ -373,8 +373,8 @@ class TestEpubBookMetadata:
                 path, kind="audio", role="generation_take", session_id=session_id
             )
             with self.db.session() as db_session:
-                import pandrator.web.plan_blocks as plan_blocks
-                from pandrator.web.models import AudioTake
+                import pandrator.web.cast.plan_blocks as plan_blocks
+                from pandrator.web.db.models import AudioTake
 
                 segment = plan_blocks.block_by_id(db_session, segment_id)
                 segment.status = "completed"
@@ -461,7 +461,7 @@ class TestEpubBookMetadata:
     def test_legacy_epub_gains_metadata_on_cleaning_and_read_stays_bounded(self, tmp_path):
         import threading
 
-        from pandrator.web.workflow_handlers import WorkflowHandlers
+        from pandrator.web.workflow.workflow_handlers import WorkflowHandlers
 
         session_id = self._session()
         epub = _write_epub(
@@ -521,7 +521,7 @@ class TestEpubBookMetadata:
         with self.db.session() as db_session:
             event.listen(db_session.bind, "before_cursor_execute", count)
             try:
-                from pandrator.web.workspace_settings import WorkspaceSettingsService
+                from pandrator.web.settings.workspace_settings import WorkspaceSettingsService
 
                 WorkspaceSettingsService.get_in_session(db_session, session_id, "output")
             finally:
@@ -530,7 +530,7 @@ class TestEpubBookMetadata:
 
     def test_cover_is_readable_from_a_second_project_and_hidden_from_lists(self, tmp_path):
         from pandrator.web.access.assembly_input_policy import require_assembly_cover
-        from pandrator.web.models import SessionSource, SourceAsset
+        from pandrator.web.db.models import SessionSource, SourceAsset
 
         session_id = self._session()
         epub = _write_epub(
@@ -568,7 +568,7 @@ class TestEpubBookMetadata:
         with self.db.session() as db_session:
             assert require_assembly_cover(db_session, cover_id).artifact_id == cover_id
 
-        from pandrator.web.model_base import utcnow
+        from pandrator.web.db.model_base import utcnow
 
         with self.db.immediate_session() as db_session:
             source = db_session.get(Artifact, source_id)
@@ -578,7 +578,7 @@ class TestEpubBookMetadata:
             assert db_session.get(Artifact, cover_id).state == "deleted"
 
     def _assemble_m4b(self, session_id):
-        from pandrator.web.models import AudioTake, GenerationSegment, SessionRecord
+        from pandrator.web.db.models import AudioTake, GenerationSegment, SessionRecord
 
         jobs = JobQueue(self.db)
         workspace_settings = WorkspaceSettingsService(self.db)
@@ -612,7 +612,7 @@ class TestEpubBookMetadata:
                 path, kind="audio", role="generation_take", session_id=session_id
             )
             with self.db.session() as db_session:
-                import pandrator.web.plan_blocks as plan_blocks
+                import pandrator.web.cast.plan_blocks as plan_blocks
 
                 segment = plan_blocks.block_by_id(db_session, segment_id)
                 segment.status = "completed"

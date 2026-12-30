@@ -350,7 +350,7 @@ def test_mcp_explicit_qwen_choice_is_accepted():
 
 
 def test_pre_aligned_japanese_units_are_reused_by_media_edit():
-    from pandrator.web.media_edit import MediaEditService
+    from pandrator.web.media_edit.media_edit import MediaEditService
 
     text = "日本語です。"
     words = tuple(

@@ -13,22 +13,22 @@ from sqlalchemy import event, select
 
 from pandrator.logic.source_cleaning import SourceBlock, SourceDocument
 from pandrator.runtime import DataPaths
-from pandrator.web import source_cleaning_dispatch as dispatch
 from pandrator.web.access import source_dispatch_policy as policy
 from pandrator.web.access.contracts import AccessDenied, ProjectAction
 from pandrator.web.accounts.execution_actor import execution_actor_scope
 from pandrator.web.accounts.models import WorkspaceMembership
-from pandrator.web.artifacts import ArtifactService
-from pandrator.web.dispatch import DispatchError
-from pandrator.web.job_execution import JobLease, current_job_lease
-from pandrator.web.jobs import JobQueue
-from pandrator.web.models import (
+from pandrator.web.artifacts.artifacts import ArtifactService
+from pandrator.web.db.job_execution import JobLease, current_job_lease
+from pandrator.web.db.models import (
     ApiToken,
     SessionRecord,
     SourceCleaningDispatchBatch,
     SourceCleaningDispatchRun,
     new_id,
 )
+from pandrator.web.dispatch import source_cleaning_dispatch as dispatch
+from pandrator.web.dispatch.dispatch import DispatchError
+from pandrator.web.jobs.jobs import JobQueue
 from pandrator.web.projects.models import Project, ProjectMembership
 from tests.test_job_access_policy import _context
 from tests.test_job_access_policy import block_network_attempts as block_network_attempts

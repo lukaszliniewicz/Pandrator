@@ -15,9 +15,9 @@ from sqlalchemy import func, select
 
 from pandrator.logic import tts_handler
 from pandrator.logic.tts_retry import TtsRetryGate
-from pandrator.web import models as m
-from pandrator.web import speech_inputs
 from pandrator.web.accounts.execution_actor import execution_actor_scope
+from pandrator.web.cast import speech_inputs
+from pandrator.web.db import models as m
 from tests.test_evidence_access_routes import body, headers
 from tests.test_google_design_workspace_http import case as case  # noqa: F401
 from tests.test_google_design_workspace_http import design as design  # noqa: F401

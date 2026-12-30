@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from pandrator.web import generation_segment_reads as reads
+from pandrator.web.generation import generation_segment_reads as reads
 from pandrator_mcp.schemas import ListGenerationSegmentsInput, VoiceCatalogInput
 from pandrator_mcp.schemas.generation import SelectTakeInput, UpdateGenerationSegmentInput
 from pandrator_mcp.tools.generation import (

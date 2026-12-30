@@ -9,7 +9,7 @@ from sqlalchemy import and_, select
 from sqlalchemy.orm import Session
 
 from ..accounts.models import Workspace, WorkspaceMembership
-from ..models import SessionRecord
+from ..db.models import SessionRecord
 from ..projects.models import Project, ProjectMembership
 from .contracts import AccessContext
 from .project_permissions import (

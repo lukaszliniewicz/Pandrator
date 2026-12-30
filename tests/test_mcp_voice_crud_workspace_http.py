@@ -7,7 +7,7 @@ from typing import Any, cast
 
 import pytest
 
-from pandrator.web import models as m
+from pandrator.web.db import models as m
 from pandrator.web.openapi import build_openapi_document
 from pandrator_mcp.clients.application_voices import ApplicationVoiceMethods
 from pandrator_mcp.context import McpRuntime

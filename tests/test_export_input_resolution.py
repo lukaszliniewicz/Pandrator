@@ -10,16 +10,16 @@ from unittest import mock
 
 from sqlalchemy import event, func, select
 
-from pandrator.web.artifacts import ArtifactService
-from pandrator.web.database import Database
-from pandrator.web.export_audio_version import (
+from pandrator.web.artifacts.artifacts import ArtifactService
+from pandrator.web.artifacts.export_audio_version import (
     MESSAGE_CANDIDATE_LIMIT,
     ambiguous_versions_message,
     describe_export_audio,
     utc_iso,
 )
-from pandrator.web.export_contract import build_export_contract
-from pandrator.web.models import (
+from pandrator.web.artifacts.source_resolution import resolve_media_source
+from pandrator.web.db.database import Database
+from pandrator.web.db.models import (
     Artifact,
     ArtifactEdge,
     GenerationPlan,
@@ -29,15 +29,15 @@ from pandrator.web.models import (
     OutputAssembly,
     generation_revision_blocks_table,
 )
-from pandrator.web.output_settings_snapshot import build_output_settings_snapshot
-from pandrator.web.sessions import SessionService
-from pandrator.web.settings_policy import stable_hash
-from pandrator.web.source_library import SourceLibraryService
-from pandrator.web.source_resolution import resolve_media_source
-from pandrator.web.workflow_generation_finalization import finalize_generation_run
-from pandrator.web.workflow_handlers import WorkflowHandlers
-from pandrator.web.workspace import GenerationService
-from pandrator.web.workspace_settings import WorkspaceSettingsService
+from pandrator.web.generation.workflow_generation_finalization import finalize_generation_run
+from pandrator.web.generation.workspace import GenerationService
+from pandrator.web.sessions.sessions import SessionService
+from pandrator.web.settings.output_settings_snapshot import build_output_settings_snapshot
+from pandrator.web.settings.settings_policy import stable_hash
+from pandrator.web.settings.workspace_settings import WorkspaceSettingsService
+from pandrator.web.sources.source_library import SourceLibraryService
+from pandrator.web.subtitles.export_contract import build_export_contract
+from pandrator.web.workflow.workflow_handlers import WorkflowHandlers
 from tests.web_test_support import prepare_web_test_data_root
 
 
@@ -227,8 +227,8 @@ class ExportInputResolutionTests(unittest.TestCase):
         with (
             mock.patch.object(self.handlers, "_resolve_input") as resolve,
             mock.patch.object(self.handlers.artifacts, "register") as register,
-            mock.patch("pandrator.web.workflow_export.shutil.copy2") as copy,
-            mock.patch("pandrator.web.workflow_export.subprocess.run") as render,
+            mock.patch("pandrator.web.exports.workflow_export.shutil.copy2") as copy,
+            mock.patch("pandrator.web.exports.workflow_export.subprocess.run") as render,
             mock.patch("pandrator.logic.dubbing.audio_sync.media_has_audio_stream") as probe,
         ):
             with self.assertRaisesRegex(ValueError, message):
@@ -343,7 +343,7 @@ class ExportInputResolutionTests(unittest.TestCase):
             "This narration was assembled as M4B. Assemble it again to export it as MP3.",
         )
         payload["settings"]["format"] = "m4b"
-        from pandrator.web.export_inputs import resolve_export_inputs
+        from pandrator.web.exports.export_inputs import resolve_export_inputs
 
         inputs = resolve_export_inputs(self.handlers, payload)
         self.assertEqual(1, len(inputs.assembled_audio_candidates))
@@ -862,7 +862,7 @@ class ExportInputResolutionTests(unittest.TestCase):
         self.assertNotIn("cannot be chosen", message)
 
     def test_revisions_that_share_blocks_name_the_active_revisions_assembly(self):
-        from pandrator.web.jobs import JobQueue
+        from pandrator.web.jobs.jobs import JobQueue
 
         self.new_audiobook_session("Shared blocks")
         service = GenerationService(
@@ -929,7 +929,7 @@ class ExportInputResolutionTests(unittest.TestCase):
         self.assertIs(False, version["run_exportable"])
 
     def test_the_current_session_assembly_breaks_ties_by_id_like_the_description(self):
-        from pandrator.web.workflow_plans import WorkflowExecutionPlanService
+        from pandrator.web.workflow.workflow_plans import WorkflowExecutionPlanService
 
         self.new_audiobook_session("Tie")
         revisions = self.add_plan_with_revisions()

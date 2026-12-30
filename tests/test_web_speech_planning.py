@@ -5,7 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from pandrator.logic.llm_handler import ChatCompletionResult
-from pandrator.web.speech_planning import (
+from pandrator.web.plans.speech_planning import (
     FLEXIBLE_SYSTEM_PROMPT,
     GUARDED_SYSTEM_PROMPT,
     SPEECH_PROMPT_REVISION,
@@ -162,7 +162,7 @@ class SpeechPlanningTests(unittest.TestCase):
             )
 
         with patch(
-            "pandrator.web.speech_planning.plan_speech_text",
+            "pandrator.web.plans.speech_planning.plan_speech_text",
             side_effect=InterruptedError("Speech planning was canceled."),
         ):
             with self.assertRaises(InterruptedError) as raised:

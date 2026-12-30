@@ -21,12 +21,13 @@ from jsonschema.exceptions import ValidationError as JsonSchemaValidationError
 from pydantic import ValidationError
 from sqlalchemy import func, select
 
-from pandrator.web import models as m
-from pandrator.web import performance_entries, plan_blocks
-from pandrator.web.block_content import PAUSE_BEFORE_OVERRIDE_KEY
-from pandrator.web.performance_plans import adopted_plan_fits
-from pandrator.web.speech_plan_context import plan_signature
-from pandrator.web.speech_plan_workspace import review_speech_plan
+from pandrator.web.cast import plan_blocks
+from pandrator.web.db import models as m
+from pandrator.web.db.block_content import PAUSE_BEFORE_OVERRIDE_KEY
+from pandrator.web.plans import performance_entries
+from pandrator.web.plans.performance_plans import adopted_plan_fits
+from pandrator.web.plans.speech_plan_context import plan_signature
+from pandrator.web.plans.speech_plan_workspace import review_speech_plan
 from pandrator_mcp.schemas.generation import (
     UpdateGenerationSegmentBatchItem,
     UpdateGenerationSegmentInput,
@@ -635,7 +636,7 @@ def test_mixed_batch_without_an_edit_copy_follows_both_blocks_in_one_plan_judgem
     assert all(before["fits"].values())
     moved: list[str] = []
     monkeypatch.setattr(
-        "pandrator.web.workspace.unplace_edited_words",
+        "pandrator.web.generation.workspace.unplace_edited_words",
         lambda _session, _session_id, _revision_id, ids: moved.extend(ids),
     )
     outcome = _batch(
@@ -795,7 +796,7 @@ def test_a_shared_block_edit_leaves_an_older_revision_without_a_plan_alone(book)
 
 
 def test_the_api_refuses_a_pause_above_the_mcp_ceiling_and_leaves_a_stored_one_alone(book):
-    from pandrator.web.schemas import SEGMENT_PAUSE_MAX_MS
+    from pandrator.web.http.schemas import SEGMENT_PAUSE_MAX_MS
     from pandrator_mcp.schemas.generation import MAX_SEGMENT_PAUSE_MS
 
     assert SEGMENT_PAUSE_MAX_MS == MAX_SEGMENT_PAUSE_MS == 60_000

@@ -12,12 +12,12 @@ from unittest.mock import patch
 from sqlalchemy import func, select
 
 from pandrator.runtime import DataPaths
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.credentials import ResolvedCredential
-from pandrator.web.database import Database
-from pandrator.web.generation_provider_preflight import generation_provider_preflight
-from pandrator.web.models import GenerationRun, GenerationSegment, Job
+from pandrator.web.credentials.credentials import ResolvedCredential
+from pandrator.web.db.database import Database
+from pandrator.web.db.models import GenerationRun, GenerationSegment, Job
+from pandrator.web.generation.generation_provider_preflight import generation_provider_preflight
 
 
 class GenerationProviderPreflightTests(unittest.TestCase):
@@ -70,7 +70,7 @@ class GenerationProviderPreflightTests(unittest.TestCase):
 
         with (
             patch(
-                "pandrator.web.generation_provider_preflight.resolve_provider_credential",
+                "pandrator.web.generation.generation_provider_preflight.resolve_provider_credential",
                 return_value=ResolvedCredential(
                     value=secret_path.read_text(encoding="utf-8"), source="file"
                 ),
@@ -113,7 +113,7 @@ class GenerationProviderPreflightTests(unittest.TestCase):
         with (
             patch.dict(os.environ, {"GOOGLE_CLOUD_PROJECT": "", "GCLOUD_PROJECT": ""}),
             patch(
-                "pandrator.web.generation_provider_preflight.resolve_provider_credential",
+                "pandrator.web.generation.generation_provider_preflight.resolve_provider_credential",
                 return_value=ResolvedCredential(
                     value=secret_path.read_text(encoding="utf-8"), source="file"
                 ),
@@ -160,7 +160,7 @@ class GenerationProviderPreflightTests(unittest.TestCase):
                 with (
                     self.subTest(secret_ref=secret_ref),
                     patch(
-                        "pandrator.web.generation_provider_preflight.resolve_provider_credential",
+                        "pandrator.web.generation.generation_provider_preflight.resolve_provider_credential",
                         return_value=credential,
                     ),
                 ):
@@ -181,7 +181,7 @@ class GenerationProviderPreflightTests(unittest.TestCase):
                 {"GOOGLE_CLOUD_PROJECT": "public-project", "GCLOUD_PROJECT": "fallback-project"},
             ),
             patch(
-                "pandrator.web.generation_provider_preflight.resolve_provider_credential",
+                "pandrator.web.generation.generation_provider_preflight.resolve_provider_credential",
                 return_value=ResolvedCredential(source="none"),
             ),
         ):
@@ -197,7 +197,7 @@ class GenerationProviderPreflightTests(unittest.TestCase):
         secret_path.write_text("NOT_JSON_SECRET_SENTINEL", encoding="utf-8")
 
         with patch(
-            "pandrator.web.generation_provider_preflight.resolve_provider_credential",
+            "pandrator.web.generation.generation_provider_preflight.resolve_provider_credential",
             return_value=ResolvedCredential(
                 value=secret_path.read_text(encoding="utf-8"), source="file"
             ),
@@ -217,7 +217,7 @@ class GenerationProviderPreflightTests(unittest.TestCase):
     def test_structured_vertex_model_warns_for_non_global_location(self):
         with (
             patch(
-                "pandrator.web.generation_provider_preflight.resolve_provider_credential",
+                "pandrator.web.generation.generation_provider_preflight.resolve_provider_credential",
                 return_value=ResolvedCredential(source="none"),
             ),
             patch(
@@ -241,7 +241,7 @@ class GenerationProviderPreflightTests(unittest.TestCase):
         with (
             patch.dict(os.environ, {"PREFLIGHT_GEMINI_KEY_SENTINEL": "API_KEY_SENTINEL"}),
             patch(
-                "pandrator.web.generation_provider_preflight.resolve_provider_credential",
+                "pandrator.web.generation.generation_provider_preflight.resolve_provider_credential",
                 return_value=ResolvedCredential(value="API_KEY_SENTINEL", source="environment"),
             ),
         ):
@@ -273,7 +273,7 @@ class GenerationProviderPreflightTests(unittest.TestCase):
         with (
             patch.dict(os.environ, {"GEMINI_API_KEY": ""}),
             patch(
-                "pandrator.web.generation_provider_preflight.resolve_provider_credential",
+                "pandrator.web.generation.generation_provider_preflight.resolve_provider_credential",
                 return_value=ResolvedCredential(
                     environment_variable="GEMINI_API_KEY", source="environment"
                 ),
@@ -289,7 +289,7 @@ class GenerationProviderPreflightTests(unittest.TestCase):
         with (
             patch.dict(os.environ, {"GOOGLE_CLOUD_PROJECT": "must-not-be-used"}),
             patch(
-                "pandrator.web.generation_provider_preflight.resolve_provider_credential",
+                "pandrator.web.generation.generation_provider_preflight.resolve_provider_credential",
                 side_effect=RuntimeError("PRIVATE_PATH_SENTINEL"),
             ),
         ):

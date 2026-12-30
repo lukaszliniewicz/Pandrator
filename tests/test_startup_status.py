@@ -22,8 +22,8 @@ import psutil
 import pytest
 
 from pandrator.runtime import DataPaths, startup_status
-from pandrator.web import database
-from pandrator.web.database import SCHEMA_HEAD, upgrade_database
+from pandrator.web.db import database
+from pandrator.web.db.database import SCHEMA_HEAD, upgrade_database
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = ROOT / "tests/fixtures/schema-0089-cast-book.sql.gz"

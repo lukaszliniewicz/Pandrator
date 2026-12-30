@@ -6,12 +6,12 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy import event
 
-from pandrator.web.credentials import SecretRedactor
-from pandrator.web.database import Database
-from pandrator.web.http_serialization import job_payload, model_payload
-from pandrator.web.jobs import JobQueue
-from pandrator.web.sessions import SessionService
-from pandrator.web.work import WorkService
+from pandrator.web.credentials.credentials import SecretRedactor
+from pandrator.web.db.database import Database
+from pandrator.web.http.http_serialization import job_payload, model_payload
+from pandrator.web.jobs.jobs import JobQueue
+from pandrator.web.jobs.work import WorkService
+from pandrator.web.sessions.sessions import SessionService
 from tests.web_test_support import prepare_web_test_data_root
 
 

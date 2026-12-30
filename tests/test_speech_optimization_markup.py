@@ -6,20 +6,20 @@ from types import SimpleNamespace
 
 import pytest
 
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.dispatch import DispatchError
-from pandrator.web.generation_controls import (
+from pandrator.web.cast.generation_controls import (
     get_generation_controls,
     save_generation_controls,
 )
-from pandrator.web.models import SpeechOptimizationDispatchBatch, utcnow
-from pandrator.web.schemas import (
+from pandrator.web.db.models import SpeechOptimizationDispatchBatch, utcnow
+from pandrator.web.dispatch.dispatch import DispatchError
+from pandrator.web.dispatch.speech_optimization_dispatch import (
+    SpeechOptimizationDispatchRunService,
+)
+from pandrator.web.http.schemas import (
     SpeechOptimizationDispatchBatchSubmitRequest,
     SpeechOptimizationDispatchRunCreateRequest,
-)
-from pandrator.web.speech_optimization_dispatch import (
-    SpeechOptimizationDispatchRunService,
 )
 from pandrator_mcp.schemas.speech_optimization_dispatch import (
     CreateSpeechOptimizationDispatchRunInput,

@@ -2,8 +2,8 @@ import tempfile
 import unittest
 from unittest import mock
 
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
 from tests.web_test_support import prepare_web_test_data_root
 
 
@@ -47,7 +47,7 @@ class AudioCppCatalogueApiTests(unittest.TestCase):
             "families": [],
         }
         with mock.patch(
-            "pandrator.web.service_routes.catalogue_page",
+            "pandrator.web.providers.service_routes.catalogue_page",
             return_value=payload,
         ) as catalogue_page:
             response = self.client.get(

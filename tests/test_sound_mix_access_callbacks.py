@@ -15,16 +15,16 @@ import pytest
 import requests.sessions
 from sqlalchemy import event, func, select
 
-from pandrator.web import sound_mix_manifest as manifest
-from pandrator.web import sound_mix_publication as publication
-from pandrator.web import sound_mix_render as renderer
-from pandrator.web.artifacts import sha256_file
-from pandrator.web.job_execution import current_job_lease
-from pandrator.web.models import Artifact
-from pandrator.web.sound_mix_admission import find_verified_mix_cache
-from pandrator.web.sound_mix_claims import _cleanup_uncommitted, _validate_claim
-from pandrator.web.sound_mix_inputs import _read_take_wav
-from pandrator.web.sound_mix_plan import build_sound_mix_plan
+from pandrator.web.artifacts.artifacts import sha256_file
+from pandrator.web.db.job_execution import current_job_lease
+from pandrator.web.db.models import Artifact
+from pandrator.web.sounds import sound_mix_manifest as manifest
+from pandrator.web.sounds import sound_mix_publication as publication
+from pandrator.web.sounds import sound_mix_render as renderer
+from pandrator.web.sounds.sound_mix_admission import find_verified_mix_cache
+from pandrator.web.sounds.sound_mix_claims import _cleanup_uncommitted, _validate_claim
+from pandrator.web.sounds.sound_mix_inputs import _read_take_wav
+from pandrator.web.sounds.sound_mix_plan import build_sound_mix_plan
 from tests.test_sound_mix_service import SoundMixDomain, _render, _write_pcm
 from tests.test_sound_mix_service import domain as domain
 

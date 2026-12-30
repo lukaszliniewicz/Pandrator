@@ -10,17 +10,17 @@ from unittest import mock
 from sqlalchemy import event, select
 
 from pandrator.logic.book_timing import AlignedBookText, BookWord, alignment_identity
-from pandrator.web import plan_blocks
-from pandrator.web.artifacts import ArtifactService
-from pandrator.web.database import Database
-from pandrator.web.export_inputs import ExportInputs
-from pandrator.web.jobs import JobQueue
-from pandrator.web.models import Artifact, AudioTake, GenerationRun, GenerationSegment
-from pandrator.web.sessions import SessionService
-from pandrator.web.workflow_book_export import export_book
-from pandrator.web.workflow_output_context import OutputWorkflowContext
-from pandrator.web.workspace import GenerationService
-from pandrator.web.workspace_settings import WorkspaceSettingsService
+from pandrator.web.artifacts.artifacts import ArtifactService
+from pandrator.web.cast import plan_blocks
+from pandrator.web.db.database import Database
+from pandrator.web.db.models import Artifact, AudioTake, GenerationRun, GenerationSegment
+from pandrator.web.exports.export_inputs import ExportInputs
+from pandrator.web.exports.workflow_book_export import export_book
+from pandrator.web.generation.workspace import GenerationService
+from pandrator.web.jobs.jobs import JobQueue
+from pandrator.web.jobs.workflow_output_context import OutputWorkflowContext
+from pandrator.web.sessions.sessions import SessionService
+from pandrator.web.settings.workspace_settings import WorkspaceSettingsService
 from tests.web_test_support import prepare_web_test_data_root
 
 
@@ -183,7 +183,7 @@ class FrozenBookExportTests(unittest.TestCase):
 
     def run_export(self, payload=None, progress=None, **overrides):
         with mock.patch(
-            "pandrator.web.workflow_book_export.align_book_text", side_effect=self.alignment
+            "pandrator.web.exports.workflow_book_export.align_book_text", side_effect=self.alignment
         ) as align:
             result = export_book(
                 self.context,
@@ -251,7 +251,8 @@ class FrozenBookExportTests(unittest.TestCase):
 
     def test_whole_segment_never_aligns_or_builds_model_identity(self):
         with mock.patch(
-            "pandrator.web.workflow_book_export.alignment_identity", wraps=alignment_identity
+            "pandrator.web.exports.workflow_book_export.alignment_identity",
+            wraps=alignment_identity,
         ) as identity:
             result, align = self.run_export(book_cue_mode="segments")
         align.assert_not_called()
@@ -281,7 +282,7 @@ class FrozenBookExportTests(unittest.TestCase):
 
         self.alignment = installing_alignment
         with mock.patch(
-            "pandrator.web.workflow_book_export.alignment_identity", side_effect=identity
+            "pandrator.web.exports.workflow_book_export.alignment_identity", side_effect=identity
         ):
             self.run_export()
             result, align = self.run_export()
@@ -523,7 +524,7 @@ class FrozenBookExportTests(unittest.TestCase):
     def test_fractional_frame_native_export_shifts_once_and_keeps_raw_cache(self):
         from copy import deepcopy
 
-        from pandrator.web.sound_book_timing import rebase_book_words
+        from pandrator.web.sounds.sound_book_timing import rebase_book_words
 
         artifact = self.take_artifacts[0]
         text = artifact.metadata_json["synthesized_text"]
@@ -589,7 +590,8 @@ class FrozenBookExportTests(unittest.TestCase):
                 return words
 
             with mock.patch(
-                "pandrator.web.workflow_book_export.rebase_book_words", side_effect=capture_rebase
+                "pandrator.web.exports.workflow_book_export.rebase_book_words",
+                side_effect=capture_rebase,
             ):
                 result, _ = self.run_export(book_text_mode="spoken", book_style="captions")
             self.assertEqual(expected_native, result["book_timing_diagnostics"]["native"])

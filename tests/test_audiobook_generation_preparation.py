@@ -14,34 +14,34 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy import func, select, update
 
-from pandrator.web import models as m
-from pandrator.web import plan_blocks
 from pandrator.web.access.contracts import AccessDenied
+from pandrator.web.accounts.auth import AuthService
 from pandrator.web.accounts.execution_actor import UserActor, execution_actor_scope
 from pandrator.web.accounts.identity import initial_personal_workspace
-from pandrator.web.artifact_selection import choose_artifact
-from pandrator.web.artifacts import ArtifactService
-from pandrator.web.audiobook_generation_preparation import (
+from pandrator.web.artifacts.artifact_selection import choose_artifact
+from pandrator.web.artifacts.artifacts import ArtifactService
+from pandrator.web.cast import plan_blocks
+from pandrator.web.db import models as m
+from pandrator.web.db.database import Database
+from pandrator.web.generation.audiobook_generation_preparation import (
     GUARD_KEY,
     prepare_audiobook_generation,
 )
-from pandrator.web.audiobook_setup import preview_audiobook_segmentation
-from pandrator.web.auth import AuthService
-from pandrator.web.connection_fields import HostFieldRefused
-from pandrator.web.database import Database
-from pandrator.web.generation_audio_identity import IDENTITY_KEY, AudioIdentityContext
-from pandrator.web.jobs import JobQueue
+from pandrator.web.generation.audiobook_setup import preview_audiobook_segmentation
+from pandrator.web.generation.workspace import GenerationService
+from pandrator.web.jobs.jobs import JobQueue
+from pandrator.web.plans.generation_audio_identity import IDENTITY_KEY, AudioIdentityContext
+from pandrator.web.plans.speech_plan_context import plan_signature
+from pandrator.web.plans.speech_plan_workspace import selected_text, speech_plan_status
 from pandrator.web.projects.artifact_identity import resolve_artifact_ownership
-from pandrator.web.rerun_audio_impact import stage_audio_impact
-from pandrator.web.sessions import SessionService
-from pandrator.web.settings_policy import RevisionConflict
-from pandrator.web.sound_project_models import ProjectSoundCue, ProjectSoundPlan
-from pandrator.web.speech_plan_context import plan_signature
-from pandrator.web.speech_plan_workspace import selected_text, speech_plan_status
-from pandrator.web.workflow_handlers import WorkflowHandlers
-from pandrator.web.workflows import WorkflowService
-from pandrator.web.workspace import GenerationService
-from pandrator.web.workspace_settings import WorkspaceSettingsService
+from pandrator.web.sessions.sessions import SessionService
+from pandrator.web.settings.connection_fields import HostFieldRefused
+from pandrator.web.settings.settings_policy import RevisionConflict
+from pandrator.web.settings.workspace_settings import WorkspaceSettingsService
+from pandrator.web.sounds.sound_project_models import ProjectSoundCue, ProjectSoundPlan
+from pandrator.web.workflow.rerun_audio_impact import stage_audio_impact
+from pandrator.web.workflow.workflow_handlers import WorkflowHandlers
+from pandrator.web.workflow.workflows import WorkflowService
 from tests.web_test_support import prepare_web_test_data_root
 
 QWEN = "qwen3_tts_1_7b_base_q8_0"
@@ -460,7 +460,7 @@ def test_overlapping_audio_counts_cut_the_text_once(case, monkeypatch):
         cuts.append(joined.wait(30))
         return re.split(r"(?<=[.!?])\s+", text)
 
-    monkeypatch.setattr("pandrator.web.rerun_audio_impact.Future", WatchedFuture)
+    monkeypatch.setattr("pandrator.web.workflow.rerun_audio_impact.Future", WatchedFuture)
     _stamp_blocks(case, _plan_blocks(case, case.revision_id))
     # A changed text, so that no cached answer replaces the cut.
     case.source_path.write_text("Another narrator describes the village. " * 3, encoding="utf-8")
@@ -911,8 +911,8 @@ def test_plan_bound_sound_placements_are_preserved(case):
 
 
 def test_a_mark_alone_does_not_count_as_a_review_of_the_plan(case):
-    from pandrator.web.speech_plan_state import plan_has_edits
-    from pandrator.web.workspace import GenerationService
+    from pandrator.web.generation.workspace import GenerationService
+    from pandrator.web.plans.speech_plan_state import plan_has_edits
 
     generation = GenerationService(case.database, case.jobs, case.services.workspace_settings)
     with case.database.session() as unit:

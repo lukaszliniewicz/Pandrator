@@ -12,10 +12,10 @@ from unittest.mock import patch
 from sqlalchemy import select
 
 from pandrator.runtime.windows_paths import DEEPEST_PATH_BELOW_DATA_ROOT
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.accounts.identity import initial_personal_workspace
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.models import (
+from pandrator.web.db.models import (
     Artifact,
     ArtifactEdge,
     Document,
@@ -25,7 +25,7 @@ from pandrator.web.models import (
     Segment,
     SubtitleEvidence,
 )
-from pandrator.web.subtitle_evidence import SubtitleEvidenceService
+from pandrator.web.subtitles.subtitle_evidence import SubtitleEvidenceService
 from tests.web_test_support import prepare_web_test_data_root
 
 
@@ -235,11 +235,11 @@ class SubtitleEvidenceCacheTests(unittest.TestCase):
     def _stt_mocks(self):
         return (
             patch(
-                "pandrator.web.subtitle_evidence.extract_audio_excerpt",
+                "pandrator.web.subtitles.subtitle_evidence.extract_audio_excerpt",
                 side_effect=self._mock_extract,
             ),
             patch(
-                "pandrator.web.subtitle_evidence.transcribe_source_file_with_metadata",
+                "pandrator.web.subtitles.subtitle_evidence.transcribe_source_file_with_metadata",
                 side_effect=self._mock_transcribe,
             ),
             patch.object(
@@ -248,7 +248,7 @@ class SubtitleEvidenceCacheTests(unittest.TestCase):
                 side_effect=self._resolve_stt_settings,
             ),
             patch(
-                "pandrator.web.subtitle_evidence.hydrate_stt_settings",
+                "pandrator.web.subtitles.subtitle_evidence.hydrate_stt_settings",
                 side_effect=self._hydrate_stt,
             ),
         )
@@ -528,7 +528,7 @@ class SubtitleEvidenceCacheTests(unittest.TestCase):
         model_id = self._add_audio_model()
         with (
             patch(
-                "pandrator.web.subtitle_evidence.extract_audio_excerpt",
+                "pandrator.web.subtitles.subtitle_evidence.extract_audio_excerpt",
                 side_effect=self._mock_extract,
             ),
             patch.object(
@@ -537,7 +537,7 @@ class SubtitleEvidenceCacheTests(unittest.TestCase):
                 side_effect=self._mock_audio_runtime,
             ),
             patch(
-                "pandrator.web.subtitle_evidence.transcribe_audio_evidence",
+                "pandrator.web.subtitles.subtitle_evidence.transcribe_audio_evidence",
                 side_effect=self._mock_audio_transcription,
             ),
         ):

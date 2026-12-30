@@ -5,11 +5,11 @@ from dataclasses import replace
 import pytest
 from sqlalchemy import event
 
-from pandrator.web import models as m
 from pandrator.web.access.session_policy import SessionNotFound
 from pandrator.web.accounts.execution_actor import actor_from_principal, execution_actor_scope
 from pandrator.web.accounts.models import WorkspaceMembership
-from pandrator.web.outcome_plans import OutcomePlanService, derive_legacy_outcome
+from pandrator.web.db import models as m
+from pandrator.web.settings.outcome_plans import OutcomePlanService, derive_legacy_outcome
 from tests.test_account_authentication_integration import case as case  # noqa: F401
 from tests.test_account_authentication_integration import current_browser_principal
 from tests.test_evidence_access_routes import body, headers, team

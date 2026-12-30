@@ -18,9 +18,9 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from pandrator.web.accounts.models import Workspace
-from pandrator.web.database import create_database_engine, sqlite_url
-from pandrator.web.models import Voice, VoiceSample
-from pandrator.web.voice_identity import (
+from pandrator.web.db.database import create_database_engine, sqlite_url
+from pandrator.web.db.models import Voice, VoiceSample
+from pandrator.web.ownership.voice_identity import (
     voice_creation_workspace,
     voice_sample_workspace,
     voice_workspace,

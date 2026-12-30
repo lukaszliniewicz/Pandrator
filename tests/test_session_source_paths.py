@@ -8,18 +8,18 @@ from pathlib import Path
 
 from sqlalchemy import event, func, select
 
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.artifacts import ArtifactService
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.models import (
+from pandrator.web.artifacts.artifacts import ArtifactService
+from pandrator.web.db.models import (
     Artifact,
     OutcomePlan,
     OutcomePlanHistory,
     SessionSource,
     SourceAsset,
 )
-from pandrator.web.outcome_plans import OutcomePlanService
-from pandrator.web.settings_policy import RevisionConflict
+from pandrator.web.settings.outcome_plans import OutcomePlanService
+from pandrator.web.settings.settings_policy import RevisionConflict
 from tests.web_test_support import prepare_web_test_data_root
 
 

@@ -11,7 +11,7 @@ import pytest
 from alembic.config import Config
 from alembic.script import ScriptDirectory
 
-from pandrator.web import database
+from pandrator.web.db import database
 
 SIZE_LIMIT_PRAGMA = f"PRAGMA journal_size_limit = {database.WAL_SIZE_LIMIT_BYTES}"
 

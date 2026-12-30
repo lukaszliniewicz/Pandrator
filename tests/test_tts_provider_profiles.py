@@ -2,7 +2,7 @@ import unittest
 from unittest.mock import patch
 
 from pandrator.logic import tts_provider_profiles
-from pandrator.web.tts_providers import AudioCppAdapter
+from pandrator.web.providers.tts_providers import AudioCppAdapter
 
 
 class TTSProviderProfileTests(unittest.TestCase):

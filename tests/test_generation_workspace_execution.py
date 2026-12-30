@@ -17,12 +17,12 @@ from sqlalchemy import event, select
 
 from pandrator.logic import tts_handler
 from pandrator.logic.tts_retry import TtsRetryGate
-from pandrator.web import models as m
-from pandrator.web import plan_blocks
-from pandrator.web.credentials import tts_service_credential_key, upsert_credential
-from pandrator.web.jobs import Worker
-from pandrator.web.speech_input_contracts import PROJECT_SPEECH_BINDING_KEY
-from pandrator.web.speech_inputs import speech_input_adapter
+from pandrator.web.cast import plan_blocks
+from pandrator.web.cast.speech_input_contracts import PROJECT_SPEECH_BINDING_KEY
+from pandrator.web.cast.speech_inputs import speech_input_adapter
+from pandrator.web.credentials.credentials import tts_service_credential_key, upsert_credential
+from pandrator.web.db import models as m
+from pandrator.web.jobs.jobs import Worker
 from tests.test_evidence_access_routes import body, headers
 from tests.test_google_design_workspace_http import MODEL, SECRET
 from tests.test_google_design_workspace_http import case as case  # noqa: F401
@@ -436,7 +436,7 @@ def test_a_run_that_never_gets_the_lock_ends_with_its_reason(
 
 def during_identity_check(monkeypatch, action, *, identities=None):
     """Run ``action`` inside the check that opens ``generation.run``."""
-    from pandrator.web import generation_audio_identity
+    from pandrator.web.plans import generation_audio_identity
 
     original = generation_audio_identity.plan_audio_identities
     calls = []
@@ -622,7 +622,7 @@ def test_large_identity_check_reuses_plan_rows_without_skipping_workspace_checks
     generation_case, monkeypatch
 ):
     """Query count is bounded by revision count, not the segment count."""
-    from pandrator.web import generation_audio_identity
+    from pandrator.web.plans import generation_audio_identity
 
     g = generation_case
     with g.f.case.database.snapshot_session() as session:
@@ -678,7 +678,7 @@ def test_large_identity_check_reuses_plan_rows_without_skipping_workspace_checks
 
 
 def test_take_name_collision_preserves_existing_file(generation_case, monkeypatch):
-    from pandrator.web import workflow_generation_execution
+    from pandrator.web.generation import workflow_generation_execution
 
     g = generation_case
     kept = g.keep.with_name("tts-fixed-attempt.wav")
@@ -845,11 +845,11 @@ def test_rvc_admission_does_not_require_the_previous_speech_credential(
 
 
 def test_registered_member_job_can_execute_its_internal_derived_child(generation_case, monkeypatch):
-    from pandrator.web import workflow_handlers as runtime_handlers
-    from pandrator.web.generation_audio_identity import plan_audio_identities
-    from pandrator.web.generation_topology import GenerationTopologyService
-    from pandrator.web.settings_policy import stable_hash
-    from pandrator.web.speech_plan_workspace import freeze_speech_snapshot
+    from pandrator.web.plans.generation_audio_identity import plan_audio_identities
+    from pandrator.web.plans.generation_topology import GenerationTopologyService
+    from pandrator.web.plans.speech_plan_workspace import freeze_speech_snapshot
+    from pandrator.web.settings.settings_policy import stable_hash
+    from pandrator.web.workflow import workflow_handlers as runtime_handlers
 
     g = generation_case
     calls = fake_post(monkeypatch)

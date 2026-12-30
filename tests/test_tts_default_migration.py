@@ -6,8 +6,8 @@ from alembic.config import Config
 from sqlalchemy import select
 
 from pandrator.web.accounts.identity import initial_personal_workspace
-from pandrator.web.database import Database, sqlite_url, upgrade_database
-from pandrator.web.models import (
+from pandrator.web.db.database import Database, sqlite_url, upgrade_database
+from pandrator.web.db.models import (
     AppSetting,
     OwnerAccount,
     SessionRecord,
@@ -16,7 +16,7 @@ from pandrator.web.models import (
     WorkspaceSettingHistory,
 )
 from pandrator.web.projects.identity import create_session_project
-from pandrator.web.workspace_settings import WorkspaceSettingsService
+from pandrator.web.settings.workspace_settings import WorkspaceSettingsService
 
 
 def old_database(path):

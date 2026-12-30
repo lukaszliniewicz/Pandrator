@@ -11,11 +11,11 @@ from unittest.mock import Mock, patch
 from sqlalchemy import select
 
 from pandrator.logic.cancellable_process import ProcessCancelled
-from pandrator.web.artifact_selection import selected_artifacts
-from pandrator.web.artifacts import ArtifactService
-from pandrator.web.database import Database
-from pandrator.web.media_process import MediaProcessError
-from pandrator.web.models import (
+from pandrator.logic.media.media_process import MediaProcessError
+from pandrator.web.artifacts.artifact_selection import selected_artifacts
+from pandrator.web.artifacts.artifacts import ArtifactService
+from pandrator.web.db.database import Database
+from pandrator.web.db.models import (
     Artifact,
     ArtifactEdge,
     Document,
@@ -25,8 +25,8 @@ from pandrator.web.models import (
     SourceAsset,
     TimedWord,
 )
-from pandrator.web.sessions import SessionService
-from pandrator.web.workflow_handlers import WorkflowHandlers
+from pandrator.web.sessions.sessions import SessionService
+from pandrator.web.workflow.workflow_handlers import WorkflowHandlers
 from tests.web_test_support import prepare_web_test_data_root
 
 
@@ -78,7 +78,7 @@ class MediaEditTranscriptionHandlerTests(unittest.TestCase):
         )
         # The recordings here are a few bytes, with no frames to align cuts to.
         frames = patch(
-            "pandrator.web.media_process.probe_media_timeline",
+            "pandrator.logic.media.media_process.probe_media_timeline",
             side_effect=MediaProcessError("no picture"),
         )
         frames.start()
@@ -93,7 +93,9 @@ class MediaEditTranscriptionHandlerTests(unittest.TestCase):
         return None
 
     def test_caption_facade_recaptures_ports_and_forwards_identity(self):
-        from pandrator.web.workflow_caption_alignment import transcribe_media_edit_with_ctc
+        from pandrator.web.transcription.workflow_caption_alignment import (
+            transcribe_media_edit_with_ctc,
+        )
 
         source, caption = self._source_and_caption()
         source_path = self.artifacts.resolve(source.id)[1]
@@ -112,7 +114,7 @@ class MediaEditTranscriptionHandlerTests(unittest.TestCase):
         }
         contexts = []
         with patch(
-            "pandrator.web.workflow_handlers._transcribe_media_edit_with_ctc_impl",
+            "pandrator.web.workflow.workflow_handlers._transcribe_media_edit_with_ctc_impl",
             autospec=True,
             return_value={"fixture": True},
         ) as owner:
@@ -1119,7 +1121,7 @@ class MediaEditTranscriptionHandlerTests(unittest.TestCase):
                 "pandrator.logic.dubbing.subtitle_finalization.sentence_segmenter.predict_boundaries",
                 return_value=None,
             ),
-            patch("pandrator.web.media_process.run_media_process") as encode,
+            patch("pandrator.logic.media.media_process.run_media_process") as encode,
         ):
             result = self.handlers.media_edit_render(
                 {
@@ -1382,19 +1384,19 @@ class MediaEditTranscriptionHandlerTests(unittest.TestCase):
                 return_value="source",
             ),
             patch(
-                "pandrator.web.capabilities.ffmpeg_video_encoder_ids",
+                "pandrator.web.providers.capabilities.ffmpeg_video_encoder_ids",
                 return_value={"libx264"},
             ),
             patch(
-                "pandrator.web.media_process.resolve_ffmpeg_executable",
+                "pandrator.logic.media.media_process.resolve_ffmpeg_executable",
                 return_value="ffmpeg",
             ),
             patch(
-                "pandrator.web.media_process.resolve_ffprobe_executable",
+                "pandrator.logic.media.media_process.resolve_ffprobe_executable",
                 return_value="ffprobe",
             ),
             patch(
-                "pandrator.web.media_process.run_media_process",
+                "pandrator.logic.media.media_process.run_media_process",
                 side_effect=fake_run,
             ),
         ):
@@ -1543,19 +1545,19 @@ class MediaEditTranscriptionHandlerTests(unittest.TestCase):
                 return_value="source",
             ),
             patch(
-                "pandrator.web.capabilities.ffmpeg_video_encoder_ids",
+                "pandrator.web.providers.capabilities.ffmpeg_video_encoder_ids",
                 return_value={"libx264"},
             ),
             patch(
-                "pandrator.web.media_process.resolve_ffmpeg_executable",
+                "pandrator.logic.media.media_process.resolve_ffmpeg_executable",
                 return_value="ffmpeg",
             ),
             patch(
-                "pandrator.web.media_process.resolve_ffprobe_executable",
+                "pandrator.logic.media.media_process.resolve_ffprobe_executable",
                 return_value="ffprobe",
             ),
             patch(
-                "pandrator.web.media_process.run_media_process",
+                "pandrator.logic.media.media_process.run_media_process",
                 side_effect=fake_run,
             ),
             self.assertRaisesRegex(

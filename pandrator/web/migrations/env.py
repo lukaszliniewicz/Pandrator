@@ -6,7 +6,7 @@ import time
 from alembic import context
 from sqlalchemy import engine_from_config, pool
 
-from pandrator.web.models import Base
+from pandrator.web.db.models import Base
 
 config = context.config
 target_metadata = Base.metadata

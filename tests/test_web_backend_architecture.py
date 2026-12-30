@@ -10,12 +10,12 @@ from pathlib import Path
 from unittest.mock import patch
 
 from pandrator.logic import tts_handler
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.domain_blueprints import DOMAIN_ORDER, route_domain
-from pandrator.web.job_registry import JobHandlerRegistry, JobPayloadContract
-from pandrator.web.tts_catalogue_projection import _audio_cpp_static_model_catalog
-from pandrator.web.tts_providers import (
+from pandrator.web.http.domain_blueprints import DOMAIN_ORDER, route_domain
+from pandrator.web.jobs.job_registry import JobHandlerRegistry, JobPayloadContract
+from pandrator.web.providers.tts_catalogue_projection import _audio_cpp_static_model_catalog
+from pandrator.web.providers.tts_providers import (
     TtsCapabilities,
     TtsHealth,
     TtsProviderAdapter,
@@ -32,14 +32,14 @@ import importlib
 import sys
 
 first = importlib.import_module(sys.argv[1])
-if sys.argv[1] == 'pandrator.web.generation_performance_snapshot':
-    assert 'pandrator.web.speech_plan_workspace' not in sys.modules
-    assert 'pandrator.web.generation_audio_identity' not in sys.modules
-    assert 'pandrator.web.performance_plans' not in sys.modules
-from pandrator.web import generation_performance_snapshot as leaf
-from pandrator.web import speech_plan_workspace
-from pandrator.web import generation_audio_identity
-from pandrator.web import speech_plan_context
+if sys.argv[1] == 'pandrator.web.plans.generation_performance_snapshot':
+    assert 'pandrator.web.plans.speech_plan_workspace' not in sys.modules
+    assert 'pandrator.web.plans.generation_audio_identity' not in sys.modules
+    assert 'pandrator.web.plans.performance_plans' not in sys.modules
+from pandrator.web.plans import generation_performance_snapshot as leaf
+from pandrator.web.plans import speech_plan_workspace
+from pandrator.web.plans import generation_audio_identity
+from pandrator.web.plans import speech_plan_context
 assert hasattr(speech_plan_workspace, 'freeze_speech_snapshot')
 assert hasattr(speech_plan_context, 'plan_signature')
 assert leaf.frozen_semantic_contexts({}) == {}
@@ -51,9 +51,9 @@ else:
     raise AssertionError('Unsupported snapshot version accepted')
 """
     for first in (
-        "pandrator.web.generation_performance_snapshot",
-        "pandrator.web.speech_plan_workspace",
-        "pandrator.web.generation_audio_identity",
+        "pandrator.web.plans.generation_performance_snapshot",
+        "pandrator.web.plans.speech_plan_workspace",
+        "pandrator.web.plans.generation_audio_identity",
     ):
         subprocess.run([sys.executable, "-c", script, first], check=True, timeout=30)
 
@@ -62,7 +62,7 @@ def test_provider_contracts_import_without_provider_runtime():
     script = """
 import sys
 from typing import get_type_hints
-from pandrator.web import tts_provider_contracts as contracts
+from pandrator.web.providers import tts_provider_contracts as contracts
 
 assert contracts.TtsHealth(True, False).reason == ""
 error = contracts.TtsProviderConfigurationError("XTTS", "synthesis", "invalid voice")
@@ -71,12 +71,12 @@ assert error.service_id == "xtts" and not error.retryable
 assert contracts.TtsRetryPolicy.from_settings({"max_attempts": 100}).max_attempts == 20
 assert get_type_hints(contracts.TtsBatchResult)["error"] == contracts.TtsProviderError | None
 for module in (
-    "pandrator.web.tts_providers", "pandrator.logic.tts_handler",
-    "pandrator.web.database", "pandrator.web.credentials", "requests",
+    "pandrator.web.providers.tts_providers", "pandrator.logic.tts_handler",
+    "pandrator.web.db.database", "pandrator.web.credentials.credentials", "requests",
 ):
     assert module not in sys.modules, module
 
-from pandrator.web import tts_providers as facade
+from pandrator.web.providers import tts_providers as facade
 for name in (
     "TtsHealth", "TtsCapabilities", "TtsBatchItem", "TtsBatchResult",
     "TtsRetryPolicy", "TtsProviderError", "TtsProviderConfigurationError",
@@ -234,8 +234,8 @@ class BackendArchitectureTests(unittest.TestCase):
     def test_generation_start_facade_forwards_arguments_and_recaptures_all_ports(self):
         from dataclasses import FrozenInstanceError, fields
 
-        from pandrator.web import workflow_handlers
-        from pandrator.web.workflow_generation_start import GenerationStartContext
+        from pandrator.web.generation.workflow_generation_start import GenerationStartContext
+        from pandrator.web.workflow import workflow_handlers
 
         handlers = self.app.extensions["pandrator"]["workflow_handlers"]
         names = (
@@ -297,8 +297,10 @@ class BackendArchitectureTests(unittest.TestCase):
     def test_execution_generation_facade_recaptures_all_ports_and_forwards_identity(self):
         from dataclasses import FrozenInstanceError, fields
 
-        from pandrator.web import workflow_handlers
-        from pandrator.web.workflow_generation_execution import GenerationExecutionContext
+        from pandrator.web.generation.workflow_generation_execution import (
+            GenerationExecutionContext,
+        )
+        from pandrator.web.workflow import workflow_handlers
 
         handlers = self.app.extensions["pandrator"]["workflow_handlers"]
         names = (
@@ -386,9 +388,12 @@ class BackendArchitectureTests(unittest.TestCase):
         for method, target in (
             (
                 "_repair_early_generation_blocks",
-                "pandrator.web.voiceover_repair.repair_early_blocks",
+                "pandrator.web.repair.voiceover_repair.repair_early_blocks",
             ),
-            ("_regroup_generation_blocks", "pandrator.web.voiceover_regroup.repair_regroup_blocks"),
+            (
+                "_regroup_generation_blocks",
+                "pandrator.web.repair.voiceover_regroup.repair_regroup_blocks",
+            ),
         ):
             with self.subTest(method=method), patch(target) as postpass:
                 expected = {"unchanged": []}
@@ -490,7 +495,7 @@ class BackendArchitectureTests(unittest.TestCase):
             validated["validated"]({}, lambda *_: None, threading.Event())
 
     def test_voice_facades_capture_current_dependencies_and_forward_identity(self):
-        from pandrator.web import workflow_handlers
+        from pandrator.web.workflow import workflow_handlers
 
         handlers = self.app.extensions["pandrator"]["workflow_handlers"]
         payload, progress, cancel = {"unchanged": []}, lambda *_args: None, threading.Event()
@@ -569,7 +574,7 @@ class BackendArchitectureTests(unittest.TestCase):
                 replacement.assert_called_once_with(payload, progress, cancel)
 
     def test_source_facades_capture_current_dependencies_and_forward_identity(self):
-        from pandrator.web import workflow_handlers
+        from pandrator.web.workflow import workflow_handlers
 
         handlers = self.app.extensions["pandrator"]["workflow_handlers"]
         payload, progress, cancel = {"unchanged": []}, lambda *_args: None, threading.Event()
@@ -654,7 +659,7 @@ class BackendArchitectureTests(unittest.TestCase):
                 replacement.assert_called_once_with(payload, progress, cancel)
 
     def test_generation_plan_store_captures_fresh_dependencies_and_forwards_identity(self):
-        from pandrator.web import workflow_handlers
+        from pandrator.web.workflow import workflow_handlers
 
         handlers = self.app.extensions["pandrator"]["workflow_handlers"]
         records, settings, caller_session = [{"text": "Narration."}], {"voice": "fixture"}, object()
@@ -737,7 +742,7 @@ class BackendArchitectureTests(unittest.TestCase):
             )
 
     def test_generation_binding_facades_capture_current_ports_and_forward_identity(self):
-        from pandrator.web import workflow_handlers
+        from pandrator.web.workflow import workflow_handlers
 
         handlers = self.app.extensions["pandrator"]["workflow_handlers"]
         source, path, settings = object(), Path("unchanged.srt"), {"unchanged": []}

@@ -17,29 +17,32 @@ from unittest.mock import patch
 import pytest
 from sqlalchemy import select
 
-from pandrator.web import models as m
+from pandrator.web.accounts.auth import BootstrapTokenStore, Principal
 from pandrator.web.accounts.execution_actor import actor_from_principal, execution_actor_scope
 from pandrator.web.api import create_app
 from pandrator.web.application_services import ApplicationServices
-from pandrator.web.auth import BootstrapTokenStore, Principal
+from pandrator.web.db import models as m
+from pandrator.web.db.job_execution import JobLease, current_job_lease
+from pandrator.web.http.route_context import RouteContext
 from pandrator.web.http_lifecycle import ApiGuards
-from pandrator.web.job_execution import JobLease, current_job_lease
-from pandrator.web.project_export_bundle_routes import (
+from pandrator.web.languages.project_export_bundle_routes import (
     PROJECT_EXPORT_BUNDLE_SCHEMAS,
     project_export_bundle_paths,
     register_project_export_bundle_routes,
 )
-from pandrator.web.project_export_bundles import (
+from pandrator.web.languages.project_export_bundles import (
     ProjectExportBundleCanceled,
     ProjectExportBundleError,
     ProjectExportBundleService,
 )
-from pandrator.web.project_operations import (
+from pandrator.web.languages.project_operations import (
     ProjectOperationError,
     TranslationProjectOperationService,
 )
-from pandrator.web.route_context import RouteContext
-from pandrator.web.translation_projects import create_branches_in_session, create_project_in_session
+from pandrator.web.languages.translation_projects import (
+    create_branches_in_session,
+    create_project_in_session,
+)
 from tests.web_test_support import prepare_web_test_data_root
 
 

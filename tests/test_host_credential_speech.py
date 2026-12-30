@@ -13,18 +13,19 @@ from sqlalchemy import select
 
 from pandrator.logic import google_voice_scope, tts_handler
 from pandrator.logic.tts_io_policy import current_tts_io_policy
-from pandrator.web import google_voice_design, workflow_handlers, workflow_voice
 from pandrator.web.access.contracts import AccessContext, AccessDenied
 from pandrator.web.access.workspace_policy import WorkspaceAction
 from pandrator.web.accounts.execution_actor import HostActor, execution_actor_scope
 from pandrator.web.accounts.models import User
 from pandrator.web.accounts.resource_grant_models import ApiTokenWorkspaceGrant
-from pandrator.web.credential_identity import credential_namespace
-from pandrator.web.credentials import ResolvedCredential
-from pandrator.web.generation_provider_preflight import generation_provider_preflight
-from pandrator.web.models import Voice
-from pandrator.web.speech_catalogue_access import CatalogueChanged, SpeechFence
-from pandrator.web.tts_catalogue_service import TtsCatalogueService
+from pandrator.web.credentials.credentials import ResolvedCredential
+from pandrator.web.db.models import Voice
+from pandrator.web.generation.generation_provider_preflight import generation_provider_preflight
+from pandrator.web.ownership.credential_identity import credential_namespace
+from pandrator.web.providers.speech_catalogue_access import CatalogueChanged, SpeechFence
+from pandrator.web.providers.tts_catalogue_service import TtsCatalogueService
+from pandrator.web.voices import google_voice_design, workflow_voice
+from pandrator.web.workflow import workflow_handlers
 from tests import test_generation_execution_policy as generation
 from tests import test_generation_voice_workspace as voice_fixtures
 from tests.test_generation_execution_policy import template as template  # noqa: F401
@@ -108,7 +109,7 @@ def test_explicit_preflight_does_not_claim_adc_or_environment_project_after_demo
 ) -> None:
     import importlib
 
-    module = importlib.import_module("pandrator.web.generation_provider_preflight")
+    module = importlib.import_module("pandrator.web.generation.generation_provider_preflight")
     _demote(voice_case.database)
     seen: list[str] = []
 

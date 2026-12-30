@@ -8,8 +8,8 @@ from sqlalchemy.orm import Session
 from ..accounts.credential_resources import credential_project_clause
 from ..accounts.execution_actor import HostActor, UserActor, current_execution_actor
 from ..accounts.job_authorization import require_execution_actor_in_session
-from ..job_execution import current_job_lease
-from ..models import SessionRecord
+from ..db.job_execution import current_job_lease
+from ..db.models import SessionRecord
 from ..projects.models import Project
 from .contracts import AccessContext, AccessDenied, ProjectAction
 from .project_permissions import ACTION_SCOPES, validate_project_action

@@ -9,7 +9,6 @@ from typing import Any
 import pytest
 from sqlalchemy import delete, event, select
 
-from pandrator.web import plan_blocks
 from pandrator.web.access.contracts import AccessDenied
 from pandrator.web.access.session_policy import SessionNotFound
 from pandrator.web.accounts.execution_actor import (
@@ -17,15 +16,16 @@ from pandrator.web.accounts.execution_actor import (
     execution_actor_scope,
 )
 from pandrator.web.accounts.models import WorkspaceMembership
-from pandrator.web.database import Database
-from pandrator.web.generation_review import revision_detail, revision_history
-from pandrator.web.generation_segment_reads import GenerationSegmentReader
-from pandrator.web.generation_summary import get_generation_summary
-from pandrator.web.generation_topology import GenerationTopologyService
-from pandrator.web.job_execution import JobLease, current_job_lease
-from pandrator.web.models import GenerationSegment
-from pandrator.web.workspace import GenerationService
-from pandrator.web.workspace_settings import WorkspaceSettingsService
+from pandrator.web.cast import plan_blocks
+from pandrator.web.db.database import Database
+from pandrator.web.db.job_execution import JobLease, current_job_lease
+from pandrator.web.db.models import GenerationSegment
+from pandrator.web.generation.generation_review import revision_detail, revision_history
+from pandrator.web.generation.generation_segment_reads import GenerationSegmentReader
+from pandrator.web.generation.generation_summary import get_generation_summary
+from pandrator.web.generation.workspace import GenerationService
+from pandrator.web.plans.generation_topology import GenerationTopologyService
+from pandrator.web.settings.workspace_settings import WorkspaceSettingsService
 from tests.test_generation_execution_policy import (
     _job as policy_job,
 )

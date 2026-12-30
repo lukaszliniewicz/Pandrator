@@ -15,9 +15,9 @@ from pandrator.logic.dubbing import transcription
 from pandrator.logic.job_failures import explain_job_failure, without_ffmpeg_banner
 from pandrator.logic.tts_handler import TtsGenerationError
 from pandrator.runtime import DataPaths
-from pandrator.web.database import Database
-from pandrator.web.job_registry import JobHandlerRegistry
-from pandrator.web.jobs import JobQueue, Worker
+from pandrator.web.db.database import Database
+from pandrator.web.jobs.job_registry import JobHandlerRegistry
+from pandrator.web.jobs.jobs import JobQueue, Worker
 from tests.web_test_support import prepare_web_test_data_root
 
 BANNER = """ffmpeg version 8.1.2 Copyright (c) 2000-2026 the FFmpeg developers

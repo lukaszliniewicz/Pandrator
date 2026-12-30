@@ -11,18 +11,18 @@ from typing import Any
 import pytest
 from sqlalchemy import event, select
 
-from pandrator.web import models as m
 from pandrator.web.access.contracts import ProjectAction
 from pandrator.web.access.session_policy import require_session_access
-from pandrator.web.model_base import new_id
-from pandrator.web.projects import copy_snapshot as capture_module
-from pandrator.web.projects.copy_contracts import COPY_STATE_VERSION, ProjectCopyError
-from pandrator.web.projects.copy_evidence import (
+from pandrator.web.db import models as m
+from pandrator.web.db.model_base import new_id
+from pandrator.web.project_copy import copy_snapshot as capture_module
+from pandrator.web.project_copy.copy_evidence import (
     evidence_reference_sessions,
     referenced_evidence_ids,
     validate_evidence_graph,
 )
-from pandrator.web.projects.copy_publication import copy_identity
+from pandrator.web.project_copy.copy_publication import copy_identity
+from pandrator.web.projects.copy_contracts import COPY_STATE_VERSION, ProjectCopyError
 from tests.project_copy_test_support import (
     capture_with_connections,
     snapshot_destination_connections,

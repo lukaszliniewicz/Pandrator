@@ -17,19 +17,10 @@ from sqlalchemy import CheckConstraint, Table, event, select
 from sqlalchemy.engine import URL, make_url
 from sqlalchemy.orm import Session
 
-from pandrator.web import project_speech_references as speech_reference_store
-from pandrator.web import speech_inputs
 from pandrator.web.access.contracts import AccessDenied
-from pandrator.web.database import SCHEMA_HEAD, Database
-from pandrator.web.model_base import Base, new_id
-from pandrator.web.models import (
-    AppSetting,
-    Artifact,
-    ArtifactEdge,
-    SessionRecord,
-    Workspace,
-)
-from pandrator.web.project_speech_references import (
+from pandrator.web.cast import project_speech_references as speech_reference_store
+from pandrator.web.cast import speech_inputs
+from pandrator.web.cast.project_speech_references import (
     clear_project_speech_reference,
     get_project_speech_reference,
     normalize_speech_reference_binding,
@@ -38,14 +29,23 @@ from pandrator.web.project_speech_references import (
     speech_reference_selector,
     speech_reference_selector_hash,
 )
-from pandrator.web.projects.identity import create_session_project
-from pandrator.web.projects.speech_reference_models import ProjectSpeechReference
-from pandrator.web.settings_policy import RevisionConflict
-from pandrator.web.speech_input_contracts import (
+from pandrator.web.cast.speech_input_contracts import (
     SpeechInputError,
     SpeechInputOwner,
     canonical_json,
 )
+from pandrator.web.db.database import SCHEMA_HEAD, Database
+from pandrator.web.db.model_base import Base, new_id
+from pandrator.web.db.models import (
+    AppSetting,
+    Artifact,
+    ArtifactEdge,
+    SessionRecord,
+    Workspace,
+)
+from pandrator.web.projects.identity import create_session_project
+from pandrator.web.projects.speech_reference_models import ProjectSpeechReference
+from pandrator.web.settings.settings_policy import RevisionConflict
 from tests.web_test_support import prepare_web_test_data_root
 
 ROOT = Path(__file__).resolve().parents[1]

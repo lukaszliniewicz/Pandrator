@@ -10,14 +10,14 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import delete, select, text
 
-from pandrator.web import bundles
-from pandrator.web import models as m
 from pandrator.web.accounts.models import WorkspaceMembership
 from pandrator.web.accounts.resource_grant_models import (
     ApiTokenProjectGrant,
     ApiTokenWorkspaceGrant,
 )
-from pandrator.web.jobs import Worker
+from pandrator.web.db import models as m
+from pandrator.web.jobs.jobs import Worker
+from pandrator.web.sessions import bundles
 from tests.test_account_authentication_integration import case as case  # noqa: F401
 from tests.test_evidence_access_routes import body, team
 from tests.test_provider_workspace_access import no_network as no_network  # noqa: F401

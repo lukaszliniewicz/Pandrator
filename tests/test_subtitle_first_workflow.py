@@ -13,11 +13,10 @@ from sqlalchemy import func, select
 
 from pandrator.logic.dubbing.llm_correction import CorrectionResult
 from pandrator.logic.dubbing.llm_translation import TranslationResult
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.artifact_selection import selected_artifacts
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.job_identity import job_creation_ownership
-from pandrator.web.models import (
+from pandrator.web.artifacts.artifact_selection import selected_artifacts
+from pandrator.web.db.models import (
     Artifact,
     AudioTake,
     Document,
@@ -31,8 +30,9 @@ from pandrator.web.models import (
     SessionSource,
     SessionStageSelection,
 )
+from pandrator.web.ownership.job_identity import job_creation_ownership
 from pandrator.web.projects.artifact_identity import resolve_artifact_ownership
-from pandrator.web.subtitle_sources import parse_subtitle_source
+from pandrator.web.subtitles.subtitle_sources import parse_subtitle_source
 
 SRT = "1\n00:00:01,000 --> 00:00:03,000\nThese meetings, these interfaith circles.\n\n2\n00:00:04,000 --> 00:00:06,000\nSomething that can help.\n"
 VTT = "WEBVTT\n\n00:01.000 --> 00:03.000\nFirst source cue.\n\n00:04.000 --> 00:06.000\nSecond source cue.\n"
@@ -68,7 +68,7 @@ class SubtitleFirstWorkflowTests(unittest.TestCase):
         self.database = self.services["database"]
 
     def subtitle_status(self, session_id):
-        from pandrator.web.subtitle_sources import subtitle_source_status_in_session
+        from pandrator.web.subtitles.subtitle_sources import subtitle_source_status_in_session
 
         with self.database.session() as session:
             return subtitle_source_status_in_session(session, session_id)
@@ -497,7 +497,7 @@ class SubtitleFirstWorkflowTests(unittest.TestCase):
         )
 
     def test_a_drive_without_hard_links_keeps_a_file_written_in_between(self):
-        from pandrator.web.subtitle_sources import _publish_subtitle_derivative
+        from pandrator.web.subtitles.subtitle_sources import _publish_subtitle_derivative
 
         with tempfile.TemporaryDirectory() as directory:
             destination = Path(directory) / "imported.srt"
@@ -507,8 +507,8 @@ class SubtitleFirstWorkflowTests(unittest.TestCase):
                 raise PermissionError("no hard links")
 
             with (
-                patch("pandrator.web.subtitle_sources.os.link", side_effect=refuse),
-                patch("pandrator.web.subtitle_sources.os.rename", side_effect=refuse),
+                patch("pandrator.web.subtitles.subtitle_sources.os.link", side_effect=refuse),
+                patch("pandrator.web.subtitles.subtitle_sources.os.rename", side_effect=refuse),
                 self.assertRaises(ValueError),
             ):
                 _publish_subtitle_derivative(destination, "mine")
@@ -761,7 +761,7 @@ class SubtitleFirstWorkflowTests(unittest.TestCase):
             session.flush()
 
     def test_independent_media_target_preserves_subtitle_source_and_revision(self):
-        from pandrator.web.source_resolution import (
+        from pandrator.web.artifacts.source_resolution import (
             resolve_media_source,
             resolve_primary_source,
         )
@@ -914,7 +914,7 @@ class SubtitleFirstWorkflowTests(unittest.TestCase):
                 self.assertEqual(blocked.status_code, 409, blocked.get_json())
 
                 with self.database.session() as session:
-                    from pandrator.web.source_resolution import resolve_media_source
+                    from pandrator.web.artifacts.source_resolution import resolve_media_source
 
                     self.assertEqual(
                         resolve_media_source(session, session_id).artifact.id,
@@ -1111,8 +1111,8 @@ class SubtitleFirstWorkflowTests(unittest.TestCase):
         self.assertEqual(contract["source_artifact_id"], media["artifact_id"])
 
     def test_detached_media_is_not_recovered_from_old_uploads(self):
-        from pandrator.web.models import SessionSource
-        from pandrator.web.source_resolution import resolve_media_source
+        from pandrator.web.artifacts.source_resolution import resolve_media_source
+        from pandrator.web.db.models import SessionSource
 
         session_id = self.create_session()
         self.upload(session_id)

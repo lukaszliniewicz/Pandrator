@@ -11,7 +11,6 @@ from unittest.mock import MagicMock, Mock
 import pytest
 from sqlalchemy import delete, event, insert, select, text
 
-from pandrator.web import subtitle_sources
 from pandrator.web.access import source_library_policy as policy
 from pandrator.web.access.contracts import AccessDenied, ProjectAction, WorkspaceNotFound
 from pandrator.web.accounts.actor_models import JobActorRecord
@@ -22,8 +21,8 @@ from pandrator.web.accounts.execution_actor import (
 )
 from pandrator.web.accounts.models import Workspace, WorkspaceMembership
 from pandrator.web.accounts.resource_grant_models import ApiTokenWorkspaceGrant
-from pandrator.web.job_execution import current_job_lease
-from pandrator.web.models import (
+from pandrator.web.db.job_execution import current_job_lease
+from pandrator.web.db.models import (
     ApiToken,
     Artifact,
     Job,
@@ -35,7 +34,8 @@ from pandrator.web.models import (
 )
 from pandrator.web.projects.identity import create_session_project
 from pandrator.web.projects.models import Project, ProjectMembership
-from pandrator.web.source_library import SourceLibraryService
+from pandrator.web.sources.source_library import SourceLibraryService
+from pandrator.web.subtitles import subtitle_sources
 from tests.test_job_access_policy import _context
 from tests.test_job_access_policy import block_network_attempts as block_network_attempts
 from tests.test_job_access_policy import case as case

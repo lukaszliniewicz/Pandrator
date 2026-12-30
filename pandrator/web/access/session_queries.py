@@ -5,7 +5,7 @@ from __future__ import annotations
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
-from ..models import SessionRecord
+from ..db.models import SessionRecord
 from ..projects.models import Project
 from .contracts import AccessContext
 from .session_policy import (

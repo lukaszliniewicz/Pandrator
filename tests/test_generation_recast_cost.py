@@ -21,27 +21,28 @@ import pytest
 from sqlalchemy import select
 
 from pandrator.logic import tts_service_catalogue
-from pandrator.web import generation_controls, generation_recast, plan_blocks, speech_inputs
-from pandrator.web import models as m
-from pandrator.web.abandoned_requests import (
-    RequestAbandoned,
-    bind_disconnect_probe,
-    reset_disconnect_probe,
-)
 from pandrator.web.access import current_session_policy
 from pandrator.web.access.contracts import AccessDenied
 from pandrator.web.accounts.execution_actor import execution_actor_scope
-from pandrator.web.generation_audio_identity import plan_audio_identities
-from pandrator.web.generation_cast_runtime import cast_resolution_key
-from pandrator.web.projects.identity import session_project
-from pandrator.web.speech_input_contracts import (
+from pandrator.web.cast import generation_controls, plan_blocks, speech_inputs
+from pandrator.web.cast.generation_cast_runtime import cast_resolution_key
+from pandrator.web.cast.speech_input_contracts import (
     PROJECT_SPEECH_BINDING_KEY,
     PROJECT_SPEECH_INPUT_KEY,
     PROJECT_SPEECH_SELECTOR_KEY,
     PROJECT_SPEECH_SOURCE_KEY,
     canonical_json,
 )
-from pandrator.web.speech_plan_workspace import freeze_speech_snapshot
+from pandrator.web.db import models as m
+from pandrator.web.generation import generation_recast
+from pandrator.web.http.abandoned_requests import (
+    RequestAbandoned,
+    bind_disconnect_probe,
+    reset_disconnect_probe,
+)
+from pandrator.web.plans.generation_audio_identity import plan_audio_identities
+from pandrator.web.plans.speech_plan_workspace import freeze_speech_snapshot
+from pandrator.web.projects.identity import session_project
 from tests.test_abandoned_reads import TurnsTrueAfter
 from tests.test_audio_identity_cost import (  # noqa: F401
     ForgetfulCatalogueMemo,

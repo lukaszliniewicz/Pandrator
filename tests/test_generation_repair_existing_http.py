@@ -7,7 +7,7 @@ from datetime import timedelta
 import pytest
 from sqlalchemy import func, select
 
-from pandrator.web.models import (
+from pandrator.web.db.models import (
     GenerationPlan,
     GenerationPlanRevision,
     GenerationRun,
@@ -15,8 +15,8 @@ from pandrator.web.models import (
     Job,
     utcnow,
 )
+from pandrator.web.generation.repair_continuation import interrupted_repair_pass
 from pandrator.web.projects.models import Project
-from pandrator.web.repair_continuation import interrupted_repair_pass
 from tests.test_evidence_access_routes import body
 from tests.test_generation_workspace_access import project
 from tests.test_google_design_workspace_http import case as case  # noqa: F401

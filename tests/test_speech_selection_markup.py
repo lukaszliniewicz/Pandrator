@@ -8,16 +8,17 @@ from sqlalchemy import select
 from pandrator.logic import speech_markup
 from pandrator.logic.speech_markup import parse_speech_markup, speech_markup_reference
 from pandrator.logic.speech_performance import Delivery, VocalEvent
-from pandrator.web import models as m
-from pandrator.web import performance_entries, plan_blocks
-from pandrator.web.generation_controls import save_generation_controls
-from pandrator.web.settings_policy import RevisionConflict
-from pandrator.web.speech_selection import (
+from pandrator.web.cast import plan_blocks
+from pandrator.web.cast.generation_controls import save_generation_controls
+from pandrator.web.db import models as m
+from pandrator.web.plans import performance_entries
+from pandrator.web.plans.speech_selection import (
     apply_speech_selection,
     get_speech_selection_context,
     preview_speech_selection,
 )
-from pandrator.web.speech_selection_schemas import SpeechSelectionRequest
+from pandrator.web.plans.speech_selection_schemas import SpeechSelectionRequest
+from pandrator.web.settings.settings_policy import RevisionConflict
 from tests.test_performance_plans import adopt, create
 from tests.test_performance_plans import case as case  # noqa: PLC0414
 

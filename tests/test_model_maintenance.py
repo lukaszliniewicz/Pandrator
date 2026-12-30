@@ -6,9 +6,9 @@ import unittest
 from contextlib import ExitStack, closing
 from pathlib import Path
 
-from pandrator.web.database import Database, upgrade_database
-from pandrator.web.jobs import JobQueue
-from pandrator.web.model_maintenance import (
+from pandrator.web.db.database import Database, upgrade_database
+from pandrator.web.jobs.jobs import JobQueue
+from pandrator.web.jobs.model_maintenance import (
     MANAGER_TERMINAL_OPERATION_STATES,
     ensure_app_job_allowed,
     has_active_audio_cpp_maintenance,

@@ -10,9 +10,9 @@ from typing import TypedDict
 import pytest
 from sqlalchemy import select
 
-from pandrator.web.artifacts import ArtifactService, sha256_file
-from pandrator.web.database import Database
-from pandrator.web.models import (
+from pandrator.web.artifacts.artifacts import ArtifactService, sha256_file
+from pandrator.web.db.database import Database
+from pandrator.web.db.models import (
     Artifact,
     ArtifactEdge,
     Project,
@@ -22,10 +22,10 @@ from pandrator.web.models import (
     Workspace,
 )
 from pandrator.web.projects.identity import initial_personal_workspace
-from pandrator.web.session_forks import SessionForkService
-from pandrator.web.session_purge import SessionPurgeService
-from pandrator.web.sessions import SessionService
-from pandrator.web.source_library import SourceLibraryService
+from pandrator.web.sessions.session_forks import SessionForkService
+from pandrator.web.sessions.session_purge import SessionPurgeService
+from pandrator.web.sessions.sessions import SessionService
+from pandrator.web.sources.source_library import SourceLibraryService
 from tests import test_web_dispatch as dispatch_tests
 from tests import test_web_session_forks as legacy_forks
 from tests.test_project_ownership_lifecycle import Harness, translation_case

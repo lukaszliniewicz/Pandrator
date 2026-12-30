@@ -9,15 +9,15 @@ import pytest
 from sqlalchemy import event, insert, select
 from sqlalchemy.orm import Session
 
-from pandrator.web import models as m
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.generation_summary import get_generation_summary
-from pandrator.web.job_identity import job_creation_ownership
+from pandrator.web.db import models as m
+from pandrator.web.generation.generation_summary import get_generation_summary
+from pandrator.web.jobs.usage import usage_summary
 from pandrator.web.openapi import build_openapi_document
+from pandrator.web.ownership.job_identity import job_creation_ownership
 from pandrator.web.projects.artifact_identity import resolve_artifact_ownership
 from pandrator.web.projects.identity import create_session_project
-from pandrator.web.usage import usage_summary
 from tests.web_test_support import prepare_web_test_data_root
 
 

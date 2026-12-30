@@ -12,7 +12,7 @@ from unittest.mock import patch
 import pytest
 from sqlalchemy import select
 
-from pandrator.web.models import ApiIdempotency, Job, JobEvent, utcnow
+from pandrator.web.db.models import ApiIdempotency, Job, JobEvent, utcnow
 from tests import test_web_media_edit_routes as route_tests
 
 KEY = "media-enqueue:fixture:1"

@@ -4,17 +4,17 @@ from pathlib import Path
 
 from sqlalchemy import func, select
 
-from pandrator.web.database import Database
-from pandrator.web.generation_controls import (
+from pandrator.web.cast.generation_controls import (
     RevisionConflict,
     get_generation_controls,
     merge_character_proposals,
     resolve_cast_voice,
     save_generation_controls,
 )
-from pandrator.web.models import KnowledgeLedger, Voice
+from pandrator.web.db.database import Database
+from pandrator.web.db.models import KnowledgeLedger, Voice
 from pandrator.web.projects.identity import session_project
-from pandrator.web.sessions import SessionService
+from pandrator.web.sessions.sessions import SessionService
 from tests.web_test_support import prepare_web_test_data_root
 
 

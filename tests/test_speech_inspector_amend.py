@@ -15,17 +15,17 @@ from unittest.mock import patch
 
 from sqlalchemy import select, text
 
-from pandrator.web import models as m
-from pandrator.web import (
+from pandrator.web.cast import plan_blocks
+from pandrator.web.cast.generation_controls import save_generation_controls
+from pandrator.web.db import models as m
+from pandrator.web.plans import (
     performance_entries,
     performance_plans,
-    plan_blocks,
     speech_plan_context,
     speech_selection,
     speech_selection_batch,
 )
-from pandrator.web.generation_controls import save_generation_controls
-from pandrator.web.speech_selection_sounds import (
+from pandrator.web.plans.speech_selection_sounds import (
     apply_speech_selection,
     preview_speech_selection,
 )

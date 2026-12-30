@@ -14,20 +14,17 @@ import pytest
 from sqlalchemy import select
 
 from pandrator.runtime import DataPaths
-from pandrator.web import subtitle_evidence
 from pandrator.web.accounts.identity import initial_personal_workspace
-from pandrator.web.credentials import (
+from pandrator.web.credentials.credentials import (
     database_reference,
     stt_service_credential_key,
     tts_service_credential_key,
     upsert_credential,
 )
-from pandrator.web.database import Database
-from pandrator.web.generation_admission import _settings_revision_guard
-from pandrator.web.google_voice_design import configured_google_design_service
-from pandrator.web.maintenance import apply_retention
-from pandrator.web.manager_proxy import LocalManagerProxy
-from pandrator.web.models import (
+from pandrator.web.credentials.manager_proxy import LocalManagerProxy
+from pandrator.web.db.database import Database
+from pandrator.web.db.maintenance import apply_retention
+from pandrator.web.db.models import (
     AppSettingHistory,
     SessionRecord,
     Workspace,
@@ -35,10 +32,13 @@ from pandrator.web.models import (
     WorkspaceSettingHistory,
     utcnow,
 )
-from pandrator.web.sessions import SessionService
-from pandrator.web.stt_providers import stt_catalogue_snapshot
-from pandrator.web.tts_catalogue_service import TtsCatalogueProviders, TtsCatalogueService
-from pandrator.web.workflow_plans import WorkflowExecutionPlanService
+from pandrator.web.generation.generation_admission import _settings_revision_guard
+from pandrator.web.providers.stt_providers import stt_catalogue_snapshot
+from pandrator.web.providers.tts_catalogue_service import TtsCatalogueProviders, TtsCatalogueService
+from pandrator.web.sessions.sessions import SessionService
+from pandrator.web.subtitles import subtitle_evidence
+from pandrator.web.voices.google_voice_design import configured_google_design_service
+from pandrator.web.workflow.workflow_plans import WorkflowExecutionPlanService
 from tests.web_test_support import prepare_web_test_data_root
 
 
@@ -69,7 +69,7 @@ class SettingsCase:
 def test_resolve_noncanonical_section_names_uses_scoped_defaults(
     settings_case: "SettingsCase",
 ) -> None:
-    from pandrator.web.workspace_settings import WorkspaceSettingsService
+    from pandrator.web.settings.workspace_settings import WorkspaceSettingsService
 
     case = settings_case
     case.put("alpha", "defaults.subtitles", {"max_chars_per_line": 47})

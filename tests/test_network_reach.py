@@ -19,12 +19,12 @@ from pandrator.logic.network_reach import (
     network_reach_scope,
     normalize_allowed_address,
 )
-from pandrator.web.capabilities import without_host_paths
-from pandrator.web.models import Provider, WorkspaceSetting
-from pandrator.web.network_reach import ALLOWED_ADDRESSES_SETTING, workspace_reach_scope
-from pandrator.web.provider_identity import NONINITIAL_LLM_PROVIDER_KEYS
-from pandrator.web.provider_settings import build_llm_settings
-from pandrator.web.workflow_handlers import WorkflowHandlers
+from pandrator.web.db.models import Provider, WorkspaceSetting
+from pandrator.web.ownership.provider_identity import NONINITIAL_LLM_PROVIDER_KEYS
+from pandrator.web.providers.capabilities import without_host_paths
+from pandrator.web.providers.provider_settings import build_llm_settings
+from pandrator.web.settings.network_reach import ALLOWED_ADDRESSES_SETTING, workspace_reach_scope
+from pandrator.web.workflow.workflow_handlers import WorkflowHandlers
 from tests.test_account_authentication_integration import case as case  # noqa: F401
 from tests.test_collaboration_authentication import PASSWORD, enable, new_account
 from tests.test_tts_discover_sample_http import sample_body
@@ -521,8 +521,8 @@ def test_the_speech_catalogue_does_not_say_which_ports_answer(alice, internal):
 
 def test_every_job_of_another_account_is_held_to_public_addresses(owner, alice, internal, outside):
     """The rule sits around the job, so it holds for each kind and for one added later."""
-    from pandrator.web.jobs import Worker
-    from pandrator.web.manager_proxy import LocalManagerProxy
+    from pandrator.web.credentials.manager_proxy import LocalManagerProxy
+    from pandrator.web.jobs.jobs import Worker
 
     results = {}
 

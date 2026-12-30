@@ -13,13 +13,13 @@ from alembic.config import Config
 from alembic.script import ScriptDirectory
 from pydantic import ValidationError
 
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.database import sqlite_url, upgrade_database
-from pandrator.web.models import SessionRecord
+from pandrator.web.db.database import sqlite_url, upgrade_database
+from pandrator.web.db.models import SessionRecord
+from pandrator.web.http.schemas import SessionCreate, SessionForkRequest, SessionUpdate
 from pandrator.web.projects.identity import create_session_project
 from pandrator.web.projects.models import Project
-from pandrator.web.schemas import SessionCreate, SessionForkRequest, SessionUpdate
 from pandrator_mcp.clients.application_sessions import ApplicationSessionMethods
 from pandrator_mcp.schemas.sessions import CreateSessionInput
 from pandrator_mcp.tools.sessions import _session_projection, create_session

@@ -9,13 +9,10 @@ from uuid import uuid4
 
 from sqlalchemy import delete, func, select
 
-from pandrator.web import translation_project_jobs
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.fork_file_preparation import _PreparedForkFiles
-from pandrator.web.jobs import Worker
-from pandrator.web.model_base import utcnow
-from pandrator.web.models import (
+from pandrator.web.db.model_base import utcnow
+from pandrator.web.db.models import (
     Artifact,
     Document,
     DocumentRevision,
@@ -27,9 +24,12 @@ from pandrator.web.models import (
     TranslationProjectBranch,
     WorkspaceMembership,
 )
+from pandrator.web.jobs.jobs import Worker
+from pandrator.web.languages import translation_project_jobs
+from pandrator.web.languages.translation_project_jobs import run_creation
 from pandrator.web.projects.models import ProjectMembership
-from pandrator.web.session_forks import SessionForkService
-from pandrator.web.translation_project_jobs import run_creation
+from pandrator.web.sessions.fork_file_preparation import _PreparedForkFiles
+from pandrator.web.sessions.session_forks import SessionForkService
 from tests.test_job_access_routes import case as case  # noqa: F401
 from tests.test_job_access_routes import credential
 from tests.web_test_support import prepare_web_test_data_root

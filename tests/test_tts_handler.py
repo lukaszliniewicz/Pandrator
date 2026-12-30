@@ -182,7 +182,7 @@ class TTSHandlerTests(unittest.TestCase):
         )
 
     def test_custom_connection_usage_is_priced_through_adapt_runtime_settings(self):
-        from pandrator.web.settings_policy import adapt_runtime_settings
+        from pandrator.web.settings.settings_policy import adapt_runtime_settings
 
         runtime = adapt_runtime_settings(
             "tts",

@@ -14,25 +14,25 @@ import numpy as np
 from pydub import AudioSegment
 from pydub.generators import Sine
 
-from pandrator.web import audio_assembly
-from pandrator.web.artifacts import ArtifactService
-from pandrator.web.audio_assembly import (
+from pandrator.logic.media import audio_assembly
+from pandrator.logic.media.audio_assembly import (
     STREAMING_BACKEND,
     AudioAssemblyCancelled,
     AudioAssemblyPart,
     assemble_audio_plan,
     build_audio_assembly_plan,
 )
-from pandrator.web.database import Database
-from pandrator.web.media_process import (
+from pandrator.logic.media.media_process import (
     MediaProcessCancelled,
     find_first_audible_seconds,
     run_media_process,
 )
-from pandrator.web.sessions import SessionService
-from pandrator.web.trailing_breath import apply_tail, detect_tail
-from pandrator.web.waveform import generate_waveform_peaks
-from pandrator.web.workflow_handlers import WorkflowHandlers
+from pandrator.logic.media.trailing_breath import apply_tail, detect_tail
+from pandrator.web.artifacts.artifacts import ArtifactService
+from pandrator.web.artifacts.waveform import generate_waveform_peaks
+from pandrator.web.db.database import Database
+from pandrator.web.sessions.sessions import SessionService
+from pandrator.web.workflow.workflow_handlers import WorkflowHandlers
 from tests.web_test_support import prepare_web_test_data_root
 
 

@@ -16,15 +16,13 @@ from alembic.config import Config
 from sqlalchemy import MetaData, Table, event, func, select
 
 from pandrator.runtime import DataPaths, PathBoundaryError
-from pandrator.web.api import create_app
-from pandrator.web.auth import (
+from pandrator.web.accounts.auth import (
     AuthService,
     BootstrapTokenStore,
 )
-from pandrator.web.database import SCHEMA_HEAD, Database, sqlite_url, upgrade_database
-from pandrator.web.jobs import JobQueue, Worker, noop_handler
-from pandrator.web.legacy_migration import import_legacy_data
-from pandrator.web.models import (
+from pandrator.web.api import create_app
+from pandrator.web.db.database import SCHEMA_HEAD, Database, sqlite_url, upgrade_database
+from pandrator.web.db.models import (
     AgentRun,
     Artifact,
     AudioTake,
@@ -46,9 +44,11 @@ from pandrator.web.models import (
     SourceRecord,
     utcnow,
 )
+from pandrator.web.jobs.jobs import JobQueue, Worker, noop_handler
+from pandrator.web.legacy_migration import import_legacy_data
 from pandrator.web.projects.artifact_identity import resolve_artifact_ownership
 from pandrator.web.projects.identity import create_session_project
-from pandrator.web.sessions import SessionService
+from pandrator.web.sessions.sessions import SessionService
 from tests.web_test_support import append_job_log, latest_event_id, prepare_web_test_data_root
 
 
@@ -1299,7 +1299,7 @@ class WebApiTests(unittest.TestCase):
             session_id=workspace.id,
         )
         with mock.patch(
-            "pandrator.web.capabilities.probe_stable_capabilities",
+            "pandrator.web.providers.capabilities.probe_stable_capabilities",
             return_value={},
         ):
             snapshot_response = self.client.get("/api/v1/events/snapshot")
@@ -1313,7 +1313,7 @@ class WebApiTests(unittest.TestCase):
         self.assertIn("capabilities", snapshot)
 
         with mock.patch(
-            "pandrator.web.capabilities.probe_stable_capabilities",
+            "pandrator.web.providers.capabilities.probe_stable_capabilities",
             return_value={},
         ):
             compact_response = self.client.get("/api/v1/events/snapshot?view=compact")

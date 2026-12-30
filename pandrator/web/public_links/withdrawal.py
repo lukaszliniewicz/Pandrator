@@ -6,7 +6,7 @@ from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
 from ..accounts.auth_models import BrowserAuthSession
-from ..model_base import utcnow
+from ..db.model_base import utcnow
 from .models import ProjectLink, ProjectLinkSession, ProjectLinkSubmission
 
 

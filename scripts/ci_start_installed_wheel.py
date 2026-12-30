@@ -6,8 +6,8 @@ import sys
 from pathlib import Path
 
 import pandrator
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
 
 
 def main() -> None:

@@ -6,7 +6,7 @@ from sqlalchemy import Select, and_, exists, false, or_, select
 from sqlalchemy.sql.elements import ColumnElement
 
 from ..accounts.models import Workspace, WorkspaceMembership
-from ..models import SessionRecord
+from ..db.models import SessionRecord
 from ..projects.models import Project, ProjectMembership
 from .contracts import ProjectAction
 from .project_permissions import (

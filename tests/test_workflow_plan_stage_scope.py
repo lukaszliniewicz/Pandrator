@@ -7,9 +7,9 @@ import unittest
 import uuid
 from unittest.mock import patch
 
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.models import OutcomePlan
+from pandrator.web.db.models import OutcomePlan
 
 
 class WorkflowPlanStageScopeTests(unittest.TestCase):

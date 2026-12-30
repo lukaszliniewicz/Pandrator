@@ -14,14 +14,12 @@ from pandrator.logic.source_cleaning.deterministic import (
     EpubExtractionResult,
     EpubSourceProbe,
 )
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.accounts.identity import initial_personal_workspace
 from pandrator.web.api import create_app
-from pandrator.web.artifacts import ArtifactService
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.database import Database
-from pandrator.web.job_identity import job_creation_ownership
-from pandrator.web.jobs import JobQueue
-from pandrator.web.models import (
+from pandrator.web.artifacts.artifacts import ArtifactService
+from pandrator.web.db.database import Database
+from pandrator.web.db.models import (
     Artifact,
     GenerationPlan,
     GenerationPlanRevision,
@@ -33,13 +31,15 @@ from pandrator.web.models import (
     UsageEvent,
     utcnow,
 )
-from pandrator.web.outcome_plans import OutcomePlanService
-from pandrator.web.provider_settings import build_llm_settings
-from pandrator.web.sessions import SessionService
-from pandrator.web.usage_identity import usage_creation_ownership
-from pandrator.web.workflow_handlers import WorkflowHandlers
-from pandrator.web.workflow_stages import _job_run_metrics
-from pandrator.web.workflows import WorkflowService
+from pandrator.web.jobs.jobs import JobQueue
+from pandrator.web.ownership.job_identity import job_creation_ownership
+from pandrator.web.ownership.usage_identity import usage_creation_ownership
+from pandrator.web.providers.provider_settings import build_llm_settings
+from pandrator.web.sessions.sessions import SessionService
+from pandrator.web.settings.outcome_plans import OutcomePlanService
+from pandrator.web.settings.workflow_stages import _job_run_metrics
+from pandrator.web.workflow.workflow_handlers import WorkflowHandlers
+from pandrator.web.workflow.workflows import WorkflowService
 from tests.web_test_support import prepare_web_test_data_root
 
 
@@ -577,7 +577,7 @@ class SourceAwareWorkflowTests(unittest.TestCase):
             started_at=datetime(2026, 9, 4, 10, 0),  # noqa: DTZ001
         )
         with mock.patch(
-            "pandrator.web.workflow_stages.utcnow",
+            "pandrator.web.settings.workflow_stages.utcnow",
             return_value=datetime(2026, 9, 4, 10, 2, 30, tzinfo=UTC),
         ):
             metrics = _job_run_metrics(job)
@@ -695,7 +695,7 @@ class SourceAwareWorkflowTests(unittest.TestCase):
                     metadata={"original_filename": "captions.srt"},
                 )
                 # Subtitle-first sessions register the immutable timed source before work.
-                from pandrator.web.subtitle_sources import (
+                from pandrator.web.subtitles.subtitle_sources import (
                     adopt_subtitle_source_in_session,
                 )
 

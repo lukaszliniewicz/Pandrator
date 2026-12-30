@@ -6,20 +6,20 @@ from unittest.mock import patch
 
 from sqlalchemy import event
 
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.accounts.execution_actor import (
     HostActor,
     current_execution_actor,
 )
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.credentials import SecretRedactor
-from pandrator.web.database import Database
+from pandrator.web.credentials.credentials import SecretRedactor
+from pandrator.web.db.database import Database
+from pandrator.web.db.models import Job, JobEvent, SessionPurge, SessionRecord, utcnow
 from pandrator.web.http_lifecycle import ApiGuards
-from pandrator.web.job_identity import job_creation_ownership
-from pandrator.web.jobs import JobQueue
-from pandrator.web.models import Job, JobEvent, SessionPurge, SessionRecord, utcnow
+from pandrator.web.jobs.jobs import JobQueue
+from pandrator.web.jobs.work import WorkService, _work_state
+from pandrator.web.ownership.job_identity import job_creation_ownership
 from pandrator.web.projects.identity import create_session_project
-from pandrator.web.work import WorkService, _work_state
 from tests.web_test_support import append_job_log, prepare_web_test_data_root
 
 

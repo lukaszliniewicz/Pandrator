@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 
 from ..accounts.identity import active_workspace as _active_workspace
 from ..accounts.models import Workspace
-from ..models import Artifact, SourceAsset
+from ..db.models import Artifact, SourceAsset
 from .artifact_identity import resolve_artifact_ownership
 from .identity import initial_personal_workspace, session_project
 from .models import Project

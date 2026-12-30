@@ -16,10 +16,10 @@ from typing import Any
 import pytest
 from sqlalchemy import func, select
 
-from pandrator.web import models as m
 from pandrator.web.accounts.credential_resources import CredentialResources
 from pandrator.web.accounts.execution_actor import UserActor, actor_from_storage
-from pandrator.web.jobs import Worker
+from pandrator.web.db import models as m
+from pandrator.web.jobs.jobs import Worker
 from tests.test_account_authentication_integration import AuthCase
 from tests.test_account_authentication_integration import case as case  # noqa: F401
 from tests.test_collaboration_authentication import enable, new_account
@@ -66,7 +66,7 @@ def local_provider_boundary(monkeypatch):
         )
 
     monkeypatch.setattr(
-        "pandrator.web.subtitle_evidence.transcribe_source_file_with_metadata", transcribe
+        "pandrator.web.subtitles.subtitle_evidence.transcribe_source_file_with_metadata", transcribe
     )
     return calls
 

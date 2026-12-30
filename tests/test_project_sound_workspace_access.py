@@ -9,10 +9,10 @@ import pytest
 from flask.wrappers import Request
 from sqlalchemy import event, func, select
 
-from pandrator.web import models as m
 from pandrator.web.access.session_policy import SessionNotFound
 from pandrator.web.accounts.execution_actor import actor_from_principal, execution_actor_scope
-from pandrator.web.sound_project_models import ProjectSoundCue, ProjectSoundPlan
+from pandrator.web.db import models as m
+from pandrator.web.sounds.sound_project_models import ProjectSoundCue, ProjectSoundPlan
 from tests.test_account_authentication_integration import current_browser_principal
 from tests.test_evidence_access_routes import body, headers
 from tests.test_provider_workspace_access import scoped_token

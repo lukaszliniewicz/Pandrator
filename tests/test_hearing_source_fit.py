@@ -26,8 +26,8 @@ from pandrator.logic.source_media import (
     MEDIA_SOURCE_EXTENSIONS,
     VIDEO_SOURCE_EXTENSIONS,
 )
-from pandrator.web.source_resolution import classify_source
-from pandrator.web.workflow_stages import usable_input
+from pandrator.web.artifacts.source_resolution import classify_source
+from pandrator.web.settings.workflow_stages import usable_input
 
 _DEMUXER_FOR_EXTENSION = {
     ".3gp": "mov",

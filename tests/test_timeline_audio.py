@@ -19,7 +19,7 @@ from pandrator.logic.dubbing.transcription import (
     extract_audio_excerpt,
 )
 from pandrator.logic.dubbing.video_muxing import build_removal_only_video_command
-from pandrator.web.waveform import generate_waveform_peaks
+from pandrator.web.artifacts.waveform import generate_waveform_peaks
 
 ffmpeg = pytest.mark.skipif(not shutil.which("ffmpeg"), reason="FFmpeg required")
 ffprobe = pytest.mark.skipif(not shutil.which("ffprobe"), reason="FFprobe required")
@@ -268,7 +268,7 @@ def test_quick_transcription_normalizes_on_the_picture_timeline(tmp_path: Path) 
         return SimpleNamespace(stderr=None)
 
     from pandrator.logic.cancellable_process import ProcessCancelled
-    from pandrator.web.quick_transcription import QuickTranscriptionService
+    from pandrator.web.transcription.quick_transcription import QuickTranscriptionService
 
     def stop_transcription(*_args, **_kwargs):
         raise ProcessCancelled("stop after normalization")
@@ -292,12 +292,15 @@ def test_quick_transcription_normalizes_on_the_picture_timeline(tmp_path: Path) 
     (service.root / "qt-1").mkdir(parents=True)
     with (
         patch(
-            "pandrator.web.quick_transcription.prepare_private_transcription_execution",
+            "pandrator.web.transcription.quick_transcription.prepare_private_transcription_execution",
             return_value=execution,
         ),
-        patch("pandrator.web.quick_transcription.run_cancellable", side_effect=fake_normalize),
         patch(
-            "pandrator.web.quick_transcription.transcribe_source_file_with_metadata",
+            "pandrator.web.transcription.quick_transcription.run_cancellable",
+            side_effect=fake_normalize,
+        ),
+        patch(
+            "pandrator.web.transcription.quick_transcription.transcribe_source_file_with_metadata",
             side_effect=stop_transcription,
         ),
         pytest.raises(ProcessCancelled),

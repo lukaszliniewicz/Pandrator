@@ -11,16 +11,16 @@ from unittest import mock
 import numpy as np
 import pytest
 
-from pandrator.web.media_process import MediaProcessCancelled
-from pandrator.web.sound_mix_limiter import PeakLimiter
-from pandrator.web.sound_mix_plan import (
+from pandrator.logic.media.media_process import MediaProcessCancelled
+from pandrator.web.sounds.sound_mix_limiter import PeakLimiter
+from pandrator.web.sounds.sound_mix_plan import (
     SoundClipError,
     build_sound_mix_plan,
     map_base_frame,
     remap_audio_metadata,
     shortened_cues,
 )
-from pandrator.web.sound_mix_render import (
+from pandrator.web.sounds.sound_mix_render import (
     MAX_RENDER_BLOCK_FRAMES,
     normalize_mix_audio,
     render_sound_mix,

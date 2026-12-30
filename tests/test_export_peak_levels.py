@@ -16,16 +16,13 @@ from types import SimpleNamespace
 
 import pytest
 
-from pandrator.web import (
-    sound_workflow_outputs,
-    soundtrack_export,
-    workflow_export,
-)
 from pandrator.web.accounts.execution_actor import execution_actor_scope
-from pandrator.web.artifacts import ArtifactService
-from pandrator.web.database import Database
-from pandrator.web.sessions import SessionService
-from pandrator.web.workflow_handlers import WorkflowHandlers
+from pandrator.web.artifacts.artifacts import ArtifactService
+from pandrator.web.db.database import Database
+from pandrator.web.exports import soundtrack_export, workflow_export
+from pandrator.web.sessions.sessions import SessionService
+from pandrator.web.sounds import sound_workflow_outputs
+from pandrator.web.workflow.workflow_handlers import WorkflowHandlers
 from tests.web_test_support import prepare_web_test_data_root
 
 pytestmark = pytest.mark.skipif(
@@ -429,7 +426,7 @@ def test_a_high_peak_is_encoded_once_more(tmp_path, monkeypatch, peaks, encodes,
 @pytest.mark.parametrize("speech_seconds", [4, 2])
 def test_video_repeat_encodes_only_the_audio(tmp_path, monkeypatch, speech_seconds):
     """The second encode copies the picture and keeps the track's language."""
-    from pandrator.web import export_video
+    from pandrator.web.exports import export_video
 
     master = tmp_path / "master.wav"
     _square(master, 330, speech_seconds)

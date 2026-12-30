@@ -1,12 +1,10 @@
 import tempfile
 import unittest
 
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.artifact_selection import choose_artifact
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.jobs import JobQueue
-from pandrator.web.media_edit import MediaEditService
-from pandrator.web.models import (
+from pandrator.web.artifacts.artifact_selection import choose_artifact
+from pandrator.web.db.models import (
     Artifact,
     ArtifactEdge,
     OutcomePlan,
@@ -15,9 +13,11 @@ from pandrator.web.models import (
     SessionStageSelection,
     SourceAsset,
 )
+from pandrator.web.jobs.jobs import JobQueue
+from pandrator.web.media_edit.media_edit import MediaEditService
 from pandrator.web.projects.artifact_identity import resolve_artifact_ownership
-from pandrator.web.workflow_stages import _correction_output_descends_from
-from pandrator.web.workflows import WorkflowService
+from pandrator.web.settings.workflow_stages import _correction_output_descends_from
+from pandrator.web.workflow.workflows import WorkflowService
 from tests.web_test_support import prepare_web_test_data_root
 
 

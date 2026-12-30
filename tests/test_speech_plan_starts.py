@@ -9,16 +9,16 @@ from unittest.mock import patch
 from pydub import AudioSegment
 from sqlalchemy import select
 
-from pandrator.web import models as m
-from pandrator.web import plan_blocks
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.jobs import Worker
-from pandrator.web.pronunciations import PronunciationLibrary, ReviewedPronunciationCache
-from pandrator.web.speech_plan_audio_reuse import (
+from pandrator.web.cast import plan_blocks
+from pandrator.web.db import models as m
+from pandrator.web.jobs.jobs import Worker
+from pandrator.web.plans.speech_plan_audio_reuse import (
     inherit_rebuilt_plan_audio,
     take_speaks_block_text,
 )
+from pandrator.web.voices.pronunciations import PronunciationLibrary, ReviewedPronunciationCache
 
 
 class SpeechPlanStartsTests(unittest.TestCase):
@@ -408,7 +408,7 @@ class SpeechPlanStartsTests(unittest.TestCase):
         self.assertEqual(1, active["pronunciation_changed_segment_count"], active)
 
     def test_recordings_from_before_the_marks_stay_current(self):
-        from pandrator.web.pronunciation_marks import MARK_KEY
+        from pandrator.web.plans.pronunciation_marks import MARK_KEY
 
         self._speak_two_passages()
         with self.services["database"].immediate_session() as session:
@@ -455,7 +455,7 @@ class SpeechPlanStartsTests(unittest.TestCase):
         self.assertEqual(1, self._changed()["reasons"]["pronunciation_changed"])
 
     def test_model_rewritten_take_is_not_reused_after_optimisation_is_off(self):
-        from pandrator.web.tts_optimization import OptimizationUsage
+        from pandrator.web.providers.tts_optimization import OptimizationUsage
 
         self.patch_settings("text", {"llm_tts_optimization": True})
         handlers = self.services["workflow_handlers"]
@@ -471,7 +471,9 @@ class SpeechPlanStartsTests(unittest.TestCase):
 
         with (
             patch.object(handlers, "_with_database_llm_settings", return_value=fake_settings),
-            patch("pandrator.web.tts_optimization.optimize_texts", side_effect=fake_optimize),
+            patch(
+                "pandrator.web.providers.tts_optimization.optimize_texts", side_effect=fake_optimize
+            ),
         ):
             self.start(with_revision=True, via_admission=True)
             spoken = self.drain_jobs()
@@ -514,8 +516,8 @@ class SpeechPlanStartsTests(unittest.TestCase):
         spoken = self.drain_jobs()
         self.assertTrue(any("shevon" in text for text in spoken), spoken)
 
-        from pandrator.web.projects.copy_audio import audio_metadata
-        from pandrator.web.pronunciation_marks import PronunciationMarks
+        from pandrator.web.plans.pronunciation_marks import PronunciationMarks
+        from pandrator.web.project_copy.copy_audio import audio_metadata
 
         with self.services["database"].session() as session:
             block = plan_blocks.block_by_id(session, rows[0]["id"])
@@ -544,7 +546,7 @@ class SpeechPlanStartsTests(unittest.TestCase):
 
     def _two_block_run_with_a_model(self):
         """Stand-ins for a model that rewrites each block as its unit ends."""
-        from pandrator.web.tts_optimization import OptimizationUsage
+        from pandrator.web.providers.tts_optimization import OptimizationUsage
 
         self.patch_settings("text", {"llm_tts_optimization": True})
         handlers = self.services["workflow_handlers"]
@@ -581,7 +583,7 @@ class SpeechPlanStartsTests(unittest.TestCase):
                     "tts_optimization_model": "local/test",
                 },
             ),
-            patch("pandrator.web.tts_optimization.optimize_texts", side_effect=rewrite),
+            patch("pandrator.web.providers.tts_optimization.optimize_texts", side_effect=rewrite),
         ):
             target.start()
             self.addCleanup(target.stop)
@@ -711,8 +713,8 @@ def _dictionary_statements_for_reuse(block_count: int) -> tuple[int, int]:
     """Reuse takes for ``block_count`` blocks and count dictionary reads."""
     from sqlalchemy import event
 
-    from pandrator.web import plan_blocks
-    from pandrator.web.generation_audio_identity import (
+    from pandrator.web.cast import plan_blocks
+    from pandrator.web.plans.generation_audio_identity import (
         IDENTITY_KEY,
         identity_for_storage,
         plan_audio_identities,

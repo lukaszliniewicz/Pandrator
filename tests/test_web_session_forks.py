@@ -4,11 +4,10 @@ from pathlib import Path
 
 from sqlalchemy import select
 
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.artifact_lineage import artifact_ancestor_ids
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.job_identity import job_creation_ownership
-from pandrator.web.models import (
+from pandrator.web.artifacts.artifact_lineage import artifact_ancestor_ids
+from pandrator.web.db.models import (
     Artifact,
     ArtifactEdge,
     Document,
@@ -19,6 +18,7 @@ from pandrator.web.models import (
     SessionSetting,
     SessionSource,
 )
+from pandrator.web.ownership.job_identity import job_creation_ownership
 from tests.web_test_support import prepare_web_test_data_root
 
 SRT = "1\n00:00:00,000 --> 00:00:01,000\n{}\n"

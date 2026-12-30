@@ -53,35 +53,32 @@ from pandrator.logic import (
     tts_language_preflight,
     tts_service_catalogue,
 )
-from pandrator.web import (
-    generation_audio_identity,
-    generation_controls,
-    generation_performance_snapshot,
-    generation_rendering,
-    performance_entries,
-    performance_plans,
-    plan_blocks,
-    speech_inputs,
-)
-from pandrator.web import generation_cast_runtime as cast_runtime
-from pandrator.web import models as m
 from pandrator.web.access.contracts import AccessDenied
 from pandrator.web.accounts.execution_actor import execution_actor_scope
-from pandrator.web.generation_audio_identity import (
+from pandrator.web.cast import generation_cast_runtime as cast_runtime
+from pandrator.web.cast import generation_controls, generation_rendering, plan_blocks, speech_inputs
+from pandrator.web.db import models as m
+from pandrator.web.plans import (
+    generation_audio_identity,
+    generation_performance_snapshot,
+    performance_entries,
+    performance_plans,
+)
+from pandrator.web.plans.generation_audio_identity import (
     IDENTITY_KEY,
     AudioIdentityContext,
     plan_audio_identities,
 )
-from pandrator.web.generation_performance_snapshot import (
+from pandrator.web.plans.generation_performance_snapshot import (
     freeze_generation_performance_snapshot,
     frozen_semantic_contexts,
     performance_runtime_settings,
     segment_performance_settings,
 )
-from pandrator.web.performance_validity import REVIEW_MESSAGE
+from pandrator.web.plans.performance_validity import REVIEW_MESSAGE
+from pandrator.web.plans.speech_plan_workspace import freeze_speech_snapshot
 from pandrator.web.projects.artifact_identity import resolve_artifact_ownership
-from pandrator.web.settings_policy import stable_hash
-from pandrator.web.speech_plan_workspace import freeze_speech_snapshot
+from pandrator.web.settings.settings_policy import stable_hash
 from tests.test_cast_retention_integration import cast_project as cast_project  # noqa: F401
 from tests.test_evidence_access_routes import body, headers
 from tests.test_project_tts_retention import case as case  # noqa: F401
@@ -1245,7 +1242,7 @@ def test_proof_memo_skips_only_repeated_successful_proofs(varied_plan):
         assert {key[0] for key in proofs} == {"access", "input"}
         with (
             patch(
-                "pandrator.web.speech_inputs.check_speech_input",
+                "pandrator.web.cast.speech_inputs.check_speech_input",
                 side_effect=AssertionError("a proven pin was checked again"),
             ),
             patch(
@@ -1360,7 +1357,7 @@ def _freeze_fresh(
         build = stack.enter_context(_count_builds())
         proof = stack.enter_context(
             patch(
-                "pandrator.web.speech_inputs.check_speech_input",
+                "pandrator.web.cast.speech_inputs.check_speech_input",
                 wraps=speech_inputs.check_speech_input,
             )
         )
@@ -1438,7 +1435,7 @@ def test_segment_voices_build_the_catalogue_once_per_pass(varied_plan):
 def test_voice_change_pauses_build_the_catalogue_once(varied_plan):
     from copy import deepcopy
 
-    from pandrator.web.speech_boundaries import freeze_boundaries
+    from pandrator.web.plans.speech_boundaries import freeze_boundaries
 
     plan, actor = varied_plan
     snapshot = deepcopy(plan.snapshot)
@@ -1468,7 +1465,7 @@ def test_proof_memo_consults_a_pending_proof_once_per_revision(varied_plan):
         settings, resolved = _fred_resolution(plan, session)
         proofs: set = set()
         with patch(
-            "pandrator.web.speech_inputs.check_speech_input",
+            "pandrator.web.cast.speech_inputs.check_speech_input",
             wraps=speech_inputs.check_speech_input,
         ) as graph:
             for revision_id in (
@@ -1636,7 +1633,7 @@ def test_revision_detail_reuses_takes_stamped_by_the_unshared_pass(varied_plan):
                     duration_ms=100,
                 )
             )
-    from pandrator.web.generation_review import revision_detail
+    from pandrator.web.generation.generation_review import revision_detail
 
     with execution_actor_scope(actor), _count_shared_work() as work:
         detail = revision_detail(plan.c.r.f.case.database, sid, plan.revision_id)["revision"]
@@ -1648,7 +1645,7 @@ def test_revision_detail_reuses_takes_stamped_by_the_unshared_pass(varied_plan):
 def test_freezing_neither_mutates_the_controls_nor_changes_the_snapshot(varied_plan):
     from copy import deepcopy
 
-    from pandrator.web.generation_controls import get_generation_controls
+    from pandrator.web.cast.generation_controls import get_generation_controls
 
     plan, actor = varied_plan
     sid = plan.c.p.source["id"]
@@ -1850,7 +1847,7 @@ def test_a_remembered_language_support_is_a_private_copy():
 
 
 def test_cast_voice_resolution_remembers_validated_controls_by_identity():
-    from pandrator.web.generation_controls import resolve_cast_voice
+    from pandrator.web.cast.generation_controls import resolve_cast_voice
 
     controls = {
         "characters": [{"id": "fred", "display_name": "Fred"}],
@@ -1878,7 +1875,7 @@ def test_cast_voice_resolution_remembers_validated_controls_by_identity():
 
 
 def test_cast_voice_resolution_does_not_remember_a_failed_validation():
-    from pandrator.web.generation_controls import resolve_cast_voice
+    from pandrator.web.cast.generation_controls import resolve_cast_voice
 
     controls = {"characters": [{"id": "fred", "display_name": "Fred"}] * 2, "cast": {}}
     memo: dict = {}

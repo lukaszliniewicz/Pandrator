@@ -10,8 +10,8 @@ from sqlalchemy.orm import Session
 from ..accounts.execution_actor import HostActor, UserActor, current_execution_actor
 from ..accounts.job_authorization import require_execution_actor_in_session
 from ..accounts.models import Workspace
-from ..job_execution import current_job_lease
-from ..models import Artifact, Job, SessionRecord
+from ..db.job_execution import current_job_lease
+from ..db.models import Artifact, Job, SessionRecord
 from ..projects.models import Project
 from .artifact_visibility import resource_visibility_clause
 from .contracts import AccessDenied, ProjectAction

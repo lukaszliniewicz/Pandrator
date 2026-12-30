@@ -20,26 +20,32 @@ from pandrator.logic import llm_handler
 from pandrator.logic.llm_handler import ModelDiscoveryResult
 from pandrator.runtime import DataPaths
 from pandrator.web import cli
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.accounts.identity import initial_personal_workspace
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.credentials import (
+from pandrator.web.credentials.credentials import (
     database_reference,
     shared_provider_credential_key,
     upsert_credential,
 )
-from pandrator.web.database import Database, sqlite_url
-from pandrator.web.dispatch import DispatchRunService
-from pandrator.web.models import Provider, ProviderModel, SessionRecord, StoredCredential, Workspace
-from pandrator.web.provider_identity import (
+from pandrator.web.db.database import Database, sqlite_url
+from pandrator.web.db.models import (
+    Provider,
+    ProviderModel,
+    SessionRecord,
+    StoredCredential,
+    Workspace,
+)
+from pandrator.web.dispatch.dispatch import DispatchRunService
+from pandrator.web.ownership.provider_identity import (
     model_in_namespace,
     provider_in_namespace,
     provider_namespace,
 )
-from pandrator.web.sessions import SessionService
-from pandrator.web.subtitle_evidence import SubtitleEvidenceService
-from pandrator.web.workflow_plans import WorkflowExecutionPlanService
-from pandrator.web.workflow_prerequisites import WorkflowPrerequisiteService
+from pandrator.web.sessions.sessions import SessionService
+from pandrator.web.subtitles.subtitle_evidence import SubtitleEvidenceService
+from pandrator.web.workflow.workflow_plans import WorkflowExecutionPlanService
+from pandrator.web.workflow.workflow_prerequisites import WorkflowPrerequisiteService
 from tests.web_test_support import prepare_web_test_data_root
 
 
@@ -278,7 +284,7 @@ def test_failed_provider_cleanup_rolls_back_default_replacement(
     own, own_model = case.create("personal", default=True, secret_ref="keyring:synthetic/fixture")
     _, replacement_id = case.create("personal", label="Replacement")
     with patch(
-        "pandrator.web.credentials._delete_keyring_reference",
+        "pandrator.web.credentials.credentials._delete_keyring_reference",
         side_effect=RuntimeError("Synthetic cleanup failure"),
     ):
         response = case.client.delete(

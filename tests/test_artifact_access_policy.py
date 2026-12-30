@@ -24,8 +24,8 @@ from pandrator.web.accounts.resource_grant_models import (
     ApiTokenWorkspaceGrant,
     AutomationClientProjectGrant,
 )
-from pandrator.web.model_base import new_id
-from pandrator.web.models import Artifact, AutomationClient, UsageEvent
+from pandrator.web.db.model_base import new_id
+from pandrator.web.db.models import Artifact, AutomationClient, UsageEvent
 from pandrator.web.projects.models import ProjectMembership
 from tests.test_job_access_routes import SCOPES
 from tests.test_job_access_routes import case as case

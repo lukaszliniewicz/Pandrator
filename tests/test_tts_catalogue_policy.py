@@ -3,8 +3,8 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
 from pandrator_mcp.schemas import TtsCatalogInput
 from pandrator_mcp.tools.e2e import tts_catalog
 from tests.web_test_support import prepare_web_test_data_root
@@ -132,7 +132,7 @@ class TtsCataloguePolicyTests(unittest.TestCase):
         catalogue_service = self.app.extensions["pandrator"]["tts_catalogue"]
         with (
             mock.patch(
-                "pandrator.web.tts_providers.tts_handler.get_service_configs",
+                "pandrator.web.providers.tts_providers.tts_handler.get_service_configs",
                 return_value=service_definitions,
             ),
             mock.patch.object(

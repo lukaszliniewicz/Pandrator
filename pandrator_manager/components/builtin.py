@@ -8,21 +8,8 @@ import re
 from pathlib import Path
 from typing import Any, Literal
 
-from ..audio_cpp_packages import unknown_models_message
-from ..context import ManagerContext
-from ..errors import ManagerError
-from ..models import (
-    ComponentDefinition,
-    ComponentInspection,
-    ComponentState,
-    ComputeVariant,
-    DesiredComponentState,
-    ResolvedComponentState,
-    TaskSpec,
-)
-from ..provider_policy import provider_metadata_for
-from ..release_tags import is_newer, newest_release, release_of_version
-from .audiocpp import (
+from pandrator_manager.audio_cpp_packages import unknown_models_message
+from pandrator_manager.components.audiocpp import (
     AUDIO_CPP_PORT,
     AUDIO_CPP_VERSION,
     MODEL_PACKAGES,
@@ -35,13 +22,26 @@ from .audiocpp import (
     source_markers_for,
     tools_missing,
 )
-from .audiocpp_kokoro import kokoro_japanese_download_bytes
-from .catalog import presentation_for
-from .crispasr import resolve_asset
-from .host import resolve_auto_compute, vulkan_requires_quantized_models
-from .kept_downloads import is_kept
-from .registry import ComponentRegistry
-from .slots import active_component_metadata, active_component_path
+from pandrator_manager.components.audiocpp_kokoro import kokoro_japanese_download_bytes
+from pandrator_manager.components.catalog import presentation_for
+from pandrator_manager.components.crispasr import resolve_asset
+from pandrator_manager.components.host import resolve_auto_compute, vulkan_requires_quantized_models
+from pandrator_manager.components.kept_downloads import is_kept
+from pandrator_manager.components.registry import ComponentRegistry
+from pandrator_manager.components.slots import active_component_metadata, active_component_path
+from pandrator_manager.context import ManagerContext
+from pandrator_manager.errors import ManagerError
+from pandrator_manager.models import (
+    ComponentDefinition,
+    ComponentInspection,
+    ComponentState,
+    ComputeVariant,
+    DesiredComponentState,
+    ResolvedComponentState,
+    TaskSpec,
+)
+from pandrator_manager.provider_policy import provider_metadata_for
+from pandrator_manager.release_tags import is_newer, newest_release, release_of_version
 
 _AUDIO_CPP_MODEL_RECEIPT_MAX_BYTES = 64 * 1024
 _COMMIT_ID = re.compile(r"[0-9a-f]{7,40}")
@@ -428,7 +428,7 @@ class MarkerComponentDriver:
             return {}
         repository = str(definition.repo_url)
         # Imported here: the update check imports the component catalogue.
-        from ..updates import checked_out_commit, installed_pandrator
+        from pandrator_manager.updates import checked_out_commit, installed_pandrator
 
         revision = str(
             inspection.installed_revision or checked_out_commit(context) or ""

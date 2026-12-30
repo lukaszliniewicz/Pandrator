@@ -9,11 +9,11 @@ from requests import Response
 from sqlalchemy import func, select
 
 from pandrator.web.accounts import installation_mode
+from pandrator.web.accounts.auth import ALL_SCOPES
 from pandrator.web.accounts.auth_models import UserCredential
 from pandrator.web.accounts.commands import AccountActor, AccountCommandError
 from pandrator.web.api import create_app
-from pandrator.web.auth import ALL_SCOPES
-from pandrator.web.models import AppSetting, AuditEvent, User
+from pandrator.web.db.models import AppSetting, AuditEvent, User
 from pandrator_manager.application_runtime import browser_handoff_url
 from tests.test_account_authentication_integration import case as case  # noqa: F401
 from tests.web_test_support import AccountCommands

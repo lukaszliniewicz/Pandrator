@@ -18,21 +18,21 @@ from sqlalchemy import select
 
 from pandrator.logic import audio_cpp_sfx
 from pandrator.runtime import DataPaths
-from pandrator.web import audio_imports
-from pandrator.web import jobs as jobs_module
 from pandrator.web.accounts.identity import initial_personal_workspace
 from pandrator.web.accounts.models import User, Workspace, WorkspaceMembership
-from pandrator.web.artifacts import ArtifactService
-from pandrator.web.database import Database, sqlite_url
-from pandrator.web.job_execution import current_job_lease
-from pandrator.web.jobs import JobQueue
-from pandrator.web.models import Artifact, Job, SoundItem, SoundVariant, utcnow
-from pandrator.web.sound_imports import (
+from pandrator.web.artifacts.artifacts import ArtifactService
+from pandrator.web.db.database import Database, sqlite_url
+from pandrator.web.db.job_execution import current_job_lease
+from pandrator.web.db.models import Artifact, Job, SoundItem, SoundVariant, utcnow
+from pandrator.web.jobs import jobs as jobs_module
+from pandrator.web.jobs.jobs import JobQueue
+from pandrator.web.sounds.sound_imports import (
     cleanup_prepared_import,
     import_in_session,
     prepare_import,
 )
-from pandrator.web.sound_service import SoundService
+from pandrator.web.sounds.sound_service import SoundService
+from pandrator.web.voices import audio_imports
 from tests.legacy_schema_support import prepare_read_only_pinned_schema
 from tests.web_test_support import import_sound, prepare_web_test_data_root
 

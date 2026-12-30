@@ -11,10 +11,9 @@ from jsonschema import Draft202012Validator
 from mcp import Client
 from sqlalchemy import select
 
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.jobs import Worker
-from pandrator.web.models import (
+from pandrator.web.db.models import (
     Artifact,
     Document,
     DocumentRevision,
@@ -26,7 +25,8 @@ from pandrator.web.models import (
     TranslationProject,
     TranslationProjectBranch,
 )
-from pandrator.web.multilingual_setup import MultilingualSetup
+from pandrator.web.jobs.jobs import Worker
+from pandrator.web.languages.multilingual_setup import MultilingualSetup
 from pandrator_mcp.clients.application import ApplicationClient
 from pandrator_mcp.context import build_runtime
 from pandrator_mcp.errors import PandratorMcpError

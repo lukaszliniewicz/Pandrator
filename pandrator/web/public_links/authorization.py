@@ -8,7 +8,7 @@ from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from ..accounts.execution_actor import UserActor
-from ..model_base import utcnow
+from ..db.model_base import utcnow
 from .contracts import LINK_SCOPES, SETTING_KEY
 from .models import ProjectLink, ProjectLinkSession
 

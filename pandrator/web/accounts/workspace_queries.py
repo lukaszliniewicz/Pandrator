@@ -18,7 +18,7 @@ from ..access.workspace_policy import (
     require_workspace_actor,
     workspace_payload,
 )
-from ..model_base import as_utc, utcnow
+from ..db.model_base import as_utc, utcnow
 from .auth_models import UserCredential
 from .models import User, Workspace, WorkspaceMembership
 from .workspace_models import WorkspaceInvitation

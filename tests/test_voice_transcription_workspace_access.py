@@ -8,11 +8,11 @@ from typing import cast
 import pytest
 from sqlalchemy import func, select
 
-from pandrator.web import models as m
-from pandrator.web import voice_routes as routes
 from pandrator.web.accounts.actor_models import JobActorRecord
 from pandrator.web.accounts.execution_actor import HostActor, execution_actor_scope
-from pandrator.web.voice_sample_transcription import (
+from pandrator.web.db import models as m
+from pandrator.web.voices import voice_routes as routes
+from pandrator.web.voices.voice_sample_transcription import (
     check_voice_transcription_settings,
     resolve_voice_transcription_settings,
 )

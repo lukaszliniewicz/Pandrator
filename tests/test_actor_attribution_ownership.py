@@ -12,7 +12,7 @@ from sqlalchemy import Table, create_engine
 from sqlalchemy.exc import SQLAlchemyError
 
 from pandrator.web.accounts.actor_models import AuditActorRecord, JobActorRecord
-from pandrator.web.database import sqlite_url
+from pandrator.web.db.database import sqlite_url
 
 ROOT = Path(__file__).resolve().parents[1]
 MIGRATIONS = ROOT / "pandrator" / "web" / "migrations"

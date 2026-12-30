@@ -2,7 +2,7 @@ import unittest
 
 from pandrator.logic import tts_handler, tts_provider_profiles
 from pandrator.logic.audio_cpp_parameters import validate_model_options
-from pandrator.web.generation_audio_identity import _material_settings
+from pandrator.web.plans.generation_audio_identity import _material_settings
 
 
 class AudioCppParameterTests(unittest.TestCase):

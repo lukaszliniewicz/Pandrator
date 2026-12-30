@@ -6,9 +6,9 @@ from pandrator.logic.dubbing.subtitle_finalization import (
     diagnose_srt_content,
     finalize_srt_content,
 )
-from pandrator.web.export_subtitles import subtitle_export_diagnostics, subtitle_profile
-from pandrator.web.settings_policy import BUILTIN_DEFAULTS, adapt_runtime_settings
-from pandrator.web.workspace_settings import subtitle_settings_provenance
+from pandrator.web.settings.settings_policy import BUILTIN_DEFAULTS, adapt_runtime_settings
+from pandrator.web.settings.workspace_settings import subtitle_settings_provenance
+from pandrator.web.subtitles.export_subtitles import subtitle_export_diagnostics, subtitle_profile
 from pandrator_mcp.schemas import GetSessionSettingsInput, ListArtifactsInput
 from pandrator_mcp.tools.inventory import list_artifacts
 from pandrator_mcp.tools.sessions import get_session_settings

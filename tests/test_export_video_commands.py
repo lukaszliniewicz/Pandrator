@@ -10,7 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest import mock
 
-from pandrator.web.export_video_commands import (
+from pandrator.web.exports.export_video_commands import (
     VideoEncodingOptions,
     render_burned_subtitle_video,
     render_soft_subtitle_video,
@@ -27,11 +27,12 @@ class VideoRenderPolicyTests(unittest.TestCase):
         self.progress = mock.Mock()
         self.encoder_ids = self.enterContext(
             mock.patch(
-                "pandrator.web.capabilities.ffmpeg_video_encoder_ids", return_value={"libx264"}
+                "pandrator.web.providers.capabilities.ffmpeg_video_encoder_ids",
+                return_value={"libx264"},
             )
         )
         self.run = self.enterContext(
-            mock.patch("pandrator.web.export_video_commands.run_cancellable")
+            mock.patch("pandrator.web.exports.export_video_commands.run_cancellable")
         )
 
     def render(self, mode, *, transcode=False):

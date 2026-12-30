@@ -13,8 +13,8 @@ from sqlalchemy import event, func, select
 
 from pandrator.logic.source_cleaning import SourceBlock, SourceDocument
 from pandrator.logic.source_cleaning.deterministic import EpubExtractionResult
-from pandrator.web import models as m
-from pandrator.web.jobs import Worker
+from pandrator.web.db import models as m
+from pandrator.web.jobs.jobs import Worker
 from tests.test_account_authentication_integration import case as case  # noqa: F401
 from tests.test_evidence_access_routes import body, headers
 from tests.test_provider_workspace_access import no_network as no_network  # noqa: F401
@@ -87,19 +87,19 @@ def prepare(f, seed, monkeypatch):
         ],
     )
     monkeypatch.setattr(
-        "pandrator.web.source_cleaning_dispatch.extract_epub_with_diagnostics",
+        "pandrator.web.dispatch.source_cleaning_dispatch.extract_epub_with_diagnostics",
         lambda *_a, **_kw: EpubExtractionResult.success(document.plain_text()),
     )
     monkeypatch.setattr(
-        "pandrator.web.source_cleaning_dispatch.source_cleaning.build_cleaned_epub_source_document",
+        "pandrator.web.dispatch.source_cleaning_dispatch.source_cleaning.build_cleaned_epub_source_document",
         lambda *_a, **_kw: document,
     )
     monkeypatch.setattr(
-        "pandrator.web.source_cleaning_dispatch.source_cleaning.propose_embedded_chapter_operations",
+        "pandrator.web.dispatch.source_cleaning_dispatch.source_cleaning.propose_embedded_chapter_operations",
         lambda *_a, **_kw: [],
     )
     monkeypatch.setattr(
-        "pandrator.web.provider_settings.build_llm_settings",
+        "pandrator.web.providers.provider_settings.build_llm_settings",
         Mock(side_effect=AssertionError("Passive source cleaning called a provider")),
     )
     assert Worker(
@@ -300,7 +300,7 @@ def test_foreign_explicit_input_denies_before_hash_or_preparation(library, monke
     with f.case.database.snapshot_session() as unit:
         before = unit.scalar(select(func.count()).select_from(m.SourceCleaningDispatchRun))
     native = Mock(side_effect=AssertionError("A foreign input reached source hashing"))
-    monkeypatch.setattr("pandrator.web.source_cleaning_dispatch.sha256_file", native)
+    monkeypatch.setattr("pandrator.web.dispatch.source_cleaning_dispatch.sha256_file", native)
     response = u.alice.post(
         seeded.url,
         json={"source_artifact_id": f.private.artifact_id},
@@ -336,7 +336,7 @@ def test_denied_queued_worker_records_own_failure_without_blocking_source_change
         before = unit.scalar(select(func.count()).select_from(m.Artifact))
     native = Mock(side_effect=AssertionError("A denied queued job reached native extraction"))
     monkeypatch.setattr(
-        "pandrator.web.source_cleaning_dispatch.extract_epub_with_diagnostics", native
+        "pandrator.web.dispatch.source_cleaning_dispatch.extract_epub_with_diagnostics", native
     )
     statements = []
 

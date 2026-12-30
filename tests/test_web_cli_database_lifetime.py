@@ -23,14 +23,14 @@ from sqlalchemy.pool import Pool
 from pandrator.runtime import DataPaths
 from pandrator.web import cli
 from pandrator.web.accounts.execution_actor import HostActor, execution_actor_scope
-from pandrator.web.database import BACKGROUND_AUTOCHECKPOINT_PAGES, Database
-from pandrator.web.models import (
+from pandrator.web.db.database import BACKGROUND_AUTOCHECKPOINT_PAGES, Database
+from pandrator.web.db.models import (
     ApiToken,
     Job,
     JobEvent,
     SessionRecord,
 )
-from pandrator.web.process_guard import worker_is_alive, worker_liveness_dir
+from pandrator.web.jobs.process_guard import worker_is_alive, worker_liveness_dir
 from tests.web_test_support import prepare_web_test_data_root
 
 COMMANDS = {

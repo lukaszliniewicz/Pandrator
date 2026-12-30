@@ -13,10 +13,10 @@ from sqlalchemy import MetaData, Table, event, inspect, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from pandrator.web import database as database_module
 from pandrator.web.accounts.models import Workspace
-from pandrator.web.database import Database, sqlite_url, upgrade_database
-from pandrator.web.models import Artifact, ArtifactEdge, SessionRecord, SourceAsset, SourceRecord
+from pandrator.web.db import database as database_module
+from pandrator.web.db.database import Database, sqlite_url, upgrade_database
+from pandrator.web.db.models import Artifact, ArtifactEdge, SessionRecord, SourceAsset, SourceRecord
 from pandrator.web.projects.artifact_identity import (
     ArtifactOwnership,
     resolve_artifact_ownership,

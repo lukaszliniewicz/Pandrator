@@ -21,15 +21,9 @@ from pandrator.logic.dubbing import source_passage_settings as sps
 from pandrator.logic.dubbing.subtitle_finalization import (
     SubtitleFinalizationConfig,
 )
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.logical_passages import (
-    SOURCE_PASSAGE_POLICY_VERSION as WEB_POLICY_VERSION,
-)
-from pandrator.web.logical_passages import (
-    stored_passages,
-)
-from pandrator.web.models import (
+from pandrator.web.db.models import (
     Artifact,
     ArtifactEdge,
     DispatchRun,
@@ -38,10 +32,16 @@ from pandrator.web.models import (
     SessionStageSelection,
     TimedWord,
 )
-from pandrator.web.settings_policy import (
+from pandrator.web.settings.settings_policy import (
     BUILTIN_DEFAULTS,
     RUNTIME_SETTING_ALIASES,
     adapt_runtime_settings,
+)
+from pandrator.web.subtitles.logical_passages import (
+    SOURCE_PASSAGE_POLICY_VERSION as WEB_POLICY_VERSION,
+)
+from pandrator.web.subtitles.logical_passages import (
+    stored_passages,
 )
 from tests import test_web_dispatch as dispatch_tests
 from tests.web_test_support import prepare_web_test_data_root
@@ -165,7 +165,7 @@ def test_subtitle_finalization_default_is_60_with_override():
 
 
 def test_parameter_registry_exposes_source_passages():
-    from pandrator.web.parameter_definitions import describe_parameters
+    from pandrator.web.settings.parameter_definitions import describe_parameters
 
     result = describe_parameters(sections=["source_passages"])
     assert result["returned_count"] == 5
@@ -539,7 +539,7 @@ def _custom_source(case, texts, name="custom-branches.srt"):
 
 
 def test_source_passages_accepts_explicit_segments(app_case):
-    from pandrator.web.logical_passages import source_passages as read_passages
+    from pandrator.web.subtitles.logical_passages import source_passages as read_passages
 
     case = app_case
     _session_id, source_id = case._source()
@@ -581,7 +581,7 @@ def test_preview_rebuilds_instead_of_returning_stored_ledger(app_case):
 
 
 def test_branch_is_noncurrent_and_legacy_fallback_keeps_original(app_case):
-    from pandrator.web.artifact_selection import selected_artifacts
+    from pandrator.web.artifacts.artifact_selection import selected_artifacts
 
     case = app_case
     session_id, source_id = _custom_source(case, ("Alpha beta, gamma delta epsilon zeta.",))
@@ -718,7 +718,7 @@ def test_dispatch_uses_pinned_provenance_not_live_settings(app_case):
 
 
 def test_resolve_run_passage_settings_rejects_invalid():
-    from pandrator.web.workflow_handlers import WorkflowHandlers
+    from pandrator.web.workflow.workflow_handlers import WorkflowHandlers
 
     resolve = WorkflowHandlers._resolve_run_passage_settings
     with pytest.raises((TypeError, ValueError)):
@@ -779,7 +779,7 @@ def test_rebuild_branch_revision_records_its_actor(app_case):
 
 def test_attribution_records_a_project_link_as_a_link():
     from pandrator.web.accounts.execution_actor import UserActor
-    from pandrator.web.subtitle_attribution import attribution_from_actor
+    from pandrator.web.subtitles.subtitle_attribution import attribution_from_actor
 
     def actor(**overrides):
         values = {
@@ -970,7 +970,7 @@ class SourcePassageScopeTests(unittest.TestCase):
 
 
 def test_dispatch_reusing_legacy_ledger_marks_unknown_provenance(app_case):
-    from pandrator.web.logical_passages import source_passages as read_passages
+    from pandrator.web.subtitles.logical_passages import source_passages as read_passages
 
     case = app_case
     session_id, source_id = _custom_source(case, ("Alpha beta, gamma delta epsilon zeta.",))

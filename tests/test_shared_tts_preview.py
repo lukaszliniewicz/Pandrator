@@ -14,12 +14,12 @@ import requests
 from sqlalchemy import func, select
 
 from pandrator.logic import tts_handler
-from pandrator.web import models as m
 from pandrator.web.access.contracts import AccessDenied
 from pandrator.web.accounts.execution_actor import execution_actor_scope
-from pandrator.web.credentials import tts_service_credential_key, upsert_credential
-from pandrator.web.jobs import Worker
-from pandrator.web.workflow_handlers import WorkflowHandlers
+from pandrator.web.credentials.credentials import tts_service_credential_key, upsert_credential
+from pandrator.web.db import models as m
+from pandrator.web.jobs.jobs import Worker
+from pandrator.web.workflow.workflow_handlers import WorkflowHandlers
 from pandrator_mcp.clients.application_voices import ApplicationVoiceMethods
 from pandrator_mcp.context import McpRuntime
 from pandrator_mcp.schemas.voice_lifecycle import AuditionVoiceInput
@@ -273,7 +273,7 @@ def test_unleased_user_or_missing_actor_fails_before_hydration(design, monkeypat
     f = design
     handlers, _run = worker(f)
     monkeypatch.setattr(
-        "pandrator.web.workflow_handlers.hydrate_tts_settings",
+        "pandrator.web.workflow.workflow_handlers.hydrate_tts_settings",
         lambda *_a, **_k: pytest.fail("Missing execution authority reached a credential"),
     )
     actor = api_actor(f.case, f.users.alice_id, f.users.workspace_id)[0] if named_user else None
@@ -364,7 +364,7 @@ def test_member_google_catalogue_treats_omitted_scope_observation_as_unknown(des
         session.flush()
         voice_id = voice.id
     monkeypatch.setattr(
-        "pandrator.web.tts_catalogue_service.resolve_provider_credentials",
+        "pandrator.web.providers.tts_catalogue_service.resolve_provider_credentials",
         lambda *_a, **_k: pytest.fail("Member catalogue resolved private credentials"),
     )
     page = body(

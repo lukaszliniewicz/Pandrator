@@ -7,7 +7,7 @@ from unittest import mock
 from sqlalchemy import text
 
 from pandrator.web.api import create_app
-from pandrator.web.database import BACKGROUND_AUTOCHECKPOINT_PAGES, Database
+from pandrator.web.db.database import BACKGROUND_AUTOCHECKPOINT_PAGES, Database
 from pandrator.web.startup import StartupMaintenance
 from tests.web_test_support import prepare_web_test_data_root
 
@@ -65,7 +65,7 @@ class StartupMaintenanceTests(unittest.TestCase):
             with (
                 mock.patch("pandrator.web.startup.StartupMaintenance.start") as start,
                 mock.patch(
-                    "pandrator.web.quick_transcription.QuickTranscriptionService.start_maintenance"
+                    "pandrator.web.transcription.quick_transcription.QuickTranscriptionService.start_maintenance"
                 ) as quick_start,
             ):
                 app = create_app(
@@ -88,7 +88,7 @@ class StartupMaintenanceTests(unittest.TestCase):
             with (
                 mock.patch("pandrator.web.startup.StartupMaintenance.start") as start,
                 mock.patch(
-                    "pandrator.web.quick_transcription.QuickTranscriptionService.start_maintenance"
+                    "pandrator.web.transcription.quick_transcription.QuickTranscriptionService.start_maintenance"
                 ) as quick_start,
             ):
                 app = create_app(

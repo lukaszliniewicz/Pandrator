@@ -14,13 +14,10 @@ from sqlalchemy import inspect, select
 
 from pandrator.logic.dubbing.llm_correction import CorrectionResult
 from pandrator.logic.dubbing.llm_translation import TranslationResult
-from pandrator.web.agentic_runs import AgenticRunStore
-from pandrator.web.artifact_selection import selected_artifacts
-from pandrator.web.artifacts import ArtifactService
-from pandrator.web.context_budget import ContextBudget
-from pandrator.web.database import Database
-from pandrator.web.knowledge import KnowledgeLedgerStore
-from pandrator.web.models import (
+from pandrator.web.artifacts.artifact_selection import selected_artifacts
+from pandrator.web.artifacts.artifacts import ArtifactService
+from pandrator.web.db.database import Database
+from pandrator.web.db.models import (
     AgentRun,
     AgentStep,
     Artifact,
@@ -33,9 +30,12 @@ from pandrator.web.models import (
     TimedWord,
     UsageEvent,
 )
-from pandrator.web.sessions import SessionService
-from pandrator.web.web_research import WebResearchResult
-from pandrator.web.workflow_handlers import WorkflowHandlers
+from pandrator.web.jobs.agentic_runs import AgenticRunStore
+from pandrator.web.providers.context_budget import ContextBudget
+from pandrator.web.sessions.sessions import SessionService
+from pandrator.web.sources.knowledge import KnowledgeLedgerStore
+from pandrator.web.sources.web_research import WebResearchResult
+from pandrator.web.workflow.workflow_handlers import WorkflowHandlers
 from tests.web_test_support import prepare_web_test_data_root
 
 MODES = ["correction", "llm-translation", "deepl-translation"]
@@ -324,7 +324,7 @@ def _run(case, *, event=None, progress=None, engine=None, research=False, resear
         )
         stack.enter_context(
             patch(
-                "pandrator.web.workflow_handlers.resolve_auxiliary_credential",
+                "pandrator.web.workflow.workflow_handlers.resolve_auxiliary_credential",
                 return_value=credential,
             )
         )
@@ -348,28 +348,31 @@ def _run(case, *, event=None, progress=None, engine=None, research=False, resear
         )
         stack.enter_context(
             patch(
-                "pandrator.web.provider_settings.build_llm_settings",
+                "pandrator.web.providers.provider_settings.build_llm_settings",
                 return_value=(SimpleNamespace(), "fixture/model"),
             )
         )
         stack.enter_context(
-            patch("pandrator.web.web_research.JinaResearchProvider", return_value=SimpleNamespace())
+            patch(
+                "pandrator.web.sources.web_research.JinaResearchProvider",
+                return_value=SimpleNamespace(),
+            )
         )
         stack.enter_context(
             patch(
-                "pandrator.web.context_budget.ContextBudgetService.resolve",
+                "pandrator.web.providers.context_budget.ContextBudgetService.resolve",
                 return_value=ContextBudget("fixture/model", 8192, 1024, 0.8, 4096),
             )
         )
         stack.enter_context(
             patch(
-                "pandrator.web.context_budget.ContextBudgetService.partition",
+                "pandrator.web.providers.context_budget.ContextBudgetService.partition",
                 side_effect=lambda records, **_kwargs: [[dict(record) for record in records]],
             )
         )
         stack.enter_context(
             patch(
-                "pandrator.web.web_research.run_web_research_agent",
+                "pandrator.web.sources.web_research.run_web_research_agent",
                 side_effect=case.research_runner,
             )
         )
@@ -689,8 +692,8 @@ def test_finish_bookkeeping_failure_retains_complete_published_output(case):
 
 
 def test_subtitle_facades_recapture_ports_and_preserve_result_and_error_identity():
-    from pandrator.web import workflow_handlers as root
-    from pandrator.web import workflow_subtitle_transforms as owner
+    from pandrator.web.subtitles import workflow_subtitle_transforms as owner
+    from pandrator.web.workflow import workflow_handlers as root
 
     assert root._correct_impl is owner.correct
     assert root._translate_impl is owner.translate
@@ -754,8 +757,8 @@ def test_subtitle_facades_recapture_ports_and_preserve_result_and_error_identity
 
 
 def test_research_facade_recaptures_ports_and_preserves_keyword_identity():
-    from pandrator.web import workflow_handlers as root
-    from pandrator.web import workflow_web_research as owner
+    from pandrator.web.sources import workflow_web_research as owner
+    from pandrator.web.workflow import workflow_handlers as root
 
     assert root._run_stage_web_research_impl is owner.run_stage_web_research
     handlers = WorkflowHandlers.__new__(WorkflowHandlers)
@@ -876,7 +879,7 @@ def test_translation_resumes_after_research_with_a_manual_glossary(case, outcome
         )
         stack.enter_context(
             patch(
-                "pandrator.web.workflow_handlers.resolve_auxiliary_credential",
+                "pandrator.web.workflow.workflow_handlers.resolve_auxiliary_credential",
                 return_value=credential,
             )
         )
@@ -888,19 +891,19 @@ def test_translation_resumes_after_research_with_a_manual_glossary(case, outcome
         )
         stack.enter_context(
             patch(
-                "pandrator.web.provider_settings.build_llm_settings",
+                "pandrator.web.providers.provider_settings.build_llm_settings",
                 return_value=(SimpleNamespace(), "fixture/model"),
             )
         )
         stack.enter_context(
             patch(
-                "pandrator.web.web_research.JinaResearchProvider",
+                "pandrator.web.sources.web_research.JinaResearchProvider",
                 return_value=SimpleNamespace(),
             )
         )
         stack.enter_context(
             patch(
-                "pandrator.web.context_budget.ContextBudgetService.resolve",
+                "pandrator.web.providers.context_budget.ContextBudgetService.resolve",
                 return_value=ContextBudget("fixture/model", 8192, 1024, 0.8, 4096),
             )
         )
@@ -1009,7 +1012,7 @@ def test_old_run_without_the_prior_ledger_researches_instead_of_failing(case):
         )
         stack.enter_context(
             patch(
-                "pandrator.web.workflow_handlers.resolve_auxiliary_credential",
+                "pandrator.web.workflow.workflow_handlers.resolve_auxiliary_credential",
                 return_value=credential,
             )
         )
@@ -1021,19 +1024,19 @@ def test_old_run_without_the_prior_ledger_researches_instead_of_failing(case):
         )
         stack.enter_context(
             patch(
-                "pandrator.web.provider_settings.build_llm_settings",
+                "pandrator.web.providers.provider_settings.build_llm_settings",
                 return_value=(SimpleNamespace(), "fixture/model"),
             )
         )
         stack.enter_context(
             patch(
-                "pandrator.web.web_research.JinaResearchProvider",
+                "pandrator.web.sources.web_research.JinaResearchProvider",
                 return_value=SimpleNamespace(),
             )
         )
         stack.enter_context(
             patch(
-                "pandrator.web.context_budget.ContextBudgetService.resolve",
+                "pandrator.web.providers.context_budget.ContextBudgetService.resolve",
                 return_value=ContextBudget("fixture/model", 8192, 1024, 0.8, 4096),
             )
         )
@@ -1120,8 +1123,8 @@ def test_the_newest_earlier_findings_go_into_a_request_and_all_stay_in_the_proje
 
 
 def test_research_metadata_facade_keeps_static_interface_and_object_identity():
-    from pandrator.web import workflow_handlers as root
-    from pandrator.web import workflow_web_research as owner
+    from pandrator.web.sources import workflow_web_research as owner
+    from pandrator.web.workflow import workflow_handlers as root
 
     assert root._research_metadata_impl is owner.research_metadata
     assert isinstance(WorkflowHandlers.__dict__["_research_metadata"], staticmethod)

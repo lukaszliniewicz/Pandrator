@@ -13,12 +13,17 @@ from flask import Flask
 from flask.testing import FlaskClient
 from sqlalchemy import func, select
 
+from pandrator.web.accounts.auth import (
+    ALL_SCOPES,
+    MCP_BOOTSTRAP_SCOPES,
+    AuthService,
+    BootstrapTokenStore,
+)
 from pandrator.web.accounts.auth_contracts import PrincipalKind
 from pandrator.web.accounts.commands import AccountActor
 from pandrator.web.api import create_app
-from pandrator.web.auth import ALL_SCOPES, MCP_BOOTSTRAP_SCOPES, AuthService, BootstrapTokenStore
-from pandrator.web.database import Database
-from pandrator.web.models import ApiToken, Job, utcnow
+from pandrator.web.db.database import Database
+from pandrator.web.db.models import ApiToken, Job, utcnow
 from tests.web_test_support import AccountCommands, prepare_web_test_data_root
 
 

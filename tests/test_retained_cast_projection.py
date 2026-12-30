@@ -7,7 +7,7 @@ import json
 import pytest
 from sqlalchemy import event, select
 
-from pandrator.web import models as m
+from pandrator.web.db import models as m
 from pandrator_mcp.schemas.generation_controls import GenerationControlsResponse
 from tests.test_evidence_access_routes import body, headers
 from tests.test_project_cast_retention import (
@@ -52,7 +52,7 @@ def test_retained_cast_hints_survive_library_removal_and_default_mcp_stays_uncha
     def forbidden(*_args, **_kwargs):
         raise AssertionError("Read-only cast hints cannot resolve input files or a library")
 
-    monkeypatch.setattr("pandrator.web.speech_inputs.read_verified_file", forbidden)
+    monkeypatch.setattr("pandrator.web.cast.speech_inputs.read_verified_file", forbidden)
     queries = []
 
     def observe(_c, _cu, sql, _p, _co, _many):
@@ -187,7 +187,7 @@ def test_optional_cast_hint_query_keeps_private_source_guard(project, monkeypatc
         raise AssertionError("A denied project must not reach retained-header projection")
 
     monkeypatch.setattr(
-        "pandrator.web.generation_control_routes._retained_cast_projection", forbidden
+        "pandrator.web.cast.generation_control_routes._retained_cast_projection", forbidden
     )
     response = p.r.f.users.bob.get(
         f"/api/v1/sessions/{foreign['id']}/generation-controls",

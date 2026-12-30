@@ -10,7 +10,7 @@ from pydub import AudioSegment
 
 from pandrator.logic import tts_handler
 from pandrator.logic.cancellable_process import ProcessCancelled
-from pandrator.web.tts_providers import (
+from pandrator.web.providers.tts_providers import (
     AudioCppAdapter,
 )
 

@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from ..accounts.credential_resources import credential_project_clause, credential_workspace_clause
 from ..accounts.execution_actor import HostActor, UserActor, current_execution_actor
 from ..accounts.models import Workspace, WorkspaceMembership
-from ..models import Artifact, SessionRecord
+from ..db.models import Artifact, SessionRecord
 from ..projects.models import Project
 from .contracts import AccessDenied
 from .project_visibility import project_ids_for_user

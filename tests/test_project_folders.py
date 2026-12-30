@@ -7,12 +7,11 @@ from alembic import command
 from alembic.config import Config
 from sqlalchemy import event, select
 
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.accounts.identity import initial_personal_workspace
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.database import SCHEMA_HEAD, Database, sqlite_url
-from pandrator.web.job_identity import job_creation_ownership
-from pandrator.web.models import (
+from pandrator.web.db.database import SCHEMA_HEAD, Database, sqlite_url
+from pandrator.web.db.models import (
     AppSetting,
     Artifact,
     Job,
@@ -24,7 +23,9 @@ from pandrator.web.models import (
     TranslationProjectBranch,
     utcnow,
 )
-from pandrator.web.project_folders import (
+from pandrator.web.ownership.job_identity import job_creation_ownership
+from pandrator.web.projects.artifact_identity import resolve_artifact_ownership
+from pandrator.web.projects.project_folders import (
     FolderPromotionConflict,
     create_project_folder,
     delete_project_folder,
@@ -33,8 +34,7 @@ from pandrator.web.project_folders import (
     set_session_project_folders,
     update_project_folder,
 )
-from pandrator.web.projects.artifact_identity import resolve_artifact_ownership
-from pandrator.web.settings_policy import RevisionConflict
+from pandrator.web.settings.settings_policy import RevisionConflict
 from tests.web_test_support import prepare_web_test_data_root
 
 

@@ -13,8 +13,8 @@ from ..access.contracts import AccessContext
 from ..accounts.auth_models import UserCredential
 from ..accounts.credential_resources import remove_user_project_resources
 from ..accounts.models import User, WorkspaceMembership
-from ..model_base import utcnow
-from ..models import SessionRecord
+from ..db.model_base import utcnow
+from ..db.models import SessionRecord
 from .models import Project, ProjectMembership
 from .sharing_contracts import ProjectSharingAuditSink, project_sharing_error
 from .sharing_queries import ProjectSharingQueries

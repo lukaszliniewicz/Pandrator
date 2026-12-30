@@ -15,16 +15,16 @@ from alembic.config import Config
 from sqlalchemy import func, select
 
 from pandrator.runtime import DataPaths
-from pandrator.web import sound_mix_admission, sound_mix_inputs, sound_mix_manifest
-from pandrator.web.artifacts import ArtifactService
-from pandrator.web.database import Database, sqlite_url
-from pandrator.web.jobs import JobQueue
-from pandrator.web.models import Artifact, Job, Project, SessionRecord, SoundVariant, Workspace
-from pandrator.web.sessions import SessionService
-from pandrator.web.sound_mix_snapshot import prepare_sound_mix
-from pandrator.web.sound_project_models import ProjectSoundCue, ProjectSoundPlan
-from pandrator.web.sound_project_revisions import clone_sound_plan
-from pandrator.web.sound_project_service import ProjectSoundService
+from pandrator.web.artifacts.artifacts import ArtifactService
+from pandrator.web.db.database import Database, sqlite_url
+from pandrator.web.db.models import Artifact, Job, Project, SessionRecord, SoundVariant, Workspace
+from pandrator.web.jobs.jobs import JobQueue
+from pandrator.web.sessions.sessions import SessionService
+from pandrator.web.sounds import sound_mix_admission, sound_mix_inputs, sound_mix_manifest
+from pandrator.web.sounds.sound_mix_snapshot import prepare_sound_mix
+from pandrator.web.sounds.sound_project_models import ProjectSoundCue, ProjectSoundPlan
+from pandrator.web.sounds.sound_project_revisions import clone_sound_plan
+from pandrator.web.sounds.sound_project_service import ProjectSoundService
 from tests.web_test_support import prepare_web_test_data_root
 
 
@@ -301,15 +301,19 @@ def test_tampered_foreign_variant_is_rejected_before_plan_projection_or_audio_re
     def fail_if_audio_is_read(*_args: object, **_kwargs: object) -> Any:
         pytest.fail("sound ownership must be checked before reading input audio")
 
-    monkeypatch.setattr("pandrator.web.sound_project_service.cue_summary", fail_if_audio_is_read)
+    monkeypatch.setattr(
+        "pandrator.web.sounds.sound_project_service.cue_summary", fail_if_audio_is_read
+    )
     with pytest.raises(ValueError, match="workspace"):
         sound.project_sounds.get_plan(session_id)
 
     monkeypatch.setattr(sound_mix_manifest, "preferred_pcm_format", fail_if_audio_is_read)
     monkeypatch.setattr(sound_mix_manifest, "run_media_process", fail_if_audio_is_read)
-    monkeypatch.setattr("pandrator.web.sound_mix_snapshot.sha256_file", fail_if_audio_is_read)
     monkeypatch.setattr(
-        "pandrator.web.sound_mix_snapshot.verify_prepared_files", fail_if_audio_is_read
+        "pandrator.web.sounds.sound_mix_snapshot.sha256_file", fail_if_audio_is_read
+    )
+    monkeypatch.setattr(
+        "pandrator.web.sounds.sound_mix_snapshot.verify_prepared_files", fail_if_audio_is_read
     )
     with sound.database.snapshot_session() as db:
         with pytest.raises(ValueError, match="workspace"):

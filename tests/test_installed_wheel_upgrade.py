@@ -13,7 +13,7 @@ from alembic import command
 from alembic.config import Config
 from sqlalchemy.engine import URL
 
-from pandrator.web.database import SCHEMA_HEAD
+from pandrator.web.db.database import SCHEMA_HEAD
 
 ROOT = Path(__file__).resolve().parents[1]
 MIGRATIONS = ROOT / "pandrator" / "web" / "migrations"

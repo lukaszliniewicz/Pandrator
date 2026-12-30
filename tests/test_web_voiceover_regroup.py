@@ -13,10 +13,9 @@ from unittest.mock import patch
 from pydub.generators import Sine
 from sqlalchemy import func, select
 
-from pandrator.web import plan_blocks
-from pandrator.web.database import Database
-from pandrator.web.generation_history_reads import GenerationHistoryReader
-from pandrator.web.models import (
+from pandrator.web.cast import plan_blocks
+from pandrator.web.db.database import Database
+from pandrator.web.db.models import (
     AudioTake,
     Document,
     DocumentRevision,
@@ -26,10 +25,11 @@ from pandrator.web.models import (
     GenerationSegment,
     Segment,
 )
-from pandrator.web.sessions import SessionService
-from pandrator.web.workflow_handlers import WorkflowHandlers
-from pandrator.web.workspace import GenerationService
-from pandrator.web.workspace_settings import WorkspaceSettingsService
+from pandrator.web.generation.generation_history_reads import GenerationHistoryReader
+from pandrator.web.generation.workspace import GenerationService
+from pandrator.web.sessions.sessions import SessionService
+from pandrator.web.settings.workspace_settings import WorkspaceSettingsService
+from pandrator.web.workflow.workflow_handlers import WorkflowHandlers
 from tests.web_test_support import (
     place_test_sounds,
     placed_test_sounds,
@@ -272,7 +272,7 @@ class VoiceoverRegroupTests(unittest.TestCase):
 
     def _generate_with_identity_probe(self, probe):
         """Generate, calling ``probe`` while a staged group's audio identities are computed."""
-        from pandrator.web import voiceover_regroup
+        from pandrator.web.repair import voiceover_regroup
 
         original = voiceover_regroup.plan_audio_identities
 
@@ -301,7 +301,7 @@ class VoiceoverRegroupTests(unittest.TestCase):
         self.assertEqual(4, calls)
 
     def test_inputs_changed_while_staged_identities_are_computed_are_not_applied(self):
-        from pandrator.web.models import SessionRecord
+        from pandrator.web.db.models import SessionRecord
 
         def change_the_session(_revision_id):
             with self.database.immediate_session() as session:
@@ -496,7 +496,7 @@ class VoiceoverRegroupTests(unittest.TestCase):
         self.assertFalse(repair["pass_completed"])
 
     def test_interrupted_regroup_after_applied_group_is_partial(self):
-        from pandrator.web import voiceover_regroup as regroup_module
+        from pandrator.web.repair import voiceover_regroup as regroup_module
 
         self.plan(enabled=False, passages=5)
         _result, calls = self.generate()
@@ -596,7 +596,7 @@ class VoiceoverRegroupTests(unittest.TestCase):
     def test_replay_does_not_stage_duplicate_revisions(self):
         import threading
 
-        from pandrator.web.voiceover_regroup import repair_regroup_blocks
+        from pandrator.web.repair.voiceover_regroup import repair_regroup_blocks
 
         self.plan()
 
@@ -664,7 +664,7 @@ class VoiceoverRegroupTests(unittest.TestCase):
         self.assertEqual(self.revision_id, self.active())
 
     def test_first_pass_loader_reads_a_regenerate_written_into_the_full_run(self):
-        from pandrator.web.voiceover_regroup import _load_first_pass
+        from pandrator.web.repair.voiceover_regroup import _load_first_pass
 
         self.plan(enabled=False)
         result, _calls = self.generate()
@@ -723,7 +723,7 @@ if __name__ == "__main__":
 
 
 def test_regroup_joins_japanese_passages_without_a_space():
-    from pandrator.web.voiceover_regroup import _join_with_offsets
+    from pandrator.web.repair.voiceover_regroup import _join_with_offsets
 
     assert _join_with_offsets(["ありがとう。", "ございました！"]) == (
         "ありがとう。ございました！",

@@ -14,24 +14,24 @@ from pydub import AudioSegment
 from sqlalchemy import event, select
 
 from pandrator.logic.dubbing.srt_utils import parse_srt, srt_to_vtt
-from pandrator.web.artifacts import ArtifactService
-from pandrator.web.database import Database
-from pandrator.web.generation_subtitles import capture_display_subtitle_snapshot
-from pandrator.web.jobs import JobQueue
-from pandrator.web.models import (
+from pandrator.web.artifacts.artifacts import ArtifactService
+from pandrator.web.db.database import Database
+from pandrator.web.db.models import (
     ArtifactEdge,
     AudioTake,
     GenerationPlan,
     GenerationPlanRevision,
     GenerationSegment,
 )
-from pandrator.web.sessions import SessionService
-from pandrator.web.settings_policy import validate_output_settings
-from pandrator.web.tts_providers import TtsCapabilities
-from pandrator.web.workflow_handlers import WorkflowHandlers
-from pandrator.web.workflows import WorkflowService
-from pandrator.web.workspace import GenerationService
-from pandrator.web.workspace_settings import WorkspaceSettingsService
+from pandrator.web.exports.generation_subtitles import capture_display_subtitle_snapshot
+from pandrator.web.generation.workspace import GenerationService
+from pandrator.web.jobs.jobs import JobQueue
+from pandrator.web.providers.tts_providers import TtsCapabilities
+from pandrator.web.sessions.sessions import SessionService
+from pandrator.web.settings.settings_policy import validate_output_settings
+from pandrator.web.settings.workspace_settings import WorkspaceSettingsService
+from pandrator.web.workflow.workflow_handlers import WorkflowHandlers
+from pandrator.web.workflow.workflows import WorkflowService
 from pandrator_mcp.context import build_runtime
 from pandrator_mcp.schemas.e2e import PlanExportVariantInput
 from pandrator_mcp.schemas.workflow import PlanOrchestratedWorkflowInput

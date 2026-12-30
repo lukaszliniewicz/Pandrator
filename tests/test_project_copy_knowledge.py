@@ -11,16 +11,16 @@ from typing import Any
 import pytest
 from sqlalchemy import event, select
 
-from pandrator.web import models as m
-from pandrator.web.knowledge import KnowledgeLedgerStore
-from pandrator.web.model_base import new_id
-from pandrator.web.projects import copy_jobs, copy_publication
+from pandrator.web.db import models as m
+from pandrator.web.db.model_base import new_id
+from pandrator.web.project_copy import copy_jobs, copy_publication
+from pandrator.web.project_copy.copy_publication import copy_identity
 from pandrator.web.projects.copy_contracts import (
     COPY_STATE_VERSION,
     ProjectCopyError,
     public_copy_job_result,
 )
-from pandrator.web.projects.copy_publication import copy_identity
+from pandrator.web.sources.knowledge import KnowledgeLedgerStore
 from tests.project_copy_test_support import preview_with_connections
 from tests.test_project_copy_jobs import _admit, _job, _worker
 from tests.test_project_copy_jobs import job_case as _job_case

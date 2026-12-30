@@ -10,18 +10,12 @@ from unittest.mock import patch
 
 from sqlalchemy import func, select
 
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.accounts.identity import initial_personal_workspace
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.database import Database
-from pandrator.web.generation_admission import (
-    GenerationAdmissionStaleInputs,
-    run_generation_admission,
-)
-from pandrator.web.job_execution import current_job_lease
-from pandrator.web.job_identity import job_creation_ownership
-from pandrator.web.jobs import JobQueue, Worker
-from pandrator.web.models import (
+from pandrator.web.db.database import Database
+from pandrator.web.db.job_execution import current_job_lease
+from pandrator.web.db.models import (
     GenerationPlan,
     GenerationRun,
     Job,
@@ -29,7 +23,13 @@ from pandrator.web.models import (
     WorkspaceSetting,
     utcnow,
 )
-from pandrator.web.workspace import GenerationService
+from pandrator.web.generation.generation_admission import (
+    GenerationAdmissionStaleInputs,
+    run_generation_admission,
+)
+from pandrator.web.generation.workspace import GenerationService
+from pandrator.web.jobs.jobs import JobQueue, Worker
+from pandrator.web.ownership.job_identity import job_creation_ownership
 
 
 class GenerationAdmissionTests(unittest.TestCase):

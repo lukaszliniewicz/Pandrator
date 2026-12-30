@@ -4,8 +4,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from pandrator.web import models as m
-from pandrator.web.speech_plan_workspace import freeze_speech_snapshot
+from pandrator.web.db import models as m
+from pandrator.web.plans.speech_plan_workspace import freeze_speech_snapshot
 
 
 class FrozenSession:

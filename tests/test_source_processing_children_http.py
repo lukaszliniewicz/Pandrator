@@ -8,12 +8,12 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import func, select
 
-from pandrator.web import models as m
 from pandrator.web.access.contracts import AccessDenied
 from pandrator.web.access.source_preparation_policy import require_text_preparation_access
 from pandrator.web.accounts.execution_actor import UserActor, current_execution_actor
-from pandrator.web.job_execution import current_job_lease
-from pandrator.web.jobs import Worker
+from pandrator.web.db import models as m
+from pandrator.web.db.job_execution import current_job_lease
+from pandrator.web.jobs.jobs import Worker
 from tests.test_account_authentication_integration import case as case  # noqa: F401
 from tests.test_evidence_access_routes import body, headers, team
 from tests.test_provider_workspace_access import no_network as no_network  # noqa: F401

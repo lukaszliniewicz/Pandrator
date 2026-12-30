@@ -8,16 +8,16 @@ from alembic import command
 from alembic.config import Config
 from pydantic import ValidationError
 
-from pandrator.web.database import SCHEMA_HEAD, Database, sqlite_url, upgrade_database
-from pandrator.web.models import Voice
+from pandrator.web.db.database import SCHEMA_HEAD, Database, sqlite_url, upgrade_database
+from pandrator.web.db.models import Voice
 from pandrator.web.projects.identity import initial_personal_workspace
-from pandrator.web.settings_policy import RevisionConflict
-from pandrator.web.voice_catalog_schemas import (
+from pandrator.web.settings.settings_policy import RevisionConflict
+from pandrator.web.voices.voice_catalog_schemas import (
     VoiceCollectionCreate,
     VoiceCollectionUpdate,
     VoiceReference,
 )
-from pandrator.web.voice_collections import (
+from pandrator.web.voices.voice_collections import (
     create_collection,
     list_collections,
     update_collection,

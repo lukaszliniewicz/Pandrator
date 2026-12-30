@@ -19,6 +19,7 @@ from sqlalchemy import delete, event, func, select
 
 from pandrator.logic.cancellable_process import ProcessCancelled
 from pandrator.web.access.contracts import AccessContext
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.accounts.auth_models import UserCredential
 from pandrator.web.accounts.execution_actor import actor_from_principal
 from pandrator.web.accounts.identity import initial_personal_workspace
@@ -26,9 +27,7 @@ from pandrator.web.accounts.models import User, Workspace, WorkspaceMembership
 from pandrator.web.accounts.private_work_models import QuickTranscriptionOwner
 from pandrator.web.accounts.resource_grant_models import ApiTokenWorkspaceGrant
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.jobs import Worker
-from pandrator.web.models import (
+from pandrator.web.db.models import (
     ApiIdempotency,
     ApiToken,
     Artifact,
@@ -44,13 +43,14 @@ from pandrator.web.models import (
     new_id,
     utcnow,
 )
-from pandrator.web.quick_transcription import (
+from pandrator.web.jobs.jobs import Worker
+from pandrator.web.jobs.stt_resources import stt_resource_keys
+from pandrator.web.transcription.quick_transcription import (
     TranscriptionError,
     _empty_selection,
     _selection_after_transcription,
 )
-from pandrator.web.quick_transcription_schemas import CHUNK_SIZE
-from pandrator.web.stt_resources import stt_resource_keys
+from pandrator.web.transcription.quick_transcription_schemas import CHUNK_SIZE
 from tests.web_test_support import prepare_web_test_data_root
 
 
@@ -194,11 +194,11 @@ class QuickTranscriptionRouteTests(unittest.TestCase):
     def _fake_backend(self, fake):
         with (
             patch(
-                "pandrator.web.quick_transcription.run_cancellable",
+                "pandrator.web.transcription.quick_transcription.run_cancellable",
                 side_effect=fake.normalize,
             ),
             patch(
-                "pandrator.web.quick_transcription.transcribe_source_file_with_metadata",
+                "pandrator.web.transcription.quick_transcription.transcribe_source_file_with_metadata",
                 side_effect=fake.transcribe,
             ),
         ):
@@ -721,7 +721,7 @@ class QuickTranscriptionRouteTests(unittest.TestCase):
         self.assertEqual(202, pending.status_code, pending.get_json())
         fake = _FakeQuickTranscriber(text="Multipart transcription")
         with patch(
-            "pandrator.web.quick_transcription.transcribe_source_file_with_metadata",
+            "pandrator.web.transcription.quick_transcription.transcribe_source_file_with_metadata",
             side_effect=fake.transcribe,
         ):
             self.assertTrue(self._worker().run_once())
@@ -1414,7 +1414,7 @@ class QuickTranscriptionRouteTests(unittest.TestCase):
 
         with (
             patch(
-                "pandrator.web.quick_transcription.run_cancellable",
+                "pandrator.web.transcription.quick_transcription.run_cancellable",
                 side_effect=fake.normalize,
             ),
             patch(

@@ -7,7 +7,7 @@ from datetime import datetime
 from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column
 
-from ..model_base import Base, new_id, utcnow
+from ..db.model_base import Base, new_id, utcnow
 
 
 class WorkspaceInvitation(Base):

@@ -6,22 +6,22 @@ from types import SimpleNamespace
 from sqlalchemy import func, select
 
 from pandrator.web.accounts.identity import initial_personal_workspace
-from pandrator.web.audiobook_setup import (
-    configure_audiobook_setup,
-    get_audiobook_setup,
-)
-from pandrator.web.database import Database
-from pandrator.web.models import (
+from pandrator.web.db.database import Database
+from pandrator.web.db.models import (
     OutcomePlan,
     OutcomePlanHistory,
     SessionSetting,
     SessionSettingHistory,
     WorkspaceSetting,
 )
-from pandrator.web.outcome_plans import OutcomePlanService
-from pandrator.web.sessions import SessionService
-from pandrator.web.settings_policy import RevisionConflict
-from pandrator.web.workspace_settings import WorkspaceSettingsService
+from pandrator.web.generation.audiobook_setup import (
+    configure_audiobook_setup,
+    get_audiobook_setup,
+)
+from pandrator.web.sessions.sessions import SessionService
+from pandrator.web.settings.outcome_plans import OutcomePlanService
+from pandrator.web.settings.settings_policy import RevisionConflict
+from pandrator.web.settings.workspace_settings import WorkspaceSettingsService
 from tests.web_test_support import prepare_web_test_data_root
 
 

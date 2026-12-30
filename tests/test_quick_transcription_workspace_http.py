@@ -23,12 +23,12 @@ from sqlalchemy import func, select, text
 
 from pandrator.logic.dubbing.cloud_stt import CloudSTTRequestError
 from pandrator.logic.model_acquisition import ModelAcquisitionDenied
-from pandrator.web import models as m
 from pandrator.web.accounts.administration import AdministratorRequired
 from pandrator.web.accounts.execution_actor import UserActor, current_execution_actor
-from pandrator.web.job_execution import current_job_lease
-from pandrator.web.jobs import Worker
-from pandrator.web.quick_transcription import TranscriptionError
+from pandrator.web.db import models as m
+from pandrator.web.db.job_execution import current_job_lease
+from pandrator.web.jobs.jobs import Worker
+from pandrator.web.transcription.quick_transcription import TranscriptionError
 from pandrator_mcp.clients.application import ApplicationClient
 from pandrator_mcp.context import McpRuntime
 from pandrator_mcp.errors import PandratorMcpError
@@ -123,7 +123,8 @@ def _fake_asr(case, monkeypatch, expected_user, effect=None):
 
     recognized = Mock(side_effect=recognize)
     monkeypatch.setattr(
-        "pandrator.web.quick_transcription.transcribe_source_file_with_metadata", recognized
+        "pandrator.web.transcription.quick_transcription.transcribe_source_file_with_metadata",
+        recognized,
     )
     return recognized
 
@@ -259,9 +260,12 @@ def test_queued_explicit_revocation_precedes_private_settings_and_source(
             assert changed.rowcount == 1
     normalize = Mock(side_effect=AssertionError("Revoked private source reached normalization"))
     recognize = Mock(side_effect=AssertionError("Revoked private source reached a model"))
-    monkeypatch.setattr("pandrator.web.quick_transcription.run_cancellable", normalize)
     monkeypatch.setattr(
-        "pandrator.web.quick_transcription.transcribe_source_file_with_metadata", recognize
+        "pandrator.web.transcription.quick_transcription.run_cancellable", normalize
+    )
+    monkeypatch.setattr(
+        "pandrator.web.transcription.quick_transcription.transcribe_source_file_with_metadata",
+        recognize,
     )
     finished = _run(case, started)
     assert finished.status == "failed" and "JSON" not in (finished.error_message or "")
@@ -572,7 +576,9 @@ def test_one_undeletable_folder_does_not_stop_expiry_or_a_new_transcription(case
             raise PermissionError("file held open")
         return real_rmtree(path, *args, **kwargs)
 
-    monkeypatch.setattr("pandrator.web.quick_transcription.shutil.rmtree", selective_rmtree)
+    monkeypatch.setattr(
+        "pandrator.web.transcription.quick_transcription.shutil.rmtree", selective_rmtree
+    )
     with case.database.immediate_session() as unit:
         for item in created:
             record = unit.get_one(m.QuickTranscription, item["id"])
@@ -604,7 +610,9 @@ def test_delete_keeps_deleting_state_until_the_folder_can_be_removed(case, monke
             raise PermissionError("file held open")
         return real_rmtree(path, *args, **kwargs)
 
-    monkeypatch.setattr("pandrator.web.quick_transcription.shutil.rmtree", refuse_once)
+    monkeypatch.setattr(
+        "pandrator.web.transcription.quick_transcription.shutil.rmtree", refuse_once
+    )
     deleted = body(case.client.delete(f"/api/v1/transcriptions/{started['id']}", headers=auth))
     assert deleted["status"] == "deleting"
     with case.database.snapshot_session() as unit:

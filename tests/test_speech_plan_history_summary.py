@@ -15,11 +15,10 @@ import wave
 import pytest
 from sqlalchemy import event, func, select
 
-from pandrator.web import plan_blocks
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.generation_review import parse_summary_flag
-from pandrator.web.models import (
+from pandrator.web.cast import plan_blocks
+from pandrator.web.db.models import (
     AudioTake,
     GenerationPlan,
     GenerationPlanRevision,
@@ -27,7 +26,8 @@ from pandrator.web.models import (
     GenerationSegment,
     SessionSetting,
 )
-from pandrator.web.repair_batches import (
+from pandrator.web.generation.generation_review import parse_summary_flag
+from pandrator.web.repair.repair_batches import (
     GUARD_KEY,
     capture_repair_base,
     record_accepted_repair,
@@ -263,7 +263,7 @@ def test_summary_issues_no_take_artifact_or_guard_queries(workspace):
 
     event.listen(w["database"].engine, "before_cursor_execute", recorder)
     try:
-        from pandrator.web import repair_batches as batches
+        from pandrator.web.repair import repair_batches as batches
 
         batches.grouped_revision_history(
             w["database"], w["sid"], include_audio_reuse=False, include_undo_eligibility=False
@@ -335,8 +335,8 @@ def test_status_summary_keeps_selection_fields_with_null_counts(workspace):
         assert item["reviewed"] is False
         assert item["reviewed_at"] is None
 
-    from pandrator.web.models import SpeechPlanReview
-    from pandrator.web.speech_plan_context import plan_signature
+    from pandrator.web.db.models import SpeechPlanReview
+    from pandrator.web.plans.speech_plan_context import plan_signature
 
     with w["database"].session() as session:
         session.add(
@@ -359,7 +359,7 @@ def test_status_summary_keeps_selection_fields_with_null_counts(workspace):
 
 
 def test_history_metadata_uses_covering_index_and_keeps_rows_and_types(workspace):
-    from pandrator.web.repair_batches import _history_metadata
+    from pandrator.web.repair.repair_batches import _history_metadata
 
     w = workspace
     snapshot = {

@@ -14,20 +14,20 @@ from authlib.oauth2.rfc7636 import create_s256_code_challenge
 from flask import Flask
 from sqlalchemy import func, select
 
+from pandrator.web.accounts.auth import AuthService, BootstrapTokenStore, Principal
 from pandrator.web.accounts.auth_contracts import ALL_SCOPES, MCP_BOOTSTRAP_SCOPES, PrincipalKind
 from pandrator.web.accounts.auth_models import BrowserAuthSession, UserCredential
+from pandrator.web.accounts.automation_enrollment import (
+    AutomationEnrollmentService,
+    EnrollmentError,
+)
 from pandrator.web.accounts.commands import AccountActor
 from pandrator.web.accounts.execution_actor import UserActor, actor_from_principal
 from pandrator.web.accounts.models import User
 from pandrator.web.api import create_app
-from pandrator.web.auth import AuthService, BootstrapTokenStore, Principal
-from pandrator.web.automation_enrollment import (
-    AutomationEnrollmentService,
-    EnrollmentError,
-)
-from pandrator.web.database import Database
-from pandrator.web.model_base import utcnow
-from pandrator.web.models import AutomationClient, AutomationEnrollmentGrant
+from pandrator.web.db.database import Database
+from pandrator.web.db.model_base import utcnow
+from pandrator.web.db.models import AutomationClient, AutomationEnrollmentGrant
 from pandrator_mcp.network_policy import TargetMode
 from pandrator_mcp.targets import (
     APPLICATION_SCOPES,

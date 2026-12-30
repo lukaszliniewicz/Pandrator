@@ -25,8 +25,8 @@ from pandrator.web.accounts.execution_actor import (
 )
 from pandrator.web.accounts.models import User, Workspace, WorkspaceMembership
 from pandrator.web.accounts.resource_grant_models import ApiTokenWorkspaceGrant
-from pandrator.web.model_base import new_id, utcnow
-from pandrator.web.models import (
+from pandrator.web.db.model_base import new_id, utcnow
+from pandrator.web.db.models import (
     ApiToken,
     GenerationRun,
     Job,

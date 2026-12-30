@@ -1,6 +1,6 @@
 import random
 
-from pandrator.web.temporal_overlap import overlap_indexes
+from pandrator.web.db.temporal_overlap import overlap_indexes
 
 
 def _brute_force(

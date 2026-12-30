@@ -8,19 +8,21 @@ from uuid import UUID
 
 import pytest
 
-from pandrator.web.generation_control_schemas import VoiceBinding
-from pandrator.web.plan_blocks import block_content_hash
-from pandrator.web.project_speech_references import (
+from pandrator.web.cast.generation_control_schemas import VoiceBinding
+from pandrator.web.cast.plan_blocks import block_content_hash
+from pandrator.web.cast.project_speech_references import (
     segment_speech_reference_identity,
     speech_reference_selector_hash,
 )
-from pandrator.web.projects.copy_speech import (
+from pandrator.web.cast.speech_input_contracts import SpeechInputOwner
+from pandrator.web.plans.speech_plan_context import SIGNATURE_FIELDS
+from pandrator.web.project_copy.copy_speech import (
     freeze_segment_reference,
     remap_segment_reference,
     segment_copy_references,
     validate_speech_copy_graph,
 )
-from pandrator.web.projects.copy_speech_plan import (
+from pandrator.web.project_copy.copy_speech_plan import (
     SPEECH_FAMILIES,
     freeze_speech_plan_rows,
     legacy_speech_plan_signature,
@@ -28,9 +30,7 @@ from pandrator.web.projects.copy_speech_plan import (
     speech_plan_signature,
     validate_speech_plan_graph,
 )
-from pandrator.web.settings_policy import stable_hash
-from pandrator.web.speech_input_contracts import SpeechInputOwner
-from pandrator.web.speech_plan_context import SIGNATURE_FIELDS
+from pandrator.web.settings.settings_policy import stable_hash
 from tests.test_project_speech_plan_copy import raw_graph, uid
 from tests.test_retained_preview_workspace import MODEL
 

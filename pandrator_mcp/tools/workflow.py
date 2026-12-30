@@ -10,21 +10,21 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from ..clients.application import ApplicationClient
-from ..context import McpRuntime
-from ..errors import NextAction, PandratorMcpError
-from ..next_steps import follow_work, missing_input
-from ..results import ToolOutcome
-from ..schemas import (
+from pandrator_mcp.clients.application import ApplicationClient
+from pandrator_mcp.context import McpRuntime
+from pandrator_mcp.errors import NextAction, PandratorMcpError
+from pandrator_mcp.next_steps import follow_work, missing_input
+from pandrator_mcp.results import ToolOutcome
+from pandrator_mcp.schemas import (
     CreateDispatchRunInput,
     CreateSpeechOptimizationDispatchRunInput,
     ExecuteWorkflowPlanInput,
     PlanOrchestratedWorkflowInput,
     PlanWorkflowInput,
 )
-from ..waits import effective_wait_seconds
-from ..work_mapping import application_work_reference
-from ..workflow_results import workflow_plan_outcome
+from pandrator_mcp.waits import effective_wait_seconds
+from pandrator_mcp.work_mapping import application_work_reference
+from pandrator_mcp.workflow_results import workflow_plan_outcome
 
 _PASSIVE_STAGE_ORDER = (
     "correction",
@@ -466,7 +466,7 @@ def _subtitle_adoption_needed(workflow: dict[str, object], session_id: str) -> T
     )
 
 
-# MCP's copy of pandrator.web.export_contract's rule (the MCP package cannot
+# MCP's copy of pandrator.web.subtitles.export_contract's rule (the MCP package cannot
 # import the application); tests/test_mcp_orchestration.py keeps them equal.
 _GENERATED_AUDIO_MODES = {
     "mixed": "mixed",

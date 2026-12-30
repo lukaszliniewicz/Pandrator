@@ -7,15 +7,8 @@ from unittest.mock import patch
 import pytest
 from sqlalchemy import select
 
-from pandrator.web.document_roles import document_stage_for_artifact_role
-from pandrator.web.logical_passages import (
-    attach_passages,
-    map_output_passages,
-    materialize_speech_source,
-    source_passages,
-    stored_passages,
-)
-from pandrator.web.models import (
+from pandrator.web.artifacts.document_roles import document_stage_for_artifact_role
+from pandrator.web.db.models import (
     Artifact,
     Document,
     DocumentRevision,
@@ -23,6 +16,13 @@ from pandrator.web.models import (
     SessionRecord,
     SubtitleEvidence,
     TimedWord,
+)
+from pandrator.web.subtitles.logical_passages import (
+    attach_passages,
+    map_output_passages,
+    materialize_speech_source,
+    source_passages,
+    stored_passages,
 )
 from tests import test_web_subtitle_review as legacy_review_tests
 

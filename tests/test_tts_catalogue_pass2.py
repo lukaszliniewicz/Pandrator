@@ -5,13 +5,13 @@ import tempfile
 import unittest
 from unittest import mock
 
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.accounts.identity import initial_personal_workspace
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.models import WorkspaceSetting
+from pandrator.web.db.models import WorkspaceSetting
 from pandrator.web.openapi import build_openapi_document
-from pandrator.web.tts_providers import TtsCatalogueModelNotFoundError, TtsHealth
-from pandrator.web.voice_catalog import VoiceCatalogQuery, catalog_entries, query_catalog
+from pandrator.web.providers.tts_providers import TtsCatalogueModelNotFoundError, TtsHealth
+from pandrator.web.voices.voice_catalog import VoiceCatalogQuery, catalog_entries, query_catalog
 from tests.web_test_support import prepare_web_test_data_root
 
 HEAVY_MODEL_KEYS = frozenset(
@@ -94,7 +94,7 @@ class TtsCataloguePass2Tests(unittest.TestCase):
             full, revision = catalogue_service.snapshot()
             self.assertIn("profiles", full)
             with mock.patch(
-                "pandrator.web.tts_catalogue_service.list_tts_provider_profiles",
+                "pandrator.web.providers.tts_catalogue_service.list_tts_provider_profiles",
                 side_effect=AssertionError("Profiles must not be loaded"),
             ) as profile_loader:
                 without_profiles, slim_revision = catalogue_service.snapshot(include_profiles=False)
@@ -138,7 +138,7 @@ class TtsCataloguePass2Tests(unittest.TestCase):
         ]
         with (
             mock.patch(
-                "pandrator.web.tts_catalogue_service.list_tts_provider_profiles",
+                "pandrator.web.providers.tts_catalogue_service.list_tts_provider_profiles",
                 side_effect=AssertionError("Profiles must not be loaded"),
             ) as profile_loader,
             mock.patch.object(
@@ -513,7 +513,7 @@ class TtsCataloguePass2Tests(unittest.TestCase):
         catalogue_service = self.app.extensions["pandrator"]["tts_catalogue"]
         with (
             mock.patch(
-                "pandrator.web.tts_providers.tts_handler.get_service_configs",
+                "pandrator.web.providers.tts_providers.tts_handler.get_service_configs",
                 return_value=service_definitions,
             ),
             mock.patch.object(

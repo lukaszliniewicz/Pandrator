@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 from mcp import Client
 
-from pandrator.web.jobs import Worker
+from pandrator.web.jobs.jobs import Worker
 from pandrator_mcp import next_steps
 from pandrator_mcp.errors import PandratorMcpError
 from pandrator_mcp.network_policy import TargetMode

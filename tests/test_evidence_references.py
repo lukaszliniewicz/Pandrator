@@ -10,12 +10,12 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy import event, select
 
-from pandrator.web import models as m
 from pandrator.web.access.contracts import AccessContext
 from pandrator.web.accounts.credential_resources import CredentialResources
 from pandrator.web.accounts.execution_actor import actor_from_principal
-from pandrator.web.evidence_access import list_evidence_in_session
-from pandrator.web.model_base import new_id
+from pandrator.web.db import models as m
+from pandrator.web.db.model_base import new_id
+from pandrator.web.subtitles.evidence_access import list_evidence_in_session
 from tests.test_account_authentication_integration import case as case  # noqa: F401
 from tests.test_account_authentication_integration import current_browser_principal
 from tests.test_collaboration_authentication import enable, new_account

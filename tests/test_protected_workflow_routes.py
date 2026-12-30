@@ -8,7 +8,6 @@ from unittest.mock import patch
 import pytest
 from sqlalchemy import func, select
 
-from pandrator.web import models as m
 from pandrator.web.access.contracts import AccessContext, AccessDenied
 from pandrator.web.accounts.auth_models import UserCredential
 from pandrator.web.accounts.execution_actor import (
@@ -17,6 +16,7 @@ from pandrator.web.accounts.execution_actor import (
     current_execution_actor,
     execution_actor_scope,
 )
+from pandrator.web.db import models as m
 from pandrator.web.projects.models import ProjectMembership
 from tests.test_project_export_bundles import _translation
 from tests.test_project_operation_access import (

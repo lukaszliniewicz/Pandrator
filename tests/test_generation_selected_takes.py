@@ -11,15 +11,10 @@ from unittest.mock import patch
 
 from sqlalchemy import event, insert, select
 
-from pandrator.web import plan_blocks
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.generation_review import PROJECTABLE_SEGMENT_FIELDS
-from pandrator.web.generation_run_selection import (
-    answering_run,
-    resolve_generation_run_take_ids,
-)
-from pandrator.web.models import (
+from pandrator.web.cast import plan_blocks
+from pandrator.web.db.models import (
     Artifact,
     AudioTake,
     GenerationPlan,
@@ -27,9 +22,14 @@ from pandrator.web.models import (
     GenerationRun,
     generation_run_takes_table,
 )
+from pandrator.web.generation.generation_review import PROJECTABLE_SEGMENT_FIELDS
+from pandrator.web.generation.generation_run_selection import (
+    answering_run,
+    resolve_generation_run_take_ids,
+)
 from pandrator.web.openapi import build_openapi_document
 from pandrator.web.projects.artifact_identity import resolve_artifact_ownership
-from pandrator.web.workspace_settings import WorkspaceSettingsService
+from pandrator.web.settings.workspace_settings import WorkspaceSettingsService
 from pandrator_mcp.schemas.generation_fields import GenerationSegmentField
 
 

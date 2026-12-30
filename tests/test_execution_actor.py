@@ -27,9 +27,9 @@ from pandrator.web.accounts.execution_actor import (
     execution_actor_scope,
 )
 from pandrator.web.accounts.models import User
-from pandrator.web.database import Database
-from pandrator.web.model_base import Base, utcnow
-from pandrator.web.models import ApiToken, AutomationClient
+from pandrator.web.db.database import Database
+from pandrator.web.db.model_base import Base, utcnow
+from pandrator.web.db.models import ApiToken, AutomationClient
 
 
 @dataclass(frozen=True)

@@ -5,8 +5,8 @@ from copy import deepcopy
 import pytest
 from sqlalchemy import func, select
 
-from pandrator.web import plan_blocks
-from pandrator.web.models import AudioTake, GenerationPlanRevision
+from pandrator.web.cast import plan_blocks
+from pandrator.web.db.models import AudioTake, GenerationPlanRevision
 from tests.test_passage_markers import block
 
 

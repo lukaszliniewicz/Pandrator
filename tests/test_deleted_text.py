@@ -12,9 +12,8 @@ import pytest
 from pydub import AudioSegment
 from sqlalchemy import select, text, update
 
-from pandrator.web import maintenance
-from pandrator.web.jobs import Worker
-from pandrator.web.models import (
+from pandrator.web.db import maintenance
+from pandrator.web.db.models import (
     ApiIdempotency,
     AppSetting,
     Artifact,
@@ -30,7 +29,8 @@ from pandrator.web.models import (
     VoiceSample,
     utcnow,
 )
-from pandrator.web.session_purge import SessionPurgeService
+from pandrator.web.jobs.jobs import Worker
+from pandrator.web.sessions.session_purge import SessionPurgeService
 from pandrator.web.startup import StartupMaintenance
 from tests.project_copy_test_support import seed_copy_model
 from tests.test_account_authentication_integration import case as case  # noqa: F401

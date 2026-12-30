@@ -11,14 +11,14 @@ import pytest
 from sqlalchemy import event
 from sqlalchemy.orm import Session
 
-from pandrator.web import models as m
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
+from pandrator.web.db import models as m
+from pandrator.web.languages.translation_project_routes import translation_project_paths
+from pandrator.web.languages.translation_project_summary import get_compact_project
+from pandrator.web.languages.translation_projects import get_project
 from pandrator.web.openapi import build_openapi_document
 from pandrator.web.projects.identity import create_session_project
-from pandrator.web.translation_project_routes import translation_project_paths
-from pandrator.web.translation_project_summary import get_compact_project
-from pandrator.web.translation_projects import get_project
 from tests.web_test_support import prepare_web_test_data_root
 
 
@@ -193,11 +193,16 @@ def test_source_and_branch_session_reads_return_same_project_without_enrichment(
         )
     with (
         patch(
-            "pandrator.web.translation_project_routes.enrich_project_payload",
+            "pandrator.web.languages.translation_project_routes.enrich_project_payload",
             side_effect=AssertionError,
         ),
-        patch("pandrator.web.translation_projects._branch_payload", side_effect=AssertionError),
-        patch("pandrator.web.translation_projects.sha256_file", side_effect=AssertionError),
+        patch(
+            "pandrator.web.languages.translation_projects._branch_payload",
+            side_effect=AssertionError,
+        ),
+        patch(
+            "pandrator.web.languages.translation_projects.sha256_file", side_effect=AssertionError
+        ),
     ):
         source = client.get(f"/api/v1/sessions/{source_id}/translation-project?view=compact")
         branch = client.get(
@@ -227,7 +232,7 @@ def test_source_and_branch_session_reads_return_same_project_without_enrichment(
 def test_default_and_explicit_full_keep_enrichment(summary_case, suffix):
     _, client, source_id, project_id, _ = summary_case
     with patch(
-        "pandrator.web.translation_project_routes.enrich_project_payload",
+        "pandrator.web.languages.translation_project_routes.enrich_project_payload",
         side_effect=lambda _services, payload, **_options: {**payload, "full_marker": True},
     ) as enrich:
         direct = client.get(f"/api/v1/translation-projects/{project_id}{suffix}")
@@ -695,7 +700,7 @@ def test_openapi_declares_branch_passage_response_shapes():
 
 
 def test_compact_hold_summary_is_bounded_and_full_history_stays_on_holds(summary_case):
-    from pandrator.web.review_holds import create_hold, record_hold_override
+    from pandrator.web.jobs.review_holds import create_hold, record_hold_override
 
     services, _, _, project_id, _ = summary_case
     branch = add_branches(summary_case, 1)[0]

@@ -11,14 +11,14 @@ import pytest
 from pandrator.logic import text_reading
 from pandrator.logic.dubbing.srt_utils import read_caption_text
 from pandrator.logic.text_reading import TextRead, decode_text_bytes
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.artifacts import ArtifactService
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.database import Database
-from pandrator.web.models import Artifact
-from pandrator.web.sessions import SessionService
-from pandrator.web.subtitle_sources import parse_subtitle_source
-from pandrator.web.workflow_handlers import WorkflowHandlers
+from pandrator.web.artifacts.artifacts import ArtifactService
+from pandrator.web.db.database import Database
+from pandrator.web.db.models import Artifact
+from pandrator.web.sessions.sessions import SessionService
+from pandrator.web.subtitles.subtitle_sources import parse_subtitle_source
+from pandrator.web.workflow.workflow_handlers import WorkflowHandlers
 from tests.web_test_support import prepare_web_test_data_root
 
 POLISH_PAGE = (

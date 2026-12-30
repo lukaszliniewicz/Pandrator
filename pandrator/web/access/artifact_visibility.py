@@ -12,7 +12,7 @@ from ..accounts.credential_resources import (
 )
 from ..accounts.execution_actor import UserActor
 from ..accounts.models import Workspace
-from ..models import Artifact, ArtifactEdge, SessionRecord, UploadSessionRecord, UsageEvent
+from ..db.models import Artifact, ArtifactEdge, SessionRecord, UploadSessionRecord, UsageEvent
 from ..projects.models import Project
 from .contracts import ProjectAction
 from .project_permissions import validate_project_action

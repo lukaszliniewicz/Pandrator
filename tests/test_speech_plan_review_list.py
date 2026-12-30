@@ -5,8 +5,8 @@ import tempfile
 import unittest
 from types import SimpleNamespace
 
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
 from pandrator_mcp.schemas import ListGenerationSegmentsInput
 from pandrator_mcp.tools.generation import list_generation_segments
 from tests.web_test_support import prepare_web_test_data_root

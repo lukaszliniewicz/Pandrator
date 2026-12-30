@@ -19,8 +19,8 @@ from pandrator.web.accounts.commands import (
     IssuedResetGrant,
 )
 from pandrator.web.accounts.models import User, Workspace, WorkspaceMembership
-from pandrator.web.database import Database
-from pandrator.web.model_base import Base
+from pandrator.web.db.database import Database
+from pandrator.web.db.model_base import Base
 from tests.web_test_support import AccountCommands
 
 NOW = datetime(2026, 10, 23, 12, 0, tzinfo=UTC)

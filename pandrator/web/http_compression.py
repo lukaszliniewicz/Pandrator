@@ -14,7 +14,7 @@ from pathlib import Path
 
 from flask import Flask, Response, request
 
-from .manager_credential import is_loopback_address
+from .credentials.manager_credential import is_loopback_address
 
 #: Below this an answer fits into one network packet either way.
 SMALLEST_WORTH_IT = 1_400

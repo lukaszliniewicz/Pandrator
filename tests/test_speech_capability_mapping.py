@@ -10,7 +10,7 @@ from pandrator.logic.speech_capabilities import (
 )
 from pandrator.logic.speech_performance import compile_performance, resolve_capabilities
 from pandrator.logic.tts_handler import _build_audio_cpp_audio_payload, _build_voxcpm_payload
-from pandrator.web.generation_rendering import build_render_parts
+from pandrator.web.cast.generation_rendering import build_render_parts
 
 
 def _catalogued(provider: str, model: str) -> dict:

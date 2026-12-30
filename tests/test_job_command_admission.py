@@ -25,14 +25,14 @@ from pandrator.web.accounts.resource_grant_models import (
     AutomationClientProjectGrant,
     AutomationClientWorkspaceGrant,
 )
-from pandrator.web.job_commands import (
+from pandrator.web.db.models import AutomationClient, Job, JobEvent, new_id
+from pandrator.web.jobs.job_commands import (
     BundleExportJobPayload,
     DiagnosticJobPayload,
     enqueue_bundle_export_in_session,
     enqueue_diagnostic_in_session,
     parse_diagnostic_payload,
 )
-from pandrator.web.models import AutomationClient, Job, JobEvent, new_id
 from pandrator.web.projects.models import ProjectMembership
 from tests.test_job_access_routes import SCOPES as ROUTE_SCOPES
 from tests.test_job_access_routes import case as case

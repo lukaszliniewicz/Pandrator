@@ -17,7 +17,7 @@ import logging
 import sqlalchemy as sa
 from alembic import op
 
-from pandrator.web.settings_policy import stable_hash
+from pandrator.web.settings.settings_policy import stable_hash
 
 revision = "0092_block_content_hash"
 down_revision = "0091_block_parents"

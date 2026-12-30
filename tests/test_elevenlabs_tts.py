@@ -6,8 +6,8 @@ import requests
 
 from pandrator.logic import tts_handler, tts_provider_profiles
 from pandrator.logic.speech_performance import compile_performance
-from pandrator.web.credentials import TTS_SERVICE_ENVS, redact_inline_secrets
-from pandrator.web.tts_providers import (
+from pandrator.web.credentials.credentials import TTS_SERVICE_ENVS, redact_inline_secrets
+from pandrator.web.providers.tts_providers import (
     ElevenLabsAdapter,
     TtsCatalogueService,
     TtsHealth,

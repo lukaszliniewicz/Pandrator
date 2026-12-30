@@ -12,11 +12,15 @@ import pytest
 from sqlalchemy.pool import Pool
 
 from pandrator.runtime import DataPaths
-from pandrator.web.credentials import hydrate_tts_settings
-from pandrator.web.database import Database
-from pandrator.web.manager_proxy import LocalManagerProxy, ManagerConnection, ManagerProxyError
-from pandrator.web.tts_catalogue_service import TtsCatalogueService
-from pandrator.web.tts_providers import TtsProviderRegistry
+from pandrator.web.credentials.credentials import hydrate_tts_settings
+from pandrator.web.credentials.manager_proxy import (
+    LocalManagerProxy,
+    ManagerConnection,
+    ManagerProxyError,
+)
+from pandrator.web.db.database import Database
+from pandrator.web.providers.tts_catalogue_service import TtsCatalogueService
+from pandrator.web.providers.tts_providers import TtsProviderRegistry
 from tests.test_web_manager_proxy_lifetime import LocalHttp
 from tests.test_web_manager_proxy_lifetime import local_http as manager_http_fixture
 from tests.web_test_support import prepare_web_test_data_root
@@ -66,7 +70,7 @@ def test_default_hydration_retires_native_manager_session(borrowed: BorrowedReso
     try:
         with (
             mock.patch(
-                "pandrator.web.manager_proxy.LocalManagerProxy", return_value=proxy
+                "pandrator.web.credentials.manager_proxy.LocalManagerProxy", return_value=proxy
             ) as factory,
             mock.patch.object(proxy.session, "close", wraps=proxy.session.close) as close,
         ):
@@ -102,9 +106,12 @@ def test_default_hydration_retires_manager_on_connection_mode_exception(
     sentinel = error_type("injected connection mode selection failure")
     try:
         with (
-            mock.patch("pandrator.web.manager_proxy.LocalManagerProxy", return_value=proxy),
             mock.patch(
-                "pandrator.web.credentials.effective_tts_connection_mode", side_effect=sentinel
+                "pandrator.web.credentials.manager_proxy.LocalManagerProxy", return_value=proxy
+            ),
+            mock.patch(
+                "pandrator.web.credentials.credentials.effective_tts_connection_mode",
+                side_effect=sentinel,
             ),
             mock.patch.object(proxy.session, "close", wraps=proxy.session.close) as close,
         ):
@@ -119,7 +126,7 @@ def test_default_hydration_retires_manager_on_connection_mode_exception(
 
 def test_no_selection_returns_before_allocating_manager(borrowed: BorrowedResources) -> None:
     settings = {"service": "missing-fixture-service"}
-    with mock.patch("pandrator.web.manager_proxy.LocalManagerProxy") as factory:
+    with mock.patch("pandrator.web.credentials.manager_proxy.LocalManagerProxy") as factory:
         result = hydrate_tts_settings(borrowed.database, borrowed.paths, settings)
         assert result == settings and result is not settings
         factory.assert_not_called()
@@ -137,7 +144,7 @@ def test_supplied_falsey_native_bridge_is_retained_and_not_retired(
     proxy = FalseyManagerProxy()
     try:
         with (
-            mock.patch("pandrator.web.manager_proxy.LocalManagerProxy") as factory,
+            mock.patch("pandrator.web.credentials.manager_proxy.LocalManagerProxy") as factory,
             mock.patch.object(proxy.session, "close", wraps=proxy.session.close) as close,
         ):
             result = hydrate_tts_settings(
@@ -176,7 +183,7 @@ def test_default_managed_hydration_uses_native_loopback_and_retires_session(
     try:
         with (
             mock.patch(
-                "pandrator.web.manager_proxy.LocalManagerProxy", return_value=proxy
+                "pandrator.web.credentials.manager_proxy.LocalManagerProxy", return_value=proxy
             ) as factory,
             mock.patch.object(
                 proxy,
@@ -226,7 +233,9 @@ def test_catalogue_borrowed_falsey_bridge_remains_live(borrowed: BorrowedResourc
     proxy = FalseyManagerProxy()
     try:
         with (
-            mock.patch("pandrator.web.tts_catalogue_service.LocalManagerProxy") as factory,
+            mock.patch(
+                "pandrator.web.providers.tts_catalogue_service.LocalManagerProxy"
+            ) as factory,
             mock.patch.object(proxy.session, "close", wraps=proxy.session.close) as close,
         ):
             catalogue = TtsCatalogueService(
@@ -292,7 +301,9 @@ def test_managed_hydration_accepts_a_slow_service_only(
     proxy = LocalManagerProxy()
     try:
         with (
-            mock.patch("pandrator.web.manager_proxy.LocalManagerProxy", return_value=proxy),
+            mock.patch(
+                "pandrator.web.credentials.manager_proxy.LocalManagerProxy", return_value=proxy
+            ),
             mock.patch.object(
                 proxy,
                 "discover",

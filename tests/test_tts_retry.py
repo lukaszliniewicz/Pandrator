@@ -26,7 +26,7 @@ from pandrator.logic.tts_retry import (
     make_retry_scope_key,
     retry_budget_scope,
 )
-from pandrator.web.tts_provider_contracts import TtsRetryPolicy
+from pandrator.web.providers.tts_provider_contracts import TtsRetryPolicy
 
 
 class FakeClock:

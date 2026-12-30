@@ -14,22 +14,25 @@ from pandrator.logic.source_cleaning.deterministic import (
 )
 from pandrator.logic.source_cleaning.left_out import read_left_out
 from pandrator.logic.source_cleaning.pdf_text_adapter import build_source_document_from_text
+from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
-from pandrator.web.auth import BootstrapTokenStore
-from pandrator.web.dispatch import DispatchError
-from pandrator.web.models import (
+from pandrator.web.db.models import (
     Artifact,
     SessionSource,
     SourceAsset,
     SourceCleaningDispatchBatch,
     SourceCleaningDispatchRun,
 )
-from pandrator.web.schemas import (
+from pandrator.web.dispatch.dispatch import DispatchError
+from pandrator.web.dispatch.source_cleaning_dispatch import (
+    _applicable_operation,
+    _build_phase_packets,
+)
+from pandrator.web.http.schemas import (
     SourceCleaningDispatchBatchClaimResponse,
     SourceCleaningDispatchBatchSubmitResponse,
 )
-from pandrator.web.source_cleaning_dispatch import _applicable_operation, _build_phase_packets
-from pandrator.web.source_left_out import insert_passages
+from pandrator.web.sources.source_left_out import insert_passages
 from tests.left_out_assertions import (
     assert_before_matches_cleaned_text,
     assert_each_goes_back_to_its_own_place,
@@ -253,16 +256,16 @@ class SourceCleaningDispatchWebTests(unittest.TestCase):
         document = self._document("book.epub")
         with (
             patch(
-                "pandrator.web.source_cleaning_dispatch.extract_epub_with_diagnostics",
+                "pandrator.web.dispatch.source_cleaning_dispatch.extract_epub_with_diagnostics",
                 return_value=EpubExtractionResult.success(document.plain_text()),
             ) as extract,
             patch(
-                "pandrator.web.source_cleaning_dispatch.source_cleaning."
+                "pandrator.web.dispatch.source_cleaning_dispatch.source_cleaning."
                 "build_cleaned_epub_source_document",
                 return_value=document,
             ),
             patch(
-                "pandrator.web.source_cleaning_dispatch.source_cleaning."
+                "pandrator.web.dispatch.source_cleaning_dispatch.source_cleaning."
                 "propose_embedded_chapter_operations",
                 return_value=[],
             ),
@@ -287,16 +290,16 @@ class SourceCleaningDispatchWebTests(unittest.TestCase):
         document = self._document("book.epub")
         with (
             patch(
-                "pandrator.web.source_cleaning_dispatch.extract_epub_with_diagnostics",
+                "pandrator.web.dispatch.source_cleaning_dispatch.extract_epub_with_diagnostics",
                 return_value=EpubExtractionResult.success(document.plain_text()),
             ) as extract,
             patch(
-                "pandrator.web.source_cleaning_dispatch.source_cleaning."
+                "pandrator.web.dispatch.source_cleaning_dispatch.source_cleaning."
                 "build_cleaned_epub_source_document",
                 return_value=document,
             ),
             patch(
-                "pandrator.web.source_cleaning_dispatch.source_cleaning."
+                "pandrator.web.dispatch.source_cleaning_dispatch.source_cleaning."
                 "propose_embedded_chapter_operations",
                 return_value=[],
             ),
@@ -325,11 +328,11 @@ class SourceCleaningDispatchWebTests(unittest.TestCase):
 
         with (
             patch(
-                "pandrator.web.source_cleaning_dispatch.extract_epub_with_diagnostics",
+                "pandrator.web.dispatch.source_cleaning_dispatch.extract_epub_with_diagnostics",
                 return_value=EpubExtractionResult.success(document.plain_text()),
             ),
             patch(
-                "pandrator.web.source_cleaning_dispatch.source_cleaning."
+                "pandrator.web.dispatch.source_cleaning_dispatch.source_cleaning."
                 "build_cleaned_epub_source_document",
                 side_effect=read_and_be_ended,
             ),
@@ -377,21 +380,21 @@ class SourceCleaningDispatchWebTests(unittest.TestCase):
         }
         with (
             patch(
-                "pandrator.web.source_cleaning_dispatch.extract_epub_with_diagnostics",
+                "pandrator.web.dispatch.source_cleaning_dispatch.extract_epub_with_diagnostics",
                 return_value=EpubExtractionResult.success(document.plain_text()),
             ),
             patch(
-                "pandrator.web.source_cleaning_dispatch.source_cleaning."
+                "pandrator.web.dispatch.source_cleaning_dispatch.source_cleaning."
                 "build_cleaned_epub_source_document",
                 return_value=document,
             ),
             patch(
-                "pandrator.web.source_cleaning_dispatch.source_cleaning."
+                "pandrator.web.dispatch.source_cleaning_dispatch.source_cleaning."
                 "propose_embedded_chapter_operations",
                 return_value=[chapter_operation],
             ),
             patch(
-                "pandrator.web.provider_settings.build_llm_settings",
+                "pandrator.web.providers.provider_settings.build_llm_settings",
                 side_effect=AssertionError("Passive preparation called a provider."),
             ),
         ):
@@ -596,7 +599,7 @@ class SourceCleaningDispatchWebTests(unittest.TestCase):
 
         with (
             patch(
-                "pandrator.web.source_cleaning_dispatch.extract_epub_with_diagnostics",
+                "pandrator.web.dispatch.source_cleaning_dispatch.extract_epub_with_diagnostics",
                 return_value=result,
             ),
             self.assertRaises(DispatchError) as raised,
@@ -652,16 +655,16 @@ class SourceCleaningDispatchWebTests(unittest.TestCase):
         )
         with (
             patch(
-                "pandrator.web.source_cleaning_dispatch.extract_epub_with_diagnostics",
+                "pandrator.web.dispatch.source_cleaning_dispatch.extract_epub_with_diagnostics",
                 return_value=EpubExtractionResult.success(document.plain_text()),
             ),
             patch(
-                "pandrator.web.source_cleaning_dispatch.source_cleaning."
+                "pandrator.web.dispatch.source_cleaning_dispatch.source_cleaning."
                 "build_cleaned_epub_source_document",
                 return_value=document,
             ),
             patch(
-                "pandrator.web.source_cleaning_dispatch.source_cleaning."
+                "pandrator.web.dispatch.source_cleaning_dispatch.source_cleaning."
                 "propose_embedded_chapter_operations",
                 return_value=[],
             ),
@@ -731,16 +734,16 @@ class SourceCleaningDispatchWebTests(unittest.TestCase):
         document.attributes["epub_source_inspection_document"] = source_document.to_dict()
         with (
             patch(
-                "pandrator.web.source_cleaning_dispatch.extract_epub_with_diagnostics",
+                "pandrator.web.dispatch.source_cleaning_dispatch.extract_epub_with_diagnostics",
                 return_value=EpubExtractionResult.success(document.plain_text()),
             ),
             patch(
-                "pandrator.web.source_cleaning_dispatch.source_cleaning."
+                "pandrator.web.dispatch.source_cleaning_dispatch.source_cleaning."
                 "build_cleaned_epub_source_document",
                 return_value=document,
             ),
             patch(
-                "pandrator.web.source_cleaning_dispatch.source_cleaning."
+                "pandrator.web.dispatch.source_cleaning_dispatch.source_cleaning."
                 "propose_embedded_chapter_operations",
                 return_value=[],
             ),
@@ -784,24 +787,24 @@ class SourceCleaningDispatchWebTests(unittest.TestCase):
         with (
             # An earlier version prepared a batch for the metadata phase.
             patch(
-                "pandrator.web.source_cleaning_dispatch._DISPATCH_PHASE_ORDER",
+                "pandrator.web.dispatch.source_cleaning_dispatch._DISPATCH_PHASE_ORDER",
                 ["metadata", "navigation", "text_repair"],
             ),
             patch(
-                "pandrator.web.source_cleaning_dispatch._build_phase_packets",
+                "pandrator.web.dispatch.source_cleaning_dispatch._build_phase_packets",
                 return_value=[],
             ),
             patch(
-                "pandrator.web.source_cleaning_dispatch.extract_epub_with_diagnostics",
+                "pandrator.web.dispatch.source_cleaning_dispatch.extract_epub_with_diagnostics",
                 return_value=EpubExtractionResult.success(document.plain_text()),
             ),
             patch(
-                "pandrator.web.source_cleaning_dispatch.source_cleaning."
+                "pandrator.web.dispatch.source_cleaning_dispatch.source_cleaning."
                 "build_cleaned_epub_source_document",
                 return_value=document,
             ),
             patch(
-                "pandrator.web.source_cleaning_dispatch.source_cleaning."
+                "pandrator.web.dispatch.source_cleaning_dispatch.source_cleaning."
                 "propose_embedded_chapter_operations",
                 return_value=[],
             ),
@@ -828,16 +831,16 @@ class SourceCleaningDispatchWebTests(unittest.TestCase):
         document = self._document("book.epub")
         with (
             patch(
-                "pandrator.web.source_cleaning_dispatch.extract_epub_with_diagnostics",
+                "pandrator.web.dispatch.source_cleaning_dispatch.extract_epub_with_diagnostics",
                 return_value=EpubExtractionResult.success(document.plain_text()),
             ),
             patch(
-                "pandrator.web.source_cleaning_dispatch.source_cleaning."
+                "pandrator.web.dispatch.source_cleaning_dispatch.source_cleaning."
                 "build_cleaned_epub_source_document",
                 return_value=document,
             ),
             patch(
-                "pandrator.web.source_cleaning_dispatch.source_cleaning."
+                "pandrator.web.dispatch.source_cleaning_dispatch.source_cleaning."
                 "propose_embedded_chapter_operations",
                 return_value=[],
             ),
@@ -877,16 +880,16 @@ class SourceCleaningDispatchWebTests(unittest.TestCase):
         document = self._document("book.epub")
         with (
             patch(
-                "pandrator.web.source_cleaning_dispatch.extract_epub_with_diagnostics",
+                "pandrator.web.dispatch.source_cleaning_dispatch.extract_epub_with_diagnostics",
                 return_value=EpubExtractionResult.success(document.plain_text()),
             ),
             patch(
-                "pandrator.web.source_cleaning_dispatch.source_cleaning."
+                "pandrator.web.dispatch.source_cleaning_dispatch.source_cleaning."
                 "build_cleaned_epub_source_document",
                 return_value=document,
             ),
             patch(
-                "pandrator.web.source_cleaning_dispatch.source_cleaning."
+                "pandrator.web.dispatch.source_cleaning_dispatch.source_cleaning."
                 "propose_embedded_chapter_operations",
                 return_value=[],
             ),
@@ -926,16 +929,16 @@ class SourceCleaningDispatchWebTests(unittest.TestCase):
         document = self._document("book.epub")
         with (
             patch(
-                "pandrator.web.source_cleaning_dispatch.extract_epub_with_diagnostics",
+                "pandrator.web.dispatch.source_cleaning_dispatch.extract_epub_with_diagnostics",
                 return_value=EpubExtractionResult.success(document.plain_text()),
             ),
             patch(
-                "pandrator.web.source_cleaning_dispatch.source_cleaning."
+                "pandrator.web.dispatch.source_cleaning_dispatch.source_cleaning."
                 "build_cleaned_epub_source_document",
                 return_value=document,
             ),
             patch(
-                "pandrator.web.source_cleaning_dispatch.source_cleaning."
+                "pandrator.web.dispatch.source_cleaning_dispatch.source_cleaning."
                 "propose_embedded_chapter_operations",
                 return_value=[],
             ),
@@ -1004,16 +1007,16 @@ class SourceCleaningDispatchWebTests(unittest.TestCase):
         )
         with (
             patch(
-                "pandrator.web.source_cleaning_dispatch.extract_epub_with_diagnostics",
+                "pandrator.web.dispatch.source_cleaning_dispatch.extract_epub_with_diagnostics",
                 return_value=EpubExtractionResult.success(document.plain_text()),
             ),
             patch(
-                "pandrator.web.source_cleaning_dispatch.source_cleaning."
+                "pandrator.web.dispatch.source_cleaning_dispatch.source_cleaning."
                 "build_cleaned_epub_source_document",
                 return_value=document,
             ),
             patch(
-                "pandrator.web.source_cleaning_dispatch.source_cleaning."
+                "pandrator.web.dispatch.source_cleaning_dispatch.source_cleaning."
                 "propose_embedded_chapter_operations",
                 return_value=[],
             ),
@@ -1193,7 +1196,7 @@ class SourceCleaningDispatchWebTests(unittest.TestCase):
         self.assertEqual("source_session_mismatch", response.get_json()["error"]["code"])
 
     def test_terminate_cancels_an_open_run_and_refuses_late_submission(self):
-        from pandrator.web.session_purge import SessionPurgeService
+        from pandrator.web.sessions.session_purge import SessionPurgeService
 
         session_id, source_id = self._source()
         created = self._create(session_id, source_id)
@@ -1201,16 +1204,16 @@ class SourceCleaningDispatchWebTests(unittest.TestCase):
         document = self._document("book.epub")
         with (
             patch(
-                "pandrator.web.source_cleaning_dispatch.extract_epub_with_diagnostics",
+                "pandrator.web.dispatch.source_cleaning_dispatch.extract_epub_with_diagnostics",
                 return_value=EpubExtractionResult.success(document.plain_text()),
             ),
             patch(
-                "pandrator.web.source_cleaning_dispatch.source_cleaning."
+                "pandrator.web.dispatch.source_cleaning_dispatch.source_cleaning."
                 "build_cleaned_epub_source_document",
                 return_value=document,
             ),
             patch(
-                "pandrator.web.source_cleaning_dispatch.source_cleaning."
+                "pandrator.web.dispatch.source_cleaning_dispatch.source_cleaning."
                 "propose_embedded_chapter_operations",
                 return_value=[],
             ),

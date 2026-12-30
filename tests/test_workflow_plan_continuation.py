@@ -10,9 +10,9 @@ import pytest
 from pydub import AudioSegment
 from sqlalchemy import select
 
-from pandrator.web.jobs import Worker
-from pandrator.web.models import SessionRecord
-from pandrator.web.tts_providers import TtsCapabilities
+from pandrator.web.db.models import SessionRecord
+from pandrator.web.jobs.jobs import Worker
+from pandrator.web.providers.tts_providers import TtsCapabilities
 from tests import test_web_workflow_plans as workflow_plans
 
 # The base class is always named through its module: a name of its own here would
@@ -206,7 +206,7 @@ def _drain_real(case, name, limit=20):
 def test_continue_does_not_revoice_a_passage_recorded_by_another_run(case):
     """A take made on its own is kept by the missing-only continuation."""
 
-    from pandrator.web.models import GenerationSegment
+    from pandrator.web.db.models import GenerationSegment
 
     sid = _start_voiceover(case)
     calls, broken = [], [True]
@@ -280,8 +280,8 @@ def test_continue_does_not_revoice_a_passage_recorded_by_another_run(case):
 def test_continue_finishes_a_voiceover_whose_passages_are_all_recorded(case):
     """The last missing passage was recorded on its own: nothing is spoken again."""
 
-    from pandrator.web.generation_run_selection import resolve_generation_run_take_ids
-    from pandrator.web.models import GenerationRun, GenerationSegment, Job
+    from pandrator.web.db.models import GenerationRun, GenerationSegment, Job
+    from pandrator.web.generation.generation_run_selection import resolve_generation_run_take_ids
 
     sid = _start_voiceover(case)
     calls, broken = [], [True]
@@ -466,8 +466,8 @@ def _split_third_passage(case, sid):
 
 
 def test_continue_after_a_split_passage_gets_a_run_of_its_own(case):
-    from pandrator.web.generation_run_selection import resolve_generation_run_take_ids
-    from pandrator.web.models import GenerationRun
+    from pandrator.web.db.models import GenerationRun
+    from pandrator.web.generation.generation_run_selection import resolve_generation_run_take_ids
 
     sid = _start_voiceover(case)
     calls, broken = [], [True]
