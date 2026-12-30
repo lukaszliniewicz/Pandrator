@@ -8,11 +8,13 @@ from unittest.mock import Mock, patch
 
 import pytest
 import requests
+from pandrator.web.access.contracts import AccessDenied
 from pydub import AudioSegment
 from sqlalchemy import select
 
 from pandrator.logic import rvc_handler
 from pandrator.web import plan_blocks
+from pandrator.web import workflow_generation_execution as execution
 from pandrator.web.generation_summary import get_generation_summary
 from pandrator.web.jobs import Worker
 from pandrator.web.models import Artifact, AudioTake, GenerationRun, Job
@@ -370,3 +372,31 @@ def test_a_recording_that_plays_again_completes_its_passage(case, services):
     assert {item["status"] for item in page(case)["items"]} == {"completed"}
     with stored(case, again) as (record, _job):
         assert record.status == "completed"
+
+
+def test_a_conversion_whose_rights_ended_chooses_nothing_more(case, services):
+    run(case)
+    run(case, run_override=CONVERT)
+    other = {"rvc": {"enabled": True, "model": "other", "rvc_model": "other"}}
+    run(case, operation="rvc", run_override=other)
+    keep, allow, kept = (
+        execution._keep_converted_take, execution.require_generation_execution, [],
+    )
+
+    def keep_one(*arguments):
+        kept.append(arguments[2].id)
+        keep(*arguments)
+
+    def allowed(*arguments, **options):
+        if kept:
+            raise AccessDenied()
+        return allow(*arguments, **options)
+
+    with (
+        patch.object(execution, "_keep_converted_take", side_effect=keep_one),
+        patch.object(execution, "require_generation_execution", side_effect=allowed),
+    ):
+        run(case, operation="rvc", run_override=CONVERT)
+
+    assert len(kept) == 1
+    assert "tts_rvc" not in [kind for kind, _length in active(case)][1:]

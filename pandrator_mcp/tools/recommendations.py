@@ -53,6 +53,12 @@ _CORRECTION_INPUTS = ("transcribe", "edit_media")
 _TRANSLATION_INPUTS = (*_CORRECTION_INPUTS, "correct")
 _SUBTITLE_ROLES = frozenset({"transcription", "media_edit_subtitles", "correction"})
 _SPEECH_TEXT_INPUTS = (*_TRANSLATION_INPUTS, "translate", "clean_source", "prepare_text")
+# What a speech optimisation of each kind of project can start from.
+_SPEECH_TEXT_ROLES = {
+    "audiobook": frozenset({"prepared_text", "clean_text"}),
+    "voiceover": frozenset({"translation", "correction", "transcription"}),
+    "media_edit": frozenset({"translation", "correction", "media_edit_subtitles"}),
+}
 
 
 def _named_inputs(workflow: dict[str, Any], keys: tuple[str, ...]) -> list[str]:
@@ -76,8 +82,12 @@ def _named_inputs(workflow: dict[str, Any], keys: tuple[str, ...]) -> list[str]:
     return named
 
 
-def _selected_subtitles(workflow: dict[str, Any], keys: tuple[str, ...]) -> dict[str, str]:
-    """The subtitles these stages lead to, for a run that would choose the newest otherwise."""
+def _selected_source(
+    workflow: dict[str, Any],
+    keys: tuple[str, ...],
+    roles: frozenset[str] = _SUBTITLE_ROLES,
+) -> dict[str, str]:
+    """The text these stages lead to, for a run that would choose the newest otherwise."""
 
     stages = {
         str(item.get("key") or ""): item.get("artifact") or {}
@@ -87,7 +97,7 @@ def _selected_subtitles(workflow: dict[str, Any], keys: tuple[str, ...]) -> dict
     for named in reversed(_named_inputs(workflow, keys)):
         key, _, chosen = named.partition("=")
         artifact = stages.get(key) or {}
-        if artifact.get("id") == chosen and artifact.get("role") in _SUBTITLE_ROLES:
+        if artifact.get("id") == chosen and artifact.get("role") in roles:
             return {"source_artifact_id": chosen}
     return {}
 
@@ -356,7 +366,7 @@ def recommend_next_steps(
                 "arguments": {
                     "session_id": arguments.session_id,
                     "kind": "correction",
-                    **_selected_subtitles(workflow, _CORRECTION_INPUTS),
+                    **_selected_source(workflow, _CORRECTION_INPUTS),
                     "idempotency_key": _key(
                         "correct", session_id, _works_on(workflow, session, _CORRECTION_INPUTS)
                     ),
@@ -372,7 +382,7 @@ def recommend_next_steps(
                 "arguments": {
                     "session_id": arguments.session_id,
                     "kind": "translation",
-                    **_selected_subtitles(workflow, _TRANSLATION_INPUTS),
+                    **_selected_source(workflow, _TRANSLATION_INPUTS),
                     "idempotency_key": _key(
                         "translate", session_id, _works_on(workflow, session, _TRANSLATION_INPUTS)
                     ),
@@ -389,6 +399,9 @@ def recommend_next_steps(
                 "tool": "pandrator_create_speech_optimization_dispatch_run",
                 "arguments": {
                     "session_id": session_id,
+                    **_selected_source(
+                        workflow, _SPEECH_TEXT_INPUTS, _SPEECH_TEXT_ROLES.get(kind, frozenset())
+                    ),
                     "idempotency_key": _key(
                         "optimise", session_id, _works_on(workflow, session, _SPEECH_TEXT_INPUTS)
                     ),

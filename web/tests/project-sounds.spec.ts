@@ -230,6 +230,16 @@ test('a mix is followed to its end, also after the page was opened again, and sa
   await expect(
     page.getByText('The sound “Rain” cannot be read.')
   ).toBeVisible();
+
+  // An earlier mix that is still there does not hide that the new one failed.
+  Object.assign(server.mix, {
+    status: 'ready',
+    artifact_id: 'earlier-mix',
+    error: null,
+    last_error: 'The disk is full.'
+  });
+  await page.reload();
+  await expect(page.getByText('The disk is full.')).toBeVisible();
 });
 
 test('a sound without a place gets a new one in the list', async ({ page }) => {

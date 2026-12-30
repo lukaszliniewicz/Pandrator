@@ -42,6 +42,8 @@ from pandrator.web.projects.identity import create_session_project
 from pandrator.web.sound_mix_service import SoundMixService
 from pandrator.web.sound_mix_state import invalidate_sound_mixes
 from pandrator.web.sound_project_models import ProjectSoundCue
+from pandrator.web.sound_workflow_outputs import finish_sound_assembly
+from pandrator.web.workflow_output_context import OutputWorkflowContext
 
 
 def _write_pcm(path: Path, frames: int, value: int = 100) -> None:
@@ -1074,6 +1076,34 @@ def test_an_assembly_error_stays_with_the_sounds_it_was_about(domain: SoundMixDo
         result_json={**result, "sound_mix_plan_id": failed_on},
     )
     assert domain.service.get_status(session_id, base_id)["error"] is None
+
+
+def test_a_finished_book_gets_its_sounds_from_the_real_renderer(domain: SoundMixDomain) -> None:
+    """As the worker does it: a stand-in would take arguments that the renderer refuses."""
+    project = domain.create_session("audiobook", 16000, with_takes=True)
+    mode = {"mode": "insert", "fade_in_ms": 0, "fade_out_ms": 0}
+    domain.add_cue(project, {"kind": "before_segment", "segment_id": project["segment_ids"][1]}, mode)
+
+    def no_folder(*_args: str) -> Path:
+        raise AssertionError("Mixing sounds needs no folder of its own.")
+
+    def record(session_id: str) -> SessionRecord:
+        with domain.database.session() as session:
+            return session.get_one(SessionRecord, session_id)
+
+    context = OutputWorkflowContext(
+        database=domain.database, paths=domain.paths, artifacts=domain.artifacts,
+        _resolve_input=domain.artifacts.resolve, _session_dir=no_folder,
+        _session_record=record, _operation_dir=no_folder,
+        _render_sound_mix=domain.service.render_for_artifact,
+    )
+    finished = finish_sound_assembly(
+        context, {"artifact_id": project["base"].id}, {"settings": {}},
+        lambda _fraction, _detail: None, threading.Event(),
+    )
+    assert finished["sound_mix_status"] == "ready"
+    _mix, path = domain.artifacts.resolve(finished["sound_mix_artifact_id"])
+    assert _frames(path) == 24000
 
 
 def test_a_new_mix_that_failed_is_said_beside_the_older_one(domain: SoundMixDomain) -> None:

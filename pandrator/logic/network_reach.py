@@ -109,7 +109,7 @@ def _sent_name(host: str) -> str:
 
 
 def _spelled(host: str, port: int) -> str:
-    """A host and port as they are stored and shown; the names of this computer are alike."""
+    """A host and port in one form; the names of this computer are alike."""
     address, percent, zone = host.partition("%")
     address = address.lower().rstrip(".")
     address = _old_ipv4(address) or address
@@ -174,14 +174,15 @@ def normalize_allowed_address(value: object) -> str:
         _sent_name(host.partition("%")[0].rstrip("."))
     except ValueError as error:
         raise ValueError(hint) from error
-    return _spelled(host, port)
+    # Stored as in a URL, sign before a zone and all: read again, it stays the same.
+    return _spelled(host.replace("%", "%25"), port)
 
 
 def _key_of(entry: str) -> str:
     """The key of a stored ``host:port``."""
     try:
         parsed = urlsplit(f"//{entry}")
-        return _same_place(str(parsed.hostname or ""), parsed.port or 0)
+        return _same_place(_written_host(parsed), parsed.port or 0)
     except ValueError:
         return entry
 

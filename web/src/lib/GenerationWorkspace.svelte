@@ -3389,7 +3389,7 @@
               ? mix.artifact_id
               : null;
           soundMixProblem =
-            mix && (mix.error || mix.status === 'stale')
+            mix && (mix.error || mix.last_error || mix.status === 'stale')
               ? soundMixText(mix)
               : '';
         }}

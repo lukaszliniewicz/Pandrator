@@ -1287,6 +1287,7 @@ def _run_generation(
             if segment is None:
                 raise KeyError(segment_id)
             if segment_id in already_converted:
+                prove(session)
                 _keep_converted_take(
                     session,
                     session_id,

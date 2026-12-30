@@ -240,10 +240,12 @@ def test_a_session_read_without_membership_asks_the_project_link():
     assert "pandrator_plan_export_variant" in tools
 
 
-def _subtitles_recommendation(goal: str, stages: list, *, revision: int = 1):
+def _subtitles_recommendation(
+    goal: str, stages: list, *, revision: int = 1, workflow_kind: str = "subtitles"
+):
     class _Subtitles(_Application):
         def get_session(self, requested):
-            return {**super().get_session(requested), "workflow_kind": "subtitles",
+            return {**super().get_session(requested), "workflow_kind": workflow_kind,
                     "revision": revision}
 
         def get_workflow(self, _session_id):
@@ -314,6 +316,28 @@ def test_a_recommended_run_works_on_the_subtitles_that_were_chosen():
     # A file that is no subtitles is never named as such.
     video = stage("edit_media", "video", "edited_media")
     assert set(sources(transcript, video).values()) == {"older"}
+
+
+def test_a_recommended_optimisation_works_on_the_text_that_was_chosen():
+    def source(workflow_kind: str, *stages: tuple[str, str, str]) -> str | None:
+        items = [
+            {**(item := _stage(key, name, "completed")), "artifact": {**item["artifact"], "role": role}}
+            for key, name, role in stages
+        ]
+        result = _subtitles_recommendation("speech optimisation", items, workflow_kind=workflow_kind)
+        return next(
+            step["arguments"].get("source_artifact_id") for step in result["steps"]
+            if step["tool"] == "pandrator_create_speech_optimization_dispatch_run"
+        )
+
+    cleaned = ("clean_source", "cleaned", "clean_text")
+    prepared = ("prepare_text", "prepared", "prepared_text")
+    assert source("audiobook", cleaned, prepared) == "prepared"
+    assert source("audiobook", cleaned) == "cleaned"
+    transcript = ("transcribe", "heard", "transcription")
+    assert source("voiceover", transcript, ("translate", "german", "translation")) == "german"
+    # What such a project cannot start from is left to the server to choose.
+    assert source("audiobook", transcript) is None
 
 
 def test_a_key_without_a_named_input_follows_the_revision():
