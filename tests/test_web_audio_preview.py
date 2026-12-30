@@ -171,7 +171,9 @@ class AudioPreviewTests(unittest.TestCase):
             seen["command"] = [str(part) for part in command]
             callback = kwargs.get("progress_callback")
             self.assertIsNotNone(callback)
+            before = len(reported)
             callback({"out_time_us": "1000000"})
+            seen["reported"] = reported[before:]
             return original(command, **kwargs)
 
         with mock.patch(
@@ -183,7 +185,8 @@ class AudioPreviewTests(unittest.TestCase):
                 threading.Event(),
             )
         self.assertIn("-progress", seen["command"])
-        self.assertTrue(any(fraction > 0.1 for fraction, _detail in reported))
+        # Later steps report more than this too, so only what the call above caused counts.
+        self.assertTrue(any(fraction > 0.1 for fraction, _detail in seen["reported"]))
 
     @unittest.skipUnless(shutil.which("ffmpeg"), "FFmpeg qualification requires ffmpeg")
     def test_cancellation_and_failure_remove_temporary_preview(self):

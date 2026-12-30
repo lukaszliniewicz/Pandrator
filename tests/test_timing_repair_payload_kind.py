@@ -10,7 +10,7 @@ from unittest import mock
 from pandrator.web.generation.generation_history_reads import GenerationHistoryReader
 from pandrator.web.generation.generation_run_history import GenerationRunHistory
 from pandrator.web.generation.generation_service import GenerationService
-from pandrator.web.jobs.usage import usage_summary
+from tests.web_test_support import usage_summary
 
 
 def _child(
@@ -58,7 +58,7 @@ def _payload(root, children, operations, *, root_job=None, repair_job=None, usag
     )
     stub = SimpleNamespace(
         _timing_repair_status=GenerationService._timing_repair_status,
-        _logical_usage_events=GenerationService._logical_usage_events,
+        _logical_usage=GenerationService._logical_usage,
     )
     context = {
         "runs": [root, *children],
@@ -71,16 +71,20 @@ def _payload(root, children, operations, *, root_job=None, repair_job=None, usag
     return summary
 
 
-def _usage_event(event_id: str, *, input_tokens: int, cost: float):
-    return SimpleNamespace(
-        id=event_id,
-        raw_usage_json={},
-        cost_usd=cost,
-        stage="tts",
-        input_tokens=input_tokens,
-        cached_input_tokens=0,
-        output_tokens=0,
-        model_id="fixture-model",
+def _usage_summary(event_id: str, *, input_tokens: int, cost: float):
+    return usage_summary(
+        [
+            SimpleNamespace(
+                id=event_id,
+                raw_usage_json={},
+                cost_usd=cost,
+                stage="tts",
+                input_tokens=input_tokens,
+                cached_input_tokens=0,
+                output_tokens=0,
+                model_id=event_id,
+            )
+        ]
     )
 
 
@@ -691,8 +695,8 @@ class TimingRepairPayloadKindTests(unittest.TestCase):
             children,
             operations,
             usage_by_run_id={
-                "root": [_usage_event("u1", input_tokens=482, cost=0.73)],
-                "r1": [_usage_event("u2", input_tokens=88, cost=0.14)],
+                "root": _usage_summary("u1", input_tokens=482, cost=0.73),
+                "r1": _usage_summary("u2", input_tokens=88, cost=0.14),
             },
         )
         # The pass's own spending, and the logical run that contains it.
@@ -730,8 +734,8 @@ def _logical_usage(order, history, context):
         "_logical_run_ids",
         lambda _runs, _history: _OrderedRunIds(order),
     ):
-        events = GenerationHistoryReader._logical_usage_events(context, history)
-    return [event.id for event in events], usage_summary(events)["total_cost_usd"]
+        summary = GenerationHistoryReader._logical_usage(context, history)
+    return summary["model_ids"], summary["total_cost_usd"]
 
 
 class TimingRepairUsageOrderTests(unittest.TestCase):
@@ -756,7 +760,7 @@ class TimingRepairUsageOrderTests(unittest.TestCase):
         context = {
             "runs": [root, *children],
             "usage_by_run_id": {
-                run_id: [_usage_event(f"event-{run_id}", input_tokens=1, cost=cost)]
+                run_id: _usage_summary(f"event-{run_id}", input_tokens=1, cost=cost)
                 for run_id, cost in costs.items()
             },
             "workflow_kind": "voiceover",

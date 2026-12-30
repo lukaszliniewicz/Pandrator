@@ -257,6 +257,38 @@ def register_session_flow_routes(app: DomainBlueprints, context: RouteContext) -
         except (KeyError, ValueError) as error:
             return failure(error)
 
+    def prepared(session_id, operation_id, payload):
+        """Read and probe the new source, unless the request was answered before or is refused.
+
+        ``mutate`` gives the answer in both cases; a film is not read twice for it.
+        """
+        try:
+            authenticated_principal = principal()
+            if authenticated_principal is None:
+                return None
+            with services.database.session() as session:
+                require_source_change_access(
+                    session, session_id, source_asset_id=payload.get("new_source_asset_id")
+                )
+                answered = services.idempotency.replay_if_present(
+                    session,
+                    principal=authenticated_principal,
+                    operation_id=operation_id,
+                    idempotency_key=request.headers.get("Idempotency-Key", ""),
+                    payload={"session_id": session_id, **payload},
+                )
+        except (AccessDenied, KeyError, ValueError, IdempotencyConflict, IdempotencyInProgress):
+            return None
+        if answered is not None:
+            return None
+        return prepare_source_change(
+            services,
+            session_id,
+            operation_id,
+            payload.get("new_source_asset_id"),
+            payload.get("role", "primary"),
+        )
+
     @app.post("/api/v1/sessions/<session_id>/sources/change")
     @require_scope("app.write")
     @require_session_action(context, ProjectAction.EDIT)
@@ -264,13 +296,7 @@ def register_session_flow_routes(app: DomainBlueprints, context: RouteContext) -
         payload = SourceChangeRequest.model_validate(
             request.get_json(silent=True) or {}
         ).model_dump()
-        prepared_source = prepare_source_change(
-            services,
-            session_id,
-            "changeSessionSource",
-            payload.get("new_source_asset_id"),
-            payload.get("role", "primary"),
-        )
+        prepared_source = prepared(session_id, "changeSessionSource", payload)
         response = mutate(
             session_id,
             "changeSessionSource",
@@ -290,13 +316,7 @@ def register_session_flow_routes(app: DomainBlueprints, context: RouteContext) -
         payload = SourceChangeRequest.model_validate(
             request.get_json(silent=True) or {}
         ).model_dump()
-        prepared_source = prepare_source_change(
-            services,
-            session_id,
-            "startNewSourceSession",
-            payload.get("new_source_asset_id"),
-            payload.get("role", "primary"),
-        )
+        prepared_source = prepared(session_id, "startNewSourceSession", payload)
         return mutate(
             session_id,
             "startNewSourceSession",

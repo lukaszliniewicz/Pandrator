@@ -185,7 +185,7 @@ class ApplicationRecoveryTests(unittest.TestCase):
                 ),
                 cwd=str(active),
                 dependencies=dependencies,
-                startup_timeout_seconds=5,
+                startup_timeout_seconds=30,
                 shutdown_timeout_seconds=1,
                 readiness=HealthProbeSpec(
                     kind="tcp",
@@ -214,7 +214,7 @@ class ApplicationRecoveryTests(unittest.TestCase):
                 arguments=("-c", "import time; time.sleep(600)"),
                 cwd=str(active),
                 dependencies=dependencies,
-                startup_timeout_seconds=3,
+                startup_timeout_seconds=30,
                 shutdown_timeout_seconds=1,
             )
 

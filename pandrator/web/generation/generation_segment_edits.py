@@ -77,6 +77,32 @@ _ASSEMBLY_CHANGE_KEYS = frozenset(
 )
 
 
+def segment_history_values(segment: GenerationSegment) -> dict[str, Any]:
+    """The columns of one generation segment history row, from one segment."""
+    return {
+        "generation_segment_id": segment.id,
+        "revision": segment.revision,
+        "ordinal": segment.ordinal,
+        "source_segment_ids_json": list(segment.source_segment_ids_json or []),
+        "speech_block_provenance_json": dict(segment.speech_block_provenance_json or {}),
+        "alignment_group": segment.alignment_group,
+        "node_kind": segment.node_kind,
+        "paragraph_break_after": segment.paragraph_break_after,
+        "speaker": segment.speaker,
+        "text": segment.text,
+        "optimized_text": segment.optimized_text,
+        "speech_plan_json": dict(segment.speech_plan_json or {}),
+        "optimization_status": segment.optimization_status,
+        "optimization_reviewed": segment.optimization_reviewed,
+        "marked": segment.marked,
+        "removed": segment.removed,
+        "voice_id": segment.voice_id,
+        "voice": segment.voice,
+        "language": segment.language,
+        "silence_after_ms": segment.silence_after_ms,
+    }
+
+
 class GenerationSegmentEdits:
     """The part of ``GenerationService`` that changes the passages of a plan."""
 
@@ -246,30 +272,7 @@ class GenerationSegmentEdits:
                         expected_revision=saved.revision,
                         authorization_guard=guard,
                     )
-        session.add(
-            GenerationSegmentRevision(
-                generation_segment_id=segment.id,
-                revision=segment.revision,
-                ordinal=segment.ordinal,
-                source_segment_ids_json=list(segment.source_segment_ids_json or []),
-                speech_block_provenance_json=dict(segment.speech_block_provenance_json or {}),
-                alignment_group=segment.alignment_group,
-                node_kind=segment.node_kind,
-                paragraph_break_after=segment.paragraph_break_after,
-                speaker=segment.speaker,
-                text=segment.text,
-                optimized_text=segment.optimized_text,
-                speech_plan_json=dict(segment.speech_plan_json or {}),
-                optimization_status=segment.optimization_status,
-                optimization_reviewed=segment.optimization_reviewed,
-                marked=segment.marked,
-                removed=segment.removed,
-                voice_id=segment.voice_id,
-                voice=segment.voice,
-                language=segment.language,
-                silence_after_ms=segment.silence_after_ms,
-            )
-        )
+        session.add(GenerationSegmentRevision(**segment_history_values(segment)))
         pause_metadata = {
             key: value
             for key, value in (segment.speech_plan_json or {}).items()
@@ -888,30 +891,7 @@ class GenerationSegmentEdits:
             raise RevisionConflict("The generation segment changed in another client.")
         if take is not None and (take.status not in {"completed", "stale"} or not take.artifact_id):
             raise ValueError("Only an available audio take can be selected.")
-        session.add(
-            GenerationSegmentRevision(
-                generation_segment_id=segment.id,
-                revision=segment.revision,
-                ordinal=segment.ordinal,
-                source_segment_ids_json=list(segment.source_segment_ids_json or []),
-                speech_block_provenance_json=dict(segment.speech_block_provenance_json or {}),
-                alignment_group=segment.alignment_group,
-                node_kind=segment.node_kind,
-                paragraph_break_after=segment.paragraph_break_after,
-                speaker=segment.speaker,
-                text=segment.text,
-                optimized_text=segment.optimized_text,
-                speech_plan_json=dict(segment.speech_plan_json or {}),
-                optimization_status=segment.optimization_status,
-                optimization_reviewed=segment.optimization_reviewed,
-                marked=segment.marked,
-                removed=segment.removed,
-                voice_id=segment.voice_id,
-                voice=segment.voice,
-                language=segment.language,
-                silence_after_ms=segment.silence_after_ms,
-            )
-        )
+        session.add(GenerationSegmentRevision(**segment_history_values(segment)))
         for item in session.scalars(
             select(AudioTake).where(AudioTake.generation_segment_id == segment_id)
         ).all():

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Collection, Sequence
 from copy import deepcopy
 from dataclasses import dataclass
@@ -22,6 +23,7 @@ from pandrator.logic.dubbing.repair_markers import (
 
 from ..access.current_session_policy import require_current_session_access
 from ..db.database import Database
+from ..db.model_base import as_utc
 from ..db.models import (
     AudioTake,
     GenerationPlanRevision,
@@ -29,9 +31,9 @@ from ..db.models import (
     Job,
     OutputAssembly,
     SessionRecord,
-    UsageEvent,
     utcnow,
 )
+from ..jobs.usage import sql_usage_summary, usage_summary_dict
 from .generation_run_history import (
     GenerationRunHistory,
     build_generation_run_history,
@@ -335,7 +337,7 @@ class RepairHistoryContext(TypedDict):
 
     workflow_kind: str | None
     runs: list[GenerationRun]
-    usage_by_run_id: dict[str, list[UsageEvent]]
+    usage_by_run_id: dict[str, dict[str, Any]]
 
 
 class RunHistoryContext(RepairHistoryContext):
@@ -607,16 +609,15 @@ class GenerationHistoryReader:
                 if generation_run_id is not None:
                     take_counts[generation_run_id] = int(count)
 
-        usage_by_run_id: dict[str, list[UsageEvent]] = {}
-        if output_run_ids:
-            usage_events = list(
-                session.scalars(
-                    select(UsageEvent).where(UsageEvent.generation_run_id.in_(output_run_ids))
-                ).all()
+        usage_by_run_id: dict[str, dict[str, Any]] = (
+            sql_usage_summary(
+                session,
+                session_id=session_id,
+                generation_run_ids=output_run_ids,
+                by_run=True,
             )
-            for event in usage_events:
-                if event.generation_run_id is not None:
-                    usage_by_run_id.setdefault(event.generation_run_id, []).append(event)
+            or {}
+        )
 
         visible_sequences = self._visible_run_sequences(runs, histories)
         return {
@@ -665,6 +666,21 @@ class GenerationHistoryReader:
         markers = _snapshot_values((EARLY_REPAIR_MARKER_KEY, REGROUP_MARKER_KEY)).label(
             "history_markers"
         )
+        # Read only the five operation fields that identify a repair child; a
+        # large lineage or mapping in operation_json is never parsed here.
+        column = GenerationPlanRevision.operation_json
+        operation_fields = func.json_object(
+            "reason",
+            func.json_extract(column, "$.reason"),
+            "source_generation_run_id",
+            func.json_extract(column, "$.source_generation_run_id"),
+            "repair_status",
+            func.json_extract(column, "$.repair_status"),
+            "repair_reason",
+            func.json_extract(column, "$.repair_reason"),
+            "source_block_ordinal",
+            func.json_extract(column, "$.source_block_ordinal"),
+        )
         rows = session.execute(
             select(
                 GenerationRun.id,
@@ -677,7 +693,7 @@ class GenerationHistoryReader:
                 GenerationRun.status,
                 GenerationRun.created_at,
                 markers,
-                GenerationPlanRevision.operation_json,
+                operation_fields,
             )
             .outerjoin(
                 GenerationPlanRevision,
@@ -712,6 +728,8 @@ class GenerationHistoryReader:
                 },
             )
             operation: object = row[10]
+            if isinstance(operation, str):
+                operation = json.loads(operation)
             runs.append(run)
             revisions[run.plan_revision_id] = _RevisionHistoryIndex(operation)
         return runs, revisions
@@ -847,19 +865,18 @@ class GenerationHistoryReader:
         return logical_ids
 
     @staticmethod
-    def _logical_usage_events(
+    def _logical_usage(
         context: RepairHistoryContext,
         history: GenerationRunHistory,
-    ) -> list[UsageEvent]:
-        """Collect usage for a logical run, de-duplicating shared ownership."""
+    ) -> dict[str, Any]:
+        """Sum usage for a logical run, de-duplicating shared ownership."""
 
         logical_ids = GenerationHistoryReader._logical_run_ids(context["runs"], history)
-        events: list[UsageEvent] = []
         # Costs are float sums, so a set's iteration order (which depends on
         # PYTHONHASHSEED) would make the reported total vary by a few ulps.
-        for run_id in sorted(logical_ids):
-            events.extend(context["usage_by_run_id"].get(run_id, ()))
-        return events
+        return usage_summary_dict(
+            context["usage_by_run_id"].get(run_id) or {} for run_id in sorted(logical_ids)
+        )
 
     @staticmethod
     def _timing_repair_status(
@@ -1029,7 +1046,7 @@ class GenerationHistoryReader:
                     # passage_regroup); additive and authoritative for kind.
                     "reason": operation.get("reason"),
                     "source_block_ordinal": operation.get("source_block_ordinal"),
-                    "created_at": child.created_at.isoformat(),
+                    "created_at": as_utc(child.created_at).isoformat(),
                 }
             )
         reasons = {
@@ -1077,20 +1094,13 @@ class GenerationHistoryReader:
             )
         else:
             kind = "unknown"
-        usage_events = self._logical_usage_events(context, history)
+        usage_total = self._logical_usage(context, history)
         # The pass owns the usage of its staged children only. Everything the
         # logical run spent stays available as usage_total so neither figure
         # can be mistaken for the other.
-        repair_events = [
-            event
-            for child in history.repair_children
-            for event in context["usage_by_run_id"].get(child.id, ())
-        ]
         effect = receipt.get("repair_effect")
         if not isinstance(effect, dict):
             effect = None
-        from ..jobs.usage import usage_summary
-
         summary = {
             "result_generation_run_id": result.id,
             "result_plan_revision_id": result.plan_revision_id,
@@ -1128,9 +1138,11 @@ class GenerationHistoryReader:
             "repair_rejection_reasons": rejections if isinstance(rejections, dict) else {},
             "versions": versions,
             # The second pass's own spending.
-            "usage": usage_summary(repair_events),
+            "usage": usage_summary_dict(
+                context["usage_by_run_id"].get(child.id) or {} for child in history.repair_children
+            ),
             # The whole logical run, including first-pass synthesis.
-            "usage_total": usage_summary(usage_events),
+            "usage_total": usage_total,
             "effect": effect,
         }
         return summary, active
@@ -1151,7 +1163,6 @@ class GenerationHistoryReader:
         run: GenerationRun,
         *,
         _context: RunHistoryContext | None = None,
-        _usage_cache: dict[str, dict[str, Any]] | None = None,
     ) -> dict[str, Any]: ...
 
     def _run_payload(
@@ -1160,7 +1171,6 @@ class GenerationHistoryReader:
         run: GenerationRun | None,
         *,
         _context: RunHistoryContext | None = None,
-        _usage_cache: dict[str, dict[str, Any]] | None = None,
     ) -> dict[str, Any] | None:
         if run is None:
             return None
@@ -1210,15 +1220,7 @@ class GenerationHistoryReader:
             )
         assembly = context["assemblies_by_run_id"].get(output_run_id)
         take_count = context["take_counts"].get(output_run_id, 0)
-        from ..jobs.usage import usage_summary
-
-        usage = context["usage_by_run_id"].get(output_run_id, [])
-        if _usage_cache is not None and output_run_id in _usage_cache:
-            usage_value = _usage_cache[output_run_id]
-        else:
-            usage_value = usage_summary(usage)
-            if _usage_cache is not None:
-                _usage_cache[output_run_id] = usage_value
+        usage_value = context["usage_by_run_id"].get(output_run_id) or usage_summary_dict([])
         snapshot = dict(run.settings_snapshot_json or {})
         modal_snapshot = {
             key: deepcopy(snapshot[key])
@@ -1271,8 +1273,8 @@ class GenerationHistoryReader:
                 if assembly
                 else None
             ),
-            "created_at": run.created_at.isoformat(),
-            "updated_at": run.updated_at.isoformat(),
+            "created_at": as_utc(run.created_at).isoformat(),
+            "updated_at": as_utc(run.updated_at).isoformat(),
         }
         from .generation_audio_versions import audio_version_summary
 
@@ -1280,19 +1282,11 @@ class GenerationHistoryReader:
         if version is not None:
             payload["audio_version"] = version
             payload["audio_version_assemblies"] = {
-                side: {
-                    key: value
-                    for key, value in self._assembly_payload(
-                        record, context["jobs_by_id"].get(record.job_id) if record.job_id else None
-                    ).items()
-                    if key != "settings"
-                }
+                side: self._assembly_payload(
+                    record, context["jobs_by_id"].get(record.job_id) if record.job_id else None
+                )
                 for side, record in context["assembly_versions_by_run_id"].get(run.id, {}).items()
             }
-            if payload["assembly"]:
-                payload["assembly"] = {
-                    key: value for key, value in payload["assembly"].items() if key != "settings"
-                }
             names = ", ".join(item["label"] for item in version["selectors"])
             service = str(
                 (snapshot.get("tts") or {}).get("model")
@@ -1547,11 +1541,7 @@ class GenerationHistoryReader:
                 )
                 if context is None:
                     return []
-                usage_cache: dict[str, dict[str, Any]] = {}
-                return [
-                    self._run_payload(session, run, _context=context, _usage_cache=usage_cache)
-                    for run in runs
-                ]
+                return [self._run_payload(session, run, _context=context) for run in runs]
         with self.database.session() as session:
             require_current_session_access(session, session_id)
             context = self._run_history_context(session, session_id, narrow=narrow)
@@ -1560,11 +1550,7 @@ class GenerationHistoryReader:
                 runs = [
                     run for run in runs if not context["histories"][run.id].is_repair_child(run.id)
                 ]
-            usage_cache = {}
-            return [
-                self._run_payload(session, run, _context=context, _usage_cache=usage_cache)
-                for run in runs
-            ]
+            return [self._run_payload(session, run, _context=context) for run in runs]
 
     def latest_run(self, session_id: str) -> dict[str, Any] | None:
         with self.database.snapshot_session() as session:
@@ -1597,7 +1583,6 @@ class GenerationHistoryReader:
             "progress_detail": job.progress_detail if job else None,
             "settings_hash": record.settings_hash,
             "error_message": record.error_message,
-            "settings": deepcopy(record.settings_json or {}),
-            "created_at": record.created_at.isoformat(),
-            "updated_at": record.updated_at.isoformat(),
+            "created_at": as_utc(record.created_at).isoformat(),
+            "updated_at": as_utc(record.updated_at).isoformat(),
         }

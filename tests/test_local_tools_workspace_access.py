@@ -622,6 +622,7 @@ def test_actorless_model_upload_denies_before_workspace_queries_or_effects(monke
     context = SimpleNamespace(
         database=SimpleNamespace(
             session=lambda: nullcontext(session),
+            snapshot_session=lambda: nullcontext(session),
             immediate_session=lambda: nullcontext(session),
         ),
         _resolve_input=resolve,

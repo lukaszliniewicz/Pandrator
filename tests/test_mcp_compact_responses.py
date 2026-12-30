@@ -382,6 +382,38 @@ class RevisionReceiptSummaryTests(unittest.TestCase):
         self.assertEqual(10, len(outcome.result["lineage"]))
         self.assertEqual(["segment-10-left", "segment-10-right"], outcome.result["segment_ids"])
 
+    def test_compact_server_receipt_is_passed_through_with_changed_entries(self):
+        compact = {
+            "id": "plan-1",
+            "plan_revision_id": "revision-4",
+            "changed_entries": {"segment-10": ["segment-10-left", "segment-10-right"]},
+            "changed_entry_count": 1,
+            "unchanged_count": 9,
+            "segment_count": 11,
+            "affected_segment_ids": ["segment-10-left", "segment-10-right"],
+            "operation_json": {"action": "split"},
+            "review_required": {"performance": False, "changed_audio": 2},
+        }
+        self.application.revise_generation_plan_topology = lambda *_args, **_kwargs: compact
+        outcome = revise_speech_block_plan(
+            self.runtime,
+            ReviseSpeechBlockPlanInput(
+                session_id="session-1",
+                expected_revision_id="revision-3",
+                action="split",
+                segment_id="segment-10",
+                cursor=4,
+                text_layer="display",
+                idempotency_key="topology:compact:split",
+            ),
+        )
+        receipt = outcome.result
+        self.assertEqual(compact["changed_entries"], receipt["changed_entries"])
+        self.assertEqual(1, receipt["changed_entry_count"])
+        self.assertEqual("summary", receipt["view"])
+        self.assertNotIn("lineage", receipt)
+        self.assertNotIn("unchanged_segment_ids", receipt)
+
     def test_batch_receipt_keeps_named_result_references(self):
         outcome = revise_speech_block_plan_batch(
             self.runtime,

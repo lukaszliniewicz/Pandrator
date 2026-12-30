@@ -11,10 +11,12 @@ import time
 import wave
 from datetime import timedelta
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
+from unittest.mock import Mock, patch
 
 import pytest
 import requests
+from sqlalchemy import event, true, update
 
 from pandrator.logic import tts_handler
 from pandrator.web.credentials.credentials import SecretRedactor
@@ -86,6 +88,156 @@ def running_job(case, session_id: str | None, keys: list[str], kind: str = "gene
 
 def views_by_id(case) -> dict[str, dict[str, Any]]:
     return {view.id: view.model_dump(mode="json") for view in case.work.list(limit=20)}
+
+
+def _without_monitor(monkeypatch) -> None:
+    """Only the handler of the test drives the heartbeat."""
+    monkeypatch.setattr(
+        "pandrator.web.jobs.job_heartbeat.threading.Thread",
+        lambda *_args, **_kwargs: SimpleNamespace(start=lambda: None, ident=None),
+    )
+
+
+def test_five_thousand_reports_in_ten_seconds_make_about_twenty_writes(case, monkeypatch):
+    clock = [100.0]
+    monkeypatch.setattr("pandrator.web.jobs.job_heartbeat.time.monotonic", lambda: clock[0])
+    _without_monitor(monkeypatch)
+    writes = Mock(wraps=case.jobs.heartbeat)
+    monkeypatch.setattr(case.jobs, "heartbeat", writes)
+
+    def handler(_payload, progress, _cancel_event):
+        for index in range(5_000):
+            clock[0] += 0.002
+            progress(index / 5_000, f"Streamed audio segment {index + 1} of 5000")
+        progress(1.0, "Finalizing assembled audio")
+        return {}
+
+    job = case.jobs.enqueue("noop", max_attempts=1)
+    assert Worker(case.jobs, "worker", {"noop": handler}).run_once()
+    assert 15 <= writes.call_count <= 25
+    # A stream of reports does not keep a job alive whose monitor has gone.
+    assert not any(call.kwargs["renew_lease"] for call in writes.call_args_list)
+    stored = case.jobs.get(job.id)
+    assert (stored.progress, stored.progress_detail) == (1.0, "Finalizing assembled audio")
+
+
+def test_a_report_that_waits_is_shown_without_another_one(case):
+    seen: list[Any] = []
+
+    def handler(payload, progress, _cancel_event):
+        progress(0.1, "Encoding part 1 of 9")
+        progress(0.9, "Encoding part 9 of 9")
+        seen.append(case.jobs.get(payload["_job_id"]).progress)
+        # The last part takes a while and says nothing meanwhile.
+        deadline = time.monotonic() + 30
+        while case.jobs.get(payload["_job_id"]).progress < 0.9 and time.monotonic() < deadline:
+            time.sleep(0.05)
+        seen.append(case.jobs.get(payload["_job_id"]).progress_detail)
+        return {}
+
+    case.jobs.enqueue("noop", max_attempts=1)
+    assert Worker(case.jobs, "worker", {"noop": handler}).run_once()
+    assert seen == [0.1, "Encoding part 9 of 9"]
+
+
+def test_a_last_report_that_cannot_be_written_does_not_undo_the_work(case, monkeypatch):
+    clock = [100.0]
+    monkeypatch.setattr("pandrator.web.jobs.job_heartbeat.time.monotonic", lambda: clock[0])
+    _without_monitor(monkeypatch)
+    original = case.jobs.heartbeat
+
+    def heartbeat(*args, **kwargs):
+        if kwargs.get("progress") == 1.0:
+            raise RuntimeError("The disk is full.")
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(case.jobs, "heartbeat", heartbeat)
+
+    def handler(_payload, progress, _cancel_event):
+        progress(0.5, "Part 1 of 2")
+        progress(1.0, "Part 2 of 2")
+        return {}
+
+    job = case.jobs.enqueue("noop", max_attempts=1)
+    assert Worker(case.jobs, "worker", {"noop": handler}).run_once()
+    assert case.jobs.get(job.id).status == "succeeded"
+
+
+def test_should_cancel_reads_only_the_lease_columns(case):
+    job = case.jobs.enqueue("noop", {"blob": "x" * 2_000_000}, max_attempts=1)
+    claimed = case.jobs.claim("worker", kinds={"noop"})
+    assert claimed is not None and claimed.id == job.id
+    statements: list[str] = []
+
+    def capture(
+        _connection,
+        _cursor,
+        statement: str,
+        _parameters,
+        _context,
+        _executemany: bool,
+    ) -> None:
+        statements.append(statement.lower())
+
+    event.listen(case.database.engine, "before_cursor_execute", capture)
+    try:
+        assert (
+            case.jobs.should_cancel(job.id, "worker", lease_generation=claimed.lease_generation)
+            is False
+        )
+        with case.database.immediate_session() as session:
+            session.execute(update(Job).where(Job.id == job.id).values(status="cancel_requested"))
+        assert (
+            case.jobs.should_cancel(job.id, "worker", lease_generation=claimed.lease_generation)
+            is True
+        )
+    finally:
+        event.remove(case.database.engine, "before_cursor_execute", capture)
+    selects = [statement for statement in statements if statement.startswith("select ")]
+    assert len(selects) == 2
+    assert all(
+        "payload_json" not in statement and "result_json" not in statement for statement in selects
+    )
+    assert all(
+        "jobs.status" in statement
+        and "jobs.lease_owner" in statement
+        and "jobs.lease_generation" in statement
+        for statement in selects
+    )
+
+
+def test_a_short_list_of_jobs_reads_no_payload_and_no_result(case):
+    from pandrator.web.http.http_serialization import job_payload
+
+    jobs = [
+        case.jobs.enqueue(kind, {"blob": "x" * 100_000, "generation_run_id": run}, max_attempts=1)
+        for kind, run in (("generation.run", "a-run"), ("noop", "not-a-run"))
+    ]
+    statements: list[str] = []
+
+    def capture(_connection, _cursor, statement: str, *_rest) -> None:
+        statements.append(statement.lower())
+
+    with (
+        patch("pandrator.web.jobs.work.job_visibility_clause", return_value=true()),
+        case.database.snapshot_session() as session,
+    ):
+        event.listen(case.database.engine, "before_cursor_execute", capture)
+        try:
+            listed = case.work.diagnostic_list_in_session(
+                session, cast(Any, None), include_details=False
+            )
+            runs = case.work.run_ids_in_session(session, listed)
+            shown = {
+                job.id: job_payload(job, include_details=False, generation_run_id=runs.get(job.id))
+                for job in listed
+            }
+        finally:
+            event.remove(case.database.engine, "before_cursor_execute", capture)
+    assert [shown[job.id]["generation_run_id"] for job in jobs] == ["a-run", None]
+    # Only the one field is taken out of the payload, where it lies.
+    whole = [text.replace("json_extract(jobs.payload_json", "") for text in statements]
+    assert not any("jobs.payload_json" in text or "jobs.result_json" in text for text in whole)
 
 
 def test_queue_names_the_blocker_and_its_position(case):

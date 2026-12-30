@@ -25,6 +25,7 @@ from pandrator.web.db.models import (
     TranslationProject,
     TranslationProjectBranch,
     UploadSessionRecord,
+    UsageEvent,
     User,
     Workspace,
     utcnow,
@@ -404,6 +405,22 @@ def test_purge_preflight_checks_project_cleanup_before_removing_files(harness: H
         purge.purge(record.id, preview["revision"], preview["impact_token"])
     assert _project_rows(harness) == before_preview
     assert hashlib.sha256(path.read_bytes()).hexdigest() == source_hash
+    # What the project cost is kept, and with it the project: nothing waits for the upload.
+    with harness.database.immediate_session() as db:
+        project = db.get(Project, record.project_id)
+        assert project is not None
+        cost = UsageEvent(
+            workspace_id=project.workspace_id,
+            project_id=project.id,
+            provider_key="local",
+            model_id="stand-in",
+        )
+        db.add(cost)
+        db.flush()
+        cost_id = cost.id
+    assert purge.preview(record.id)["can_purge"]
+    with harness.database.immediate_session() as db:
+        db.delete(db.get_one(UsageEvent, cost_id))
     with harness.database.immediate_session() as db:
         assert db.get(SessionPurge, record.id) is None
         upload = db.get(UploadSessionRecord, upload_id)

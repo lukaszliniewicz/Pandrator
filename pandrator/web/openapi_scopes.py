@@ -14,7 +14,6 @@ _SCOPES: dict[str, tuple[tuple[str, str], ...]] = {
         ("post", "/api/v1/jobs/{jobId}/cancel"),
     ),
     "app.credentials.read": (("get", "/api/v1/credentials"),),
-    "app.credentials.write": (("post", "/api/v1/auth/automation-clients"),),
     "app.read": (
         ("get", "/api/v1/artifacts/{artifactId}/pdf"),
         ("get", "/api/v1/credential-backends"),

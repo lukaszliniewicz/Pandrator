@@ -45,6 +45,25 @@ def database_and_session():
             database.dispose()
 
 
+def test_controls_snapshot_reads_without_taking_the_writer(database_and_session, monkeypatch):
+    database, session_id = database_and_session
+
+    def forbidden():
+        raise AssertionError("Reading the cast must not take the database writer")
+
+    monkeypatch.setattr(database, "immediate_session", forbidden)
+    from pandrator.web.plans.speech_structure_analysis import _controls_snapshot
+
+    def read_only_guard(unit):
+        assert unit is not None
+
+    assert _controls_snapshot(database, session_id)["characters"] == []
+    assert (
+        _controls_snapshot(database, session_id, before_data_access=read_only_guard)["characters"]
+        == []
+    )
+
+
 def test_annotation_preserves_order_and_exact_text(database_and_session):
     database, session_id = database_and_session
     responses = iter(

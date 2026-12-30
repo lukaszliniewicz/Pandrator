@@ -49,6 +49,61 @@ def _stable_hash(value: Any) -> str:
     ).hexdigest()
 
 
+def _spoken_state(session: Any, bound_revision_id: str | None) -> str:
+    """One cheap state of what the passages would be spoken with.
+
+    A block without a completed take has no expected audio identity in
+    ``hash_rows``, so ``selection_hash`` has to bind the cast, the adopted
+    speaker plan and the project's saved voice references beside the resolved
+    settings. Otherwise a voice change between preview and start would pass
+    unchecked for a book with no recordings. The three reads are constant in
+    the length of the book.
+    """
+
+    from ..access.current_session_policy import require_current_session_access
+    from ..cast.generation_controls import get_generation_controls
+    from ..cast.project_segment_settings import _reference_state
+    from ..cast.project_speech_references import list_project_speech_references
+    from ..db.models import GenerationPlan, GenerationPlanRevision, PerformancePlan
+
+    if bound_revision_id is None:
+        return "none"
+    row = session.execute(
+        select(GenerationPlan.session_id)
+        .join(GenerationPlanRevision, GenerationPlanRevision.plan_id == GenerationPlan.id)
+        .where(GenerationPlanRevision.id == bound_revision_id)
+    ).first()
+    if row is None:
+        return "none"
+    session_id = row[0]
+    performance = [
+        tuple(item)
+        for item in session.execute(
+            select(
+                PerformancePlan.id,
+                PerformancePlan.version,
+                PerformancePlan.status,
+                PerformancePlan.base_signature,
+                PerformancePlan.settings_json,
+            )
+            .where(PerformancePlan.plan_revision_id == bound_revision_id)
+            .order_by(PerformancePlan.id)
+        )
+    ]
+    references = list_project_speech_references(
+        session,
+        session_id,
+        authorization_guard=lambda unit: require_current_session_access(unit, session_id),
+    )
+    return _stable_hash(
+        {
+            "controls": get_generation_controls(session, session_id),
+            "performance": performance,
+            "references": _reference_state({item.slot_key: item for item in references}),
+        }
+    )
+
+
 def resolve_mode(*, stale_only: bool = False, missing_only: bool = False) -> str:
     if stale_only and missing_only:
         raise ValueError("Stale-only and missing-only generation are mutually exclusive.")
@@ -468,9 +523,12 @@ def compute_selection(
         for segment_id in state["segments"]:
             segment = orm_segments.get(segment_id)
             candidate = candidate_by_id.get(segment_id)
-            if segment is None:
+            if segment is None or candidate is None:
+                # Without a completed take there is no recording to judge, so
+                # compiling the expected audio identity cannot change the verdict.
                 reuse_by_id[segment_id] = "audio_unavailable"
                 expected_fp_by_id[segment_id] = "none"
+                actual_fp_by_id[segment_id] = "none"
                 continue
             if frozen_by_run(resolved_snapshot, scope, segment):
                 expected = context.for_segment(segment)
@@ -575,6 +633,7 @@ def compute_selection(
             "plan_revision_id": bound_revision_id,
             "mode": mode,
             "settings_hash": _stable_hash(resolved_snapshot),
+            "spoken_state": _spoken_state(session, bound_revision_id),
             "active_runs": state["active_runs"],
             "rows": hash_rows,
         }

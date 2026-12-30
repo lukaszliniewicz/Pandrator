@@ -171,6 +171,19 @@ class GenerationSearchTests(unittest.TestCase):
         self.assertEqual([{"start": 1, "end": 2}], literal_matches("sß", "ss"))
         self.assertEqual([{"start": 2, "end": 3}], literal_matches("😀ß", "ss"))
 
+    def test_ascii_and_non_matching_queries_skip_the_fold_tables(self):
+        from unittest.mock import patch
+
+        import pandrator.web.generation.generation_search as search
+
+        with patch.object(search, "_utf16_offsets", side_effect=AssertionError("tables built")):
+            self.assertEqual(
+                [{"start": 0, "end": 6}, {"start": 7, "end": 13}],
+                literal_matches("Garden garden", "GARDEN", whole_word=True),
+            )
+            self.assertEqual([], literal_matches("Garden garden", "absent"))
+            self.assertEqual([], literal_matches("Straße", "absent"))
+
     def test_spoken_search_uses_optimized_text_with_fallback(self):
         self.create_plan(
             [

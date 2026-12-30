@@ -17,6 +17,7 @@ from ..access.current_session_policy import require_current_session_access
 from ..cast.plan_blocks import HEADING_MERGE_REASON, HEADING_NODE_KINDS
 from ..db.database import Database
 from ..db.frozen_scope import frozen_block_scope, settings_beyond_scope
+from ..db.model_base import as_utc
 from ..db.models import (
     Artifact,
     AudioTake,
@@ -101,7 +102,7 @@ def _take_payload(
         "duration_ms": take.duration_ms,
         "is_active": take.is_active,
         "revision": take.revision,
-        "created_at": take.created_at.isoformat(),
+        "created_at": as_utc(take.created_at).isoformat(),
         "source_text": metadata.get("source_text"),
         "synthesized_text": metadata.get("synthesized_text"),
         "llm_optimized": bool(metadata.get("llm_optimized")),
@@ -344,11 +345,36 @@ class GenerationSegmentReader:
                     pinned = resolve_generation_run_take_ids(
                         session, selected_run, segment_ids=[row.id for row in rows]
                     )
+            needs_pauses = wants("assembly_silence_after_ms") and is_audiobook
+            needs_reasons = bool(rows) and wants(
+                "audio_reuse_reason", "has_reusable_take", views=("full", "compact")
+            )
+            from ..plans.generation_performance_snapshot import performance_runtime_settings
+            from ..plans.speech_plan_context import plan_signature
+
+            # Both the boundary pause freeze and the audio identity freeze check
+            # an adopted speaker plan against the revision's signature. They
+            # run in one transaction, so one read gives both the same value.
+            shared_signature = (
+                plan_signature(session, plan_revision_id)
+                if (needs_pauses or needs_reasons)
+                and any(
+                    spoken.get("performance_enabled") or spoken.get("casting_enabled")
+                    for spoken in map(performance_runtime_settings, (run_settings, audio_snapshot))
+                )
+                else None
+            )
             pauses = None
             if wants("assembly_silence_after_ms"):
                 pauses = (
                     _assembly_pauses(
-                        session, plan_revision_id, rows, selected_run, run_settings, audio_snapshot
+                        session,
+                        plan_revision_id,
+                        rows,
+                        selected_run,
+                        run_settings,
+                        audio_snapshot,
+                        base_signature=shared_signature,
                     )
                     if is_audiobook
                     else {}
@@ -395,7 +421,7 @@ class GenerationSegmentReader:
             if q is not None:
                 for item in items:
                     item["search_matches"] = (found or {}).get(item["id"], [])
-            if rows and wants("audio_reuse_reason", "has_reusable_take", views=("full", "compact")):
+            if needs_reasons:
                 reasons = _reuse_reasons(
                     session,
                     plan_revision_id,
@@ -405,6 +431,7 @@ class GenerationSegmentReader:
                     identity_snapshot,
                     text_settings,
                     of_run=selected_run is not None,
+                    plan_signature=shared_signature,
                 )
                 for item in items:
                     item["audio_reuse_reason"] = reasons[item["id"]]
@@ -625,6 +652,8 @@ def _assembly_pauses(
     selected_run: GenerationRun | None,
     run_settings: Mapping[str, Any],
     audio_snapshot: dict[str, Any],
+    *,
+    base_signature: str | None = None,
 ) -> dict[str, int]:
     """The pause after each passage in the finished audiobook."""
 
@@ -679,6 +708,7 @@ def _assembly_pauses(
             audio_snapshot.get("tts") or {},
             segments=spoken,
             cast_refusal="warn",
+            base_signature=base_signature,
         )
     snapshot = {"speech_boundaries": boundaries}
     return {
@@ -894,6 +924,7 @@ def _reuse_reasons(
     text_settings: dict[str, Any],
     *,
     of_run: bool,
+    plan_signature: str | None = None,
 ) -> dict[str, str]:
     """Why each passage needs a new recording, or "reusable".
 
@@ -924,6 +955,7 @@ def _reuse_reasons(
             snapshot,
             _segment_references=references,
             _cast_segment_ids=[row.id for row in group],
+            _plan_signature=plan_signature,
         )
         marks = PronunciationMarks(
             session,

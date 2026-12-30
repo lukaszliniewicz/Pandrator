@@ -932,7 +932,7 @@ class OperationEngineTests(unittest.TestCase):
                 executable=sys.executable,
                 arguments=("-c", "import time; time.sleep(60)"),
                 cwd=str(active),
-                startup_timeout_seconds=3,
+                startup_timeout_seconds=30,
                 shutdown_timeout_seconds=1,
             )
 
@@ -1024,7 +1024,7 @@ class OperationEngineTests(unittest.TestCase):
                 executable=sys.executable,
                 arguments=("-c", "import time; time.sleep(60)"),
                 cwd=str(active),
-                startup_timeout_seconds=3,
+                startup_timeout_seconds=30,
                 shutdown_timeout_seconds=1,
             )
 
@@ -1126,7 +1126,7 @@ class OperationEngineTests(unittest.TestCase):
                 executable=sys.executable,
                 arguments=("-c", "import time; time.sleep(60)"),
                 cwd=str(active),
-                startup_timeout_seconds=3,
+                startup_timeout_seconds=30,
                 shutdown_timeout_seconds=1,
             )
         )

@@ -1207,7 +1207,7 @@ def test_real_mixed_selected_copy_member_assembly_and_partial_recast(
         arrived = copied[0].segment.plan_revision_id
         restored = body(
             users.bob.post(
-                f"/api/v1/sessions/{target}/generation-plan/topology",
+                f"/api/v1/sessions/{target}/generation-plan/topology?view=full",
                 json={
                     "expected_revision_id": arrived,
                     "action": "restore",

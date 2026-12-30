@@ -13,12 +13,11 @@ from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
 from pandrator.web.db import models as m
 from pandrator.web.generation.generation_summary import get_generation_summary
-from pandrator.web.jobs.usage import usage_summary
 from pandrator.web.openapi import build_openapi_document
 from pandrator.web.ownership.job_identity import job_creation_ownership
 from pandrator.web.projects.artifact_identity import resolve_artifact_ownership
 from pandrator.web.projects.identity import create_session_project
-from tests.web_test_support import prepare_web_test_data_root
+from tests.web_test_support import prepare_web_test_data_root, usage_summary
 
 
 @pytest.fixture
@@ -815,6 +814,83 @@ def test_queries_and_model_hydration_are_constant_with_1000_runs_30000_takes(sum
     assert initial == expanded
     assert small_queries == large_queries
     assert read(summary_case) == expanded
+
+
+def test_sql_usage_summary_matches_event_summary_and_groups_recording_artifacts_away(summary_case):
+    from pandrator.web.jobs.usage import sql_usage_summary, workflow_usage_rows
+
+    services, _, session_id = summary_case
+    revision_id, _ = add_plan(summary_case)
+    run_id = add_run(summary_case, revision_id)
+    with services.database.session() as db:
+        ownership = job_creation_ownership(db, session_id=session_id)
+        recording_ids = []
+        for index in range(40):
+            artifact = m.Artifact(
+                workspace_id=ownership.workspace_id,
+                project_id=ownership.project_id,
+                session_id=session_id,
+                kind="audio",
+                role="generation_take",
+                relative_path=f"test/generation-summary/{session_id}/recording-{index}",
+            )
+            db.add(artifact)
+            db.flush()
+            recording_ids.append(artifact.id)
+        run = db.get(m.GenerationRun, run_id)
+        events = []
+        for artifact_id in [None, *recording_ids]:
+            events.append(
+                m.UsageEvent(
+                    workspace_id=ownership.workspace_id,
+                    project_id=ownership.project_id,
+                    session_id=session_id,
+                    job_id=run.job_id,
+                    generation_run_id=run_id,
+                    artifact_id=artifact_id,
+                    stage="tts",
+                    provider_key="test-provider",
+                    model_id="tts-1",
+                    cost_usd=0.01,
+                    input_tokens=10,
+                    cached_input_tokens=0,
+                    output_tokens=0,
+                    raw_usage_json={"commercial": True, "estimated": False},
+                )
+            )
+        db.add_all(events)
+        db.flush()
+        expected = usage_summary(events)
+        actual = sql_usage_summary(db, session_id=session_id, generation_run_id=run_id)
+        assert actual["total_cost_usd"] == pytest.approx(expected["total_cost_usd"])
+        assert actual["stages"][0]["cost_usd"] == pytest.approx(expected["stages"][0]["cost_usd"])
+        assert {
+            key: value for key, value in actual.items() if key not in {"total_cost_usd", "stages"}
+        } == {
+            key: value for key, value in expected.items() if key not in {"total_cost_usd", "stages"}
+        }
+        assert {key: value for key, value in actual["stages"][0].items() if key != "cost_usd"} == {
+            key: value for key, value in expected["stages"][0].items() if key != "cost_usd"
+        }
+        assert (
+            sql_usage_summary(db, session_id=session_id, generation_run_ids=[run_id], by_run=True)[
+                run_id
+            ]
+            == actual
+        )
+        rows = workflow_usage_rows(
+            db,
+            session_id=session_id,
+            artifact_ids={"stage-artifact"},
+            metric_job_ids={run.job_id},
+            generation_run_ids=set(),
+            agent_run_ids=set(),
+            usage_stages=set(),
+        )
+        # Every recording artifact collapses into one NULL-artifact group.
+        assert len(rows) == 1
+        assert rows[0].artifact_id is None
+        assert rows[0].event_count == len(recording_ids) + 1
 
 
 def test_openapi_declares_compact_response():

@@ -352,6 +352,23 @@ def _topology_receipt(receipt: dict[str, Any], view: str) -> dict[str, Any]:
         return receipt
     result: dict[str, Any] = {}
     omitted: list[str] = []
+    if "changed_entries" in receipt:
+        # The current server already sends only the entries that changed.
+        for key, value in receipt.items():
+            if key == "changed_entries" and isinstance(value, dict):
+                result[key] = value
+                result["changed_entry_count"] = receipt.get("changed_entry_count", len(value))
+            elif key == "affected_segment_ids" and isinstance(value, list):
+                result["affected_segment_count"] = len(value)
+                if len(value) <= _SUMMARY_ID_LIST_LIMIT:
+                    result[key] = value
+                else:
+                    omitted.append(key)
+            else:
+                result[key] = value
+        result["view"] = "summary"
+        result["omitted"] = omitted
+        return result
     unchanged = {str(value) for value in receipt.get("unchanged_segment_ids") or []}
     if "unchanged_segment_ids" in receipt:
         omitted.append("unchanged_segment_ids")
@@ -428,6 +445,7 @@ def revise_speech_block_plan(
             }
         ),
         idempotency_key=arguments.idempotency_key,
+        view=arguments.view,
     )
     return ToolOutcome(
         result=_topology_receipt(result, arguments.view),
@@ -593,6 +611,7 @@ def revise_speech_block_plan_batch(
             expected_revision_id=arguments.expected_revision_id,
             operations=operations,
             idempotency_key=arguments.idempotency_key,
+            view=arguments.view,
         )
     except PandratorMcpError as error:
         if error.code != "application_response_timeout":

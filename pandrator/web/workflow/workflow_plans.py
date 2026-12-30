@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import parse_qsl, urlsplit
 
-from sqlalchemy import or_, select
+from sqlalchemy import delete, or_, select
 from sqlalchemy.orm import Session, load_only
 
 from pandrator.logic.dubbing.languages import (
@@ -429,9 +429,18 @@ class WorkflowExecutionPlanService:
                 artifact_filter,
                 Artifact.id.in_(included_ids),
             )
+        # The fingerprint uses six artifact columns, never metadata_json or
+        # whole ORM objects: 5,000 takes must not be hydrated under the writer.
         artifacts = list(
-            db_session.scalars(
-                select(Artifact)
+            db_session.execute(
+                select(
+                    Artifact.id,
+                    Artifact.role,
+                    Artifact.kind,
+                    Artifact.state,
+                    Artifact.content_hash,
+                    Artifact.settings_hash,
+                )
                 .where(
                     Artifact.session_id == session_id,
                     artifact_filter,
@@ -1513,7 +1522,7 @@ class WorkflowExecutionPlanService:
             step["stage"] == "generate_audio" and _step_will_run(step) for step in steps
         ):
             return []
-        from ..generation.generation_review import revision_history
+        from ..generation.generation_review import revision_detail
 
         try:
             with self.database.snapshot_session() as db_session:
@@ -1524,9 +1533,7 @@ class WorkflowExecutionPlanService:
                 )
             if not active_revision_id:
                 return []
-            history = revision_history(
-                self.database, session_id, revision_ids=[active_revision_id], limit=1
-            )
+            item = revision_detail(self.database, session_id, active_revision_id)["revision"]
         except Exception:
             # A plan is a preview; a hint must never stop it.
             logger.warning(
@@ -1535,7 +1542,6 @@ class WorkflowExecutionPlanService:
                 exc_info=True,
             )
             return []
-        item = next(iter(history.get("items") or []), {})
         stored_source = str(item.get("source_artifact_id") or "")
         if (
             chosen_source_artifact_id
@@ -2592,6 +2598,14 @@ class WorkflowExecutionPlanService:
                     left_out_choices=_cleans_source(steps),
                     chosen_takes=keeps_takes,
                 )
+            # One that expired today stays a little, so that a page still open says so.
+            db_session.execute(
+                delete(WorkflowExecutionPlan).where(
+                    WorkflowExecutionPlan.session_id == session_id,
+                    WorkflowExecutionPlan.consumed_at.is_(None),
+                    WorkflowExecutionPlan.expires_at < utcnow() - timedelta(days=1),
+                )
+            )
             db_session.add(
                 WorkflowExecutionPlan(
                     id=plan_id,

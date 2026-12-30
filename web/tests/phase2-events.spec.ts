@@ -341,6 +341,8 @@ test('directions can be read while a recording runs, and a draft outlives a chan
   expect(stored.ok()).toBeTruthy();
   let reads = 0;
   let version = 1;
+  let running = true;
+  let texts = ['First words.', 'Second words.'];
   const plan = { id: 'directions', status: 'draft', settings: {}, total: 2 };
   await page.route(
     `**/api/v1/sessions/${id}/performance-plans**`,
@@ -354,7 +356,7 @@ test('directions can be read while a recording runs, and a draft outlives a chan
           ? {
               ...plan,
               version,
-              items: ['First words.', 'Second words.'].map((text, ordinal) => ({
+              items: texts.map((text, ordinal) => ({
                 id: `block-${ordinal}`,
                 ordinal,
                 text,
@@ -380,7 +382,7 @@ test('directions can be read while a recording runs, and a draft outlives a chan
             status: 'running',
             progress: 0.2
           }
-        ]
+        ].slice(running ? 0 : 1)
       }
     })
   );
@@ -416,12 +418,29 @@ test('directions can be read while a recording runs, and a draft outlives a chan
   await page.waitForTimeout(400);
   expect(reads).toBe(0);
   version = 2;
+  running = false;
   await emit('job.succeeded');
   await expect.poll(() => reads).toBeGreaterThan(0);
   await expect(blocks.getByRole('button').nth(1)).toHaveAttribute(
     'aria-current',
     'true'
   );
+
+  // What somebody is writing stays, whatever changes around it.
+  const direction = panel.getByLabel('Block delivery direction');
+  await direction.fill('Slowly.');
+  version = 3;
+  await emit('job.succeeded');
+  await expect(panel.getByText('Your editor draft is preserved')).toBeVisible();
+  await expect(direction).toHaveValue('Slowly.');
+  version = 4;
+  texts = ['Only words.'];
+  await emit('job.succeeded');
+  await expect(panel.getByText('no longer in this list')).toBeVisible();
+  await expect(direction).toHaveValue('Slowly.');
+  await panel.getByRole('button', { name: 'Discard block changes' }).click();
+  await expect(blocks.getByRole('button')).toHaveCount(1);
+  await expect(blocks.getByRole('button')).toContainText('Only words.');
 });
 
 test('opening a project asks once for the settings its tabs depend on', async ({

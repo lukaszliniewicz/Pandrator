@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 
 from ..access.contracts import AccessDenied
 from ..accounts.models import Workspace
+from ..db.batches import in_batches
 from ..db.model_base import utcnow
 from ..db.models import (
     Artifact,
@@ -56,14 +57,18 @@ _REFERENCE_COLUMNS = (
 )
 
 __all__ = [
+    "SpeechReferenceEntry",
     "StoredProjectSpeechReference",
     "clear_project_speech_reference",
+    "clear_project_speech_references",
     "clone_segment_speech_references",
     "get_project_speech_reference",
     "normalize_speech_reference_binding",
     "list_project_speech_references",
     "normalize_speech_reference_slot",
+    "prove_segment_targets",
     "put_project_speech_reference",
+    "put_project_speech_references",
     "segment_speech_reference_identity",
     "speech_reference_selector",
     "speech_reference_selector_hash",
@@ -388,14 +393,15 @@ def _segment_id(value: object) -> str:
     return normalize_speech_reference_slot("segment:" + value)[len("segment:") :]
 
 
-def _require_segment_headers(
+def _found_segment_headers(
     session: Session, session_id: str, identifiers: Collection[str]
-) -> None:
-    identifiers = sorted({_segment_id(identifier) for identifier in identifiers})
+) -> set[str]:
+    """Find which header IDs belong to this session's plans, without body reads."""
+    ordered = sorted(set(identifiers))
+    found: set[str] = set()
     with session.no_autoflush:
-        for start in range(0, len(identifiers), 500):
-            group = identifiers[start : start + 500]
-            found = set(
+        for group in in_batches(ordered):
+            found.update(
                 session.scalars(
                     select(GenerationSegment.id)
                     .join(
@@ -406,8 +412,36 @@ def _require_segment_headers(
                     .where(GenerationSegment.id.in_(group), GenerationPlan.session_id == session_id)
                 )
             )
-            if found != set(group):
-                raise ValueError("The segment voice selection does not belong to this project.")
+    return found
+
+
+def _require_segment_headers(
+    session: Session, session_id: str, identifiers: Collection[str]
+) -> None:
+    expected = {_segment_id(identifier) for identifier in identifiers}
+    if _found_segment_headers(session, session_id, expected) != expected:
+        raise ValueError("The segment voice selection does not belong to this project.")
+
+
+def prove_segment_targets(
+    session: Session,
+    session_id: str,
+    identifiers: Collection[str],
+    *,
+    authorization_guard: Callable[[Session], None],
+) -> SpeechInputOwner:
+    """Prove one write guard and that all target segments belong to this session.
+
+    One header-only query covers every target, so a foreign segment is refused
+    before any segment text or speech reference is read.
+    """
+    owner = _guarded_owner(session, session_id, authorization_guard)
+    expected = {str(identifier) for identifier in identifiers}
+    if expected:
+        found = _found_segment_headers(session, session_id, expected)
+        if found != expected:
+            raise KeyError(next(iter(expected - found)))
+    return owner
 
 
 def _require_envelope_headers(
@@ -561,6 +595,168 @@ def clone_segment_speech_references(
     return result
 
 
+@dataclass(frozen=True, slots=True)
+class SpeechReferenceEntry:
+    """One normalized saved speech reference and its expected revision."""
+
+    slot_key: str
+    selector: dict[str, Any]
+    selector_hash: str
+    binding: dict[str, str]
+    pin: dict[str, Any] | None
+    expected_revision: int
+
+
+def _current_reference_revisions(
+    session: Session, session_id: str, slots: Collection[str]
+) -> dict[str, int]:
+    result: dict[str, int] = {}
+    with session.no_autoflush:
+        for group in in_batches(sorted(set(slots))):
+            for slot_key, revision in session.execute(
+                select(ProjectSpeechReference.slot_key, ProjectSpeechReference.revision).where(
+                    ProjectSpeechReference.session_id == session_id,
+                    ProjectSpeechReference.slot_key.in_(group),
+                )
+            ).all():
+                result[slot_key] = revision
+    return result
+
+
+def put_project_speech_references(
+    session: Session,
+    owner: SpeechInputOwner,
+    entries: Collection[SpeechReferenceEntry],
+) -> dict[str, StoredProjectSpeechReference]:
+    """Put several normalized saved choices, checking every expected revision."""
+    session_id = owner.session_id
+    assert session_id is not None
+    current = _current_reference_revisions(
+        session, session_id, [entry.slot_key for entry in entries]
+    )
+    pins_checked: set[str] = set()
+    for entry in entries:
+        expected = _expected_revision(entry.expected_revision)
+        revision = current.get(entry.slot_key, 0)
+        if revision != expected:
+            raise RevisionConflict("The saved speech reference changed in another client.")
+        if entry.pin is not None and canonical_json(entry.pin) not in pins_checked:
+            check_speech_input(session, entry.pin, owner=owner)
+            pins_checked.add(canonical_json(entry.pin))
+    now = utcnow()
+    groups: dict[tuple[Any, ...], list[SpeechReferenceEntry]] = {}
+    for entry in entries:
+        key = (
+            canonical_json(entry.selector),
+            entry.selector_hash,
+            canonical_json(entry.binding),
+            canonical_json(entry.pin),
+            entry.expected_revision,
+        )
+        groups.setdefault(key, []).append(entry)
+    result: dict[str, StoredProjectSpeechReference] = {}
+    with session.no_autoflush:
+        for entries_in_group in groups.values():
+            first = entries_in_group[0]
+            pin = first.pin
+            artifact_id = pin["artifact_id"] if pin is not None else None
+            content_hash = pin["content_hash"] if pin is not None else None
+            revision = first.expected_revision
+            slots = sorted(entry.slot_key for entry in entries_in_group)
+            stored_revision = 1
+            if revision == 0:
+                rows = [
+                    {
+                        "session_id": session_id,
+                        "slot_key": entry.slot_key,
+                        "selector_json": copy.deepcopy(first.selector),
+                        "selector_hash": first.selector_hash,
+                        "binding_json": copy.deepcopy(first.binding),
+                        "input_artifact_id": artifact_id,
+                        "input_content_hash": content_hash,
+                        "revision": 1,
+                        "created_at": now,
+                        "updated_at": now,
+                    }
+                    for entry in entries_in_group
+                ]
+                try:
+                    session.execute(insert(cast(Table, ProjectSpeechReference.__table__)), rows)
+                except IntegrityError as error:
+                    raise RevisionConflict(
+                        "The saved speech reference changed in another client."
+                    ) from error
+            else:
+                statement = (
+                    update(ProjectSpeechReference)
+                    .where(
+                        ProjectSpeechReference.session_id == session_id,
+                        ProjectSpeechReference.slot_key.in_(slots),
+                        ProjectSpeechReference.revision == revision,
+                    )
+                    .values(
+                        selector_json=copy.deepcopy(first.selector),
+                        selector_hash=first.selector_hash,
+                        binding_json=copy.deepcopy(first.binding),
+                        input_artifact_id=artifact_id,
+                        input_content_hash=content_hash,
+                        revision=revision + 1,
+                        updated_at=now,
+                    )
+                    .execution_options(synchronize_session=False)
+                )
+                if cast(CursorResult[Any], session.execute(statement)).rowcount != len(
+                    entries_in_group
+                ):
+                    raise RevisionConflict("The saved speech reference changed in another client.")
+                stored_revision = revision + 1
+            for entry in entries_in_group:
+                result[entry.slot_key] = _stored_from_values(
+                    owner,
+                    entry.slot_key,
+                    first.selector,
+                    first.selector_hash,
+                    first.binding,
+                    pin,
+                    stored_revision,
+                )
+    return result
+
+
+def clear_project_speech_references(
+    session: Session,
+    owner: SpeechInputOwner,
+    expected_by_slot: Mapping[str, int],
+) -> set[str]:
+    """Clear several saved choices, checking every expected revision."""
+    session_id = owner.session_id
+    assert session_id is not None
+    slots = [normalize_speech_reference_slot(slot) for slot in expected_by_slot]
+    current = _current_reference_revisions(session, session_id, slots)
+    to_delete: dict[int, list[str]] = {}
+    for slot, raw_expected in zip(slots, expected_by_slot.values(), strict=True):
+        expected = _expected_revision(raw_expected)
+        revision = current.get(slot, 0)
+        if revision != expected:
+            raise RevisionConflict("The saved speech reference changed in another client.")
+        if revision:
+            to_delete.setdefault(revision, []).append(slot)
+    with session.no_autoflush:
+        for revision, group in to_delete.items():
+            statement = (
+                delete(ProjectSpeechReference)
+                .where(
+                    ProjectSpeechReference.session_id == session_id,
+                    ProjectSpeechReference.slot_key.in_(group),
+                    ProjectSpeechReference.revision == revision,
+                )
+                .execution_options(synchronize_session=False)
+            )
+            if cast(CursorResult[Any], session.execute(statement)).rowcount != len(group):
+                raise RevisionConflict("The saved speech reference changed in another client.")
+    return {slot for group in to_delete.values() for slot in group}
+
+
 def put_project_speech_reference(
     session: Session,
     session_id: str,
@@ -574,86 +770,16 @@ def put_project_speech_reference(
 ) -> StoredProjectSpeechReference:
     owner = _guarded_owner(session, session_id, authorization_guard)
     normalized_slot = normalize_speech_reference_slot(slot_key)
-    expected = _expected_revision(expected_revision)
     normalized_selector = speech_reference_selector(selector)
-    selector_hash = _selector_hash(normalized_selector)
-    normalized_binding = normalize_speech_reference_binding(binding)
-    normalized_pin = validate_speech_input_pin(pin)
-
-    with session.no_autoflush:
-        current_revision = session.scalar(
-            select(ProjectSpeechReference.revision).where(
-                ProjectSpeechReference.session_id == session_id,
-                ProjectSpeechReference.slot_key == normalized_slot,
-            )
-        )
-    if current_revision is None:
-        if expected != 0:
-            raise RevisionConflict("The saved speech reference changed in another client.")
-    elif expected == 0 or current_revision != expected:
-        raise RevisionConflict("The saved speech reference changed in another client.")
-
-    if normalized_pin is not None:
-        check_speech_input(session, normalized_pin, owner=owner)
-
-    artifact_id = normalized_pin["artifact_id"] if normalized_pin is not None else None
-    content_hash = normalized_pin["content_hash"] if normalized_pin is not None else None
-    if current_revision is None:
-        now = utcnow()
-        row = ProjectSpeechReference(
-            session_id=session_id,
-            slot_key=normalized_slot,
-            selector_json=copy.deepcopy(normalized_selector),
-            selector_hash=selector_hash,
-            binding_json=copy.deepcopy(normalized_binding),
-            input_artifact_id=artifact_id,
-            input_content_hash=content_hash,
-            revision=1,
-            created_at=now,
-            updated_at=now,
-        )
-        session.add(row)
-        session.flush()
-        return _stored_from_values(
-            owner,
-            normalized_slot,
-            normalized_selector,
-            selector_hash,
-            normalized_binding,
-            normalized_pin,
-            1,
-        )
-
-    statement = (
-        update(ProjectSpeechReference)
-        .where(
-            ProjectSpeechReference.session_id == session_id,
-            ProjectSpeechReference.slot_key == normalized_slot,
-            ProjectSpeechReference.revision == expected,
-        )
-        .values(
-            selector_json=copy.deepcopy(normalized_selector),
-            selector_hash=selector_hash,
-            binding_json=copy.deepcopy(normalized_binding),
-            input_artifact_id=artifact_id,
-            input_content_hash=content_hash,
-            revision=expected + 1,
-            updated_at=utcnow(),
-        )
-        .execution_options(synchronize_session=False)
+    entry = SpeechReferenceEntry(
+        slot_key=normalized_slot,
+        selector=normalized_selector,
+        selector_hash=_selector_hash(normalized_selector),
+        binding=normalize_speech_reference_binding(binding),
+        pin=validate_speech_input_pin(pin),
+        expected_revision=_expected_revision(expected_revision),
     )
-    with session.no_autoflush:
-        result = cast(CursorResult[Any], session.execute(statement))
-        if result.rowcount != 1:
-            raise RevisionConflict("The saved speech reference changed in another client.")
-        updated = (
-            session.execute(_reference_statement(session_id, normalized_slot))
-            .mappings()
-            .one_or_none()
-        )
-    if updated is None:
-        raise RevisionConflict("The saved speech reference changed in another client.")
-    return _stored_reference(updated, owner)
+    return put_project_speech_references(session, owner, [entry])[normalized_slot]
 
 
 def clear_project_speech_reference(
@@ -664,33 +790,8 @@ def clear_project_speech_reference(
     expected_revision: int,
     authorization_guard: Callable[[Session], None],
 ) -> bool:
-    _guarded_owner(session, session_id, authorization_guard)
+    owner = _guarded_owner(session, session_id, authorization_guard)
     normalized_slot = normalize_speech_reference_slot(slot_key)
-    expected = _expected_revision(expected_revision)
-    with session.no_autoflush:
-        current_revision = session.scalar(
-            select(ProjectSpeechReference.revision).where(
-                ProjectSpeechReference.session_id == session_id,
-                ProjectSpeechReference.slot_key == normalized_slot,
-            )
-        )
-    if current_revision is None:
-        if expected == 0:
-            return False
-        raise RevisionConflict("The saved speech reference changed in another client.")
-    if current_revision != expected:
-        raise RevisionConflict("The saved speech reference changed in another client.")
-    statement = (
-        delete(ProjectSpeechReference)
-        .where(
-            ProjectSpeechReference.session_id == session_id,
-            ProjectSpeechReference.slot_key == normalized_slot,
-            ProjectSpeechReference.revision == expected,
-        )
-        .execution_options(synchronize_session=False)
+    return normalized_slot in clear_project_speech_references(
+        session, owner, {normalized_slot: expected_revision}
     )
-    with session.no_autoflush:
-        result = cast(CursorResult[Any], session.execute(statement))
-    if result.rowcount != 1:
-        raise RevisionConflict("The saved speech reference changed in another client.")
-    return True

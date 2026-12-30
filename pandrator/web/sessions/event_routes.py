@@ -87,11 +87,14 @@ def register_event_routes(app: DomainBlueprints, context: RouteContext) -> None:
         with database.snapshot_session() as db_session:
             access = context.guards.access_context()
             bounds = work.event_bounds_in_session(db_session)
-            items = work.diagnostic_list_in_session(db_session, access, 40)
+            items = work.diagnostic_list_in_session(
+                db_session, access, 40, include_details=view != "compact"
+            )
             waiting_for_jobs = work.waiting_for_jobs_in_session(
                 db_session, context.guards.access_context(), items
             )
             projects = job_projects(database, items, db_session=db_session)
+            run_ids = work.run_ids_in_session(db_session, items)
             session_items = [
                 session_payload(item) for item in list_session_records(db_session, access)
             ]
@@ -112,6 +115,7 @@ def register_event_routes(app: DomainBlueprints, context: RouteContext) -> None:
                     include_details=view != "compact",
                     waiting_for_job=waiting_for_jobs.get(item.id),
                     project=projects.get(item.id),
+                    generation_run_id=run_ids.get(item.id),
                 )
                 for item in items
             ]

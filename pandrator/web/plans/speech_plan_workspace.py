@@ -467,7 +467,6 @@ def speech_plan_status(services, session_id: str, *, summary: bool = False) -> d
         services.database,
         session_id,
         limit=100,
-        include_audio_reuse=not summary,
         include_undo_eligibility=not summary,
     )
     # An all-rejected batch is an operation, not an additional selectable plan.

@@ -3,6 +3,9 @@
 from contextvars import ContextVar
 from typing import TypedDict
 
+# Jobs that make the recordings of one run, which their payload names.
+RUN_JOB_KINDS = frozenset({"generation.run", "generation.repair-existing"})
+
 
 class JobLease(TypedDict):
     job_id: str

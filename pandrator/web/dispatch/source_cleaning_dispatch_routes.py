@@ -261,6 +261,7 @@ def register_source_cleaning_dispatch_routes(
             return key_error
         assert key is not None
         try:
+            ahead = dispatch.prepare_claim(run_id)
             with database.immediate_session() as db_session:
                 try:
                     services.idempotency.validate_key(key)
@@ -270,6 +271,7 @@ def register_source_cleaning_dispatch_routes(
                     db_session,
                     run_id=run_id,
                     claim_key=key,
+                    ahead=ahead,
                     **payload.model_dump(),
                 )
             return jsonify(result)
@@ -387,6 +389,7 @@ def register_source_cleaning_dispatch_routes(
         assert key is not None
         body = payload.model_dump(mode="json")
         try:
+            ahead = dispatch.prepare_submission(batch_id, **body)
             with database.immediate_session() as db_session:
                 require_source_dispatch_access(db_session, "batch", batch_id, ProjectAction.RUN)
                 try:
@@ -443,6 +446,7 @@ def register_source_cleaning_dispatch_routes(
                         db_session,
                         batch_id=batch_id,
                         submission_key=key,
+                        ahead=ahead,
                         **body,
                     )
                 except DispatchError as error:
@@ -484,6 +488,7 @@ def register_source_cleaning_dispatch_routes(
         assert key is not None
         body = payload.model_dump(mode="json")
         try:
+            ahead = dispatch.prepare_inspection(batch_id, **body)
             with database.immediate_session() as db_session:
                 require_source_dispatch_access(db_session, "batch", batch_id, ProjectAction.RUN)
                 try:
@@ -506,6 +511,7 @@ def register_source_cleaning_dispatch_routes(
                 result = dispatch.inspect_in_session(
                     db_session,
                     batch_id=batch_id,
+                    ahead=ahead,
                     **body,
                 )
                 services.idempotency.complete(

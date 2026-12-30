@@ -265,8 +265,9 @@ def test_worker_stops_after_resource_authority_is_lost(tmp_path):
         queue = JobQueue(database)
         job = queue.enqueue("noop", resource_keys=["synthetic:required"])
 
-        def handler(_payload, progress, cancel_event):
-            progress(0.1, "check resources")
+        def handler(_payload, _progress, cancel_event):
+            # Lease renewal belongs to the monitor, not to a progress report.
+            worker.heartbeat.renew()
             assert cancel_event.is_set()
             return {"must_not_succeed": True}
 

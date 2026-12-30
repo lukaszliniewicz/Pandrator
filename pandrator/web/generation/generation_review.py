@@ -16,7 +16,7 @@ from ..access.contracts import ProjectAction
 from ..access.current_session_policy import require_current_session_access
 from ..access.generation_resource_policy import require_generation_content_write
 from ..cast import plan_blocks
-from ..db.frozen_scope import frozen_block_scope, settings_beyond_scope
+from ..db.model_base import as_utc
 from ..db.models import (
     Artifact,
     AudioTake,
@@ -82,10 +82,11 @@ class GenerationProjectionError(ValueError):
 
 
 def parse_summary_flag(raw: str | None) -> bool:
-    """Strict opt-in summary parsing for history/status query strings.
+    """Strict parsing of the legacy summary flag on history/status queries.
 
-    Absent means legacy full. Malformed values raise ValueError so routes
-    answer 422 instead of silently guessing full or summary.
+    Lists are always short, so the flag no longer changes the audio-reuse
+    counts; it still controls undo-guard checks and malformed values raise
+    ValueError so routes answer 422 instead of silently guessing.
     """
     if raw is None:
         return False
@@ -144,6 +145,52 @@ def project_segments(
     return {**payload, "items": rows, "view": view, "fields": selected}
 
 
+def _reuse_fields(values: Mapping[str, int], *, checked: bool, reuse_basis: str) -> dict[str, Any]:
+    """Name the buckets of a reuse tally, or nulls when reuse was not inspected."""
+
+    if not checked:
+        return {
+            "reusable_segment_count": None,
+            "stale_segment_count": None,
+            "settings_changed_segment_count": None,
+            "generation_settings_changed_segment_count": None,
+            "voice_reference_changed_segment_count": None,
+            "performance_changed_segment_count": None,
+            "pronunciation_changed_segment_count": None,
+            "not_generated_segment_count": None,
+            "identity_unknown_segment_count": None,
+            "audio_settings_stale_segment_count": None,
+            "audio_identity_unknown_segment_count": None,
+            "audio_reuse_checked": False,
+            "reuse_basis": reuse_basis,
+        }
+    settings_changed = (
+        values["generation_settings_changed"]
+        + values["voice_reference_changed"]
+        + values["performance_changed"]
+        + values["pronunciation_changed"]
+    )
+    return {
+        "reusable_segment_count": values["reusable"],
+        # Not reusable for any reason. It counts no block twice and never
+        # counts a block that was never generated as changed.
+        "stale_segment_count": values["active"] - values["reusable"],
+        "settings_changed_segment_count": settings_changed,
+        "generation_settings_changed_segment_count": values["generation_settings_changed"],
+        "voice_reference_changed_segment_count": values["voice_reference_changed"],
+        "performance_changed_segment_count": values["performance_changed"],
+        "pronunciation_changed_segment_count": values["pronunciation_changed"],
+        "not_generated_segment_count": values["not_generated"],
+        "identity_unknown_segment_count": values["identity_unknown"],
+        # Alias of settings_changed_segment_count, kept for clients that still
+        # read the older, ambiguous name.
+        "audio_settings_stale_segment_count": settings_changed,
+        "audio_identity_unknown_segment_count": values["identity_unknown"],
+        "audio_reuse_checked": True,
+        "reuse_basis": reuse_basis,
+    }
+
+
 def _reuse_counts() -> dict[str, int]:
     """One revision's reuse tally, one bucket per block."""
     return {
@@ -180,29 +227,16 @@ def revision_history(
     limit: int = 50,
     before_revision_number: int | None = None,
     revision_ids: list[str] | None = None,
-    include_audio_reuse: bool = True,
     generation_run_id: str | None = None,
 ) -> dict[str, Any]:
-    """List speech-plan revisions with their reuse tally.
+    """List speech-plan revisions without inspecting audio reuse.
 
-    Pass ``generation_run_id`` to count against the snapshot that run froze, the
-    same basis its segment rows use; otherwise the session's current settings are
-    the basis. ``reuse_basis`` says which one was used.
-
-    ``stale_segment_count`` means "not reusable for any reason": it counts every
-    active block that is not reusable, and the four buckets beside it
-    (settings changed, not generated, identity unknown, and reusable) add up to
-    the active block count. A block that was never generated is *not* a settings
-    change; a corrected pronunciation is counted as one.
+    Lists are always short, so a book with many revisions or takes does not pay
+    for per-block identities. Reuse counts are null here and computed on demand
+    by ``revision_detail`` for one revision. Pass ``generation_run_id`` to name
+    the basis in ``reuse_basis``; the counts themselves stay null.
     """
-    from ..settings.workspace_settings import WorkspaceSettingsService
-
     limit = max(1, min(int(limit), 100))
-    snapshot: dict[str, Any] = {}
-    if include_audio_reuse:
-        from ..plans.generation_audio_identity import AudioIdentityContext, take_reuse_reason
-
-        snapshot, _ = WorkspaceSettingsService(database).resolve(session_id)
     with database.session() as session:
         require_current_session_access(session, session_id, ProjectAction.READ)
         if session.get(SessionRecord, session_id) is None:
@@ -214,7 +248,7 @@ def revision_history(
                 raise KeyError(generation_run_id)
         from ..plans.generation_audio_identity import reuse_identity_basis
 
-        _identity_snapshot, reuse_basis = reuse_identity_basis(selected_run, snapshot)
+        _, reuse_basis = reuse_identity_basis(selected_run, {})
         plan = session.scalar(select(GenerationPlan).where(GenerationPlan.session_id == session_id))
         if plan is None:
             return {
@@ -247,127 +281,9 @@ def revision_history(
                 values = counts.setdefault(revision_id, _reuse_counts())
                 values["total"] += total
                 values["active"] += active
-            if include_audio_reuse:
-                from ..plans.generation_audio_identity import (
-                    AudioIdentityContext,
-                    frozen_by_run,
-                    take_reuse_reason,
-                )
-                from ..plans.pronunciation_marks import PronunciationMarks
-
-                audio_identity = AudioIdentityContext(session, _identity_snapshot)
-                pronunciations: dict[tuple[str, bool], PronunciationMarks] = {}
-                # A run speaks for the blocks it froze; the rest are counted
-                # under the run's settings with the cast and the speaker plan
-                # as they are now, as the block list judges them.
-                run_scope = (
-                    frozen_block_scope(_identity_snapshot) if selected_run is not None else None
-                )
-                current_identity = None
-                # Drive from the visible revision IDs: the three-table join lets
-                # SQLite lead with audio_takes via its status index and scan takes
-                # cross-session before filtering to these revisions. Segment-first
-                # IN queries stay on the plan_revision index and the take/artifact
-                # primary keys however the planner orders them, with no schema
-                # change. The iterated row set is identical to the inner join.
-                # Identity inspection reads only speech-affecting columns; the
-                # large provenance/speech-plan payloads stay deferred. Keep this
-                # column set in sync with AudioIdentityContext.for_segment and
-                # take_reuse_reason, or deferred access will regress into N+1.
-                segments = list(
-                    session.scalars(
-                        select(GenerationSegment)
-                        .options(
-                            load_only(
-                                GenerationSegment.id,
-                                GenerationSegment.plan_revision_id,
-                                GenerationSegment.status,
-                                GenerationSegment.language,
-                                GenerationSegment.voice,
-                                GenerationSegment.voice_id,
-                                GenerationSegment.text,
-                                GenerationSegment.optimized_text,
-                                GenerationSegment.optimization_status,
-                                GenerationSegment.optimization_source_hash,
-                            ),
-                        )
-                        .where(
-                            GenerationSegment.plan_revision_id.in_(ids),
-                            GenerationSegment.removed.is_(False),
-                        )
-                    ).all()
-                )
-                segment_ids = [segment.id for segment in segments]
-                takes: list[AudioTake] = []
-                for offset in range(0, len(segment_ids), 500):
-                    takes.extend(
-                        session.scalars(
-                            select(AudioTake).where(
-                                AudioTake.generation_segment_id.in_(
-                                    segment_ids[offset : offset + 500]
-                                ),
-                                AudioTake.is_active.is_(True),
-                            )
-                        ).all()
-                    )
-                artifact_ids = list({take.artifact_id for take in takes if take.artifact_id})
-                artifacts_by_id: dict[str, Artifact] = {}
-                for offset in range(0, len(artifact_ids), 500):
-                    for artifact in session.scalars(
-                        select(Artifact).where(
-                            Artifact.id.in_(artifact_ids[offset : offset + 500]),
-                            Artifact.state != "deleted",
-                        )
-                    ).all():
-                        artifacts_by_id[artifact.id] = artifact
-                active_take_by_segment = {take.generation_segment_id: take for take in takes}
-                for segment in segments:
-                    take = active_take_by_segment.get(segment.id)
-                    artifact = (
-                        artifacts_by_id.get(take.artifact_id)
-                        if take is not None and take.artifact_id
-                        else None
-                    )
-                    # The identity is only needed where it can change the answer;
-                    # an unfinished block is "not generated" whatever its settings.
-                    complete = (
-                        segment.status == "completed"
-                        and take is not None
-                        and take.status == "completed"
-                        and artifact is not None
-                    )
-                    # A block the run did not freeze is judged as a new start would
-                    # find it, pronunciations included.
-                    inside = frozen_by_run(_identity_snapshot, run_scope, segment)
-                    if not complete:
-                        expected: dict[str, Any] = {}
-                    elif inside:
-                        expected = audio_identity.for_segment(segment)
-                    else:
-                        if current_identity is None:
-                            current_identity = AudioIdentityContext(
-                                session, settings_beyond_scope(_identity_snapshot)
-                            )
-                        expected = current_identity.for_segment(segment)
-                    marks_key = (segment.plan_revision_id, inside)
-                    if complete and marks_key not in pronunciations:
-                        pronunciations[marks_key] = PronunciationMarks(
-                            session,
-                            segment.plan_revision_id,
-                            _identity_snapshot
-                            if inside
-                            else settings_beyond_scope(_identity_snapshot),
-                        )
-                    reason = take_reuse_reason(
-                        segment,
-                        take,
-                        artifact,
-                        expected,
-                        pronunciations.get(marks_key),
-                    )
-                    values = counts[segment.plan_revision_id]
-                    bucket = _REUSE_BUCKET_BY_REASON.get(reason, "identity_unknown")
-                    values[bucket] = values.get(bucket, 0) + 1
+        # Lists leave reuse unchecked. Emit nulls (never 0) so callers cannot
+        # mistake unchecked audio for fully stale; revision_detail computes it.
+        reuse_fields = _reuse_fields({}, checked=False, reuse_basis=reuse_basis)
         items = []
         for revision in revisions:
             operation = dict(revision.operation_json or {})
@@ -393,52 +309,6 @@ def revision_history(
                 summary += f" (batch {batch.get('index')}/{batch.get('count')})"
             values = counts.get(revision.id, _reuse_counts())
             not_carried = not_carried_counts(operation)
-            if include_audio_reuse:
-                settings_changed = (
-                    values["generation_settings_changed"]
-                    + values["voice_reference_changed"]
-                    + values["performance_changed"]
-                    + values["pronunciation_changed"]
-                )
-                reuse_fields: dict[str, Any] = {
-                    "reusable_segment_count": values["reusable"],
-                    # Not reusable for any reason. It counts no block twice and
-                    # never counts a block that was never generated as changed.
-                    "stale_segment_count": values["active"] - values["reusable"],
-                    "settings_changed_segment_count": settings_changed,
-                    "generation_settings_changed_segment_count": values[
-                        "generation_settings_changed"
-                    ],
-                    "voice_reference_changed_segment_count": values["voice_reference_changed"],
-                    "performance_changed_segment_count": values["performance_changed"],
-                    "pronunciation_changed_segment_count": values["pronunciation_changed"],
-                    "not_generated_segment_count": values["not_generated"],
-                    "identity_unknown_segment_count": values["identity_unknown"],
-                    # Alias of settings_changed_segment_count, kept for clients
-                    # that still read the older, ambiguous name.
-                    "audio_settings_stale_segment_count": settings_changed,
-                    "audio_identity_unknown_segment_count": values["identity_unknown"],
-                    "audio_reuse_checked": True,
-                    "reuse_basis": reuse_basis,
-                }
-            else:
-                # Summary mode: reuse was not inspected. Emit nulls (never 0)
-                # so callers cannot mistake unchecked audio for fully stale.
-                reuse_fields = {
-                    "reusable_segment_count": None,
-                    "stale_segment_count": None,
-                    "settings_changed_segment_count": None,
-                    "generation_settings_changed_segment_count": None,
-                    "voice_reference_changed_segment_count": None,
-                    "performance_changed_segment_count": None,
-                    "pronunciation_changed_segment_count": None,
-                    "not_generated_segment_count": None,
-                    "identity_unknown_segment_count": None,
-                    "audio_settings_stale_segment_count": None,
-                    "audio_identity_unknown_segment_count": None,
-                    "audio_reuse_checked": False,
-                    "reuse_basis": reuse_basis,
-                }
             items.append(
                 {
                     "id": revision.id,
@@ -465,7 +335,7 @@ def revision_history(
                     "active_segment_count": values["active"],
                     **reuse_fields,
                     **({"not_carried": not_carried} if not_carried else {}),
-                    "created_at": revision.created_at.isoformat(),
+                    "created_at": as_utc(revision.created_at).isoformat(),
                     "speech_block_settings": {
                         key: value
                         for key, value in (revision.settings_json or {}).items()
@@ -487,21 +357,121 @@ def revision_history(
             "next_before_revision_number": revisions[-1].revision_number
             if revisions and has_more
             else None,
-            "audio_reuse_checked": include_audio_reuse,
+            "audio_reuse_checked": False,
             "reuse_basis": reuse_basis,
         }
+
+
+def _count_revision_audio_reuse(database, session_id: str, revision_id: str) -> dict[str, int]:
+    """Count the reuse buckets of one revision, computing its audio identity."""
+
+    from ..plans.generation_audio_identity import (
+        AudioIdentityContext,
+        reuse_identity_basis,
+        take_reuse_reason,
+    )
+    from ..plans.pronunciation_marks import PronunciationMarks
+    from ..settings.workspace_settings import WorkspaceSettingsService
+
+    snapshot, _ = WorkspaceSettingsService(database).resolve(session_id)
+    with database.session() as session:
+        require_current_session_access(session, session_id, ProjectAction.READ)
+        identity_snapshot, _reuse_basis = reuse_identity_basis(None, snapshot)
+        audio_identity = AudioIdentityContext(session, identity_snapshot)
+        pronunciations: PronunciationMarks | None = None
+        values = _reuse_counts()
+        values["total"], values["active"] = plan_blocks.revision_block_counts(
+            session, [revision_id]
+        ).get(revision_id, (0, 0))
+        # Identity inspection reads only speech-affecting columns; the large
+        # provenance/speech-plan payloads stay deferred. Keep this column set in
+        # sync with AudioIdentityContext.for_segment and take_reuse_reason, or
+        # deferred access will regress into N+1.
+        segments = list(
+            session.scalars(
+                select(GenerationSegment)
+                .options(
+                    load_only(
+                        GenerationSegment.id,
+                        GenerationSegment.plan_revision_id,
+                        GenerationSegment.status,
+                        GenerationSegment.language,
+                        GenerationSegment.voice,
+                        GenerationSegment.voice_id,
+                        GenerationSegment.text,
+                        GenerationSegment.optimized_text,
+                        GenerationSegment.optimization_status,
+                        GenerationSegment.optimization_source_hash,
+                    ),
+                )
+                .where(
+                    GenerationSegment.plan_revision_id == revision_id,
+                    GenerationSegment.removed.is_(False),
+                )
+            ).all()
+        )
+        segment_ids = [segment.id for segment in segments]
+        takes: list[AudioTake] = []
+        for offset in range(0, len(segment_ids), 500):
+            takes.extend(
+                session.scalars(
+                    select(AudioTake).where(
+                        AudioTake.generation_segment_id.in_(segment_ids[offset : offset + 500]),
+                        AudioTake.is_active.is_(True),
+                    )
+                ).all()
+            )
+        artifact_ids = list({take.artifact_id for take in takes if take.artifact_id})
+        artifacts_by_id: dict[str, Artifact] = {}
+        for offset in range(0, len(artifact_ids), 500):
+            for artifact in session.scalars(
+                select(Artifact).where(
+                    Artifact.id.in_(artifact_ids[offset : offset + 500]),
+                    Artifact.state != "deleted",
+                )
+            ).all():
+                artifacts_by_id[artifact.id] = artifact
+        active_take_by_segment = {take.generation_segment_id: take for take in takes}
+        for segment in segments:
+            take = active_take_by_segment.get(segment.id)
+            artifact = (
+                artifacts_by_id.get(take.artifact_id)
+                if take is not None and take.artifact_id
+                else None
+            )
+            complete = (
+                segment.status == "completed"
+                and take is not None
+                and take.status == "completed"
+                and artifact is not None
+            )
+            expected = audio_identity.for_segment(segment) if complete else {}
+            if complete and pronunciations is None:
+                pronunciations = PronunciationMarks(session, revision_id, identity_snapshot)
+            reason = take_reuse_reason(
+                segment,
+                take,
+                artifact,
+                expected,
+                pronunciations,
+            )
+            bucket = _REUSE_BUCKET_BY_REASON.get(reason, "identity_unknown")
+            values[bucket] = values.get(bucket, 0) + 1
+    return values
 
 
 def revision_detail(database, session_id: str, revision_id: str) -> dict[str, Any]:
     """Always-full single-revision inspection for on-demand detail views.
 
-    List endpoints may run in summary mode; this is the authoritative per-
+    List endpoints never inspect audio identity; this is the authoritative per-
     revision read (audio reuse fully computed). Raises KeyError when the
     revision does not belong to this session's plan.
     """
     result = revision_history(database, session_id, revision_ids=[revision_id])
     for item in result["items"]:
         if item["id"] == revision_id:
+            counts = _count_revision_audio_reuse(database, session_id, revision_id)
+            item.update(_reuse_fields(counts, checked=True, reuse_basis=result["reuse_basis"]))
             return {"revision": item, "active_revision_id": result["active_revision_id"]}
     raise KeyError(revision_id)
 

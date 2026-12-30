@@ -29,6 +29,7 @@ from pandrator.logic.dubbing.srt_utils import compose_srt
 from ..accounts.execution_actor import current_execution_actor
 from ..artifacts.document_roles import document_stage_for_artifact_role
 from ..db.json_values import copy_json
+from ..db.model_base import new_ordered_id
 from ..db.models import (
     Artifact,
     ArtifactEdge,
@@ -589,8 +590,19 @@ def materialize_speech_source(
             .order_by(Segment.ordinal)
         )
     )
+    display_bounds = [
+        (value.start_ms, value.end_ms)
+        if value.start_ms is not None and value.end_ms is not None
+        else (0, 0)
+        for value in display_rows
+    ]
+    query_bounds = [(row["start_ms"], row["end_ms"]) for row in rows]
+    matches = overlap_indexes(display_bounds, query_bounds)
+    segments: list[Segment] = []
+    lineages: list[SegmentLineage] = []
     for index, row in enumerate(rows):
         item = Segment(
+            id=new_ordered_id(),
             revision_id=revision.id,
             ordinal=index,
             node_kind=PASSAGE_NODE_KIND,
@@ -600,23 +612,19 @@ def materialize_speech_source(
             speaker=str(row.get("speaker") or "") or None,
             metadata_json={"logical_passage": copy_json(row)},
         )
-        session.add(item)
-        session.flush()
-        for sequence, display in enumerate(
-            value
-            for value in display_rows
-            if value.start_ms is not None
-            and value.end_ms is not None
-            and min(row["end_ms"], value.end_ms) > max(row["start_ms"], value.start_ms)
-        ):
-            session.add(
+        segments.append(item)
+        for sequence, display_index in enumerate(matches[index]):
+            lineages.append(
                 SegmentLineage(
-                    parent_segment_id=display.id,
+                    parent_segment_id=display_rows[display_index].id,
                     child_segment_id=item.id,
                     relation="temporal_overlap",
                     sequence=sequence,
                 )
             )
+    session.add_all(segments)
+    session.add_all(lineages)
+    session.flush()
     packet["speech_source_revision_id"] = revision.id
     metadata["logical_passages"] = packet
     artifact.metadata_json = metadata
@@ -925,8 +933,10 @@ def rebuild_source_passages_branch(
     session.add(branch_revision)
     session.flush()
     old_to_new_segment: dict[str, str] = {}
+    copied_segments: list[Segment] = []
     for item in segments:
         copied = Segment(
+            id=new_ordered_id(),
             revision_id=branch_revision.id,
             ordinal=item.ordinal,
             node_kind=item.node_kind,
@@ -939,11 +949,12 @@ def rebuild_source_passages_branch(
                 "passage_branch_of_revision_id": revision.id,
             },
         )
-        session.add(copied)
-        session.flush()
+        copied_segments.append(copied)
         old_to_new_segment[item.id] = copied.id
+    session.add_all(copied_segments)
     referenced_word_ids = {word_id for row in rows for word_id in row.get("source_word_ids", [])}
     old_to_new_word: dict[str, str] = {}
+    copied_words: list[TimedWord] = []
     if referenced_word_ids:
         for word in session.scalars(
             select(TimedWord).where(
@@ -952,6 +963,7 @@ def rebuild_source_passages_branch(
             )
         ).all():
             copied_word = TimedWord(
+                id=new_ordered_id(),
                 revision_id=branch_revision.id,
                 segment_id=old_to_new_segment.get(word.segment_id or ""),
                 ordinal=word.ordinal,
@@ -965,10 +977,9 @@ def rebuild_source_passages_branch(
                     "passage_branch_of_revision_id": revision.id,
                 },
             )
-            session.add(copied_word)
-            session.flush()
+            copied_words.append(copied_word)
             old_to_new_word[word.id] = copied_word.id
-        session.flush()
+        session.add_all(copied_words)
     # Remap branch rows onto the new segment/word identities so the pinned
     # ledger references evidence that actually exists in the branch revision.
     # Original identities are preserved explicitly in branch_ancestry.

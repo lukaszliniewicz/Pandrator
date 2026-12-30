@@ -5918,7 +5918,7 @@ export interface components {
             api_version?: string;
             /**
              * Application Version
-             * @default 0.22.4
+             * @default 0.23.0
              */
             application_version?: string;
             /** Canonical Origin */
@@ -14794,7 +14794,7 @@ export interface operations {
                 /** @description The scopes asked for, with spaces between them. */
                 scope: string;
                 /** @description Given back unchanged with the answer. */
-                state?: string;
+                state: string;
                 code_challenge: string;
                 code_challenge_method: "S256";
                 expires_in_days?: number;
@@ -20991,7 +20991,7 @@ export interface operations {
             query?: {
                 limit?: number;
                 before_revision_number?: number;
-                /** @description When true, skip audio-reuse inspection: reuse counts are null with audio_reuse_checked=false. Default full preserves the legacy payload. */
+                /** @description Accepted for older clients and ignored: the list is always short, with null reuse counts and audio_reuse_checked=false; use the single-revision detail for reuse counts. */
                 summary?: boolean;
                 /** @description Count reuse against this run's frozen settings snapshot, the same basis its segment rows use. Without it the session's current settings are the basis; reuse_basis names the one used. */
                 generation_run_id?: string;
@@ -21135,7 +21135,10 @@ export interface operations {
     };
     reviseGenerationPlanTopology: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description When full, return the whole lineage and segment ID maps; default returns changed entries only. */
+                view?: "summary" | "full";
+            };
             header: {
                 "Idempotency-Key": string;
                 "If-Match": string;
@@ -21162,7 +21165,10 @@ export interface operations {
     };
     reviseGenerationPlanTopologyBatch: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description When full, return the whole lineage and segment ID maps; default returns changed entries only. */
+                view?: "summary" | "full";
+            };
             header: {
                 "If-Match": string;
                 "Idempotency-Key": string;
@@ -29686,6 +29692,10 @@ export interface operations {
             query?: {
                 /** @description Only the work of this project. */
                 session_id?: string;
+                /** @description Only these kinds, with commas between them or repeated. */
+                kind?: string;
+                /** @description Only these states, with commas between them or repeated. */
+                state?: string;
                 limit?: number;
             };
             header?: never;

@@ -1236,13 +1236,13 @@ def test_a_topology_batch_carries_the_plan_and_reviews_only_the_new_blocks(case)
     assert carried["status"] == "adopted" and carried["stale"]
     assert carried["carried_from_id"] == adopted["id"]
     assert carried["plan_revision_id"] == result["plan_revision_id"]
-    halves = result["lineage"][case["segment_ids"][0]]
+    assert list(result["changed_entries"]) == case["segment_ids"][:1]
+    halves = result["changed_entries"][case["segment_ids"][0]]
     source, items = _items(adopted), _items(carried)
     assert carried["review_segment_count"] == 2
     assert {segment["id"] for segment in carried["review_segments"]} == set(halves)
-    for old in case["segment_ids"][1:]:
-        (new,) = result["lineage"][old]
-        assert items[new]["annotation"] == source[old]["annotation"]
+    for kept in case["segment_ids"][1:]:
+        assert items[kept]["annotation"] == source[kept]["annotation"]
 
 
 @pytest.mark.parametrize("change", ["fits", "structure", "removed"])

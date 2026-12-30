@@ -40,7 +40,6 @@ def register_repair_batch_routes(app, context) -> None:
                     services.database,
                     session_id,
                     **paging_args,
-                    include_audio_reuse=not summary,
                     include_undo_eligibility=not summary,
                 )
             )

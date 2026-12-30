@@ -723,6 +723,7 @@ def freeze_current_boundaries(
     *,
     segments: Iterable[m.GenerationSegment] | None = None,
     cast_refusal: Literal["raise", "warn"] = "raise",
+    base_signature: str | None = None,
 ) -> dict[str, dict[str, Any]]:
     """``speech_boundaries`` for assembling, or playing, with no run chosen.
 
@@ -734,7 +735,9 @@ def freeze_current_boundaries(
 
     A cast that cannot be resolved or rendered raises its refusal (``cast_refusal="raise"``,
     as a run start does), or with ``"warn"`` is logged and the pauses are those
-    without the cast, so a listing still answers.
+    without the cast, so a listing still answers. ``base_signature`` is the
+    revision signature read by the caller in the same transaction, so the
+    adopted speaker plan's fit check does not hash the plan again.
     """
     snapshot: dict[str, Any] = {"audio": deepcopy(dict(audio))}
     rows = list(segments) if segments is not None else None
@@ -754,6 +757,7 @@ def freeze_current_boundaries(
                 revision_id,
                 snapshot,
                 block_ids=None if rows is None else [row.id for row in rows],
+                base_signature=base_signature,
             )
     if tts.get("casting_enabled") and _setting_ms(snapshot["audio"], "voice_change_silence_ms"):
         try:

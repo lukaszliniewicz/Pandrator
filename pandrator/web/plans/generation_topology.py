@@ -2071,3 +2071,44 @@ class TopologyBatch:
             "review_required": {"performance": review_performance, "changed_audio": len(affected)},
             "carried_performance_plan_id": (carried.plan.id if carried is not None else None),
         }
+
+
+def compact_topology_receipt(result: dict[str, Any]) -> dict[str, Any]:
+    """Keep only the entries a topology edit changed, with their counts.
+
+    The revision row keeps its full lineage for the audio-reuse and repair paths.
+    The HTTP answer and its idempotency receipt carry only the changed entries,
+    leaving out the whole-book maps that clients outside the server never read.
+    """
+
+    lineage = result.get("lineage")
+    unchanged = {str(value) for value in result.get("unchanged_segment_ids") or []}
+    changed_entries: dict[str, list[str]] = {}
+    unchanged_count = 0
+    if isinstance(lineage, dict):
+        for source, targets in lineage.items():
+            normalized = [str(target) for target in targets or []]
+            if normalized == [str(source)] or str(source) in unchanged:
+                unchanged_count += 1
+                continue
+            changed_entries[str(source)] = normalized
+    payload = {
+        key: value
+        for key, value in result.items()
+        if key
+        not in {"lineage", "unchanged_segment_ids", "segment_ids", "saved_ids", "operation_json"}
+    }
+    payload["changed_entries"] = changed_entries
+    payload["changed_entry_count"] = len(changed_entries)
+    payload["unchanged_count"] = unchanged_count
+    if isinstance(result.get("segment_ids"), list):
+        payload["segment_count"] = len(result["segment_ids"])
+    if isinstance(result.get("saved_ids"), dict):
+        payload["saved_id_count"] = len(result["saved_ids"])
+    if isinstance(result.get("operation_json"), dict):
+        payload["operation_json"] = {
+            key: value
+            for key, value in result["operation_json"].items()
+            if key not in {"lineage", "mapping"}
+        }
+    return payload

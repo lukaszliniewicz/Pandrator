@@ -37,17 +37,27 @@ from ..settings.workspace_settings import WorkspaceSettingsService
 from . import plan_blocks
 from .project_speech_reference_capture import (
     ProjectSpeechReferenceCapture,
+    _stored_json,
     capture_project_speech_reference,
+    capture_speech_selection,
+    guest_built_in,
     prepare_project_speech_reference,
     publish_project_speech_reference,
 )
 from .project_speech_references import (
+    SpeechReferenceEntry,
     StoredProjectSpeechReference,
+    _guarded_owner,
+    _list_references,
     clear_project_speech_reference,
+    clear_project_speech_references,
     get_project_speech_reference,
     list_project_speech_references,
+    normalize_speech_reference_binding,
     normalize_speech_reference_slot,
+    prove_segment_targets,
     put_project_speech_reference,
+    put_project_speech_references,
     speech_reference_selector,
     speech_reference_selector_hash,
 )
@@ -57,9 +67,15 @@ from .speech_input_contracts import (
     PROJECT_SPEECH_SELECTOR_KEY,
     PreparedSpeechInput,
     SpeechInputCapture,
+    SpeechInputError,
+    SpeechInputOwner,
     canonical_json,
 )
-from .speech_inputs import cleanup_unpublished_speech_input, speech_input_adapter
+from .speech_inputs import (
+    check_speech_input,
+    cleanup_unpublished_speech_input,
+    speech_input_adapter,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -67,6 +83,27 @@ class ProjectSegmentSettingsWrite:
     value: dict[str, Any]
     status_code: int = 200
     replayed: bool = False
+
+
+class _ProvedGuard:
+    """Reuse one write access proof inside the transaction that established it."""
+
+    def __init__(self, session_id: str, proved: bool = False) -> None:
+        self.session_id = session_id
+        self._proved = proved
+        self._source_proved = False
+
+    def __call__(self, unit: Session) -> None:
+        if not self._proved:
+            require_generation_content_write(unit, "session", self.session_id)
+            self._proved = True
+
+    def source(self, unit: Session) -> None:
+        self(unit)
+        if not self._source_proved:
+            workspace_id = session_project(unit, self.session_id).workspace_id
+            require_current_voice_library_read(unit, workspace_id)
+            self._source_proved = True
 
 
 def _slot(identifier: str) -> str | None:
@@ -171,12 +208,19 @@ def _reference_value(stored: StoredProjectSpeechReference | None) -> object:
 
 
 def _references(
-    session: Session, session_id: str, identifiers: list[str]
+    session: Session,
+    session_id: str,
+    identifiers: list[str],
+    *,
+    owner: SpeechInputOwner | None = None,
 ) -> dict[str, StoredProjectSpeechReference]:
+    slots = [key for identifier in identifiers if (key := _slot(identifier)) is not None]
+    if owner is not None:
+        return {row.slot_key: row for row in _list_references(session, session_id, owner, slots)}
+
     def guard(unit: Session) -> None:
         require_generation_content_write(unit, "session", session_id)
 
-    slots = [key for identifier in identifiers if (key := _slot(identifier)) is not None]
     return {
         row.slot_key: row
         for row in list_project_speech_references(
@@ -186,6 +230,20 @@ def _references(
             authorization_guard=guard,
         )
     }
+
+
+def _stored_capture_key(stored: StoredProjectSpeechReference | None) -> str:
+    """Logical saved state of one slot, independent of its slot and revision."""
+    if stored is None:
+        return "null"
+    return canonical_json(
+        {
+            "selector": stored.selector,
+            "selector_hash": stored.selector_hash,
+            "binding": stored.binding,
+            "pin": stored.pin,
+        }
+    )
 
 
 def _reference_state(values: Mapping[str, StoredProjectSpeechReference]) -> str:
@@ -293,6 +351,8 @@ class PreparedSegmentSpeechWrite:
         default=(), repr=False
     )
     viewed_revision_id: str | None = None
+    owner: SpeechInputOwner | None = None
+    proved: _ProvedGuard | None = None
 
     @property
     def updates(self) -> list[dict[str, Any]]:
@@ -351,7 +411,7 @@ class PreparedSegmentSpeechWrite:
                 "Project speech settings changed while preparing segment inputs."
             )
         if (
-            _reference_state(_references(session, self.session_id, list(rows)))
+            _reference_state(_references(session, self.session_id, list(rows), owner=self.owner))
             != self.references_json
         ):
             raise RevisionConflict("Saved segment selections changed while preparing inputs.")
@@ -360,10 +420,19 @@ class PreparedSegmentSpeechWrite:
         self,
         session: Session,
         targets_by_original_id: Mapping[str, GenerationSegment],
+        *,
+        proved: _ProvedGuard | None = None,
     ) -> dict[str, StoredProjectSpeechReference]:
-        self.guard(session)
+        guard = proved if proved is not None else (self.proved or _ProvedGuard(self.session_id))
+        guard(session)
         if set(targets_by_original_id) != {item["id"] for item in self.updates}:
             raise ValueError("Prepared segment speech targets do not match their original sources.")
+        if (
+            self.proved is not None
+            and self.owner is not None
+            and all(target.id == original for original, target in targets_by_original_id.items())
+        ):
+            return self._publish_own_slots(session, targets_by_original_id, guard)
         expected = json.loads(self.references_json)
         prepared = dict(self.preparations)
         published: dict[SpeechInputCapture, StoredProjectSpeechReference] = {}
@@ -375,7 +444,7 @@ class PreparedSegmentSpeechWrite:
             if target_slot is None:
                 continue
             current = get_project_speech_reference(
-                session, self.session_id, target_slot, authorization_guard=self.guard
+                session, self.session_id, target_slot, authorization_guard=guard
             )
             old = expected.get(source_slot)
             if target.id == original:
@@ -398,13 +467,13 @@ class PreparedSegmentSpeechWrite:
                         self.session_id,
                         target_slot,
                         expected_revision=current.revision,
-                        authorization_guard=self.guard,
+                        authorization_guard=guard,
                     )
                 continue
             captured = decision.capture
             if captured is not None:
                 original_current = get_project_speech_reference(
-                    session, self.session_id, captured.slot_key, authorization_guard=self.guard
+                    session, self.session_id, captured.slot_key, authorization_guard=guard
                 )
                 if _reference_value(original_current) != expected.get(captured.slot_key):
                     raise RevisionConflict(
@@ -412,7 +481,7 @@ class PreparedSegmentSpeechWrite:
                     )
                 core = captured.core_capture
                 if core is not None and core.requires_files and core in published:
-                    self.source_guard(session)
+                    guard.source(session)
                     current = put_project_speech_reference(
                         session,
                         self.session_id,
@@ -421,7 +490,7 @@ class PreparedSegmentSpeechWrite:
                         binding=captured.binding,
                         pin=published[core].pin,
                         expected_revision=current.revision if current is not None else 0,
-                        authorization_guard=self.guard,
+                        authorization_guard=guard,
                     )
                 else:
                     kwargs = (
@@ -440,14 +509,173 @@ class PreparedSegmentSpeechWrite:
                         captured,
                         prepared.get(core) if core is not None else None,
                         settings=captured.settings,
-                        authorization_guard=self.guard,
-                        source_authorization_guard=self.source_guard,
+                        authorization_guard=guard,
+                        source_authorization_guard=guard.source,
                         **kwargs,
                     )
                     if core is not None and core.requires_files:
                         published[core] = current
             if current is not None:
                 result[original] = current
+        return result
+
+    def _capture_stored_values(
+        self,
+        session: Session,
+        captured: ProjectSpeechReferenceCapture,
+        slot_key: str,
+        expected_revision: int,
+        *,
+        guard: _ProvedGuard,
+        owner: SpeechInputOwner,
+        published: dict[SpeechInputCapture, StoredProjectSpeechReference],
+        pins_checked: set[str],
+        selections: dict[tuple[str, str], tuple[SpeechInputCapture, dict[str, str]]],
+        twins: list[StoredProjectSpeechReference] | None,
+    ) -> SpeechReferenceEntry | None:
+        """Prove and name what one capture stores, or publish it and return None."""
+        core = captured.core_capture
+        prepared = dict(self.preparations)
+        twin = None
+        if captured.twin_json is not None:
+            twin = next(
+                (row for row in (twins or []) if _stored_json(row) == captured.twin_json),
+                None,
+            )
+            if twin is None or (core is not None and prepared.get(core) is not None):
+                raise RevisionConflict(
+                    "The project's copy of the voice changed before publication."
+                )
+            pin = twin.pin
+            check_speech_input(session, pin, owner=owner)
+            selector, binding = captured.selector, captured.binding
+        elif captured.reusable is not None:
+            # An unchanged saved choice is kept as it stands, without a revision bump.
+            pin = captured.reusable.pin
+            if pin is not None and canonical_json(pin) not in pins_checked:
+                check_speech_input(session, pin, owner=owner)
+                pins_checked.add(canonical_json(pin))
+            return None
+        elif core is not None and core.requires_files and core in published:
+            guard.source(session)
+            pin = published[core].pin
+            if pin is not None and canonical_json(pin) not in pins_checked:
+                check_speech_input(session, pin, owner=owner)
+                pins_checked.add(canonical_json(pin))
+            selector, binding = captured.selector, captured.binding
+        elif core is not None and core.requires_files:
+            with session.no_autoflush:
+                published[core] = publish_project_speech_reference(
+                    session,
+                    self.paths,
+                    captured,
+                    prepared.get(core),
+                    settings=captured.settings,
+                    authorization_guard=guard,
+                    source_authorization_guard=guard.source,
+                )
+            return None
+        elif core is not None:
+            if prepared.get(core) is not None:
+                raise SpeechInputError("No-reference selection cannot publish prepared files.")
+            key = (captured.selector_json, captured.settings_json)
+            if key not in selections:
+                if not guest_built_in(captured.selector, captured.settings):
+                    guard.source(session)
+                with session.no_autoflush:
+                    selections[key] = capture_speech_selection(
+                        session, self.paths, owner, captured.selector, captured.settings
+                    )
+            fresh_core, binding = selections[key]
+            if fresh_core != core or fresh_core.requires_files or binding != captured.binding:
+                raise SpeechInputError(
+                    "Selected no-reference speech input changed before publication."
+                )
+            pin, selector = None, captured.selector
+        else:
+            raise SpeechInputError("New speech reference capture is missing.")
+        return SpeechReferenceEntry(
+            slot_key=slot_key,
+            selector=speech_reference_selector(selector),
+            selector_hash=captured.selector_hash,
+            binding=normalize_speech_reference_binding(binding),
+            pin=pin,
+            expected_revision=expected_revision,
+        )
+
+    def _publish_own_slots(
+        self,
+        session: Session,
+        targets_by_original_id: Mapping[str, GenerationSegment],
+        guard: _ProvedGuard,
+    ) -> dict[str, StoredProjectSpeechReference]:
+        """Check nothing changed, then clear and put all own-slot choices."""
+        assert self.owner is not None
+        owner = _guarded_owner(session, self.session_id, guard)
+        expected = json.loads(self.references_json)
+        slots = [key for original in targets_by_original_id if (key := _slot(original)) is not None]
+        with session.no_autoflush:
+            current_by_slot = {
+                row.slot_key: row
+                for row in _list_references(session, self.session_id, owner, slots)
+            }
+        decisions = {decision.original_id: decision for decision in self.decisions}
+        for slot in slots:
+            if _reference_value(current_by_slot.get(slot)) != expected.get(slot):
+                raise RevisionConflict("The copied target speech selection changed before editing.")
+        result: dict[str, StoredProjectSpeechReference] = {}
+        to_clear: dict[str, int] = {}
+        entries: list[SpeechReferenceEntry] = []
+        published: dict[SpeechInputCapture, StoredProjectSpeechReference] = {}
+        pins_checked: set[str] = set()
+        selections: dict[tuple[str, str], tuple[SpeechInputCapture, dict[str, str]]] = {}
+        twins: list[StoredProjectSpeechReference] | None = None
+        for original, target in targets_by_original_id.items():
+            slot = _slot(target.id)
+            if slot is None:
+                continue
+            current = current_by_slot.get(slot)
+            if current is not None:
+                result[original] = current
+            decision = decisions[original]
+            if decision.action in {"clear", "legacy"}:
+                if current is not None:
+                    to_clear[slot] = current.revision
+                    result.pop(original, None)
+                continue
+            captured = decision.capture
+            if captured is None:
+                continue
+            if captured.twin_json is not None and twins is None:
+                with session.no_autoflush:
+                    twins = _list_references(session, self.session_id, owner, None)
+            entry = self._capture_stored_values(
+                session,
+                captured,
+                slot,
+                current.revision if current is not None else 0,
+                guard=guard,
+                owner=owner,
+                published=published,
+                pins_checked=pins_checked,
+                selections=selections,
+                twins=twins,
+            )
+            if entry is not None:
+                entries.append(entry)
+            core = captured.core_capture
+            if core is not None and core in published:
+                result[original] = published[core]
+        with session.no_autoflush:
+            clear_project_speech_references(session, owner, to_clear)
+            stored = put_project_speech_references(session, owner, entries)
+        originals_by_slot: dict[str, list[str]] = {}
+        for original, target in targets_by_original_id.items():
+            if (slot := _slot(target.id)) is not None:
+                originals_by_slot.setdefault(slot, []).append(original)
+        for entry in entries:
+            for original in originals_by_slot[entry.slot_key]:
+                result[original] = stored[entry.slot_key]
         return result
 
 
@@ -461,8 +689,16 @@ def _prepare_write(
     *,
     allow_empty: bool = False,
     viewed_revision_id: str | None = None,
+    guard: _ProvedGuard | None = None,
 ) -> PreparedSegmentSpeechWrite:
     updates = _validate_updates(updates, allow_empty=allow_empty)
+    guard = guard if guard is not None else _ProvedGuard(session_id)
+    owner = prove_segment_targets(
+        session,
+        session_id,
+        [item["id"] for item in updates],
+        authorization_guard=guard,
+    )
     rows = _rows(session, session_id, [item["id"] for item in updates], viewed_revision_id)
     for item in updates:
         if rows[item["id"]].revision != item["revision"]:
@@ -470,7 +706,7 @@ def _prepare_write(
     fork = _fork_state(session, rows, updates)
     resolved, _digest = workspace_settings.resolve_in_session(session, session_id, ["tts"])
     tts = resolved["tts"]
-    references = _references(session, session_id, list(rows))
+    references = _references(session, session_id, list(rows), owner=owner)
     reference_state = _reference_state(references)
     adapter, _aliases = speech_input_adapter(tts)
     capabilities = resolve_capabilities(tts) if adapter == "audio_cpp" else {}
@@ -482,13 +718,10 @@ def _prepare_write(
     )
     decisions, managed_ids = [], set()
     proofs: set[tuple[Any, ...]] = set()
-
-    def guard(unit: Session) -> None:
-        require_generation_content_write(unit, "session", session_id)
+    captures: dict[tuple[str, str, str], ProjectSpeechReferenceCapture] = {}
 
     def source_guard(unit: Session) -> None:
-        guard(unit)
-        require_current_voice_library_read(unit, session_project(unit, session_id).workspace_id)
+        guard.source(unit)
 
     for item in updates:
         identifier, changes = item["id"], item["changes"]
@@ -530,17 +763,40 @@ def _prepare_write(
                 PROJECT_SPEECH_SELECTOR_KEY,
             ):
                 selected.pop(key, None)
-            captured = capture_project_speech_reference(
-                session,
-                paths,
-                session_id,
-                source_slot,
-                selector=selection,
-                settings=selected,
-                authorization_guard=guard,
-                source_authorization_guard=source_guard,
-                _proofs=proofs,
+            key = (
+                speech_reference_selector_hash(selection),
+                canonical_json(selected),
+                _stored_capture_key(old),
             )
+            base = captures.get(key)
+            if base is not None:
+                reusable = base.reusable
+                if reusable is not None:
+                    reusable_data = json.loads(base.reusable_json or "{}")
+                    reusable_data["slot_key"] = source_slot
+                    reusable_data["revision"] = old.revision if old is not None else 0
+                    reusable_json = canonical_json(reusable_data)
+                else:
+                    reusable_json = None
+                captured = replace(
+                    base,
+                    slot_key=source_slot,
+                    expected_revision=old.revision if old is not None else 0,
+                    reusable_json=reusable_json,
+                )
+            else:
+                captured = capture_project_speech_reference(
+                    session,
+                    paths,
+                    session_id,
+                    source_slot,
+                    selector=selection,
+                    settings=selected,
+                    authorization_guard=guard,
+                    source_authorization_guard=source_guard,
+                    _proofs=proofs,
+                )
+                captures[key] = captured
             action = "capture"
         elif exact:
             action = "keep"
@@ -588,6 +844,8 @@ def _prepare_write(
         reference_state,
         tuple(decisions),
         viewed_revision_id=viewed_revision_id,
+        owner=owner,
+        proved=guard,
     )
 
 
@@ -660,9 +918,12 @@ def _write(
         proved_session: str,
         plan: PreparedSegmentSpeechWrite | None,
         mutations: list[dict[str, Any]],
+        proved: _ProvedGuard,
     ) -> ProjectSegmentSettingsWrite:
         # Both callers prove current access and replay inside this writer first.
         # The core independently validates a prepared packet before copying.
+        if plan is not None:
+            plan = replace(plan, proved=proved)
         reservation = None
         if idempotency_key is not None:
             assert idempotency is not None and principal is not None
@@ -713,6 +974,7 @@ def _write(
     try:
         with database.immediate_session() as session:
             proved_session = guard(session)
+            proved = _ProvedGuard(proved_session, proved=True)
             previous = replay(session)
             if previous is not None:
                 return previous
@@ -730,7 +992,7 @@ def _write(
             )
             if not requires_selection:
                 mutations = _validate_updates(updates, allow_empty=single)
-                return finish(session, proved_session, None, mutations)
+                return finish(session, proved_session, None, mutations, proved)
             plan = _prepare_write(
                 session,
                 database,
@@ -740,6 +1002,7 @@ def _write(
                 updates,
                 allow_empty=single,
                 viewed_revision_id=viewed_revision_id,
+                guard=proved,
             )
             if not any(
                 d.capture is not None
@@ -747,7 +1010,7 @@ def _write(
                 and d.capture.core_capture.requires_files
                 for d in plan.decisions
             ):
-                return finish(session, proved_session, plan, plan.updates)
+                return finish(session, proved_session, plan, plan.updates, proved)
 
         def before_io() -> None:
             with database.snapshot_session() as session:
@@ -771,10 +1034,11 @@ def _write(
         plan = replace(plan, preparations=tuple(preparations.items()))
         with database.immediate_session() as session:
             proved_session = guard(session)
+            proved = _ProvedGuard(proved_session, proved=True)
             previous = replay(session)
             if previous is not None:
                 return previous
-            result = finish(session, proved_session, plan, plan.updates)
+            result = finish(session, proved_session, plan, plan.updates, proved)
         adopted = not result.replayed
         return result
     finally:

@@ -452,7 +452,7 @@ def register_automation_routes(
         )
 
     @app.post("/api/v1/auth/automation-clients")
-    @require_scope("app.credentials.write")
+    @require_scope("app.admin", "app.credentials.write")
     def automation_client_register():
         payload = AutomationClientCreateRequest.model_validate(request.get_json(silent=True) or {})
         principal = context.guards.principal()

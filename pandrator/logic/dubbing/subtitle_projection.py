@@ -8,7 +8,7 @@ from typing import Any
 from .models import SubtitleSegment
 from .speaker_presence import document_has_speaker_labels
 from .subtitle_finalization import SubtitleFinalizationConfig, finalize_segments
-from .subtitle_rebalancing import rebalance_display_cues
+from .subtitle_rebalancing import SourceWordIndex, rebalance_display_cues
 from .text_units import join_fragments
 
 
@@ -175,6 +175,7 @@ def project_subtitle_display(
     # invocation at turn changes so it cannot repartition text across turns.
     rebalanced: list[dict[str, Any]] = []
     window: list[dict[str, Any]] = []
+    word_index = SourceWordIndex(timing_words)
     current_turn: str | None = None
     for item in ordered_output:
         turn_id = _turn_id(item)
@@ -186,6 +187,7 @@ def project_subtitle_display(
                     timing_words=timing_words,
                     match_source_words=match_source_words,
                     labels_expected=labels_expected,
+                    word_index=word_index,
                 )
             )
             window = []
@@ -199,6 +201,7 @@ def project_subtitle_display(
                 timing_words=timing_words,
                 match_source_words=match_source_words,
                 labels_expected=labels_expected,
+                word_index=word_index,
             )
         )
     return rebalanced

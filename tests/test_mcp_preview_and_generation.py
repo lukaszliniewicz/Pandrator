@@ -314,6 +314,7 @@ class _FakeApplication:
         right_segment_id=None,
         target_revision_id=None,
         idempotency_key=None,
+        view="summary",
     ):
         payload = {
             "session_id": session_id,
@@ -338,7 +339,7 @@ class _FakeApplication:
         }
 
     def revise_generation_plan_topology_batch(
-        self, session_id, *, expected_revision_id, operations, idempotency_key
+        self, session_id, *, expected_revision_id, operations, idempotency_key, view="summary"
     ):
         self.calls.append(
             (

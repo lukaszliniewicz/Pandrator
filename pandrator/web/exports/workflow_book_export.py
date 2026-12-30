@@ -443,13 +443,16 @@ class _TimingFiles:
             self.publish()
 
     def publish(self) -> None:
-        if self.waiting:
+        # What is registered leaves the list at once: ``discard`` removes the rest.
+        at_once = self.AT_ONCE if self.context._publish_outputs is not None else 1
+        while self.waiting:
+            files = self.waiting[:at_once]
             artifacts = publish_outputs(
-                self.context, [(path, options) for _passage, path, options in self.waiting]
+                self.context, [(path, options) for _passage, path, options in files]
             )
-            for (passage, _path, _options), artifact in zip(self.waiting, artifacts, strict=True):
+            for (passage, _path, _options), artifact in zip(files, artifacts, strict=True):
                 self.ids[passage] = artifact.id
-            self.waiting.clear()
+            del self.waiting[:at_once]
         self.published_at = time.monotonic()
 
     def in_order(self) -> list[str]:

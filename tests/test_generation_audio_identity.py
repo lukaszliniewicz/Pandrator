@@ -636,14 +636,14 @@ class GenerationAudioIdentityTests(unittest.TestCase):
         )
         self.assertEqual(201, response.status_code, response.get_json())
         split = response.get_json()
-        children = split["lineage"][segment_ids[0]]
-        untouched_id = split["lineage"][segment_ids[1]][0]
+        children = split["changed_entries"][segment_ids[0]]
+        self.assertEqual(1, split["unchanged_count"])
 
         result = self._start_stale(session_id, self._override())
 
         self.assertCountEqual(children, self._job_segment_ids(result["job_id"]))
         # The untouched block is kept as the block it is, with its own take.
-        self.assertEqual({untouched_id}, set(self._listed_takes(result["id"])))
+        self.assertEqual({segment_ids[1]}, set(self._listed_takes(result["id"])))
 
     def test_replaced_managed_voice_sample_hash_prevents_reuse(self):
         session_id, _revision_id, segment_ids = self._create_case(
@@ -841,12 +841,11 @@ class GenerationAudioIdentityTests(unittest.TestCase):
         )
         self.assertEqual(200, changed.status_code, changed.get_json())
 
-        history = self.client.get(
-            f"/api/v1/sessions/{session_id}/generation-plan/revisions",
+        detail = self.client.get(
+            f"/api/v1/sessions/{session_id}/generation-plan/revisions/{revision_id}",
             headers=self.headers,
         ).get_json()
-        item = history["items"][0]
-        self.assertEqual(revision_id, history["active_revision_id"])
+        item = detail["revision"]
         self.assertEqual(0, item["reusable_segment_count"])
         self.assertEqual(len(segment_ids), item["stale_segment_count"])
         self.assertEqual(len(segment_ids), item["audio_settings_stale_segment_count"])
@@ -1328,11 +1327,10 @@ class GenerationAudioIdentityTests(unittest.TestCase):
                         [],
                         self.handlers.settings_mismatches(session_id, "generate_audio"),
                     )
-                revision_history = self.client.get(
-                    f"/api/v1/sessions/{session_id}/generation-plan/revisions",
+                active = self.client.get(
+                    f"/api/v1/sessions/{session_id}/generation-plan/revisions/{revision_id}",
                     headers=self.headers,
-                ).get_json()
-                active = next(item for item in revision_history["items"] if item["is_active"])
+                ).get_json()["revision"]
                 self.assertEqual(0, active["stale_segment_count"])
                 self.assertEqual(active["active_segment_count"], active["reusable_segment_count"])
                 run_history = self.client.get(
@@ -1340,12 +1338,8 @@ class GenerationAudioIdentityTests(unittest.TestCase):
                     query_string={"generation_run_id": generated["generation_run_id"]},
                     headers=self.headers,
                 ).get_json()
-                run_active = next(item for item in run_history["items"] if item["is_active"])
-                self.assertEqual(0, run_active["stale_segment_count"])
-                self.assertEqual(
-                    run_active["active_segment_count"],
-                    run_active["reusable_segment_count"],
-                )
+                self.assertEqual("selected_run", run_history["reuse_basis"])
+                self.assertFalse(run_history["audio_reuse_checked"])
                 with self.assertRaisesRegex(ValueError, "no missing or stale"):
                     self.generation.prepare_start(session_id, stale_only=True)
 
@@ -2224,11 +2218,11 @@ class GenerationAudioIdentityTests(unittest.TestCase):
         )
         self.assertEqual(200, changed.status_code, changed.get_json())
 
-        history = self.client.get(
-            f"/api/v1/sessions/{session_id}/generation-plan/revisions",
+        detail = self.client.get(
+            f"/api/v1/sessions/{session_id}/generation-plan/revisions/{revision_id}",
             headers=self.headers,
         ).get_json()
-        item = next(row for row in history["items"] if row["id"] == revision_id)
+        item = detail["revision"]
         self.assertEqual(0, item["reusable_segment_count"])
         self.assertEqual(len(segment_ids), item["stale_segment_count"])
         with self.database.session() as session:
@@ -2266,7 +2260,7 @@ class GenerationAudioIdentityTests(unittest.TestCase):
     def test_review_counts_each_reuse_bucket_separately(self):
         from pandrator.web.plans.generation_audio_identity import IDENTITY_KEY as key
 
-        session_id, _revision_id, segment_ids = self._create_case(
+        session_id, revision_id, segment_ids = self._create_case(
             [{"text": f"Block {index}"} for index in range(7)]
         )
         self._persist_tts(session_id, self._override()["tts"])
@@ -2292,13 +2286,12 @@ class GenerationAudioIdentityTests(unittest.TestCase):
             artifacts[segment_ids[4]].metadata_json = unknown
             session.get(AudioTake, seeded[segment_ids[5]]).status = "failed"
 
-        history = self.client.get(
-            f"/api/v1/sessions/{session_id}/generation-plan/revisions",
+        detail = self.client.get(
+            f"/api/v1/sessions/{session_id}/generation-plan/revisions/{revision_id}",
             headers=self.headers,
-        ).get_json()
-        item = history["items"][0]
+        ).get_json()["revision"]
+        item = detail
 
-        self.assertEqual("current_settings", history["reuse_basis"])
         self.assertEqual("current_settings", item["reuse_basis"])
         self.assertEqual(7, item["active_segment_count"])
         self.assertEqual(1, item["reusable_segment_count"])
@@ -2326,7 +2319,7 @@ class GenerationAudioIdentityTests(unittest.TestCase):
         )
 
     def test_selected_run_review_agrees_with_its_segment_rows(self):
-        from pandrator.web.generation.generation_review import revision_history
+        from pandrator.web.generation.generation_review import revision_detail, revision_history
         from pandrator.web.plans.generation_audio_identity import IDENTITY_KEY as key
 
         session_id, revision_id, segment_ids = self._create_case(
@@ -2367,14 +2360,6 @@ class GenerationAudioIdentityTests(unittest.TestCase):
         )
         self.assertEqual(200, saved.status_code, saved.get_json())
 
-        history = revision_history(self.database, session_id, generation_run_id=run_id)
-        item = history["items"][0]
-        self.assertEqual("selected_run", history["reuse_basis"])
-        self.assertEqual("selected_run", item["reuse_basis"])
-        self.assertEqual(2, item["reusable_segment_count"])
-        self.assertEqual(1, item["generation_settings_changed_segment_count"])
-        self.assertEqual(1, item["stale_segment_count"])
-
         rows = self.client.get(
             f"/api/v1/sessions/{session_id}/generation-segments",
             query_string={
@@ -2386,19 +2371,21 @@ class GenerationAudioIdentityTests(unittest.TestCase):
         reasons = {row["id"]: row["audio_reuse_reason"] for row in rows["items"]}
         self.assertEqual(3, len(reasons))
         self.assertEqual("generation_settings_changed", reasons[segment_ids[1]])
+        self.assertEqual(2, sum(1 for reason in reasons.values() if reason == "reusable"))
         self.assertEqual(
-            item["reusable_segment_count"],
-            sum(1 for reason in reasons.values() if reason == "reusable"),
+            1, sum(1 for reason in reasons.values() if reason == "generation_settings_changed")
         )
-        self.assertEqual(
-            item["generation_settings_changed_segment_count"],
-            sum(1 for reason in reasons.values() if reason == "generation_settings_changed"),
-        )
-        self.assertEqual(
-            item["stale_segment_count"],
-            sum(1 for reason in reasons.values() if reason != "reusable"),
-        )
-        # Without a selected run the same review reports current settings.
+        self.assertEqual(1, sum(1 for reason in reasons.values() if reason != "reusable"))
+
+        history = revision_history(self.database, session_id, generation_run_id=run_id)
+        item = history["items"][0]
+        self.assertEqual("selected_run", history["reuse_basis"])
+        self.assertEqual("selected_run", item["reuse_basis"])
+        self.assertFalse(item["audio_reuse_checked"])
+        # Current settings drift after the run froze; the one-revision detail
+        # counts against current settings, unlike the run's segment rows.
+        detail = revision_detail(self.database, session_id, revision_id)["revision"]
+        self.assertEqual("current_settings", detail["reuse_basis"])
         current_basis = revision_history(self.database, session_id)
         self.assertEqual("current_settings", current_basis["reuse_basis"])
 
@@ -2597,7 +2584,7 @@ class GenerationAudioIdentityTests(unittest.TestCase):
 
         from pandrator.web.cast.generation_cast_runtime import freeze_cast_snapshot
         from pandrator.web.cast.generation_controls import save_generation_controls
-        from pandrator.web.generation.generation_review import revision_history
+        from pandrator.web.generation.generation_review import revision_detail, revision_history
         from pandrator.web.plans.generation_performance_snapshot import performance_runtime_settings
         from tests.web_test_support import narrow_stored_run
 
@@ -2677,58 +2664,32 @@ class GenerationAudioIdentityTests(unittest.TestCase):
                 and key != "active_segment_count"
             }
 
-        live = counters(revision_history(self.database, session_id)["items"][0])
-        assert live["reusable_segment_count"] == len(segment_ids), live
-        # Stored whole, the run agrees with the live plan.
         assert (
-            counters(
-                revision_history(self.database, session_id, generation_run_id=run_id)["items"][0]
-            )
-            == live
+            revision_history(self.database, session_id)["items"][0]["reusable_segment_count"]
+            is None
         )
+        live = counters(revision_detail(self.database, session_id, revision_id)["revision"])
+        assert live["reusable_segment_count"] == len(segment_ids), live
 
         original = narrow_stored_run(self.database, run_id, segment_ids[:2])
         try:
-            # Cut to the two blocks it froze, the run still counts the rest as
-            # the live plan does, rather than as an unknown identity.
-            assert (
-                counters(
-                    revision_history(self.database, session_id, generation_run_id=run_id)["items"][
-                        0
-                    ]
-                )
-                == live
-            )
             # A later change of the session's own delivery setting moves the
-            # live view only: the cut run and the whole one keep counting every
-            # block reusable, because a block they did not freeze is judged
-            # under their own settings, with the cast and the speaker plan as
-            # they are now.
+            # live view only: the detail counts against current settings.
             self._persist_tts(session_id, {**base["tts"], "generation_prompt": "Read quietly."})
             assert (
-                counters(revision_history(self.database, session_id)["items"][0])[
+                counters(revision_detail(self.database, session_id, revision_id)["revision"])[
                     "reusable_segment_count"
                 ]
                 == 0
             )
+            # A run's own frozen basis is named by the short list.
             assert (
-                counters(
-                    revision_history(self.database, session_id, generation_run_id=run_id)["items"][
-                        0
-                    ]
-                )
-                == live
+                revision_history(self.database, session_id, generation_run_id=run_id)["reuse_basis"]
+                == "selected_run"
             )
         finally:
             with self.database.session() as session:
                 session.get_one(GenerationRun, run_id).settings_snapshot_json = original
-        # Stored whole, the run counts the same blocks as before.
-        assert (
-            counters(
-                revision_history(self.database, session_id, generation_run_id=run_id)["items"][0]
-            )
-            == live
-        )
 
     # A block that fails to compile after a clean freeze keeps its failure for
     # itself. One block over the route's request limit is the only per-block

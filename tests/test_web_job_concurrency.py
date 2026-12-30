@@ -497,9 +497,9 @@ class WorkerResilienceTests(unittest.TestCase):
             return result
 
         def hold_resource_claim(_payload, progress, cancel_event):
-            for index, elapsed in enumerate(elapsed_points, start=1):
+            for elapsed in elapsed_points:
                 clock.advance_to(elapsed)
-                progress(index / len(elapsed_points), "renewing")
+                worker.heartbeat.renew()
                 if elapsed < safety_boundary:
                     self.assertFalse(cancel_event.is_set())
 
@@ -526,7 +526,7 @@ class WorkerResilienceTests(unittest.TestCase):
             {"resource_contention": hold_resource_claim, "noop": noop_handler},
         )
         with (
-            patch("pandrator.web.jobs.jobs.time", clock),
+            patch("pandrator.web.jobs.job_heartbeat.time", clock),
             patch("pandrator.web.jobs.jobs.utcnow", side_effect=clock.utcnow),
             patch("pandrator.web.jobs.jobs.threading.Thread"),
             patch.object(
@@ -572,9 +572,9 @@ class WorkerResilienceTests(unittest.TestCase):
             return renewed
 
         def finish_after_recovery(_payload, progress, cancel_event):
-            for index, elapsed in enumerate(elapsed_points, start=1):
+            for elapsed in elapsed_points:
                 clock.advance_to(elapsed)
-                progress(index / len(elapsed_points), "renewing")
+                worker.heartbeat.renew()
                 self.assertFalse(cancel_event.is_set())
             return {"renewed": True}
 
@@ -584,7 +584,7 @@ class WorkerResilienceTests(unittest.TestCase):
             {"resource_recovery": finish_after_recovery},
         )
         with (
-            patch("pandrator.web.jobs.jobs.time", clock),
+            patch("pandrator.web.jobs.job_heartbeat.time", clock),
             patch("pandrator.web.jobs.jobs.utcnow", side_effect=clock.utcnow),
             patch("pandrator.web.jobs.jobs.threading.Thread"),
             patch.object(

@@ -6,7 +6,7 @@ from datetime import date, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 
 from pandrator.logic.dubbing.repair_markers import (
     EARLY_REPAIR_MARKER_KEY,
@@ -1432,15 +1432,17 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
         calls = []
 
         def tally(reusable):
-            def history(_database, _session_id, *, revision_ids, limit):
-                calls.append(revision_ids)
-                return {"items": [{"active_segment_count": 21, "reusable_segment_count": reusable}]}
+            def detail(_database, _session_id, revision_id):
+                calls.append([revision_id])
+                return {
+                    "revision": {"active_segment_count": 21, "reusable_segment_count": reusable}
+                }
 
-            return history
+            return detail
 
         def warnings_for(reusable, overrides=None):
             with patch(
-                "pandrator.web.generation.generation_review.revision_history", tally(reusable)
+                "pandrator.web.generation.generation_review.revision_detail", tally(reusable)
             ):
                 plan = self._plan(session_id, target_stage="generate_audio", overrides=overrides)
             self.assertEqual("run", plan["ordered_steps"][-1]["decision"])
@@ -4191,6 +4193,130 @@ class WorkflowExecutionPlanTests(unittest.TestCase):
         plan = self._plan(session_id, rerun_stages=["transcribe"])
 
         self.assertEqual("rerun_explicit", self._stage_decisions(plan).get("transcribe"))
+
+    def test_fingerprint_uses_the_six_artifact_columns_and_changes_with_each(self):
+        session_id, _artifact_id, _asset_id = self._ready_session()
+        database = self.extension["database"]
+        with database.session() as db_session:
+            before = WorkflowExecutionPlanService._state_fingerprint(db_session, session_id)
+            artifact = db_session.scalar(
+                select(Artifact)
+                .where(Artifact.session_id == session_id, Artifact.role == "upload")
+                .order_by(Artifact.id)
+            )
+            self.assertIsNotNone(artifact)
+            # Metadata_json is not one of the six fingerprinted columns.
+            artifact.metadata_json = {"large": "x" * 10000}
+        with database.session() as db_session:
+            self.assertEqual(
+                before, WorkflowExecutionPlanService._state_fingerprint(db_session, session_id)
+            )
+        with database.session() as db_session:
+            original = {
+                column: getattr(db_session.get(Artifact, artifact.id), column)
+                for column in (
+                    "role",
+                    "kind",
+                    "state",
+                    "content_hash",
+                    "settings_hash",
+                )
+            }
+        for column, value in (
+            ("role", "prepared_text"),
+            ("kind", "video"),
+            ("state", "stale"),
+            ("content_hash", "new-hash"),
+            ("settings_hash", "new-settings-hash"),
+        ):
+            with database.session() as db_session:
+                setattr(db_session.get(Artifact, artifact.id), column, value)
+            with database.session() as db_session:
+                self.assertNotEqual(
+                    before,
+                    WorkflowExecutionPlanService._state_fingerprint(db_session, session_id),
+                    column,
+                )
+            # Restore the column so each case discriminates on its own.
+            with database.session() as db_session:
+                setattr(db_session.get(Artifact, artifact.id), column, original[column])
+
+    def test_a_language_with_the_subtitles_of_its_original_has_nothing_to_transcribe(self):
+        from pandrator.web.workflow.workflow_resolution import resolve_workflow_stage_in_session
+
+        original, _artifact_id, asset_id = self._ready_session(
+            workflow_kind="subtitles", suffix="srt"
+        )
+        language, _artifact_id, _asset_id = self._ready_session(
+            workflow_kind="subtitles", suffix="mp4"
+        )
+        database = self.extension["database"]
+        with database.immediate_session() as session:
+            # The language works on the file of the original and has none of its own.
+            session.execute(
+                update(SessionSource)
+                .where(SessionSource.session_id == language)
+                .values(source_asset_id=asset_id)
+            )
+        for project in (original, language):
+            with (
+                self.subTest(project=project),
+                database.immediate_session() as session,
+                self.assertRaisesRegex(ValueError, "'transcribe' cannot be run"),
+            ):
+                resolve_workflow_stage_in_session(
+                    database, session, project, "transcribe", {}, continuation=False
+                )
+
+    def test_storing_a_plan_deletes_unconsumed_expired_plans(self):
+        from pandrator.web.db.model_base import utcnow
+
+        session_id, _artifact_id, _asset_id = self._ready_session()
+        database = self.extension["database"]
+        with database.immediate_session() as db_session:
+            stale = WorkflowExecutionPlan(
+                session_id=session_id,
+                principal_subject="owner",
+                target_instance_id="",
+                plan_digest="a" * 64,
+                plan_json={"stale": True},
+                state_fingerprint="b" * 64,
+                expires_at=utcnow() - timedelta(days=2),
+            )
+            consumed = WorkflowExecutionPlan(
+                session_id=session_id,
+                principal_subject="owner",
+                target_instance_id="",
+                plan_digest="c" * 64,
+                plan_json={"consumed": True},
+                state_fingerprint="d" * 64,
+                expires_at=utcnow() - timedelta(days=2),
+                consumed_at=utcnow() - timedelta(minutes=4),
+            )
+            fresh = WorkflowExecutionPlan(
+                session_id=session_id,
+                principal_subject="owner",
+                target_instance_id="",
+                plan_digest="e" * 64,
+                plan_json={"fresh": True},
+                state_fingerprint="f" * 64,
+                expires_at=utcnow() + timedelta(minutes=55),
+            )
+            db_session.add_all([stale, consumed, fresh])
+            db_session.flush()
+            stale_id, consumed_id, fresh_id = stale.id, consumed.id, fresh.id
+        self._plan(session_id)
+        with database.session() as db_session:
+            remaining = set(
+                db_session.scalars(
+                    select(WorkflowExecutionPlan.id).where(
+                        WorkflowExecutionPlan.session_id == session_id
+                    )
+                ).all()
+            )
+        self.assertNotIn(stale_id, remaining)
+        self.assertIn(consumed_id, remaining)
+        self.assertIn(fresh_id, remaining)
 
 
 if __name__ == "__main__":

@@ -6,7 +6,7 @@ from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, replace
 from typing import Any, cast
 
-from sqlalchemy import and_, case, func, literal, or_, select, text, union_all
+from sqlalchemy import and_, literal, or_, select, text, union_all
 from sqlalchemy.orm import Session
 
 from ..access.contracts import AccessContext
@@ -28,6 +28,7 @@ from ..db.models import (
     SessionSetting,
     UsageEvent,
 )
+from ..jobs.usage import workflow_usage_rows
 from ..jobs.workflow_inputs import workflow_transformations
 from ..settings.outcome_plans import resolve_workflow_inputs
 from ..settings.workflow_stage_types import StageDefinition
@@ -1085,83 +1086,27 @@ def build_workflow_snapshot(
             for scope in stage_usage_scopes.values()
             if scope.get("usage_stage")
         }
-        usage_filters = []
-        if artifact_ids:
-            usage_filters.append(UsageEvent.artifact_id.in_(artifact_ids))
-        if metric_job_ids:
-            usage_filters.append(UsageEvent.job_id.in_(metric_job_ids))
-        if generation_run_ids:
-            usage_filters.append(UsageEvent.generation_run_id.in_(generation_run_ids))
-        if agent_run_ids:
-            usage_filters.append(UsageEvent.agent_run_id.in_(agent_run_ids))
-        if usage_stages:
-            usage_filters.append(UsageEvent.stage.in_(usage_stages))
-        usage_rows: list[Any] = []
-        if usage_filters:
-            usage_rows = list(
-                session.execute(
-                    select(
-                        UsageEvent.job_id,
-                        UsageEvent.artifact_id,
-                        UsageEvent.generation_run_id,
-                        UsageEvent.agent_run_id,
-                        UsageEvent.stage,
-                        UsageEvent.model_id,
-                        func.sum(UsageEvent.input_tokens).label("input_tokens"),
-                        func.sum(UsageEvent.cached_input_tokens).label("cached_input_tokens"),
-                        func.sum(UsageEvent.output_tokens).label("output_tokens"),
-                        func.sum(UsageEvent.cost_usd).label("cost_usd"),
-                        func.count(UsageEvent.cost_usd).label("priced_event_count"),
-                        func.count(UsageEvent.id).label("event_count"),
-                        func.max(
-                            case(
-                                (UsageEvent.raw_usage_json["estimated"].as_boolean().is_(True), 1),
-                                else_=0,
-                            )
-                        ).label("estimated"),
-                        func.max(
-                            case(
-                                (
-                                    and_(
-                                        UsageEvent.raw_usage_json["commercial"]
-                                        .as_boolean()
-                                        .is_(True),
-                                        UsageEvent.cost_usd.is_(None),
-                                    ),
-                                    1,
-                                ),
-                                else_=0,
-                            )
-                        ).label("has_unpriced_usage"),
-                        func.max(UsageEvent.created_at).label("created_at"),
-                    )
-                    .where(
-                        UsageEvent.session_id == session_id,
-                        or_(*usage_filters),
-                    )
-                    .group_by(
-                        UsageEvent.job_id,
-                        UsageEvent.artifact_id,
-                        UsageEvent.generation_run_id,
-                        UsageEvent.agent_run_id,
-                        UsageEvent.stage,
-                        UsageEvent.model_id,
-                    )
-                ).all()
+        usage_rows = workflow_usage_rows(
+            session,
+            session_id=session_id,
+            artifact_ids=artifact_ids,
+            metric_job_ids=metric_job_ids,
+            generation_run_ids=generation_run_ids,
+            agent_run_ids=agent_run_ids,
+            usage_stages=usage_stages,
+        )
+        linked_scopes = {
+            str(stage["key"]): any(
+                stage_usage_scopes.get(str(stage["key"]), {}).get(key)
+                for key in ("artifact_id", "generation_run_id", "agent_run_id", "job_id")
             )
+            for stage in stages
+        }
         for stage in stages:
             scope = stage_usage_scopes.get(str(stage["key"]), {})
             matching = []
             for row in usage_rows:
-                linked_scope = any(
-                    scope.get(key)
-                    for key in (
-                        "artifact_id",
-                        "generation_run_id",
-                        "agent_run_id",
-                        "job_id",
-                    )
-                )
+                linked_scope = linked_scopes[str(stage["key"])]
                 matched = bool(
                     (scope.get("artifact_id") and row.artifact_id == scope["artifact_id"])
                     or (

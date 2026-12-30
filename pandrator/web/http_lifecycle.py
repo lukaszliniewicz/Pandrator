@@ -150,31 +150,31 @@ def _endpoint_name() -> str:
     return str(request.endpoint or "").rsplit(".", 1)[-1]
 
 
-# Successful reads of these endpoints record nothing about who did what: the app
-# shell, its static assets, and the status feeds every open tab polls. Auditing
-# them committed one row per poll and per asset, so status polling alone filled
-# the audit log's event cap within hours and evicted every meaningful event.
-# Denied and failed requests to them are still audited.
-_AMBIENT_READ_ENDPOINTS = frozenset(
+# The audit log holds a limited number of events. It records changes and refused
+# requests, and of the reads only these: credentials, the log itself and files.
+# A row for every read would push the rest out within hours.
+_AUDITED_READ_ENDPOINTS = frozenset(
     {
-        "auth_status",
-        "event_snapshot",
-        "events",
-        "frontend_asset",
-        "manager_status",
-        "pandrator_favicon",
-        "pandrator_logo_webp",
-        "spa",
-        "static",
+        "artifact_content",
+        "audit_events",
+        "automation_client_list",
+        "credential_list",
+        "export_audio_version",
+        "project_export_manifest",
+        "token_list",
+        "transcription_result",
     }
 )
 
 
-def _is_ambient_read(status_code: int) -> bool:
+def _should_audit(status_code: int) -> bool:
+    if status_code >= 400 or request.method not in {"GET", "HEAD"}:
+        return True
     return (
-        request.method in {"GET", "HEAD"}
-        and status_code < 400
-        and _endpoint_name() in _AMBIENT_READ_ENDPOINTS
+        _endpoint_name() in _AUDITED_READ_ENDPOINTS
+        # The browser asked whether the file it holds is still the same.
+        and status_code != 304
+        and not getattr(g, "audit_routine_read", False)
     )
 
 
@@ -750,10 +750,16 @@ class ApiGuards:
                 # keep their normal parent-document policy and range support.
                 response.headers["Content-Security-Policy"] += "; sandbox allow-downloads"
             if request.path.startswith(("/api/", "/share/")):
-                response.headers["Cache-Control"] = "private, no-store"
+                # These files never change. The browser keeps them but asks each
+                # time, so access is checked and nothing is sent twice.
+                response.headers["Cache-Control"] = (
+                    "private, no-cache"
+                    if _endpoint_name() in {"artifact_content", "artifact_waveform"}
+                    else "private, no-store"
+                )
             if request.path.startswith(("/share/", "/api/v1/public-links/")):
                 response.headers["X-Robots-Tag"] = "noindex, nofollow"
-            if _is_ambient_read(response.status_code):
+            if not _should_audit(response.status_code):
                 return response
             principal = self.principal()
             if principal is not None:
@@ -783,6 +789,7 @@ class ApiGuards:
                             "audit_resource_id",
                             None,
                         ),
+                        durable=request.method not in {"GET", "HEAD"},
                     )
                 except Exception as error:
                     self.app.logger.error(

@@ -723,6 +723,7 @@ def _reviewed_entries_in_session(
     backend: str = "*",
     workspace_id: str | None = None,
     predicate: ColumnElement[bool] | None = None,
+    any_language_and_backend: bool = False,
 ) -> list[PronunciationEntry]:
     normalized_language = normalize_language(language)
     normalized_backend = normalize_backend(backend)
@@ -747,8 +748,18 @@ def _reviewed_entries_in_session(
                 PronunciationEntry.workspace_id == owner.workspace_id,
                 PronunciationEntry.status == "reviewed",
                 scope_filter,
-                PronunciationEntry.language.in_(tuple(dict.fromkeys((normalized_language, "und")))),
-                PronunciationEntry.backend.in_(tuple(dict.fromkeys((normalized_backend, "*")))),
+                *(
+                    []
+                    if any_language_and_backend
+                    else [
+                        PronunciationEntry.language.in_(
+                            tuple(dict.fromkeys((normalized_language, "und")))
+                        ),
+                        PronunciationEntry.backend.in_(
+                            tuple(dict.fromkeys((normalized_backend, "*")))
+                        ),
+                    ]
+                ),
             )
         ).all()
     )
@@ -765,6 +776,7 @@ def _reviewed_candidates_in_session(
     backend: str = "*",
     workspace_id: str | None = None,
     predicate: ColumnElement[bool] | None = None,
+    any_language_and_backend: bool = False,
 ) -> list[PronunciationCandidate]:
     entries = _reviewed_entries_in_session(
         session,
@@ -773,6 +785,7 @@ def _reviewed_candidates_in_session(
         backend=backend,
         workspace_id=workspace_id,
         predicate=predicate,
+        any_language_and_backend=any_language_and_backend,
     )
     return [
         PronunciationCandidate(
@@ -820,6 +833,26 @@ class ReviewedPronunciationCache:
         self.session = session
         self.session_id = session_id
         self._candidates: dict[tuple[str, str], list[PronunciationCandidate]] = {}
+        self._all_candidates: list[PronunciationCandidate] | None = None
+
+    def matches_any_reviewed_entry(self, text: str) -> bool:
+        """Whether any reviewed entry visible here occurs in ``text``.
+
+        Used when the backend and language of a future take are not known yet,
+        so a block whose words can change under some dictionary entry is never
+        ruled out before the ancestors are searched.
+        """
+        if self._all_candidates is None:
+            self._all_candidates = _reviewed_candidates_in_session(
+                self.session,
+                session_id=self.session_id,
+                language="und",
+                backend="*",
+                any_language_and_backend=True,
+            )
+        return any(
+            _bounded_contains(text, candidate.source_form) for candidate in self._all_candidates
+        )
 
     def resolve(self, text: str, *, language: str, backend: str = "*") -> list[dict[str, Any]]:
         key = (normalize_language(language), normalize_backend(backend))

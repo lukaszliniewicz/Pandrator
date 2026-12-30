@@ -39,6 +39,8 @@ class _FakeDatabase:
         self.units.append(unit)
         yield cast(Session, unit)
 
+    snapshot_session = immediate_session
+
 
 def _install_annotation_units(
     monkeypatch: pytest.MonkeyPatch,

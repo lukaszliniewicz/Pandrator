@@ -5,9 +5,11 @@ from __future__ import annotations
 import hashlib
 import json
 import secrets
+from collections.abc import Callable, Iterable
+from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
 
 from sqlalchemy import func, select, update
 from sqlalchemy.exc import SQLAlchemyError
@@ -96,6 +98,27 @@ _INSPECTION_ACTIONS = frozenset(
     }
 )
 _MAX_INSPECTION_COMMANDS = 25
+
+
+_Result = TypeVar("_Result")
+
+
+class WorkedOutAhead:
+    """What was worked out from a snapshot, before a change took the write lock.
+
+    A result is kept under everything that it was made from. The change checks and
+    asks again with what is true by then: the same gets the result, and anything
+    else is worked out anew.
+    """
+
+    def __init__(self) -> None:
+        self._results: dict[str, Any] = {}
+
+    def get(self, made_from: list[Any], work: Callable[[], _Result]) -> _Result:
+        key = _canonical_hash(made_from)
+        if key not in self._results:
+            self._results[key] = work()
+        return self._results[key]
 
 
 def _canonical_hash(value: Any) -> str:
@@ -517,6 +540,38 @@ def _build_phase_packets(
             }
         )
     return packets
+
+
+def _accepted_operations(
+    answers: Iterable[dict[str, Any] | None],
+) -> tuple[list[dict[str, Any]], int]:
+    """The changes that the accepted answers make, in their order, and how many were refused."""
+    operations: list[dict[str, Any]] = []
+    rejected = 0
+    for answer in answers:
+        output = dict(answer or {})
+        for name in ("accepted_proposal_operations", "operations"):
+            operations.extend(
+                dict(item) for item in output.get(name) or [] if isinstance(item, dict)
+            )
+        rejected += len(output.get("rejected_proposal_ids") or [])
+    return operations, rejected
+
+
+def _has_packet(batch: SourceCleaningDispatchBatch) -> bool:
+    return dict(batch.input_json or {}).get("packet_version") == _PACKET_VERSION
+
+
+def _apply_trusted(
+    document: source_cleaning.SourceDocument, operations: list[dict[str, Any]]
+) -> source_cleaning.CleaningResult:
+    """Operations that were checked when they were accepted."""
+    return source_cleaning.apply_cleaning_operations(
+        document,
+        operations,
+        max_replacement_chars=50_000,
+        trusted_operations=len(operations),
+    )
 
 
 class SourceCleaningDispatchRunService:
@@ -1229,6 +1284,32 @@ class SourceCleaningDispatchRunService:
             "lease_expires_at": _iso(batch.lease_expires_at),
         }
 
+    def prepare_claim(self, run_id: str) -> WorkedOutAhead:
+        """Work out what the next phase asks, while others can still save."""
+        ahead = WorkedOutAhead()
+        with self.database.snapshot_session() as session:
+            require_source_dispatch_access(session, "run", run_id, ProjectAction.RUN)
+            run = session.get(SourceCleaningDispatchRun, run_id)
+            batch = session.scalar(
+                select(SourceCleaningDispatchBatch)
+                .where(
+                    SourceCleaningDispatchBatch.dispatch_run_id == run_id,
+                    SourceCleaningDispatchBatch.status != "completed",
+                    SourceCleaningDispatchBatch.phase.in_(_DISPATCH_PHASE_ORDER),
+                )
+                .order_by(SourceCleaningDispatchBatch.ordinal)
+                .limit(1)
+            )
+            if run is not None and batch is not None and not _has_packet(batch):
+                self._try_ahead(lambda: self._phase_packet(session, run, batch.phase, ahead))
+        return ahead
+
+    @staticmethod
+    def _try_ahead(work: Callable[[], object]) -> None:
+        """A reason to refuse is given by the change itself, which looks again."""
+        with suppress(DispatchError):
+            work()
+
     def claim_in_session(
         self,
         session: Session,
@@ -1236,6 +1317,7 @@ class SourceCleaningDispatchRunService:
         run_id: str,
         claim_key: str,
         lease_seconds: int,
+        ahead: WorkedOutAhead | None = None,
     ) -> dict[str, Any]:
         require_source_dispatch_access(session, "run", run_id, ProjectAction.RUN)
         run = session.get(SourceCleaningDispatchRun, run_id)
@@ -1313,7 +1395,7 @@ class SourceCleaningDispatchRunService:
                 409,
                 retryable=True,
             )
-        self._ensure_batch_packet(session, run, next_batch)
+        self._ensure_batch_packet(session, run, next_batch, ahead or WorkedOutAhead())
         next_batch.status = "leased"
         next_batch.claim_key = claim_key
         next_batch.lease_token = secrets.token_urlsafe(32)
@@ -1408,6 +1490,77 @@ class SourceCleaningDispatchRunService:
         session.flush()
         return {"batch_id": batch.id, "status": "ready", "lease_expires_at": None}
 
+    def prepare_inspection(
+        self,
+        batch_id: str,
+        *,
+        lease_token: str,
+        action: str,
+        arguments: dict[str, Any],
+        view: str,
+    ) -> WorkedOutAhead:
+        """Search the book while others can still save."""
+        ahead = WorkedOutAhead()
+        with self.database.snapshot_session() as session:
+            run, batch = self._leased(session, batch_id, lease_token)
+            if run is not None and batch is not None:
+                self._try_ahead(
+                    lambda: self._look_into(
+                        session, run, view, _validated_inspection_command(action, arguments), ahead
+                    )
+                )
+        return ahead
+
+    @staticmethod
+    def _leased(
+        session: Session, batch_id: str, lease_token: str
+    ) -> tuple[SourceCleaningDispatchRun, SourceCleaningDispatchBatch] | tuple[None, None]:
+        """The phase and its run, when it is this caller's to work on."""
+        require_source_dispatch_access(session, "batch", batch_id, ProjectAction.RUN)
+        batch = session.get(SourceCleaningDispatchBatch, batch_id)
+        if (
+            batch is None
+            or batch.status != "leased"
+            or batch.lease_token != lease_token
+            or not _active_lease(batch.lease_expires_at, utcnow())
+        ):
+            return None, None
+        run = session.get(SourceCleaningDispatchRun, batch.dispatch_run_id)
+        return (None, None) if run is None else (run, batch)
+
+    def _look_into(
+        self,
+        session: Session,
+        run: SourceCleaningDispatchRun,
+        view: str,
+        command: dict[str, Any],
+        ahead: WorkedOutAhead,
+    ) -> tuple[Any, set[str]]:
+        """What the tool finds, and the blocks that are still part of the text."""
+        whole, _deterministic_operations = self._load_index(session, run, ahead)
+        prior_operations, _rejected = self._completed_operations(session, run.id)
+        remaining = self._remaining_text(session, run, prior_operations, ahead)
+        if view == "source":
+            source_payload = whole.attributes.get("epub_source_inspection_document")
+            if not isinstance(source_payload, dict):
+                raise DispatchError(
+                    "source_inspection_unavailable",
+                    "Raw source inspection is unavailable for this run.",
+                    409,
+                )
+            inspected = source_cleaning.SourceDocument.from_dict(source_payload)
+        else:
+            inspected = whole if view == "baseline" else remaining
+        observation = ahead.get(
+            ["observation", run.index_artifact_id, prior_operations, view, command],
+            lambda: execute_tool_action(
+                source_cleaning.SourceCleaningTools(inspected),
+                command,
+                max_batch_commands=_MAX_INSPECTION_COMMANDS,
+            ),
+        )
+        return observation, {block.block_id for block in remaining.blocks}
+
     def inspect_in_session(
         self,
         session: Session,
@@ -1417,6 +1570,7 @@ class SourceCleaningDispatchRunService:
         action: str,
         arguments: dict[str, Any],
         view: str,
+        ahead: WorkedOutAhead | None = None,
     ) -> dict[str, Any]:
         require_source_dispatch_access(session, "batch", batch_id, ProjectAction.RUN)
         batch = session.get(SourceCleaningDispatchBatch, batch_id)
@@ -1433,38 +1587,10 @@ class SourceCleaningDispatchRunService:
                 "lease_expired", "The dispatch lease has expired.", 409, retryable=True
             )
         command = _validated_inspection_command(action, arguments)
-        baseline_document, _deterministic_operations = self._load_index(session, run)
-        prior_operations, _rejected = self._completed_operations(session, run.id)
-        if prior_operations:
-            prior_result = source_cleaning.apply_cleaning_operations(
-                baseline_document,
-                prior_operations,
-                max_replacement_chars=50_000,
-                trusted_operations=len(prior_operations),
-            )
-            working_document = baseline_document.excluding_blocks(
-                set(prior_result.deleted_block_ids)
-            )
-        else:
-            working_document = baseline_document
-        if view == "source":
-            source_payload = baseline_document.attributes.get("epub_source_inspection_document")
-            if not isinstance(source_payload, dict):
-                raise DispatchError(
-                    "source_inspection_unavailable",
-                    "Raw source inspection is unavailable for this run.",
-                    409,
-                )
-            inspected_document = source_cleaning.SourceDocument.from_dict(source_payload)
-        else:
-            inspected_document = baseline_document if view == "baseline" else working_document
-        observation = execute_tool_action(
-            source_cleaning.SourceCleaningTools(inspected_document),
-            command,
-            max_batch_commands=_MAX_INSPECTION_COMMANDS,
+        observation, working_ids = self._look_into(
+            session, run, view, command, ahead or WorkedOutAhead()
         )
         returned_ids = _inspection_block_ids(observation)
-        working_ids = {block.block_id for block in working_document.blocks}
         promoted_ids = set() if view == "source" else returned_ids & working_ids
         baseline_only_ids = returned_ids - working_ids if view == "baseline" else set()
         source_only_ids = returned_ids if view == "source" else set()
@@ -1616,36 +1742,23 @@ class SourceCleaningDispatchRunService:
         session: Session,
         run_id: str,
     ) -> tuple[list[dict[str, Any]], int]:
-        operations: list[dict[str, Any]] = []
-        rejected = 0
-        batches = list(
+        return _accepted_operations(
             session.scalars(
-                select(SourceCleaningDispatchBatch)
+                select(SourceCleaningDispatchBatch.normalized_output_json)
                 .where(
                     SourceCleaningDispatchBatch.dispatch_run_id == run_id,
                     SourceCleaningDispatchBatch.status == "completed",
                 )
                 .order_by(SourceCleaningDispatchBatch.ordinal)
-            ).all()
+            )
         )
-        for batch in batches:
-            output = dict(batch.normalized_output_json or {})
-            operations.extend(
-                dict(item)
-                for item in output.get("accepted_proposal_operations") or []
-                if isinstance(item, dict)
-            )
-            operations.extend(
-                dict(item) for item in output.get("operations") or [] if isinstance(item, dict)
-            )
-            rejected += len(output.get("rejected_proposal_ids") or [])
-        return operations, rejected
 
     def _normalize_submission(
         self,
         session: Session,
         batch: SourceCleaningDispatchBatch,
         result: dict[str, Any],
+        ahead: WorkedOutAhead,
     ) -> dict[str, Any]:
         if str(result.get("kind") or "") != "source_cleaning":
             raise DispatchError(
@@ -1738,7 +1851,7 @@ class SourceCleaningDispatchRunService:
             if proposals[operation_id].get("origin") != "deterministic"
         }
         self._refuse_oversized_deletions(
-            session, batch, [*prior_operations, *own_rules], candidates, operations
+            session, batch, [*prior_operations, *own_rules], candidates, operations, ahead
         )
         return {
             "kind": "source_cleaning",
@@ -1762,6 +1875,7 @@ class SourceCleaningDispatchRunService:
         trusted: list[dict[str, Any]],
         candidates: dict[str, dict[str, Any]],
         operations: list[dict[str, Any]],
+        ahead: WorkedOutAhead,
     ) -> None:
         """Say so while the batch can still be corrected, not when the run ends."""
         checked = [*candidates.values(), *operations]
@@ -1769,12 +1883,15 @@ class SourceCleaningDispatchRunService:
             return
         run = session.get(SourceCleaningDispatchRun, batch.dispatch_run_id)
         assert run is not None
-        document, _deterministic_operations = self._load_index(session, run)
-        result = source_cleaning.apply_cleaning_operations(
-            document,
-            [*trusted, *checked],
-            max_replacement_chars=50_000,
-            trusted_operations=len(trusted),
+        document, _deterministic_operations = self._load_index(session, run, ahead)
+        result = ahead.get(
+            ["checked", run.index_artifact_id, trusted, checked],
+            lambda: source_cleaning.apply_cleaning_operations(
+                document,
+                [*trusted, *checked],
+                max_replacement_chars=50_000,
+                trusted_operations=len(trusted),
+            ),
         )
         for skipped in source_cleaning.oversized_deletions(result):
             message = f"Refused: {skipped['reason']}."
@@ -1817,6 +1934,31 @@ class SourceCleaningDispatchRunService:
             "error_message": run.error_message,
         }
 
+    def prepare_submission(
+        self, batch_id: str, *, lease_token: str, result: dict[str, Any]
+    ) -> WorkedOutAhead:
+        """Check the answer, and clean the book when it is the last, while others can still save."""
+        ahead = WorkedOutAhead()
+        with self.database.snapshot_session() as session:
+            run, batch = self._leased(session, batch_id, lease_token)
+            if run is not None and batch is not None:
+                self._try_ahead(lambda: self._submission_ahead(session, run, batch, result, ahead))
+        return ahead
+
+    def _submission_ahead(
+        self,
+        session: Session,
+        run: SourceCleaningDispatchRun,
+        batch: SourceCleaningDispatchBatch,
+        result: dict[str, Any],
+        ahead: WorkedOutAhead,
+    ) -> None:
+        normalized = self._normalize_submission(session, batch, result, ahead)
+        if int(run.completed_batch_count or 0) + 1 >= int(run.batch_count or 0):
+            operations, _rejected = self._completed_operations(session, run.id)
+            accepted, _rejected = _accepted_operations([normalized])
+            self._cleaned(session, run, [*operations, *accepted], ahead)
+
     def submit_in_session(
         self,
         session: Session,
@@ -1825,7 +1967,9 @@ class SourceCleaningDispatchRunService:
         lease_token: str,
         submission_key: str,
         result: dict[str, Any],
+        ahead: WorkedOutAhead | None = None,
     ) -> tuple[dict[str, Any], int]:
+        ahead = ahead or WorkedOutAhead()
         require_source_dispatch_access(session, "batch", batch_id, ProjectAction.RUN)
         batch = session.get(SourceCleaningDispatchBatch, batch_id)
         if batch is None:
@@ -1839,7 +1983,7 @@ class SourceCleaningDispatchRunService:
         if batch.status == "completed":
             if batch.submission_key == submission_key and batch.output_hash == raw_hash:
                 if run.status == "finalizing":
-                    self._retry_finalize(session, run)
+                    self._retry_finalize(session, run, ahead)
                 return self._submit_payload(run, batch), (200 if run.status == "completed" else 202)
             raise DispatchError(
                 "batch_completed",
@@ -1853,7 +1997,7 @@ class SourceCleaningDispatchRunService:
             raise DispatchError(
                 "lease_expired", "The dispatch lease has expired.", 409, retryable=True
             )
-        normalized = self._normalize_submission(session, batch, result)
+        normalized = self._normalize_submission(session, batch, result, ahead)
         batch.status = "completed"
         batch.normalized_output_json = normalized
         batch.output_hash = raw_hash
@@ -1877,7 +2021,7 @@ class SourceCleaningDispatchRunService:
             run.status = "finalizing"
             run.error_code = None
             run.error_message = None
-            self._retry_finalize(session, run)
+            self._retry_finalize(session, run, ahead)
             status = 200 if run.status == "completed" else 202
         else:
             run.status = "running"
@@ -1890,7 +2034,8 @@ class SourceCleaningDispatchRunService:
         self,
         session: Session,
         run: SourceCleaningDispatchRun,
-    ) -> tuple[Any, list[dict[str, Any]]]:
+        ahead: WorkedOutAhead,
+    ) -> tuple[source_cleaning.SourceDocument, list[dict[str, Any]]]:
         _require_source_input_access(session, run.session_id, run.index_artifact_id)
         artifact = session.get(Artifact, run.index_artifact_id)
         if artifact is None or artifact.state == "deleted" or not artifact.content_hash:
@@ -1899,6 +2044,13 @@ class SourceCleaningDispatchRunService:
                 "The persisted source-cleaning index is unavailable.",
                 409,
             )
+        return ahead.get(
+            ["index", artifact.id, artifact.content_hash], lambda: self._read_index(artifact)
+        )
+
+    def _read_index(
+        self, artifact: Artifact
+    ) -> tuple[source_cleaning.SourceDocument, list[dict[str, Any]]]:
         try:
             path = self.artifacts.paths.managed_path(artifact.relative_path)
             if sha256_file(path) != artifact.content_hash:
@@ -1932,57 +2084,81 @@ class SourceCleaningDispatchRunService:
             deterministic_operations,
         )
 
+    def _remaining_text(
+        self,
+        session: Session,
+        run: SourceCleaningDispatchRun,
+        prior_operations: list[dict[str, Any]],
+        ahead: WorkedOutAhead,
+    ) -> source_cleaning.SourceDocument:
+        """The document without what the accepted phases took out."""
+        document, _deterministic_operations = self._load_index(session, run, ahead)
+        if not prior_operations:
+            return document
+        return ahead.get(
+            ["remaining", run.index_artifact_id, prior_operations],
+            lambda: document.excluding_blocks(
+                set(_apply_trusted(document, prior_operations).deleted_block_ids)
+            ),
+        )
+
+    def _phase_packet(
+        self,
+        session: Session,
+        run: SourceCleaningDispatchRun,
+        phase: str,
+        ahead: WorkedOutAhead,
+    ) -> dict[str, Any]:
+        _document, deterministic_operations = self._load_index(session, run, ahead)
+        prior_operations, _rejected = self._completed_operations(session, run.id)
+        settings = dict(run.settings_json or {})
+        remaining = self._remaining_text(session, run, prior_operations, ahead)
+        packets = ahead.get(
+            ["packets", run.index_artifact_id, prior_operations, settings],
+            lambda: _build_phase_packets(
+                remaining,
+                deterministic_operations,
+                instructions=str(settings.get("instructions") or ""),
+                evidence_limit=int(settings.get("evidence_limit") or 500),
+            ),
+        )
+        packet = next((item for item in packets if item.get("phase") == phase), None)
+        if packet is None:
+            raise DispatchError(
+                "preparation_conflict",
+                f"No editorial packet could be built for phase '{phase}'.",
+                409,
+            )
+        return {
+            **packet,
+            "packet_version": _PACKET_VERSION,
+            "prior_operation_count": len(prior_operations),
+        }
+
     def _ensure_batch_packet(
         self,
         session: Session,
         run: SourceCleaningDispatchRun,
         batch: SourceCleaningDispatchBatch,
+        ahead: WorkedOutAhead,
     ) -> None:
-        current = dict(batch.input_json or {})
-        if current.get("packet_version") == _PACKET_VERSION:
+        if _has_packet(batch):
             return
-        document, deterministic_operations = self._load_index(session, run)
-        prior_operations, _rejected = self._completed_operations(session, run.id)
-        if prior_operations:
-            prior_result = source_cleaning.apply_cleaning_operations(
-                document,
-                prior_operations,
-                max_replacement_chars=50_000,
-                trusted_operations=len(prior_operations),
-            )
-            working_document = document.excluding_blocks(set(prior_result.deleted_block_ids))
-        else:
-            working_document = document
-        packets = _build_phase_packets(
-            working_document,
-            deterministic_operations,
-            instructions=str(dict(run.settings_json or {}).get("instructions") or ""),
-            evidence_limit=int(dict(run.settings_json or {}).get("evidence_limit") or 500),
-        )
-        packet = next(
-            (item for item in packets if item.get("phase") == batch.phase),
-            None,
-        )
-        if packet is None:
-            raise DispatchError(
-                "preparation_conflict",
-                f"No editorial packet could be built for phase '{batch.phase}'.",
-                409,
-            )
-        packet["packet_version"] = _PACKET_VERSION
-        packet["prior_operation_count"] = len(prior_operations)
+        packet = self._phase_packet(session, run, batch.phase, ahead)
         batch.input_json = packet
         batch.input_hash = _canonical_hash(packet)
         batch.updated_at = utcnow()
         session.flush()
 
-    def _retry_finalize(self, session: Session, run: SourceCleaningDispatchRun) -> None:
+    def _retry_finalize(
+        self, session: Session, run: SourceCleaningDispatchRun, ahead: WorkedOutAhead
+    ) -> None:
         require_source_dispatch_access(session, "run", run.id, ProjectAction.RUN)
         if run.status == "completed":
             return
         try:
             with session.begin_nested():
-                self._materialize(session, run)
+                self._materialize(session, run, ahead)
         except AccessDenied:
             raise
         except DispatchError as error:
@@ -2014,7 +2190,7 @@ class SourceCleaningDispatchRunService:
             raise DispatchError("not_found", "Source-cleaning dispatch run not found.", 404)
         require_no_live_review_holds(session, run.session_id)
         if run.status == "finalizing":
-            self._retry_finalize(session, run)
+            self._retry_finalize(session, run, WorkedOutAhead())
         batch = session.scalar(
             select(SourceCleaningDispatchBatch)
             .where(SourceCleaningDispatchBatch.dispatch_run_id == run.id)
@@ -2024,7 +2200,36 @@ class SourceCleaningDispatchRunService:
             raise DispatchError("not_found", "Source-cleaning dispatch batch not found.", 404)
         return self._submit_payload(run, batch), (200 if run.status == "completed" else 202)
 
-    def _materialize(self, session: Session, run: SourceCleaningDispatchRun) -> None:
+    def _cleaned(
+        self,
+        session: Session,
+        run: SourceCleaningDispatchRun,
+        operations: list[dict[str, Any]],
+        ahead: WorkedOutAhead,
+    ) -> tuple[source_cleaning.CleaningResult, source_cleaning.SourceCleaningValidationReport]:
+        """The cleaned book, with what a person chose to keep, and what is wrong with it."""
+        from ..sources.source_left_out import apply_kept_choices, get_choices
+
+        document, _deterministic_operations = self._load_index(session, run, ahead)
+        choices = get_choices(session, run.session_id)
+        remove_footnotes = bool(dict(run.settings_json or {}).get("remove_footnotes", False))
+
+        def work():
+            result = _apply_trusted(document, operations)
+            result.cleaned_text, result.left_out = apply_kept_choices(
+                choices, result.cleaned_text, result.left_out
+            )
+            return result, source_cleaning.validate_cleaning_result(
+                document, result, remove_footnotes=remove_footnotes
+            )
+
+        return ahead.get(
+            ["cleaned", run.index_artifact_id, operations, choices, remove_footnotes], work
+        )
+
+    def _materialize(
+        self, session: Session, run: SourceCleaningDispatchRun, ahead: WorkedOutAhead
+    ) -> None:
         require_no_live_review_holds(session, run.session_id)
         current_snapshot = self._selection_snapshot(
             session,
@@ -2067,24 +2272,9 @@ class SourceCleaningDispatchRunService:
                 409,
                 retryable=True,
             )
-        document, _deterministic_operations = self._load_index(session, run)
+        document, _deterministic_operations = self._load_index(session, run, ahead)
         operations, rejected = self._completed_operations(session, run.id)
-        result = source_cleaning.apply_cleaning_operations(
-            document,
-            operations,
-            max_replacement_chars=50_000,
-            trusted_operations=len(operations),
-        )
-        from ..sources.source_left_out import apply_kept_choices, get_choices
-
-        result.cleaned_text, result.left_out = apply_kept_choices(
-            get_choices(session, run.session_id), result.cleaned_text, result.left_out
-        )
-        validation = source_cleaning.validate_cleaning_result(
-            document,
-            result,
-            remove_footnotes=bool(dict(run.settings_json or {}).get("remove_footnotes", False)),
-        )
+        result, validation = self._cleaned(session, run, operations, ahead)
         if validation.errors:
             raise DispatchError(
                 "invalid_cleanup_result",

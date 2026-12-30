@@ -1014,6 +1014,7 @@ def build_openapi_document() -> dict:
                 },
                 "post": {
                     "operationId": "registerAutomationClient",
+                    "x-required-scopes": ["app.admin", "app.credentials.write"],
                     "requestBody": {
                         "required": True,
                         "content": {
@@ -4089,6 +4090,15 @@ def build_openapi_document() -> dict:
     ].setdefault("parameters", [])
     if not any(item.get("name") == "Idempotency-Key" for item in topology_parameters):
         topology_parameters.append(dict(idempotency_parameter))
+    if not any(item.get("name") == "view" for item in topology_parameters):
+        topology_parameters.append(
+            {
+                "name": "view",
+                "in": "query",
+                "description": "When full, return the whole lineage and segment ID maps; default returns changed entries only.",
+                "schema": {"type": "string", "enum": ["summary", "full"], "default": "summary"},
+            }
+        )
     for path, method in (
         (
             "/api/v1/sessions/{sessionId}/settings/{section}",
@@ -4781,6 +4791,14 @@ def build_openapi_document() -> dict:
         {"name": name, "in": "header", "required": True, "schema": {"type": "string"}}
         for name in ("If-Match", "Idempotency-Key")
     ]
+    batch["parameters"].append(
+        {
+            "name": "view",
+            "in": "query",
+            "description": "When full, return the whole lineage and segment ID maps; default returns changed entries only.",
+            "schema": {"type": "string", "enum": ["summary", "full"], "default": "summary"},
+        }
+    )
     history = paths["/api/v1/sessions/{sessionId}/generation-plan/revisions"]["get"]
     history["parameters"] = [
         {
@@ -4796,7 +4814,7 @@ def build_openapi_document() -> dict:
         {
             "name": "summary",
             "in": "query",
-            "description": "When true, skip audio-reuse inspection: reuse counts are null with audio_reuse_checked=false. Default full preserves the legacy payload.",
+            "description": "Accepted for older clients and ignored: the list is always short, with null reuse counts and audio_reuse_checked=false; use the single-revision detail for reuse counts.",
             "schema": {"type": "boolean", "default": False},
         },
         {

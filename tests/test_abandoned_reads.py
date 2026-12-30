@@ -202,11 +202,13 @@ def test_whole_plan_cast_freeze_stops_within_one_segment(varied_plan):  # noqa: 
 
 @pytest.mark.parametrize(
     "route",
-    ["generation-segments", "generation-plan/status", "generation-plan/revisions"],
+    # The status and the list of versions look at no single passage any more.
+    ["generation-segments", "generation-plan/revisions/{revision_id}"],
 )
 def test_each_heavy_read_of_a_cast_plan_with_takes_answers_499(varied_plan, route):  # noqa: F811
     plan, actor = varied_plan
     _add_matching_takes(plan, actor)
+    route = route.format(revision_id=plan.revision_id)
     url = f"/api/v1/sessions/{plan.c.p.source['id']}/{route}"
     client = plan.c.r.f.users.alice
     assert client.get(url).status_code == 200
@@ -220,7 +222,7 @@ def test_each_heavy_read_of_a_cast_plan_with_takes_answers_499(varied_plan, rout
         statuses = session.scalars(
             select(m.AuditEvent.status_code).where(m.AuditEvent.path == url)
         ).all()
-    assert sorted(statuses) == [200, 499]
+    assert sorted(statuses) == [499]
     assert _unbound()
 
 
@@ -352,7 +354,7 @@ def test_a_connected_get_matches_the_response_without_a_probe(api):
     assert plain.status_code == probed.status_code == 200
     assert plain.get_json() == probed.get_json()
     assert probe.call_count >= 1
-    assert [status for status, _, _ in _audit_statuses(services)] == [200, 200]
+    assert _audit_statuses(services) == []
     assert _unbound()
 
 

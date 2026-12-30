@@ -139,6 +139,10 @@ def test_single_recordings_do_not_bury_the_files_of_a_project(case):
         page = read(view=view, limit=2)
         assert [item["id"] for item in page["items"]] == [kept.id]
         assert (page["total"], page["single_recordings"]) == (1, 3)
+    # Both numbers count what the filter lets through.
+    texts = read(media_type="text")
+    assert texts["single_recordings"] == 0 and texts["total"] == len(texts["items"])
+    assert read(media_type="audio")["single_recordings"] == 3
     takes = read(role="generation_take")
     assert takes["total"] == len(takes["items"]) == 3
     assert "single_recordings" not in takes

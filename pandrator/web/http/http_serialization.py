@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from ..credentials.credentials import redact_inline_secrets
 from ..db.database import Database
+from ..db.job_execution import RUN_JOB_KINDS
 from ..db.model_base import as_utc
 from ..db.models import Job, SessionRecord
 from ..projects.copy_contracts import PROJECT_COPY_JOB_KIND, public_copy_job_result
@@ -73,7 +74,12 @@ def job_payload(
     include_details: bool = True,
     waiting_for_job: dict[str, Any] | None = None,
     project: dict[str, Any] | None = None,
+    generation_run_id: str | None = None,
 ) -> dict[str, Any]:
+    """What a job looks like from outside.
+
+    A list that did not load the payloads names the recording run of each job.
+    """
     payload = model_payload(
         record,
         (
@@ -111,17 +117,10 @@ def job_payload(
         )
     if include_details and record.kind == "tts.preview":
         payload["payload_json"] = public_preview_payload(record.payload_json)
-    run_id = (
-        (record.payload_json or {}).get("generation_run_id")
-        if record.kind in {"generation.run", "generation.repair-existing"}
-        else None
-    )
-    payload["generation_run_id"] = (
-        run_id
-        if record.kind in {"generation.run", "generation.repair-existing"}
-        and isinstance(run_id, str)
-        else None
-    )
+    if record.kind in RUN_JOB_KINDS and generation_run_id is None:
+        named = (record.payload_json or {}).get("generation_run_id")
+        generation_run_id = named if isinstance(named, str) else None
+    payload["generation_run_id"] = generation_run_id
     if include_details and record.kind in {
         "voice.publish",
         "voice.unpublish",

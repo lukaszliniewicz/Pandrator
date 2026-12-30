@@ -1758,7 +1758,6 @@ export type OutputAssembly = {
   progress_detail?: string | null;
   settings_hash?: string | null;
   error_message?: string | null;
-  settings?: Record<string, unknown>;
   created_at?: string;
   updated_at?: string;
 };

@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from pandrator.web.db.models import SessionRecord
+from pandrator.web.db.models import SessionRecord, SourceAsset
 from pandrator.web.sources import source_management
 from pandrator.web.sources.source_management import (
     change_source_in_session,
@@ -104,6 +104,34 @@ def test_file_changed_between_check_and_transaction_is_refused(sources: Sources)
             )
     with services.database.session() as session:
         assert session.get_one(SessionRecord, target.id).revision == target.revision
+
+
+def test_a_source_renamed_after_the_check_is_checked_again(sources: Sources) -> None:
+    target = sources.record("Target")
+    incoming = sources.artifact("replacement.txt")
+    asset = sources.library.ensure_for_artifact(incoming.id)
+    services = _services(sources)
+    prepared = prepare_source_change(
+        services, target.id, "changeSessionSource", asset.id, "primary"
+    )
+    assert prepared is not None
+    with services.database.immediate_session() as session:
+        session.get_one(SourceAsset, asset.id).display_name = "replacement.mp4"
+        session.get_one(SourceAsset, asset.id).kind = "mp4"
+    with services.database.session() as session:
+        impact = preview_source_change(session, target.id, "primary", asset.id)
+    with services.database.immediate_session() as session:
+        with pytest.raises(ValueError, match="not readable media"):
+            change_source_in_session(
+                services,
+                session,
+                target.id,
+                role="primary",
+                new_source_asset_id=asset.id,
+                expected_revision=impact["session_revision"],
+                impact_token=impact["impact_token"],
+                prepared_source=prepared,
+            )
 
 
 def test_file_changed_during_hash_is_noticed(sources: Sources, monkeypatch) -> None:

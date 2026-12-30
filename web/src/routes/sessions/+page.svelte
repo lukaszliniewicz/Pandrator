@@ -166,27 +166,38 @@
     if (expanded) void loadFiles(id);
   }
   const FILES = 50;
+  let filesRequest = 0;
   /** The files of a project, or the next ones; what is shown stays until the answer is there. */
   async function loadFiles(id: string, more = false) {
-    const known = more ? (files[id]?.items ?? []) : [];
+    const current = ++filesRequest;
+    const shown = more ? files[id] : undefined;
+    let known = shown?.items ?? [];
     filesLoading = id;
     filesError = '';
     try {
-      const page = await artifactApi.list({
-        sessionId: id,
-        limit: FILES,
-        offset: known.length
-      });
+      const read = (offset: number, limit: number) =>
+        artifactApi.list({ sessionId: id, limit, offset });
+      let page = await read(known.length, FILES);
       const seen = new Set(known.map((item) => item.id));
+      if (
+        shown &&
+        (page.total !== shown.total ||
+          page.items.some((item) => seen.has(item.id)))
+      ) {
+        // Files came or went meanwhile, so every place has moved: read from the top.
+        page = await read(0, Math.min(500, known.length + FILES));
+        known = [];
+      }
+      if (current !== filesRequest) return;
       files[id] = {
-        items: [...known, ...page.items.filter((item) => !seen.has(item.id))],
+        items: [...known, ...page.items],
         total: page.total ?? 0,
         recordings: page.single_recordings ?? 0
       };
     } catch (caught) {
-      if (expanded === id) filesError = errorMessage(caught);
+      if (current === filesRequest) filesError = errorMessage(caught);
     } finally {
-      if (filesLoading === id) filesLoading = '';
+      if (current === filesRequest) filesLoading = '';
     }
   }
   async function trash(item: SessionRecord) {

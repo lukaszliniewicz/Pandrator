@@ -947,6 +947,118 @@ class GenerationMissingOnlyTests(unittest.TestCase):
         )
         self.assertNotIn("preserve_identity_fingerprints", preview)
 
+    def test_stale_preview_skips_identity_for_blocks_without_a_take(self):
+        from pandrator.web.generation.generation_selection import compute_selection
+
+        session_id, revision_id, segment_ids = self._create_case(texts=["A", "B", "C"])
+        snapshot = self._resolved(session_id, self._override())
+        with patch(
+            "pandrator.web.plans.generation_audio_identity.AudioIdentityContext.for_segment",
+            side_effect=AssertionError("no take means no identity to compile"),
+        ):
+            with self.database.session() as session:
+                selection = compute_selection(session, revision_id, snapshot, "stale")
+        self.assertEqual(len(segment_ids), selection["generate_count"])
+        self.assertEqual(len(segment_ids), selection["reasons"]["missing_audio"])
+        self.assertEqual(0, selection["preserve_count"])
+
+    def test_selection_hash_binds_cast_speaker_plan_and_saved_voice_references(self):
+        from pandrator.web.cast.generation_controls import (
+            get_generation_controls,
+            save_generation_controls,
+        )
+        from pandrator.web.cast.project_speech_references import put_project_speech_reference
+        from pandrator.web.db.models import PerformancePlan
+        from pandrator.web.settings.settings_policy import RevisionConflict
+
+        session_id, revision_id, _segment_ids = self._create_case(
+            texts=["One", "Two"], name="spoken-state"
+        )
+        preview = self.generation.preview_selection(
+            session_id, run_override=self._override(), stale_only=True
+        )
+        hash_before = preview["selection_hash"]
+
+        def refused():
+            with self.assertRaises(RevisionConflict):
+                self.generation.prepare_start(
+                    session_id,
+                    run_override=self._override(),
+                    stale_only=True,
+                    expected_selection_hash=hash_before,
+                )
+
+        # (1) Another voice for a character.
+        with self.database.immediate_session() as edit:
+            controls = get_generation_controls(edit, session_id)
+            save_generation_controls(
+                edit,
+                session_id,
+                expected_revision=controls["revision"],
+                cast={"narrator": {"voice": "Different voice"}},
+            )
+        refused()
+        fresh = self.generation.preview_selection(
+            session_id, run_override=self._override(), stale_only=True
+        )
+        hash_before = fresh["selection_hash"]
+
+        # (2) The adopted speaker plan changes its entries.
+        with self.database.immediate_session() as edit:
+            edit.add(
+                PerformancePlan(
+                    session_id=session_id,
+                    plan_revision_id=revision_id,
+                    base_signature="spoken-state-signature",
+                    settings_json={"performance_enabled": True},
+                    status="adopted",
+                    version=2,
+                )
+            )
+        refused()
+        fresh = self.generation.preview_selection(
+            session_id, run_override=self._override(), stale_only=True
+        )
+        hash_before = fresh["selection_hash"]
+
+        # (3) A saved voice reference is replaced.
+        with self.database.immediate_session() as edit:
+            put_project_speech_reference(
+                edit,
+                session_id,
+                "cast:narrator",
+                selector={"voice": "Referenced voice"},
+                binding={
+                    "adapter": "audio_cpp",
+                    "model": "model",
+                    "voice": "Referenced voice",
+                    "display_name": "Referenced voice",
+                },
+                pin=None,
+                expected_revision=0,
+                authorization_guard=lambda _s: None,
+            )
+        refused()
+        hash_before = self.generation.preview_selection(
+            session_id, run_override=self._override(), stale_only=True
+        )["selection_hash"]
+        # An unrelated project's cast does not invalidate this preview.
+        other_id, _, _ = self._create_case(texts=["Other book"], name="spoken-state-other")
+        with self.database.immediate_session() as edit:
+            save_generation_controls(
+                edit,
+                other_id,
+                expected_revision=0,
+                cast={"narrator": {"voice": "Somebody else"}},
+            )
+        accepted = self.generation.prepare_start(
+            session_id,
+            run_override=self._override(),
+            stale_only=True,
+            expected_selection_hash=hash_before,
+        )
+        self.assertTrue(accepted["requested_segment_ids"])
+
     def test_identity_context_stays_lazy_outside_stale_preview(self):
         session_id, _revision, segment_ids = self._create_case(texts=["A"])
         self._seed_completed(session_id, segment_ids, self._override())

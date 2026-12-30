@@ -56,7 +56,11 @@ def _declared(operation: dict, where: str) -> set[str]:
 def test_the_description_names_every_query_parameter_a_route_reads(routes) -> None:
     missing = {}
     for name, source, operation in routes:
-        read = set(re.findall(r'request\.args(?:\.get(?:list)?\(\s*|\[)"(\w+)"', source))
+        read = set(
+            re.findall(
+                r'(?:request\.args(?:\.get(?:list)?\(|\[)|_query_values\()\s*"(\w+)"', source
+            )
+        )
         if undeclared := read - _declared(operation, "query"):
             missing[name] = sorted(undeclared)
     assert missing == {}

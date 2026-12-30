@@ -10,7 +10,7 @@ import threading
 import time
 import traceback
 from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
-from contextlib import ExitStack, contextmanager, nullcontext
+from contextlib import ExitStack, contextmanager
 from datetime import datetime, timedelta
 from typing import Any, ClassVar, TypeGuard, TypeVar
 
@@ -54,7 +54,7 @@ from ..db.storage_admission import StoragePressure
 from ..ownership.job_identity import job_creation_ownership
 from ..projects.copy_contracts import PROJECT_COPY_JOB_KIND, public_copy_job_result
 from ..settings.network_reach import workspace_reach_scope
-from .generation_progress import job_progress_state
+from .job_heartbeat import JobHeartbeat
 from .job_lane_kinds import (
     DELIVERY_LANE_JOB_KINDS,
     QUICK_OVERTAKE_LIMIT,
@@ -1352,6 +1352,7 @@ class JobQueue:
         progress_state: dict[str, Any] | None | object = _UNSET,
         force_detail: bool = False,
         lease_seconds: int = WORKER_LEASE_SECONDS,
+        renew_lease: bool = True,
     ) -> bool:
         with self.database.immediate_session(
             busy_timeout_ms=HEARTBEAT_WRITE_TIMEOUT_MS, durable=False
@@ -1360,7 +1361,8 @@ class JobQueue:
             job = session.get(Job, job_id, populate_existing=True)
             if not self._owns_lease(job, worker_id, lease_generation):
                 return False
-            job.lease_expires_at = now + timedelta(seconds=max(5, lease_seconds))
+            if renew_lease:
+                job.lease_expires_at = now + timedelta(seconds=max(5, lease_seconds))
             self._clear_passed_lease_grace(job_id)
             job.updated_at = now
             payload: dict[str, Any] = {}
@@ -1408,12 +1410,13 @@ class JobQueue:
         lease_generation: int,
     ) -> bool:
         with self.database.session() as session:
-            job = session.get(Job, job_id)
+            status, owner, generation = session.execute(
+                select(Job.status, Job.lease_owner, Job.lease_generation).where(Job.id == job_id)
+            ).one_or_none() or (None, None, None)
             return bool(
-                job
-                and job.lease_generation == lease_generation
-                and job.status in {"cancel_requested", "canceled"}
-                and (job.lease_owner in {None, worker_id})
+                generation == lease_generation
+                and status in {"cancel_requested", "canceled"}
+                and owner in {None, worker_id}
             )
 
     def request_cancel_in_session(self, session: Session, job_id: str) -> Job:
@@ -1712,6 +1715,8 @@ class Worker:
         # A lane worker claims only these kinds; None claims any job.
         self.kinds = frozenset(kinds) if kinds is not None else None
         self.stop_event = threading.Event()
+        # Of the job this worker runs, or ran last.
+        self.heartbeat: JobHeartbeat | None = None
 
     def register(self, kind: str, handler: JobHandler) -> None:
         self.handlers[kind] = handler
@@ -1871,9 +1876,6 @@ class Worker:
         lease_generation: int,
     ) -> None:
         held_lease: bool | None = None
-        cancel_event = threading.Event()
-        lease_lost_event = threading.Event()
-        monitor_stop = threading.Event()
         log_handler = JobLogHandler(
             self.queue,
             job.id,
@@ -1898,126 +1900,23 @@ class Worker:
                 if time.monotonic() >= deadline or not log_handler.flush_pending(deadline=deadline):
                     break
 
-        last_successful_heartbeat = time.monotonic()
-
-        def renew_lease(
-            *, progress_value: float | None = None, progress_detail: str | None = None
-        ) -> bool | None:
-            nonlocal last_successful_heartbeat
-            state = job_progress_state(job.id)
-            detail = progress_detail
-            state_payload: Any = _UNSET
-            force_detail = False
-            try:
-                # One heartbeat at a time per job: the lock spans the collection
-                # of the pending values, their write and their acknowledgement,
-                # so a concurrent heartbeat cannot acknowledge values that
-                # another one collected but has not stored yet.
-                with state.heartbeat_lock if state is not None else nullcontext():
-                    if state is not None:
-                        # A retry that a batch worker thread recorded is folded into
-                        # this heartbeat, even when the caller had no detail of its own.
-                        detail_changed, composed = state.desired_detail()
-                        if detail_changed:
-                            # A composed None clears an expired retry suffix; a retry-only
-                            # update must reach the job even when a late progress value
-                            # would otherwise keep its detail.
-                            detail = composed
-                            force_detail = True
-                        changed, payload = state.consume_state()
-                        if changed:
-                            state_payload = payload
-                    renewed = self.queue.heartbeat(
-                        job.id,
-                        self.worker_id,
-                        lease_generation=lease_generation,
-                        progress=progress_value,
-                        detail=detail,
-                        progress_state=state_payload,
-                        force_detail=force_detail,
-                        lease_seconds=WORKER_LEASE_SECONDS,
-                    )
-                    if not renewed:
-                        lease_lost_event.set()
-                        cancel_event.set()
-                        return False
-                    if state is not None:
-                        # The write landed, so the returned values may be marked as
-                        # reported; a busy writer leaves them pending for the retry.
-                        state.acknowledge()
-                expected_resources = {
-                    _canonical_tts_resource_key(str(key).strip())
-                    for key in (job.resource_keys_json or [])
-                    if str(key).strip()
-                }
-                resources_renewed = self.queue.heartbeat_resources(
-                    job.id,
-                    self.worker_id,
-                    lease_generation=lease_generation,
-                    lease_seconds=WORKER_LEASE_SECONDS,
-                    expected_keys=sorted(expected_resources),
-                )
-                if expected_resources and not resources_renewed:
-                    lease_lost_event.set()
-                    cancel_event.set()
-                    return False
-                # Keep the grace clock aligned with the full job and resource lease.
-                last_successful_heartbeat = time.monotonic()
-                return True
-            except Exception as error:
-                if is_sqlite_busy(error):
-                    if time.monotonic() - last_successful_heartbeat < (
-                        WORKER_LEASE_SECONDS - WORKER_LEASE_SAFETY_SECONDS
-                    ):
-                        return None
-                    lease_lost_event.set()
-                    cancel_event.set()
-                    return False
-                raise
-
-        def monitor() -> None:
-            """Keep leases alive and observe cancellation even during quiet handlers."""
-            heartbeat_at = 0.0
-            try:
-                while not monitor_stop.wait(0.2):
-                    if self.queue.should_cancel(
-                        job.id,
-                        self.worker_id,
-                        lease_generation=lease_generation,
-                    ):
-                        # A slow handler still needs its lease and its GPU or TTS
-                        # claim until it has ended, so keep beating until it does.
-                        cancel_event.set()
-                    now = time.monotonic()
-                    if now >= heartbeat_at:
-                        renewed = renew_lease()
-                        if renewed is False:
-                            return
-                        if renewed is True:
-                            log_handler.flush_pending()
-                        heartbeat_at = now + (0.2 if renewed is None else WORKER_HEARTBEAT_SECONDS)
-            except Exception as error:
-                self._report_exception(f"Worker monitor failed for job {job.id}", error)
-                lease_lost_event.set()
-                cancel_event.set()
-
-        monitor_thread = threading.Thread(
-            target=monitor,
-            name=f"job-monitor-{job.id[:8]}",
-            daemon=True,
+        heartbeat = JobHeartbeat(
+            self.queue,
+            self.worker_id,
+            job.id,
+            lease_generation,
+            resource_keys={
+                _canonical_tts_resource_key(str(key).strip())
+                for key in (job.resource_keys_json or [])
+                if str(key).strip()
+            },
+            lease_seconds=WORKER_LEASE_SECONDS,
+            safety_seconds=WORKER_LEASE_SAFETY_SECONDS,
+            every_seconds=WORKER_HEARTBEAT_SECONDS,
+            after_renewal=log_handler.flush_pending,
+            on_error=self._report_exception,
         )
-
-        def progress(value: float, detail: str | None = None) -> None:
-            if self.queue.should_cancel(
-                job.id,
-                self.worker_id,
-                lease_generation=lease_generation,
-            ):
-                cancel_event.set()
-            state = job_progress_state(job.id)
-            if state is not None:
-                state.observe(detail, value)
-            renew_lease(progress_value=value, progress_detail=detail)
+        self.heartbeat = heartbeat
 
         try:
             execution_actor = self._execution_actor_for_job(job.id)
@@ -2047,7 +1946,7 @@ class Worker:
                                 )
                             except PermissionError:
                                 raise AdministratorRequired() from None
-                    monitor_thread.start()
+                    heartbeat.start()
                     # Handlers occasionally create child domain records (for
                     # example a GenerationRun) while executing inside a durable
                     # job. Pass the owning job ID as internal context so those
@@ -2062,16 +1961,18 @@ class Worker:
                         write_scope(f"job {job.kind}"),
                     ):
                         try:
-                            result = handler(handler_payload, progress, cancel_event)
+                            result = handler(handler_payload, heartbeat.progress, heartbeat.cancel)
                         except Exception:
                             # Asked before the cleanup of its files and space,
                             # which can wait until the lease has run out.
                             held_lease = self._holds_lease(job.id, lease_generation)
                             raise
+                        finally:
+                            heartbeat.finish()
                         # A handler stops early once its lease is lost, so only a
                         # result returned under the lease is a finished one. The
                         # event is always set before the handler is told to stop.
-                        finished = not lease_lost_event.is_set()
+                        finished = not heartbeat.lost.is_set()
             finally:
                 current_job_lease.reset(lease_token)
             flush_terminal_logs()
@@ -2114,7 +2015,7 @@ class Worker:
                 )
                 flush_terminal_logs()
                 self._record_cancellation(job, lease_generation)
-            elif not lease_lost_event.is_set():
+            elif not heartbeat.lost.is_set():
                 flush_terminal_logs()
                 try:
                     detail = storage_wait_detail(error)
@@ -2219,9 +2120,7 @@ class Worker:
                     accept_expired_lease=held_lease,
                 )
         finally:
-            monitor_stop.set()
-            if monitor_thread.ident is not None:
-                monitor_thread.join(timeout=1.0)
+            heartbeat.stop()
             log_handler.flush_pending()
             log_capture.close()
 

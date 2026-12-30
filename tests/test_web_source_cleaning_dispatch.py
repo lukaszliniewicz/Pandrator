@@ -1,12 +1,14 @@
 import tempfile
 import unittest
 from pathlib import Path
-from threading import Event
+from threading import Event, Thread
 from unittest.mock import patch
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 
+from pandrator.logic import source_cleaning
 from pandrator.logic.source_cleaning import SourceBlock, SourceDocument
+from pandrator.logic.source_cleaning.agent import execute_tool_action
 from pandrator.logic.source_cleaning.deterministic import (
     EpubExtractionResult,
     EpubSourceProbe,
@@ -18,6 +20,7 @@ from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
 from pandrator.web.db.models import (
     Artifact,
+    SessionRecord,
     SessionSource,
     SourceAsset,
     SourceCleaningDispatchBatch,
@@ -32,7 +35,7 @@ from pandrator.web.dispatch.source_cleaning_dispatch import (
     _applicable_operation,
     _build_phase_packets,
 )
-from pandrator.web.sources.source_left_out import insert_passages
+from pandrator.web.sources.source_left_out import insert_passages, set_choices
 from tests.left_out_assertions import (
     assert_before_matches_cleaned_text,
     assert_each_goes_back_to_its_own_place,
@@ -1261,4 +1264,297 @@ class SourceCleaningDispatchWebTests(unittest.TestCase):
                     for blocker in purge._busy(session, session_id)
                     if "dispatch_runs" in blocker
                 ],
+            )
+
+    def _prepared_long_run(self, block_count: int, extra_text: str | None = None):
+        session_id, source_id = self._source()
+        created = self._create(session_id, source_id)
+        document = self._document("book.epub")
+        document.blocks.extend(
+            SourceBlock(
+                block_id=f"line-{index}",
+                text=f"Story paragraph {index} with ordinary words and a full stop.",
+                line_start=10 + index,
+                line_end=10 + index,
+                source_index=10 + index,
+                href="chapter-1.xhtml",
+                tag="p",
+            )
+            for index in range(block_count)
+        )
+        if extra_text:
+            document.blocks.append(
+                SourceBlock(
+                    block_id="pathological",
+                    text=extra_text,
+                    line_start=100 + block_count,
+                    line_end=100 + block_count,
+                    source_index=100 + block_count,
+                    href="chapter-1.xhtml",
+                    tag="p",
+                )
+            )
+        with (
+            patch(
+                "pandrator.web.dispatch.source_cleaning_dispatch.extract_epub_with_diagnostics",
+                return_value=EpubExtractionResult.success(document.plain_text()),
+            ),
+            patch(
+                "pandrator.web.dispatch.source_cleaning_dispatch.source_cleaning."
+                "build_cleaned_epub_source_document",
+                return_value=document,
+            ),
+            patch(
+                "pandrator.web.dispatch.source_cleaning_dispatch.source_cleaning."
+                "propose_embedded_chapter_operations",
+                return_value=[],
+            ),
+        ):
+            self.extension["source_cleaning_dispatch"].prepare_run(
+                created["run_id"], lambda _fraction, _message: None, Event()
+            )
+        return session_id, created["run_id"], document
+
+    def test_a_save_during_a_claim_does_not_wait_for_the_phase_packet(self):
+        _session_id, run_id, _document = self._prepared_long_run(60)
+        entered, release = Event(), Event()
+        original = _build_phase_packets
+
+        def slow_build(*args, **kwargs):
+            entered.set()
+            self.assertTrue(release.wait(30))
+            return original(*args, **kwargs)
+
+        outcome: dict[str, object] = {}
+
+        def claim():
+            outcome["response"] = self.client.post(
+                f"/api/v1/source-cleaning-dispatch-runs/{run_id}/claim",
+                json={},
+                headers=self._headers("source-cleaning-save-during-claim"),
+            )
+
+        with patch(
+            "pandrator.web.dispatch.source_cleaning_dispatch._build_phase_packets",
+            side_effect=slow_build,
+        ):
+            thread = Thread(target=claim)
+            thread.start()
+            try:
+                self.assertTrue(entered.wait(30))
+                # A concurrent save takes the writer while the claim computes
+                # its packet under a read snapshot.
+                with self.extension["database"].immediate_session(busy_timeout_ms=0) as db_session:
+                    db_session.execute(
+                        update(SessionRecord)
+                        .where(SessionRecord.name == "Passive EPUB")
+                        .values(name="Passive EPUB renamed")
+                    )
+            finally:
+                release.set()
+            thread.join(30)
+        self.assertFalse(thread.is_alive())
+        response = outcome["response"]
+        self.assertEqual(200, response.status_code, response.get_json())
+
+    def test_what_was_worked_out_before_the_lock_is_not_worked_out_again(self):
+        _session_id, run_id, _document = self._prepared_long_run(20)
+        module = "pandrator.web.dispatch.source_cleaning_dispatch."
+        with (
+            patch(module + "_build_phase_packets", wraps=_build_phase_packets) as packets,
+            patch(module + "execute_tool_action", wraps=execute_tool_action) as searches,
+            patch(
+                module + "source_cleaning.validate_cleaning_result",
+                wraps=source_cleaning.validate_cleaning_result,
+            ) as results,
+        ):
+            phases = 0
+            while (claim := self._claim(run_id, f"once-claim-{phases}")).status_code == 200:
+                body = claim.get_json()
+                phases += 1
+                self.assertEqual(200, self._look(body, f"once-look-{phases}").status_code)
+                self.assertEqual(200, self._answer(body, f"once-answer-{phases}").status_code)
+        self.assertEqual("completed", self._run(run_id).status)
+        self.assertEqual(phases, packets.call_count)
+        self.assertEqual(phases, searches.call_count)
+        self.assertEqual(1, results.call_count)
+
+    def test_a_choice_made_meanwhile_cleans_the_book_again(self):
+        session_id, run_id, _document = self._prepared_long_run(20)
+        dispatch = self.extension["source_cleaning_dispatch"]
+        original = dispatch.prepare_submission
+        chosen: list[dict[str, str]] = []
+
+        def choose_meanwhile(*args, **kwargs):
+            ahead = original(*args, **kwargs)
+            chosen.append({"key": f"chosen-{len(chosen)}"})
+            with self.extension["database"].immediate_session() as db_session:
+                set_choices(db_session, session_id, chosen)
+            return ahead
+
+        module = "pandrator.web.dispatch.source_cleaning_dispatch."
+        with (
+            patch.object(dispatch, "prepare_submission", choose_meanwhile),
+            patch(
+                module + "source_cleaning.validate_cleaning_result",
+                wraps=source_cleaning.validate_cleaning_result,
+            ) as results,
+        ):
+            phases = 0
+            while (claim := self._claim(run_id, f"choice-claim-{phases}")).status_code == 200:
+                phases += 1
+                answer = self._answer(claim.get_json(), f"choice-answer-{phases}")
+                self.assertEqual(200, answer.status_code, answer.get_json())
+        self.assertEqual("completed", self._run(run_id).status)
+        self.assertEqual(2, results.call_count)
+
+    def _claim(self, run_id, key):
+        return self.client.post(
+            f"/api/v1/source-cleaning-dispatch-runs/{run_id}/claim",
+            json={},
+            headers=self._headers(key),
+        )
+
+    def _look(self, claim, key):
+        return self.client.post(
+            f"/api/v1/source-cleaning-dispatch-batches/{claim['batch_id']}/inspect",
+            json={
+                "lease_token": claim["lease_token"],
+                "action": "regex_search",
+                "arguments": {"pattern": "^Story paragraph 1", "max_hits": 5},
+                "view": "working",
+            },
+            headers=self._headers(key),
+        )
+
+    def _answer(self, claim, key):
+        return self.client.post(
+            f"/api/v1/source-cleaning-dispatch-batches/{claim['batch_id']}/submit",
+            json={
+                "lease_token": claim["lease_token"],
+                "result": {
+                    "kind": "source_cleaning",
+                    "phase": claim["task"]["phase"],
+                    "decisions": [
+                        {"operation_id": item["operation_id"], "verdict": "accept"}
+                        for item in claim["task"].get("proposals") or []
+                    ],
+                    "operations": [],
+                },
+            },
+            headers=self._headers(key),
+        )
+
+    def _run(self, run_id):
+        with self.extension["database"].snapshot_session() as db_session:
+            run = db_session.get(SourceCleaningDispatchRun, run_id)
+            assert run is not None
+            return run
+
+    def test_a_slow_regex_inspection_finishes_with_a_sentence(self):
+        _session_id, run_id, _document = self._prepared_long_run(40, "a" * 6_000 + "!")
+        claim = self.client.post(
+            f"/api/v1/source-cleaning-dispatch-runs/{run_id}/claim",
+            json={},
+            headers=self._headers("source-cleaning-slow-regex-claim"),
+        ).get_json()
+        url = f"/api/v1/source-cleaning-dispatch-batches/{claim['batch_id']}/inspect"
+        # The pattern from repro/V03/slow_regex.py no longer hangs under regex.
+        repro = self.client.post(
+            url,
+            json={
+                "lease_token": claim["lease_token"],
+                "view": "working",
+                "action": "regex_search",
+                "arguments": {"pattern": "^(\\w+\\s*)+$", "max_hits": 5},
+            },
+            headers=self._headers("source-cleaning-slow-regex-repro"),
+        )
+        self.assertEqual(200, repro.status_code, repro.get_json())
+        self.assertIsInstance(repro.get_json()["observation"], list)
+
+        with patch("pandrator.logic.source_cleaning.tools.REGEX_SEARCH_TIMEOUT_SECONDS", 0.05):
+            for key, payload in (
+                (
+                    "source-cleaning-slow-regex-direct",
+                    {
+                        "action": "regex_search",
+                        "arguments": {"pattern": "(a+)+b", "max_hits": 5},
+                    },
+                ),
+                (
+                    "source-cleaning-slow-regex-search",
+                    {
+                        "action": "search",
+                        "arguments": {
+                            "query": "(a+)+b",
+                            "mode": "regex",
+                            "max_hits": 5,
+                        },
+                    },
+                ),
+            ):
+                response = self.client.post(
+                    url,
+                    json={"lease_token": claim["lease_token"], "view": "working", **payload},
+                    headers=self._headers(key),
+                )
+                self.assertEqual(200, response.status_code, response.get_json())
+                observation = response.get_json()["observation"]
+                self.assertIn("took too long", observation["error"])
+                self.assertEqual([], response.get_json()["promoted_block_ids"])
+
+    def test_five_thousand_block_phases_keep_the_same_result(self):
+        _session_id, run_id, document = self._prepared_long_run(5_000)
+        expected_text = document.plain_text()
+        submitted = 0
+        while True:
+            claim = self.client.post(
+                f"/api/v1/source-cleaning-dispatch-runs/{run_id}/claim",
+                json={},
+                headers=self._headers(f"source-cleaning-long-claim-{submitted}"),
+            )
+            if claim.status_code == 409:
+                self.assertEqual("run_not_claimable", claim.get_json()["error"]["code"])
+                break
+            self.assertEqual(200, claim.status_code, claim.get_json())
+            body = claim.get_json()
+            inspected = self.client.post(
+                f"/api/v1/source-cleaning-dispatch-batches/{body['batch_id']}/inspect",
+                json={
+                    "lease_token": body["lease_token"],
+                    "action": "regex_search",
+                    "arguments": {"pattern": "^Story paragraph 2500", "max_hits": 5},
+                    "view": "working",
+                },
+                headers=self._headers(f"source-cleaning-long-inspect-{submitted}"),
+            )
+            self.assertEqual(200, inspected.status_code, inspected.get_json())
+            self.assertEqual(["line-2500"], inspected.get_json()["promoted_block_ids"])
+            submitted += 1
+            result = self.client.post(
+                f"/api/v1/source-cleaning-dispatch-batches/{body['batch_id']}/submit",
+                json={
+                    "lease_token": body["lease_token"],
+                    "result": {
+                        "kind": "source_cleaning",
+                        "phase": body["task"]["phase"],
+                        "decisions": [],
+                        "operations": [],
+                    },
+                },
+                headers=self._headers(f"source-cleaning-long-submit-{submitted}"),
+            )
+            self.assertEqual(200, result.status_code, result.get_json())
+        with self.extension["database"].snapshot_session() as db_session:
+            run = db_session.get(SourceCleaningDispatchRun, run_id)
+            self.assertIsNotNone(run)
+            assert run is not None
+            self.assertEqual("completed", run.status)
+            artifact = db_session.get(Artifact, run.result_artifact_id)
+            self.assertIsNotNone(artifact)
+            assert artifact is not None
+            cleaned_path = self.extension["paths"].managed_path(artifact.relative_path)
+            self.assertEqual(
+                expected_text.strip(), cleaned_path.read_text(encoding="utf-8").strip()
             )

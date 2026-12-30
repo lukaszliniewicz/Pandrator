@@ -116,6 +116,7 @@ CASES = [
                 {"action": "split", "text_layer": "display", "segment_id": "segment-1", "cursor": 4}
             ],
             "idempotency_key": KEY,
+            "view": "summary",
         },
     ),
     Case(
@@ -162,6 +163,7 @@ CASES = [
             "right_segment_id": None,
             "target_revision_id": None,
             "idempotency_key": KEY,
+            "view": "summary",
         },
     ),
     Case(

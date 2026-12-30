@@ -2,7 +2,7 @@
 
 These tests pin the profiled session-view bottlenecks without wall-clock
 assertions:
-- revision_history must not issue per-segment SQL (deferred-column N+1),
+- revision_detail must not issue per-segment SQL (deferred-column N+1),
   including with performance/casting enabled;
 - provider catalogue builds are request-scoped (a second identical read
   rebuilds) and bounded by distinct catalogue inputs, not by segments;
@@ -46,7 +46,7 @@ from pandrator.web.generation.generation_history_reads import (
     GenerationHistoryReader,
     project_generation_run,
 )
-from pandrator.web.generation.generation_review import revision_history
+from pandrator.web.generation.generation_review import revision_detail
 from pandrator.web.ownership.job_identity import job_creation_ownership
 from pandrator.web.ownership.usage_identity import bind_usage_ownership
 from pandrator.web.plans.generation_audio_identity import (
@@ -245,6 +245,32 @@ class SessionViewPerformanceTests(unittest.TestCase):
         for name, counts in counts_by_read.items():
             self.assertEqual(1, len(set(counts)), (name, counts))
 
+    def test_segment_read_computes_the_plan_signature_once_and_only_with_a_cast(self):
+        session_id = self._create_session()
+        plan = self._plan(session_id, 4)
+        self._seed_reusable_takes(session_id, plan["active_revision_id"], self._override())
+        for casting in (False, True):
+            with self.subTest(casting=casting):
+                response = self.client.patch(
+                    f"/api/v1/sessions/{session_id}/settings/tts",
+                    json={"value": {"casting_enabled": casting}},
+                    headers={
+                        **self.headers,
+                        "If-Match": self.client.get(
+                            f"/api/v1/sessions/{session_id}/settings/tts", headers=self.headers
+                        ).headers["ETag"],
+                    },
+                )
+                self.assertEqual(200, response.status_code, response.get_json())
+                log = self._statement_log()
+                self.generation.list_segments(session_id, limit=10)
+                signature_reads = [
+                    sql
+                    for sql in log
+                    if "generation_segments.content_hash, generation_revision_blocks.removed" in sql
+                ]
+                self.assertEqual(int(casting), len(signature_reads), log)
+
     def test_standalone_segment_reader_matches_facade_and_forwards_every_keyword(self):
         from pandrator.web.generation.generation_segment_reads import GenerationSegmentReader
 
@@ -381,10 +407,10 @@ class SessionViewPerformanceTests(unittest.TestCase):
         self.assertIsNone(takes[-1]["artifact_id"])
         self.assertEqual(
             [
-                "2025-01-02T03:04:05",
-                "2025-01-02T03:04:04",
-                "2025-01-02T03:04:03",
-                "2025-01-02T03:04:02",
+                "2025-01-02T03:04:05+00:00",
+                "2025-01-02T03:04:04+00:00",
+                "2025-01-02T03:04:03+00:00",
+                "2025-01-02T03:04:02+00:00",
             ],
             [take["created_at"] for take in takes],
         )
@@ -742,7 +768,8 @@ class SessionViewPerformanceTests(unittest.TestCase):
                 self.assertEqual(1 if latest else 3, loaded["GenerationRun"])
                 self.assertEqual(1 if latest else 3, loaded["Job"])
                 self.assertEqual(1 if latest else 3, loaded["OutputAssembly"])
-                self.assertEqual(1 if latest else 3, loaded["UsageEvent"])
+                # Usage is aggregated in SQL, never loaded as ORM rows.
+                self.assertEqual(0, loaded["UsageEvent"])
 
     def test_history_hydrates_one_assembly_per_selected_run(self):
         for attempts in (1, 150):
@@ -1282,6 +1309,54 @@ class SessionViewPerformanceTests(unittest.TestCase):
             items,
         )
 
+    def test_thirty_regenerations_stay_in_the_run_window_with_the_whole_cost(self):
+        from tests.web_test_support import usage_summary
+
+        session_id, run_ids = self._run_history_fixture(
+            31, run_status="completed", job_status="succeeded"
+        )
+        root_id = run_ids[0]
+        with self.database.session() as session:
+            root = session.get(GenerationRun, root_id)
+            root.operation = "generate"
+            for sequence, run_id in enumerate(run_ids[1:], start=2):
+                run = session.get(GenerationRun, run_id)
+                run.operation = "regenerate"
+                run.sequence_number = sequence
+                run.source_generation_run_id = root_id
+                run.output_generation_run_id = root_id
+            events = []
+            for _index in range(31):
+                event = UsageEvent(
+                    session_id=session_id,
+                    generation_run_id=root_id,
+                    stage="tts_generation",
+                    provider_key="paid",
+                    model_id="tts-1",
+                    input_tokens=20,
+                    cached_input_tokens=0,
+                    output_tokens=0,
+                    cost_usd=0.01,
+                    raw_usage_json={"commercial": True, "estimated": True},
+                )
+                bind_usage_ownership(session, event)
+                events.append(event)
+            session.add_all(events)
+            session.flush()
+            expected_cost = usage_summary(events)["total_cost_usd"]
+
+        items = self.client.get(
+            f"/api/v1/sessions/{session_id}/generation-runs?limit=25&view=compact",
+            headers=self.headers,
+        ).get_json()["items"]
+        root = next(item for item in items if item["id"] == root_id)
+        self.assertIsNone(root["output_generation_run_id"])
+        self.assertEqual(
+            30, sum(1 for item in items if item["output_generation_run_id"] == root_id)
+        )
+        self.assertAlmostEqual(expected_cost, root["usage"]["total_cost_usd"], delta=1e-9)
+        self.assertEqual(31, root["usage"]["event_count"])
+
     def test_run_window_pages_follow_root_ordinals_without_overlap(self):
         session_id, run_ids = self._run_history_fixture(
             60, run_status="completed", job_status="succeeded"
@@ -1681,7 +1756,7 @@ class SessionViewPerformanceTests(unittest.TestCase):
             }
         }
 
-    def test_revision_history_has_no_per_segment_queries_with_casting(self):
+    def test_revision_detail_has_no_per_segment_queries_with_casting(self):
         from pandrator.web.cast.generation_controls import save_generation_controls
 
         session_id = self._create_session()
@@ -1706,19 +1781,16 @@ class SessionViewPerformanceTests(unittest.TestCase):
         self.assertEqual(200, changed.status_code, changed.get_json())
 
         log = self._statement_log()
-        result = revision_history(self.database, session_id, limit=10)
+        revision_detail(self.database, session_id, first["active_revision_id"])
         segment_selects = [item for item in log if "FROM generation_segments" in item]
         take_selects = [item for item in log if "FROM audio_takes" in item]
         artifact_selects = [item for item in log if "FROM artifacts" in item]
-        # Statement budget scales with visible revisions (per-revision freeze
-        # reads), never with segments: 40 segments must not add ~40 queries.
-        revisions = len(result["items"])
-        self.assertGreater(revisions, 0)
+        # Statement budget scales with the single inspected revision, never
+        # with segments: 40 segments must not add ~40 queries.
         self.assertLessEqual(
             len(segment_selects),
-            6 + 3 * revisions,
-            f"{len(segment_selects)} generation_segments SELECTs for "
-            f"{revisions} revisions in {len(log)} statements",
+            6,
+            f"{len(segment_selects)} generation_segments SELECTs in {len(log)} statements",
         )
         self.assertLessEqual(len(take_selects), 4)
         # Settings resolution issues one artifact lookup per role (~14);
@@ -1736,9 +1808,9 @@ class SessionViewPerformanceTests(unittest.TestCase):
             "_default_service_config_templates",
             wraps=tts_service_catalogue._default_service_config_templates,
         ) as builds:
-            revision_history(self.database, session_id, limit=10)
+            revision_detail(self.database, session_id, plan["active_revision_id"])
             first_call = builds.call_count
-            revision_history(self.database, session_id, limit=10)
+            revision_detail(self.database, session_id, plan["active_revision_id"])
             second_call = builds.call_count - first_call
         # Bounded by distinct catalogue inputs (3 voice combos share one
         # snapshot catalogue), not by the 60 segments.
@@ -1752,7 +1824,7 @@ class SessionViewPerformanceTests(unittest.TestCase):
         plan = self._plan(session_id, 4, voices=("v-a",))
         revision_id = plan["active_revision_id"]
         segment_ids = self._seed_reusable_takes(session_id, revision_id, self._override())
-        # revision_history inspects current session settings, so persist the
+        # revision_detail inspects current session settings, so persist the
         # override the takes were seeded with before counting reuse.
         current = self.client.get(
             f"/api/v1/sessions/{session_id}/settings/tts", headers=self.headers
@@ -1796,8 +1868,7 @@ class SessionViewPerformanceTests(unittest.TestCase):
             # identity loop skips it exactly like the removed filter.
             removed = plan_blocks.block_by_id(session, segment_ids[3])
             removed.removed = True
-        result = revision_history(self.database, session_id, limit=10)
-        item = next(row for row in result["items"] if row["id"] == revision_id)
+        item = revision_detail(self.database, session_id, revision_id)["revision"]
         self.assertEqual(4, item["segment_count"])
         self.assertEqual(3, item["active_segment_count"])
         self.assertEqual(3, item["reusable_segment_count"])

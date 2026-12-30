@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import inspect, select
+from sqlalchemy import event, inspect, select
 
 from pandrator.web.artifacts.output_assembly_lifecycle import mark_output_assemblies_stale
 from pandrator.web.cast import plan_blocks
@@ -33,6 +33,7 @@ from pandrator.web.generation.generation_audio_versions import (
     preview_audio_version_undo,
     record_audio_version_take,
 )
+from pandrator.web.generation.generation_recast_workspace import _apply_undo_selections
 from pandrator.web.generation.generation_service import GenerationService
 from pandrator.web.generation.workflow_generation_finalization import finalize_generation_run
 from pandrator.web.generation.workflow_generation_publication import (
@@ -577,3 +578,71 @@ def test_recast_copy_publication_retains_alternative_and_respects_adoption_races
             session.refresh(original)
             assert original.is_active and inherited.is_active
             assert run.audio_version_json["applied_take_ids"] == {}
+
+
+def test_undo_of_a_large_recast_uses_bounded_statements(rig):
+    """Preview and applied selections stay bounded as the number of blocks grows."""
+    extra = 30
+    ownership = None
+    with rig.database.immediate_session() as session:
+        ownership = resolve_artifact_ownership(session, session_id=rig.session_id)
+        for index in range(extra):
+            segment = GenerationSegment(
+                plan_revision_id=rig.revision_id,
+                ordinal=2 + index,
+                text=f"Added {index}",
+            )
+            session.add(segment)
+            session.flush()
+            artifact = Artifact(
+                workspace_id=ownership.workspace_id,
+                project_id=ownership.project_id,
+                session_id=rig.session_id,
+                kind="audio",
+                relative_path=f"added-{index}.wav",
+            )
+            session.add(artifact)
+            session.flush()
+            baseline = AudioTake(
+                generation_segment_id=segment.id,
+                generation_run_id=rig.root_id,
+                artifact_id=artifact.id,
+                status="completed",
+                is_active=True,
+                kind="tts",
+            )
+            session.add(baseline)
+            session.flush()
+            rig.segments.append(segment.id)
+            rig.takes.append(baseline.id)
+        session.flush()
+        _initialize(session, rig)
+        for segment_id in rig.segments:
+            _produced(session, rig, segment_id)
+        _finish(session, rig)
+    statements: list[str] = []
+
+    def counted(_connection, _cursor, statement, *_rest):
+        statements.append(statement)
+
+    with rig.database.session() as session:
+        event.listen(rig.database.engine, "before_cursor_execute", counted)
+        try:
+            preview = preview_audio_version_undo(session, rig.run_id)
+            preview_statements = len(statements)
+            statements.clear()
+            updates = audio_version_undo_updates(session, rig.run_id, preview["selection_hash"])
+        finally:
+            event.remove(rig.database.engine, "before_cursor_execute", counted)
+    assert preview["blocked_reason"] is None
+    assert len(updates) == len(rig.segments)
+    with rig.database.immediate_session() as session:
+        event.listen(rig.database.engine, "before_cursor_execute", counted)
+        try:
+            _apply_undo_selections(session, rig.session_id, rig.revision_id, updates)
+            mark_audio_version_undone(session, rig.run_id)
+            apply_statements = len(statements)
+        finally:
+            event.remove(rig.database.engine, "before_cursor_execute", counted)
+    assert preview_statements < 20, preview_statements
+    assert apply_statements < 60, apply_statements
