@@ -592,6 +592,26 @@ def test_a_zone_written_as_in_a_url_is_the_one_the_call_sends(written, zone):
     assert normalize_allowed_address(stored) == stored
 
 
+def test_the_zone_that_is_checked_is_the_one_that_is_connected_to(monkeypatch):
+    """``requests`` decodes the address before the check: 251 must not become 1."""
+    connected = []
+
+    def connect(address, *_args, **_kwargs):
+        connected.append(address[0])
+        raise OSError("not in a test")
+
+    monkeypatch.setattr("urllib3.util.connection.create_connection", connect)
+    monkeypatch.setattr(network_reach, "resolved_addresses", lambda host, _port: [host])
+    for allowed, other in (("1", "251"), ("251", "1")):
+        stored = normalize_allowed_address(f"[fe80::1%25{allowed}]:11434")
+        with network_reach_scope(NetworkReach(frozenset({stored}))):
+            with pytest.raises(requests.ConnectionError):
+                requests.get(f"http://[fe80::1%25{allowed}]:11434/v1", timeout=2)
+            with pytest.raises(AddressNotAllowed, match=REFUSED):
+                requests.get(f"http://[fe80::1%25{other}]:11434/v1", timeout=2)
+    assert connected == ["fe80::1%1", "fe80::1%251"]
+
+
 def test_an_allowed_name_outside_ascii_is_allowed_as_the_call_sends_it(monkeypatch):
     looked_up = []
     monkeypatch.setattr(

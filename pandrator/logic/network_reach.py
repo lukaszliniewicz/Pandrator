@@ -245,7 +245,12 @@ def _check_every_request() -> None:
 
         @wraps(send)
         def checked_send(self: Any, request: Any, *args: Any, **kwargs: Any) -> Any:
-            require_reachable(request.url)
+            reach = _reach.get()
+            if reach is not None:
+                # Decoded already: this is the host that it connects to as it stands.
+                url = urlsplit(request.url)
+                port = url.port or (443 if url.scheme == "https" else 80)
+                reach.require(str(url.hostname or ""), port)
             return send(self, request, *args, **kwargs)
 
         @wraps(handle_request)
