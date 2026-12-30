@@ -625,7 +625,6 @@ class McpEndToEndToolTests(unittest.TestCase):
 
             self.assertEqual("validation_error", captured.exception.code)
             application.tts_catalog.assert_called_once_with(
-                refresh=False,
                 service_id="service_a",
                 session_id="session-1",
                 model="missing-model",
@@ -692,12 +691,6 @@ class McpEndToEndToolTests(unittest.TestCase):
                     for call in application.calls
                     if call[0] in {"refresh_tts_catalog", "tts_catalog", "list_voices"}
                 ],
-            )
-            self.assertFalse(
-                any(
-                    name == "tts_catalog" and values["refresh"]
-                    for name, values in application.calls
-                )
             )
             self.assertEqual(
                 1,
@@ -978,10 +971,8 @@ class McpEndToEndToolTests(unittest.TestCase):
             output = root / "outputs"
             runtime, application = _runtime(root, output)
 
-            with self.assertRaises(PandratorMcpError) as rejected_refresh:
-                tts_catalog(runtime, TtsCatalogInput(refresh=True))
-            self.assertEqual("validation_error", rejected_refresh.exception.code)
-            self.assertIn("pandrator_refresh_tts_catalog", str(rejected_refresh.exception))
+            with self.assertRaises(ValidationError):
+                TtsCatalogInput(refresh=True)
 
             catalog = tts_catalog(runtime, TtsCatalogInput())
             self.assertEqual("service-a", catalog["services"][0]["id"])
@@ -1172,7 +1163,6 @@ def test_configuration_filters_heavy_model_detail_and_preserves_advertised_model
         _for_configuration=True,
     )
     application.tts_catalog.assert_called_once_with(
-        refresh=False,
         service_id="audio_cpp",
         view="full",
         model="model-a",

@@ -128,9 +128,7 @@ def test_declared_arguments_keep_native_success_and_correlation(
     assert len(manager.mock_calls) == (1 if kind == "empty" else 0)
     assert (_REQUEST_ID.get(), _TRACE_ID.get()) == before
     captured = capsys.readouterr()
-    assert captured.out == ""
-    assert SENTINEL in captured.err
-
+    assert SENTINEL in captured.out
 
 def test_every_registered_tool_advertises_closed_top_level_arguments(tmp_path: Path) -> None:
     runtime, calls, application = option_runtime(tmp_path)

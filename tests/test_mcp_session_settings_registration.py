@@ -388,4 +388,4 @@ def test_native_session_settings_registration(
     assert_context(observed, value["request_id"])
     assert_context(typed, value["request_id"])
     captured = capsys.readouterr()
-    assert captured.out == "" and captured.err == SENTINEL + "\n"
+    assert captured.out == SENTINEL + "\n" and captured.err == ""

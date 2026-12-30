@@ -7,14 +7,14 @@ from typing import Literal
 from pydantic import Field, StrictInt, field_validator, model_validator
 
 from ..waits import WAIT_DESCRIPTION
-from .common import IdempotencyKey, ToolInput
+from .common import IDEMPOTENCY_KEY_PATTERN, IdempotencyKey, ToolInput
 
 _MAX_JOB_WAIT_SECONDS = 3_600
 _DEFAULT_JOB_WAIT_SECONDS = 60
 _IDEMPOTENCY_KEY = {
     "min_length": 8,
     "max_length": 200,
-    "pattern": r"^[A-Za-z0-9][A-Za-z0-9._:-]{7,199}$",
+    "pattern": IDEMPOTENCY_KEY_PATTERN,
 }
 
 

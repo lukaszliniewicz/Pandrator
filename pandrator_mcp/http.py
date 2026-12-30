@@ -84,7 +84,7 @@ def build_http_app(
         from starlette.responses import JSONResponse
     except ImportError as error:
         raise RuntimeError(
-            "pandrator-mcp requires the pinned mcp==2.2.0 runtime dependency."
+            "pandrator-mcp requires the pinned mcp==2.4.1 runtime dependency."
         ) from error
 
     server = build_server(runtime)

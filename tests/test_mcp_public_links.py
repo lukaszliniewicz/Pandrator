@@ -151,7 +151,6 @@ def test_fixed_requests_use_only_owner_and_review_routes() -> None:
         assert call["read_only_operation"] is (method == "GET")
         assert call["parameters"] == parameters
         assert call["body"] == body
-        assert call["maximum_body_bytes"] == 8 * 1024
         assert call.get("headers") == headers
         if headers is None:
             assert call["idempotency_key"] is None

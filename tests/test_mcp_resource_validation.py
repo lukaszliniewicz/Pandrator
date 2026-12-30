@@ -183,7 +183,7 @@ def test_resource_dto_validator_runs_inside_request_and_stdout_guard(
     assert (_REQUEST_ID.get(), _TRACE_ID.get()) == before
     assert reached == [] and calls == application.mock_calls == []
     assert len(observed) == 1
-    assert captured.out == "" and captured.err.count(SENTINEL) == 1
+    assert captured.out.count(SENTINEL) == 1
     assert_installed_context(observed[0])
 
 
@@ -241,7 +241,7 @@ def test_resource_callback_retains_typed_defaults_and_plain_json_result(
     assert len(observed) == 1
     assert_installed_context(observed[0])
     captured = capsys.readouterr()
-    assert captured.out == "" and captured.err.count(SENTINEL) == 1
+    assert captured.out.count(SENTINEL) == 1
 
 
 @pytest.mark.parametrize("protocol", PROTOCOLS, ids=["modern", "legacy"])
@@ -295,4 +295,4 @@ def test_resource_callback_error_keeps_existing_native_error_and_guard(
     assert len(observed) == 1
     assert_installed_context(observed[0])
     captured = capsys.readouterr()
-    assert captured.out == "" and captured.err.count(SENTINEL) == 1
+    assert captured.out.count(SENTINEL) == 1

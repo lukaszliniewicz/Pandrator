@@ -29,7 +29,7 @@ def test_success_inspects_catalogue_passively_and_distinguishes_loaded_from_sele
     runtime.manager.operation.return_value = {"id": "operation", "state": "succeeded"}
     result = get_work(runtime, GetWorkInput(work_type="manager_operation", work_id="operation"))
     assert result.work.state == "succeeded"
-    application.tts_catalog.assert_called_once_with(refresh=False)
+    application.tts_catalog.assert_called_once_with()
     assert result.result["tts_catalogue_refresh"]["status"] == "inspected"
     states = result.result["tts_catalogue_refresh"]["services"][0]["model_states"]
     assert states == [
@@ -126,7 +126,7 @@ def test_restart_during_catalogue_inspection_does_not_hide_completed_operation()
     )
     runtime.manager.operation.return_value = {"id": "operation", "state": "succeeded"}
     result = get_work(runtime, GetWorkInput(work_type="manager_operation", work_id="operation"))
-    application.tts_catalog.assert_called_once_with(refresh=False)
+    application.tts_catalog.assert_called_once_with()
     assert result.work.state == "succeeded"
     assert result.result["tts_catalogue_refresh"]["status"] == "application_unavailable"
     assert result.result["tts_catalogue_refresh"]["retry_tool"] == "pandrator_get_tts_catalog"

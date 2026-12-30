@@ -12,7 +12,7 @@ import requests
 from pydantic import ValidationError
 
 from pandrator_mcp.clients.application import ApplicationClient
-from pandrator_mcp.clients.application_sound_validation import workspace_parameters
+from pandrator_mcp.clients.application_requests import workspace_parameters
 from pandrator_mcp.clients.application_sounds import ApplicationSoundMethods
 from pandrator_mcp.credentials import CredentialResolver
 from pandrator_mcp.network_policy import NetworkPolicy, TargetMode
@@ -313,7 +313,6 @@ def test_unscoped_client_builders_keep_legacy_routes_bodies_headers_and_kwargs()
                 "method": "POST",
                 "body": {"candidate_id": "candidate-1", "name": "Bell"},
                 "idempotency_key": "sound-save-001",
-                "maximum_body_bytes": 16 * 1024,
             },
         ),
         (
@@ -322,7 +321,6 @@ def test_unscoped_client_builders_keep_legacy_routes_bodies_headers_and_kwargs()
                 "method": "PATCH",
                 "body": {"expected_revision": 2, "archived": True},
                 "idempotency_key": "sound-update-001",
-                "maximum_body_bytes": 16 * 1024,
             },
         ),
         (

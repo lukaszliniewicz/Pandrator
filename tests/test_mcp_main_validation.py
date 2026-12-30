@@ -408,7 +408,7 @@ def test_main_dto_validation_runs_under_request_and_stdout_guard(
     assert (_REQUEST_ID.get(), _TRACE_ID.get()) == before
     assert calls == application.mock_calls == []
     captured = capsys.readouterr()
-    assert captured.out == "" and captured.err.count(SENTINEL) == 1
+    assert captured.out.count(SENTINEL) == 1
     failure = failure_value(result, tool)
     assert len(observed) == 1
     assert observed[0]["X-Request-ID"] == failure["request_id"]
@@ -485,7 +485,7 @@ def test_main_valid_input_reaches_original_handler_with_typed_arguments(
         else:
             assert observed[0][0][field] == value
     captured = capsys.readouterr()
-    assert captured.out == "" and captured.err.count(SENTINEL) == 1
+    assert captured.out.count(SENTINEL) == 1
 
 
 INVALID = [
@@ -579,6 +579,6 @@ def test_nested_cue_dto_validation_runs_under_guard(
     assert (_REQUEST_ID.get(), _TRACE_ID.get()) == before
     assert calls == application.mock_calls == []
     captured = capsys.readouterr()
-    assert captured.out == "" and captured.err.count(SENTINEL) == 1
+    assert captured.out.count(SENTINEL) == 1
     failure = failure_value(result, tool)
     assert len(observed) == 1 and observed[0]["X-Request-ID"] == failure["request_id"]

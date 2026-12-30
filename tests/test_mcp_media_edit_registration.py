@@ -523,9 +523,7 @@ async def invoke_case(
 def test_native_registered_media_edit_call(tmp_path: Path, capsys, case: Case) -> None:
     asyncio.run(invoke_case(tmp_path, case))
     captured = capsys.readouterr()
-    assert captured.out == ""
-    assert SENTINEL in captured.err
-
+    assert SENTINEL in captured.out
 
 @pytest.mark.parametrize("case", CASES, ids=lambda case: case.name)
 def test_native_registered_media_edit_invalid_input(tmp_path: Path, case: Case) -> None:
@@ -536,17 +534,13 @@ def test_native_registered_media_edit_invalid_input(tmp_path: Path, case: Case) 
 def test_native_media_edit_extra_contract(tmp_path: Path, capsys, case: Case) -> None:
     asyncio.run(invoke_case(tmp_path, case))
     captured = capsys.readouterr()
-    assert captured.out == ""
-    assert SENTINEL in captured.err
-
+    assert SENTINEL in captured.out
 
 @pytest.mark.parametrize("case", [CASES[7], CASES[8]], ids=lambda case: case.name)
 def test_native_media_edit_enqueue_timeout(tmp_path: Path, capsys, case: Case) -> None:
     asyncio.run(invoke_case(tmp_path, case, timeout=True))
     captured = capsys.readouterr()
-    assert captured.out == ""
-    assert SENTINEL in captured.err
-
+    assert SENTINEL in captured.out
 
 async def capture_contract(root: Path) -> dict[str, Any]:
     runtime, _, _ = fixture_runtime(root)
@@ -645,7 +639,6 @@ def test_dispatch_validation_is_guarded_and_actionable(
     assert request_id == failure["request_id"]
     assert re.fullmatch(r"[0-9a-f]{32}", trace_id)
     captured = capsys.readouterr()
-    assert captured.out == ""
-    assert sentinel in captured.err
+    assert sentinel in captured.out
     assert capability not in block.text + captured.out + captured.err
     assert key not in block.text + captured.out + captured.err

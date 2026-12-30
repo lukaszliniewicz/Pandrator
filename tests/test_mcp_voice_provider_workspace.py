@@ -95,14 +95,14 @@ def test_provider_request_builders_keep_fixed_quoted_routes_and_legacy_omission(
         sample_id="sample-1",
         sample_sha256="a" * 64,
         recipe_signature="recipe-1",
-        workspace_id="  workspace-publish  ",
+        workspace_id="workspace-publish",
     )
     application.unpublish_voice(
         "voice/one",
         "service one",
         expected_revision=7,
         idempotency_key="remove:voice:1",
-        workspace_id="  workspace-remove  ",
+        workspace_id="workspace-remove",
     )
     application.publish_voice(
         "voice-two",

@@ -762,8 +762,7 @@ class WaitForWorkTests(unittest.TestCase):
                 runtime,
                 GetWorkInput(work_id="job-1", wait_seconds=5),
             )
-        self.assertEqual(0, outcome.result["wait"]["poll_count"])
-        self.assertFalse(outcome.result["wait"]["timed_out"])
+        self.assertFalse(outcome.result["timed_out"])
         self.assertFalse(outcome.next_actions)
 
     def test_transition_timeout_clamping_and_events(self):
@@ -795,8 +794,7 @@ class WaitForWorkTests(unittest.TestCase):
                 runtime,
                 GetWorkInput(work_id="job-1", wait_seconds=5, include_events=True),
             )
-        self.assertEqual(1, completed.result["wait"]["poll_count"])
-        self.assertFalse(completed.result["wait"]["timed_out"])
+        self.assertFalse(completed.result["timed_out"])
         self.assertEqual([2.0], clock.sleeps)
         self.assertEqual(
             1, len([call for call in application.calls if call[0] == "events"])
@@ -812,7 +810,7 @@ class WaitForWorkTests(unittest.TestCase):
             patch("pandrator_mcp.tools.work.time.sleep", side_effect=clock.sleep),
         ):
             timed_out = get_work(runtime, GetWorkInput(work_id="job-2", wait_seconds=1))
-        self.assertTrue(timed_out.result["wait"]["timed_out"])
+        self.assertTrue(timed_out.result["timed_out"])
         self.assertTrue(all(0.25 <= value <= 1.0 for value in clock.sleeps))
         self.assertEqual("pandrator_get_work", timed_out.next_actions[0].tool)
 

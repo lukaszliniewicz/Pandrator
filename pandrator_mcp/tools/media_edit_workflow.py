@@ -377,10 +377,6 @@ def _accepted_instructions_differ(
     )
 
 
-def _artifact_items(payload: object) -> list[dict[str, Any]]:
-    return _run_items(payload)
-
-
 def plan_media_edit_workflow(
     runtime: McpRuntime,
     arguments: PlanMediaEditWorkflowInput,
@@ -862,7 +858,7 @@ def plan_media_edit_workflow(
                         else:
                             phases[6]["status"] = "complete"
                             if arguments.materialize:
-                                artifacts = _artifact_items(
+                                artifacts = _run_items(
                                     application.list_artifacts(
                                         session_id=arguments.session_id,
                                         limit=100,

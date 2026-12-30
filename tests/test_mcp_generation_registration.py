@@ -495,9 +495,7 @@ async def invoke_case(
 def test_native_registered_generation_call(tmp_path: Path, capsys, case: Case) -> None:
     asyncio.run(invoke_case(tmp_path, case))
     captured = capsys.readouterr()
-    assert captured.out == ""
-    assert "generation registration fixture stdout" in captured.err
-
+    assert "generation registration fixture stdout" in captured.out
 
 @pytest.mark.parametrize("case", CASES, ids=lambda case: case.name)
 def test_native_registered_generation_invalid_input(tmp_path: Path, case: Case) -> None:

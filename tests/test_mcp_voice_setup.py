@@ -69,7 +69,6 @@ def test_voice_setup_client_routes_and_sends_only_api_fields():
         "method": "PATCH",
         "body": {"expected_revision": "b" * 64, "mode": "multi_voice"},
         "idempotency_key": "voice-mode-123",
-        "maximum_body_bytes": 4096,
     }
 
 

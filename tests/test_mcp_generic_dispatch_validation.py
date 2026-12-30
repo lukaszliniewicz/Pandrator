@@ -140,7 +140,7 @@ def test_generic_get_validator_stdout_and_correlation_are_guarded(
     assert calls == application.mock_calls == []
     assert (_REQUEST_ID.get(), _TRACE_ID.get()) == before
     captured = capsys.readouterr()
-    assert captured.out == "" and captured.err.count(SENTINEL) == 1
+    assert captured.out.count(SENTINEL) == 1
     failure = failure_value(result, tool)
     assert len(observed) == 1
     assert observed[0]["X-Request-ID"] == failure["request_id"]

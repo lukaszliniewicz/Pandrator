@@ -46,7 +46,6 @@ def test_every_workspace_adapter_matches_catalog_and_openapi(operation):
     call = client.calls[0]
     assert call['method'] == operation.method
     assert call['read_only_operation'] is (operation.method == 'GET')
-    assert call['maximum_body_bytes'] == 16 * 1024
     assert '{' not in call['path'] and not any(part in call['path'] for part in ('workspace/one', 'user/one', 'invitation/one'))
     if operation.idempotency:
         assert call['idempotency_key'] == 'workspace-test-key'

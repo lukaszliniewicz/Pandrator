@@ -92,7 +92,7 @@ def test_audition_request_builder_keeps_route_body_key_and_legacy_omission():
         generation_prompt=None,
         seed=None,
         idempotency_key="audition:voice:scoped:1",
-        workspace_id="  workspace-1  ",
+        workspace_id="workspace-1",
     )
     application.audition_voice(
         service_id="legacy service",

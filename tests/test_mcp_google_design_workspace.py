@@ -86,7 +86,7 @@ def test_google_design_request_builder_adds_only_the_optional_query():
         language="en-GB",
         voice_category="androgynous",
         idempotency_key="google:design:query:1",
-        workspace_id="  workspace-1  ",
+        workspace_id="workspace-1",
     )
     application.design_google_voice(
         service_id="gemini",
@@ -113,7 +113,6 @@ def test_google_design_request_builder_adds_only_the_optional_query():
                 "method": "POST",
                 "body": expected_body,
                 "idempotency_key": "google:design:query:1",
-                "maximum_body_bytes": 16 * 1024,
                 "parameters": {"workspace_id": "workspace-1"},
             },
         ),
@@ -130,7 +129,6 @@ def test_google_design_request_builder_adds_only_the_optional_query():
                     "voice_category": "unspecified",
                 },
                 "idempotency_key": "google:design:legacy:1",
-                "maximum_body_bytes": 16 * 1024,
             },
         ),
     ]

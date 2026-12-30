@@ -51,7 +51,6 @@ class ApplicationSessionMethods(ApplicationRequests):
             method="PATCH",
             body={"expected_revision": expected_revision, "mode": mode},
             idempotency_key=idempotency_key,
-            maximum_body_bytes=4096,
         )
 
     def get_session(self, session_id: str) -> dict[str, Any]:

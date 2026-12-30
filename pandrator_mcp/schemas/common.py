@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Annotated, Any, Generic, Literal, TypeVar
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -10,6 +11,7 @@ from ..errors import NextAction
 
 # The one rule for a retry key; the application client holds requests to it too.
 IDEMPOTENCY_KEY_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9._:-]{7,199}$"
+IDEMPOTENCY_KEY = re.compile(IDEMPOTENCY_KEY_PATTERN)
 IdempotencyKey = Annotated[
     str, Field(min_length=8, max_length=200, pattern=IDEMPOTENCY_KEY_PATTERN)
 ]

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hmac
 import json
-import re
 import threading
 from typing import Any
 from urllib.parse import quote
@@ -15,11 +14,9 @@ from ..credentials import CredentialResolver
 from ..errors import FailureCode, PandratorMcpError
 from ..refusals import envelope, safe_details
 from ..request_context import correlation_headers
-from ..schemas.common import IDEMPOTENCY_KEY_PATTERN
+from ..schemas.common import IDEMPOTENCY_KEY as _IDEMPOTENCY_KEY
 from ..targets import TargetBinding
 from ..transport import PinnedAddressAdapter
-
-_IDEMPOTENCY_KEY = re.compile(IDEMPOTENCY_KEY_PATTERN)
 
 
 def _raise_for_recovery_response(status_code: int, payload: Any) -> None:

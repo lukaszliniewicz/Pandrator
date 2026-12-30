@@ -6,6 +6,18 @@ from abc import ABC, abstractmethod
 from typing import Any
 
 
+def workspace_parameters(value: object) -> dict[str, str]:
+    """Validate a workspace scope for fixed-route application requests."""
+
+    if value is None:
+        return {}
+    if not isinstance(value, str):
+        raise ValueError("workspace_id must be a normalized nonblank string of at most 80 characters.")
+    if not value.strip() or value != value.strip() or len(value) > 80:
+        raise ValueError("workspace_id must be a normalized nonblank string of at most 80 characters.")
+    return {"workspace_id": value}
+
+
 class ApplicationRequests(ABC):
     timeout_seconds: float
 

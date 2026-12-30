@@ -773,7 +773,6 @@ def _project_managed_voices(items: Any) -> list[dict[str, Any]]:
 
 def _catalog_scope_arguments(arguments: TtsCatalogInput, requested_service: str | None) -> dict[str, Any]:
     scope: dict[str, Any] = {
-        "refresh": False,
         "service_id": requested_service,
     }
     for key in ("workspace_id", "session_id"):
@@ -824,9 +823,7 @@ def _naming_speech_services(
             for key, value in (place or {}).items()
             if key in ("workspace_id", "session_id")
         }
-        listed = application.tts_catalog(
-            refresh=False, view="compact", **where
-        ).get("services")
+        listed = application.tts_catalog(view="compact", **where).get("services")
         names = [
             str(item.get("id") or item.get("name") or "")[:80]
             for item in listed or []
@@ -845,12 +842,6 @@ def _naming_speech_services(
 def tts_catalog(
     runtime: McpRuntime, arguments: TtsCatalogInput, *, _for_configuration: bool = False,
 ) -> dict[str, Any]:
-    if arguments.refresh:
-        raise PandratorMcpError(
-            "validation_error",
-            "The TTS catalogue read is passive; use "
-            "pandrator_refresh_tts_catalog to refresh TTS connections.",
-        )
     application = runtime.require_application()
     requested_service = _normalized_id(arguments.service_id) if arguments.service_id else None
     scope = _catalog_scope_arguments(arguments, requested_service)
@@ -887,7 +878,6 @@ def tts_catalog(
                         detail_services.append(item)
                         continue
                     detail_scope = {
-                        "refresh": False,
                         "service_id": str(item.get("id") or item.get("name") or ""),
                         "model": detail_model,
                         "view": "full",
@@ -1123,7 +1113,6 @@ def configure_tts(runtime: McpRuntime, arguments: ConfigureTtsInput) -> ToolOutc
             application, arguments.service_id, {"session_id": arguments.session_id}
         ):
             compact = application.tts_catalog(
-                refresh=False,
                 service_id=requested_service,
                 session_id=arguments.session_id,
                 view="compact",

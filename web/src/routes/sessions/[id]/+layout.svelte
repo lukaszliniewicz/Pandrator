@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { page } from '$app/state';
+  import { navigating, page } from '$app/state';
   import { goto } from '$app/navigation';
   import { onDestroy, onMount, setContext, tick, untrack } from 'svelte';
   import type { Snippet } from 'svelte';
@@ -328,8 +328,10 @@
       : `/sessions/${languageContextId}${suffix}${navigationSearch()}`;
   function switchLanguage(id: string) {
     if (!languageVersions.some((version) => version.id === id)) return;
-    const suffix = page.url.pathname.slice(
-      `/sessions/${routeSessionId}`.length
+    // The page that was asked for last, also while it is still loading.
+    const suffix = (navigating.to?.url ?? page.url).pathname.replace(
+      /^\/sessions\/[^/]+/,
+      ''
     );
     const version = languageVersions.find((item) => item.id === id);
     if (sharedSections.has(suffix)) {

@@ -89,7 +89,6 @@ def test_client_routes_only_voice_metadata_and_preserves_explicit_nulls():
         "voice_category": None,
     }
     assert kwargs["if_match_revision"] == 3
-    assert kwargs["maximum_body_bytes"] == 32 * 1024
     assert "idempotency_key" not in kwargs
 
     with pytest.raises(ValueError):

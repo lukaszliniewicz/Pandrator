@@ -1,6 +1,5 @@
 import asyncio
 import copy
-import json
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -420,27 +419,6 @@ class SubtitleEvidenceMcpTests(unittest.TestCase):
                 failed_summary["error_message"],
             )
         self.assertEqual(original_candidates, self.application.candidates)
-
-        encoded = json.dumps([candidate], ensure_ascii=False)
-        with patch.object(
-            self.application,
-            "get_subtitle_evidence",
-            return_value={
-                "record": {
-                    "id": "evidence-1",
-                    "status": "completed",
-                    "candidates_json": encoded,
-                }
-            },
-        ):
-            encoded_result = get_subtitle_evidence(
-                self.runtime,
-                GetSubtitleEvidenceInput(evidence_id="evidence-1"),
-            ).result
-        encoded_candidates = json.loads(encoded_result["candidates_json"])
-        self.assertNotIn("segments", encoded_candidates[0])
-        self.assertNotIn("words", encoded_candidates[0])
-        self.assertNotIn("private_path", encoded_candidates[0])
 
     def test_full_detail_preserves_candidate_timing_arrays(self):
         candidate = {

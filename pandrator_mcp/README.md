@@ -268,7 +268,7 @@ changes. Finish this stage before starting speech generation.
 
 ### MCP protocol compatibility
 
-The current sidecar pins the official Python SDK 2.2.0 and supports the final
+The current sidecar pins the official Python SDK 2.4.1 and supports the final
 [MCP 2026-07-28 specification](https://modelcontextprotocol.io/specification/2026-07-28).
 Modern hosts connect through `server/discover` and attach the negotiated
 protocol metadata to requests; maintained older hosts can still use the legacy

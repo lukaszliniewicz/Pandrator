@@ -253,7 +253,7 @@ def test_promote_and_import_voice_builders_add_fixed_query_without_body_changes(
         expected_voice_revision=4,
         idempotency_key="voice:promote:1",
         recipe_signature="recipe-abc",
-        workspace_id=" workspace-1 ",
+        workspace_id="workspace-1",
     )
     application.import_voice_reference(
         "voice/a",

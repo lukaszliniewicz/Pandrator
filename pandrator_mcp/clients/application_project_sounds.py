@@ -84,7 +84,6 @@ class ApplicationProjectSoundMethods(ApplicationRequests):
             method="POST",
             body=body,
             idempotency_key=_idempotency_key(idempotency_key),
-            maximum_body_bytes=16 * 1024,
         )
 
     def resolve_project_sound_plan(
@@ -107,7 +106,6 @@ class ApplicationProjectSoundMethods(ApplicationRequests):
             method="POST",
             body=body,
             idempotency_key=_idempotency_key(idempotency_key),
-            maximum_body_bytes=8 * 1024,
         )
 
     def add_project_sound_cue(
@@ -137,7 +135,6 @@ class ApplicationProjectSoundMethods(ApplicationRequests):
             method="POST",
             body=body,
             idempotency_key=_idempotency_key(idempotency_key),
-            maximum_body_bytes=32 * 1024,
         )
 
     def update_project_sound_cue(
@@ -171,7 +168,6 @@ class ApplicationProjectSoundMethods(ApplicationRequests):
             method="PATCH",
             body=body,
             idempotency_key=_idempotency_key(idempotency_key),
-            maximum_body_bytes=32 * 1024,
         )
 
     def remove_project_sound_cue(
@@ -205,7 +201,6 @@ class ApplicationProjectSoundMethods(ApplicationRequests):
                 "source_plan_id": identifier(source_plan_id, "source_plan_id"),
             },
             idempotency_key=_idempotency_key(idempotency_key),
-            maximum_body_bytes=8 * 1024,
         )
 
     @staticmethod

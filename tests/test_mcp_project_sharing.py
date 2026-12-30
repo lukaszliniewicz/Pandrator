@@ -123,7 +123,6 @@ def test_fixed_operations_match_catalog_and_http_openapi(operation: Any) -> None
     assert {parameter["name"] for parameter in public["parameters"]} == expected_parameters
     assert call["method"] == operation.method
     assert call["read_only_operation"] is (operation.method == "GET")
-    assert call["maximum_body_bytes"] == 8 * 1024
     if operation.method == "GET":
         assert set(call["parameters"]) == expected_parameters - {
             "projectId",

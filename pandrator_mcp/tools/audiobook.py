@@ -16,51 +16,6 @@ from ..schemas.audiobook import (
     SpeechSelectionContextInput,
 )
 
-AUDIOBOOK_ACTIONS = (
-    (
-        "get",
-        "pandrator_get_audiobook_setup",
-        "Inspect audiobook setup",
-        GetAudiobookSetupInput,
-        "read",
-    ),
-    (
-        "configure",
-        "pandrator_configure_audiobook",
-        "Configure audiobook voice mode",
-        ConfigureAudiobookInput,
-        "write",
-    ),
-    (
-        "preview",
-        "pandrator_preview_speech_segment",
-        "Preview a speech-plan segment",
-        PreviewSpeechSegmentInput,
-        "read",
-    ),
-    (
-        "selection_context",
-        "pandrator_get_speech_selection_context",
-        "Inspect speech selection",
-        SpeechSelectionContextInput,
-        "read",
-    ),
-    (
-        "selection_preview",
-        "pandrator_preview_speech_selection",
-        "Preview a speech selection",
-        PreviewSpeechSelectionInput,
-        "read",
-    ),
-    (
-        "selection_apply",
-        "pandrator_apply_speech_selection",
-        "Apply a speech selection",
-        ApplySpeechSelectionInput,
-        "write",
-    ),
-)
-
 # FastMCP supplies Python signature defaults even when a caller omits an
 # optional field. These per-field values sit outside each field's declared
 # type; the public schema retains the model's own constraints and hides them.
@@ -80,72 +35,15 @@ _SELECTION_OPTIONAL_FIELD_SENTINELS = {
 }
 
 
-def audiobook_action(
-    runtime: McpRuntime,
-    action: str,
-    arguments: GetAudiobookSetupInput | ConfigureAudiobookInput | PreviewSpeechSegmentInput | SpeechSelectionContextInput | PreviewSpeechSelectionInput | ApplySpeechSelectionInput,
-) -> ToolOutcome:
-    """Dispatch one allowlisted audiobook operation to the HTTP client."""
-
-    application = runtime.require_application()
-    if action == "get":
-        payload = application.get_audiobook_setup(arguments.session_id)
-    elif action == "configure":
-        if not isinstance(arguments, ConfigureAudiobookInput):
-            raise ValueError("The configure action requires configure input.")
-        payload = application.configure_audiobook(
-            arguments.session_id,
-            expected_revision=arguments.expected_revision,
-            mode=arguments.mode,
-            idempotency_key=arguments.idempotency_key,
-        )
-    elif action == "preview":
-        if not isinstance(arguments, PreviewSpeechSegmentInput):
-            raise ValueError("The preview action requires preview input.")
-        payload = application.preview_speech_segment(
-            arguments.session_id,
-            revision_id=arguments.revision_id,
-            segment_id=arguments.segment_id,
-            generation_run_id=arguments.generation_run_id,
-            include_request=arguments.include_request,
-        )
-    elif action == "selection_preview":
-        if not isinstance(arguments, PreviewSpeechSelectionInput):
-            raise ValueError("The selection preview action requires selection input.")
-        payload = application.preview_speech_selection(
-            arguments.session_id,
-            body=arguments.model_dump(mode="json", exclude_unset=True, exclude={"session_id"}),
-        )
-    elif action == "selection_context":
-        if not isinstance(arguments, SpeechSelectionContextInput):
-            raise ValueError("The selection context action requires context input.")
-        payload = application.get_speech_selection_context(
-            arguments.session_id,
-            body=arguments.model_dump(mode="json", exclude={"session_id"}),
-        )
-    elif action == "selection_apply":
-        if not isinstance(arguments, ApplySpeechSelectionInput):
-            raise ValueError("The selection apply action requires apply input.")
-        payload = application.apply_speech_selection(
-            arguments.session_id,
-            body=arguments.model_dump(
-                mode="json", exclude_unset=True,
-                exclude={"session_id", "idempotency_key"},
-            ),
-            idempotency_key=arguments.idempotency_key,
-        )
-    else:
-        raise ValueError("Unknown audiobook action.")
-    return ToolOutcome(result=payload)
-
-
 def get_audiobook_setup(
     runtime: McpRuntime,
     arguments: GetAudiobookSetupInput,
 ) -> ToolOutcome:
     """Read compact audiobook mode, engine, status and revision state."""
 
-    return audiobook_action(runtime, "get", arguments)
+    return ToolOutcome(
+        result=runtime.require_application().get_audiobook_setup(arguments.session_id)
+    )
 
 
 def configure_audiobook(
@@ -154,7 +52,14 @@ def configure_audiobook(
 ) -> ToolOutcome:
     """Atomically configure audiobook voice mode without starting work."""
 
-    return audiobook_action(runtime, "configure", arguments)
+    return ToolOutcome(
+        result=runtime.require_application().configure_audiobook(
+            arguments.session_id,
+            expected_revision=arguments.expected_revision,
+            mode=arguments.mode,
+            idempotency_key=arguments.idempotency_key,
+        )
+    )
 
 
 def preview_speech_segment(
@@ -163,7 +68,15 @@ def preview_speech_segment(
 ) -> ToolOutcome:
     """Compile current or frozen speech directions without creating audio."""
 
-    return audiobook_action(runtime, "preview", arguments)
+    return ToolOutcome(
+        result=runtime.require_application().preview_speech_segment(
+            arguments.session_id,
+            revision_id=arguments.revision_id,
+            segment_id=arguments.segment_id,
+            generation_run_id=arguments.generation_run_id,
+            include_request=arguments.include_request,
+        )
+    )
 
 
 def preview_speech_selection(
@@ -172,7 +85,12 @@ def preview_speech_selection(
 ) -> ToolOutcome:
     """Preview a codepoint range edit without adopting a performance plan."""
 
-    return audiobook_action(runtime, "selection_preview", arguments)
+    return ToolOutcome(
+        result=runtime.require_application().preview_speech_selection(
+            arguments.session_id,
+            body=arguments.model_dump(mode="json", exclude_unset=True, exclude={"session_id"}),
+        )
+    )
 
 
 def get_speech_selection_context(
@@ -181,7 +99,12 @@ def get_speech_selection_context(
 ) -> ToolOutcome:
     """Read selection metadata, editable XML, and the parser reference."""
 
-    return audiobook_action(runtime, "selection_context", arguments)
+    return ToolOutcome(
+        result=runtime.require_application().get_speech_selection_context(
+            arguments.session_id,
+            body=arguments.model_dump(mode="json", exclude={"session_id"}),
+        )
+    )
 
 
 def apply_speech_selection(
@@ -190,7 +113,16 @@ def apply_speech_selection(
 ) -> ToolOutcome:
     """Apply a reviewed selection using the backend preview revision."""
 
-    return audiobook_action(runtime, "selection_apply", arguments)
+    return ToolOutcome(
+        result=runtime.require_application().apply_speech_selection(
+            arguments.session_id,
+            body=arguments.model_dump(
+                mode="json", exclude_unset=True,
+                exclude={"session_id", "idempotency_key"},
+            ),
+            idempotency_key=arguments.idempotency_key,
+        )
+    )
 
 
 def _register_tool(
@@ -335,8 +267,6 @@ def register_audiobook_tools(
 
 
 __all__ = [
-    "AUDIOBOOK_ACTIONS",
-    "audiobook_action",
     "configure_audiobook",
     "get_audiobook_setup",
     "get_speech_selection_context",
