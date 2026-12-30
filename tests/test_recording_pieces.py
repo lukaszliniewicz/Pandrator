@@ -100,6 +100,24 @@ def test_a_detector_that_prints_nothing_is_read_from_its_file(tmp_path):
     assert detected_speech("", exported) == []
 
 
+def test_nothing_is_lost_where_the_engine_distrusts_its_detector(tmp_path):
+    """It then writes the whole recording, though it had printed the little it found."""
+    exported = tmp_path / "speech.json"
+    log = (
+        "VAD segment 0: start = 4.10, end = 5.30 (duration: 1.20)\n"
+        "VAD segment 1: start = 60.00, end = 61.00 (duration: 1.00)\n"
+    )
+    whole = [(at, min(at + 30, 250)) for at in range(0, 250, 30)]
+    write_pieces(exported, whole, RULE)
+    assert detected_speech(log, exported) == whole
+    pieces = plan_pieces(detected_speech(log, exported), PieceRule(1.5, 120.0))
+    assert (pieces[0][0], pieces[-1][1]) == (0, 250)
+    assert all(before[1] == after[0] for before, after in zip(pieces, pieces[1:], strict=False))
+    # Short pauses that the file has joined are no reason to distrust what was printed.
+    write_pieces(exported, [(4.1, 5.3), (60.0, 62.5)], RULE)
+    assert detected_speech(log, exported) == [(4.1, 5.3), (60.0, 61.0)]
+
+
 @pytest.mark.parametrize(
     ("engine", "settings", "expected"),
     [

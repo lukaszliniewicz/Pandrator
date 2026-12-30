@@ -33,15 +33,24 @@ def detected_speech(log: str, exported: Path | None = None) -> list[Span]:
     """The stretches of speech that the detector found, in seconds.
 
     They are read from what CrispASR prints. The file that it writes has them joined again
-    wherever a pause is under a second, so it only serves a detector that prints nothing.
+    wherever a pause is under a second. It counts where the detector found next to nothing
+    in a long recording: CrispASR takes that for a fault and writes the whole recording.
     """
-    if spans := [(float(start), float(end)) for start, end in _DETECTED.findall(log)]:
-        return spans
+    printed = [(float(start), float(end)) for start, end in _DETECTED.findall(log)]
+    written = _exported_speech(exported)
+    return printed if _length(printed) * 10 >= _length(written) else written
+
+
+def _exported_speech(exported: Path | None) -> list[Span]:
     try:
         slices = json.loads((exported or Path()).read_text(encoding="utf-8"))["crispasr_vad"]
         return [(item["t0_cs"] / 100, item["t1_cs"] / 100) for item in slices["slices"]]
     except (OSError, ValueError, KeyError, TypeError):
         return []
+
+
+def _length(spans: list[Span]) -> float:
+    return sum(end - start for start, end in spans)
 
 
 def plan_pieces(speech: list[Span], rule: PieceRule, audio_path: Path | None = None) -> list[Span]:
