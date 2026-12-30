@@ -70,7 +70,7 @@ def _maintain(case):
             update(Artifact).where(Artifact.role == "tts_voice_preview").values(updated_at=past)
         )
     services = case.app.extensions["pandrator"]["services"]
-    runner = StartupMaintenance(case.database, services.paths, Mock())
+    runner = StartupMaintenance(case.database, services.paths, Mock(), Mock())
     runner._completed.set()
     runner._stop = Mock(wait=Mock(side_effect=[False, True]))
     runner._periodic_purge()

@@ -18,10 +18,8 @@ from ..db.database import Database
 from ..jobs.jobs import JobQueue
 from .sound_generation import (
     PreparedSoundGeneration,
-    SettingsProvider,
     admit_generation_in_session,
     run_generate,
-    runtime_settings,
 )
 from .sound_generation import (
     prepare_generation as prepare_sound_generation,
@@ -66,27 +64,21 @@ class SoundService:
         paths: DataPaths,
         artifacts: ArtifactService,
         jobs: JobQueue,
-        *,
-        settings_provider: SettingsProvider | None = None,
     ) -> None:
         self.database = database
         self.paths = paths
         self.artifacts = artifacts
         self.jobs = jobs
-        self.settings_provider = settings_provider
-
-    def _runtime_settings(self) -> dict[str, Any]:
-        return runtime_settings(self.settings_provider)
 
     def catalogue(self) -> dict[str, Any]:
-        return sound_catalogue(self._runtime_settings())
+        return sound_catalogue({})
 
     def prepare_generation(
         self, payload: dict[str, Any], *, workspace_id: str | None = None
     ) -> PreparedSoundGeneration:
         with self.database.snapshot_session() as session:
             require_sound_library_workspace(session, ProjectAction.RUN, workspace_id=workspace_id)
-        return prepare_sound_generation(payload, self._runtime_settings())
+        return prepare_sound_generation(payload)
 
     def generate_in_session(
         self,
@@ -101,7 +93,7 @@ class SoundService:
                 session, ProjectAction.RUN, workspace_id=workspace_id
             )
             workspace_id = workspace.id
-            prepared = prepare_sound_generation(payload, self._runtime_settings())
+            prepared = prepare_sound_generation(payload)
         return admit_generation_in_session(
             session,
             self.jobs,
@@ -263,7 +255,6 @@ class SoundService:
             payload,
             progress,
             cancel_event,
-            settings_provider=self.settings_provider,
         )
 
 

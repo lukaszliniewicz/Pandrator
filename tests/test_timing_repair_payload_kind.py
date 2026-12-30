@@ -63,6 +63,7 @@ def _payload(root, children, operations, *, root_job=None, repair_job=None, usag
     context = {
         "runs": [root, *children],
         "usage_by_run_id": usage_by_run_id or {},
+        "take_counts": {},
         "workflow_kind": "voiceover",
     }
     summary, _active = GenerationService._timing_repair_payload(

@@ -32,7 +32,7 @@ from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.accounts.execution_actor import HostActor, execution_actor_scope
 from pandrator.web.accounts.identity import initial_personal_workspace
 from pandrator.web.api import create_app
-from pandrator.web.artifacts.artifacts import ArtifactService, sha256_file
+from pandrator.web.artifacts.artifacts import ArtifactService
 from pandrator.web.db.database import Database
 from pandrator.web.db.models import Artifact, ArtifactEdge, Job, Voice, VoiceSample
 from pandrator.web.workflow.workflow_handlers import WorkflowHandlers
@@ -140,7 +140,7 @@ class VoiceCleanupWorkerTests(unittest.TestCase):
                 source.write_bytes(silent_wav())
                 artifacts = ArtifactService(database, paths)
                 upload = artifacts.register(source, kind="audio", role="recording_upload")
-                raw_hash = sha256_file(artifacts.resolve(upload.id)[1])
+                raw_path = artifacts.resolve(upload.id)[1]
                 calls: dict = {}
                 with mock.patch.dict(
                     sys.modules,
@@ -162,10 +162,10 @@ class VoiceCleanupWorkerTests(unittest.TestCase):
                 self.assertIsNotNone(calls["cancel_event"])
                 self.assertEqual(1, calls["source_channels"])
                 self.assertEqual(48000, calls["source_rate"])
-                # The raw upload artifact is preserved byte-for-byte.
-                raw_artifact, raw_path = artifacts.resolve(upload.id)
-                self.assertEqual("recording_upload", raw_artifact.role)
-                self.assertEqual(raw_hash, sha256_file(raw_path))
+                # The sample is what every service uses, so the raw recording goes.
+                self.assertFalse(raw_path.exists())
+                with self.assertRaises(KeyError):
+                    artifacts.resolve(upload.id)
                 # The final sample is still the durable mono 24 kHz format.
                 artifact, output = artifacts.resolve(result["artifact_id"])
                 self.assertEqual("voice_sample", artifact.role)
@@ -635,7 +635,6 @@ def test_normalization_owner_runs_with_explicit_standalone_context(
         _session_dir=handlers.files.session_dir,
         _scaled_progress_callback=scaled_progress_callback,
     )
-    raw = case.source.read_bytes()
     with mock.patch("pandrator.web.voices.workflow_voice.run_media_process", fake_normalization):
         result = normalize_voice_recording(
             context, case.payload, lambda *_args: None, threading.Event()
@@ -643,7 +642,7 @@ def test_normalization_owner_runs_with_explicit_standalone_context(
     artifact, output = handlers.artifacts.resolve(result["artifact_id"])
     assert artifact.role == "voice_sample"
     assert wav_params(output) == (1, 24000)
-    assert case.source.read_bytes() == raw
+    assert not case.source.exists()
     with case.database.session() as session:
         sample = session.get(VoiceSample, result["sample_id"])
         assert sample.transcript == "New words"
@@ -733,7 +732,6 @@ def test_postcommit_failure_preserves_new_normalized_sample(normalization_case, 
         if value == 1.0 and failure == "progress":
             raise OSError("S2 progress failed")
 
-    raw = case.source.read_bytes()
     with (
         mock.patch("pandrator.web.voices.workflow_voice.run_media_process", fake_normalization),
         mock.patch("pandrator.web.voices.workflow_voice.remove_managed_files", remove),
@@ -755,7 +753,7 @@ def test_postcommit_failure_preserves_new_normalized_sample(normalization_case, 
         _, output = case.handlers.artifacts.resolve(artifact.id)
         assert output != case.old_path
         assert wav_params(output) == (1, 24000)
-    assert case.source.read_bytes() == raw
+    assert case.source.exists() is (failure == "retirement")
     assert case.old_path.exists() is (failure == "retirement")
 
 

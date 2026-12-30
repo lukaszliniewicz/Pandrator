@@ -6,6 +6,7 @@ import sys
 import threading
 import types
 import wave
+from datetime import timedelta
 from decimal import Decimal
 from pathlib import Path
 from unittest.mock import patch
@@ -18,7 +19,8 @@ from pandrator.logic.media.media_process import MediaProcessCancelled
 from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.accounts.execution_actor import HostActor, execution_actor_scope
 from pandrator.web.api import create_app
-from pandrator.web.db.models import Artifact, ArtifactEdge, Voice, VoiceSample
+from pandrator.web.db.models import Artifact, ArtifactEdge, Job, Voice, VoiceSample, utcnow
+from pandrator.web.voices.voice_library import remove_uploaded_recordings
 from pandrator.web.voices.voice_lifecycle_schemas import VoiceReferenceImportRequest
 from pandrator.web.voices.voice_reference_trim import (
     VoiceReferenceAudioInfo,
@@ -231,6 +233,7 @@ def test_import_crops_then_normalizes_preserving_source_and_crop_transcript(
     )
     sample_artifact, sample_path = extension["artifacts"].resolve(result["artifact_id"])
     assert _wave_shape(sample_path) == (1, 24000, 48000)
+    # Another piece can be cut from the same recording until the daily pass removes it.
     assert source_path.read_bytes() == original
     assert sample_artifact.role == "voice_sample"
     assert (
@@ -256,6 +259,15 @@ def test_import_crops_then_normalizes_preserving_source_and_crop_transcript(
     )
     assert transcription.status_code == 202, transcription.get_json()
     assert transcription.get_json()["payload_json"]["sample_artifact_id"] == sample_artifact.id
+
+    library = extension["database"], extension["paths"]
+    assert remove_uploaded_recordings(*library, utcnow() - timedelta(days=1)) == 0
+    # A job that still has to read it keeps it, whatever its age.
+    assert remove_uploaded_recordings(*library, utcnow()) == 0
+    with extension["database"].immediate_session() as session:
+        session.get(Job, response.get_json()["id"]).status = "completed"
+    assert remove_uploaded_recordings(*library, utcnow()) == 1
+    assert sample_path.exists() and not source_path.exists()
 
 
 @execution_actor_scope(HostActor("pandrator-cli"))

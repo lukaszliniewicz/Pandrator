@@ -19,6 +19,7 @@ from pandrator.web.jobs.jobs import JobQueue
 from pandrator.web.ownership.job_identity import job_creation_ownership
 from pandrator.web.projects.identity import create_session_project
 from pandrator.web.settings.settings_policy import RevisionConflict
+from pandrator.web.sounds.discarded_sounds import remove_discarded_sounds
 from pandrator.web.sounds.sound_library_queries import MAX_PAGE_SIZE, _provenance
 from pandrator.web.sounds.sound_project_models import ProjectSoundCue, ProjectSoundPlan
 from pandrator.web.sounds.sound_service import SoundService
@@ -358,7 +359,7 @@ def test_paged_queries_are_bounded_exact_tagged_and_compact(domain):
                     SoundVariant(
                         workspace_id=item.workspace_id,
                         item_id=item.id,
-                        state="discarded",
+                        state="ready",
                         provenance_json={"provider": "local", "secret": "omit"},
                     )
                 )
@@ -551,3 +552,41 @@ def test_music_provenance_keeps_bounded_controls_and_safe_model_assets_detail_on
     assert malformed == {}
     for malformed_kind in ([], {"kind": "music"}, None, 12):
         assert _provenance({"kind": malformed_kind}, include_detail=True) == {}
+
+
+def test_a_discarded_sound_goes_with_its_file_and_one_in_use_stays(domain):
+    database, paths, artifacts, sounds = domain
+    gone, gone_file, gone_path = _ready_candidate(database, paths, artifacts, name="gone")
+    used, used_file, used_path = _ready_candidate(database, paths, artifacts, name="used")
+    kept, _kept_file, kept_path = _ready_candidate(database, paths, artifacts, name="kept")
+    with database.immediate_session() as session:
+        sounds.discard_in_session(session, gone)
+        sounds.discard_in_session(session, used)
+        # An earlier version of a project's sounds still plays this one.
+        owner = SessionRecord(name="Sound cue owner")
+        create_session_project(session, owner)
+        plan = ProjectSoundPlan(session_id=owner.id, revision=1)
+        session.add(plan)
+        session.flush()
+        session.add(
+            ProjectSoundCue(
+                logical_id="cue-1",
+                plan_id=plan.id,
+                variant_id=used,
+                anchor_json={"kind": "segment", "id": "segment-1"},
+                playback_json={"gain": 1.0},
+                included=False,
+                placement_status="needs_placement",
+            )
+        )
+    assert [item["id"] for item in sounds.list_candidates()["items"]] == [kept]
+
+    assert remove_discarded_sounds(database, paths) == 1
+    assert not gone_path.exists()
+    assert used_path.is_file() and kept_path.is_file()
+    with database.session() as session:
+        assert session.get(SoundVariant, gone) is None
+        assert session.get(Artifact, gone_file) is None
+        assert session.get(SoundVariant, used) is not None
+        assert session.get(Artifact, used_file) is not None
+    assert remove_discarded_sounds(database, paths) == 0

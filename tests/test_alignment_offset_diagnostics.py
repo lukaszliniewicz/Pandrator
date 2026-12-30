@@ -289,6 +289,7 @@ def test_mocked_workflow_aggregates_offsets_after_asr_fallback(tmp_path):
         _store_srt_document=lambda *_args, **_kwargs: ("document", "revision"),
         _store_timed_words=lambda *_args, **_kwargs: 1,
         _media_edit_token_count=lambda *_args: 1,
+        _record_cost=lambda _result: None,
     )
 
     def extract_audio(_source, target_dir, _source_name, **_kwargs):

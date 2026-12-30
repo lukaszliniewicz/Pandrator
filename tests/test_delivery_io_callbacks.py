@@ -51,7 +51,7 @@ def test_book_render_denial_prevents_the_next_file_or_process_boundary(
         )
     assert caught.value is denied and len(calls) == deny_at
     command.assert_not_called()
-    assert not list(tmp_path.glob(".book-video-*"))
+    assert not list(tmp_path.glob(".work-book-video-*"))
     assert not (tmp_path / "book.mp4").exists()
     assert font.is_file()
 

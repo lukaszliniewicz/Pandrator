@@ -339,6 +339,25 @@ class OperationEngineTests(unittest.TestCase):
         assert active is not None
         self.assertEqual((active / "marker.txt").read_text(encoding="utf-8"), "one")
 
+    def test_an_update_leaves_neither_the_old_version_nor_working_folders(self):
+        engine = OperationEngine(
+            self.application.context, self.application.store, self.application.registry
+        )
+        self.application.attach_operation_queue(engine)
+        engine.start()
+        self.addCleanup(engine.shutdown)
+        for kind in (OperationKind.INSTALL, OperationKind.UPDATE):
+            _, submitted = self._plan_and_submit(kind, DesiredComponentState())
+            self.assertEqual(_wait(self.application, submitted.id).state, OperationState.SUCCEEDED)
+            _commit(self.repository, "two")
+        engine.shutdown()  # The tidying comes after the success is recorded.
+        layout = self.application.context.layout
+        active = active_component_path(layout, "fixture")
+        assert active is not None
+        self.assertEqual((active / "marker.txt").read_text(encoding="utf-8"), "two")
+        self.assertEqual(list(active.parent.iterdir()), [active])
+        self.assertEqual([*layout.staging.iterdir(), *layout.backups.iterdir()], [])
+
     def test_install_checks_out_pinned_source_revision(self):
         _commit(self.repository, "two")
         application = create_application(
@@ -688,6 +707,8 @@ class OperationEngineTests(unittest.TestCase):
             lifecycle_calls,
             [
                 mock.call.snapshot(),
+                # Where to ask what is running, before anything is ended.
+                mock.call.snapshot(wait_seconds=0),
                 mock.call.stop("pandrator.worker"),
                 mock.call.stop("pandrator.api"),
                 mock.call.replace_spec(api_spec),

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import os
-import tempfile
 import threading
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -21,6 +20,7 @@ from pandrator.logic.media.audio_assembly import (
 )
 from pandrator.logic.media.media_process import MediaProcessCancelled
 from pandrator.runtime import DataPaths
+from pandrator.runtime.work_folders import WorkFolder
 
 from ..access.comparison_export_policy import (
     COMPARISON_AUDIO_FIELDS,
@@ -429,13 +429,12 @@ def render_comparison_export(
             if session_record is None:
                 raise KeyError(session_id)
             output_dir = context.paths.sessions / session_record.storage_key / "comparison-exports"
-    staging_root = output_dir / ".staging"
     prove()
-    staging_root.mkdir(parents=True, exist_ok=True)
+    output_dir.mkdir(parents=True, exist_ok=True)
     output_format = str(payload["output_format"])
     gap_ms = int(payload["gap_ms"])
     prove()
-    with tempfile.TemporaryDirectory(prefix="comparison-export-", dir=staging_root) as temporary:
+    with WorkFolder("comparison", output_dir) as temporary:
         scratch = Path(temporary)
         scratch_audio = scratch / f"comparison.{output_format}"
         scratch_manifest = scratch / "comparison.manifest.json"

@@ -59,6 +59,7 @@ from .network import (
     load_network_configuration,
 )
 from .operations import OperationEngine
+from .operations.tidy import remove, set_aside
 from .processes.identity import (
     IdentityInspectionFailed,
     IdentityMismatch,
@@ -578,6 +579,19 @@ def _set_aside_manager_handoff(
         )
 
 
+def _tidy_old_versions(layout: WorkspaceLayout, store: ManagerStore) -> None:
+    """What the last operations could not remove yet, and what earlier Managers left."""
+    try:
+        doomed = set_aside(layout, store)
+    except Exception:
+        logging.exception("Could not look for old versions")
+        return
+    # Tens of thousands of files: the page does not wait for it.
+    threading.Thread(
+        target=remove, args=(layout, doomed), name="manager-old-versions", daemon=True
+    ).start()
+
+
 def _tidy_failed_manager_slot(
     layout: WorkspaceLayout,
     slot_path: str,
@@ -839,7 +853,8 @@ def run_daemon(
                 backupCount=3,
                 encoding="utf-8",
             ),
-            logging.StreamHandler(),
+            # Without a terminal this is manager-launch.log, a second copy without an end.
+            *([logging.StreamHandler()] if sys.stderr and sys.stderr.isatty() else []),
         ],
     )
     if handoff_child is None:
@@ -959,6 +974,7 @@ def run_daemon(
         application.attach_operation_queue(operation_engine)
         # Before the operations: one that is resumed may use what is kept.
         tidy_kept_downloads(layout, installed=False)
+        _tidy_old_versions(layout, application.store)
         operation_engine.start()
         # Looked for now, so the first page does not have to wait.
         application.computer.start()

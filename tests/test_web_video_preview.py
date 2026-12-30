@@ -18,7 +18,6 @@ from pandrator.logic.media.media_process import (
     MediaProcessCancelled,
     MediaProcessError,
     MediaProcessResult,
-    MediaProcessTimeout,
 )
 from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.api import create_app
@@ -430,10 +429,9 @@ def test_unbound_preview_stays_unbound_and_old_source_hash_does_not_deduplicate(
     [
         MediaProcessCancelled("cancelled"),
         MediaProcessError("encoder failed"),
-        MediaProcessTimeout("timeout"),
     ],
 )
-def test_cancel_process_failure_and_timeout_clean_partial_and_allow_retry(
+def test_a_stopped_or_failed_preview_leaves_nothing_and_can_be_made_again(
     harness, monkeypatch, failure
 ):
     source, path = _source(harness)
@@ -443,10 +441,26 @@ def test_cancel_process_failure_and_timeout_clean_partial_and_allow_retry(
     assert not list((harness.folder / "video-previews").glob("*"))
     assert path.read_bytes() == b"source"
     command, options = calls[0]
-    assert options["timeout_seconds"] == 1800
+    # A long film in 4K takes hours on a small computer, and the job can be stopped.
+    assert options.get("timeout_seconds") is None
     assert command[command.index("-fs") + 1] == str(2 * 1024 * 1024 * 1024)
     _mock_video(harness, monkeypatch)
     assert _generate(harness, source)["artifact_id"]
+
+
+@pytest.mark.parametrize("hours", [0.1, 2, 4])
+def test_the_picture_of_a_long_film_fits_into_the_largest_file(harness, monkeypatch, hours):
+    source, _path = _source(harness)
+    seconds = hours * 3600
+    info = VideoInfo(seconds, 96, 64, 25.0, True, "h264", "yuv420p", "aac")
+    calls = _mock_video(harness, monkeypatch, output=info)
+    monkeypatch.setattr(video_previews, "probe_video", lambda *_args: info)
+    _generate(harness, source)
+    command = calls[0][0]
+    picture, sound = (int(command[command.index(name) + 1]) for name in ("-maxrate", "-b:a"))
+    size = (picture + sound) * seconds / 8
+    assert size < video_previews.MAX_OUTPUT_BYTES
+    assert picture == 20_000_000 or size > 0.9 * video_previews.MAX_OUTPUT_BYTES
 
 
 @pytest.mark.parametrize(

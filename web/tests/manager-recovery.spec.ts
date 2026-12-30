@@ -1584,3 +1584,72 @@ test('the Manager page has no serious or critical accessibility violations', asy
     }));
   expect(blocking).toEqual([]);
 });
+
+test('stopping Pandrator names the work in progress and asks first', async ({
+  page
+}) => {
+  await installManagerFixture(page);
+  let stops = 0;
+  let stopped: () => void = () => {};
+  await page.route('**/v1/application/work', (route) =>
+    fulfillJson(route, {
+      wait_seconds: 120,
+      items: [
+        {
+          label: 'Narration',
+          project: 'Film',
+          progress: 0.43,
+          pauses: true,
+          note: 'the stages after it have to be started again'
+        },
+        { label: 'Export', project: null, progress: 0.1, pauses: false }
+      ]
+    })
+  );
+  await page.route('**/v1/application/stop', async (route) => {
+    stops += 1;
+    await new Promise<void>((done) => (stopped = done));
+    await fulfillJson(route, { installed: true, running: false });
+  });
+  await page.route('**/v1/application/work/end-wait', async (route) => {
+    stopped();
+    await fulfillJson(route, { status: 'ending' });
+  });
+  const questions: string[] = [];
+  let agree = false;
+  page.on('dialog', async (dialog) => {
+    questions.push(dialog.message());
+    await (agree ? dialog.accept() : dialog.dismiss());
+  });
+  await page.goto('/recovery');
+  const stop = page.getByRole('button', { name: 'Stop Pandrator' });
+  const press = async () => {
+    if (!(await stop.isVisible()))
+      await page.getByText('More', { exact: true }).click();
+    await stop.click();
+  };
+
+  await press();
+  await expect.poll(() => questions.length).toBe(1);
+  expect(questions[0]).toContain(
+    '• Narration of “Film”, 43 %: pauses after the present passage, and you can go on with it later; the stages after it have to be started again'
+  );
+  expect(questions[0]).toContain(
+    '• Export, 10 %: is broken off and has to be started again'
+  );
+  await expect(stop).not.toHaveAttribute('aria-disabled', 'true');
+  expect(stops).toBe(0);
+
+  agree = true;
+  await press();
+  const message = page.locator('#message');
+  await expect(message).toContainText(/at most 1[12]\d seconds more/);
+  expect(stops).toBe(1);
+  const dontWait = page.getByRole('button', { name: "Don't wait" });
+  await dontWait.click();
+  await expect(message).toHaveText(
+    'Pandrator stopped. The manager remains available.'
+  );
+  await expect(dontWait).toBeHidden();
+  expect(questions).toHaveLength(2);
+});

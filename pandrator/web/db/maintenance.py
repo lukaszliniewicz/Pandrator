@@ -1,7 +1,9 @@
-"""Conservative retention for compactable metadata and disposable files."""
+"""What the program tidies away by itself: old history, texts nobody holds, and files left behind."""
 
 from __future__ import annotations
 
+import logging
+import shutil
 from datetime import timedelta
 from pathlib import PurePosixPath
 from typing import Any, cast
@@ -20,6 +22,7 @@ from sqlalchemy import (
 from sqlalchemy.orm import Session
 
 from pandrator.runtime import DataPaths
+from pandrator.runtime.work_folders import abandoned
 
 from ..http.idempotency import delete_expired_records
 from ..projects.copy_contracts import PROJECT_COPY_JOB_KIND
@@ -41,6 +44,8 @@ from .models import (
     WorkspaceSettingHistory,
     utcnow,
 )
+
+logger = logging.getLogger(__name__)
 
 RETENTION_DAYS = range(1, 3651)
 _ENDED_JOB = ("succeeded", "failed", "canceled")
@@ -95,9 +100,13 @@ def apply_retention(database: Database, paths: DataPaths, days: int) -> dict[str
         )
     files = 0
     cutoff_timestamp = cutoff.timestamp()
-    for root in (paths.temporary, paths.logs):
+    # Whoever waits for a lock has its file open, so a new file would be another lock.
+    locks = paths.temporary / "upload-locks"
+    for root in (paths.temporary, paths.logs, paths.root / "sounds" / "staging"):
         resolved_root = root.resolve()
         for candidate in root.rglob("*") if root.is_dir() else ():
+            if candidate.is_relative_to(locks):
+                continue
             try:
                 resolved = candidate.resolve()
                 if (
@@ -117,6 +126,29 @@ def apply_retention(database: Database, paths: DataPaths, days: int) -> dict[str
         "session_setting_history": session_history,
         "files": files,
     }
+
+
+def remove_abandoned_work(database: Database, paths: DataPaths) -> int:
+    """Remove the folders of exports, assemblies and copies that were interrupted.
+
+    A finished copy of a project stays in the folder it was prepared in, so a
+    folder goes only when no file of the library lies in it.
+    """
+    removed = 0
+    for folder in abandoned(paths.root):
+        inside = folder.relative_to(paths.root).as_posix() + "/"
+        with database.snapshot_session() as session:
+            named = session.scalar(
+                select(Artifact.id)
+                .where(Artifact.relative_path >= inside, Artifact.relative_path < inside[:-1] + "0")
+                .limit(1)
+            )
+        if named is None:
+            shutil.rmtree(folder, ignore_errors=True)
+            removed += 1
+    if removed:
+        logger.info("Removed %d folders that interrupted work had left behind", removed)
+    return removed
 
 
 def forget_deleted_text(database: Database, paths: DataPaths, days: int) -> dict[str, int]:
@@ -177,21 +209,22 @@ def _empty_old_preview_jobs(database: Database, cutoff: Any) -> int:
     )
 
 
-def _preview_in_use(session: Session, preview: Artifact) -> bool:
-    """Whether anything but its own receipts names a voice preview: a row, a file or metadata."""
+def artifact_in_use(session: Session, artifact: Artifact, *, besides: Any = None) -> bool:
+    """Whether anything but its own receipts names a file: a row, another file or metadata."""
     not_a_use = {
-        # What the preview was made from, and what it cost.
+        # What it was made from, and what it cost.
         ArtifactEdge.__table__.c.child_artifact_id,
         UsageEvent.__table__.c.artifact_id,
+        besides,
     }
     for table in Base.metadata.tables.values():
         for key in table.foreign_keys:
             column = key.parent
             if key.column.table is not Artifact.__table__ or column in not_a_use:
                 continue
-            if session.scalar(select(column).where(column == preview.id).limit(1)) is not None:
+            if session.scalar(select(column).where(column == artifact.id).limit(1)) is not None:
                 return True
-    file_name = PurePosixPath(preview.relative_path).name
+    file_name = PurePosixPath(artifact.relative_path).name
     for document, *only in (
         (Voice.metadata_json,),
         (AppSetting.value_json,),
@@ -199,11 +232,11 @@ def _preview_in_use(session: Session, preview: Artifact) -> bool:
         (SessionSetting.value_json,),
         (SourceRecord.external_path,),
         (Job.payload_json, Job.status.not_in(_ENDED_JOB)),
-        (Artifact.metadata_json, Artifact.id != preview.id),
+        (Artifact.metadata_json, Artifact.id != artifact.id),
     ):
         content = type_coerce(document, Text)
         named = select(literal(1)).where(
-            or_(content.contains(preview.id), content.contains(file_name, autoescape=True)), *only
+            or_(content.contains(artifact.id), content.contains(file_name, autoescape=True)), *only
         )
         if session.scalar(named.limit(1)) is not None:
             return True
@@ -226,11 +259,11 @@ def _remove_old_previews(database: Database, paths: DataPaths, cutoff: Any) -> i
             if not previews:
                 return removed
             after = previews[-1].id
-            unused = [preview.id for preview in previews if not _preview_in_use(session, preview)]
+            unused = [preview.id for preview in previews if not artifact_in_use(session, preview)]
         for identifier in unused:
             with database.immediate_session() as session:
                 preview = session.scalar(old.where(Artifact.id == identifier))
-                if preview is None or _preview_in_use(session, preview):
+                if preview is None or artifact_in_use(session, preview):
                     continue
                 try:
                     path = paths.managed_path(preview.relative_path)

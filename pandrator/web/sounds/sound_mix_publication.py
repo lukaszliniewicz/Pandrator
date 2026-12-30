@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import os
 import stat
-import tempfile
 import threading
 from pathlib import Path
 from typing import Any, Callable
@@ -13,6 +12,7 @@ from sqlalchemy.orm import Session
 
 from pandrator.logic.media.media_process import MediaProcessCancelled, probe_audio_stream
 from pandrator.runtime import DataPaths
+from pandrator.runtime.work_folders import WorkFolder
 
 from ..artifacts.artifacts import ArtifactService, PreparedArtifactRegistration
 from ..db.database import Database
@@ -179,7 +179,7 @@ def render_prepared(
     try:
         if before_io is not None:
             before_io()
-        with tempfile.TemporaryDirectory(prefix="sound-mix-", dir=staging_root) as temp_name:
+        with WorkFolder("sound-mix", staging_root) as temp_name:
             temp_dir = Path(temp_name)
             progress(0.02, "Normalizing base audio")
             if _matching_pcm_base(

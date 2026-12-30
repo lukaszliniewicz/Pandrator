@@ -7,7 +7,6 @@ import math
 import os
 import shutil
 import subprocess
-import tempfile
 import threading
 import wave
 from dataclasses import dataclass
@@ -15,6 +14,8 @@ from pathlib import Path
 from typing import Any, Callable
 
 import numpy as np
+
+from pandrator.runtime.work_folders import WorkFolder
 
 from ..media_input_policy import (
     LOCAL_MEDIA_INPUT_OPTIONS,
@@ -487,7 +488,7 @@ def _align_audio_blocks_streaming(
     destination = Path(output_path) if output_path else session_path / "aligned_audio.wav"
     destination.parent.mkdir(parents=True, exist_ok=True)
 
-    with tempfile.TemporaryDirectory(prefix=".sync-stream-", dir=session_path) as temporary:
+    with WorkFolder("sync", session_path) as temporary:
         temporary_path = Path(temporary)
         aligned_parts: list[AudioAssemblyPart] = []
         for index, block in enumerate(ordered_blocks):

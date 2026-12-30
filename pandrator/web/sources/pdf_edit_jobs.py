@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-import tempfile
 from pathlib import Path
 from typing import Any
 
 from pandrator.runtime import DataPaths
+from pandrator.runtime.work_folders import WorkFolder
 
 from ..access.pdf_edit_policy import PdfEditInput, require_pdf_edit_access
 from ..accounts.execution_actor import current_execution_actor
@@ -73,7 +73,7 @@ def run_pdf_edits(
     if captured is not None:
         publication_kwargs["_expected_input"] = captured
     try:
-        with tempfile.TemporaryDirectory(prefix=".pdf-edit-", dir=output_dir) as directory:
+        with WorkFolder("pdf-edit", output_dir) as directory:
             destination, manifest, provenance = apply_pdf_edit_plan(
                 source_path,
                 Path(directory) / output_path.name,

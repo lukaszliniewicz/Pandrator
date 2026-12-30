@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import logging
-import tempfile
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -11,6 +10,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from pandrator.logic.dubbing.models import AudioAlignmentBlock
+from pandrator.runtime.work_folders import WorkFolder
 
 from ..db.models import Artifact, AudioTake, GenerationSegment
 from ..jobs.output_storage import estimated_assembly_bytes
@@ -251,10 +251,7 @@ def render_by_subtitles(job: RenderJob, cue_times: dict[str, tuple[int, int, int
     cues_by_block: dict[str, dict[int, tuple[int, int]]] = {}
     manifest_indices_by_block: dict[str, list[int]] = {}
     previous_alignment_group: str | None = None
-    with tempfile.TemporaryDirectory(
-        prefix=f".assembly-{assembly_id}-",
-        dir=job.folder,
-    ) as temporary:
+    with WorkFolder("assembly", job.folder) as temporary:
         temporary_path = Path(temporary)
         for index, (
             segment,

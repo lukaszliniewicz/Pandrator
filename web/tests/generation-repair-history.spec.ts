@@ -80,7 +80,8 @@ async function fixture(page: Page) {
     status: child.status,
     repair_status: index < 133 ? 'applied' : 'not_applied',
     repair_reason: index < 133 ? null : 'added_delay',
-    source_block_ordinal: index
+    source_block_ordinal: index,
+    audio_cleared: index === 133
   }));
   await page.route(`**${endpoint}/generation-runs*`, (route) =>
     route.fulfill({ json: { items: [...children].reverse().concat(root) } })
@@ -204,6 +205,13 @@ test('drawer groups repairs and selects final, original and intermediate audio',
   await expectAudio('root');
   await history.locator('summary').click();
   await expect(history.getByRole('listitem')).toHaveCount(134);
+  // What a rejected attempt recorded is not kept for ever.
+  await expect(history.getByRole('listitem').last()).toContainText(
+    'Its recordings are no longer kept.'
+  );
+  await expect(
+    history.getByRole('button', { name: 'Inspect repair 134 audio' })
+  ).toBeDisabled();
   await history
     .getByRole('button', { name: 'Inspect repair 1 audio', exact: true })
     .click();

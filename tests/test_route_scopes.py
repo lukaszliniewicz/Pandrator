@@ -26,6 +26,10 @@ OPEN = {
     "GET /api/v1/health",
     "GET /api/v1/openapi.json",
     "POST /api/v1/public-links/{}/redeem",
+    # Only the Manager of this computer, with its own credential.
+    "GET /api/v1/running-work",
+    "POST /api/v1/running-work/continue",
+    "POST /api/v1/running-work/pause",
 }
 
 

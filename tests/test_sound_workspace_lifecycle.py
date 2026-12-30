@@ -86,20 +86,7 @@ def domain(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[SoundDom
     monkeypatch.setattr(audio_cpp_sfx, "runtime_identity", runtime_identity)
     monkeypatch.setattr(audio_cpp_sfx, "require_backend", lambda _settings, _backend: None)
 
-    def settings_provider() -> dict[str, str | int]:
-        return {
-            "audio_cpp_executable": str(tmp_path / "synthetic-audio-cpp"),
-            "audio_cpp_cache_dir": str(tmp_path / "synthetic-cache"),
-            "audio_cpp_timeout_seconds": 30,
-        }
-
-    sounds = SoundService(
-        database,
-        paths,
-        artifacts,
-        jobs,
-        settings_provider=settings_provider,
-    )
+    sounds = SoundService(database, paths, artifacts, jobs)
     monkeypatch.setattr(
         audio_imports,
         "probe_audio_stream",
@@ -220,7 +207,7 @@ def _install_synthetic_generator(monkeypatch: pytest.MonkeyPatch) -> list[bytes]
     outputs: list[bytes] = []
 
     def generate_sound(_request, output_path, *, settings, cancel_event, progress):
-        assert settings["audio_cpp_executable"].endswith("synthetic-audio-cpp")
+        assert settings == {}
         assert not cancel_event.is_set()
         progress("synthetic", 1, 1)
         properties = _write_wave(output_path)
@@ -315,9 +302,13 @@ def test_generation_cache_and_paged_library_queries_stay_in_one_workspace(domain
     }
     candidate_ids = {
         workspace_a: [first_a["candidate_id"]]
-        + [_new_variant(domain.database, workspace_id=workspace_a) for _ in range(2)],
+        + [
+            _new_variant(domain.database, workspace_id=workspace_a, state="ready") for _ in range(2)
+        ],
         workspace_b: [first_b["candidate_id"]]
-        + [_new_variant(domain.database, workspace_id=workspace_b) for _ in range(2)],
+        + [
+            _new_variant(domain.database, workspace_id=workspace_b, state="ready") for _ in range(2)
+        ],
     }
 
     sound_rows = _all_pages(
@@ -654,7 +645,7 @@ def test_worker_rechecks_candidate_workspace_before_publication(domain, monkeypa
     def tampering_generator(_request, output_path, *, settings, cancel_event, progress):
         nonlocal provider_calls
         provider_calls += 1
-        assert settings["audio_cpp_executable"].endswith("synthetic-audio-cpp")
+        assert settings == {}
         assert not cancel_event.is_set()
         progress("synthetic", 1, 1)
         properties = _write_wave(output_path)

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from collections.abc import Mapping
 from copy import deepcopy
+from functools import cached_property
 from typing import Any
 
 from ..cast.generation_control_schemas import CastSettings, CharacterEntry, VoiceBinding
@@ -170,18 +171,57 @@ def segment_copy_references(
     return result
 
 
-def _artifact(artifacts: Mapping[str, dict[str, Any]], artifact_id: str) -> dict[str, Any]:
-    matches = [
-        (key, value)
-        for key, value in artifacts.items()
-        if type(value) is dict and value.get("id") == artifact_id
-    ]
-    if len(matches) != 1 or matches[0][0] != artifact_id:
-        raise _invalid("Saved speech input artifact is missing or duplicated.")
-    key, value = matches[0]
-    if artifacts.get(key) is not value:
-        raise _invalid("Saved speech input artifact mapping is inconsistent.")
-    return value
+class SpeechInputGraph:
+    """The files of a project and where they came from, sorted once for all lookups.
+
+    Every take of a cloned voice asks for its input, so going through all files for
+    each of them grew with the square of the project.
+    """
+
+    def __init__(self, artifacts: object, edges: object) -> None:
+        self._artifacts = artifacts
+        self._edges = edges
+
+    @cached_property
+    def _by_id(self) -> dict[str, list[tuple[object, dict[str, Any]]]]:
+        if not isinstance(self._artifacts, Mapping):
+            raise _invalid("Saved speech input graph is invalid.")
+        found: dict[str, list[tuple[object, dict[str, Any]]]] = {}
+        for key, value in self._artifacts.items():
+            if type(value) is dict and type(value.get("id")) is str:
+                found.setdefault(value["id"], []).append((key, value))
+        return found
+
+    @cached_property
+    def _by_child(self) -> dict[str, list[dict[str, Any]]]:
+        if type(self._edges) is not list:
+            raise _invalid("Saved speech input graph is invalid.")
+        found: dict[str, list[dict[str, Any]]] = {}
+        for edge in self._edges:
+            if type(edge) is not dict or set(edge) != _EDGE_FIELDS:
+                raise _invalid("Saved speech input edge row is invalid.")
+            found.setdefault(edge["child_artifact_id"], []).append(edge)
+        return found
+
+    def artifact(self, artifact_id: str) -> dict[str, Any]:
+        matches = self._by_id.get(artifact_id, [])
+        if len(matches) != 1 or matches[0][0] != artifact_id:
+            raise _invalid("Saved speech input artifact is missing or duplicated.")
+        return matches[0][1]
+
+    def made_from(self, artifact_id: str) -> list[dict[str, Any]]:
+        """The edges that lead to this file."""
+        return self._by_child.get(artifact_id, [])
+
+    def reference_audio(self, input_id: str) -> str:
+        """The recording that a saved speech input was made from."""
+        incoming = self.made_from(input_id)
+        if len(incoming) != 1 or incoming[0]["relation"] != "speech_reference":
+            raise _invalid("Saved speech input must have one owned reference edge.")
+        audio_id = incoming[0]["parent_artifact_id"]
+        if type(audio_id) is not str or not audio_id:
+            raise _invalid("Saved speech input audio artifact is missing.")
+        return audio_id
 
 
 def _owned_artifact(
@@ -225,8 +265,7 @@ def _freeze_reference(
     effective_tts: object,
     *,
     owner: SpeechInputOwner,
-    artifacts: Mapping[str, dict[str, Any]],
-    edges: list[dict[str, Any]],
+    graph: SpeechInputGraph,
     slots: frozenset[str],
     cast_binding: VoiceBinding | None = None,
 ) -> dict[str, Any]:
@@ -292,9 +331,7 @@ def _freeze_reference(
     if pin is None:
         return frozen
 
-    if not isinstance(artifacts, Mapping) or type(edges) is not list:
-        raise _invalid("Saved speech input graph is invalid.")
-    header = _artifact(artifacts, pin["artifact_id"])
+    header = graph.artifact(pin["artifact_id"])
     _owned_artifact(
         header,
         pin["artifact_id"],
@@ -306,19 +343,8 @@ def _freeze_reference(
         expected_hash=pin["content_hash"],
     )
 
-    incoming: list[dict[str, Any]] = []
-    for edge in edges:
-        if type(edge) is not dict or set(edge) != _EDGE_FIELDS:
-            raise _invalid("Saved speech input edge row is invalid.")
-        if edge["child_artifact_id"] == pin["artifact_id"]:
-            incoming.append(edge)
-    if len(incoming) != 1 or incoming[0]["relation"] != "speech_reference":
-        raise _invalid("Saved speech input must have one owned reference edge.")
-
-    audio_id = incoming[0]["parent_artifact_id"]
-    if type(audio_id) is not str or not audio_id:
-        raise _invalid("Saved speech input audio artifact is missing.")
-    audio = _artifact(artifacts, audio_id)
+    audio_id = graph.reference_audio(pin["artifact_id"])
+    audio = graph.artifact(audio_id)
     _owned_artifact(
         audio,
         audio_id,
@@ -382,6 +408,7 @@ def _validate_copy_graph(
             raise _invalid("Saved TTS artifact row is duplicated.")
         artifact_map[artifact_id] = artifact
 
+    graph = SpeechInputGraph(artifact_map, edges)
     seen_references: set[tuple[str, str]] = set()
     segment_slots: dict[tuple[str, str], StoredProjectSpeechReference] = {}
     for stored in segment_references.values():
@@ -437,8 +464,7 @@ def _validate_copy_graph(
                 reference,
                 matching_settings[0]["value_json"],
                 owner=owner,
-                artifacts=artifact_map,
-                edges=edges,
+                graph=graph,
             )
         elif reference["slot_key"].startswith("cast:"):
             frozen = freeze_cast_reference(
@@ -446,8 +472,7 @@ def _validate_copy_graph(
                 matching_settings[0]["value_json"],
                 binding=cast_bindings[reference["slot_key"]],
                 owner=owner,
-                artifacts=artifact_map,
-                edges=edges,
+                graph=graph,
                 allow_null_inputs=allow_null_inputs,
             )
         else:
@@ -458,8 +483,7 @@ def _validate_copy_graph(
                 matching_settings[0]["value_json"],
                 binding=VoiceBinding.model_validate(segment_binding.selector),
                 owner=owner,
-                artifacts=artifact_map,
-                edges=edges,
+                graph=graph,
                 allow_null_inputs=allow_null_inputs,
             )
         if frozen["input_artifact_id"] is None and not allow_null_inputs:
@@ -559,13 +583,10 @@ def freeze_tts_reference(
     effective_tts: object,
     *,
     owner: SpeechInputOwner,
-    artifacts: Mapping[str, dict[str, Any]],
-    edges: list[dict[str, Any]],
+    graph: SpeechInputGraph,
 ) -> dict[str, Any]:
     """Validate one retained TTS reference with its legacy semantics."""
-    return _freeze_reference(
-        row, effective_tts, owner=owner, artifacts=artifacts, edges=edges, slots=frozenset({"tts"})
-    )
+    return _freeze_reference(row, effective_tts, owner=owner, graph=graph, slots=frozenset({"tts"}))
 
 
 def freeze_cast_reference(
@@ -574,8 +595,7 @@ def freeze_cast_reference(
     *,
     binding: VoiceBinding,
     owner: SpeechInputOwner,
-    artifacts: Mapping[str, dict[str, Any]],
-    edges: list[dict[str, Any]],
+    graph: SpeechInputGraph,
     allow_null_inputs: bool = False,
 ) -> dict[str, Any]:
     """Validate a cast binding; require retained input unless nulls are opted in."""
@@ -594,8 +614,7 @@ def freeze_cast_reference(
         row,
         selected,
         owner=owner,
-        artifacts=artifacts,
-        edges=edges,
+        graph=graph,
         slots=frozenset({slot}),
         cast_binding=binding,
     )
@@ -610,8 +629,7 @@ def freeze_segment_reference(
     *,
     binding: VoiceBinding,
     owner: SpeechInputOwner,
-    artifacts: Mapping[str, dict[str, Any]],
-    edges: list[dict[str, Any]],
+    graph: SpeechInputGraph,
     allow_null_inputs: bool = False,
 ) -> dict[str, Any]:
     """Validate one current segment binding and its retained-input graph."""
@@ -628,8 +646,7 @@ def freeze_segment_reference(
         row,
         selected,
         owner=owner,
-        artifacts=artifacts,
-        edges=edges,
+        graph=graph,
         slots=frozenset({slot}),
         cast_binding=binding,
     )

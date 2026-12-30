@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import threading
-from collections.abc import Mapping
-from dataclasses import dataclass, field
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Protocol
 
 from sqlalchemy import select
@@ -52,7 +52,8 @@ from ..subtitles.export_contract import (
     export_requires_generation_assembly,
     export_uses_generated_audio,
 )
-from .workflow_prerequisites import WorkflowPrerequisiteService
+from .finished_stages import FinishedStages
+from .workflow_prerequisites import WorkflowPrerequisiteService, _settings_hash
 
 if TYPE_CHECKING:
     from ..access.delivery_execution_policy import DeliveryExecutionProof
@@ -103,7 +104,7 @@ class _Request:
     direct_settings: dict[str, Any]
     reuse_stages: set[str]
     rerun_stages: set[str]
-    produced: list[dict[str, Any]] = field(default_factory=list)
+    finished: FinishedStages
 
     @property
     def access(self):
@@ -131,12 +132,14 @@ class WorkflowContinuation:
         delivery: WorkflowDelivery,
         handlers: Mapping[str, Any],
         generate_audio: GenerateAudio,
+        redact: Callable[[Any], Any],
     ):
         self.database = database
         self.prerequisites = prerequisites
         self.delivery = delivery
         self.handlers = handlers
         self.generate_audio = generate_audio
+        self.redact = redact
 
     def run(
         self, payload: dict[str, Any], progress: Progress, cancel_event: threading.Event
@@ -147,13 +150,18 @@ class WorkflowContinuation:
         weights = [_WEIGHTS.get(item.key, 0.08) for item in stages]
         total = sum(weights) or 1.0
         done = 0.0
+        finished = request.finished
         for stage, weight in zip(stages, weights, strict=True):
             if cancel_event.is_set():
-                return {"artifacts": request.produced}
+                return {"artifacts": finished.results}
             run = self._prepare(request, stage)
-            if run is None:
-                continue
             start, width = done / total, weight / total
+            done += weight
+            made_from = _made_from(run) if run is not None else {}
+            if run is None or finished.still_stands(request.record.id, stage.key, made_from):
+                finished.take_over(stage.key)
+                progress(min(0.99, done / total), f"{stage.title}: already done")
+                continue
 
             def stage_progress(value, detail=None, start=start, width=width):
                 progress(
@@ -163,7 +171,7 @@ class WorkflowContinuation:
 
             result = self._run(request, run, stage_progress, cancel_event)
             if result:
-                request.produced.append({"stage": stage.key, **result})
+                finished.add(stage.key, result, made_from)
             if request.expected_speech_revision and stage.key == "prepare_text":
                 # Segment narration stores a new plan revision; later stages of
                 # this same continuation guard on the revision it stored.
@@ -173,22 +181,24 @@ class WorkflowContinuation:
                     (result or {}).get("generation_plan_revision_id")
                     or request.expected_speech_revision
                 )
-            done += weight
             if stage.key == "generate_audio" and str((result or {}).get("status") or "") in {
                 "paused",
                 "canceled",
             }:
-                return {"artifacts": request.produced, "target_stage": request.target_key}
+                return {"artifacts": finished.results, "target_stage": request.target_key}
         progress(1.0, "Workflow continuation finished")
-        return {"artifacts": request.produced, "target_stage": request.target_key}
+        return {"artifacts": finished.results, "target_stage": request.target_key}
 
     def _read(self, payload: dict[str, Any], cancel_event: threading.Event) -> _Request:
         with self.database.snapshot_session() as session:
             delivery = capture_delivery_execution(session, payload, entry="continue_workflow")
         context = DeliveryRuntime(self.delivery.context(), delivery, cancel_event).input_context()
         session_id = str(payload.get("session_id") or "")
+        finished = FinishedStages.of(self.database, payload, self.redact)
         expected = str(payload.get("speech_plan_revision_id") or "")
         if expected:
+            # A stage that this job has finished stored the plan it goes on with.
+            expected = finished.speech_plan_revision() or expected
             with self.database.session() as session:
                 require_delivery_execution(session, delivery)
                 plan = session.scalar(
@@ -227,6 +237,7 @@ class WorkflowContinuation:
             direct_settings=direct_settings if isinstance(direct_settings, dict) else {},
             reuse_stages=_stage_keys(payload.get("reuse_stages")),
             rerun_stages=_stage_keys(payload.get("rerun_stages")),
+            finished=finished,
         )
 
     def _stages_to_run(self, request: _Request) -> list[StageDefinition]:
@@ -386,6 +397,13 @@ class WorkflowContinuation:
             with source_processing_child_scope(request.delivery, run.job_kind, payload):
                 return handler(payload, progress, cancel_event)
         return handler(payload, progress, cancel_event)
+
+
+def _made_from(run: _StageRun) -> dict[str, Any]:
+    return {
+        "source_artifact_id": run.source.id if run.source else None,
+        "settings_hash": _settings_hash(run.settings),
+    }
 
 
 def _stage_keys(values: Any) -> set[str]:

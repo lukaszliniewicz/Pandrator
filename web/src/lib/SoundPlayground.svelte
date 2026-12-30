@@ -8,6 +8,7 @@
   import { appState } from './app-state.svelte';
   import { errorMessage } from './errors';
   import ParameterLabel from './ParameterLabel.svelte';
+  import ChoiceDialog from './ChoiceDialog.svelte';
   import SoundCandidateRow from './SoundCandidateRow.svelte';
   import SoundCandidateSettings from './SoundCandidateSettings.svelte';
   import SoundModelControls from './SoundModelControls.svelte';
@@ -468,6 +469,7 @@
       if (fileInput) fileInput.value = '';
     }
   }
+  let confirmDiscard = $state(false);
   async function discard(ids: string[]) {
     if (!ids.length || busy) return;
     busy = true;
@@ -1002,7 +1004,10 @@
           <button
             class="btn btn-secondary"
             disabled={busy || !selectedIds.size}
-            onclick={() => discard([...selectedIds])}
+            onclick={() =>
+              selectedIds.size > 1
+                ? (confirmDiscard = true)
+                : void discard([...selectedIds])}
             ><Trash2 size={14} /> Discard selected{#if selectedIds.size}
               ({selectedIds.size}){/if}</button
           >
@@ -1131,6 +1136,23 @@
     </section>
   </WorkspacePane>
 </div>
+
+{#if confirmDiscard}<ChoiceDialog
+    title={`Discard ${selectedIds.size} takes?`}
+    description="They were not saved to the library, and they cannot be brought back."
+    choices={[
+      {
+        label: 'Discard',
+        primary: true,
+        onselect: () => {
+          confirmDiscard = false;
+          void discard([...selectedIds]);
+        }
+      }
+    ]}
+    cancelLabel="Keep them"
+    oncancel={() => (confirmDiscard = false)}
+  />{/if}
 
 <style>
   .sound-workspace {

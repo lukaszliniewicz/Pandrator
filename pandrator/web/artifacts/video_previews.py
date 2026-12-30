@@ -47,7 +47,7 @@ PREVIEW_VERSION = "v2"
 PREVIEW_ROLE = "source_video_preview"
 MAX_DURATION_SECONDS = 4 * 60 * 60
 MAX_OUTPUT_BYTES = 2 * 1024 * 1024 * 1024
-PROCESS_TIMEOUT_SECONDS = 30 * 60
+AUDIO_BITS_PER_SECOND = 128_000
 PROBE_TIMEOUT_SECONDS = 30
 
 
@@ -65,6 +65,15 @@ class VideoInfo:
     video_codec: str
     pixel_format: str
     audio_codec: str | None
+
+
+def _picture_bits_per_second(duration_seconds: float) -> int:
+    """The most that the picture may take, so that a long film fits into the largest file.
+
+    A twentieth stays free for the container and for the encoder going over its limit.
+    """
+    whole = MAX_OUTPUT_BYTES * 8 * 0.95 / max(1.0, duration_seconds)
+    return round(min(20_000_000, whole - AUDIO_BITS_PER_SECOND))
 
 
 def _finite_positive(value: Any) -> float:
@@ -399,6 +408,7 @@ class VideoPreviewService:
         temporary = directory / f".video-preview-{new_id()}.mp4"
         temporary_created = False
         published = False
+        limit = _picture_bits_per_second(info.duration_seconds)
         try:
             command = [
                 resolve_ffmpeg_executable(),
@@ -432,12 +442,16 @@ class VideoPreviewService:
                 "veryfast",
                 "-crf",
                 "23",
+                "-maxrate",
+                str(limit),
+                "-bufsize",
+                str(2 * limit),
                 "-pix_fmt",
                 "yuv420p",
                 "-c:a",
                 "aac",
                 "-b:a",
-                "128k",
+                str(AUDIO_BITS_PER_SECOND),
                 "-movflags",
                 "+faststart",
                 "-fs",
@@ -462,7 +476,6 @@ class VideoPreviewService:
                 command,
                 cancel_event=cancel_event,
                 progress_callback=report,
-                timeout_seconds=PROCESS_TIMEOUT_SECONDS,
             )
             _check_cancel(cancel_event)
             if not temporary.is_file() or not 0 < temporary.stat().st_size <= MAX_OUTPUT_BYTES:

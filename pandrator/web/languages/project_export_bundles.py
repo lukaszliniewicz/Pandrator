@@ -14,7 +14,7 @@ import tempfile
 import threading
 import unicodedata
 import zipfile
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -117,6 +117,9 @@ class _BundlePublicationProof:
 
 def _stat_version(info: os.stat_result) -> _FileVersion:
     return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+
+
+_UNDER_WAY = ("queued", "running", "retrying", "cancel_requested")
 
 
 class ProjectExportBundleError(RuntimeError):
@@ -778,9 +781,67 @@ class ProjectExportBundleService:
             "manifest_digest": str(payload.get("manifest_digest") or ""),
         }
 
+    def _under_way(self, db, operation_id: str, manifest_digest: str) -> m.Job | None:
+        """The job that is packing exactly these exports. The page asks for it again and again."""
+        return next(
+            (
+                job
+                for job in db.scalars(
+                    select(m.Job).where(m.Job.kind == self.JOB_KIND, m.Job.status.in_(_UNDER_WAY))
+                )
+                if isinstance(job.payload_json, dict)
+                and job.payload_json.get("operation_id") == operation_id
+                and job.payload_json.get("manifest_digest") == manifest_digest
+                and not isinstance((job.result_json or {}).get("publication_receipt"), dict)
+            ),
+            None,
+        )
+
+    def _verify_finished(
+        self, session_id: str, input_digest: str
+    ) -> dict[str, _VerifiedBundleFile]:
+        """Read the finished archives of these exports, while nobody waits for it."""
+        with self.database.snapshot_session() as db:
+            results = [
+                job.result_json
+                for job in db.scalars(
+                    select(m.Job).where(m.Job.kind == self.JOB_KIND, m.Job.session_id == session_id)
+                )
+                if isinstance(job.payload_json, dict)
+                and job.payload_json.get("input_digest") == input_digest
+                and isinstance(job.result_json, dict)
+            ]
+            ids = [
+                str(result[key])
+                for result in results
+                for key in ("artifact_id", "manifest_artifact_id")
+                if result.get(key)
+            ]
+            paths = db.scalars(
+                select(m.Artifact.relative_path).where(
+                    m.Artifact.id.in_(ids), m.Artifact.state == "current"
+                )
+            ).all()
+        verified = {}
+        for path in paths:
+            try:
+                version = self._file_version(path)
+                _path, size, digest = self._hash_file(path)
+            except (OSError, ValueError):
+                continue
+            verified[path] = _VerifiedBundleFile(path, digest, size, version)
+        return verified
+
     def _cached_job_valid(
-        self, db, job: m.Job, input_digest: str, *, before_io: Callable[[], None] | None = None
+        self,
+        db,
+        job: m.Job,
+        input_digest: str,
+        *,
+        before_io: Callable[[], None] | None = None,
+        verified: Mapping[str, _VerifiedBundleFile] | None = None,
     ) -> bool:
+        """``verified`` has what was read before; then only the files' identity is compared."""
         if (
             job.kind != self.JOB_KIND
             or job.status
@@ -874,8 +935,12 @@ class ProjectExportBundleService:
                 or (artifact.metadata_json or {}).get("output_kind") != role
             ):
                 return False
+            proof = (verified or {}).get(artifact.relative_path)
             try:
-                _path, actual_size, digest = self._hash_file(artifact.relative_path)
+                if proof is not None and self._file_proof_matches(proof):
+                    actual_size, digest = proof.size_bytes, proof.sha256
+                else:
+                    _path, actual_size, digest = self._hash_file(artifact.relative_path)
             except (OSError, ValueError):
                 return False
             if digest != expected_hash or (
@@ -897,7 +962,10 @@ class ProjectExportBundleService:
             self.operations.require_export_operation_access(
                 db, operation_id, principal, target_identity, ProjectAction.RUN, write=True
             )
-        key = self.services.idempotency.validate_key(idempotency_key)
+            key = self.services.idempotency.validate_key(idempotency_key)
+            under_way = self._under_way(db, operation_id, str(expected_manifest_digest or ""))
+            if under_way is not None:
+                return self._bundle_response(under_way), 202
         document, frozen = self._collect(
             operation_id, principal=principal, target_identity=target_identity
         )
@@ -930,6 +998,7 @@ class ProjectExportBundleService:
             "input_digest": frozen["input_digest"],
             "target_identity": frozen["target_identity"],
         }
+        verified = self._verify_finished(frozen["source_session_id"], frozen["input_digest"])
         with self.database.immediate_session() as db:
             self.operations.require_export_operation_access(
                 db, operation_id, principal, target_identity, ProjectAction.RUN, write=True
@@ -955,7 +1024,9 @@ class ProjectExportBundleService:
                     if job_id
                     else None
                 )
-                if job is not None and self._cached_job_valid(db, job, frozen["input_digest"]):
+                if job is not None and self._cached_job_valid(
+                    db, job, frozen["input_digest"], verified=verified
+                ):
                     return self._bundle_response(job, job.result_json), 200
                 if (
                     job is not None
@@ -1018,7 +1089,7 @@ class ProjectExportBundleService:
                 None,
             )
             if matching:
-                if self._cached_job_valid(db, matching, frozen["input_digest"]):
+                if self._cached_job_valid(db, matching, frozen["input_digest"], verified=verified):
                     response = self._bundle_response(matching, matching.result_json)
                     self.services.idempotency.complete(
                         db,

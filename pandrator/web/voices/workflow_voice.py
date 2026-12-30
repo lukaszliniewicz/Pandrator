@@ -49,6 +49,7 @@ from .voice_library import (
     audio_cpp_reference_too_long_message,
     mark_provider_registrations_stale,
     remove_managed_files,
+    remove_uploaded_recording,
     retire_sample_artifact,
     sample_file_status,
     voice_sample_duration_seconds,
@@ -552,9 +553,7 @@ def normalize_voice_recording(
                 sample = session.get(VoiceSample, replace_sample_id)
                 if sample is None or sample.voice_id != voice_id:
                     raise ValueError("Voice sample was removed before it could be replaced.")
-                old_path = retire_sample_artifact(session, context.paths, sample)
-                if old_path is not None:
-                    removable.append(old_path)
+                removable.extend(retire_sample_artifact(session, context.paths, sample))
                 sample.artifact_id = artifact.id
                 sample.transcript = transcript or None
                 sample.transcript_language = transcript_language if transcript else None
@@ -588,6 +587,9 @@ def normalize_voice_recording(
             cleanup_temporary.append(destination)
         remove_managed_files(cleanup_temporary)
     remove_managed_files(removable)
+    if reference_trim is None:
+        remove_uploaded_recording(context.database, context.paths, source_artifact.id)
+    # Of a longer recording somebody may want to cut another piece. The daily pass removes it.
     progress(1.0, "Voice sample ready")
     return {
         "sample_id": sample_id,

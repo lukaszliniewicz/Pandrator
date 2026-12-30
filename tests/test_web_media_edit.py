@@ -280,6 +280,7 @@ class MediaEditServiceTests(unittest.TestCase):
         from pandrator.web.accounts.auth import BootstrapTokenStore
         from pandrator.web.api import create_app
         from pandrator.web.db.models import Job
+        from tests.test_web_media_edit_routes import active_revision
 
         bootstrap = BootstrapTokenStore()
         token = bootstrap.issue()
@@ -299,25 +300,18 @@ class MediaEditServiceTests(unittest.TestCase):
             for words in ([], [{"text": "middle", "start_ms": 1500, "end_ms": 1800}]):
                 with (
                     self.subTest(wordless=not words),
-                    patch.object(
+                    active_revision(
                         extension["media_edit"],
-                        "state",
-                        return_value={
-                            "plan": {
-                                "revision": 1,
-                                "reviewed": True,
-                                "keep_ranges": [{"id": "keep", "start_ms": 0, "end_ms": 2000}],
-                                "cues": [
-                                    {
-                                        "id": "incomplete",
-                                        "start_ms": 1000,
-                                        "end_ms": 3000,
-                                        "text": "leading middle trailing",
-                                        "words": words,
-                                    }
-                                ],
+                        keep_ranges_json=[{"id": "keep", "start_ms": 0, "end_ms": 2000}],
+                        cues=[
+                            {
+                                "id": "incomplete",
+                                "start_ms": 1000,
+                                "end_ms": 3000,
+                                "text": "leading middle trailing",
+                                "words": words,
                             }
-                        },
+                        ],
                     ),
                 ):
                     response = client.post(
@@ -1147,6 +1141,7 @@ class MediaEditServiceTests(unittest.TestCase):
         with self.database.session() as session:
             plan = session.query(MediaEditPlan).filter_by(session_id=self.session_id).one()
             revision = session.get(MediaEditPlanRevision, plan.active_revision_id)
+            revision = session.get(MediaEditPlanRevision, revision.cues_revision_id)
             revision.cues_json = [
                 {
                     "id": "dense-cue",
@@ -1508,13 +1503,14 @@ class MediaEditServiceTests(unittest.TestCase):
             [cut["reasons"] for cut in service.list_cuts(self.session_id)["cuts"]],
         )
         with self.database.immediate_session() as session:
-            empty = service.apply_proposal_in_session(
+            service.apply_proposal_in_session(
                 session,
                 session_id=self.session_id,
                 expected_revision=4,
                 cuts=[],
                 allow_empty=True,
-            )["plan"]
+            )
+        empty = service.state(self.session_id)["plan"]
         self.assertEqual(second["keep_ranges"], empty["keep_ranges"])
         self.assertEqual(
             [["First removal."], ["Second removal."]],

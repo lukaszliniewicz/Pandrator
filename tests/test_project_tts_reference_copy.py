@@ -229,10 +229,12 @@ def test_public_copy_of_saved_private_narrator_runs_for_member_without_source_ac
                 with pytest.raises(ProjectCopyError) as invalid:
                     publisher.publish_project_copy_rows(
                         session,
-                        bad,
-                        cast(StagedProjectFiles, object()),
-                        copy_id=new_id(),
-                        created_by_user_id=users.alice_id,
+                        publisher.prepare_project_copy(
+                            bad,
+                            cast(StagedProjectFiles, object()),
+                            copy_id=new_id(),
+                            created_by_user_id=users.alice_id,
+                        ),
                     )
                 assert invalid.value.code == "copy_graph_invalid"
         with f.case.database.snapshot_session() as session:

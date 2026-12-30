@@ -55,6 +55,7 @@ from ..ownership.job_identity import job_creation_ownership
 from ..projects.copy_contracts import PROJECT_COPY_JOB_KIND, public_copy_job_result
 from ..settings.network_reach import workspace_reach_scope
 from .job_heartbeat import JobHeartbeat
+from .job_hold import new_jobs_held
 from .job_lane_kinds import (
     DELIVERY_LANE_JOB_KINDS,
     QUICK_OVERTAKE_LIMIT,
@@ -534,6 +535,21 @@ class JobQueue:
             .where(ResourceClaim.job_id == job.id, ResourceClaim.expires_at > ended_at)
             .values(expires_at=ended_at)
         )
+
+    def close_if_worker_ended(self, job_ids: Sequence[str]) -> None:
+        """Close these jobs now if their worker is gone, not half a minute later."""
+        directory = worker_liveness_dir(self.database.path)
+        with self.database.immediate_session() as session:
+            now = utcnow()
+            for job in session.scalars(
+                select(Job).where(
+                    Job.id.in_(job_ids), Job.status.in_(("running", "cancel_requested"))
+                )
+            ):
+                if not (job.lease_owner and worker_is_alive(directory, job.lease_owner)):
+                    self._end_lease_locked(session, job, now, now)
+            resumes = self._reconcile_stale_locked(session)
+        self.paused_runs.release(resumes)
 
     def end_leases_held_by(self, worker_id: str) -> int:
         """End every lease in a starting worker's name.
@@ -1253,7 +1269,7 @@ class JobQueue:
                 )
                 .limit(1)
             ).first()
-            if first is None:
+            if first is None or new_jobs_held(session):
                 return None
             if first[1] != "queued" and not self._stale_ids_among(
                 [(first[0], first[2], first[3], first[4])], now

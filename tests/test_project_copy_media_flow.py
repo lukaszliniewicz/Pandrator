@@ -135,7 +135,7 @@ def _source_state(case, project_id):
                 row.plan_id,
                 row.content_hash,
                 list(row.keep_ranges_json),
-                list(row.cues_json),
+                row.cues,
                 row.instructions,
                 row.reviewed,
             )

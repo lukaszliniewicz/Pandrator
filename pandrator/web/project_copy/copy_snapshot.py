@@ -90,6 +90,7 @@ from .copy_performance_capture import capture_current_performance
 from .copy_sound import SOUND_FAMILIES, freeze_sound_artifact, validate_sound_copy_graph
 from .copy_sound_capture import capture_current_sounds
 from .copy_speech import (
+    SpeechInputGraph,
     freeze_cast_reference,
     freeze_generation_controls,
     freeze_segment_reference,
@@ -796,6 +797,7 @@ def _media_selection(
     uncached_ids = selected_ids - revision_row_cache.keys()
     if uncached_ids:
         fetched_rows: dict[str, dict[str, Any]] = {}
+        shared_cues: dict[str, str] = {}
         with session.no_autoflush:
             for chunk in _chunks(uncached_ids):
                 statement = (
@@ -807,14 +809,24 @@ def _media_selection(
                         plan_table.c.session_id.in_(session_ids),
                     )
                 )
-                fetched_rows.update(
-                    {
-                        row["id"]: {key: row[key] for key in MEDIA_REVISION_FIELDS}
-                        for row in session.execute(statement).mappings()
-                    }
+                for row in session.execute(statement).mappings():
+                    fetched_rows[row["id"]] = {key: row[key] for key in MEDIA_REVISION_FIELDS}
+                    if row["cues_revision_id"] is not None:
+                        shared_cues[row["id"]] = row["cues_revision_id"]
+            # A copy leaves the older revisions out, so each of its own holds the cues.
+            held_cues = {
+                row.id: row.cues_json
+                for chunk in _chunks(set(shared_cues.values()))
+                for row in session.execute(
+                    select(revision_table.c.id, revision_table.c.cues_json).where(
+                        revision_table.c.id.in_(chunk), revision_table.c.plan_id.in_(plan_ids)
+                    )
                 )
-        if set(fetched_rows) != uncached_ids:
+            }
+        if set(fetched_rows) != uncached_ids or not set(shared_cues.values()) <= held_cues.keys():
             raise _error("copy_graph_invalid")
+        for revision_id, holder_id in shared_cues.items():
+            fetched_rows[revision_id]["cues_json"] = held_cues[holder_id]
         revision_row_cache.update(fetched_rows)
     rows = [revision_row_cache[revision_id] for revision_id in selected_ids]
     if {row["id"] for row in rows} != selected_ids or any(
@@ -1600,6 +1612,11 @@ def capture_current_project(
             ]
             rows["artifacts"] = [row for row in rows["artifacts"] if row["id"] in artifacts]
             rows["artifact_edges"] = edges
+            place = {row["id"]: at for at, row in enumerate(rows["generation_segments"])}
+            spoken = {
+                row["id"]: row["optimized_text"] or row["text"]
+                for row in rows["generation_segments"]
+            }
             for artifact in rows["artifacts"]:
                 if artifact["role"] != "generation_take":
                     continue
@@ -1624,11 +1641,7 @@ def capture_current_project(
                     }
                     metadata = audio_metadata(
                         raw_metadata,
-                        next(
-                            row["optimized_text"] or row["text"]
-                            for row in rows["generation_segments"]
-                            if row["id"] in value["segments"]
-                        ),
+                        spoken[min(value["segments"], key=place.__getitem__)],
                     )
                     metadata[PROVENANCE_KEY] = value
                 artifact["metadata_json"] = metadata
@@ -1646,6 +1659,7 @@ def capture_current_project(
                     }
                 }
         unsupported_audio_count = len(active_take_headers) - len(rows["audio_takes"])
+        graph = SpeechInputGraph(artifacts, edges)
         current_segment_slots = {f"segment:{row['id']}" for row in rows["generation_segments"]}
         segment_headers = {
             key: pin for key, pin in segment_headers.items() if key[1] in current_segment_slots
@@ -1674,8 +1688,7 @@ def capture_current_project(
                     representations[(key[0], "tts")],
                     binding=VoiceBinding.model_validate(row["selector_json"]),
                     owner=SpeechInputOwner(access.workspace_id, source_project_id, key[0]),
-                    artifacts=artifacts,
-                    edges=edges,
+                    graph=graph,
                     allow_null_inputs=True,
                 )
             except (TypeError, ValueError, KeyError) as error:
@@ -1733,8 +1746,7 @@ def capture_current_project(
                     representations[(key[0], "tts")],
                     binding=cast_bindings[key],
                     owner=SpeechInputOwner(access.workspace_id, source_project_id, key[0]),
-                    artifacts=artifacts,
-                    edges=edges,
+                    graph=graph,
                     allow_null_inputs=True,
                 )
             except (TypeError, ValueError, KeyError) as error:
@@ -1805,8 +1817,7 @@ def capture_current_project(
                             raw_tts_references[sid],
                             effective_settings,
                             owner=SpeechInputOwner(access.workspace_id, source_project_id, sid),
-                            artifacts=artifacts,
-                            edges=edges,
+                            graph=graph,
                         )
                     except (TypeError, ValueError, KeyError) as error:
                         raise _error("copy_graph_invalid") from error

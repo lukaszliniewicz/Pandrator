@@ -8,10 +8,11 @@ import hashlib
 import json
 import re
 import uuid
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+from .application_work import stop_warning
 from .audio_cpp_inventory import still_offered
 from .audio_cpp_packages import unknown_models_message
 from .components import ComponentRegistry
@@ -90,6 +91,8 @@ class Planner:
         self.registry = registry
         self.preflight = HostPreflight(context, registry)
         self.plan_ttl_seconds = max(60, int(plan_ttl_seconds))
+        # What Pandrator is working on; the Manager's service knows how to ask it.
+        self.running_work: Callable[[], list[dict[str, Any]]] = list
 
     def inspect(
         self,
@@ -592,6 +595,10 @@ class Planner:
             )
         if not tasks:
             warnings.append("The requested state already matches the inspected host.")
+        elif any(task.id == "pandrator:activate" for task in tasks):
+            interrupted = stop_warning(self.running_work())
+            if interrupted is not None:
+                warnings.append(interrupted)
         created_at = datetime.fromtimestamp(self.context.clock.time(), timezone.utc)
         expires_at = created_at + timedelta(seconds=self.plan_ttl_seconds)
         plan_id = str(uuid.uuid4())

@@ -44,6 +44,7 @@ from ..http.schemas import OptimizationReviewRequest
 from ..jobs.job_inputs import artifact_job_ownership
 from ..jobs.usage import sql_usage_summary, usage_summary_dict
 from .artifact_commands import can_run_artifact, require_artifact_run_access
+from .artifacts import COMPARISON_AUDIO
 from .media_types import media_type
 from .video_previews import VideoPreviewService, VideoPreviewUnsupported
 
@@ -87,6 +88,7 @@ def register_artifact_routes(app: DomainBlueprints, context: RouteContext) -> No
                     | Artifact.role.startswith("export_")
                     | Artifact.role.in_(
                         (
+                            COMPARISON_AUDIO,
                             "assembled_audio",
                             "audiobook_audio",
                             "dubbing_audio",

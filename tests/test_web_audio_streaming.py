@@ -335,7 +335,7 @@ class StreamingAudioAssemblyTests(unittest.TestCase):
                 )
 
             self.assertFalse(destination.exists())
-            self.assertEqual([], list(root.glob(".assembly-stream-*")))
+            self.assertEqual([], list(root.glob(".work-encoding-*")))
 
 
 class MediaCancellationTests(unittest.TestCase):

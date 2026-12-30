@@ -108,7 +108,7 @@ def generation_case(case, monkeypatch):
         identity=identity,
     )
     f.actor, f.token = token_actor(f)
-    f.prepared = admission.prepare_generation(REQUEST, {})
+    f.prepared = admission.prepare_generation(REQUEST)
     events.clear()
     return f
 
@@ -214,7 +214,7 @@ def test_registered_member_worker_publishes_after_natural_token_expiry_and_brows
     f = generation_case
     for index, transport in enumerate(("token", "browser")):
         payload = {**REQUEST, "seed": 7 + index}
-        f.prepared = admission.prepare_generation(payload, {})
+        f.prepared = admission.prepare_generation(payload)
         actor = (
             f.actor
             if transport == "token"

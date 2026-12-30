@@ -21,6 +21,7 @@ from pandrator.web.jobs.jobs import Worker
 from pandrator.web.project_copy import copy_publication as publisher
 from pandrator.web.project_copy import copy_snapshot as capture
 from pandrator.web.project_copy.copy_speech import (
+    SpeechInputGraph,
     freeze_cast_reference,
     freeze_generation_controls,
     remap_cast_reference,
@@ -267,8 +268,9 @@ def test_standalone_cast_ref_rejects_noncanonical_slots():
                 rows["session_settings"][0]["value_json"],
                 binding=binding,
                 owner=SpeechInputOwner("workspace", "project", "session"),
-                artifacts={row["id"]: row for row in rows["artifacts"]},
-                edges=rows["artifact_edges"],
+                graph=SpeechInputGraph(
+                    {row["id"]: row for row in rows["artifacts"]}, rows["artifact_edges"]
+                ),
             )
 
 

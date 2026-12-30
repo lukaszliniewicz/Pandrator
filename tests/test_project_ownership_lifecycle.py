@@ -293,7 +293,8 @@ def test_branch_purge_keeps_shared_root_source_and_restrictive_checkpoint(harnes
             is None
         )
     harness.sessions.trash(source.id, harness.sessions.get(source.id).revision)
-    assert not purge.preview(source.id)["can_purge"]
+    # Its last language has gone, so the source may go as well, if somebody asks for it.
+    assert purge.preview(source.id)["blockers"] == []
     assert hashlib.sha256(checkpoint_path.read_bytes()).hexdigest() == before
 
 

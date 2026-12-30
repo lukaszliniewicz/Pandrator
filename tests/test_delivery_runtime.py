@@ -89,7 +89,7 @@ def test_member_publication_survives_private_staging_cleanup(runtime_case):
     with scoped(f) as context:
         source, rendered = render(context, f)
         private = rendered.parents[2]
-        assert private.name.startswith(".delivery-")
+        assert private.name.startswith(".work-delivery-")
         exported = publish_output(
             context,
             rendered,
@@ -99,7 +99,7 @@ def test_member_publication_survives_private_staging_cleanup(runtime_case):
             parent_ids=[source.id],
         )
         final = f.paths.managed_path(exported.relative_path)
-        assert ".delivery-" not in exported.relative_path
+        assert ".work-delivery-" not in exported.relative_path
         assert final.read_bytes() == b"Synthetic source bytes"
     assert not private.exists() and final.is_file()
     with f.f.database.snapshot_session() as session:

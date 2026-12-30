@@ -7,7 +7,9 @@ import hashlib
 import json
 import os
 import shutil
+from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 
 from sqlalchemy import delete, or_, select, text
@@ -33,6 +35,7 @@ from ..db.models import (
     VoiceSample,
     utcnow,
 )
+from ..jobs.job_lease_fence import require_job_lease
 from ..projects.artifact_identity import resolve_artifact_ownership
 from .artifact_selection import activate_registered_artifact
 from .media_types import media_type
@@ -68,6 +71,39 @@ REMOVABLE_GENERATED_AUDIO_ROLES = frozenset(
         "dubbing_audio",
     }
 )
+
+COMPARISON_AUDIO = "comparison_export.audio"
+_COMPARISON_MANIFEST = "comparison_export.manifest"
+#: Shown for one file only, and of no use without it.
+VIEWS_OF_A_FILE = (
+    "source_audio_preview",
+    "source_video_preview",
+    "waveform_peaks",
+    "waveform_peaks_window",
+)
+#: Finished files of their own. They name what they were made from, and play without it.
+_INDEPENDENT_ROLES = frozenset(
+    {
+        "soundtrack_master",
+        "mix_preview",
+        "book_cues",
+        COMPARISON_AUDIO,
+        _COMPARISON_MANIFEST,
+        *VIEWS_OF_A_FILE,
+    }
+)
+
+
+def is_finished_output(kind: str, role: str) -> bool:
+    """An export or joined audio: what the Output page lists and can remove."""
+    return (
+        kind == "export"
+        or role == "export"
+        or role.startswith("export_")
+        or role == COMPARISON_AUDIO
+        or role in REMOVABLE_GENERATED_AUDIO_ROLES
+    )
+
 
 OUTPUT_JOB_KIND_PREFIXES = ("generation.assemble", "export.", "outputs.refresh")
 OUTPUT_JOB_ACTIVE_STATUSES = frozenset({"queued", "running", "cancel_requested"})
@@ -160,7 +196,9 @@ class ArtifactService:
             calculate_hash=calculate_hash,
             settings=settings,
         )
-        with self.database.session() as session:
+        with self.database.immediate_session() as session:
+            # A worker that lost its job must not replace what the next one has made.
+            require_job_lease(session)
             artifact = self.register_in_session(
                 session,
                 path,
@@ -421,13 +459,7 @@ class ArtifactService:
                 artifact = session.get(Artifact, artifact_id)
             if artifact is None or artifact.state == "deleted" or artifact.session_id != session_id:
                 raise KeyError(artifact_id)
-            is_removable_output = (
-                artifact.kind == "export"
-                or artifact.role == "export"
-                or artifact.role.startswith("export_")
-                or artifact.role in REMOVABLE_GENERATED_AUDIO_ROLES
-            )
-            if not is_removable_output:
+            if not is_finished_output(artifact.kind, artifact.role):
                 raise ValueError(
                     "Only finalized exports and generated audio can be removed from the Output tab."
                 )
@@ -462,30 +494,39 @@ class ArtifactService:
             }
             artifact.updated_at = removed_at
             self._retire_output_references(session, session_id, artifact, removed_at)
-            self.retire_source_cover(session, artifact_id, removed_at)
+            self.retire_made_from(
+                session,
+                artifact_id,
+                removed_at,
+                roles=("epub_cover", _COMPARISON_MANIFEST, *VIEWS_OF_A_FILE),
+            )
         return {"artifact_id": artifact_id, "state": "deleted"}
 
-    def retire_source_cover(self, session, source_artifact_id: str, removed_at) -> None:
-        """Deleting a source deletes the EPUB cover registered with it."""
-        cover_children = session.scalars(
+    def retire_made_from(
+        self,
+        session: Session,
+        artifact_id: str,
+        removed_at: datetime,
+        *,
+        roles: Sequence[str] = ("epub_cover",),
+    ) -> None:
+        """Delete what belongs to a deleted file: the cover of a book, the preview of an export."""
+        for child in session.scalars(
             select(Artifact)
             .join(ArtifactEdge, ArtifactEdge.child_artifact_id == Artifact.id)
             .where(
-                ArtifactEdge.parent_artifact_id == source_artifact_id,
-                Artifact.role == "epub_cover",
+                ArtifactEdge.parent_artifact_id == artifact_id,
+                Artifact.role.in_(roles),
                 Artifact.state != "deleted",
             )
-        ).all()
-        for cover in cover_children:
-            cover_path = self.paths.managed_path(cover.relative_path)
-            if cover_path.exists():
-                cover_path.unlink()
-            cover.state = "deleted"
-            cover.metadata_json = {
-                **dict(cover.metadata_json or {}),
+        ).all():
+            self.paths.managed_path(child.relative_path).unlink(missing_ok=True)
+            child.state = "deleted"
+            child.metadata_json = {
+                **dict(child.metadata_json or {}),
                 "deleted_at": removed_at.isoformat(),
             }
-            cover.updated_at = removed_at
+            child.updated_at = removed_at
 
     def _ensure_within_session_storage(
         self,
@@ -622,15 +663,8 @@ class ArtifactService:
             )
         ).all()
         for child in current_children:
-            if (
-                child.kind == "export"
-                or child.role == "export"
-                or child.role.startswith("export_")
-                or child.role == "soundtrack_master"
-            ):
-                # Finished exports and cached soundtrack masters are
-                # independently materialized files, not consumers of the
-                # assembly at playback time. Keep their provenance edge.
+            if is_finished_output(child.kind, child.role) or child.role in _INDEPENDENT_ROLES:
+                # Not consumers of this file at playback time. Keep their provenance edge.
                 continue
             raise ValueError(
                 "This output still has intermediate results that depend "

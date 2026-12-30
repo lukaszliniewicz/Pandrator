@@ -275,17 +275,7 @@ def test_sound_cache_skips_job_with_wrong_workspace(
         },
     )
     monkeypatch.setattr(audio_cpp_sfx, "require_backend", lambda _settings, _backend: None)
-    sounds = SoundService(
-        case.database,
-        case.paths,
-        case.artifacts,
-        JobQueue(case.database),
-        settings_provider=lambda: {
-            "audio_cpp_executable": "/trusted/audio.cpp",
-            "audio_cpp_cache_dir": "/trusted/cache",
-            "audio_cpp_timeout_seconds": 30,
-        },
-    )
+    sounds = SoundService(case.database, case.paths, case.artifacts, JobQueue(case.database))
     request = {"prompt": "A steady synthetic rain", "duration_seconds": 1.0, "seed": 17}
     prepared = sounds.prepare_generation(request)
     with case.database.immediate_session() as session:

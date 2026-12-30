@@ -521,6 +521,7 @@ def list_candidates(
     statement = select(SoundVariant, Job.status).outerjoin(Job, Job.id == SoundVariant.job_id)
     statement = statement.where(
         SoundVariant.workspace_id == workspace.id,
+        SoundVariant.state != "discarded",
         _variant_owner_matches_workspace(workspace.id),
     )
     statement = _apply_page(statement, SoundVariant, cursor_at, cursor_id).limit(page_size + 1)

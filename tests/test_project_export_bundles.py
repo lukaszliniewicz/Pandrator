@@ -8,6 +8,7 @@ import re
 import stat
 import threading
 import zipfile
+from contextlib import contextmanager
 from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -675,6 +676,92 @@ def test_exact_replay_and_different_key_dedupe_reuse_job_then_ready_cache(bundle
     assert len(matching_jobs) == 1
 
 
+def test_asking_again_reads_nothing_and_a_finished_zip_is_read_before_the_writer(
+    bundle_case, monkeypatch
+):
+    case = bundle_case
+    operation = _complete_exports(case, operation_key="polled-export")
+    digest = case.bundles.manifest(operation["id"], case.principal, case.target)["manifest_digest"]
+
+    def ask(key):
+        return case.bundles.request_bundle(
+            operation["id"],
+            digest,
+            principal=case.principal,
+            target_identity=case.target,
+            idempotency_key=key,
+        )
+
+    first, _status = ask("polled-request-one")
+    read, writing = [], []
+    hash_file, immediate = case.bundles._hash_file, case.database.immediate_session
+
+    def reading(path, **options):
+        read.append((Path(path).name, bool(writing)))
+        return hash_file(path, **options)
+
+    @contextmanager
+    def writer(**options):
+        with immediate(**options) as session:
+            writing.append(True)
+            try:
+                yield session
+            finally:
+                writing.pop()
+
+    monkeypatch.setattr(case.bundles, "_hash_file", reading)
+    monkeypatch.setattr(case.database, "immediate_session", writer)
+    for key in ("polled-request-one", "polled-request-two"):
+        assert ask(key)[0]["job_id"] == first["job_id"]
+    assert read == []
+
+    job_id, payload = _claim_bundle_job(case, first["job_id"])
+    _finish_job(case, job_id, _generate(case, payload, lambda *_args: None, threading.Event()))
+    read.clear()
+    assert ask("polled-request-one")[0]["status"] == "ready"
+    assert ("bundle.zip", False) in read and not any(inside for _name, inside in read)
+
+
+def test_a_zip_can_be_deleted_and_made_again(bundle_case):
+    case = bundle_case
+    operation = _complete_exports(case, operation_key="deleted-export")
+    digest = case.bundles.manifest(operation["id"], case.principal, case.target)["manifest_digest"]
+
+    def make(key):
+        answer, status = case.bundles.request_bundle(
+            operation["id"],
+            digest,
+            principal=case.principal,
+            target_identity=case.target,
+            idempotency_key=key,
+        )
+        assert status == 202
+        job_id, payload = _claim_bundle_job(case, answer["job_id"])
+        result = _generate(case, payload, lambda *_args: None, threading.Event())
+        _finish_job(case, job_id, result)
+        return result
+
+    result = make("deleted-request-one")
+    url = f"/api/v1/translation-projects/{case.project['id']}/exports"
+    with case.database.session() as db:
+        folder = case.services.paths.managed_path(
+            db.get(m.Artifact, result["artifact_id"]).relative_path
+        ).parent
+    (listed,) = case.client.get(url).get_json()["items"]
+    assert listed["artifact_id"] == result["artifact_id"] and listed["size_bytes"] > 0
+
+    answer = case.client.delete(f"{url}/{listed['artifact_id']}", headers=case.headers)
+
+    assert answer.status_code == 200 and answer.get_json()["items"] == []
+    assert not folder.exists()
+    assert case.bundles.manifest(operation["id"], case.principal, case.target)["manifest"][
+        "complete"
+    ]
+    gone = case.client.delete(f"{url}/{listed['artifact_id']}", headers=case.headers)
+    assert gone.status_code == 404
+    assert make("deleted-request-two")["artifact_id"] != result["artifact_id"]
+
+
 def test_active_job_with_forged_publication_receipt_never_returns_ready(bundle_case):
     case = bundle_case
     operation = _complete_exports(case, [case.branches[0]], operation_key="forged-receipt-export")
@@ -1000,7 +1087,7 @@ def test_authenticated_routes_and_openapi_fragment(bundle_case):
     for name, model in PROJECT_EXPORT_BUNDLE_SCHEMAS.items():
         assert model.model_json_schema()["additionalProperties"] is False, name
     paths = project_export_bundle_paths()
-    assert len(paths) == 2
+    assert len(paths) == 4
     assert "/api/v1/translation-project-operations/{operationId}/exports/manifest" in paths
     assert "/api/v1/translation-project-operations/{operationId}/exports/bundle" in paths
 

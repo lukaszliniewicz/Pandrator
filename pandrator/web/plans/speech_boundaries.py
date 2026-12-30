@@ -26,6 +26,7 @@ from ..access.contracts import AccessDenied, WorkspaceNotFound
 from ..cast.generation_cast_runtime import remapped_markup
 from ..cast.generation_controls import get_generation_controls
 from ..db import models as m
+from ..db.packed_json import unpack
 from ..settings.settings_policy import stable_hash
 
 if TYPE_CHECKING:
@@ -71,7 +72,7 @@ def latest_run_boundaries(session, session_id: str) -> tuple[dict[str, Any], dic
     if row is None or row[0] is None or row[1] is None:
         return None
     try:
-        keys, boundaries = json.loads(row[0]), json.loads(row[1])
+        keys, boundaries = (unpack(json.loads(value)) for value in row)
     except (TypeError, ValueError):
         return None
     if not isinstance(keys, dict) or not isinstance(boundaries, dict):

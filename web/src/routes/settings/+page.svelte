@@ -8,6 +8,8 @@
   import type { GpuDevice } from '$lib/api-models';
   import { appState } from '$lib/app-state.svelte';
   import GlobalSettingsPanel from '$lib/GlobalSettingsPanel.svelte';
+  import LibraryBackup from '$lib/LibraryBackup.svelte';
+  import LibraryFileSize from '$lib/LibraryFileSize.svelte';
   import SessionTrashPolicy from '$lib/SessionTrashPolicy.svelte';
   import McpLocalPathsPanel from '$lib/McpLocalPathsPanel.svelte';
   import type PublicSharingSettings from '$lib/PublicSharingSettings.svelte';
@@ -312,9 +314,9 @@
         <DialogError message={checkError} />
       </section>
       <section class="surface rounded-2xl p-6">
-        <h2 class="mt-2 text-xl font-semibold">Temporary data</h2>
+        <h2 class="mt-2 text-xl font-semibold">Disk space</h2>
         <label class="mt-5 block text-sm font-semibold"
-          >Keep compactable logs and temporary history for<input
+          >Keep logs and temporary history for<input
             type="number"
             min="1"
             max="3650"
@@ -325,8 +327,8 @@
           />days</label
         >
         <p class="muted mt-3 text-xs">
-          User-created sources and artifacts are never deleted by retention
-          policy.
+          Your sources, voices and recordings stay. The recordings of timing
+          repairs that were not accepted go with the history.
         </p>
         <p
           id="retention-range"
@@ -336,7 +338,9 @@
         >
           Between 1 and 3,650 days.
         </p>
+        {#if appState.isAdministrator}<LibraryFileSize />{/if}
       </section>
+      {#if appState.isAdministrator}<LibraryBackup />{/if}
       <section class="surface rounded-2xl p-6">
         <div class="flex items-center gap-3">
           <ShieldCheck class="text-[var(--accent)]" />

@@ -16,6 +16,7 @@ from pandrator.web.cast.project_speech_references import (
 )
 from pandrator.web.cast.speech_input_contracts import SpeechInputOwner
 from pandrator.web.project_copy.copy_speech import (
+    SpeechInputGraph,
     freeze_cast_reference,
     remap_cast_reference,
     remap_tts_reference,
@@ -227,8 +228,7 @@ def test_default_false_still_rejects_null_tts_and_cast_pins():
             CAST_EFFECTIVE,
             binding=_voice_binding("Cast narrator"),
             owner=SpeechInputOwner(WORKSPACE_ID, PROJECT_ID, SESSION_ID),
-            artifacts={},
-            edges=[],
+            graph=SpeechInputGraph({}, []),
         )
 
 

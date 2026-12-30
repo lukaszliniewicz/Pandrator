@@ -12,7 +12,7 @@ from pandrator.web.accounts.auth import BootstrapTokenStore
 from pandrator.web.accounts.execution_actor import HostActor, execution_actor_scope
 from pandrator.web.accounts.identity import initial_personal_workspace
 from pandrator.web.api import create_app
-from pandrator.web.db.models import Artifact, Voice, VoiceSample
+from pandrator.web.db.models import Artifact, Document, DocumentRevision, Voice, VoiceSample
 from pandrator.web.sessions.sessions import SessionService
 from pandrator.web.voices.voice_library import resolve_voice_sample_transcription_settings
 from pandrator.web.workflow.workflow_handlers import WorkflowHandlers
@@ -301,19 +301,15 @@ class VoiceTranscriptionDefaultTests(unittest.TestCase):
                 return_value=result_stub,
             ),
             mock.patch.object(handler.transcription, "_attached_captions", return_value=None),
-            mock.patch.object(
-                handler.subtitles, "store_srt_document", return_value=("document", "revision")
-            ) as store,
-            mock.patch.object(handler.subtitles, "store_timed_words", return_value=1),
-            mock.patch.object(handler.subtitles, "speaker_map", return_value={}),
         ):
             result = handler.transcribe(
                 {"session_id": record.id, "source_artifact_id": source.id, "settings": requested},
                 lambda *_args: None,
                 threading.Event(),
             )
-        self.assertEqual("pl", store.call_args.kwargs["language"])
         with extension["database"].session() as session:
+            revision = session.get_one(DocumentRevision, result["revision_id"])
+            self.assertEqual("pl", session.get_one(Document, revision.document_id).language)
             for key in ("artifact_id", "word_timestamps_artifact_id"):
                 artifact = session.get(Artifact, result[key])
                 self.assertEqual("pl", artifact.metadata_json["language"])

@@ -10,10 +10,10 @@ import shutil
 import threading
 from dataclasses import dataclass
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from typing import Callable
 
 from pandrator.logic.media_input_policy import LOCAL_MEDIA_INPUT_OPTIONS
+from pandrator.runtime.work_folders import WorkFolder
 
 from ..db.models import Artifact, new_id
 from ..jobs.output_storage import estimated_pcm_bytes, estimated_video_bytes, reserve_output_space
@@ -524,9 +524,7 @@ def render_video_export(
     video_encoder = str(settings.get("burn_video_encoder") or "libx264").strip().lower()
     # Own scratch files from the first preparation command through promotion.
     # Registered helpers and final exports remain outside this workspace.
-    with TemporaryDirectory(
-        prefix=f".{record.storage_key}-video-", dir=output_dir
-    ) as temporary_root:
+    with WorkFolder("video", output_dir) as temporary_root:
         scratch_dir = Path(temporary_root)
         prepared = _prepare_video_audio(
             context,

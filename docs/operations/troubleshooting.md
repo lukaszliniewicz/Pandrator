@@ -77,6 +77,21 @@ Do not start another generation or delete referenced source/take files to recove
 from a storage wait. Review expendable outputs through the normal project tools;
 removal refuses outputs still used by sources, takes or active work.
 
+## The disk is getting full
+
+On the **Projects** page, sort by **Disk space**, then open the files of a large
+project (the arrow at the right of its row). The list shows what the space goes to:
+
+- **Mixed soundtracks and previews** and **Joined narration** can be cleared at
+  once. Pandrator makes them again when it needs them. Nothing is cleared while
+  something is running in the project.
+- **Finished exports** are removed one by one on the project's Output page.
+- **Edited recordings**, **Recorded passages** and **Sources** go with the project.
+
+A deleted project frees its space when it leaves the trash. The settings page
+shows under **Disk space** how large the database is, and offers to make its file
+smaller when much of it is unused.
+
 ## Pandrator says that the database is busy
 
 Only one change at a time can be written to Pandrator's database. A change waits

@@ -199,7 +199,9 @@ pandrator-manager --workspace /path/to/parent autostart enable
 
 `runtime-start`, `runtime-stop` and `runtime-restart` take service IDs or a
 component's name such as `pandrator` or `audio_cpp`, which means all of its
-services. An unknown name is answered with the valid ones.
+services. An unknown name is answered with the valid ones. Before Pandrator is
+stopped or restarted, a narration pauses at the end of its present passage. If
+other work would be broken off, the command asks first; a script is not asked.
 
 Use `--json` for automation. The manager API and operation records are
 versioned; clients should use stable component and service IDs rather than

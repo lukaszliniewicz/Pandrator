@@ -335,7 +335,7 @@
             "type": "string"
           },
           "application_version": {
-            "default": "0.23.0",
+            "default": "0.23.1",
             "title": "Application Version",
             "type": "string"
           },
@@ -5795,6 +5795,50 @@
         "title": "JobCreate",
         "type": "object"
       },
+      "LastLibraryBackup": {
+        "additionalProperties": false,
+        "properties": {
+          "bytes": {
+            "title": "Bytes",
+            "type": "integer"
+          },
+          "files": {
+            "title": "Files",
+            "type": "integer"
+          },
+          "finished_at": {
+            "title": "Finished At",
+            "type": "string"
+          },
+          "folder": {
+            "title": "Folder",
+            "type": "string"
+          },
+          "keys": {
+            "title": "Keys",
+            "type": "boolean"
+          },
+          "missing": {
+            "title": "Missing",
+            "type": "integer"
+          },
+          "work_only": {
+            "title": "Work Only",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "folder",
+          "finished_at",
+          "bytes",
+          "files",
+          "missing",
+          "work_only",
+          "keys"
+        ],
+        "title": "LastLibraryBackup",
+        "type": "object"
+      },
       "LeftOutPutBackRequest": {
         "additionalProperties": false,
         "properties": {
@@ -5852,6 +5896,257 @@
           }
         },
         "title": "LeftOutPutBackRequest",
+        "type": "object"
+      },
+      "LibraryBackup": {
+        "additionalProperties": false,
+        "properties": {
+          "bytes": {
+            "title": "Bytes",
+            "type": "integer"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "files": {
+            "title": "Files",
+            "type": "integer"
+          },
+          "folder": {
+            "title": "Folder",
+            "type": "string"
+          },
+          "keys": {
+            "title": "Keys",
+            "type": "boolean"
+          },
+          "missing": {
+            "title": "Missing",
+            "type": "integer"
+          },
+          "projects": {
+            "title": "Projects",
+            "type": "integer"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          },
+          "work_only": {
+            "title": "Work Only",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "folder",
+          "created_at",
+          "version",
+          "projects",
+          "bytes",
+          "files",
+          "missing",
+          "work_only",
+          "keys"
+        ],
+        "title": "LibraryBackup",
+        "type": "object"
+      },
+      "LibraryBackupFolder": {
+        "additionalProperties": false,
+        "properties": {
+          "folder": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Folder",
+            "type": "string"
+          }
+        },
+        "required": [
+          "folder"
+        ],
+        "title": "LibraryBackupFolder",
+        "type": "object"
+      },
+      "LibraryBackupStart": {
+        "additionalProperties": false,
+        "properties": {
+          "folder": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Folder",
+            "type": "string"
+          },
+          "keys": {
+            "default": false,
+            "title": "Keys",
+            "type": "boolean"
+          },
+          "work_only": {
+            "default": false,
+            "title": "Work Only",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "folder"
+        ],
+        "title": "LibraryBackupStart",
+        "type": "object"
+      },
+      "LibraryFile": {
+        "additionalProperties": false,
+        "properties": {
+          "bytes": {
+            "title": "Bytes",
+            "type": "integer"
+          },
+          "compact_at_next_start": {
+            "title": "Compact At Next Start",
+            "type": "boolean"
+          },
+          "enough_room": {
+            "title": "Enough Room",
+            "type": "boolean"
+          },
+          "free_disk_bytes": {
+            "title": "Free Disk Bytes",
+            "type": "integer"
+          },
+          "needed_disk_bytes": {
+            "title": "Needed Disk Bytes",
+            "type": "integer"
+          },
+          "unused_bytes": {
+            "title": "Unused Bytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "bytes",
+          "unused_bytes",
+          "free_disk_bytes",
+          "needed_disk_bytes",
+          "enough_room",
+          "compact_at_next_start"
+        ],
+        "title": "LibraryFile",
+        "type": "object"
+      },
+      "LibraryFileUpdate": {
+        "additionalProperties": false,
+        "properties": {
+          "compact_at_next_start": {
+            "title": "Compact At Next Start",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "compact_at_next_start"
+        ],
+        "title": "LibraryFileUpdate",
+        "type": "object"
+      },
+      "LibraryTask": {
+        "additionalProperties": false,
+        "properties": {
+          "done_bytes": {
+            "title": "Done Bytes",
+            "type": "integer"
+          },
+          "kind": {
+            "enum": [
+              "backup",
+              "restore",
+              "delete"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "stage": {
+            "enum": [
+              "counting",
+              "files",
+              "database",
+              "finishing"
+            ],
+            "title": "Stage",
+            "type": "string"
+          },
+          "total_bytes": {
+            "title": "Total Bytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "kind",
+          "stage",
+          "done_bytes",
+          "total_bytes"
+        ],
+        "title": "LibraryTask",
+        "type": "object"
+      },
+      "LibraryTasksState": {
+        "additionalProperties": false,
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "last_backup": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LastLibraryBackup"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "replaced": {
+            "items": {
+              "$ref": "#/components/schemas/ReplacedLibrary"
+            },
+            "title": "Replaced",
+            "type": "array"
+          },
+          "running": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LibraryTask"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "waiting_restore": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WaitingLibraryRestore"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "running",
+          "error",
+          "last_backup",
+          "waiting_restore",
+          "replaced"
+        ],
+        "title": "LibraryTasksState",
         "type": "object"
       },
       "LinkSubmissionDetailResponse": {
@@ -8011,6 +8306,27 @@
         ],
         "type": "object"
       },
+      "PauseRunningWork": {
+        "additionalProperties": false,
+        "properties": {
+          "goes_on": {
+            "title": "Goes On",
+            "type": "boolean"
+          },
+          "hold_seconds": {
+            "exclusiveMinimum": 0,
+            "maximum": 3600,
+            "title": "Hold Seconds",
+            "type": "number"
+          }
+        },
+        "required": [
+          "hold_seconds",
+          "goes_on"
+        ],
+        "title": "PauseRunningWork",
+        "type": "object"
+      },
       "PdfCropInput": {
         "additionalProperties": false,
         "properties": {
@@ -9106,6 +9422,47 @@
         "title": "ProjectExportBundleRequest",
         "type": "object"
       },
+      "ProjectExportFile": {
+        "additionalProperties": false,
+        "properties": {
+          "artifact_id": {
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "artifact_id",
+          "created_at",
+          "size_bytes"
+        ],
+        "title": "ProjectExportFile",
+        "type": "object"
+      },
+      "ProjectExportFiles": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ProjectExportFile"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "ProjectExportFiles",
+        "type": "object"
+      },
       "ProjectFolderCreateRequest": {
         "additionalProperties": false,
         "properties": {
@@ -9775,6 +10132,136 @@
           "warnings"
         ],
         "title": "ProjectLinkServicesResponse",
+        "type": "object"
+      },
+      "ProjectSizes": {
+        "additionalProperties": false,
+        "properties": {
+          "sizes": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Sizes",
+            "type": "object"
+          }
+        },
+        "required": [
+          "sizes"
+        ],
+        "title": "ProjectSizes",
+        "type": "object"
+      },
+      "ProjectSpace": {
+        "additionalProperties": false,
+        "properties": {
+          "bytes": {
+            "title": "Bytes",
+            "type": "integer"
+          },
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/ProjectSpaceGroup"
+            },
+            "title": "Groups",
+            "type": "array"
+          }
+        },
+        "required": [
+          "bytes",
+          "groups"
+        ],
+        "title": "ProjectSpace",
+        "type": "object"
+      },
+      "ProjectSpaceClear": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "enum": [
+              "working",
+              "joined"
+            ],
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "title": "ProjectSpaceClear",
+        "type": "object"
+      },
+      "ProjectSpaceCleared": {
+        "additionalProperties": false,
+        "properties": {
+          "freed_bytes": {
+            "title": "Freed Bytes",
+            "type": "integer"
+          },
+          "kept": {
+            "title": "Kept",
+            "type": "integer"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "space": {
+            "$ref": "#/components/schemas/ProjectSpace"
+          }
+        },
+        "required": [
+          "freed_bytes",
+          "kept",
+          "reason",
+          "space"
+        ],
+        "title": "ProjectSpaceCleared",
+        "type": "object"
+      },
+      "ProjectSpaceGroup": {
+        "additionalProperties": false,
+        "properties": {
+          "bytes": {
+            "title": "Bytes",
+            "type": "integer"
+          },
+          "can_be_made_again": {
+            "title": "Can Be Made Again",
+            "type": "boolean"
+          },
+          "files": {
+            "title": "Files",
+            "type": "integer"
+          },
+          "kind": {
+            "enum": [
+              "working",
+              "joined",
+              "exports",
+              "edits",
+              "recordings",
+              "sources",
+              "other"
+            ],
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "bytes",
+          "files",
+          "can_be_made_again"
+        ],
+        "title": "ProjectSpaceGroup",
         "type": "object"
       },
       "ProjectViewer": {
@@ -11199,6 +11686,25 @@
         "title": "RepairBatchUndoRequest",
         "type": "object"
       },
+      "ReplacedLibrary": {
+        "additionalProperties": false,
+        "properties": {
+          "bytes": {
+            "title": "Bytes",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "bytes"
+        ],
+        "title": "ReplacedLibrary",
+        "type": "object"
+      },
       "RequestedTranscriptionSelection": {
         "properties": {
           "compute_backend": {
@@ -11428,6 +11934,76 @@
           "token_id"
         ],
         "title": "RevisionAttributionActor",
+        "type": "object"
+      },
+      "RunningWorkItem": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "pauses": {
+            "title": "Pauses",
+            "type": "boolean"
+          },
+          "progress": {
+            "title": "Progress",
+            "type": "number"
+          },
+          "project": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project"
+          }
+        },
+        "required": [
+          "kind",
+          "label",
+          "project",
+          "progress",
+          "pauses",
+          "note"
+        ],
+        "title": "RunningWorkItem",
+        "type": "object"
+      },
+      "RunningWorkList": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/RunningWorkItem"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "RunningWorkList",
         "type": "object"
       },
       "RuntimeTranscriptionSelection": {
@@ -11822,6 +12398,30 @@
             "minLength": 64,
             "type": "string"
           },
+          "own_sources": {
+            "description": "Sources of the library that no other project uses. They stay unless delete_sources names them.",
+            "items": {
+              "properties": {
+                "display_name": {
+                  "type": "string"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "size_bytes": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "id",
+                "display_name",
+                "size_bytes"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
           "owned_bytes": {
             "minimum": 0,
             "type": "integer"
@@ -11860,6 +12460,13 @@
       "SessionPurgeRequest": {
         "additionalProperties": false,
         "properties": {
+          "delete_sources": {
+            "description": "Ids from own_sources that are deleted from the library too.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "expected_revision": {
             "minimum": 1,
             "type": "integer"
@@ -11880,6 +12487,24 @@
         "properties": {
           "error": {
             "type": "string"
+          },
+          "kept_sources": {
+            "items": {
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "reason": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "reason"
+              ],
+              "type": "object"
+            },
+            "type": "array"
           },
           "state": {
             "enum": [
@@ -13669,6 +14294,29 @@
           }
         },
         "title": "SourceCleaningDispatchRunCreateRequest",
+        "type": "object"
+      },
+      "SourceDeleted": {
+        "properties": {
+          "freed_bytes": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "id": {
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "deleted"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "state",
+          "freed_bytes"
+        ],
         "type": "object"
       },
       "SourcePassagePreviewRequest": {
@@ -18465,6 +19113,72 @@
           }
         },
         "title": "VoiceUpdate",
+        "type": "object"
+      },
+      "WaitingLibraryRestore": {
+        "additionalProperties": false,
+        "properties": {
+          "bytes": {
+            "title": "Bytes",
+            "type": "integer"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "files": {
+            "title": "Files",
+            "type": "integer"
+          },
+          "folder": {
+            "title": "Folder",
+            "type": "string"
+          },
+          "keys": {
+            "title": "Keys",
+            "type": "boolean"
+          },
+          "missing": {
+            "title": "Missing",
+            "type": "integer"
+          },
+          "projects": {
+            "title": "Projects",
+            "type": "integer"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          },
+          "work_only": {
+            "title": "Work Only",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "folder",
+          "created_at",
+          "version",
+          "projects",
+          "bytes",
+          "files",
+          "missing",
+          "work_only",
+          "keys",
+          "error"
+        ],
+        "title": "WaitingLibraryRestore",
         "type": "object"
       },
       "WorkError": {
@@ -23673,6 +24387,405 @@
         ]
       }
     },
+    "/api/v1/library-copies": {
+      "get": {
+        "operationId": "getLibraryCopies",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LibraryTasksState"
+                }
+              }
+            },
+            "description": "How things stand."
+          },
+          "401": {
+            "description": "Authentication required."
+          },
+          "403": {
+            "description": "Administrators only."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerToken": []
+          },
+          {
+            "nativeOAuth": [
+              "app.admin"
+            ]
+          }
+        ],
+        "summary": "The last backup, and what is being copied",
+        "x-required-scopes": [
+          "app.admin"
+        ]
+      }
+    },
+    "/api/v1/library-copies/backup": {
+      "post": {
+        "description": "A second backup into the same folder copies only what is new.",
+        "operationId": "backUpLibrary",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LibraryBackupStart"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LibraryTasksState"
+                }
+              }
+            },
+            "description": "Under way."
+          },
+          "401": {
+            "description": "Authentication required."
+          },
+          "403": {
+            "description": "Administrators only."
+          },
+          "409": {
+            "description": "Not possible with this folder, or now; the message says why."
+          },
+          "422": {
+            "description": "Invalid request."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerToken": []
+          },
+          {
+            "nativeOAuth": [
+              "app.admin"
+            ]
+          }
+        ],
+        "summary": "Copy the library into a folder of the computer Pandrator runs on",
+        "x-required-scopes": [
+          "app.admin"
+        ]
+      }
+    },
+    "/api/v1/library-copies/look": {
+      "post": {
+        "operationId": "lookAtLibraryBackup",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LibraryBackupFolder"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LibraryBackup"
+                }
+              }
+            },
+            "description": "The backup."
+          },
+          "401": {
+            "description": "Authentication required."
+          },
+          "403": {
+            "description": "Administrators only."
+          },
+          "409": {
+            "description": "Not possible with this folder, or now; the message says why."
+          },
+          "422": {
+            "description": "Invalid request."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerToken": []
+          },
+          {
+            "nativeOAuth": [
+              "app.admin"
+            ]
+          }
+        ],
+        "summary": "What the backup in a folder has",
+        "x-required-scopes": [
+          "app.admin"
+        ]
+      }
+    },
+    "/api/v1/library-copies/replaced/{name}": {
+      "delete": {
+        "operationId": "deleteReplacedLibrary",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LibraryTasksState"
+                }
+              }
+            },
+            "description": "Under way."
+          },
+          "401": {
+            "description": "Authentication required."
+          },
+          "403": {
+            "description": "Administrators only."
+          },
+          "404": {
+            "description": "No such folder."
+          },
+          "409": {
+            "description": "Not possible with this folder, or now; the message says why."
+          },
+          "422": {
+            "description": "Invalid request."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerToken": []
+          },
+          {
+            "nativeOAuth": [
+              "app.admin"
+            ]
+          }
+        ],
+        "summary": "Delete the library that a restore has put aside",
+        "x-required-scopes": [
+          "app.admin"
+        ]
+      }
+    },
+    "/api/v1/library-copies/restore": {
+      "post": {
+        "operationId": "restoreLibrary",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LibraryBackupFolder"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LibraryTasksState"
+                }
+              }
+            },
+            "description": "Under way."
+          },
+          "401": {
+            "description": "Authentication required."
+          },
+          "403": {
+            "description": "Administrators only."
+          },
+          "409": {
+            "description": "Not possible with this folder, or now; the message says why."
+          },
+          "422": {
+            "description": "Invalid request."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerToken": []
+          },
+          {
+            "nativeOAuth": [
+              "app.admin"
+            ]
+          }
+        ],
+        "summary": "Copy a backup beside the library; the next start puts it in place",
+        "x-required-scopes": [
+          "app.admin"
+        ]
+      }
+    },
+    "/api/v1/library-copies/stop": {
+      "post": {
+        "operationId": "stopLibraryCopy",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LibraryTasksState"
+                }
+              }
+            },
+            "description": "How things stand."
+          },
+          "401": {
+            "description": "Authentication required."
+          },
+          "403": {
+            "description": "Administrators only."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerToken": []
+          },
+          {
+            "nativeOAuth": [
+              "app.admin"
+            ]
+          }
+        ],
+        "summary": "Stop what is running, or give up a restore that waits",
+        "x-required-scopes": [
+          "app.admin"
+        ]
+      }
+    },
+    "/api/v1/library-file": {
+      "get": {
+        "operationId": "getLibraryFile",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LibraryFile"
+                }
+              }
+            },
+            "description": "The library's file."
+          },
+          "401": {
+            "description": "Authentication required."
+          },
+          "403": {
+            "description": "Administrators only."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerToken": []
+          },
+          {
+            "nativeOAuth": [
+              "app.admin"
+            ]
+          }
+        ],
+        "summary": "The size of the library's file, and how much of it is unused",
+        "x-required-scopes": [
+          "app.admin"
+        ]
+      },
+      "put": {
+        "operationId": "updateLibraryFile",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LibraryFileUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LibraryFile"
+                }
+              }
+            },
+            "description": "The library's file."
+          },
+          "401": {
+            "description": "Authentication required."
+          },
+          "403": {
+            "description": "Administrators only."
+          },
+          "422": {
+            "description": "Invalid request."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerToken": []
+          },
+          {
+            "nativeOAuth": [
+              "app.admin"
+            ]
+          }
+        ],
+        "summary": "Ask for the file to be made smaller at the next start, or take that back",
+        "x-required-scopes": [
+          "app.admin"
+        ]
+      }
+    },
     "/api/v1/link-submissions/{submissionId}": {
       "get": {
         "description": "Read a submission and its before/after text using ordinary project review authority.",
@@ -25381,6 +26494,43 @@
         "x-required-scopes": [
           "app.read",
           "app.write"
+        ]
+      }
+    },
+    "/api/v1/project-sizes": {
+      "get": {
+        "operationId": "getProjectSizes",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectSizes"
+                }
+              }
+            },
+            "description": "The bytes by project."
+          },
+          "401": {
+            "description": "Authentication required."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerToken": []
+          },
+          {
+            "nativeOAuth": [
+              "app.read"
+            ]
+          }
+        ],
+        "summary": "How many bytes each project takes",
+        "x-required-scopes": [
+          "app.read"
         ]
       }
     },
@@ -27784,6 +28934,82 @@
         "x-required-scopes": [
           "app.read"
         ]
+      }
+    },
+    "/api/v1/running-work": {
+      "get": {
+        "operationId": "listRunningWork",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunningWorkList"
+                }
+              }
+            },
+            "description": "What a stop would interrupt"
+          },
+          "401": {
+            "description": "Only the Manager of this computer may ask"
+          }
+        },
+        "security": [],
+        "summary": "What is running, for the Manager"
+      }
+    },
+    "/api/v1/running-work/continue": {
+      "post": {
+        "operationId": "continueRunningWork",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunningWorkList"
+                }
+              }
+            },
+            "description": "What a stop would interrupt"
+          },
+          "401": {
+            "description": "Only the Manager of this computer may ask"
+          }
+        },
+        "security": [],
+        "summary": "Go on after all, when Pandrator was not ended"
+      }
+    },
+    "/api/v1/running-work/pause": {
+      "post": {
+        "operationId": "pauseRunningWork",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PauseRunningWork"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunningWorkList"
+                }
+              }
+            },
+            "description": "What a stop would interrupt"
+          },
+          "401": {
+            "description": "Only the Manager of this computer may ask"
+          }
+        },
+        "security": [],
+        "summary": "Take no new jobs and pause recordings, before Pandrator is ended"
       }
     },
     "/api/v1/rvc/convert": {
@@ -36765,6 +37991,128 @@
         ]
       }
     },
+    "/api/v1/sessions/{sessionId}/space": {
+      "get": {
+        "operationId": "getProjectSpace",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sessionId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectSpace"
+                }
+              }
+            },
+            "description": "The space."
+          },
+          "401": {
+            "description": "Authentication required."
+          },
+          "403": {
+            "description": "Not allowed in this project."
+          },
+          "404": {
+            "description": "Project not found."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerToken": []
+          },
+          {
+            "nativeOAuth": [
+              "app.read"
+            ]
+          }
+        ],
+        "summary": "What takes the space in a project, by kind of file",
+        "x-required-scopes": [
+          "app.read"
+        ]
+      }
+    },
+    "/api/v1/sessions/{sessionId}/space/clear": {
+      "post": {
+        "operationId": "clearProjectSpace",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sessionId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProjectSpaceClear"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectSpaceCleared"
+                }
+              }
+            },
+            "description": "What became free, and what is left."
+          },
+          "401": {
+            "description": "Authentication required."
+          },
+          "403": {
+            "description": "Not allowed in this project."
+          },
+          "404": {
+            "description": "Project not found."
+          },
+          "409": {
+            "description": "A job of the project is waiting or at work."
+          },
+          "422": {
+            "description": "Invalid request."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerToken": []
+          },
+          {
+            "nativeOAuth": [
+              "app.write"
+            ]
+          }
+        ],
+        "summary": "Remove the files of one kind that can be made again",
+        "x-required-scopes": [
+          "app.write"
+        ]
+      }
+    },
     "/api/v1/sessions/{sessionId}/speech-optimization-dispatch-runs": {
       "get": {
         "operationId": "listSpeechOptimizationDispatchRuns",
@@ -40584,6 +41932,77 @@
         ]
       }
     },
+    "/api/v1/sources/{sourceAssetId}/purge": {
+      "post": {
+        "operationId": "purgeSource",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sourceAssetId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The current revision of the source.",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourceDeleted"
+                }
+              }
+            },
+            "description": "The source and its file are deleted."
+          },
+          "400": {
+            "description": "Invalid request."
+          },
+          "401": {
+            "description": "Authentication required."
+          },
+          "403": {
+            "description": "Required scope or Manager/Administrator authority unavailable."
+          },
+          "404": {
+            "description": "Session not found."
+          },
+          "409": {
+            "description": "Revision, impact, active work or storage conflict."
+          },
+          "428": {
+            "description": "If-Match is missing."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerToken": []
+          },
+          {
+            "nativeOAuth": [
+              "app.write"
+            ]
+          }
+        ],
+        "summary": "Permanently remove a trashed source with its file",
+        "x-required-scopes": [
+          "app.write"
+        ]
+      }
+    },
     "/api/v1/sources/{sourceAssetId}/references": {
       "get": {
         "operationId": "listSourceReferences",
@@ -43099,6 +44518,111 @@
             ]
           }
         ],
+        "x-required-scopes": [
+          "app.write"
+        ]
+      }
+    },
+    "/api/v1/translation-projects/{projectId}/exports": {
+      "get": {
+        "operationId": "listTranslationProjectExports",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "projectId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectExportFiles"
+                }
+              }
+            },
+            "description": "The ZIPs of this project"
+          },
+          "404": {
+            "description": "Project or ZIP not found"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerToken": []
+          },
+          {
+            "nativeOAuth": [
+              "app.read"
+            ]
+          }
+        ],
+        "summary": "The ZIPs that were made of a project's exports",
+        "x-required-scopes": [
+          "app.read"
+        ]
+      }
+    },
+    "/api/v1/translation-projects/{projectId}/exports/{artifactId}": {
+      "delete": {
+        "operationId": "deleteTranslationProjectExport",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "projectId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "artifactId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectExportFiles"
+                }
+              }
+            },
+            "description": "The ZIPs of this project"
+          },
+          "404": {
+            "description": "Project or ZIP not found"
+          },
+          "409": {
+            "description": "The ZIP is in use"
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerToken": []
+          },
+          {
+            "nativeOAuth": [
+              "app.write"
+            ]
+          }
+        ],
+        "summary": "Delete such a ZIP; the exports in it stay",
         "x-required-scopes": [
           "app.write"
         ]

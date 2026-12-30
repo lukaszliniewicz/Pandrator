@@ -30,6 +30,7 @@ from .artifacts.artifact_selection import (
     stage_history,
     trash_stage_artifact,
 )
+from .artifacts.project_space_routes import register_project_space_routes
 from .cast.generation_control_routes import register_generation_control_routes
 from .credentials.credentials import (
     redact_inline_secrets,
@@ -62,6 +63,7 @@ from .http_compression import compress_file
 from .languages.project_export_bundle_routes import register_project_export_bundle_routes
 from .languages.project_operation_routes import register_project_operation_routes
 from .languages.translation_project_routes import register_translation_project_routes
+from .library.library_routes import register_library_routes
 from .media_edit.media_edit_routes import register_media_edit_routes
 from .openapi import build_openapi_document
 from .ownership.settings_identity import settings_workspace_id, workspace_setting_in_workspace
@@ -85,6 +87,7 @@ from .sessions.session_routes import (
     register_session_list_routes,
 )
 from .sessions.session_settings_routes import register_session_settings_routes
+from .settings.library_file_routes import register_library_file_routes
 from .settings.parameter_definitions import describe_parameters
 from .settings.settings_routes import register_settings_routes
 from .sounds.sound_job_routes import register_sound_job_routes
@@ -112,6 +115,7 @@ from .voices.voice_routes import register_voice_routes
 from .workflow.agent_run_routes import register_agent_run_routes
 from .workflow.outcome_plan_routes import register_outcome_plan_routes
 from .workflow.rerun_audio_impact import stage_audio_impact
+from .workflow.running_work_routes import register_running_work_routes
 from .workflow.session_flow_routes import register_session_flow_routes
 from .workflow.workflow_improvements_routes import register_workflow_improvements_routes
 from .workflow.workflow_plan_routes import register_workflow_plan_routes
@@ -275,6 +279,9 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
     register_audiobook_routes(app, context)
 
     register_session_purge_routes(app, context)
+    register_library_file_routes(app, context)
+    register_library_routes(app, context)
+    register_running_work_routes(app, context)
 
     register_session_purge_job_routes(app, context)
     register_comparison_export_routes(app, context)
@@ -486,6 +493,7 @@ def register_routes(flask_app: Flask, context: RouteContext) -> None:
     register_source_ingestion_routes(app, context)
 
     register_artifact_routes(app, context)
+    register_project_space_routes(app, context)
 
     register_pdf_routes(app, context)
 

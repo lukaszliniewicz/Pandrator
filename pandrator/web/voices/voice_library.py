@@ -10,11 +10,12 @@ import tempfile
 import wave
 from collections.abc import Iterable, Mapping
 from copy import deepcopy
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 from uuid import NAMESPACE_URL, uuid5
 
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from pandrator.runtime import DataPaths
@@ -26,7 +27,7 @@ from ..cast.speech_input_contracts import (
     AUDIO_LIMIT,
 )
 from ..db.database import Database
-from ..db.models import Artifact, User, Voice, VoiceSample, utcnow
+from ..db.models import Artifact, ArtifactEdge, Job, User, Voice, VoiceSample, utcnow
 from ..ownership.voice_identity import (
     voice_creation_workspace,
     voice_sample_ownership_bundle,
@@ -69,6 +70,8 @@ def audio_cpp_reference_too_long_message(duration_seconds: float | None) -> str:
     )
 
 
+# The file as somebody recorded or uploaded it, before a sample is made of it.
+RECORDING_UPLOAD_ROLE = "recording_upload"
 BUNDLED_VOICE_KEY = "pandrator-sample-male-v1"
 BUNDLED_VOICE_NAME = "Pandrator sample voice"
 BUNDLED_SAMPLE_TRANSCRIPT = (
@@ -390,31 +393,46 @@ def voice_payloads(
     ]
 
 
+_TRANSCRIPT_ROLES = ("voice_transcription", "voice_word_timestamps")
+
+
 def retire_sample_artifact(
     session: Session,
     paths: DataPaths,
     sample: VoiceSample,
-) -> Path | None:
-    """Retire an unshared sample artifact and return its removable managed path."""
+) -> list[Path]:
+    """Retire a recording that no other sample uses, with what was understood in it.
+
+    Returns what ``remove_managed_files`` may delete once this is committed.
+    """
 
     voice_sample_workspace(session, sample)
     artifact = session.get(Artifact, sample.artifact_id)
     if artifact is None:
-        return None
-    references = int(
-        session.scalar(
-            select(func.count())
-            .select_from(VoiceSample)
-            .where(
-                VoiceSample.artifact_id == artifact.id,
-                VoiceSample.id != sample.id,
-            )
-        )
-        or 0
+        return []
+    shared = session.scalar(
+        select(VoiceSample.id)
+        .where(VoiceSample.artifact_id == artifact.id, VoiceSample.id != sample.id)
+        .limit(1)
     )
-    if references:
-        return None
+    if shared is not None:
+        return []
     ArtifactService._mark_descendants_stale(session, artifact.id)
+    transcripts = session.scalars(
+        select(Artifact)
+        .join(ArtifactEdge, ArtifactEdge.child_artifact_id == Artifact.id)
+        .where(ArtifactEdge.parent_artifact_id == artifact.id, Artifact.role.in_(_TRANSCRIPT_ROLES))
+    ).all()
+    removable = []
+    for item in (artifact, *transcripts):
+        path = _retire(paths, item)
+        if path is not None:
+            removable.append(path)
+    return list(dict.fromkeys(removable))
+
+
+def _retire(paths: DataPaths, artifact: Artifact) -> Path | None:
+    """Mark one file of a voice as deleted; a transcript goes with the folder it was made in."""
     artifact.state = "deleted"
     artifact.metadata_json = {
         **dict(artifact.metadata_json or {}),
@@ -422,23 +440,106 @@ def retire_sample_artifact(
     }
     artifact.updated_at = utcnow()
     try:
+        voices = paths.voices.resolve(strict=False)
         path = paths.managed_path(artifact.relative_path).resolve(strict=False)
-        voice_root = (paths.voices / sample.voice_id).resolve(strict=False)
+        inside = path.relative_to(voices).parts
     except (OSError, ValueError):
         return None
-    if not path.is_relative_to(voice_root):
-        return None
-    return path
+    # voices/<voice>/transcriptions/<run>/ or voices/transcriptions/<workspace>/<recording>/
+    return voices.joinpath(*inside[:3]) if "transcriptions" in inside[:-1] else path
 
 
 def remove_managed_files(paths: list[Path]) -> None:
     for path in paths:
         try:
-            path.unlink(missing_ok=True)
+            if path.is_dir():
+                shutil.rmtree(path, ignore_errors=True)
+            else:
+                path.unlink(missing_ok=True)
         except OSError:
-            # The database mutation is authoritative; reconciliation reports a
-            # file that could not be cleaned up without making deletion fail.
+            # The database is what counts, and a file in use must not make a deletion fail.
+            # The daily pass takes what a deleted voice still has.
             continue
+
+
+def remove_files_without_a_voice(database: Database, paths: DataPaths) -> int:
+    """Remove the recordings and transcripts that deleted voices left behind."""
+    folders = [path for path in paths.voices.iterdir() if path.is_dir()]
+    with database.snapshot_session() as session:
+        voices = set(session.scalars(select(Voice.id)))
+    return sum(
+        remove_voice_folder(database, paths, folder.name)
+        for folder in folders
+        if folder.name not in {*voices, "transcriptions"}
+    )
+
+
+def remove_voice_folder(database: Database, paths: DataPaths, voice_id: str) -> bool:
+    """Remove the files of a deleted voice, unless another voice has one of its recordings.
+
+    A folder that the library knows nothing about stays: after an older copy of the database
+    was put back, it can belong to a voice of the newer one.
+    """
+    folder = paths.voices / voice_id
+    first = folder.relative_to(paths.root).as_posix() + "/"
+    # "0" comes after "/", so this range is the folder, and the index of the paths finds it.
+    after_last = first[:-1] + "0"
+    with database.immediate_session() as session:
+        files = session.scalars(
+            select(Artifact).where(
+                Artifact.relative_path >= first, Artifact.relative_path < after_last
+            )
+        ).all()
+        used = select(VoiceSample.id).where(
+            VoiceSample.artifact_id.in_([file.id for file in files])
+        )
+        if (
+            not files
+            or session.get(Voice, voice_id) is not None
+            or session.scalar(used.limit(1)) is not None
+        ):
+            return False
+        for file in files:
+            if file.state != "deleted":
+                _retire(paths, file)
+    remove_managed_files([folder])
+    return True
+
+
+def remove_uploaded_recordings(database: Database, paths: DataPaths, before: datetime) -> int:
+    """Remove raw recordings that were uploaded for a voice and came to nothing.
+
+    One that became a sample goes when the sample is ready.
+    """
+    with database.snapshot_session() as session:
+        waiting = select(Job.payload_json["source_artifact_id"].as_string()).where(
+            Job.kind == "voice.normalize_recording",
+            Job.status.in_(("queued", "running", "cancel_requested")),
+        )
+        found = list(
+            session.scalars(
+                select(Artifact.id).where(
+                    Artifact.role == RECORDING_UPLOAD_ROLE,
+                    Artifact.state != "deleted",
+                    Artifact.created_at < before,
+                    Artifact.id.not_in(waiting),
+                )
+            )
+        )
+    for identifier in found:
+        remove_uploaded_recording(database, paths, identifier)
+    return len(found)
+
+
+def remove_uploaded_recording(database: Database, paths: DataPaths, artifact_id: str) -> None:
+    """Delete a raw recording: the sample that was made of it is what every service uses."""
+    with database.immediate_session() as session:
+        upload = session.get(Artifact, artifact_id)
+        if upload is None or upload.role != RECORDING_UPLOAD_ROLE:
+            return
+        _retire(paths, upload)
+        path = paths.managed_path(upload.relative_path)
+    remove_managed_files([path])
 
 
 def _materialize_bundled_sample(source: Path, target: Path) -> None:

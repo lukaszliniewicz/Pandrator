@@ -15,7 +15,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import ForeignKey, Table, and_, delete, literal, or_, select
+from sqlalchemy import ForeignKey, Table, and_, delete, func, literal, or_, select
 from sqlalchemy.orm import Session
 
 from pandrator.runtime import DataPaths
@@ -73,6 +73,8 @@ from ..projects.models import Project
 from ..projects.speech_reference_models import ProjectSpeechReference
 from ..public_links.withdrawal import withdraw_links_to_session
 from ..settings.settings_policy import stable_hash
+from ..settings.trash_policy import TRASH_POLICY
+from .managed_files import ManagedFiles, remove_managed_entry
 from .sessions import RevisionConflict
 
 
@@ -112,68 +114,12 @@ _NAMES_ITS_SOURCE = (
 )
 # The result of the last batch is written within the request that brought it.
 _FINALIZING = timedelta(minutes=10)
-_JUNCTION = 0xA0000003  # IO_REPARSE_TAG_MOUNT_POINT, which Python names on Windows only
 # A long book has tens of thousands of rows and thousands of files for its
 # passages. They go in parts, and others get the writer between two of them.
 _PASSAGES_AT_ONCE = 500
 _RECORDINGS_AT_ONCE = 250
 _TURN_FOR_OTHERS = 0.05
 _SINGLE_RECORDINGS = ("generation_take", "rvc_audio")
-
-
-class ManagedFiles:
-    """Managed files by their stored paths. A folder is checked once, not for each file in it."""
-
-    def __init__(self, root: Path):
-        self.root = root.resolve(strict=True)
-        self._folders: dict[tuple[str, ...], Path] = {(): self.root}
-
-    def _folder(self, parts: tuple[str, ...], relative: str) -> Path:
-        known = self._folders.get(parts)
-        if known is not None:
-            return known
-        path = self._folder(parts[:-1], relative) / parts[-1]
-        try:
-            info = path.lstat()
-        except FileNotFoundError:
-            pass
-        else:
-            if stat.S_ISLNK(info.st_mode):
-                raise ValueError(f"Symlink in managed path: {relative}")
-            # A junction of Windows leads elsewhere as well.
-            if getattr(info, "st_reparse_tag", 0) == _JUNCTION:
-                raise ValueError(f"Path escapes managed root: {relative}")
-        self._folders[parts] = path
-        return path
-
-    @staticmethod
-    def parts(relative: str) -> tuple[str, ...]:
-        """The path as stored, without "./" and doubled separators; never one that climbs."""
-        candidate = Path(relative)
-        if candidate.is_absolute() or not candidate.parts or ".." in candidate.parts:
-            raise ValueError(f"Unsafe managed path: {relative}")
-        return candidate.parts
-
-    def find(self, relative: str) -> tuple[Path, os.stat_result | None]:
-        """The file and what the disk says about it, or None for one that is not there.
-
-        Refuses traversal, symlinks at every step, and what is not a regular file.
-        """
-        parts = self.parts(relative)
-        path = self._folder(parts[:-1], relative) / parts[-1]
-        try:
-            info = path.lstat()
-        except FileNotFoundError:
-            return path, None
-        if stat.S_ISLNK(info.st_mode):
-            raise ValueError(f"Symlink in managed path: {relative}")
-        if not stat.S_ISREG(info.st_mode):
-            raise ValueError(f"Managed path is not a regular file: {relative}")
-        return path, info
-
-    def canonical(self, relative: str) -> str:
-        self.find(relative)
-        return "/".join(self.parts(relative))
 
 
 def _with_project(table: Table) -> tuple[Any, Any, Any]:
@@ -219,7 +165,7 @@ class SessionPurgeService:
 
     def policy(self) -> dict[str, Any]:
         with self.database.session() as session:
-            row = session.get(AppSetting, "session.trash_policy")
+            row = session.get(AppSetting, TRASH_POLICY)
             return {
                 "days": (row.value_json or {}).get("days") if row else None,
                 "revision": row.revision if row else 0,
@@ -232,12 +178,12 @@ class SessionPurgeService:
             raise ValueError("days must be null or an integer from 1 to 3650.")
         with self.database.immediate_session() as session:
             require_purge_policy_administration(session)
-            row = session.get(AppSetting, "session.trash_policy")
+            row = session.get(AppSetting, TRASH_POLICY)
             current = row.revision if row else 0
             if current != expected_revision:
                 raise RevisionConflict(f"Expected revision {expected_revision}, found {current}.")
             if row is None:
-                row = AppSetting(key="session.trash_policy", value_json={"days": days}, revision=1)
+                row = AppSetting(key=TRASH_POLICY, value_json={"days": days}, revision=1)
                 session.add(row)
             else:
                 row.value_json = {"days": days}
@@ -318,40 +264,7 @@ class SessionPurgeService:
         return managed.canonical(str(relative))
 
     def _remove_managed_entry(self, relative: str, *, directory: bool = False) -> None:
-        """Remove through no-follow directory descriptors where supported."""
-        path = self.paths.root / relative
-        if (
-            os.open not in os.supports_dir_fd
-            or (os.rmdir if directory else os.unlink) not in os.supports_dir_fd
-        ):
-            if directory:
-                path.rmdir()
-            else:
-                path.unlink(missing_ok=True)
-            return
-        parts = Path(relative).parts
-        descriptors: list[int] = []
-        try:
-            flags = os.O_RDONLY | os.O_DIRECTORY | getattr(os, "O_NOFOLLOW", 0)
-            parent_fd = os.open(self.paths.root, flags)
-            descriptors.append(parent_fd)
-            for part in parts[:-1]:
-                parent_fd = os.open(part, flags, dir_fd=parent_fd)
-                descriptors.append(parent_fd)
-            name = parts[-1]
-            if directory:
-                os.rmdir(name, dir_fd=parent_fd)
-            else:
-                try:
-                    mode = os.stat(name, dir_fd=parent_fd, follow_symlinks=False).st_mode
-                except FileNotFoundError:
-                    return
-                if not stat.S_ISREG(mode):
-                    raise ValueError(f"Managed path is no longer a regular file: {relative}")
-                os.unlink(name, dir_fd=parent_fd)
-        finally:
-            for descriptor in reversed(descriptors):
-                os.close(descriptor)
+        remove_managed_entry(self.paths.root, relative, directory=directory)
 
     def _busy(self, session: Session, session_id: str) -> list[str]:
         blockers: list[str] = []
@@ -762,6 +675,14 @@ class SessionPurgeService:
         Files that others use are not among them: they are kept.
         """
         refusals = []
+        languages = session.scalar(
+            select(func.count())
+            .select_from(TranslationProjectBranch)
+            .join(TranslationProject, TranslationProject.id == TranslationProjectBranch.project_id)
+            .where(TranslationProject.source_session_id == record.id)
+        )
+        if languages:
+            refusals.append(f"language_versions:{languages}")
         for table, key in refusing_references():
             kept, kept_from, kept_project = _with_project(table)
             held, held_from, held_project = _with_project(key.column.table)
@@ -772,6 +693,9 @@ class SessionPurgeService:
             )
             if kept_project is not None:
                 query = query.where(or_(kept_project != record.id, kept_project.is_(None)))
+            if table is TranslationProject.__table__:
+                # Its own goes with it, once it has no language left.
+                query = query.where(kept.c.source_session_id != record.id)
             if session.scalar(query.limit(1)) is not None:
                 refusals.append(f"delete_constraint:{table.name}.{key.parent.name}")
         if project_waits_for_upload(session, record):
@@ -1125,6 +1049,10 @@ class SessionPurgeService:
         # source: a finished run of an assistant would keep the session as well.
         for model in _NAMES_ITS_SOURCE:
             session.execute(delete(model).where(model.session_id == session_id))
+        # What joined the languages of this source, with its record of operations.
+        session.execute(
+            delete(TranslationProject).where(TranslationProject.source_session_id == session_id)
+        )
         withdraw_links_to_session(session, session_id)
         # A speaker plan's entries and the list rows that name them go first:
         # the plan and the session below are removed by cascade, and an entry

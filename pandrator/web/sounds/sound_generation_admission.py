@@ -2,13 +2,9 @@
 
 from __future__ import annotations
 
-import math
-import os
 import secrets
-from collections.abc import Callable, Mapping
 from copy import deepcopy
 from dataclasses import dataclass
-from numbers import Real
 from typing import Any
 
 from sqlalchemy import and_, or_, select
@@ -25,10 +21,6 @@ from ..jobs.stt_resources import audio_cpp_resource_keys
 from ..ownership.sound_identity import sound_variant_workspace
 from .sound_schemas import DEFAULT_SOUND_MODEL_ID, SoundGenerate
 
-SettingsProvider = Callable[[], Mapping[str, Any]]
-_SETTINGS_FIELDS = frozenset(
-    {"audio_cpp_executable", "audio_cpp_cache_dir", "audio_cpp_timeout_seconds"}
-)
 _ACTIVE_JOB_STATUSES = frozenset({"queued", "running", "cancel_requested"})
 
 
@@ -39,47 +31,15 @@ class PreparedSoundGeneration:
     candidate_count: int = 1
 
 
-def runtime_settings(settings_provider: SettingsProvider | None) -> dict[str, Any]:
-    """Read only the three operator-controlled native runtime settings."""
-    if settings_provider is None:
-        return {}
-    supplied = settings_provider()
-    if not isinstance(supplied, Mapping):
-        raise TypeError("The sound runtime settings provider must return a mapping.")
-    settings: dict[str, Any] = {}
-    for key in _SETTINGS_FIELDS:
-        value = supplied.get(key)
-        if value is None:
-            continue
-        if key == "audio_cpp_timeout_seconds":
-            if isinstance(value, bool) or not isinstance(value, Real):
-                raise ValueError("audio_cpp_timeout_seconds must be a positive finite number.")
-            timeout = float(value)
-            if not math.isfinite(timeout) or timeout <= 0:
-                raise ValueError("audio_cpp_timeout_seconds must be a positive finite number.")
-            settings[key] = timeout
-        else:
-            if not isinstance(value, (str, os.PathLike)):
-                raise ValueError(f"{key} must be a path string.")
-            path = os.fspath(value)
-            if not path:
-                raise ValueError(f"{key} must be a non-empty path.")
-            settings[key] = path
-    return settings
-
-
-def prepare_generation(
-    payload: dict[str, Any],
-    settings: dict[str, Any],
-) -> PreparedSoundGeneration:
+def prepare_generation(payload: dict[str, Any]) -> PreparedSoundGeneration:
     """Validate public request fields and identify the runtime before writing."""
     request = SoundGenerate.model_validate(payload)
     raw_request = _public_request_payload(request)
     canonical = audio_cpp_sfx.validate_request(raw_request, resolved_seed=0)
     if request.seed is None:
         canonical.pop("seed")
-    audio_cpp_sfx.require_request_backend(settings, canonical)
-    identity = audio_cpp_sfx.request_runtime_identity(settings, canonical)
+    audio_cpp_sfx.require_request_backend({}, canonical)
+    identity = audio_cpp_sfx.request_runtime_identity({}, canonical)
     return PreparedSoundGeneration(
         request_template=deepcopy(canonical),
         runtime_identity=deepcopy(identity),

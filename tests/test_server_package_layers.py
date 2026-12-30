@@ -15,7 +15,7 @@ WEB = PACKAGE / "web"
 KNOWN = Path(__file__).parent / "fixtures" / "upward_imports.txt"
 LAYERS = (
     "db", "accounts", "projects", "ownership", "credentials", "access",
-    "http", "settings", "jobs", "artifacts", "providers",
+    "http", "settings", "jobs", "artifacts", "library", "providers",
     "voices", "sources", "subtitles", "media_edit", "transcription",
     "cast", "sounds", "plans", "generation", "repair",
     "exports", "dispatch", "workflow", "languages",

@@ -6,6 +6,7 @@ import copy
 from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import timedelta
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
 
@@ -54,12 +55,12 @@ class Harness:
 def harness() -> Iterator[Harness]:
     case = route_tests.MediaEditProposalRouteTests(methodName="runTest")
     case.setUp()
-    plan = {"revision": 1, "reviewed": True}
+    plan = {"revision_number": 1, "reviewed": True, "cues": [], "keep_ranges_json": []}
     try:
         with patch.object(
             case.extension["media_edit"],
-            "state",
-            side_effect=lambda _session_id: {"plan": copy.deepcopy(plan)},
+            "_plan",
+            side_effect=lambda *_asked: (SimpleNamespace(id="plan"), SimpleNamespace(**plan)),
         ):
             yield Harness(case, plan)
     finally:
@@ -147,7 +148,7 @@ def test_replay_precedes_mutable_admission(harness: Harness, operation: str, cha
     finish_job(harness, value["id"])
     settings = harness.services["workspace_settings"]
     if change == "revision":
-        harness.plan.update(revision=2, reviewed=False)
+        harness.plan.update(revision_number=2, reviewed=False)
     else:
         section = "correction" if operation == "propose" else "subtitles"
         before = settings.get(harness.case.session.id, section)
@@ -161,9 +162,7 @@ def test_replay_precedes_mutable_admission(harness: Harness, operation: str, cha
         )
         assert updated["effective"] != before["effective"]
     with (
-        patch.object(
-            harness.services["media_edit"], "state", wraps=harness.services["media_edit"].state
-        ) as state,
+        patch.object(harness.services["media_edit"], "_plan") as active_revision,
         patch.object(settings, "get", wraps=settings.get) as get_settings,
     ):
         replay = harness.post(operation)
@@ -171,7 +170,7 @@ def test_replay_precedes_mutable_admission(harness: Harness, operation: str, cha
     assert replay.headers["Idempotency-Replayed"] == "true"
     assert replay.data == original.data
     assert replay.get_json() == value
-    state.assert_not_called()
+    active_revision.assert_not_called()
     get_settings.assert_not_called()
     assert_counts(harness, 1, 1, 1)
 
@@ -202,15 +201,13 @@ def test_changed_request_conflicts_without_admission(
         body[field] = new_value
     settings = harness.services["workspace_settings"]
     with (
-        patch.object(
-            harness.services["media_edit"], "state", wraps=harness.services["media_edit"].state
-        ) as state,
+        patch.object(harness.services["media_edit"], "_plan") as active_revision,
         patch.object(settings, "get", wraps=settings.get) as get_settings,
     ):
         conflict = harness.post(operation, body, session_id=session_id)
     assert conflict.status_code == 409, conflict.get_json()
     assert conflict.get_json()["error"]["code"] == "idempotency_conflict"
-    state.assert_not_called()
+    active_revision.assert_not_called()
     get_settings.assert_not_called()
     assert_counts(harness, 1, 1, 1)
 

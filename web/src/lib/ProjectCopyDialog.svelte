@@ -2,6 +2,8 @@
   import { onDestroy, onMount, untrack } from 'svelte';
   import { Copy, X } from '@lucide/svelte';
   import { ApiError, ApiMutationAttempt } from './api';
+  import { browserStorageKey } from './browser-identity';
+  import { remember, remembered } from './browser-storage';
   import { formatBytes } from './artifact-display';
   import { appState } from './app-state.svelte';
   import { jobApi } from './domain-api';
@@ -52,6 +54,10 @@
   let previewController: AbortController | undefined;
   let statusController: AbortController | undefined;
   const attempt = new ApiMutationAttempt();
+  /** Closing this window does not stop a copy, and opening it again finds it. */
+  const storageKey = untrack(() =>
+    browserStorageKey('project-copy', projectId)
+  );
   const terminal = new Set(['succeeded', 'failed', 'canceled']);
   const running = $derived(Boolean(status && !terminal.has(status.state)));
   const observed = $derived(
@@ -83,13 +89,38 @@
       destinations.find((item) => item.id === sourceWorkspaceId)?.id ??
       destinations[0]?.id ??
       '';
-    if (destination) void loadPreview();
+    void findStarted();
   });
   onDestroy(() => {
     active = false;
     previewGeneration += 1;
     previewController?.abort();
     statusController?.abort();
+  });
+
+  async function findStarted() {
+    const [id, workspace] =
+      remembered(storageKey, 'sessionStorage')?.split(' ') ?? [];
+    if (id) {
+      loading = true;
+      try {
+        const found = await projectCopyApi.get(id);
+        if (!active) return;
+        destination = workspace;
+        status = found;
+      } catch (caught) {
+        if (!active) return;
+        // Only a copy that is gone is forgotten; a lost connection says nothing.
+        if (caught instanceof ApiError && caught.status === 404) forget();
+      }
+      loading = false;
+    }
+    if (!status && destination) void loadPreview();
+  }
+  const forget = () => remember(storageKey, null, 'sessionStorage');
+  // Its end has been seen here, so that the next opening offers a new copy.
+  $effect(() => {
+    if (status && terminal.has(status.state)) forget();
   });
 
   // Normal progress arrives through the existing application event connection.
@@ -256,6 +287,7 @@
       const result = await projectCopyApi.start(projectId, body, attempt);
       if (!active) return;
       status = result;
+      remember(storageKey, `${result.id} ${destination}`, 'sessionStorage');
       void appState.refreshJobs().catch(() => undefined);
       if (!terminal.has(result.state)) void refreshStatus();
     } catch (caught) {

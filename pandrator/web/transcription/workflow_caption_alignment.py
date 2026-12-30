@@ -27,6 +27,7 @@ class CaptionAlignmentContext:
     _store_srt_document: StoreSrtDocumentProtocol
     _store_timed_words: StoreTimedWordsProtocol
     _media_edit_token_count: Callable[[str], int]
+    _record_cost: Callable[[Any], str | None]
 
 
 def transcribe_media_edit_with_ctc(
@@ -254,6 +255,7 @@ def transcribe_media_edit_with_ctc(
             cancel_event=cancel_event,
             source_is_normalized=True,
         )
+        context._record_cost(fallback_result)
         if cancel_event.is_set():
             raise ProcessCancelled("Caption alignment was canceled.")
         fallback_language = str(getattr(fallback_result, "resolved_language", "") or "")

@@ -171,7 +171,7 @@ def test_an_unknown_revision_is_refused_three_times_without_a_copy(
     with closing(sqlite3.connect(paths.database)) as connection:
         connection.execute(
             "UPDATE alembic_version SET version_num = ?",
-            ("0102_from_a_newer_release",),
+            ("0104_from_a_newer_release",),
         )
         connection.commit()
 
@@ -189,7 +189,7 @@ def test_the_newer_library_message_names_the_newest_copy(tmp_path: Path) -> None
     with closing(sqlite3.connect(paths.database)) as connection:
         connection.execute(
             "UPDATE alembic_version SET version_num = ?",
-            ("0102_from_a_newer_release",),
+            ("0104_from_a_newer_release",),
         )
         connection.commit()
     older = _backup_with_revision(
@@ -200,7 +200,7 @@ def test_the_newer_library_message_names_the_newest_copy(tmp_path: Path) -> None
     newer = _backup_with_revision(
         paths,
         "pre-web-20260202T000000000000Z",
-        "0101_deletion_indexes",
+        "0104_shared_cues",
     )
 
     with pytest.raises(LibraryUpgradeRefusal) as raised:
@@ -220,7 +220,7 @@ def test_the_newer_library_message_names_a_copy_this_release_can_open(
     with closing(sqlite3.connect(paths.database)) as connection:
         connection.execute(
             "UPDATE alembic_version SET version_num = ?",
-            ("0102_from_a_newer_release",),
+            ("0104_from_a_newer_release",),
         )
         connection.commit()
     _backup_with_revision(
@@ -231,7 +231,7 @@ def test_the_newer_library_message_names_a_copy_this_release_can_open(
     known = _backup_with_revision(
         paths,
         "pre-web-20260202T000000000000Z",
-        "0101_deletion_indexes",
+        "0104_shared_cues",
     )
     _backup_with_revision(
         paths,
@@ -241,7 +241,7 @@ def test_the_newer_library_message_names_a_copy_this_release_can_open(
     _backup_with_revision(
         paths,
         "pre-web-utc-renamed-by-a-person",
-        "0101_deletion_indexes",
+        "0104_shared_cues",
     )
 
     with pytest.raises(LibraryUpgradeRefusal) as raised:
@@ -260,7 +260,7 @@ def test_the_newer_library_message_omits_copies_this_release_cannot_open(
     with closing(sqlite3.connect(paths.database)) as connection:
         connection.execute(
             "UPDATE alembic_version SET version_num = ?",
-            ("0102_from_a_newer_release",),
+            ("0104_from_a_newer_release",),
         )
         connection.commit()
     _backup_with_revision(
@@ -271,7 +271,7 @@ def test_the_newer_library_message_omits_copies_this_release_cannot_open(
     _backup_with_revision(
         paths,
         "pre-web-20260101T000000000000Z",
-        "0102_from_a_newer_release",
+        "0104_from_a_newer_release",
     )
 
     with pytest.raises(LibraryUpgradeRefusal) as raised:

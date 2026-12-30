@@ -5,7 +5,6 @@ from __future__ import annotations
 import logging
 import os
 import stat
-import tempfile
 import threading
 import time
 from dataclasses import dataclass, replace
@@ -14,6 +13,8 @@ from typing import TYPE_CHECKING, Any, Callable
 
 from sqlalchemy import and_, func, select, update
 from sqlalchemy.orm import Session
+
+from pandrator.runtime.work_folders import WorkFolder
 
 from ..access.assembly_execution_policy import AssemblyExecutionProof, require_assembly_execution
 from ..access.assembly_input_policy import AssemblyCoverInput, require_assembly_cover
@@ -549,7 +550,7 @@ def assemble_generation_output(
     if order is None:
         return {}
     published = _PublishedFile(context)
-    staging: list[tempfile.TemporaryDirectory[str]] = []
+    staging: list[WorkFolder] = []
     try:
         return _make_and_publish(
             context, order, authority, published, staging, progress, cancel_event
@@ -733,7 +734,7 @@ def _make_and_publish(
     order: _Order,
     authority: _Authority,
     published: _PublishedFile,
-    staging: list[tempfile.TemporaryDirectory[str]],
+    staging: list[WorkFolder],
     progress: Callable[[float, str | None], None],
     cancel_event: threading.Event,
 ) -> dict[str, Any]:
@@ -764,9 +765,7 @@ def _make_and_publish(
     authority.prove_once()
     folder.mkdir(parents=True, exist_ok=True)
     wanted = folder / f"assembly-{order.assembly_id}.{output_format}"
-    staging.append(
-        tempfile.TemporaryDirectory(prefix=f".assembly-{order.assembly_id}-", dir=folder)
-    )
+    staging.append(WorkFolder("assembly", folder))
     destination = Path(staging[-1].name) / wanted.name
     sample_rate_hz, channels = cap_pcm_format(sample_rate_hz, channels)
 

@@ -3,13 +3,15 @@
   import { remember as storeLocally, remembered } from './browser-storage';
   import { onMount } from 'svelte';
   import type {
+    JobRecord,
     ProjectOperation,
     ProjectExportManifest,
     ProjectExportBundle,
     TranslationProject
   } from './api-models';
   import { translationProjectApi, sessionApi } from './domain-api';
-  import { ApiError, createId } from './api';
+  import { ApiError, apiJson, createId } from './api';
+  import ProjectExportFiles from './ProjectExportFiles.svelte';
   import { errorMessage } from './errors';
   import { browserStorageKey } from './browser-identity';
   import { languageLabel } from './language-registry';
@@ -31,6 +33,7 @@
   let error = $state('');
   let manifest = $state<ProjectExportManifest | null>(null);
   let bundle = $state<ProjectExportBundle | null>(null);
+  const UNDER_WAY = ['queued', 'running', 'retrying', 'cancel_requested'];
   let bundleKey = '';
   let bundleTimer: ReturnType<typeof setTimeout> | undefined;
   let manifestBusy = $state(false);
@@ -107,17 +110,7 @@
         manifest?.manifest_digest === digest
       ) {
         bundle = result;
-        if (
-          ['queued', 'running', 'retrying', 'cancel_requested'].includes(
-            result.status
-          )
-        ) {
-          clearTimeout(bundleTimer);
-          bundleTimer = setTimeout(() => void makeBundle(), 2500);
-        } else if (['failed', 'canceled'].includes(result.status)) {
-          bundleKey = '';
-          error = `ZIP preparation ${result.status}. Refresh the manifest and retry.`;
-        }
+        if (UNDER_WAY.includes(result.status)) watchBundle(result.job_id);
       }
     } catch (caught) {
       if (alive) {
@@ -136,15 +129,47 @@
       manifestBusy = false;
     }
   }
+  /** Only the job is asked for: the archive itself is read once, when it is ready. */
+  function watchBundle(jobId: string) {
+    clearTimeout(bundleTimer);
+    bundleTimer = setTimeout(async () => {
+      let job: JobRecord | null = null;
+      try {
+        job = await apiJson<JobRecord>(`/jobs/${encodeURIComponent(jobId)}`);
+      } catch (caught) {
+        // A lost connection comes back; a job that is gone does not.
+        if (caught instanceof ApiError && caught.status === 404) endBundle();
+      }
+      if (!alive || bundle?.job_id !== jobId) return;
+      if (job && !UNDER_WAY.includes(job.status)) {
+        if (job.status === 'succeeded' && !manifestBusy) {
+          bundleKey = '';
+          return void makeBundle();
+        }
+        if (job.status !== 'succeeded')
+          return endBundle(
+            job.status === 'failed'
+              ? `The ZIP could not be made. ${job.error_message ?? ''}`
+              : ''
+          );
+      } else if (job) bundle = { ...bundle, status: job.status };
+      watchBundle(jobId);
+    }, 2500);
+  }
+  function endBundle(reason = '') {
+    bundle = null;
+    bundleKey = '';
+    error = reason.trim();
+  }
   async function cancelBundle() {
-    if (!bundle || manifestBusy) return;
-    manifestBusy = true;
+    if (!bundle) return;
+    const jobId = bundle.job_id;
     try {
-      await sessionApi.cancelJob(bundle.job_id);
+      const job = await sessionApi.cancelJob(jobId);
+      if (bundle?.job_id === jobId) bundle = { ...bundle, status: job.status };
+      if (job.status === 'canceled') endBundle();
     } catch (caught) {
       error = errorMessage(caught);
-    } finally {
-      manifestBusy = false;
     }
   }
   function downloadManifest() {
@@ -594,28 +619,21 @@
                 class="rounded-lg border border-[var(--line)] px-3 py-2 text-sm font-semibold"
                 disabled={manifestBusy ||
                   !manifest.manifest.complete ||
-                  (!!bundle &&
-                    [
-                      'queued',
-                      'running',
-                      'retrying',
-                      'cancel_requested'
-                    ].includes(bundle.status))}
+                  (!!bundle && UNDER_WAY.includes(bundle.status))}
                 onclick={makeBundle}>Prepare ZIP</button
               >
               {#if bundle?.status === 'ready' && bundle.content_url}<a
                   class="rounded-lg bg-[var(--action-bg)] px-3 py-2 text-sm font-semibold text-white"
                   href={projectLinkUrl(bundle.content_url)}
                   download>Download ZIP</a
-                >{:else if bundle && ['queued', 'running', 'retrying', 'cancel_requested'].includes(bundle.status)}<span
+                >{:else if bundle && UNDER_WAY.includes(bundle.status)}<span
                   class="muted self-center text-sm"
                   aria-live="polite"
                   >ZIP {bundle.status.replaceAll('_', ' ')}</span
                 ><button
                   type="button"
                   class="text-sm font-semibold text-[var(--accent)]"
-                  disabled={manifestBusy ||
-                    bundle.status === 'cancel_requested'}
+                  disabled={bundle.status === 'cancel_requested'}
                   onclick={cancelBundle}>Cancel ZIP preparation</button
                 >{/if}
             </div>
@@ -624,4 +642,11 @@
       {/if}
     </div>
   {/if}
+  <ProjectExportFiles
+    projectId={project.id}
+    made={bundle?.status === 'ready' ? bundle.artifact_id : null}
+    ondelete={(id) => {
+      if (bundle?.artifact_id === id) endBundle();
+    }}
+  />
 </section>

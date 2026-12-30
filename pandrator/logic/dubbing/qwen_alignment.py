@@ -7,7 +7,6 @@ No transcript or audio is uploaded. Only the pinned public GGUF is downloaded.
 
 from __future__ import annotations
 
-import errno
 import hashlib
 import json
 import logging
@@ -26,6 +25,8 @@ from typing import TypedDict
 from urllib.request import Request, urlopen
 
 import regex
+
+from pandrator.runtime.file_locks import file_lock
 
 from .. import audio_cpp_cli
 from ..audio_cpp_execution import native_audio_cpp_guard
@@ -151,46 +152,20 @@ def _verified(path: Path, event: threading.Event | None) -> bool:
         return False
 
 
+def _pause(event: threading.Event | None) -> None:
+    (event or threading.Event()).wait(0.1)
+    check_cancelled(event)
+
+
 @contextmanager
 def _download_lock(destination: Path, event: threading.Event | None):
     # Thread and process locks: concurrent workers must not download 1 GB each.
     while not _CACHE_LOCK.acquire(timeout=0.1):
         check_cancelled(event)
     try:
-        with destination.with_suffix(".lock").open("a+b") as lock:
-            # On Windows nobody can read the byte while another process holds it.
-            if os.fstat(lock.fileno()).st_size == 0:
-                lock.write(b"0")
-                lock.flush()
-            while True:
-                check_cancelled(event)
-                try:
-                    lock.seek(0)
-                    if os.name == "nt":
-                        import msvcrt
-
-                        msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
-                    else:
-                        import fcntl
-
-                        fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-                    break
-                except OSError as error:
-                    if error.errno not in {errno.EACCES, errno.EAGAIN, errno.EDEADLK}:
-                        raise
-                    (event or threading.Event()).wait(0.1)
-            try:
-                yield
-            finally:
-                lock.seek(0)
-                if os.name == "nt":
-                    import msvcrt
-
-                    msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
-                else:
-                    import fcntl
-
-                    fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
+        check_cancelled(event)
+        with file_lock(destination.with_suffix(".lock"), lambda: _pause(event)):
+            yield
     finally:
         _CACHE_LOCK.release()
 

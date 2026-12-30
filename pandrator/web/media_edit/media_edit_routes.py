@@ -93,11 +93,12 @@ def register_media_edit_routes(app: DomainBlueprints, context: RouteContext) -> 
             )
         return error_response("validation_error", error_message(error), 422)
 
-    def _replay_response(reservation):
-        replay = reservation.response
-        if replay is None:
+    def _replay_response(answer: tuple[dict[str, Any], int] | None):
+        if answer is None:
             return None
-        payload, status_code = replay
+        payload, status_code = answer
+        if "answered_revision_id" in payload:
+            payload = media_edit.state(payload["session_id"], payload["answered_revision_id"])
         response = jsonify(payload)
         response.status_code = status_code
         response.headers["Idempotency-Replayed"] = "true"
@@ -122,12 +123,19 @@ def register_media_edit_routes(app: DomainBlueprints, context: RouteContext) -> 
                     idempotency_key=key,
                     payload=payload,
                 )
-                replay = _replay_response(reservation)
-                if replay is not None:
-                    return None, replay, None
-                return reservation.record.id, None, None
+                answer, reservation_id = reservation.response, reservation.record.id
         except (IdempotencyConflict, IdempotencyInProgress, ValueError) as error:
             return None, None, _idempotency_error(error)
+        if answer is not None:
+            return None, _replay_response(answer), None
+        return reservation_id, None, None
+
+    def _receipt(session_id: str, result: dict[str, Any]) -> dict[str, Any]:
+        """What a repeated request needs to be answered again, without 2 MB of captions."""
+        return {
+            "session_id": session_id,
+            "answered_revision_id": result["plan"]["revision_id"],
+        }
 
     def _finish_detached_reservation(
         reservation_id: str | None,
@@ -169,14 +177,6 @@ def register_media_edit_routes(app: DomainBlueprints, context: RouteContext) -> 
             except (KeyError, IdempotencyInProgress):
                 return
             services.idempotency.abandon_in_progress(db_session, reservation)
-
-    def _active_revision(session_id: str, revision: int) -> dict[str, Any]:
-        plan = media_edit.state(session_id).get("plan")
-        if not isinstance(plan, dict) or int(plan.get("revision") or 0) != revision:
-            current_value = plan.get("revision") if isinstance(plan, dict) else None
-            current = int(current_value) if current_value is not None else None
-            raise MediaEditRevisionConflict(revision, current)
-        return plan
 
     def _settings_snapshot(session_id: str, section: str) -> tuple[dict[str, Any], str]:
         resolved = services.workspace_settings.get(session_id, section)
@@ -435,14 +435,14 @@ def register_media_edit_routes(app: DomainBlueprints, context: RouteContext) -> 
                 return key_error
             if replay is not None:
                 return replay
-            had_plan = media_edit.state(session_id).get("plan") is not None
+            had_plan = media_edit.active_revision(session_id) is not None
             result = media_edit.prepare(
                 session_id, force=payload.force, keep_cuts=payload.keep_cuts
             )
             status_code = 200 if had_plan else 201
             _finish_detached_reservation(
                 reservation_id,
-                result,
+                _receipt(session_id, result),
                 status_code,
                 resource_kind="media_edit_plan",
                 resource_id=str((result.get("plan") or {}).get("plan_id") or "") or None,
@@ -511,7 +511,7 @@ def register_media_edit_routes(app: DomainBlueprints, context: RouteContext) -> 
             )
             _finish_detached_reservation(
                 reservation_id,
-                result,
+                _receipt(session_id, result),
                 200,
                 resource_kind="media_edit_revision",
                 resource_id=str((result.get("plan") or {}).get("revision_id") or "") or None,
@@ -557,7 +557,7 @@ def register_media_edit_routes(app: DomainBlueprints, context: RouteContext) -> 
                     reservation = _begin_enqueue_reservation(
                         db_session, principal, session_id, payload, key
                     )
-                    replay = _replay_response(reservation)
+                    replay = _replay_response(reservation.response)
                     if replay is not None:
                         return replay
                 if payload.model is not None:
@@ -567,7 +567,7 @@ def register_media_edit_routes(app: DomainBlueprints, context: RouteContext) -> 
                         session_id,
                         {"correction": {"model_name": payload.model}},
                     )
-                _active_revision(session_id, payload.revision)
+                media_edit.require_revision(db_session, session_id, payload.revision)
                 settings, settings_hash = _settings_snapshot(session_id, "correction")
                 if payload.model is not None:
                     settings["correction_model"] = payload.model
@@ -634,13 +634,15 @@ def register_media_edit_routes(app: DomainBlueprints, context: RouteContext) -> 
                     reservation = _begin_enqueue_reservation(
                         db_session, principal, session_id, payload, key
                     )
-                    replay = _replay_response(reservation)
+                    replay = _replay_response(reservation.response)
                     if replay is not None:
                         return replay
-                plan = _active_revision(session_id, payload.revision)
-                if not bool(plan.get("reviewed")):
+                revision = media_edit.require_revision(db_session, session_id, payload.revision)
+                if not revision.reviewed:
                     raise ValueError("The media-edit revision must be reviewed before rendering.")
-                media_edit.validate_render_word_coverage(plan)
+                media_edit.validate_render_word_coverage(
+                    {"cues": revision.cues, "keep_ranges": revision.keep_ranges_json}
+                )
                 settings, settings_hash = _settings_snapshot(session_id, "output")
                 subtitle_settings, _ = _settings_snapshot(session_id, "subtitles")
                 settings.update(subtitle_settings)

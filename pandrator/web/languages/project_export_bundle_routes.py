@@ -6,13 +6,16 @@ from flask import jsonify, request
 from pydantic import BaseModel, ConfigDict, Field, StrictStr, ValidationError
 
 from ..access.contracts import ProjectAction
+from ..access.translation_project_policy import require_translation_project_access
 from ..http.idempotency import IdempotencyConflict, IdempotencyInProgress
 from ..http.request_errors import error_message, not_found_response, validation_error_message
+from ..http.schemas import StrictModel
 from ..settings.settings_policy import RevisionConflict
 from .project_export_bundles import (
     ProjectExportBundleError,
     ProjectExportBundleService,
 )
+from .project_export_files import delete_project_export, project_export_files
 from .project_operations import ProjectOperationError
 
 
@@ -26,14 +29,62 @@ class ProjectExportBundleRequest(BaseModel):
     )
 
 
+class ProjectExportFile(StrictModel):
+    artifact_id: str
+    created_at: str
+    size_bytes: int
+
+
+class ProjectExportFiles(StrictModel):
+    items: list[ProjectExportFile]
+
+
 PROJECT_EXPORT_BUNDLE_SCHEMAS = {
+    ProjectExportFiles.__name__: ProjectExportFiles,
     ProjectExportBundleRequest.__name__: ProjectExportBundleRequest,
 }
 
 
 def project_export_bundle_paths() -> dict:
     operation_path = "/api/v1/translation-project-operations/{operationId}/exports"
+    files_path = "/api/v1/translation-projects/{projectId}/exports"
+    project = {
+        "name": "projectId",
+        "in": "path",
+        "required": True,
+        "schema": {"type": "string"},
+    }
+    file = {**project, "name": "artifactId"}
+    files = {
+        "200": {
+            "description": "The ZIPs of this project",
+            "content": {
+                "application/json": {"schema": {"$ref": "#/components/schemas/ProjectExportFiles"}}
+            },
+        },
+        "404": {"description": "Project or ZIP not found"},
+    }
     return {
+        files_path: {
+            "get": {
+                "operationId": "listTranslationProjectExports",
+                "summary": "The ZIPs that were made of a project's exports",
+                "security": [{"cookieAuth": []}, {"bearerToken": []}],
+                "x-required-scopes": ["app.read"],
+                "parameters": [project],
+                "responses": files,
+            }
+        },
+        f"{files_path}/{{artifactId}}": {
+            "delete": {
+                "operationId": "deleteTranslationProjectExport",
+                "summary": "Delete such a ZIP; the exports in it stay",
+                "security": [{"cookieAuth": []}, {"bearerToken": []}],
+                "x-required-scopes": ["app.write"],
+                "parameters": [project, file],
+                "responses": {**files, "409": {"description": "The ZIP is in use"}},
+            }
+        },
         f"{operation_path}/manifest": {
             "get": {
                 "operationId": "getTranslationProjectExportManifest",
@@ -171,6 +222,34 @@ def register_project_export_bundle_routes(app, context) -> None:
             body, status_code = result
             return jsonify(body), status_code
         return jsonify(result), 200
+
+    def files_answer(db, project_id):
+        return jsonify({"items": project_export_files(db, project_id)})
+
+    @app.get("/api/v1/translation-projects/<project_id>/exports")
+    @context.guards.require_scope("app.read")
+    def project_export_files_get(project_id):
+        with services.database.snapshot_session() as db:
+            require_translation_project_access(
+                db, context.guards.access_context(), project_id, ProjectAction.READ
+            )
+            return files_answer(db, project_id)
+
+    @app.delete("/api/v1/translation-projects/<project_id>/exports/<artifact_id>")
+    @context.guards.require_scope("app.write")
+    def project_export_file_delete(project_id, artifact_id):
+        try:
+            with services.database.immediate_session() as db:
+                require_translation_project_access(
+                    db, context.guards.access_context(), project_id, ProjectAction.EDIT
+                )
+                delete_project_export(db, services.paths, project_id, artifact_id)
+                db.flush()
+                return files_answer(db, project_id)
+        except KeyError as error:
+            return not_found_response(error, "ZIP not found.", context.guards.error_response)
+        except ValueError as error:
+            return context.guards.error_response("export_in_use", str(error), 409)
 
     @app.get("/api/v1/translation-project-operations/<operation_id>/exports/manifest")
     @context.guards.require_scope("app.read")

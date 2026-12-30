@@ -716,6 +716,8 @@ class MediaCueWordCoverage(TypedDict):
 def media_cue_word_coverage(cue: MediaCue) -> MediaCueWordCoverage:
     """Check whether word surfaces preserve the full cue under export semantics."""
     word_text = join_words(word.text for word in cue.words)
+    if cue.words and word_text == cue.text:
+        return {"status": "complete", "missing_text": "", "missing_text_truncated": False}
 
     def comparable(text: str) -> str:
         # English joins 's to the word before it and Dutch does not, and older
@@ -744,8 +746,13 @@ def media_cue_word_coverage(cue: MediaCue) -> MediaCueWordCoverage:
     }
 
 
-def media_word_coverage_summary(cues: Sequence[MediaCue]) -> dict[str, object]:
-    """Return bounded, read-only coverage evidence for a prepared timeline."""
+def media_word_coverage_summary(
+    cues: Sequence[MediaCue], incomplete_ids: set[str] | None = None
+) -> dict[str, object]:
+    """Return bounded, read-only coverage evidence for a prepared timeline.
+
+    ``incomplete_ids`` receives the ID of every cue that is not complete.
+    """
     counts = {"complete": 0, "partial": 0, "unavailable": 0}
     issues: list[dict[str, object]] = []
     partial_cues: list[dict[str, object]] = []
@@ -754,6 +761,8 @@ def media_word_coverage_summary(cues: Sequence[MediaCue]) -> dict[str, object]:
         counts[coverage["status"]] += 1
         if coverage["status"] == "complete":
             continue
+        if incomplete_ids is not None:
+            incomplete_ids.add(cue.id)
         detail: dict[str, object] = {"cue_id": cue.id[:160], **coverage}
         if len(issues) < 20:
             issues.append(detail)

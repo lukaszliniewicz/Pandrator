@@ -993,7 +993,8 @@ def test_a_repeated_proposal_gets_its_answer_after_the_owner_has_chosen_anew(clo
         assert chosen.status_code == 200, chosen.get_json()
 
     choose(first)
-    monkeypatch.setattr(house.services["media_edit"], "state", lambda *_: {"plan": {"revision": 1}})
+    active = SimpleNamespace(revision_number=1, reviewed=False)
+    monkeypatch.setattr(house.services["media_edit"], "_plan", lambda *_: (active, active))
     guest = house.link(session_id)
 
     def propose():

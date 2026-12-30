@@ -900,7 +900,7 @@ class SessionForkService:
                     duration_ms=active_edit.duration_ms,
                     instructions=active_edit.instructions,
                     keep_ranges_json=copy_json(active_edit.keep_ranges_json or []),
-                    cues_json=copy_json(active_edit.cues_json or []),
+                    cues_json=copy_json(active_edit.cues),
                     evidence_json=copy_json(active_edit.evidence_json or {}),
                     operation_json=copy_json(active_edit.operation_json or {}),
                     reviewed=active_edit.reviewed,

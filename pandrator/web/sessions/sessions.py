@@ -2,14 +2,11 @@
 
 from __future__ import annotations
 
-from datetime import timedelta
-
 from sqlalchemy import or_, select, update
 from sqlalchemy.orm import Session
 
 from ..db.database import Database
 from ..db.models import (
-    AppSetting,
     OutcomePlan,
     SessionRecord,
     SessionSetting,
@@ -27,6 +24,7 @@ from ..languages.multilingual_setup import (
 from ..projects.identity import create_session_project, sync_project_name
 from ..settings.outcome_plans import OutcomePlanService, derive_legacy_outcome
 from ..settings.settings_policy import CHAPTER_PAUSE_MARKER
+from ..settings.trash_policy import deleted_after
 from ..settings.workflow_stage_types import stage_keys_from_input
 
 
@@ -345,9 +343,7 @@ class SessionService:
             raise ValueError("Project deletion has already started.")
         trashed_at = utcnow()
         record.trashed_at = trashed_at
-        policy = session.get(AppSetting, "session.trash_policy")
-        days = (policy.value_json or {}).get("days") if policy else None
-        record.purge_after = trashed_at + timedelta(days=days) if days is not None else None
+        record.purge_after = deleted_after(session, trashed_at)
         record.status = "trashed"
         record.revision += 1
         record.updated_at = utcnow()

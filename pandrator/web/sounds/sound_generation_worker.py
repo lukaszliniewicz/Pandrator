@@ -24,7 +24,6 @@ from ..artifacts.artifacts import ArtifactService, link_or_copy
 from ..db.database import Database
 from ..db.models import Artifact
 from ..jobs.jobs import JobQueue
-from .sound_generation_admission import SettingsProvider, runtime_settings
 from .sound_generation_worker_support import (
     _artifact_is_present,
     _lease,
@@ -47,8 +46,6 @@ def run_generate(
     payload: dict[str, Any],
     progress: Callable[[float, str | None], None],
     cancel_event: threading.Event,
-    *,
-    settings_provider: SettingsProvider | None = None,
 ) -> dict[str, Any]:
     """Generate privately, then publish only while the current lease is valid."""
     lease = _lease(payload)
@@ -88,7 +85,6 @@ def run_generate(
         if candidate.state != "queued":
             raise RuntimeError("Sound candidate is no longer eligible for generation.")
 
-    settings = runtime_settings(settings_provider)
     before_io: Callable[[], None] | None = None
     if type(current_execution_actor.get()) is UserActor:
 
@@ -101,7 +97,7 @@ def run_generate(
         before_io = require_current_run
     if before_io is not None:
         before_io()
-    current_identity = audio_cpp_sfx.request_runtime_identity(settings, canonical_request)
+    current_identity = audio_cpp_sfx.request_runtime_identity({}, canonical_request)
     if current_identity != identity:
         raise RuntimeError(
             "The audio.cpp runtime or model changed after admission; submit the sound request again."
@@ -126,7 +122,7 @@ def run_generate(
         properties = audio_cpp_sfx.generate_sound(
             canonical_request,
             output_path,
-            settings=settings,
+            settings={},
             cancel_event=cancel_event,
             progress=native_progress,
             **native_options,
